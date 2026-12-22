@@ -3013,9 +3013,12 @@ while scores updated. A zero-cache stopped for 18 s and restarted under an open 
 sent it nothing new and left its rows complete. Neither figure has been measured over a
 hosted network.
 The lineup's Collapse lineup / Expand lineup button hides or restores the selector and
-export controls while keeping its guidance and sector links visible on every board kind.
+export controls on every board kind. At 1280 px and wider a closed lineup keeps its guidance
+and sector links. Below that width (`BELOW_DESKTOP`, STA-1233) it draws one line, the number
+of rows in the lineup and the button, so the pinned bar leaves the charts in view.
 The controls stay mounted, preserving the open picker and export settings, and the choice
-is remembered per signed-in user in this browser across boards, starting expanded.
+is remembered per signed-in user in this browser across boards. With none saved the lineup
+starts open at 1280 px and wider and closed below it, following a resize across that width.
 When storage is unavailable the toggle still works for the current visit.
 The sticky bar sits below the workspace header; ResizeObserver measures both heights
 so section jumps account for wrapping and the current expanded or collapsed height.

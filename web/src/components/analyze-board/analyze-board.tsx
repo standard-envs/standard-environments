@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, viewerStats, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -30,9 +30,22 @@ function useTheme(): Theme | null {
   return theme;
 }
 
-/** Read only this viewer's preference, defaulting to expanded when storage is unavailable. */
+/** Below the desktop width the cards stack, and an open lineup pinned over them covers most of a phone. */
+const BELOW_DESKTOP = "(max-width: 1279px)";
+
+/** Follow the window across the desktop width. */
+function watchDesktopWidth(changed: () => void) {
+  const media = window.matchMedia?.(BELOW_DESKTOP);
+  media?.addEventListener("change", changed);
+  return /** Stop following the window. */ () => media?.removeEventListener("change", changed);
+}
+
+/** Whether the window is below the desktop width now. */
+function belowDesktop() { return window.matchMedia?.(BELOW_DESKTOP).matches ?? false; }
+
+/** Read only this viewer's saved choice; with none, or no storage, the window's width decides. */
 function readCollapsedLineup(userId: string) {
-  try { return localStorage.getItem(`analyze-lineup-collapsed:${userId}`) === "true"; } catch { return false; }
+  try { const saved = localStorage.getItem(`analyze-lineup-collapsed:${userId}`); return saved === null ? null : saved === "true"; } catch { return null; }
 }
 
 /** This viewer's lineup preference, shared by every Analyze board without changing its selection. */
@@ -40,15 +53,16 @@ function useCollapsedLineup(userId: string) {
   // Review finding (37e915d7d, storage state mismatches hydration) does not hold: useTheme starts
   // null on the server and first client render, so neither draws lineup markup; the cached-board
   // renderToString/hydrateRoot regression restores collapsed storage without recoverable errors.
+  const narrow = useSyncExternalStore(watchDesktopWidth, belowDesktop, /** The server draws no lineup. */ () => false);
   const [saved, setSaved] = useState(() => ({ userId, collapsed: readCollapsedLineup(userId) }));
   if (saved.userId !== userId) setSaved({ userId, collapsed: readCollapsedLineup(userId) });
-  const collapsed = saved.userId === userId && saved.collapsed;
+  const collapsed = (saved.userId === userId ? saved.collapsed : null) ?? narrow;
   /** Toggle locally even when the browser cannot retain the preference. */
   const toggle = () => {
     setSaved({ userId, collapsed: !collapsed });
     try { localStorage.setItem(`analyze-lineup-collapsed:${userId}`, String(!collapsed)); } catch { /* The in-memory preference still applies. */ }
   };
-  return [collapsed, toggle] as const;
+  return [collapsed, toggle, collapsed && narrow] as const;
 }
 
 /** A small (i) that shows what a chart's metric is and why it matters; none when there is no text. */
@@ -334,7 +348,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const [picking, setPicking] = useState(false);
   const [detailed, setDetailed] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
-  const [collapsed, toggleCollapsed] = useCollapsedLineup(userId);
+  const [collapsed, toggleCollapsed, oneLine] = useCollapsedLineup(userId);
   const lineupControls = useId();
   const lineupElement = useRef<HTMLElement>(null);
   const [offsets, setOffsets] = useState({ header: 0, lineup: 0 });
@@ -431,6 +445,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const foldedSectorIds = new Set(detailedSectors.map(({ sector }) => sector.id));
   const foldedCards = CARDS.filter((c) => !foldedSectorIds.has(c.sector) && c.detailed && hasCard(c));
   const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>;
+  // All a closed lineup says below the desktop width.
+  const held = say(m, !lineup.length ? "No run group chosen" : `${lineup.length} run group${lineup.length === 1 ? "" : "s"}`);
   return <HeldChoices place={choices}><div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>
@@ -446,8 +462,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
 
     {noRunGroup ? null : <>
     <section ref={lineupElement} aria-label="Lineup" style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
-      <div className="flex items-start justify-between gap-2">
-        {collapsed ? guidance : <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>}
+      <div className={`flex justify-between gap-2 ${oneLine ? "items-center" : "items-start"}`}>
+        {oneLine ? <span className="min-w-0 text-sm text-text">{held}</span> : collapsed ? guidance : <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>}
         <button type="button" aria-expanded={!collapsed} aria-controls={lineupControls} onClick={toggleCollapsed}
           className="ml-auto flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
           {collapsed ? "Expand lineup" : "Collapse lineup"}
@@ -483,8 +499,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
       </div> : null}
       </div>
       {collapsed ? null : guidance}
-      <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent"
-        onClick={() => { if (foldedSectorIds.has(s.id)) { if (detailsRef.current) detailsRef.current.open = true; setDetailed(true); } }}>{s.name}</a>)}</nav>
+      {oneLine ? null : <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent"
+        onClick={() => { if (foldedSectorIds.has(s.id)) { if (detailsRef.current) detailsRef.current.open = true; setDetailed(true); } }}>{s.name}</a>)}</nav>}
     </section>
 
     {/* Review findings do not hold. A gated-out board keeps the docs anchor: the gate card and the stored-before-sectors

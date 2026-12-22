@@ -1269,6 +1269,60 @@ it("keeps collapse usable when browser storage is unavailable", async () => {
   expect(screen.getByRole("button", { name: "+ Add run group" })).toBeTruthy();
 });
 
+/** Stand in for a window below the board's desktop width, or at it, that can be resized. */
+function atWidth(narrow: boolean) {
+  const listeners = new Set<() => void>();
+  let below = narrow;
+  vi.stubGlobal("matchMedia", (query: string) => ({ get matches() { return below && query === "(max-width: 1279px)"; },
+    addEventListener: (_: string, heard: () => void) => listeners.add(heard), removeEventListener: (_: string, heard: () => void) => listeners.delete(heard) }));
+  return (next: boolean) => act(() => { below = next; listeners.forEach((heard) => heard()); });
+}
+
+it("starts the lineup as one line below the desktop width and opens it in full, as it is then left", async () => {
+  atWidth(true);
+  serve();
+  mount([row(A), row(B)]);
+  const expand = await screen.findByRole("button", { name: "Expand lineup" });
+  const lineup = screen.getByRole("region", { name: "Lineup" });
+  expect(expand.parentElement?.textContent).toBe("2 run groupsExpand lineup");
+  expect(within(lineup).queryByRole("navigation", { name: "Sectors" })).toBeNull();
+  expect(within(lineup).queryByText(/mark or name/)).toBeNull();
+  expect(within(lineup).queryByRole("button", { name: "+ Add run group" })).toBeNull();
+  fireEvent.click(expand);
+  expect(within(lineup).getByRole("button", { name: "+ Add run group" })).toBeTruthy();
+  expect(within(lineup).getByRole("navigation", { name: "Sectors" })).toBeTruthy();
+  expect(within(lineup).getByText(/mark or name/)).toBeTruthy();
+  cleanup();
+  serve();
+  mount([row(A)]);
+  expect(await screen.findByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+});
+
+it.each([
+  ["one row", [row(A)], {}, "1 run group"],
+  ["no row", [], {}, "No run group chosen"],
+  ["a model board", [`group:${A.key}`], { board: MODEL_BOARD }, "1 model group"],
+])("counts %s on the narrow lineup's one line", async (_, selected, board, line) => {
+  atWidth(true);
+  serve(board);
+  if ("board" in board) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "custom", id: BENCHMARK, settingsId: "model-setup" }} userId="owner" selected={selected} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  } else mount(selected);
+  expect((await screen.findByRole("button", { name: "Expand lineup" })).parentElement?.textContent).toBe(`${line}Expand lineup`);
+});
+
+it("follows the window across the desktop width while no choice is saved", async () => {
+  const resize = atWidth(false);
+  serve();
+  mount([row(A)]);
+  expect(await screen.findByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+  resize(true);
+  expect(screen.getByRole("button", { name: "Expand lineup" })).toBeTruthy();
+  resize(false);
+  expect(screen.getByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+});
+
 it("measures the nearest workspace header and resized lineup for sticky and sector offsets", async () => {
   let resized = () => {};
   const observe = vi.fn(), disconnect = vi.fn();
