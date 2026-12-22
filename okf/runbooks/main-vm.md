@@ -800,8 +800,11 @@ else changes. The run builds `main`'s tip and is titled `Build images <sha>`, so
 preflight and the healer read it like a CI-started one, and what it built ships at the next
 tick, release or Release now. Build's cancel-older lists only `workflow_run` runs, so a
 dispatched Build is never cancelled by a newer one; one whose tip has since moved fails its
-own admission, as a stale CI-started Build does. Build has no concurrency group, so two
-wake-ups for one tip are two runs. Migrate and Deploy are unchanged and admit the owner alone.
+own admission, as a stale CI-started Build does. A dispatch skips CI's `merged` marker, but
+Migrate's `require-migration-head.sh` still refuses a commit with no successful CI push run,
+and a dispatched Build's `hosted-image-build` record is read like a CI-started one's.
+Build has no concurrency group, so two wake-ups for one tip are two runs. Migrate and Deploy
+are unchanged and admit the owner alone.
 
 The surviving release moves production's code and schema together. Migrate runs before Deploy,
 because the worker's schema gate needs the exact Alembic head. Release → Migrate → Deploy
