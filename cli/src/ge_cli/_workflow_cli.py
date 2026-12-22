@@ -224,7 +224,7 @@ def _content_text(content: object, block_types: tuple[str, ...]) -> str:
 
 
 def find_next_prompt(
-    cli: WorkflowCli, lead: Session, data: bytes, done_at: float
+    cli: WorkflowCli, lead: Session, data: bytes, done_at: float, done_pos: int | None
 ) -> tuple[int, bool]:
     """Return the checked prefix length and whether the next prompt starts there."""
     if cli.prompt_time is None:
@@ -238,13 +238,13 @@ def find_next_prompt(
             event = json.loads(raw)
         except ValueError:
             event = None
-        if isinstance(event, dict):
+        if isinstance(event, dict) and (done_pos is None or base + pos >= done_pos):
             ts = cli.prompt_time(event, lead.row, base + pos, base + pos + len(raw))
             if ts == "pending":
                 if pending is None:
                     pending = pos
             elif ts is not None:
-                if ts >= done_at:
+                if done_pos is not None or ts >= done_at:
                     return (pending if pending is not None else pos), True
                 pending = None
         pos += len(raw)

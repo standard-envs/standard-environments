@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
@@ -29,6 +29,9 @@ from ge_cli_core.harbor.safe_read import (
 if TYPE_CHECKING:
     from ge_cli._workflow_cli import WorkflowCli
     from ge_cli_core.claude_code_projection import TracingPeriods
+
+
+PERMANENT_REFUSALS = frozenset({401, 403, 413, 422})
 
 
 class WorkflowConfigLink(ValueError):
@@ -583,33 +586,36 @@ def select_run_to_end(
     return _pick_group(open_groups, wanted_lane)
 
 
-def record_run_done(target: EndTarget, done_at: float, *, reached_server: bool) -> bool:
-    """Mark matched leads as cut by `done` under each lead's send lock."""
+@contextmanager
+def locked_leads(target: EndTarget) -> Iterator[list[tuple[Path, dict[str, Any]]]]:
+    """Lock shared runs in path order through the end request."""
     import fcntl
 
-    recorded = False
-    for path, _ in target.leads:
-        folder = lead_folder(path)
-        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with (folder / "send").open("a") as lock:
+    rows = []
+    with ExitStack() as locks:
+        for path, _ in sorted(target.leads):
+            folder = lead_folder(path)
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            lock = locks.enter_context((folder / "send").open("a"))
             fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                meta = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-            if not isinstance(meta, dict) or meta.get("run") != target.run:
-                continue
-            if reached_server:
-                meta["end_pending"] = False
-            elif not meta.get("named") and not meta.get("ended"):
-                meta["end_pending"] = True
-            else:
-                continue
-            if not meta.get("done"):
-                meta.update(done=True, done_at=done_at)
-            recorded = True
-            write_state(path, meta)
-    return recorded
+            meta = json.loads(path.read_text())
+            if meta.get("run") == target.run:
+                rows.append((path, meta))
+        yield rows
+
+
+def lead_position(meta: dict[str, Any]) -> int | None:
+    """Snapshot the same concatenated log that Session.read advances through."""
+    try:
+        root = Path(meta["root"])
+        logs = meta.get("files", {}).get(meta["session"]) or [meta["file"]]
+        size = 0
+        for log in logs:
+            with open_confined_bytes(root / log, root=root) as stream:
+                size += stream.seek(0, os.SEEK_END)
+        return size
+    except (KeyError, OSError, ValueError):
+        return None
 
 
 def ended_named_run(project: Path, workflow_id: str) -> str | None:

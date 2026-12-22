@@ -461,7 +461,6 @@ def done(cli: str | None = None) -> None:
     try:
         connection, auth = _single_connection(cli)
         project, workflow_id = connection.project, connection.workflow
-        done_at = time.time()
         target = state.select_run_to_end(
             project, workflow_id, cli=cli, clis=WORKFLOW_CLIS
         )
@@ -469,35 +468,73 @@ def done(cli: str | None = None) -> None:
         if target.lane:
             body["lane"] = target.lane
         url = connection.endpoint(auth)
-        with _push.client() as client:
-            response = client.post(
-                f"{url}/end",
-                headers=state.workflow_headers(auth.key),
-                json=body,
-            )
-        if response.status_code == 404:
-            if target.leads and state.record_run_done(
-                target, done_at, reached_server=False
+        with state.locked_leads(target) as rows:
+            if target.leads and all(
+                r.get("done") and not r.get("end_pending") for _, r in rows
             ):
                 typer.echo(auth.redact(f"Ended run {target.run}"))
                 return
-            typer.echo("No run to end")
-            return
-        if response.status_code != 200:
-            message = f"platform refused end ({response.status_code})"
-            raise _push.PushRefused(message)
-        state.record_run_done(target, done_at, reached_server=True)
+            pending = {}
+            for path, meta in rows:
+                if not meta.get("named") and not meta.get("ended"):
+                    pending[path] = meta.copy()
+                    if not meta.get("done"):
+                        meta.update(
+                            done=True,
+                            done_at=time.time(),
+                            done_pos=state.lead_position(meta),
+                            end_pending=True,
+                        )
+                        state.write_state(path, meta)
+            try:
+                with _push.client() as client:
+                    response = client.post(
+                        f"{url}/end",
+                        headers=state.workflow_headers(auth.key),
+                        json=body,
+                    )
+                    status = response.status_code
+            except (httpx.HTTPError, httpx.InvalidURL):
+                status = None
+            if status == 404 and (
+                not pending
+                or not any(
+                    row.get("run") == target.run
+                    and (row.get("lane") or "default") == (target.lane or "default")
+                    and row.get("last_batch")
+                    for _, row in state.sessions(project, workflow_id)
+                )
+            ):
+                typer.echo(
+                    auth.redact(f"Ended run {target.run}")
+                    if pending
+                    else "No run to end"
+                )
+                return
+            if status not in (200, 404):
+                if status in state.PERMANENT_REFUSALS:
+                    for path, meta in pending.items():
+                        state.write_state(path, meta)
+                elif pending:
+                    raise _push.PushRefused(
+                        "End saved. Will send with the session's next update."
+                    )
+                raise _push.PushRefused(
+                    f"platform refused end ({status})"
+                    if status
+                    else "could not send end"
+                )
+            for path, meta in rows:
+                meta.setdefault("done_at", time.time())
+                state.write_state(path, dict(meta, done=True, end_pending=False))
         try:
-            returned_run_id = UUID(response.json().get("run_id"))
-        except (AttributeError, TypeError, ValueError):
-            returned_run_id = None
-    except (httpx.HTTPError, httpx.InvalidURL) as exc:
-        typer.secho("error: could not send end", fg=typer.colors.RED, err=True)
-        raise typer.Exit(1) from exc
-    except (_push.PushRefused, OSError) as exc:
-        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(1) from exc
-    typer.echo(auth.redact(f"Ended run {target.run}"))
+             returned_run_id = UUID(response.json().get("run_id")) if status == 200 else None
+         except (AttributeError, TypeError, ValueError):
+             returned_run_id = None
+     except (_push.PushRefused, OSError) as exc:
+         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+         raise typer.Exit(1) from exc
+     typer.echo(auth.redact(f"Ended run {target.run}"))
     if returned_run_id is not None:
         pull_cmd = f"se workflow pull {returned_run_id}"
         if cli is not None:

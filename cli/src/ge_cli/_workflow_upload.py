@@ -16,8 +16,6 @@ if TYPE_CHECKING:
     from ge_cli._workflow_batches import Destination, Session
     from ge_cli._workflow_cli import AcceptedHook, WorkflowCli
 
-_PERMANENT_REFUSALS = frozenset({401, 403, 413, 422})
-
 
 def _run_dict(meta: dict[str, Any]) -> dict[str, str]:
     """Build the API run/lane payload dictionary from a lead routing record."""
@@ -146,7 +144,7 @@ def _flush_end_pending(
         return
     err = lead.row.get("last_error")
     if lead.row["last_batch"] == 0:
-        if isinstance(err, dict) and err.get("status") in _PERMANENT_REFUSALS:
+        if isinstance(err, dict) and err.get("status") in state.PERMANENT_REFUSALS:
             meta["end_pending"] = False
             state.write_state(meta_path, meta)
         return
@@ -154,7 +152,7 @@ def _flush_end_pending(
         lead.end(target, whole_run=True, cleanup=False)
     except UploadFailed as exc:
         lead.error(exc)
-        if exc.status not in _PERMANENT_REFUSALS:
+        if exc.status not in state.PERMANENT_REFUSALS:
             raise
     meta["end_pending"] = False
     state.write_state(meta_path, meta)
@@ -323,7 +321,9 @@ def _cut_and_flush(
             IsADirectoryError,
         ):
             lead_data = b""
-        checked, found = find_next_prompt(target.cli, lead, lead_data, done_at)
+        checked, found = find_next_prompt(
+            target.cli, lead, lead_data, done_at, meta.get("done_pos")
+        )
         # A group read or retry can see bytes appended after this scan.
         split_at = lead.read_through = lead.row["offset"] + checked
         if found and (
@@ -355,6 +355,7 @@ def _cut_and_flush(
                 seq=int(meta.get("seq", 1)) + 1,
                 done=False,
                 done_at=None,
+                done_pos=None,
                 ended=False,
                 end_pending=False,
             )

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 from typing import Any
 from uuid import uuid4
 
@@ -1427,53 +1429,116 @@ def test_codex_ended_child_not_resent_into_run2_at_session_end(
     assert {b["run"] for b in child_batches} == {sid}
 
 
-def test_prompt_wake_before_record_run_done_still_cuts(
-    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("schedule", ["prompt", "late-log", "first-batch"])
+def test_hook_during_end(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch, schedule: str
 ) -> None:
-    """A UserPromptSubmit consumed while done's POST is in flight still cuts the run."""
+    """Enqueue a real wake while /end is in flight, including after an early 404."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root, "first")
+    path.write_text(
+        _line("user", "job one") + _assistant("m1", [{"type": "text", "text": "r1"}])
+    )
+    first = schedule == "first-batch"
+    if first:
+        platform.next_batch_status.append(httpx.ConnectError("offline"))
+    upload(_event(path, "Stop"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    second = _line("user", "raced job two") + _assistant(
+        "m2", [{"type": "text", "text": "raced answer"}]
+    )
+    queued = Event()
+    write, serve = state.write_state, platform.handle
+    pending: list[bool | None] = []
+    workers = []
+
+    def signal(file: Path, row: dict[str, Any]) -> None:
+        """Signal once the waiting sender has published its wake."""
+        write(file, row)
+        if file.suffix == ".wake":
+            queued.set()
+
+    def race(request: httpx.Request) -> httpx.Response:
+        """Start the sender between the server's reply and the client's receipt."""
+        response = serve(request)
+        if request.url.path.endswith("/end") and not pending:
+            pending.append(state.leads(root, WORKFLOW)[0][1].get("end_pending"))
+            if schedule == "prompt":
+                with path.open("a") as handle:
+                    handle.write(second)
+            event = (
+                _event(path, "Stop")
+                if first
+                else _event(path, "UserPromptSubmit", prompt="raced job two")
+            )
+            workers.append(pool.submit(upload, event))
+            assert queued.wait(1)
+        return response
+
+    monkeypatch.setattr(state, "write_state", signal)
+    monkeypatch.setattr(platform, "handle", race)
+    with ThreadPoolExecutor(1) as pool:
+        result = CliRunner().invoke(app, ["workflow", "done"])
+        assert result.exit_code == 0, result.output
+        workers[0].result()
+    if schedule == "late-log":
+        with path.open("a") as handle:
+            handle.write(second)
+    if not first:
+        upload(_event(path, "Stop"))
+    assert pending == [True]
+    assert platform.runs["default", path.stem]["ended"]
+    assert platform.ends == [{"run": path.stem}] * (2 if first else 1)
+    if not first:
+        run2_batches = [b for b in platform.batches if b["run"] == "first-2"]
+        assert run2_batches and run2_batches[0]["batch"] == 1
+        assert [s["message"] for b in run2_batches for s in b["steps"]] == [
+            "raced job two",
+            "raced answer",
+        ]
+
+
+@pytest.mark.parametrize("outcome", [200, 401, 403, 500, "offline", "killed"])
+def test_done_recovers_once(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch, outcome: int | str
+) -> None:
+    """Retry uncertain ends on wake and deduplicate success."""
     from ge_cli._workflow_upload import upload
 
     root, platform = env
     path = _claude_log(root)
-    runner = CliRunner()
-
-    path.write_text(
-        _line("user", "job one") + _assistant("m1", [{"type": "text", "text": "r1"}])
-    )
+    path.write_text(_line("user", "first"))
     upload(_event(path, "Stop"))
-
-    # Simulate UserPromptSubmit arriving while `done` is still waiting on POST /end.
-    original_handle = platform.handle
-    fired = False
-
-    def handle_with_race(request: httpx.Request) -> httpx.Response:
-        """Consume the prompt wake during POST /end, before record_run_done writes."""
-        nonlocal fired
-        if request.url.path.endswith("/end") and not fired:
-            fired = True
-            upload(_event(path, "UserPromptSubmit", prompt="raced job two"))
-        return original_handle(request)
-
-    monkeypatch.setattr(
-        _push,
-        "client",
-        lambda: httpx.Client(transport=httpx.MockTransport(handle_with_race)),
-    )
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
-    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    serve = platform.handle
 
-    with path.open("a") as handle:
-        handle.write(
-            _line("user", "raced job two")
-            + _assistant("m2", [{"type": "text", "text": "raced answer"}])
-        )
+    def interrupt(request: httpx.Request) -> httpx.Response:
+        """Interrupt a send before it reaches the server."""
+        if outcome == "offline":
+            raise httpx.ConnectError("offline")
+        if outcome == "killed":
+            raise KeyboardInterrupt
+        return serve(request)
+
+    if isinstance(outcome, int):
+        platform.next_end_status.append(outcome)
+    with monkeypatch.context() as patch:
+        patch.setattr(platform, "handle", interrupt)
+        res = CliRunner().invoke(app, ["workflow", "done"])
+    assert res.exit_code == ({200: 0, "killed": 130}.get(outcome, 1))
+    if outcome in (401, 403):
+        assert not state.leads(root, WORKFLOW)[0][1].get("done")
+        upload(_event(path, "Stop"))
+        assert not platform.runs["default", path.stem]["ended"]
+        return
+    if outcome in ("offline", 500):
+        assert "saved" in res.output and "next update" in res.output
     upload(_event(path, "Stop"))
-    run2_batches = [b for b in platform.batches if b["run"] != path.stem]
-    assert run2_batches and run2_batches[0]["batch"] == 1
-    assert [s["message"] for b in run2_batches for s in b["steps"]] == [
-        "raced job two",
-        "raced answer",
-    ]
+    assert platform.runs["default", path.stem]["ended"]
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    assert len(platform.ends) == (2 if outcome == 500 else 1)
 
 
 def test_codex_injected_notifications_after_done_do_not_cut_early(
@@ -2427,3 +2492,97 @@ def test_grok_end_pending_does_not_delete_run2_tool_result(
         cli="grok",
     )
     assert not list(results_dir.glob("*.json")) if results_dir.exists() else True
+
+
+def test_after_done_truncated(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new prompt in the same second carries no fractional time."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    lead = _ag_log(root, "parent")
+    monkeypatch.setattr(time, "time", lambda: 300.75)
+    lead.write_text(_ag_rec("USER_INPUT", "one", 290))
+    upload(_ag_event(lead, "parent", "Stop", fullyIdle=True), cli="antigravity")
+    with lead.open("a") as f:
+        f.write(_ag_rec("USER_INPUT", "unread", 300))
+    monkeypatch.setenv("ANTIGRAVITY_ROOT_CONVERSATION_ID", "parent")
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with lead.open("a") as f:
+        f.write(
+            _ag_rec("USER_INPUT", "two", 300)
+            + _ag_rec("PLANNER_RESPONSE", "answer", 301)
+        )
+    monkeypatch.setattr(time, "time", lambda: 302.0)
+    upload(_ag_event(lead, "parent", "Stop", fullyIdle=True), cli="antigravity")
+    assert [(b["run"], s["message"]) for b in platform.batches for s in b["steps"]] == [
+        ("parent", "one"),
+        ("parent", "unread"),
+        ("parent-2", "two"),
+        ("parent-2", "answer"),
+    ]
+
+
+def test_end_waits_for_sending_first_batch(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An earlier sender must finish batch one before done contacts the server."""
+    import fcntl
+
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    path.write_text(_line("user", "first"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    sending, waiting = Event(), Event()
+    serve, lock = platform.handle, fcntl.flock
+    statuses = []
+
+    def record_lock(fd: Any, operation: int) -> None:
+        """Signal when done attempts to take the sender's lock."""
+        if sending.is_set():
+            waiting.set()
+        lock(fd, operation)
+
+    def pause(request: httpx.Request) -> httpx.Response:
+        """Allow the first batch to finish once done competes for send."""
+        if request.url.path.endswith("/batches"):
+            sending.set()
+            assert waiting.wait(1)
+        response = serve(request)
+        if request.url.path.endswith("/end"):
+            statuses.append(response.status_code)
+        return response
+
+    monkeypatch.setattr(fcntl, "flock", record_lock)
+    monkeypatch.setattr(platform, "handle", pause)
+    with ThreadPoolExecutor(1) as pool:
+        worker = pool.submit(upload, _event(path, "Stop"))
+        try:
+            assert sending.wait(1)
+            result = CliRunner().invoke(app, ["workflow", "done"])
+        finally:
+            waiting.set()
+        worker.result()
+    assert result.exit_code == 0, result.output
+    assert statuses == [200]
+    assert platform.runs["default", path.stem]["ended"]
+
+
+def test_missing_previously_sent_run_does_not_retry(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 404 after acknowledged uploads never needs the first-batch retry."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    path.write_text(_line("user", "first"))
+    upload(_event(path, "Stop"))
+    platform.runs.clear()
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    upload(_event(path, "Stop"))
+    assert platform.ends == [{"run": path.stem}]
