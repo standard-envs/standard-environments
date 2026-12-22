@@ -1647,3 +1647,15 @@ it("preserves a selected Zero round in URL and storage when switching to Metrics
   expect(await screen.findByRole("checkbox", { name: new RegExp(roundId) })).toBeChecked();
   expect(screen.getByRole("radio", { name: new RegExp(roundId) })).toBeChecked();
 });
+
+it("draws a dataset group's delete and its confirm as buttons, the removing ones in the danger color", async () => {
+  const user = userEvent.setup();
+  mount("dataset");
+  const [, own] = DATASET_GROUPS.groups;
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Leaderboard group" }), own.group_id);
+  const remove = screen.getByRole("button", { name: "Delete group" });
+  expect(remove).toHaveClass("border", "border-err/50", "bg-err-dim");
+  await user.click(remove);
+  expect(screen.getByRole("button", { name: `Delete “${own.name}”` })).toHaveClass("border-err/50", "bg-err-dim");
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("border", "border-border");
+});

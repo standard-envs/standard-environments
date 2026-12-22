@@ -595,7 +595,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const custom = source.kind === "custom";
   // Metrics shares the viewer's grouping choice with Leaderboard.
   const ownerKind = custom ? "custom" : "dataset";
-  const grouping = useGroupingChoice({ benchmarkId: source.id, devUserId: identity.userId ?? "", ownerKind });
+  const grouping = useGroupingChoice({ benchmarkId: source.id, devUserId: identity.userId ?? "", ownerKind, isAdmin: capabilities.isAdmin });
   // Both custom benchmark tabs follow the grouping. Dataset SE Analyze lists runs.
   const followsGrouping = custom || workspace === "metrics";
   const modelView = followsGrouping && grouping.models === true;
@@ -613,7 +613,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelRows = modelView && !!settingsId && !modelFallback && !modelDeciding;
   // Standard reads start once Model groups is neither deciding nor on screen.
   const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind, isAdmin: capabilities.isAdmin, devUserId: identity.userId,
-    canEdit: canEditGroups, showEditing: !modelView, enabled: standardComparisonEnabled(followsGrouping, modelDeciding, modelRows), completeEvidence: custom, keepComparisonFocus });
+    canEdit: canEditGroups, showEditing: !modelView, enabled: standardComparisonEnabled(followsGrouping, modelDeciding, modelRows), completeEvidence: custom, keepComparisonFocus, onCreateModelGroup: grouping.createModelGroup });
   const modelBoardShown = modelMetrics && modelRows;
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
   const modelPageKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"];
@@ -976,7 +976,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       audience={grouping.audience} canEdit={canEditGroups} isAdmin={capabilities.isAdmin} keepComparisonFocus={keepComparisonFocus}
       summary={refusal(modelSummary.error) ? undefined : modelSummary.data} refetchSummary={modelSummary.refetch}
       scopeUnavailable={!!modelSummary.data?.unavailable || modelRefused}
-      pageScope={hashKey(modelPageKey)} page={modelRows ? modelPage.data : undefined} />}
+      pageScope={hashKey(modelPageKey)} page={modelRows ? modelPage.data : undefined}
+      createRequest={grouping.createRequest} onCreateTaken={grouping.takeCreateRequest} />}
     <p className="text-sm text-muted">{boardWorkspace ? `Every statistic below was calculated and stored when this ${modelBoardShown ? "setup's" : "group's"} scores last changed. Choose ${modelBoardShown ? "model groups" : "run groups"} in the lineup to compare them.` : `Run ${ANALYZE_NAME} to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations.`}</p>
     {workspace === "analysis" && !custom && launchable.length < chosen.length ? <p className="text-sm text-muted">Analysis can be launched for {launchable.length} of {chosen.length} selected runs; shared reports remain available.</p> : null}
     <div className="flex flex-wrap items-center gap-3">
