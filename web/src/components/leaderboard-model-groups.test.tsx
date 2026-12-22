@@ -703,6 +703,7 @@ it("uses the public dataset model-group trial and omits its pooled run link", /*
   await screen.findByText("Public model");
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
   expect(await screen.findByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${SECOND}`);
+  expect(screen.getByRole("link", { name: "Task A" })).toHaveAttribute("href", `/tasks/${ID}`);
   expect(screen.queryByRole("link", { name: "Run" })).not.toBeInTheDocument();
   expect(await findManaged("Create model group")).toBeDisabled();
 });

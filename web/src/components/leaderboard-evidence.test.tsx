@@ -92,6 +92,9 @@ it("mounts inline grades only while Details is open and follows row updates", ()
   summary.focus();
   expect(container.querySelector("details table")).toBeNull();
   expect(screen.queryByRole("region", {name: /Task grades by round/})).toBeNull();
+  expect(screen.queryByRole("link", {name: sample.task_name})).toBeNull();
+  expect(screen.queryByRole("link", {name: "Trial"})).toBeNull();
+  expect(screen.queryByRole("link", {name: "Run"})).toBeNull();
   expect(document.body.textContent).not.toContain(sample.task_name);
   details.open = true;
   fireEvent(details, new Event("toggle"));
@@ -111,9 +114,15 @@ it("mounts inline grades only while Details is open and follows row updates", ()
   expect(summary).toHaveFocus();
   expect(container.querySelector("details > summary")).toBe(summary);
   expect(container.querySelector("details table")).toBeNull();
+  expect(screen.queryByRole("link", {name: sample.task_name})).toBeNull();
+  expect(screen.queryByRole("link", {name: "Trial"})).toBeNull();
+  expect(screen.queryByRole("link", {name: "Run"})).toBeNull();
   expect(document.body.textContent).not.toContain(sample.task_name);
   rerender(<Evidence row={rowSchema.parse({...rawRow, evidence: [{...sample, score: 0.8}]})} benchmarkId={benchmarkId} />);
   expect(screen.queryByText("0.8000")).toBeNull();
+  expect(screen.queryByRole("link", {name: sample.task_name})).toBeNull();
+  expect(screen.queryByRole("link", {name: "Trial"})).toBeNull();
+  expect(screen.queryByRole("link", {name: "Run"})).toBeNull();
   expect(document.body.textContent).not.toContain(sample.task_name);
   details.open = true;
   fireEvent(details, new Event("toggle"));

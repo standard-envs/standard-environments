@@ -1901,11 +1901,11 @@ first four rows visible and scrolls the rest (`FourRowScroll`, 2026-10-19). The 
 `Evidence` component mounts the task-grade status and table only while Details is open,
 across a custom benchmark's Standard ranked and incomplete rows, Model groups on custom
 benchmarks and datasets, and the model-group editor Preview (Library Standard uses its
-separate snapshot table); closing Details removes the task-grade table and its trial and run
-links again (STA-1303, 2026-12-22). Browser Find therefore does not match closed task grades,
-and the page keeps no hidden search index of them; opening Details puts the rows and links in
-the page for Find to match. An unavailable task-grade read is announced as an alert; loading
-remains a status.
+separate snapshot table); closing Details removes the task-grade table and its task, trial and
+run links again (STA-1303, 2026-12-22). Browser Find therefore does not match closed task
+grades, and the page keeps no hidden search index of them; opening Details puts the rows and
+links in the page for Find to match. An unavailable task-grade read is announced as an alert;
+loading remains a status.
 
 The effort column shows the level that ran (2026-11-09). A configuration stored with
 `provider_default` reads the level its run group's own session logs state
