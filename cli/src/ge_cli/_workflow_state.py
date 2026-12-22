@@ -171,7 +171,7 @@ _INVALID_ADDRESS = "invalid API address"
 
 
 def _workflow_base_url(value: object) -> str:
-    """Require a path prefix so the workflow endpoint stays in the request path."""
+    """Require text without query or fragment delimiters and trim trailing slashes."""
     if not isinstance(value, str) or "?" in value or "#" in value:
         raise _push.PushRefused(_INVALID_ADDRESS)
     return value.rstrip("/")

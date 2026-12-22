@@ -98,8 +98,9 @@ the name and turns nonprintable characters into spaces.
 
 Workflow requests append their path to the saved URL. A non-string value
 or a literal `?` or `#`, even at the end, makes that URL invalid. In this
-case `connect` refuses before prompting, `done` cannot send an end, and the
-uploader records the failure without sending. `status` shows
+case `connect` refuses before prompting and `done` cannot send an end.
+If tracing is on and a workflow key is saved, the uploader records the error
+when the next hook attempts an upload. `status` shows
 `invalid API address` and exits normally. Run `se auth --url https://<site>/api/ge`
 again to correct the address.
 

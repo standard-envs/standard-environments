@@ -279,7 +279,9 @@ Workflow tracing is not supported on Windows yet. `se workflow status`
 shows the connection, API address (or `not signed in`), last sent batch
 and last uploader error. The displayed address omits the username and password.
 The saved URL must be text without a query (`?`) or fragment (`#`). Otherwise
-`connect` exits 1 before asking for the key, and the uploader records an error.
+`connect` exits 1 before asking for the key. If tracing is on and a workflow
+key is saved, the uploader records the error when the next hook attempts
+an upload.
 If status shows `invalid API address`, sign in again with
 `se auth --url https://<site>/api/ge`.
 A project without a saved workflow key is off.
