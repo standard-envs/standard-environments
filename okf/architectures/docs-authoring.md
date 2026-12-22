@@ -205,6 +205,10 @@ Its runs list and bounds paragraphs (`tasks-agent-traces-runs-p` and
 paging, live updates without timers, the owner-only End run confirmation (closing the run
 here without stopping the agent; later steps are saved and the run stays ended), and the
 CLI's `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`, and `se workflow done` behavior.
+Its sessions paragraph (`tasks-agent-traces-live-run-sessions-p`) says the open session's
+cost shows in the transcript header, marked estimated, that the server estimates a
+batch that names no cost of its own, that a cost the client sends is shown as sent, and
+that it is left out when a step's model or usage has no price and the client sent none.
 
 The Analyze guide's `analyze-se-analyze-ownership` explains how rows load histories together and match reports by job and trial selection (STA-1242).
 

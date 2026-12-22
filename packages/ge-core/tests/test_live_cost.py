@@ -130,6 +130,157 @@ def test_invalid_pricing_output_is_unpriced(monkeypatch, priced_parts) -> None:
     )
 
 
+def _writes(
+    model: str, written: int, *, hour: int = 0, prompt: int | None = None
+) -> float | None:
+    """Price one step whose whole prompt was cache-written, as the projector counts
+    it."""
+    return live_cost.estimate_live_cost(
+        model,
+        {
+            "input_tokens": prompt if prompt is not None else written,
+            "output_tokens": 0,
+            "cache_write_input_tokens": written,
+            "cached_input_tokens": 0,
+            "cache_write_1h_input_tokens": hour,
+        },
+    )
+
+
+def test_cache_writes_are_charged_once() -> None:
+    """10,000 tokens all written to cache cost the 5-minute write rate, not that plus
+    input."""
+    assert _writes("claude-sonnet-5-6", 10_000) == pytest.approx(0.025)
+
+
+def test_a_model_without_a_one_hour_rate_is_unpriced(monkeypatch) -> None:
+    """A 1-hour count for a bundled model whose entry has no 1-hour rate prices
+    nothing."""
+    entry = dict(live_cost.litellm.model_cost["claude-haiku-5-5"])
+    entry.pop("cache_creation_input_token_cost_above_1hr", None)
+    monkeypatch.setitem(live_cost.litellm.model_cost, "claude-haiku-5-5", entry)
+
+    assert _writes("claude-haiku-5-5", 1_000, hour=1_000) is None
+
+
+def test_a_long_prompt_keeps_its_higher_rate_when_written_for_an_hour() -> None:
+    """150,000 tokens written to the 1-hour cache cost LiteLLM's own long-prompt
+    answer."""
+    assert _writes("claude-haiku-5-5", 150_000, hour=150_000, prompt=150_000) == (
+        pytest.approx(0.15)
+    )
+    assert _writes("claude-haiku-5-5", 100_000, hour=100_000, prompt=150_000) == (
+        pytest.approx(0.125)
+    )
+
+
+def test_a_one_hour_count_above_the_cache_writes_prices_nothing() -> None:
+    """More 1-hour writes than cache writes has no price, on both branches."""
+    assert _writes("claude-haiku-5-5", 100, hour=300) is None
+    assert _writes("claude-sonnet-5-6", 100, hour=300) is None
+
+
+def test_one_hour_cache_writes_use_their_own_rate() -> None:
+    """10,000 tokens written for one hour cost the 1-hour rate the bundled list
+    carries."""
+    assert _writes("claude-haiku-5-5", 10_000, hour=10_000) == pytest.approx(0.002)
+
+
+def test_a_region_prefix_keeps_the_lists_multiplier() -> None:
+    """eu. is 1.1x, like us., eu., apac., jp. and au. on the bundled Sonnet 5.5
+    entry."""
+    assert _writes("eu.anthropic.claude-sonnet-5-6", 10_000) == pytest.approx(0.0275)
+
+
+def test_an_inference_profile_arn_prices_its_model() -> None:
+    """The profile id inside the ARN is priced, here the us. form at 1.1x."""
+    assert _writes(
+        "arn:aws:bedrock:us-east-1:123:inference-profile/us.anthropic.claude-sonnet-5-6",
+        10_000,
+    ) == pytest.approx(0.0275)
+
+
+def test_current_claude_prices_by_kind_and_region() -> None:
+    """Sonnet 5.6 is absent from the bundled list and priced from the published table,
+    with the us. Bedrock form at 1.1x and a 1-hour cache write at its own rate."""
+    # The projector's prompt count holds fresh, cached and written tokens together.
+    usage = {
+        "input_tokens": 2_000_000,
+        "output_tokens": 1_000_000,
+        "cache_write_input_tokens": 1_000_000,
+        "cached_input_tokens": 500_000,
+        "cache_write_1h_input_tokens": 400_000,
+    }
+
+    # 500k fresh input, 600k 5-minute writes, 400k 1-hour writes, 500k reads.
+    assert live_cost.estimate_live_cost("claude-sonnet-5-6", usage) == pytest.approx(
+        0.5 * 2 + 1 * 10 + 0.6 * 2.5 + 0.4 * 4 + 0.5 * 0.1
+    )
+    assert live_cost.estimate_live_cost(
+        "us.anthropic.claude-sonnet-5-6", usage
+    ) == pytest.approx((0.5 * 2 + 1 * 10 + 0.6 * 2.5 + 0.4 * 4 + 0.5 * 0.1) * 1.1)
+    assert live_cost.estimate_live_cost(
+        "global.anthropic.claude-opus-5-6", usage
+    ) == pytest.approx(0.5 * 4 + 1 * 20 + 0.6 * 5 + 0.4 * 8 + 0.5 * 0.2)
+    assert live_cost.estimate_live_cost(
+        "arn:aws:bedrock:us-east-1:123:inference-profile/us.anthropic.claude-haiku-5-5",
+        {"input_tokens": 1_000_000, "output_tokens": 0},
+    ) == pytest.approx(0.55)
+
+
+def test_bundled_price_wins_over_the_published_table(monkeypatch) -> None:
+    """A model the bundled list prices keeps that price once the list gains it."""
+    monkeypatch.setitem(
+        live_cost._CURRENT_CLAUDE_PRICES, "gpt-5-mini", (9.0, 9.0, 9.0, 9.0, 9.0)
+    )
+
+    assert live_cost.estimate_live_cost(
+        "gpt-5-mini", {"input_tokens": 1_000_000, "output_tokens": 0}
+    ) == pytest.approx(0.25)
+
+
+def test_an_anthropic_slash_name_uses_the_published_price() -> None:
+    """anthropic/<model> gets the published price; another provider stays unpriced."""
+    usage = {"input_tokens": 1_000_000, "output_tokens": 0}
+    assert live_cost.estimate_live_cost(
+        "anthropic/claude-sonnet-5-6", usage
+    ) == pytest.approx(2.0)
+    assert live_cost.estimate_live_cost("other/claude-sonnet-5-6", usage) is None
+
+
+def test_the_bundled_list_wins_for_an_anthropic_slash_name(monkeypatch) -> None:
+    """Once the bundled list has the model, anthropic/<model> takes its price."""
+    monkeypatch.setitem(
+        live_cost.litellm.model_cost,
+        "claude-sonnet-5-6",
+        {"input_cost_per_token": 9.0, "litellm_provider": "anthropic"},
+    )
+
+    assert live_cost.estimate_live_cost(
+        "anthropic/claude-sonnet-5-6", {"input_tokens": 1_000, "output_tokens": 0}
+    ) == pytest.approx(9_000)
+
+
+def test_a_bedrock_slash_name_keeps_the_region_price() -> None:
+    """bedrock/<region form> costs the same as the region form on its own."""
+    usage = {"input_tokens": 1_000_000, "output_tokens": 0}
+    assert live_cost.estimate_live_cost(
+        "bedrock/us.anthropic.claude-sonnet-5-6", usage
+    ) == live_cost.estimate_live_cost("us.anthropic.claude-sonnet-5-6", usage)
+
+
+def test_cached_and_written_tokens_above_the_input_total_price_nothing() -> None:
+    """Cached plus written tokens past the input total has no price, on both paths."""
+    usage = {
+        "input_tokens": 100,
+        "output_tokens": 0,
+        "cached_input_tokens": 60,
+        "cache_write_input_tokens": 60,
+    }
+    assert live_cost.estimate_live_cost("claude-haiku-5-5", usage) is None
+    assert live_cost.estimate_live_cost("claude-sonnet-5-6", usage) is None
+
+
 def test_unknown_model_is_unpriced() -> None:
     assert (
         live_cost.estimate_live_cost(

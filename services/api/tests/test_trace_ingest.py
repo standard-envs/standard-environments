@@ -272,6 +272,259 @@ async def _names(store: LocalNamedObjectStore) -> list[str]:
     return [name.rsplit("/", 1)[-1] async for name in store.names("")]
 
 
+def _priced_step(step_id: int, model: str) -> dict[str, Any]:
+    """An agent step whose usage the published table can price."""
+    return {
+        "step_id": step_id,
+        "source": "agent",
+        "model_name": model,
+        "message": "ok",
+        "metrics": {
+            "prompt_tokens": 1_000_000,
+            "completion_tokens": 0,
+            "cached_tokens": 0,
+            "extra": {"cache_creation_input_tokens": 0},
+        },
+    }
+
+
+@pytest.mark.parametrize("creation", [["writes"], "writes", 5])
+def test_a_cache_creation_that_is_not_an_object_has_no_price(creation: Any) -> None:
+    """A cache_creation that is present but not an object prices nothing."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    step["metrics"]["extra"]["cache_creation_input_tokens"] = 10_000
+    step["metrics"]["extra"]["cache_creation"] = creation
+    assert trace_ingest._step_cost(step) is None
+
+
+@pytest.mark.parametrize("creation", [None, "missing"])
+def test_a_missing_cache_creation_keeps_the_five_minute_price(creation: Any) -> None:
+    """No cache_creation, or a null one, prices the writes at the 5-minute rate."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    step["metrics"]["prompt_tokens"] = 10_000
+    step["metrics"]["extra"]["cache_creation_input_tokens"] = 10_000
+    if creation is None:
+        step["metrics"]["extra"]["cache_creation"] = None
+    assert trace_ingest._step_cost(step) == pytest.approx(0.025)
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        "prompt_tokens",
+        "completion_tokens",
+        "cached_tokens",
+        "cache_creation_input_tokens",
+        "ephemeral_1h_input_tokens",
+    ],
+)
+def test_a_usage_count_that_is_a_string_has_no_price(place: str) -> None:
+    """A count named as a string is unknown usage, so the step has no price."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    if place == "ephemeral_1h_input_tokens":
+        step["metrics"]["extra"]["cache_creation"] = {place: "10"}
+    elif place == "cache_creation_input_tokens":
+        step["metrics"]["extra"][place] = "10"
+    else:
+        step["metrics"][place] = "10"
+    assert trace_ingest._step_cost(step) is None
+
+
+async def test_a_session_is_priced_per_step_and_blanked_by_one_unpriced(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A user step costs nothing, each agent step adds its own model's price, and one
+    unpriced step clears the figure for good."""
+    user = _batch(1, 1)
+    user.steps[0]["source"] = "user"
+    await _add(database, store, user)
+    row = database.session
+    assert row is not None and row.estimated_cost_usd == 0.0
+
+    await _add(
+        database,
+        store,
+        SessionBatch(
+            run="r",
+            cli="claude-code",
+            session="s",
+            batch=2,
+            steps=[_priced_step(2, "claude-sonnet-5-6")],
+        ),
+    )
+    assert row.estimated_cost_usd == pytest.approx(2.0)
+
+    await _add(database, store, _batch(3, 3))
+    assert row.estimated_cost_usd is None
+
+    await _add(
+        database,
+        store,
+        SessionBatch(
+            run="r",
+            cli="claude-code",
+            session="s",
+            batch=4,
+            steps=[_priced_step(4, "claude-sonnet-5-6")],
+        ),
+    )
+    assert row.estimated_cost_usd is None
+
+
+async def test_a_session_with_steps_and_no_figure_stays_empty(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A session that stored batches before it had a figure stays empty after one
+    priced batch."""
+    await _add(database, store, _batch(1, 1))
+    row = database.session
+    assert row is not None
+    row.estimated_cost_usd = None
+    await _add(
+        database,
+        store,
+        SessionBatch(
+            run="r",
+            cli="claude-code",
+            session="s",
+            batch=2,
+            steps=[_priced_step(2, "claude-sonnet-5-6")],
+        ),
+    )
+    assert row.estimated_cost_usd is None
+
+
+async def test_a_cache_creation_without_an_hour_count_still_prices(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A cache_creation dict that names no 1-hour writes prices the 5-minute rate."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    step["metrics"]["prompt_tokens"] = 10_000
+    step["metrics"]["extra"]["cache_creation_input_tokens"] = 10_000
+    step["metrics"]["extra"]["cache_creation"] = {"ephemeral_5m_input_tokens": 10_000}
+    await _add(
+        database,
+        store,
+        SessionBatch(run="r", cli="claude-code", session="s", batch=1, steps=[step]),
+    )
+    row = database.session
+    # 10,000 tokens at the 5-minute write rate of $2.50 per million.
+    assert row is not None and row.estimated_cost_usd == pytest.approx(0.025)
+
+
+async def test_a_step_with_no_extra_and_no_cached_tokens_prices_its_input(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A missing extra and a missing cached_tokens both count as nothing cached."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    del step["metrics"]["extra"]
+    del step["metrics"]["cached_tokens"]
+    await _add(
+        database,
+        store,
+        SessionBatch(run="r", cli="claude-code", session="s", batch=1, steps=[step]),
+    )
+    row = database.session
+    # 1,000,000 input tokens at $2 per million.
+    assert row is not None and row.estimated_cost_usd == pytest.approx(2.0)
+
+
+async def test_an_extra_that_is_not_a_dict_leaves_the_step_unpriced(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """An extra that is present but not a mapping has no price."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    step["metrics"]["extra"] = "notes"
+    await _add(
+        database,
+        store,
+        SessionBatch(run="r", cli="claude-code", session="s", batch=1, steps=[step]),
+    )
+    row = database.session
+    assert row is not None and row.estimated_cost_usd is None
+
+
+async def test_the_projectors_cache_writes_are_priced_at_the_write_rate(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """The metrics the shared projector writes are priced at the 5-minute write rate."""
+    from ge_cli_core.universal_projection import _metrics
+
+    step = {
+        "step_id": 1,
+        "source": "agent",
+        "model_name": "claude-sonnet-5-6",
+        "message": "ok",
+        "metrics": _metrics(
+            {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 10_000,
+                "output_tokens": 0,
+            }
+        ),
+    }
+    await _add(
+        database,
+        store,
+        SessionBatch(run="r", cli="claude-code", session="s", batch=1, steps=[step]),
+    )
+    row = database.session
+    # 10,000 cache-write tokens at $2.50 per million.
+    assert row is not None and row.estimated_cost_usd == pytest.approx(0.025)
+
+
+async def test_a_batch_whose_prices_overflow_leaves_the_session_empty(
+    database: Database, store: LocalNamedObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two finite step prices that add past the largest finite float price nothing."""
+    monkeypatch.setattr(trace_ingest, "estimate_live_cost", lambda *_a, **_k: 1e308)
+    await _add(
+        database,
+        store,
+        SessionBatch(
+            run="r",
+            cli="claude-code",
+            session="s",
+            batch=1,
+            steps=[
+                _priced_step(1, "claude-sonnet-5-6"),
+                _priced_step(2, "claude-sonnet-5-6"),
+            ],
+        ),
+    )
+    row = database.session
+    assert row is not None and row.estimated_cost_usd is None
+
+
+async def test_a_repeated_batch_adds_its_cost_once(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """Sending batch 2 again stores nothing and leaves the cost where it was."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    await _add(
+        database,
+        store,
+        SessionBatch(run="r", cli="claude-code", session="s", batch=1, steps=[step]),
+    )
+    again = await _add(
+        database,
+        store,
+        SessionBatch(run="r", cli="claude-code", session="s", batch=1, steps=[step]),
+    )
+    row = database.session
+    assert again.stored is False
+    assert row is not None and row.estimated_cost_usd == pytest.approx(2.0)
+
+
+async def test_a_cost_the_client_sends_wins(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """The batch's own estimated cost is stored in place of the priced steps."""
+    await _add(database, store, _batch(1, 1, estimated_cost_usd=0.42))
+    row = database.session
+    assert row is not None and row.estimated_cost_usd == pytest.approx(0.42)
+
+
 async def test_a_crash_before_the_row_takes_steps_from_the_stored_object(
     database: Database, store: LocalNamedObjectStore
 ) -> None:
