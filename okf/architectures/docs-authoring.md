@@ -150,7 +150,7 @@ The half rule (2026-12-22, STA-1218) is stated in full once per guide: in the An
 The Analyze guide's `analyze-metrics-export` paragraph lists the files Export CSV downloads and which attempts their summaries leave out (STA-1228).
 The `analyze-metrics-export-figures` paragraph after it says which tasks each summary figure rests on, when the figures over rounds are empty, and what sets k (STA-1299).
 The Analyze guide's `analyze-behaviour-p` paragraph says what Tool calls and MCP calls count, when two spellings of an MCP server share a row in Tools called, which measures a board that mixes harnesses leaves out, and that Tool mix keeps the lineup's order there (STA-1232).
-That paragraph and `analyze-time-p` also say that By task opens on a task whose bars differ, and which measures the drawn run groups leave out (STA-1302).
+`analyze-time-p` also says that By task opens on a task whose bars differ, and `analyze-behaviour-p` and `analyze-time-first-token` say which measures the drawn run groups leave out (STA-1302).
 The Campaigns guide explains when an expired pledge quote is checked again,
 that the quote includes the token bound plus one request fee for each trial and
 that model calls inside a trial sit outside that bound, that an older pledge
