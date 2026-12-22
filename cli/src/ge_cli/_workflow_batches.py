@@ -57,10 +57,10 @@ class Destination:
         try:
             return self.client.post(
                 f"{self.url}/{route}",
-                headers={"Authorization": f"Bearer {self.key}"},
+                headers=state.workflow_headers(self.key),
                 json=body,
             )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             raise UploadFailed(f"network error sending {route}") from exc
 
 

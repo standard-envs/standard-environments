@@ -196,11 +196,16 @@ def _enqueue(
         except _push.PushRefused:
             lead.error(UploadFailed("not signed in: run se auth"))
             return
+        try:
+            url = state.workflow_url(login.url, workflow)
+        except _push.PushRefused as exc:
+            lead.error(UploadFailed(str(exc)))
+            return
         materials = credential_materials(login.key, key)
         with _push.client() as client:
             target = Destination(
                 client,
-                f"{login.url}/workflows/{workflow}",
+                url,
                 key,
                 Scrubber(value for value in materials if has_credential_shape(value)),
                 resolved,

@@ -18,6 +18,8 @@ sources:
   - "services/api/src/ge_api/routers/workflows.py"
   - "services/api/src/ge_api/services/trace_ingest.py"
   - "services/api/src/ge_api/services/trace_reads.py"
+  - "cli/src/ge_cli/_workflow.py"
+  - "cli/src/ge_cli/_workflow_state.py"
   - "packages/ge-core/src/ge_core/live_relay.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/zero/src/schema.ts"
@@ -40,6 +42,7 @@ Accepted (2026-12-21; amended 2026-12-22). Built across the STA-1104 ticket sequ
 the folder rule for owners of any role landed in STA-1136, the `api_keys.workflow_id` mapping
 and its Zero and Settings reads in STA-1138, the run and session tables, both write routes
 and batch storage in STA-1139, and the three workflow read and session SSE routes in STA-1209.
+STA-1243 adds the workflow connection check.
 The remaining components described below are decided design to be implemented and updated here
 by their tickets (STA-1137, STA-1140 through STA-1148, STA-1207 through STA-1208).
 
@@ -102,7 +105,11 @@ and trace-to-skill without slowing the single-process API.
    STA-1141, STA-1208).** The step projectors move into `ge_cli_core` so the user's
    machine parses, masks, and builds ATIF steps; the single-process API never parses
    transcripts. The CLI group is `se workflow` (`connect`, `hook`, `done`, `status`,
-   `off`), leaving `se trace` for gateway call records. The project config file holds
+   `off`), leaving `se trace` for gateway call records. Before saving a connection,
+   `se workflow connect` calls `GET /workflows/{workflow_id}` with the workflow key
+   at the address saved by `se auth`. A failed check preserves the previous connection.
+   Success prints the workflow name, ID and address. `status` also shows that address.
+   The project config file holds
    only the workflow id (safe to commit); the key stays in the user's `se` config folder
    and the server URL comes only from their `se` login so a cloned repo cannot redirect
    traces. Hooks detach immediately, coalesce changes within a second, and run no
@@ -129,6 +136,9 @@ and trace-to-skill without slowing the single-process API.
      Ending on the page leaves that local checkpoint unchanged.
 6. **Live ingest, placement, storage, and transfer metering (ingest, `live/` batches and
    metering implemented in STA-1139, deletion in STA-1207, conversion planned for STA-1144).**
+   - `GET /workflows/{workflow_id}` returns the ID and name using the same key check as
+     batch uploads. After authentication, a missing workflow, an unmapped or mismatched
+     key and a browser session without a key receive the same 403.
    - `POST /workflows/{workflow_id}/batches` and `POST /workflows/{workflow_id}/end`
      accept an SE key whose `api_keys.workflow_id` equals the path `workflow_id` (any
      other key gets 403; `end` also accepts the workflow owner's browser session). The

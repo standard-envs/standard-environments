@@ -68,6 +68,13 @@ class BatchRefusalRead(BaseModel):
     detail: BatchRefusal
 
 
+class WorkflowConnectionRead(BaseModel):
+    """The workflow a key belongs to, proved before `se workflow connect` saves."""
+
+    workflow_id: UUID
+    name: str
+
+
 _REFUSALS: dict[int | str, dict[str, Any]] = {
     403: {"description": "The key belongs to no workflow, or to another one"},
 }
@@ -106,6 +113,28 @@ async def _batch_body(request: Request) -> bytes:
             raise _too_large()
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+@router.get(
+    "/{workflow_id}",
+    response_model=WorkflowConnectionRead,
+    responses=_REFUSALS,
+    summary="Verify a workflow API key and return its workflow's id and name",
+)
+async def check_workflow_connection(
+    workflow_id: UUID,
+    request: Request,
+    _principal: CurrentUser,
+    session: DbSession,
+) -> WorkflowConnectionRead:
+    """Prove the request's SE key belongs to this workflow and return its name."""
+    await _require_workflow_key(session, request, workflow_id)
+    name = await session.scalar(
+        sa.select(TraceFolder.name).where(TraceFolder.folder_id == workflow_id)
+    )
+    if name is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, _NOT_THIS_WORKFLOW)
+    return WorkflowConnectionRead(workflow_id=workflow_id, name=name)
 
 
 @router.post(

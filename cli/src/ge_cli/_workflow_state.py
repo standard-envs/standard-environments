@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from ge_cli import _push
@@ -164,6 +165,45 @@ def reset_time(periods: TracingPeriods) -> float | None:
 def key_path(workflow_id: str) -> Path:
     """Return the private key file for a normalized workflow UUID."""
     return home() / "keys" / workflow_id
+
+
+_INVALID_ADDRESS = "invalid API address"
+
+
+def _workflow_base_url(value: object) -> str:
+    """Require text without query or fragment delimiters and trim trailing slashes."""
+    if not isinstance(value, str) or "?" in value or "#" in value:
+        raise _push.PushRefused(_INVALID_ADDRESS)
+    return value.rstrip("/")
+
+
+def display_address(base_url: object) -> str:
+    """Show the API host, port and path without userinfo."""
+    try:
+        parts = urlsplit(_workflow_base_url(base_url))
+    except (_push.PushRefused, ValueError):
+        return _INVALID_ADDRESS
+    if not parts.hostname:
+        return _INVALID_ADDRESS
+    return parts._replace(netloc=parts.netloc.rpartition("@")[2]).geturl()
+
+
+def workflow_url(base_url: object, workflow_id: str) -> str:
+    """Validate *base_url* and return the workflow endpoint URL."""
+    address = _workflow_base_url(base_url)
+    try:
+        _push.check_url(address)
+    except _push.PushRefused as exc:
+        message = str(exc).replace(address, display_address(address), 1)
+        raise _push.PushRefused(message) from exc
+    except ValueError as exc:
+        raise _push.PushRefused(_INVALID_ADDRESS) from exc
+    return f"{address}/workflows/{workflow_id}"
+
+
+def workflow_headers(key: str) -> dict[str, str]:
+    """Return the bearer authorization header for a workflow API key."""
+    return {"Authorization": f"Bearer {key}"}
 
 
 def sessions(project: Path, workflow_id: str) -> list[tuple[Path, dict[str, Any]]]:

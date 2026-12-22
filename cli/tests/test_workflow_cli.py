@@ -4,11 +4,40 @@ import json
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 from typer.testing import CliRunner
 
 from ge_cli.main import app
 
 WORKFLOW_ID = "12345678-1234-4234-8234-123456789abc"
+API_URL = "https://example.test/api/ge"
+
+
+def _stub_connect_api(
+    monkeypatch,
+    *,
+    url: str = API_URL,
+    save: bool = True,
+    name: str = "Demo",
+) -> None:
+    """Provide a CLI login and stub `GET /workflows/{id}` to return *name*."""
+    import httpx
+
+    from ge_cli import _push
+
+    login = _push.Login(url=url, key="login-secret")
+    if save:
+        _push.save_login(login)
+    else:
+        monkeypatch.setattr(_push, "load_login", lambda: login)
+
+    def handler(_request):
+        """Return verified metadata for the test workflow."""
+        return httpx.Response(200, json={"workflow_id": WORKFLOW_ID, "name": name})
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
 
 
 def test_connect_keeps_key_out_of_project(tmp_path, monkeypatch):
@@ -18,10 +47,12 @@ def test_connect_keeps_key_out_of_project(tmp_path, monkeypatch):
     project.mkdir()
     monkeypatch.chdir(project)
     monkeypatch.setenv("SE_CONFIG_HOME", str(config))
+    _stub_connect_api(monkeypatch)
     result = CliRunner().invoke(
         app, ["workflow", "connect", WORKFLOW_ID], input="private-key\n"
     )
     assert result.exit_code == 0, result.output
+    assert "Demo" in result.output and API_URL in result.output
     assert json.loads((project / ".se" / "workflow.json").read_text()) == {
         "workflow_id": str(UUID(WORKFLOW_ID))
     }
@@ -46,6 +77,7 @@ def test_off_preserves_project_and_connect_reenables(tmp_path, monkeypatch):
     project.mkdir()
     monkeypatch.chdir(project)
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    _stub_connect_api(monkeypatch)
     runner = CliRunner()
     assert (
         runner.invoke(
@@ -73,6 +105,7 @@ def test_connect_refuses_a_key_file_symlink(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    _stub_connect_api(monkeypatch)
     target = tmp_path / "target"
     target.write_text("untouched")
     path = _workflow_state.key_path(WORKFLOW_ID)
@@ -97,6 +130,7 @@ def test_done_uses_last_sent_session_and_workflow_key(tmp_path, monkeypatch):
     monkeypatch.chdir(project)
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv("SE_WORKFLOW_RUN", raising=False)
+    _stub_connect_api(monkeypatch)
     runner = CliRunner()
     assert (
         runner.invoke(
@@ -229,6 +263,7 @@ def test_done_missing_run_never_contacts_server(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv("SE_WORKFLOW_RUN", raising=False)
+    _stub_connect_api(monkeypatch, url="https://example.test")
     runner = CliRunner()
     assert (
         runner.invoke(
@@ -275,6 +310,7 @@ def test_status_does_not_print_workflow_key_from_error(tmp_path, monkeypatch):
     project.mkdir()
     monkeypatch.chdir(project)
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    _stub_connect_api(monkeypatch)
     runner = CliRunner()
     assert (
         runner.invoke(
@@ -348,6 +384,7 @@ def test_done_uses_named_run_and_404_is_finished(tmp_path, monkeypatch):
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("SE_WORKFLOW_RUN", "explicit")
     monkeypatch.setenv("SE_WORKFLOW_LANE", "team-lane")
+    _stub_connect_api(monkeypatch, url="https://example.test")
     runner = CliRunner()
     assert (
         runner.invoke(
@@ -390,6 +427,7 @@ def test_connect_refuses_linked_project_directory_before_writing(tmp_path, monke
     (project / ".se").symlink_to(target, target_is_directory=True)
     monkeypatch.chdir(project)
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    _stub_connect_api(monkeypatch, save=False)
     result = CliRunner().invoke(
         app, ["workflow", "connect", WORKFLOW_ID], input="secret\n"
     )
@@ -408,6 +446,7 @@ def test_connect_refuses_linked_project_file_before_writing(tmp_path, monkeypatc
     (project / ".se" / "workflow.json").symlink_to(target)
     monkeypatch.chdir(project)
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    _stub_connect_api(monkeypatch, save=False)
     result = CliRunner().invoke(
         app, ["workflow", "connect", WORKFLOW_ID], input="secret\n"
     )
@@ -427,6 +466,7 @@ def test_done_sends_lane_for_latest_session(tmp_path, monkeypatch):
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv("SE_WORKFLOW_RUN", raising=False)
     monkeypatch.delenv("SE_WORKFLOW_LANE", raising=False)
+    _stub_connect_api(monkeypatch, url="https://example.test")
     runner = CliRunner()
     assert (
         runner.invoke(
@@ -466,6 +506,7 @@ def test_connect_reads_key_from_stdin_without_prompt(tmp_path, monkeypatch):
     """A noninteractive lane can connect without printing the supplied key."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    _stub_connect_api(monkeypatch)
     result = CliRunner().invoke(
         app, ["workflow", "connect", WORKFLOW_ID, "--key-stdin"], input="secret-value\n"
     )
@@ -590,7 +631,6 @@ def test_connect_reports_unsupported_dir_fd(tmp_path, monkeypatch):
 
 def test_linked_workflow_config_is_refused_for_every_lookup(tmp_path, monkeypatch):
     """Linked configuration cannot escape the project for commands or uploader."""
-    import pytest
 
     from ge_cli import _workflow_state
 
@@ -625,8 +665,7 @@ def test_every_workflow_command_refuses_unsupported_platform_and_hook_is_quiet(
     import os
     import subprocess
     import sys
-
-    import pytest
+    from collections.abc import Callable
 
     from ge_cli import _entry, _workflow, _workflow_state
 
@@ -641,6 +680,7 @@ def test_every_workflow_command_refuses_unsupported_platform_and_hook_is_quiet(
     runner = CliRunner()
     assert _workflow.app.registered_commands
     for command in _workflow.app.registered_commands:
+        assert command.callback is not None
         name = command.name or command.callback.__name__.replace("_", "-")
         args = ["workflow", name]
         if name == "connect":
@@ -658,5 +698,336 @@ def test_every_workflow_command_refuses_unsupported_platform_and_hook_is_quiet(
 
     monkeypatch.setattr(subprocess, "Popen", unavailable)
     monkeypatch.setattr(sys, "argv", ["se", "workflow", "hook"])
-    assert _entry.main() is None
+    entrypoint: Callable[[], object] = _entry.main
+    assert entrypoint() is None
     assert capsys.readouterr() == ("", "")
+
+
+def test_connect_verifies_with_server(tmp_path, monkeypatch):
+    """Connect checks the exact workflow URL with its own key before saving."""
+    import httpx
+
+    from ge_cli import _push
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    _push.save_login(_push.Login(url=API_URL + "/", key="login-token"))
+    requests = []
+
+    def accept(request):
+        """Return verified workflow metadata."""
+        requests.append(request)
+        return httpx.Response(
+            200, json={"workflow_id": WORKFLOW_ID, "name": "My Research"}
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    result = CliRunner().invoke(
+        app, ["workflow", "connect", WORKFLOW_ID, "--key-stdin"], input="first-key"
+    )
+    assert result.exit_code == 0, result.output
+    assert (
+        f"Connected workflow My Research ({WORKFLOW_ID}) at {API_URL}" in result.output
+    )
+    assert "first-key" not in result.output
+    [request] = requests
+    assert request.method == "GET"
+    assert str(request.url) == f"{API_URL}/workflows/{WORKFLOW_ID}"
+    assert request.headers["Authorization"] == "Bearer first-key"
+
+
+def test_connect_requires_login_before_prompt(tmp_path, monkeypatch):
+    """A signed-out first connection asks for sign-in without collecting a key."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    result = CliRunner().invoke(app, ["workflow", "connect", WORKFLOW_ID])
+    assert result.exit_code == 1
+    assert "se auth --url" in result.stderr
+    assert "Workflow API key" not in result.output
+    assert not (tmp_path / ".se").exists()
+    assert not (tmp_path / "config").exists()
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("signed-out", "se auth --url"),
+        ("unreachable", f"Could not reach {API_URL}"),
+        (404, "server is too old"),
+        (405, "server is too old"),
+        (302, "server is too old"),
+        ("html", "server is too old"),
+        ("wrong-id", "server is too old"),
+        ("empty-name", "server is too old"),
+        (401, "key was not accepted"),
+        (403, "copy both the workflow ID and key"),
+        (503, "HTTP 503"),
+    ],
+    ids=str,
+)
+def test_connect_refusal_preserves_connection(tmp_path, monkeypatch, case, message):
+    """A refused check leaves the prior workflow, key and off interval intact."""
+    import httpx
+
+    from ge_cli import _push
+    from ge_cli import _workflow_state as state
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    previous = "22345678-1234-4234-8234-123456789abc"
+    config = tmp_path / ".se" / "workflow.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"workflow_id": previous}))
+    saved = state.key_path(previous)
+    saved.parent.mkdir(parents=True)
+    saved.write_text("first-key")
+    marker = state.marker(tmp_path)
+    state.write_state(marker, {"boundaries": [123]})
+    before = {path: path.read_bytes() for path in (config, saved, marker)}
+    if case != "signed-out":
+        _push.save_login(_push.Login(url=API_URL, key="login-token"))
+
+    def refuse(request):
+        """Simulate a network error, incompatible server or rejected request."""
+        if case == "unreachable":
+            raise httpx.ConnectError("RAW_ERROR")
+        if case == "html":
+            return httpx.Response(200, html="<html>RAW_HTML</html>")
+        if case == "wrong-id":
+            return httpx.Response(200, json={"workflow_id": previous, "name": "RAW_ID"})
+        if case == "empty-name":
+            return httpx.Response(200, json={"workflow_id": WORKFLOW_ID, "name": ""})
+        assert isinstance(case, int)
+        return httpx.Response(case, text="RAW_BODY", headers={"location": "/login"})
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(refuse))
+    )
+    result = CliRunner().invoke(
+        app, ["workflow", "connect", WORKFLOW_ID, "--key-stdin"], input="second-key"
+    )
+    assert result.exit_code == 1, result.output
+    assert message in result.stderr
+    assert len(result.output.splitlines()) == 1
+    if message == "server is too old":
+        assert (
+            API_URL in result.output
+            and "not a Standard Environments API" in result.output
+        )
+    assert "second-key" not in result.output and "RAW_" not in result.output
+    assert {path: path.read_bytes() for path in before} == before
+    assert not state.key_path(WORKFLOW_ID).exists()
+    assert not marker.with_suffix(".lock").exists()
+
+
+def test_status_shows_address_or_not_signed_in(tmp_path, monkeypatch):
+    """`se workflow status` shows where batches will be sent."""
+    from ge_cli import _push
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    config = tmp_path / ".se" / "workflow.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"workflow_id": WORKFLOW_ID}))
+    runner = CliRunner()
+
+    without_login = runner.invoke(app, ["workflow", "status"])
+    assert without_login.exit_code == 0, without_login.output
+    assert "Address: not signed in" in without_login.output
+
+    _push.save_login(_push.Login(url="https://platform.example/api/ge", key="secret"))
+    with_login = runner.invoke(app, ["workflow", "status"])
+    assert with_login.exit_code == 0, with_login.output
+    assert "Address: https://platform.example/api/ge" in with_login.output
+
+
+def test_connect_done_and_uploader_refuse_malformed_or_plain_http_urls(
+    tmp_path, monkeypatch
+):
+    """An invalid port or a nonlocal HTTP URL must not cause an upload."""
+    from ge_cli import _push, _workflow_batches, _workflow_state
+    from ge_cli_core.scrubber import Scrubber
+
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    runner = CliRunner()
+
+    # A nonnumeric port fails during URL parsing, before the mock transport.
+    _stub_connect_api(monkeypatch, url="https://example.test:bad/api/ge")
+    bad_connect = runner.invoke(
+        app,
+        ["workflow", "connect", WORKFLOW_ID, "--key-stdin"],
+        input="ge-sk-secret.value\n",
+    )
+    assert bad_connect.exit_code == 1
+    assert "Could not reach https://example.test:bad/api/ge." in bad_connect.output
+    assert "Traceback" not in bad_connect.output
+    assert not (project / ".se" / "workflow.json").exists()
+
+    # Plain HTTP non-loopback URL is refused by shared workflow_url for every caller.
+    with pytest.raises(_push.PushRefused, match="https://"):
+        _workflow_state.workflow_url("http://example.com/api/ge", WORKFLOW_ID)
+
+    # Connect cleanly first, then swap auth.json to plain HTTP for done.
+    _stub_connect_api(monkeypatch)
+    assert (
+        runner.invoke(
+            app,
+            ["workflow", "connect", WORKFLOW_ID, "--key-stdin"],
+            input="ge-sk-secret.value\n",
+        ).exit_code
+        == 0
+    )
+    _workflow_state.write_state(
+        _workflow_state.home() / "sessions" / "s.json",
+        {
+            "project": str(project),
+            "workflow_id": WORKFLOW_ID,
+            "run": "r1",
+            "last_sent_at": "2026-01-01T00:00:00Z",
+        },
+    )
+    _push.save_login(_push.Login(url="http://example.com/api/ge", key="login"))
+    bad_done = runner.invoke(app, ["workflow", "done"])
+    assert bad_done.exit_code == 1
+    assert "https://" in bad_done.output
+
+    with _push.client() as client:
+        dest = _workflow_batches.Destination(
+            client,
+            "https://example.test:bad/api/ge/workflows/" + WORKFLOW_ID,
+            "ge-sk-secret.value",
+            Scrubber(()),
+            project,
+            {"run": "r1"},
+            _workflow_state.off_periods(project),
+        )
+        with pytest.raises(_workflow_batches.UploadFailed, match="network error"):
+            dest.post("batches", {})
+
+
+def test_connect_accepts_nonbreaking_space_and_joined_emoji_workflow_names(
+    tmp_path, monkeypatch
+):
+    """Mac option-space (U+00A0) and joined emoji (U+200D) connect and sanitize."""
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    _stub_connect_api(monkeypatch, name="Team\u00a0\U0001f469\u200d\U0001f4bb")
+    result = CliRunner().invoke(
+        app,
+        ["workflow", "connect", WORKFLOW_ID, "--key-stdin"],
+        input="ge-sk-secret.value\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert "Team" in result.output and API_URL in result.output
+    assert "\u00a0" not in result.output and "\u200d" not in result.output
+    assert json.loads((project / ".se" / "workflow.json").read_text()) == {
+        "workflow_id": WORKFLOW_ID
+    }
+
+
+def test_connect_hides_a_key_echoed_in_the_workflow_name(tmp_path, monkeypatch):
+    """A matching response must not expose the submitted credential in the name."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    _stub_connect_api(monkeypatch, name="Research second-key")
+    result = CliRunner().invoke(
+        app, ["workflow", "connect", WORKFLOW_ID, "--key-stdin"], input="second-key"
+    )
+    assert result.exit_code == 0
+    assert "Research" in result.output
+    assert "second-key" not in result.output
+
+
+@pytest.mark.parametrize(
+    "case", ["connect", "status", "network", "old", "busy", "http"]
+)
+def test_workflow_output_omits_url_credentials(tmp_path, monkeypatch, case):
+    """Keep the API host and path visible without printing private URL components."""
+    import httpx
+
+    from ge_cli import _push
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    scheme = "http" if case == "http" else "https"
+    address = f"{scheme}://example.test:8443/api/ge"
+    private = f"{scheme}://fixture-user:fixture-pass@example.test:8443/api/ge"
+    _push.save_login(_push.Login(url=private, key="login-token"))
+    config = tmp_path / ".se" / "workflow.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"workflow_id": WORKFLOW_ID}))
+
+    def reply(request):
+        """Respond without sending the test URL outside the fixture."""
+        if case == "network":
+            raise httpx.ConnectError("down")
+        if case == "old":
+            return httpx.Response(404)
+        if case == "busy":
+            return httpx.Response(503)
+        return httpx.Response(200, json={"workflow_id": WORKFLOW_ID, "name": "Demo"})
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(reply))
+    )
+    args = ["status"] if case == "status" else ["connect", WORKFLOW_ID, "--key-stdin"]
+    result = CliRunner().invoke(app, ["workflow", *args], input="workflow-key")
+    assert result.exit_code == (0 if case in ("status", "connect") else 1)
+    if "fixture-" in result.output:
+        pytest.fail("printed private URL components")
+    assert address in result.output
+
+
+@pytest.mark.parametrize("command", ["connect", "status"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        42,
+        None,
+        {"url": API_URL},
+        API_URL + "?token=fixture-query",
+        API_URL + "#fixture-fragment",
+        API_URL + "?",
+        API_URL + "#",
+        pytest.param(
+            "https://fixture-user:fixture-pass@example.test:8443/api/ge"
+            "?token=fixture-query#fixture-fragment",
+            id="private-components",
+        ),
+    ],
+)
+def test_workflow_invalid_saved_address(tmp_path, monkeypatch, command, url):
+    """Refuse a damaged or ambiguous API address before asking for a key."""
+    from ge_cli import _push, _workflow_state
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    login = _push.save_login(_push.Login(url=API_URL, key="login-token"))
+    login.write_text(json.dumps({"url": url, "key": "login-token"}))
+    config = tmp_path / ".se" / "workflow.json"
+    config.parent.mkdir()
+    original = json.dumps({"workflow_id": WORKFLOW_ID})
+    config.write_text(original)
+    key = _workflow_state.key_path(WORKFLOW_ID)
+    key.parent.mkdir(parents=True)
+    key.write_text("original-key")
+    monkeypatch.setattr(_push, "client", lambda: pytest.fail("attempted HTTP"))
+
+    args = ["status"] if command == "status" else ["connect", WORKFLOW_ID]
+    result = CliRunner().invoke(app, ["workflow", *args])
+    if command == "connect":
+        assert result.exit_code == 1
+        assert result.output.strip() == "error: invalid API address", result.exception
+    else:
+        assert result.exit_code == 0, result.exception
+        assert "Address: invalid API address" in result.output
+    assert "fixture-" not in result.output
+    assert config.read_text() == original
+    assert key.read_text() == "original-key"
