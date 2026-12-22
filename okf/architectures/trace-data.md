@@ -233,7 +233,9 @@ files are read and links below the chosen root are refused. Children use the
 root conversation as their displayed parent. The log has no reliable call ID
 on its GENERIC results, so results are independent steps. Its prompt and session
 token totals include reported cached input. Stop flushes but
-does not end the run. Without a named run, a new lead conversation starts a new run.
+does not end the run. A canceled reply appears after the next prompt finishes; closing
+Antigravity right after canceling leaves that reply unsent. Without a named run, a new
+lead conversation starts a new run.
 Antigravity hooks keep `SE_WORKFLOW_` variables from their own terminal process, and
 ignore them for a shared server, headless process or unreadable caller. `status` still
 reads `SE_WORKFLOW_ID`; `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.

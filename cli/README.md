@@ -383,7 +383,9 @@ Antigravity folder. Token totals include cached input when the log reports it.
 Tool results with no recorded call link appear separately, and
 subagents show under the session you started. Without a named run, `/clear` starts a
 new run; resume continues the existing session. A Stop does not end the run: use
-`se workflow done` or **End run** on the page. If work spans a tracing switch,
+`se workflow done` or **End run** on the page. A canceled reply appears after your next
+prompt finishes; if you close Antigravity right after canceling, that reply is not sent.
+If work spans a tracing switch,
 sending waits until Antigravity reports that session idle; steps already sent stay,
 and an idle stop while tracing is off also counts. Antigravity records without fractional timestamps
 in the same second as `connect` or `off` are not sent.
