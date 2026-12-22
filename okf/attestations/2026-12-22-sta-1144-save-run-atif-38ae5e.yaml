@@ -89,3 +89,17 @@
   status: pass
   method: "Read trace-data.md:680-696 against _run_lock and _save_run in run_save.py, control_lease.py (whole file), main.py:585-636, 1085-1255 and wind_down, and GatewayCallWork in gateway_routes.py. The rest was not read again."
   details: "Says when two workers can save one run: a dropped control lease, or two deployments on one database."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T20:53:12.172239Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md:3455-3466 and 3674-3685 and docs-authoring.md:212-222 against _summary and _save_run in run_save.py and the guide paragraph tasks-agent-traces-runs-p in tasks.json. The rest of each note was not read."
+  details: "A run with no recorded steps gets no ATIF file and no run.json."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T20:53:12.172239Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md:3455-3466 and 3674-3685 and docs-authoring.md:212-222 against _summary and _save_run in run_save.py and the guide paragraph tasks-agent-traces-runs-p in tasks.json. The rest of each note was not read."
+  details: "A run with no recorded steps gets no ATIF file and no run.json."

@@ -3458,9 +3458,9 @@ The [private workflow bucket](gcp-control-plane.md#live-workflow-traces)
 `<project>-workflow-traces` is reserved for external agents' live runs.
 The API in #4293 names each batch under its workflow, lane and dated run folder,
 `users/<owner>/workflows/<workflow>/<lane>/<YYYY-MM-DD-HHMMSS>-<id8>/live/<session_id>/batches/NNNNNNNN.jsonl`.
-When a run ends, the control worker streams each session's batches into
-`atif/<cli>/<session>.json` and writes `run.json` last in that same folder
-while leaving `live/` intact (STA-1144). A CLI or session name too long for a file
+When a run with recorded steps ends, the control worker streams each session's batches into
+`atif/<cli>/<session>.json`, for each session it can convert, and writes `run.json` last in that
+same folder while leaving `live/` intact (STA-1144). A run with no steps gets neither. A CLI or session name too long for a file
 is saved under its SHA-256, and `run.json` names the path.
 Existing `se traces push` uploads stay in the shared CAS.
 
@@ -3676,9 +3676,9 @@ The import records that store's scope beside its private snapshot digest; the co
   A live workflow run, which a user's own agents send and no lane runs, has a folder of
   named objects under `users/<owner>/workflows/<workflow>/` in the private
   `<project>-workflow-traces` bucket
-  ([trace data](trace-data.md#live-workflow-runs-sta-1139), STA-1139). When the run ends,
-  the control worker streams each session's stored live batches into
-  `atif/<cli>/<session>.json` and writes `run.json` last in that folder while
+  ([trace data](trace-data.md#live-workflow-runs-sta-1139), STA-1139). When a run with
+  recorded steps ends, the control worker streams each session's stored live batches into
+  `atif/<cli>/<session>.json`, for each session it can convert, and writes `run.json` last in that folder while
   keeping `live/` intact (STA-1144).
   Hash-named files are written only through the CAS client; no batch-bucket store exists.
   Run-analysis reports now include `metrics.json`; comparison inputs pin source
