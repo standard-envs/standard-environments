@@ -471,14 +471,14 @@ function installControlledObserver() {
 }
 
 /** Harness exercising `useGradedRunExpansion` across multiple tasks for demand-loading tests. */
-function BulkHarness({ active = true }: { active?: boolean }) {
+function BulkHarness({ active = true, includeHistory = false }: { active?: boolean; includeHistory?: boolean }) {
   const tasks = [
     { id: "task-1", family: "apex-agents/task-1" },
     { id: "task-2", family: "apex-agents/task-2" },
     { id: "task-3", family: "apex-agents/task-3" },
   ];
   const ids = tasks.map((item) => item.id);
-  const graded = useGradedRunExpansion("viewer", ids, ids, active);
+  const graded = useGradedRunExpansion("viewer", ids, ids, active, includeHistory);
   return (
     <div>
       <button type="button" onClick={graded.toggleAll}>
@@ -653,4 +653,58 @@ it("keeps manual eager loading free of deferred placeholder height and focus wra
   const loading = await screen.findByText("loading…");
   expect(loading.closest(".min-h-48")).toBeNull();
   expect(loading.closest("[tabindex='-1']")).toBeNull();
+});
+
+it("suppresses offscreen imported attempts on bulk Show all while keeping manual, intersection and focus eager", async () => {
+  const observer = installControlledObserver();
+  let resolveFocusRuns!: (value: Map<string, ReturnType<typeof page>>) => void;
+  vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (taskIds) => {
+    if (taskIds.includes("task-3")) {
+      return new Promise((resolve) => { resolveFocusRuns = resolve; });
+    }
+    return new Map(taskIds.map((id) => [id, page(0, 1, 1)]));
+  });
+  const history = vi.spyOn(api, "fetchImportedAttempts").mockResolvedValue([]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness includeHistory /></QueryClientProvider>);
+
+  // Manual toggle loads imported attempts immediately even when observer has not intersected.
+  fireEvent.click(screen.getByRole("button", { name: "Toggle task-2" }));
+  await waitFor(() => expect(history).toHaveBeenCalledWith("task-2", expect.anything()));
+  expect(history).toHaveBeenCalledTimes(1);
+
+  // Bulk Show all suppresses imported attempts for offscreen task-1 and task-3.
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  expect(observer.entries).toHaveLength(2);
+  expect(history).not.toHaveBeenCalledWith("task-1", expect.anything());
+  expect(history).not.toHaveBeenCalledWith("task-3", expect.anything());
+
+  // Intersecting task-1 triggers imported attempts only for task-1; task-3 stays suppressed.
+  observer.intersect(0);
+  await waitFor(() => expect(history).toHaveBeenCalledWith("task-1", expect.anything()));
+  expect(history).not.toHaveBeenCalledWith("task-3", expect.anything());
+
+  // Keyboard focus on deferred task-3 triggers imported attempts and preserves focus through delayed load.
+  const deferred3 = screen.getByRole("region", { name: "Graded runs for task task-3" });
+  act(() => { deferred3.focus(); });
+  await waitFor(() => expect(history).toHaveBeenCalledWith("task-3", expect.anything()));
+  expect(await within(screen.getByTestId("row-task-3")).findByText("loading…")).toBeInTheDocument();
+  await act(async () => { resolveFocusRuns(new Map([["task-3", page(0, 1, 1)]])); });
+  const loaded3 = await screen.findByRole("region", { name: "Graded runs for task task-3" });
+  await waitFor(() => expect(within(loaded3).getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
+  expect(loaded3).toHaveFocus();
+});
+
+it("loads imported attempts immediately on bulk Show all when IntersectionObserver is unavailable", async () => {
+  vi.stubGlobal("IntersectionObserver", undefined);
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([]);
+  const history = vi.spyOn(api, "fetchImportedAttempts").mockResolvedValue([]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness includeHistory /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  await waitFor(() => expect(history).toHaveBeenCalledTimes(3));
+  expect(history).toHaveBeenCalledWith("task-1", expect.anything());
+  expect(history).toHaveBeenCalledWith("task-2", expect.anything());
+  expect(history).toHaveBeenCalledWith("task-3", expect.anything());
 });
