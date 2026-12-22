@@ -69,16 +69,21 @@ def test_only_hosted_build_admission_checks_freshness_and_can_cancel() -> None:
     assert "if" not in image_push
 
 
-def _admits(condition: str, context: dict[str, str]) -> bool:
-    """Evaluate a workflow `if` over fixed values as GitHub reads it: a name with no
-    value is null, and comparing a string with null is false."""
-    python = condition.replace("&&", " and ").replace("||", " or ")
+def _evaluate(expression: str, context: dict[str, str]) -> object:
+    """Evaluate a workflow expression over fixed values as GitHub reads it: a name with
+    no value is null, and comparing a string with null is false."""
+    python = expression.replace("&&", " and ").replace("||", " or ")
     python = re.sub(
         r"\b(?:github|vars|needs)(?:\.\w+)+",
         lambda m: f"ctx.get({m.group(0)!r})",
         python,
     )
-    return bool(eval(python, {"__builtins__": {}}, {"ctx": context}))
+    return eval(python, {"__builtins__": {}}, {"ctx": context, "format": str.format})
+
+
+def _admits(condition: str, context: dict[str, str]) -> bool:
+    """Whether a workflow `if` is true over fixed context values."""
+    return bool(_evaluate(condition, context))
 
 
 OWNER, APP, STRANGER = "130847618", "424242", "999"
@@ -163,6 +168,28 @@ def test_build_job_restates_main_so_a_dispatch_from_another_branch_never_builds(
     context = {"needs.pending.outputs.build": built, "github.ref": ref}
 
     assert _admits(build["if"], context) is runs
+
+
+@pytest.mark.parametrize(
+    ("event", "run_id", "group"),
+    [
+        ("workflow_dispatch", "11", "build-images-dispatch"),
+        ("workflow_dispatch", "12", "build-images-dispatch"),
+        ("workflow_run", "11", "build-images-11"),
+        ("workflow_run", "12", "build-images-12"),
+    ],
+)
+def test_dispatched_builds_share_one_queue_and_ci_started_builds_never_wait(
+    event: str, run_id: str, group: str
+) -> None:
+    """Dispatches share one group, so a burst leaves one running and one waiting Build;
+    each CI-started run keeps its own group."""
+    concurrency = _workflow(WORKFLOWS / "build-images.yml")["concurrency"]
+    expression = concurrency["group"].removeprefix("${{").removesuffix("}}")
+    context = {"github.event_name": event, "github.run_id": run_id}
+
+    assert _evaluate(expression.strip(), context) == group
+    assert concurrency["cancel-in-progress"] is False
 
 
 def test_build_images_keeps_its_ci_trigger_and_adds_a_dispatch_with_no_inputs() -> None:

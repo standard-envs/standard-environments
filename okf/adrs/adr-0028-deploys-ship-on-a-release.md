@@ -144,12 +144,16 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    Migrate's guard below passes, ships with the next tick, release or Release now like any
    merge (decision 1). Migrate and Deploy still admit the owner's actor alone and no trust
    policy changes, so a dispatch by the App migrates and deploys nothing. Build's
-   supersession lists only `workflow_run` runs (`deploy_decide.py`), so a dispatched run is
-   not cancelled by a newer one, and one whose tip has moved fails its own admission like a
-   stale CI-started run. A dispatch skips CI's `merged` marker; Migrate's
-   `require-migration-head.sh` still refuses a commit with no successful CI push run. A
-   dispatched Build's `hosted-image-build` record is read as the previous record, like a
-   CI-started run's (`hosted_build_record.py`). Until REPO-SEPARATION PR 04 compares the
+   supersession lists only `workflow_run` runs (`deploy_decide.py`), so it never cancels a
+   running dispatch, and one whose tip has moved fails its own admission like a stale
+   CI-started run. Dispatched Builds share one concurrency group (`build-images-dispatch`,
+   `cancel-in-progress: false`): GitHub keeps one running and one waiting run and replaces
+   the waiting one when a newer arrives, so a burst of private merges queues one Build
+   rather than one per merge, and a CI-started run has a group of its own. A dispatch
+   skips CI's `merged` marker; Migrate's `require-migration-head.sh` still refuses a
+   commit with no successful CI push run. A dispatched Build's `hosted-image-build`
+   record is read as the previous record, like a CI-started run's
+   (`hosted_build_record.py`). Until REPO-SEPARATION PR 04 compares the
    private commit, the `check` step builds nothing for a private-only dispatch, because no
    deployable public path changed since the last release (`pending_decision` in
    `deploy_decide.py`). Releases coalesce: GitHub keeps one waiting run per queue and

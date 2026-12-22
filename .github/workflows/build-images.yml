@@ -12,6 +12,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Dispatches share one group: a burst leaves one Build running and one waiting, and a newer
+# waiting run replaces the older. Each CI-started run has a group of its own.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'build-images-dispatch' || format('build-images-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 permissions:
   actions: read
   contents: read
