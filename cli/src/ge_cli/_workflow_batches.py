@@ -1,0 +1,236 @@
+"""Send a Claude session's projected steps in acknowledged workflow batches."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from ge_cli import _workflow_state as state
+from ge_cli_core.claude_code_projection import project_claude_session
+from ge_cli_core.harbor.safe_read import open_confined_bytes
+from ge_cli_core.scrubber import Scrubber, scrub_structure
+
+
+class UploadFailed(Exception):
+    """A request failed without advancing the local byte cursor."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        """Keep error text local so server responses never reach status."""
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass
+class Destination:
+    """A single hook's private transport and workflow identity."""
+
+    client: httpx.Client
+    url: str
+    key: str
+    mask: Scrubber
+    project: Path
+    run: dict[str, str]
+
+    def post(self, route: str, body: dict[str, Any]) -> httpx.Response:
+        """Send to the login URL while this project is enabled."""
+        if state.marker(self.project).exists():
+            raise UploadFailed("workflow tracing is off")
+        try:
+            return self.client.post(
+                f"{self.url}/{route}",
+                headers={"Authorization": f"Bearer {self.key}"},
+                json=body,
+            )
+        except httpx.HTTPError as exc:
+            raise UploadFailed(f"network error sending {route}") from exc
+
+
+def _refused(route: str, status: int) -> UploadFailed:
+    """Report a refused operation without echoing its response body."""
+    return UploadFailed(f"platform refused {route} ({status})", status)
+
+
+def _tokens(steps: list[dict[str, Any]]) -> int:
+    """Count tokens through the accepted part of a split batch."""
+    return sum(
+        metrics["prompt_tokens"] + (metrics["completion_tokens"] or 0)
+        for step in steps
+        if (metrics := step.get("metrics")) is not None
+    )
+
+
+@dataclass
+class Session:
+    """The acknowledged counters and file checkpoint of a lead or subagent."""
+
+    path: Path
+    file: Path
+    root: Path
+    row: dict[str, Any]
+
+    def read(self) -> bytes:
+        """Read from the last complete piece, retaining pending lines on disk."""
+        with open_confined_bytes(self.file, root=self.root) as stream:
+            stream.seek(self.row["offset"])
+            return stream.read()
+
+    def save(self, **changes: Any) -> None:
+        """Publish counters and their cursor together for status and recovery."""
+        self.row.update(changes)
+        state.write_state(self.path, self.row)
+
+    def error(self, exc: UploadFailed) -> None:
+        """Record a safe diagnostic for se workflow status."""
+        self.save(
+            last_error=dict(
+                at=datetime.now(UTC).isoformat(), status=exc.status, message=str(exc)
+            )
+        )
+
+    def end(self, target: Destination, *, whole_run: bool = False) -> None:
+        """End a session or its implicit run after the final batches."""
+        body = target.run.copy()
+        if not whole_run:
+            body.update(cli=self.row["cli"], session=self.row["session"])
+        response = target.post("end", body)
+        if response.status_code not in (200, 404):
+            raise _refused("end", response.status_code)
+        self.save(last_error=None)
+
+    def send(
+        self, target: Destination, data: bytes, *, final: bool, force: bool
+    ) -> None:
+        """Replay an outstanding request before processing bytes appended since it."""
+        row = self.row
+        while True:
+            pending = row.get("pending")
+            length = pending["length"] if pending else len(data)
+            if length > len(data):
+                raise UploadFailed("transcript shortened during retry")
+            piece = project_claude_session(
+                data[:length],
+                next_step_id=row["base_step"] + 1,
+                subagent=bool(row.get("parent_session")),
+                final=pending["final"] if pending else final,
+                force=pending["force"] if pending else force,
+            )
+            skip = row["last_step_id"] - row["base_step"]
+            steps = piece.steps[skip:]
+            if (
+                not steps
+                and row["last_batch"]
+                and not row.get("reopen")
+                and not pending
+            ):
+                if skip == len(piece.steps) and piece.consumed:
+                    self._advance(piece.consumed, piece.total_tokens)
+                return
+
+            # Save the byte boundary and flags without copying transcript text.
+            request = pending or dict(
+                length=length,
+                final=final,
+                force=force,
+                reopen=row.get("reopen", False),
+                count=len(steps),
+            )
+            count = request["count"]
+            metadata = {
+                name: target.mask(value)
+                for name in ("model_name", "agent_version")
+                if (value := getattr(piece, name))
+            }
+            body = dict(
+                target.run,
+                cli=row["cli"],
+                session=row["session"],
+                seat=row["seat"],
+                parent_session=row.get("parent_session"),
+                batch=row["last_batch"] + 1,
+                reopen=request["reopen"],
+                steps=scrub_structure(steps[:count], target.mask),
+            )
+            if skip <= len(piece.steps):
+                body.update(metadata)
+                body["total_tokens"] = row["base_tokens"] + _tokens(
+                    piece.steps[: skip + count]
+                )
+            self.save(pending=request)
+            response = target.post("batches", body)
+            status = response.status_code
+            if status == 413 and count > 1:
+                self.save(pending={**request, "count": count // 2})
+                continue
+            batch, step, stored = self._receipt(response, body)
+            if status == 200:
+                row.update(last_sent_at=datetime.now(UTC).isoformat(), last_error=None)
+            if stored and request["reopen"]:
+                row["reopen"] = False
+            row.update(last_batch=batch, last_step_id=step, pending=None)
+            if step < row["base_step"]:
+                self.save(offset=0, base_step=0, base_tokens=0)
+                data = self.read()
+                continue
+            if step == piece.next_step_id - 1:
+                self._advance(piece.consumed, piece.total_tokens)
+                data = data[piece.consumed :]
+                if not pending and not row.get("reopen") and batch:
+                    return
+            else:
+                self.save()
+                if (
+                    step > piece.next_step_id - 1
+                    and not pending
+                    and not row.get("reopen")
+                ):
+                    return
+
+    def _receipt(
+        self, response: httpx.Response, body: dict[str, Any]
+    ) -> tuple[int, int, bool]:
+        """Read the authoritative position, including gap and lost-reply recovery."""
+        status = response.status_code
+        row = self.row
+        if status == 413 and len(body["steps"]) == 1:
+            step_body = body["steps"][0]
+            size = len(
+                json.dumps(
+                    step_body, ensure_ascii=False, separators=(",", ":")
+                ).encode()
+            )
+            raise UploadFailed(
+                f"platform refused step {step_body['step_id']} ({size} bytes, 413)",
+                status,
+            )
+        if status not in (200, 409):
+            raise _refused("batch", status)
+        try:
+            receipt = response.json()
+            if status == 409:
+                receipt = receipt["detail"]
+            batch, step = receipt["last_batch"], receipt["last_step_id"]
+            if (
+                type(batch) is not int
+                or type(step) is not int
+                or min(batch, step) < 0
+                or (batch, step) == (row["last_batch"], row["last_step_id"])
+            ):
+                raise ValueError
+            stored = status == 200 and receipt["stored"] is True
+        except (KeyError, TypeError, ValueError) as exc:
+            raise UploadFailed("invalid batch receipt") from exc
+
+        return batch, step, stored
+
+    def _advance(self, consumed: int, tokens: int) -> None:
+        """Advance the byte cursor only when every step in its piece was accepted."""
+        self.save(
+            offset=self.row["offset"] + consumed,
+            base_step=self.row["last_step_id"],
+            base_tokens=self.row["base_tokens"] + tokens,
+        )

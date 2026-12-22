@@ -18,6 +18,8 @@ sources:
   - resource: "cli/src/ge_cli/_entry.py"
   - resource: "cli/src/ge_cli/_workflow.py"
   - resource: "cli/src/ge_cli/_workflow_state.py"
+  - resource: "cli/src/ge_cli/_workflow_upload.py"
+  - resource: "cli/src/ge_cli/_workflow_batches.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
   - resource: "services/api/src/ge_api/db/session.py"
@@ -45,6 +47,7 @@ covers:
   - "cli/tests/test_trace_discovery.py"
   - "cli/tests/test_traces_push.py"
   - "cli/tests/test_traces_cli.py"
+  - "cli/tests/test_workflow_upload.py"
   - "packages/ge-core/tests/test_trace_layout.py"
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
   - "services/api/tests/test_traces.py"
@@ -97,6 +100,28 @@ The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
 its original stdin and inherited environment, with `-P` preventing the project
 directory from being prepended to the module search path; that uploader owns
 session state.
+
+For Claude Code, each child records the hook event before trying the lead's
+waiter lock. One waiter can block on the send lock. It releases the waiter
+lock before collecting the events, so a hook arriving during an upload can
+start the next send. The worker batches events for one second. Each send
+reads the lead file and `agent-*.jsonl` under both `<session>/subagents/`
+and its `workflows/wf_*/` directories. A sidecar's `toolUseId` identifies
+the spawning Agent or Task call. Without a match the parent is the lead.
+
+Steps are masked locally, including exact matches for the workflow key.
+The uploader saves each session's byte position, token count, batch and
+step numbers under the user's workflow config. It retries interrupted
+requests on the next hook, using the saved byte boundary. A 200 or 409
+sets the counters from the receipt. A 413 splits a batch between steps.
+If a single step is refused, status shows its ID and byte size and the
+cursor stays behind that step.
+
+`Stop` and `SubagentStop` flush a completed turn. `SessionEnd` flushes
+remaining turns before ending the implicit run or just its sessions when
+`SE_WORKFLOW_RUN` names a shared run. `SessionStart` with source `resume`
+requests reopening until a new batch is stored. `SE_WORKFLOW_LANE` selects
+the lane for both writes and ends, and `SE_WORKFLOW_SEAT` labels the session.
 
 ## Routes and access
 
@@ -248,8 +273,8 @@ folder and group reads and prints status and lane count. The CLI uses the same f
 ## Session files in the live view
 
 `ge_cli_core.claude_code_projection.project_claude_session` turns a Claude Code session file
-under `~/.claude/projects` into ATIF steps in pieces, for the `se` uploader (STA-1208, not built
-yet). A piece's `consumed` offset stops before a turn that is still pending, so the caller keeps
+under `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects` into ATIF steps in pieces.
+A piece's `consumed` offset stops before a turn that is still pending, so the caller keeps
 that offset and `next_step_id`, and a file fed in pieces gives the same steps as the whole file.
 
 - A turn is returned once a later line closes it.

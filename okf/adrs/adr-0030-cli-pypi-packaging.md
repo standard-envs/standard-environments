@@ -295,7 +295,7 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
 
 ## Step projectors, STA-1137
 
-The `se` uploader (STA-1208, not built yet) turns session logs into steps on the user's machine,
+The `se` uploader turns Claude Code logs into steps on the user's machine,
 so the step projectors, their harness shape rows and the live step models are `ge_cli_core`
 modules, and `ge_core` imports them from there. `ge_core.live_trajectory` imports `fcntl`,
 which Windows lacks, so only its models moved. The Grok projector carries copies of Harbor's

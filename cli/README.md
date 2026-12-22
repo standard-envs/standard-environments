@@ -272,7 +272,16 @@ a saved workflow key is off. Set `SE_WORKFLOW_ID` to a nonempty UUID to use a
 workflow ID without the project file; it overrides the file. `se workflow off`
 stops tracing for this project for your user, and connecting again turns it on.
 
-An agent's `se workflow hook` passes its event to a detached uploader. Set
+Claude Code hooks pass events to `se workflow hook` on stdin. A detached worker
+groups changes for one second. It reads the lead and subagent files under
+`~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`), masks credentials
+locally, and sends completed steps. If the API is unavailable, the next hook
+retries the outstanding batch. Check `se workflow status` for the last error.
+A batch refused for size splits between steps. If one step is too large,
+status gives its ID and size, and upload pauses at that step.
+
+By default the lead session and its subagents share a run. Ending the lead
+flushes their remaining turns and ends that run. Resuming reopens it. Set
 `SE_WORKFLOW_RUN` to group sessions under one run and optionally set
 `SE_WORKFLOW_SEAT` to name a seat and `SE_WORKFLOW_LANE` to select a lane. Run
 `se workflow done` to end the named run;
