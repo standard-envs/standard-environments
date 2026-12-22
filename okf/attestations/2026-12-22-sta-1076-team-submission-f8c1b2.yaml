@@ -9,9 +9,9 @@
   by: "claude/sta-1076-team-submission"
   at: "2026-12-22T09:33:55.265160Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the body in full. Checked the implementation boundary against team_contract.authored_workflow and its two callers, team_submission.add_team_jobs and run_group_lanes.team_lane_refusal. Sizing, wire format and private runtime claims were not re-checked."
-  details: "Admission checks the stored task.toml and stores lineups and seat keys; it creates no contract."
+  details: "Admission checks the stored task.toml and stores lineups and seat keys; it creates no contract.\nRetraction: Named the wrong callers of authored_workflow. The re-read after this record replaces it."
 - note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
   by: "claude/sta-1076-team-submission"
   at: "2026-12-22T09:33:57.814279Z"
@@ -185,3 +185,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Not re-read. Searched the bodies for team-harness, execution_snapshot, comparison fingerprint, freeze_launch_versions and the new request and read fields. The hits cover score display, round replay and the member digest of single-agent groups, which this change keeps."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:38:45.194029Z"
+  kind: reread
+  status: pass
+  method: "Re-read the implementation boundary section. authored_workflow is called by team_contract.team_execution_contracts and team_submission.plan_lineups. add_team_jobs writes the lineups and seat keys; EXECUTION_LANES sets supports_team_harness on neither lane, and team_lane_refusal reads it. The rest of the body was read at the first record; its sizing, wire format and runtime claims were not checked."
+  details: "Admission checks the stored task.toml and stores lineups and seat keys; it creates no contract."

@@ -34,6 +34,7 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     ModelAdmission,
     _declared_run_seconds,
+    _judge_rides_platform_gateway,
     _litellm_byok_intent,
     _platform_gateway_intent,
     _refuse_a_gateway_tier_without_effort,
@@ -98,6 +99,11 @@ class TeamTargetSeat:
     credential_id: UUID | None = None
     gateway: str | None = None
     options: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def key(self) -> tuple[Any, ...]:
+        """What admission checks: a seat that differs only by lineup is checked once."""
+        return self.seat_name, self.cli, self.model, self.credential_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,10 +286,8 @@ class TeamLaunch:
 
     async def _gateway_model(self, seat: TeamTargetSeat, *, own_key: bool) -> str:
         """The model a gateway seat routes to, on the caller's key or the platform's."""
-        lifecycle, user_id = (
-            self.services.gateway_route_lifecycle,
-            self.principal.user_id,
-        )
+        lifecycle = self.services.gateway_route_lifecycle
+        user_id = self.principal.user_id
         if lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
         if own_key and not self.services.settings.cheaperinference_byok_enabled:
@@ -394,31 +398,23 @@ class TeamLaunch:
         """*targets* once each distinct seat passed, with its options as admitted."""
         choices = launch.team_lineup.seats if launch.team_lineup else {}
         admitted: dict[tuple[Any, ...], dict[str, Any]] = {}
-        for seat in (seat for target in targets for seat in target.seats):
-            key = (seat.seat_name, seat.cli, seat.model, seat.credential_id)
-            if key in admitted:
-                continue
-            admitted[key] = {}
+        distinct = {seat.key: seat for target in targets for seat in target.seats}
+        for key, seat in distinct.items():
+            options = admitted[key] = {}
             choice = choices.get(seat.seat_name)
             try:
                 selected = await self._own_key(seat)
                 if isinstance(choice, SeatTarget):
-                    admitted[key] = await self._catalog_options(seat, selected)
+                    options |= await self._catalog_options(seat, selected)
                     # `job_team_seats` has no column of its own for this choice.
                     if choice.compaction is not None:
-                        admitted[key]["compaction"] = choice.compaction
+                        options["compaction"] = choice.compaction
             except (JobSubmissionRefused, CredentialUnusable) as exc:
                 raise RunGroupRefused(f"seat {seat.seat_name!r}: {exc}") from exc
         return tuple(
             replace(
                 target,
-                seats=tuple(
-                    replace(
-                        s,
-                        options=admitted[s.seat_name, s.cli, s.model, s.credential_id],
-                    )
-                    for s in target.seats
-                ),
+                seats=tuple(replace(s, options=admitted[s.key]) for s in target.seats),
             )
             for target in targets
         )
@@ -526,18 +522,10 @@ async def submit_team_jobs(
         gateway_on=context.services.settings.cheaperinference_byok_enabled,
     )
     judge = (env or {}).get("REWARDKIT_JUDGE")
-    # Refuses a judge that rides the agent's gateway route: a team job has none.
-    _platform_gateway_intent(
-        None,
-        registry=None,
-        targets=(),
-        agents=(),
-        models=None,
-        submitted_by=user_id,
-        credential_id=None,
-        litellm_key=None,
-        judge_selector=judge,
-    )
+    if _judge_rides_platform_gateway(judge):
+        raise JobSubmissionRefused(
+            "this judge needs a platform gateway route, which a team run has not got"
+        )
     keys = await context.admission.select(
         context.session,
         user_id=user_id,

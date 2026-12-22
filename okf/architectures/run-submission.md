@@ -5668,10 +5668,10 @@ A launch is also refused when:
 - the judge rides the platform gateway, since a team job has no agent route to share.
 
 `profile_credentials` maps a seat or profile name to a saved key. The key follows that runtime to each seat it
-runs, stays outside the lineup digest, and two names for one runtime must agree on it. A `seats` choice names
-its own `credential_id` instead, which is in the digest. A key must be the caller's and runnable; when Harbor knows the CLI and no
-gateway is used, its provider and kind must fit too. A gateway seat with no key spends the owner's keys unless its
-model is self-hosted, so only the owner may launch or retry it.
+runs, stays outside the lineup digest, and two names for one runtime must agree on it. A `seats` choice names its
+own `credential_id`, which is in the digest. A key must be the caller's and runnable; when Harbor knows the CLI and
+no gateway is used, its provider and kind must fit too. A gateway seat with no key spends the owner's keys unless
+its model is self-hosted, so only the owner may launch or retry it.
 
 `run_group_targets.lineup_digest` and `run_group_team_target_seats` hold the group's lineups;
 `job_team_lineups`, `job_team_seats` and `job_seat_credentials` hold each job's. Rows hold credential IDs, never
