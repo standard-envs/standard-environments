@@ -456,6 +456,26 @@ def test_heuristic_lift_does_not_read_tool_payloads_as_events() -> None:
     assert event.role == "agent"
 
 
+def test_heuristic_lift_keeps_the_words_sent_with_a_call() -> None:
+    """A message and its call both show, and call arguments never read as words."""
+    call = {"id": "c1", "function": {"name": "bash", "arguments": "{}"}}
+    event = universal_projection.heuristic_lift(
+        {"role": "assistant", "content": "Let me check.", "tool_calls": [call]}
+    )
+    assert [c["function_name"] for c in event.calls] == ["bash"]
+    assert event.text == "Let me check."
+
+    event = universal_projection.heuristic_lift(
+        {
+            "type": "tool_call",
+            "toolName": "write",
+            "summary": "Writing the file",
+            "args": {"content": "file body"},
+        }
+    )
+    assert event.text == ""
+
+
 def test_usage_totals_keep_the_keys_the_harness_reports() -> None:
     projector = UniversalProjector()
     lines = [
