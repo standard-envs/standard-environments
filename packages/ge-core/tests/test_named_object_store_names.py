@@ -17,6 +17,7 @@ from google.api_core.exceptions import PreconditionFailed
 from ge_core.gcp_batch.objects import (
     GcsNamedObjectStore,
     LocalNamedObjectStore,
+    NamedObjectMissing,
     NamedObjectStore,
 )
 
@@ -43,14 +44,54 @@ async def test_local_store_lists_names_under_a_prefix_sorted(tmp_path: Path) -> 
     assert isinstance(store, NamedObjectStore)
 
 
-async def test_local_store_refuses_an_escaping_prefix(tmp_path: Path) -> None:
-    store = LocalNamedObjectStore(tmp_path)
-    try:
-        [name async for name in store.names("../")]
-    except ValueError as exc:
-        assert "unsafe object name" in str(exc)
-    else:
-        raise AssertionError("an escaping prefix must be refused")
+# `_path` no longer looks for a leading slash, so only its containment check refuses the
+# last two names: without that check both are accepted and this test fails.
+@pytest.mark.parametrize(
+    "name", ["../", "../bucket-2/a", "a/../b", "/etc/hosts", "{root}-2/a"]
+)
+async def test_local_store_refuses_an_escaping_name(tmp_path: Path, name: str) -> None:
+    """A name that climbs or lands outside the root is refused and no file is written.
+    The last case is a sibling folder whose path begins with the root's own path."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    name = name.format(root=tmp_path / "bucket")
+
+    with pytest.raises(ValueError, match="unsafe object name"):
+        [found async for found in store.names(name)]
+    with pytest.raises(ValueError, match="unsafe object name"):
+        await store.write(name, b"x")
+    assert [file for file in tmp_path.rglob("*") if file.is_file()] == []
+
+
+async def test_a_local_store_on_a_relative_root_lists_what_it_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A root relative to the working folder, `..` included, still holds its names."""
+    (tmp_path / "app").mkdir()
+    monkeypatch.chdir(tmp_path / "app")
+    store = LocalNamedObjectStore(Path("../data"))
+    await store.write("a/1", b"x")
+
+    assert [name async for name in store.names("")] == ["a/1"]
+    assert (tmp_path / "data" / "a" / "1").read_bytes() == b"x"
+
+
+async def test_a_local_store_root_follows_a_symlink_before_a_parent_step(
+    tmp_path: Path,
+) -> None:
+    """`alias/../data` is beside the folder `alias` points to, not beside `alias`."""
+    (tmp_path / "actual" / "child").mkdir(parents=True)
+    (tmp_path / "alias").symlink_to(tmp_path / "actual" / "child")
+    store = LocalNamedObjectStore(tmp_path / "alias" / ".." / "data")
+    await store.write("a/1", b"x")
+
+    assert (tmp_path / "actual" / "data" / "a" / "1").read_bytes() == b"x"
+    assert not (tmp_path / "data").exists()
+
+
+async def test_a_local_store_on_the_filesystem_root_takes_a_plain_name() -> None:
+    """The root `/` already ends in a slash, so its names are looked up, not refused."""
+    with pytest.raises(NamedObjectMissing):
+        await LocalNamedObjectStore(Path("/")).read("no-such-folder/a")
 
 
 class _FakeBlob:

@@ -454,9 +454,8 @@ export function sourceField(
 
 /** The benchmark page a source links to. */
 export function sourceHref(source: BenchmarkSource): string {
-  return source.kind === "dataset"
-    ? `/benchmarks/${source.id}`
-    : `/benchmarks/custom/${source.id}`;
+  const id = encodeURIComponent(source.id);
+  return source.kind === "dataset" ? `/benchmarks/${id}` : `/benchmarks/custom/${id}`;
 }
 
 /** Cache and storage key; a dataset keeps its bare id so existing keys hold. */

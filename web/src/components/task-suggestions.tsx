@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 
+import { withoutComments } from "@/components/analysis-report-layout";
 import { Markdown } from "@/components/ui/markdown";
 import { analysesKey, fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
 import type { ManifestEntry } from "@/data/dataset-client";
@@ -62,7 +63,7 @@ export function TaskSuggestions({ jobId, taskId }: { jobId: string; taskId: stri
         {path === detail.data?.entryFile ? " (summary)" : ""}
       </summary>
       <div className="mt-2 text-[12.5px]">
-        <Markdown images={false}>{file.data.content.replace(/<!--[\s\S]*?-->\s*/g, "")}</Markdown>
+        <Markdown images={false}>{withoutComments(file.data.content)}</Markdown>
         <Link href={`/benchmarks/analyses/${newest.analysisId}`} className="font-mono text-[11px] text-accent underline">
           Open the full analysis
         </Link>

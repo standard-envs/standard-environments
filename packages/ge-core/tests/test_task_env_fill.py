@@ -10,6 +10,7 @@ from __future__ import annotations
 import textwrap
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
@@ -160,7 +161,8 @@ def test_an_api_judge_fill_reaches_the_gateway_verifier_env(tmp_path: Path) -> N
     _, verifier = _channels(tmp_path, spec)
 
     assert verifier.env["REWARDKIT_MODEL"] == judge
-    assert verifier.env["OPENAI_BASE_URL"].startswith("https://gw.example")
+    judge_url = urlsplit(verifier.env["OPENAI_BASE_URL"])
+    assert (judge_url.scheme, judge_url.hostname) == ("https", "gw.example")
     assert verifier.env["OPENAI_API_KEY"] == key
 
 

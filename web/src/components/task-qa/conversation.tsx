@@ -103,6 +103,7 @@ function ConversationExports({ sessionId, artifacts, evidence }: {
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
+  const sessionUrl = `${API_BASE_URL}/task-qa/sessions/${encodeURIComponent(sessionId)}`;
   /** Close the menu on a press outside it. */
   useEffect(() => {
     if (!open) return;
@@ -117,9 +118,9 @@ function ConversationExports({ sessionId, artifacts, evidence }: {
     <details ref={menu} className={styles.exports} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="button-secondary">Export</summary>
       <div className={styles.exportMenu} onClick={() => menu.current?.removeAttribute("open")}>
-        <a href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/export`} download>{evidence ? "Export conversation and evidence" : "Export conversation"}</a>
+        <a href={`${sessionUrl}/export`} download>{evidence ? "Export conversation and evidence" : "Export conversation"}</a>
         {artifacts?.map((artifact, index) => (
-          <a key={artifact.path} download href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/artifacts/${index}`}>
+          <a key={artifact.path} download href={`${sessionUrl}/artifacts/${index}`}>
             {artifact.format.toUpperCase()} trace {index + 1}
             {artifact.atif_status === "failed" && " (ATIF conversion failed)"}
             {artifact.atif_status === "unavailable" && " (ATIF unavailable)"}

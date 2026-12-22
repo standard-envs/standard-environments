@@ -197,7 +197,7 @@ def test_baked_claude_code_task_withholds_setup_hosts_and_keeps_model_hosts(
         verifier_mode=VerifierEnvironmentMode.SHARED,
     )
     assert plan.agent_env_baseline.allowed_hosts == []
-    assert "api.anthropic.com" in plan.agent_phase.allowed_hosts
+    assert {"api.anthropic.com"} <= set(plan.agent_phase.allowed_hosts)
     assert "github.com" not in plan.agent_env_baseline.allowed_hosts
 
 
@@ -878,7 +878,7 @@ def test_submit_sync_writes_empty_setup_hosts_for_baked_cli(tmp_path: Path) -> N
 
     written = yaml.safe_load((runner.job_dir(spec.job_id) / "job.yaml").read_text())
     assert written["environment"]["extra_allowed_hosts"] == []
-    assert "api.anthropic.com" in written["agents"][0]["extra_allowed_hosts"]
+    assert {"api.anthropic.com"} <= set(written["agents"][0]["extra_allowed_hosts"])
 
 
 def test_compose_ignores_yml_and_rejects_dotenv_beside_yaml(tmp_path: Path) -> None:
