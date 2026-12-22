@@ -50,6 +50,8 @@ did not submit it is refused.
 A run row carries the import's own facts in `RunRead.imported`: its trial, label, points,
 version or execution digest, models and comparison key. Spend the import recorded is
 `usage_usd` there and is never added to the run's `cost_usd`.
+A trial summary (`RunTrialSummaryRead.imported`) carries the same record, so a group can show its
+best attempt before the page that lists its run loads.
 
 ## Consequences
 

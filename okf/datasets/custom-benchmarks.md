@@ -2657,8 +2657,9 @@ Imports of one task version and comparison share a row and its pass@k. Only an a
 server counts joins it (`importedComparison`: it still lists its trial, succeeded, and has a reward and a
 pass verdict), so the row's trials match its total. Every other import keeps its own row.
 `familyTotals` folds the same totals from Zero that `task_run_totals` answers over REST. On REST
-alone, when a group's best attempt is on a page not loaded yet, the row shows the server's best
-reward as a decimal and no import spend until that page loads.
+alone, a group's best attempt can be on a page not loaded yet. Its points and spend then come from
+its trial summary (`RunTrialSummaryRead.imported`), and until that read answers the row shows the
+server's best reward as a decimal.
 
 For private imports with no platform credential
 record, the reader matches the recorded agent version, model or seat lineup,

@@ -5337,6 +5337,8 @@ class RunTrialSummaryRead(BaseModel):
     n_output_tokens: int | None = None
     cost_usd: float | None = None
     retained_metrics: RetainedMetricsRead | None = None
+    #: An import's own record, as its run row carries it; null for a hosted trial.
+    imported: ImportedRunRead | None = None
 
 
 class RunTrialSummaryBatchRequest(BaseModel):

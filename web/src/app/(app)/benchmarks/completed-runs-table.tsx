@@ -14,6 +14,7 @@ import {
   configurationTotalKey,
   displayRunModels,
   importedComparison,
+  importedFromWire,
   type ConfigurationTotal,
   type EvaluationConfiguration,
   type Run,
@@ -342,8 +343,10 @@ export function CompletedRunsTable({
             // Only a best trial still being read is loading; a loaded run's missing entry is not recorded.
             const bestLoading = bestId !== null && !evidence && !(bestId in details.summaries)
               && (!bestOwner || Boolean(bestOwner.trialSummariesDeferred));
-            // A group row shows its best attempt's points; a label is about one attempt, so it stays on that trial's row.
-            const imported = !grouped ? first.imported : bestOwner?.imported && { ...bestOwner.imported, label: null };
+            // A group row shows its best attempt's points, from its summary while its run is not loaded;
+            // a label is about one attempt, so it stays on that trial's row.
+            const bestImport = bestOwner ? bestOwner.imported : importedFromWire(evidence?.imported);
+            const imported = !grouped ? first.imported : bestImport && { ...bestImport, label: null };
             const bestUsage = {
               imported,
               retainedMetrics: evidence?.retained_metrics ?? null, costUsd: evidence?.cost_usd ?? null,

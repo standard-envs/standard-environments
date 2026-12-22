@@ -145,3 +145,24 @@
   status: pass
   method: "Read only the sentence on imported grades in the Custom benchmarks and repository guides, against those two guide paragraphs. Not read: the rest of the note."
   details: "The guides now say an owner's imports sit in the task's graded runs and the Runs list."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "agent1/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T07:57:32.228591Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked only the RunRead.imported paragraph and its new trial summary sentence, against imported_run_read in imported_runs.py, read_trial_summaries in runs.py and RunTrialSummaryRead in schemas.py. The other claims were not checked against code."
+  details: "A trial summary carries the import's record too."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent1/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T07:57:34.836565Z"
+  kind: reread
+  status: pass
+  method: "Read only the trial-summaries paragraph (lines 1776-1791), its new imported sentence against read_trial_summaries in runs.py. The batching and cancelling claims were not checked. Not read: the rest of the note."
+  details: "Trial summaries carry imported."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent1/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T07:57:37.455336Z"
+  kind: reread
+  status: pass
+  method: "Read only Private job history (lines 2636-2662), its last paragraph against the group row in completed-runs-table.tsx, importedFromWire in runs-client.ts and read_trial_summaries in runs.py. Not read: the rest of the note."
+  details: "The REST-only limit is gone: a group's best attempt shows its points and spend from its trial summary."

@@ -395,3 +395,47 @@ def test_imported_job_counts_still_require_authoritative_graded_trials():
     assert "dimension = 'reward' AND trial_rewards.status = 'scored'" in reward
     assert "AND NOT (EXISTS" in reward.split("trial_rewards.status = 'scored'", 1)[1]
     assert "trial_rewards.status = 'errored'" in reward
+
+
+async def test_a_trial_summary_carries_its_imports_facts_and_a_hosted_one_none():
+    """A summary read by id says what the import's own run row says; a hosted
+    trial's says nothing."""
+    source = uuid4()
+    imported = _job(_meta(), retry_of_trial_id=source)
+    hosted = _job(None)
+    trials = {uuid4(): imported, uuid4(): hosted}
+    rows = [
+        SimpleNamespace(
+            trial_id=trial_id,
+            started_at=None,
+            finished_at=None,
+            agent_name="team-harness",
+            agent_version=None,
+            model_name="unknown",
+            evaluation_config_digest="sha256:config",
+            cost_usd=None,
+            n_input_tokens=None,
+            n_cache_tokens=None,
+            n_output_tokens=None,
+            metrics=None,
+            efforts=None,
+            kwargs=None,
+            configured_effort=None,
+            imported_history=job.imported_history,
+            retry_of_trial_id=job.retry_of_trial_id,
+            status=job.status,
+        )
+        for trial_id, job in trials.items()
+    ]
+    session = AsyncMock()
+    session.execute.return_value = rows
+    read = await runs.read_trial_summaries(session, list(trials), OWNER)
+    of_import, of_hosted = (read[trial_id].imported for trial_id in trials)
+    assert of_import is not None
+    assert (of_import.earned, of_import.available, of_import.usage_usd) == (4, 5, 11.4)
+    assert (of_import.label, of_import.source_trial_id) == ("regrade", source)
+    assert of_hosted is None
+    # The visibility rules query `job_submissions` themselves, apart from the join.
+    sql = _sql(session.execute.call_args.args[0])
+    assert OWNER_ONLY in sql
+    assert "FROM job_submissions " in sql

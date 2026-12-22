@@ -157,23 +157,6 @@ export const evaluationConfigurationWireSchema = z.object({
   }),
 });
 
-const trialSummaryWireSchema = z.object({
-  started_at: z.string().datetime({ offset: true }).nullable(),
-  finished_at: z.string().datetime({ offset: true }).nullable(),
-  agent: z.string(),
-  agent_version: z.string().nullable(),
-  model: z.string().nullable(),
-  reasoning_efforts: z.array(z.string()),
-  n_input_tokens: z.number().nullable().optional(),
-  n_cache_tokens: z.number().nullable().optional(),
-  n_output_tokens: z.number().nullable().optional(),
-  cost_usd: z.number().nullable(),
-  retained_metrics: retainedMetricsSchema.nullable(),
-});
-
-/** A visible authoritative trial's retained evidence, independent of its job totals. */
-export type RunTrialSummary = z.infer<typeof trialSummaryWireSchema>;
-
 /** What an imported attempt's own record says; only its owner is sent one. */
 const importedRunWireSchema = z.object({
   trial_id: z.string().uuid(),
@@ -189,6 +172,24 @@ const importedRunWireSchema = z.object({
   unpriced: z.number().int().nullable().default(null),
   comparison: z.string().nullable().default(null),
 });
+
+const trialSummaryWireSchema = z.object({
+  started_at: z.string().datetime({ offset: true }).nullable(),
+  finished_at: z.string().datetime({ offset: true }).nullable(),
+  agent: z.string(),
+  agent_version: z.string().nullable(),
+  model: z.string().nullable(),
+  reasoning_efforts: z.array(z.string()),
+  n_input_tokens: z.number().nullable().optional(),
+  n_cache_tokens: z.number().nullable().optional(),
+  n_output_tokens: z.number().nullable().optional(),
+  cost_usd: z.number().nullable(),
+  retained_metrics: retainedMetricsSchema.nullable(),
+  imported: importedRunWireSchema.nullable().optional(),
+});
+
+/** A visible authoritative trial's retained evidence, independent of its job totals. */
+export type RunTrialSummary = z.infer<typeof trialSummaryWireSchema>;
 
 const runWireSchema = z.object({
   job_id: z.string().uuid(),
@@ -595,6 +596,21 @@ async function runsPage(
   };
 }
 
+/** An import's own record as a run row or a trial summary carries it; undefined for a hosted one. */
+export function importedFromWire(wire: z.infer<typeof importedRunWireSchema> | null | undefined): ImportedRun | undefined {
+  return wire ? {
+    trialId: wire.trial_id,
+    sourceTrialId: wire.source_trial_id,
+    label: wire.label,
+    executed: wire.executed,
+    earned: wire.earned,
+    available: wire.available,
+    usageUsd: wire.usage_usd,
+    unpriced: wire.unpriced,
+    comparison: wire.comparison,
+  } : undefined;
+}
+
 function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
   const { imported } = wire;
   return {
@@ -650,17 +666,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     startedAt: wire.started_at,
     finishedAt: wire.finished_at,
     submittedBy: wire.submitted_by,
-    imported: imported ? {
-      trialId: imported.trial_id,
-      sourceTrialId: imported.source_trial_id,
-      label: imported.label,
-      executed: imported.executed,
-      earned: imported.earned,
-      available: imported.available,
-      usageUsd: imported.usage_usd,
-      unpriced: imported.unpriced,
-      comparison: imported.comparison,
-    } : undefined,
+    imported: importedFromWire(imported),
     trialIds: wire.trial_ids,
     trialRewards: wire.trial_rewards,
     trialSummaries: wire.trial_summaries,

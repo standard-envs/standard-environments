@@ -1784,6 +1784,8 @@ request, serially across tables sharing the query cache. Queued reads batch only
 within one viewer; cancelling one caller leaves other subscribers active.
 Within each table, best-trial IDs precede expansion-only IDs.
 The endpoint applies job visibility and authoritative-trial visibility on every lane.
+Each summary also carries `imported`, the facts its run row carries for an import; it is null
+for a hosted trial.
 Loaded details remain visible during later chunks or errors; collapsing cancels
 pending expanded-only requests while retaining the best-trial request; reopening
 reuses details cached for that viewer.

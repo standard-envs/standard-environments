@@ -114,6 +114,20 @@ it("shows the same rows from Zero and from REST", async () => {
   expect(page.items.every((run) => run.costUsd === null)).toBe(true);
 });
 
+it("shows the best attempt's points and spend from REST before the page that lists it loads", async () => {
+  const best = RECORDS[0];
+  const summary = { started_at: null, finished_at: null, agent: "claude-code", agent_version: null, model: "unknown", reasoning_efforts: [],
+    cost_usd: null, retained_metrics: null, imported: best.imported };
+  vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(Response.json(String(url).endsWith("/runs/trial-summaries")
+    ? { [trial(1)]: summary }
+    : { tasks: [{ task_id: TASK, items: RECORDS.slice(1, 3), has_more: true, limit: 2, offset: 0, configurations: TOTALS }] }))));
+  const page = (await fetchTaskRunBatch([TASK], 2))!.get(TASK)!;
+  const [lineupA] = rows(page.items, new Map(page.configurations.map((total) => [configurationTotalKey(total.taskId, total.configurationDigest), total])));
+  expect(await within(lineupA).findByText("5/5")).toBeInTheDocument();
+  expect(lineupA).toHaveTextContent("$1.25 · partial");
+  expect(lineupA.textContent).toBe(fromZero()[0].textContent);
+});
+
 it("links a regrade to its original, and keeps the original's own run open", async () => {
   const [lineupA, original] = fromZero();
   expect(within(original).getByRole("link", { name: "View run" })).toHaveAttribute("href", `/trials/${trial(4)}`);

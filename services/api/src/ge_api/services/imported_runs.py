@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from typing import Any, Protocol
 from uuid import UUID
 
-from ge_api.db.tables import JobSubmission
 from ge_api.schemas import ImportedRunLabel, ImportedRunRead
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_core.ports.runner import RunStatus
@@ -21,6 +20,14 @@ class _Outcome(Protocol):
     outcome_class: Any
     score_reward: Any
     solved: Any
+
+
+class _Import(Protocol):
+    """The job columns `imported_run_read` reads."""
+
+    imported_history: Any
+    retry_of_trial_id: Any
+    status: Any
 
 
 def import_label(
@@ -76,7 +83,7 @@ def scored_import(row: _Outcome) -> bool:
 
 
 def imported_run_read(
-    job: JobSubmission,
+    job: _Import,
     trial_id: UUID,
     model_name: str | None,
     config_digest: str | None,
