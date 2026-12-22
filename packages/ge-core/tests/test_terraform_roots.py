@@ -88,11 +88,13 @@ def test_this_repository_registers_every_root_it_has() -> None:
 
 
 def test_deploy_applies_the_live_roots_in_registry_order() -> None:
-    """Deploy's terraform job gets control-plane/dev, then gcpbatch, then sandboxes."""
+    """Deploy's terraform job gets the app's two roots, then the sandboxes', then
+    refinement, so a failure of the refinement service's root stops no other."""
     assert _roots().deployed(ROOT) == [
         "infra/control-plane/dev",
         "infra/gcpbatch",
         "infra/sandboxes",
+        "infra/refinement",
     ]
 
 

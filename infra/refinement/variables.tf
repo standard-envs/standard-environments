@@ -1,0 +1,41 @@
+variable "project_id" { type = string }
+
+variable "region" { type = string }
+
+variable "cloud_sql_instance" {
+  description = "The app's instance (infra/control-plane/dev), which also holds this service's database."
+  type        = string
+}
+
+# One pull subscription per name, which is the stack's `Settings.deployment`. Production runs as `prod`.
+variable "event_deployments" {
+  type    = set(string)
+  default = ["prod"]
+}
+
+variable "github_repository_owner_id" {
+  description = "Numeric id of the organization that owns the service's repository."
+  type        = string
+}
+
+# Deploy passes this and the id from secrets, because its logs are public. An unset secret
+# arrives as an empty string, which the validation refuses.
+variable "refinement_repository" {
+  description = "owner/name of the private repository that builds and deploys the service."
+  type        = string
+  sensitive   = true
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", var.refinement_repository))
+    error_message = "refinement_repository must be owner/name; set the TF_VAR_REFINEMENT_REPOSITORY secret."
+  }
+}
+
+variable "refinement_repository_id" {
+  description = "Numeric id of that repository, which a renamed or recreated one does not keep."
+  type        = string
+  sensitive   = true
+  validation {
+    condition     = can(regex("^[0-9]+$", var.refinement_repository_id))
+    error_message = "refinement_repository_id must be numeric; set the TF_VAR_REFINEMENT_REPOSITORY_ID secret."
+  }
+}

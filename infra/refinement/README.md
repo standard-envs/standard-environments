@@ -1,0 +1,46 @@
+# infra/refinement: the private refinement service
+
+Cloud resources for the one private service that runs beside the app
+([ADR-0086](../../okf/adrs/adr-0086-refinement-service.md)). Its code and releases are in a
+private repository. This root holds names only, and Deploy's log is public.
+
+| Account | May |
+|---|---|
+| `ge-refinement`, the service | start Batch jobs as the job account, use the bucket, sign in to the database |
+| `ge-refinement-job`, a job's VM | use the bucket, sign in to the database, read the images, report to Batch, write logs |
+| `ge-refinement-deployer`, the private repository's `deploy.yml` on `main` | write images, update the service, act as the service's account |
+| `ge-refinement-push`, Pub/Sub | call the service with job events |
+
+The app's API (`ge-dev-runtime`) and worker (`ge-batch-worker`) may call the service, and the
+worker pulls its own copy of the job events.
+
+## Apply
+
+Deploy applies this root with each release, last (`infra/terraform-roots.toml`). It needs two
+secrets, `TF_VAR_REFINEMENT_REPOSITORY` and `TF_VAR_REFINEMENT_REPOSITORY_ID`; without them the
+plan fails. Terraform makes the service with a placeholder image and then ignores its template
+and traffic, which belong to the private repository's deploy.
+
+## Close the database, once
+
+Terraform cannot set Postgres grants. Until this has run, any database user on the instance can
+connect to `refinement`. After the first apply, as a user who can create roles:
+
+```bash
+cloud-sql-proxy --port 55432 --auto-iam-authn \
+  --impersonate-service-account "$(terraform -chdir=infra/control-plane/dev output -raw migrator_service_account)" \
+  "$(terraform -chdir=infra/control-plane/dev output -raw instance_connection_name)" &
+psql "host=127.0.0.1 port=55432 user=<migrator_database_user> dbname=refinement sslmode=disable" \
+  -v database_name=refinement \
+  -v service_user=ge-refinement@general-envs-poc-20260824.iam \
+  -v job_user=ge-refinement-job@general-envs-poc-20260824.iam \
+  -f infra/refinement/grant_refinement.sql
+```
+
+It stops before changing anything if that user cannot create roles, if Terraform has not made the
+two logins, or if either login could connect to another database. It names those databases. Close
+each one, or, once that is agreed, pass it in `-v left_open=<name>,<name>`.
+
+The script lets both logins call `t2s_shared.make_owner('t2s_<32 hex digits>')`, which makes one
+person's role and schema. A login then switches to that role, which can reach no other person's
+schema. The login itself can read no table.

@@ -21,11 +21,13 @@ sources:
   - resource: "infra/control-plane/dev/alert_triage.tf"
   - resource: "infra/control-plane/dev/cas_bucket.tf"
   - resource: "infra/control-plane/dev/workflow_traces.tf"
+  - resource: "infra/refinement/main.tf"
   - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
 covers:
   - "infra/control-plane/**"
+  - "infra/refinement/**"
   - "services/api/src/ge_api/performance.py"
   - "services/api/src/ge_api/main.py"
   - "services/api/src/ge_api/serve.py"
@@ -302,6 +304,25 @@ Deploy needs to read and set bucket IAM on later releases. The policy keeps
 `roles/storage.legacyBucketOwner` for `projectOwner:<project>` and drops the default
 project editor and viewer bindings. That owner role allows listing and deleting
 objects without granting reads of their contents. Project-level grants still apply.
+
+## Refinement service (2026-12-22)
+
+`infra/refinement` declares the private refinement service
+([ADR-0086](../adrs/adr-0086-refinement-service.md)): one Cloud Run service, `ge-refinement`,
+and the accounts, database, bucket, image repository and job events it uses. A private
+repository builds and releases the image, so Terraform ignores the service's template and
+traffic. The [root's README](../../infra/refinement/README.md) lists who may do what.
+
+Only the API's account, the worker's account and the job-event push account may call the
+service. A project editor can still get round the lists on the service, its images and its
+topic, and Google's default compute account is one until STA-1424 settles that. So the service
+also checks the app's signed claim, and that a job event came from the push account.
+
+Its database, `refinement`, is on `ge-dev-pg` and shares that instance's 400 connections. On
+2026-12-22 the instance held about 125 connections, and at most 200 over the seven days before
+(the sum of each database's highest hour). At an assumed three connections for each job, about
+65 jobs at once would use all the rest. Nothing has been measured with real jobs and nothing
+caps this, so count connections before running many jobs at once.
 
 ## Billing export dataset (2026-10-04)
 

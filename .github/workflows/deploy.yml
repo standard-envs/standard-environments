@@ -905,6 +905,8 @@ jobs:
       TF_VAR_developers: ${{ secrets.TF_VAR_DEVELOPERS }}
       TF_VAR_batch_worker_token_creators: ${{ secrets.TF_VAR_BATCH_WORKER_TOKEN_CREATORS }}
       TF_VAR_launcher_token_creators: ${{ secrets.TF_VAR_LAUNCHER_TOKEN_CREATORS }}
+      TF_VAR_refinement_repository: ${{ secrets.TF_VAR_REFINEMENT_REPOSITORY }}
+      TF_VAR_refinement_repository_id: ${{ secrets.TF_VAR_REFINEMENT_REPOSITORY_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

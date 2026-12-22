@@ -26,8 +26,10 @@ no new service, and to [ADR-0083](adr-0083-combined-hosted-release.md), which ke
 every deployment in this repository. Both also describe one production database; that
 stays true of the app. Everything else in both stands.
 
-This records the target design. The app's side of decision 3 is built for reads
-([runbook](../runbooks/refinement-service.md)); nothing else here is built yet.
+This records the target design. `infra/refinement` declares the service's cloud resources
+([control plane](../architectures/gcp-control-plane.md#refinement-service-2026-12-22)), and the
+app's side of decision 3 is built for reads ([runbook](../runbooks/refinement-service.md)).
+Nothing else here is built yet.
 
 ## Context
 
@@ -80,3 +82,6 @@ processes that serve every page.
 - The app checks a Google identity on an incoming call since
   [ADR-0092](adr-0092-refinement-job-admission.md).
 - Public files, pull requests and logs describe only the app's side.
+- To start jobs, the service holds Google's Batch job role, which exists only for the whole
+  project. The service could therefore cancel the app's own jobs. We accept that: only the
+  service runs as that account, and a second project would need its own network and quota.
