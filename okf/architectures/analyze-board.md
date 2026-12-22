@@ -1014,7 +1014,8 @@ boards rebuild once. Since 2026-12-22 (STA-1224) the same query also marks a boa
 `metrics` rows do not call every `MEDIAN_KEYS` measure a median: it holds that measure's mean
 as `value`, and no `value` on its sector cells. A rebuilt board names them all, so it is marked once.
 Since 2026-12-22 (STA-1225) `BOARD_SECTIONS` includes `tested_leaders`, so a board whose sector
-leaders were never tested rebuilds once. The
+leaders were never tested rebuilds once, and `shuffled_marks` (STA-1281), so a board whose
+marks and sector intervals came from a bootstrap does too. The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models, figure precision, complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`) or run cell wording (`LABELS_VERSION`)
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
@@ -1554,9 +1555,19 @@ The board build adds three sections to the document, and the status read adds on
     2026-11-13 (see "The composition card has no label columns" below);
   - per configuration and term, for `KEYS`, `value`, the registry's aggregate of the task means
     (a median for output tokens, wall time and agent time since 2026-12-22, STA-1224), and their
-    `mean`, with a seeded bootstrap interval of the mean for reward;
-  - strong or weak marks against the configuration's own other tasks, Benjamini-Hochberg over
-    its non-thin terms, q below 0.10;
+    `mean`, with `mean_interval`'s 95% t interval for reward from five tasks up, which the web
+    holds to 0 to 1 (STA-1281). On sectors drawn at random from RandomBench it held the true mean
+    89% of the time at 5 tasks, 92% at 7 and 94% at 10; the bootstrap before it, 84%, 88% and 91%;
+  - strong or weak marks against the configuration's own other tasks, on terms with five or more
+    of its scored tasks inside and outside (STA-1281, 2026-12-22): `_shuffled` shuffles its
+    rewards between its tasks 20,000 times, and p is twice the smaller share of shuffled gaps
+    at or past the real one (at most 1), the real order counted as one. One Benjamini-Hochberg runs
+    over every configuration and term of the axis, q below 0.10. The seed is the configuration
+    and axis, so two builds of one board agree. With RandomBench's tasks shuffled between
+    sectors, so no mark was real, 13% of 300 boards had one; the bootstrap before it marked all
+    60 tried. The real board went from 17 marks to 0. The smallest p is 1 in 10,000, so on an
+    axis of more than about 1,000 tests one real mark alone cannot show (RandomBench has 224 on
+    its larger axis). The web shows a dash on a board without `shuffled_marks`;
   - the compared configurations' order per term on the tasks they all ran, with Kendall tau-b
     over their reward values against their overall ones (a tie counts as a tie). `leaders`
     names the ones sharing the term's top value. `reversal` (the web's "Leader differs") is

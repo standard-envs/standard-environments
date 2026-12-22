@@ -155,7 +155,8 @@ export function SectorMarks({ v }: { v: View }) {
   const rows = v.m.order.flatMap((id) => {
     const mine = axis.marks.filter((m) => m.config === id);
     if (!mine.length) return [];
-    const marked = mine.filter((m) => m.mark).sort((a, b) => b.diff - a.diff);
+    // Marks stored before the shuffle test come from a bootstrap that marked chance too, so they stay hidden until the rebuild.
+    const marked = v.m.d.shuffled_marks ? mine.filter((m) => m.mark).sort((a, b) => b.diff - a.diff) : [];
     return [{ key: id, cells: [v.m.label[id],
       named(marked.filter((m) => m.mark === "strong")), named(marked.filter((m) => m.mark === "weak")), mine[0].contrasts] }];
   });

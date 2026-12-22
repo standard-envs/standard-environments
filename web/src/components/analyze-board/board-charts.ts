@@ -151,7 +151,7 @@ const nothing = (thin: Record<string, string>) => (Object.keys(thin).length ? "R
 export const thinRow = (id: string, n: number | undefined, of: number, what = "tasks"): Row[] => (n && of ? [{ config: id, value: null, thin: `${n} of ${of} ${what}` }] : []);
 
 /** A fraction's interval end held to 0 to 1, as the board shows it; a missing end stays missing. */
-const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
+export const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
 
 /** One value per run group: linear bars (upright when *upright* is given) or dots with intervals. *upright* stands the
     bars up at the fit it gives for their count, best first, each whole name hanging under its bar; dots stay as they are. */

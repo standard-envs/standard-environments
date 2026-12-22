@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1281-real-sector-marks"
+  at: "2026-12-22T07:52:18.868044Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two passages this PR edits (lines 1015-1017 and 1553-1571) against _shuffled and the marks part of _axis in analyze_sectors.py, mean_interval in analyze_statistics.py, BOARD_SECTIONS and _document in analyze_stats.py, SectorMarks in board-sectors.tsx, termScores in board-sector-charts.ts and held in board-charts.ts. The interval shares, the 38 of 300 and 60 of 60 boards and the 17 to 0 are from scripts run on the saved RandomBench board of 2026-12-22T01:38Z. The rest of the note was not re-read."
+  details: "STA-1281: sector marks come from a shuffle test corrected over the axis, the reward interval is a t interval, and boards without shuffled_marks rebuild once."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1281-real-sector-marks"
+  at: "2026-12-22T07:52:28.759574Z"
+  kind: reread
+  status: pass
+  method: "Checked the clause this PR adds on line 188 against the analyze-sectors-marks-p paragraph in docs_seed/analyze.json. The rest of the note was not checked."
+  details: "STA-1281: names the paragraph on when a sector counts as strong or weak."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1281-real-sector-marks"
+  at: "2026-12-22T07:52:31.503905Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for sector, shuffled_marks, strong, bootstrap, Benjamini and BOARD_SECTIONS, no hit. The note was not re-read."
+  details: "STA-1281 changes the Analyze board's sector marks, which this note does not state."
