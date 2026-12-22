@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +39,7 @@ from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     credential_scrubber,
 )
+from ge_api.services.live_changes import HEARTBEAT_SECONDS
 from ge_api.services.results import AGENT_TRIAL_NAME_KEY
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
@@ -430,10 +431,8 @@ async def trial_stream_subjects(
 
 @dataclass(slots=True)
 class TrialStreamWakes:
-    """One open trial stream's waits: committed data notices on the worker channels,
-    authorization hints on the command channel, and the shared listener's health. A
-    stream clears `data` and takes its hint before each read, so a notice that lands
-    mid-read survives to the next wait. Nothing here has a timer."""
+    """One open trial stream's data, hint and shutdown waits, plus quiet heartbeats.
+    Callers clear `data` and take hints before each read so mid-read notices survive."""
 
     request: Request
     key: UUID
@@ -459,18 +458,44 @@ class TrialStreamWakes:
         """Whether the API server has started shutting down open streams."""
         return self.shutdown is not None and self.shutdown.is_set()
 
-    async def until_woken(self, *also: asyncio.Future[Any]) -> None:
-        """Return when data, a hint, or shutdown arrives, or when *also* completes."""
+    def _woken(self, also: tuple[asyncio.Future[Any], ...]) -> bool:
+        """Whether any wake event, shutdown, or extra future is already ready."""
+        return (
+            self.data.is_set()
+            or self.hint.is_set()
+            or self.shutting_down()
+            or any(future.done() for future in also)
+        )
+
+    async def until_woken(
+        self, *also: asyncio.Future[Any], timeout: float | None = None
+    ) -> bool:
+        """Wait for data, a hint, shutdown, or *also*; False means *timeout* elapsed."""
         events = (self.data, self.hint) + (
             (self.shutdown,) if self.shutdown is not None else ()
         )
         waits = [asyncio.ensure_future(event.wait()) for event in events]
         try:
-            await asyncio.wait([*waits, *also], return_when=asyncio.FIRST_COMPLETED)
+            # polling-allowed: lease-expiry TrialStreamWakes.until_woken keepalive wait
+            done, _ = await asyncio.wait(
+                [*waits, *also],
+                timeout=timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            return bool(done)
         finally:
             for wait in waits:
                 wait.cancel()
             await asyncio.gather(*waits, return_exceptions=True)
+
+    async def keepalive(self, *also: asyncio.Future[Any]) -> AsyncIterator[str]:
+        """Wait until woken, yielding `: heartbeat` every `HEARTBEAT_SECONDS`."""
+        while not self._woken(also) and not await self.request.is_disconnected():
+            if await self.until_woken(*also, timeout=HEARTBEAT_SECONDS):
+                return
+            if self._woken(also) or await self.request.is_disconnected():
+                return
+            yield ": heartbeat\n\n"
 
 
 @contextmanager

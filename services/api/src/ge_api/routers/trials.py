@@ -543,8 +543,9 @@ async def stream_trial(
                         # The listener dropped: this pass authorized once, now close.
                         return
                     if not advanced:
-                        await wakes.until_woken()
-                        if wakes.shutting_down():
+                        async for frame in wakes.keepalive():
+                            yield frame
+                        if await request.is_disconnected() or wakes.shutting_down():
                             return
         finally:
             await relay.close()
@@ -665,8 +666,9 @@ async def stream_trial(
                     if not wakes.listening():
                         # The listener dropped: this pass authorized once, now close.
                         return
-                    await wakes.until_woken(next_change)
-                    if wakes.shutting_down():
+                    async for frame in wakes.keepalive(next_change):
+                        yield frame
+                    if await request.is_disconnected() or wakes.shutting_down():
                         return
                     if next_change.done():
                         try:

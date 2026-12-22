@@ -755,3 +755,140 @@ async def test_trial_stream_wakes_unblocks_and_reports_shutdown() -> None:
         shutdown.set()
         await asyncio.wait_for(waiting, 0.5)
         assert wakes.shutting_down()
+
+
+def _stream_request(
+    *,
+    shutdown: asyncio.Event | None = None,
+    is_disconnected: AsyncMock | None = None,
+) -> Request:
+    """Build a fake stream request carrying shutdown and disconnect hooks."""
+    state = SimpleNamespace(
+        trial_stream_authorization_listener=SimpleNamespace(connected=True),
+        stream_shutdown=shutdown,
+    )
+    return cast(
+        Request,
+        SimpleNamespace(
+            app=SimpleNamespace(state=state),
+            is_disconnected=is_disconnected or AsyncMock(return_value=False),
+        ),
+    )
+
+
+async def test_until_woken_returns_false_on_timeout_and_true_on_wake() -> None:
+    """Timeout returns False; a wake event returns True without leaving tasks."""
+    with open_trial_stream_wakes(_stream_request(), ["job:wait"]) as wakes:
+        assert await wakes.until_woken(timeout=0.01) is False
+        wakes.data.set()
+        assert await wakes.until_woken(timeout=5.0) is True
+    assert not asyncio.all_tasks() - {asyncio.current_task()}
+
+
+async def test_keepalive_emits_heartbeats_and_preserves_extra_future(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Quiet ticks yield `: heartbeat` frames while leaving `also` intact."""
+    monkeypatch.setattr(trial_stream, "HEARTBEAT_SECONDS", 0.01)
+    with open_trial_stream_wakes(_stream_request(), ["job:wait"]) as wakes:
+        also = asyncio.get_running_loop().create_future()
+        frames = aiter(wakes.keepalive(also))
+        beats = [await asyncio.wait_for(anext(frames), 1.0) for _ in range(3)]
+        assert beats == [": heartbeat\n\n"] * 3
+        assert not also.cancelled()
+        assert not also.done()
+
+        also.set_result("changed")
+        rest = [beat async for beat in frames]
+        assert rest == []
+        assert also.result() == "changed"
+    assert not asyncio.all_tasks() - {asyncio.current_task()}
+
+
+@pytest.mark.parametrize("fired", ["data", "hint", "also", "shutdown"])
+async def test_keepalive_returns_immediately_when_woken_without_heartbeat(
+    monkeypatch: pytest.MonkeyPatch, fired: str
+) -> None:
+    """Any wake stops keepalive immediately with no trailing heartbeat frame."""
+    monkeypatch.setattr(trial_stream, "HEARTBEAT_SECONDS", 5.0)
+    shutdown = asyncio.Event()
+    with open_trial_stream_wakes(
+        _stream_request(shutdown=shutdown), ["job:wait"]
+    ) as wakes:
+        also = asyncio.get_running_loop().create_future()
+
+        async def _collect() -> list[str]:
+            """Drain keepalive frames until the wake closes it."""
+            return [beat async for beat in wakes.keepalive(also)]
+
+        task = asyncio.create_task(_collect())
+        await asyncio.sleep(0)
+        assert not task.done()
+        {
+            "data": wakes.data.set,
+            "hint": wakes.hint.set,
+            "also": lambda: also.set_result(None),
+            "shutdown": shutdown.set,
+        }[fired]()
+        assert await asyncio.wait_for(task, 0.5) == []
+    assert not asyncio.all_tasks() - {asyncio.current_task()}
+
+
+@pytest.mark.parametrize("fired", ["data", "hint", "also", "shutdown"])
+async def test_keepalive_wake_between_wait_and_beat_is_not_lost_or_delayed(
+    monkeypatch: pytest.MonkeyPatch, fired: str
+) -> None:
+    """A wake arriving as timeout returns ends keepalive with no beat and stays set."""
+    monkeypatch.setattr(trial_stream, "HEARTBEAT_SECONDS", 0.01)
+    shutdown = asyncio.Event()
+    with open_trial_stream_wakes(
+        _stream_request(shutdown=shutdown), ["job:wait"]
+    ) as wakes:
+        also = asyncio.get_running_loop().create_future()
+
+        async def _timeout_then_wake(
+            _self: trial_stream.TrialStreamWakes,
+            *_also: asyncio.Future[Any],
+            timeout: float | None = None,
+        ) -> bool:
+            """Simulate a wake firing right as the wait reports timeout."""
+            assert timeout == 0.01
+            {
+                "data": wakes.data.set,
+                "hint": wakes.hint.set,
+                "also": lambda: also.set_result("ready"),
+                "shutdown": shutdown.set,
+            }[fired]()
+            return False
+
+        monkeypatch.setattr(
+            trial_stream.TrialStreamWakes, "until_woken", _timeout_then_wake
+        )
+        beats = [beat async for beat in wakes.keepalive(also)]
+        assert beats == []
+        assert {
+            "data": wakes.data.is_set(),
+            "hint": wakes.hint.is_set(),
+            "also": also.done() and not also.cancelled(),
+            "shutdown": wakes.shutting_down(),
+        }[fired]
+    assert not asyncio.all_tasks() - {asyncio.current_task()}
+
+
+async def test_keepalive_stops_on_disconnect_without_extra_heartbeat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Disconnect stops keepalive immediately, before or after a heartbeat."""
+    monkeypatch.setattr(trial_stream, "HEARTBEAT_SECONDS", 0.01)
+    disconnected_mid_wait = AsyncMock(side_effect=[False, True])
+    with open_trial_stream_wakes(
+        _stream_request(is_disconnected=disconnected_mid_wait), ["job:wait"]
+    ) as wakes:
+        assert [beat async for beat in wakes.keepalive()] == []
+
+    disconnected_after_beat = AsyncMock(side_effect=[False, False, True])
+    with open_trial_stream_wakes(
+        _stream_request(is_disconnected=disconnected_after_beat), ["job:wait"]
+    ) as wakes:
+        assert [beat async for beat in wakes.keepalive()] == [": heartbeat\n\n"]
+    assert not asyncio.all_tasks() - {asyncio.current_task()}

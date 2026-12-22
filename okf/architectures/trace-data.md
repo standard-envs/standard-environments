@@ -487,7 +487,9 @@ unreadable batch never spins), reauthenticates the presented credential via
 storage reads (and again if a `user:` hint arrives during the DB read) before yielding any
 frame, ignores `restarted`, enforces monotonic `step_id > cursor` from `Last-Event-ID`, emits
 `step` (with `id: <step_id>`) and `state` (at connect and on change, no `id`), stays open after
-`ended_at` so late batches arrive, and closes on disconnect, access or credential loss,
+`ended_at` so late batches arrive, sends `: heartbeat` every `HEARTBEAT_SECONDS` (15 s) while quiet
+through `TrialStreamWakes.keepalive` with no database, storage, sign-in or directory read, and
+closes on disconnect, access or credential loss,
 listener disconnect or server shutdown.
 
 **What one batch does** (`trace_ingest.add_batch`):

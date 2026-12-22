@@ -394,8 +394,9 @@ async def stream_workflow_session(
                 if not wakes.listening():
                     return
                 if not advanced:
-                    await wakes.until_woken()
-                    if wakes.shutting_down():
+                    async for frame in wakes.keepalive():
+                        yield frame
+                    if await request.is_disconnected() or wakes.shutting_down():
                         return
 
     return _WorkflowEventStreamResponse(

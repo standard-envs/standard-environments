@@ -894,7 +894,11 @@ LISTEN resync arrives, and before anything it sends. `AUTH_TABLES` also watches
 or an editor demotion reaches an open stream. Leaving a billing organization, or being removed
 from it, names the account to its open streams too (migration `6d2f8b41c9e5`). A source with no trigger (campaign exposure,
 security approval) is caught by the check before the next delivery: an idle stream may outlive such
-a revocation but never sends after it. With LISTEN down, an idle stream authorizes once more and
+a revocation but never sends after it. While quiet, the trial and workflow session streams wait
+in `TrialStreamWakes.keepalive` (`services/api/src/ge_api/services/trial_stream.py`), which emits
+`: heartbeat` every `HEARTBEAT_SECONDS` (15 s) with no database, storage, sign-in or directory
+read, stops on shutdown or `request.is_disconnected()`, and keeps the local watcher's `next_change`
+future intact across beats. With LISTEN down, an idle stream authorizes once more and
 closes (one that sees the loss right after a pass that authorized closes at once), and a new stream
 is refused with 503 before any read. Opening a stream loads the job row without its collections
 (`raiseload("*")`), because the resolve reads none and each one costs a statement; a model route
