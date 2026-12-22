@@ -76,3 +76,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes for plugin-runs, staging/, CAS and users/. adr-0011 has no grant sentence; its one delete line is the KMS vault having no soft delete. adr-0028 names no storage grant. Neither was read beyond that search."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "grok/sta-1206-cas-users-delete"
+  at: "2026-12-22T01:20:28.901810Z"
+  kind: reread
+  status: unknown
+  method: "Reread the staging-delete paragraph of content-addressed-storage.md and the CAS grants section of main-vm.md against main_vm.tf at 4cfcdd539 plus this commit; other sections of both notes not reread"
+  details: "Review round 1 (PR 4279): the staging paragraph now names both delete scopes, staging/ and users/<owner>/workflows/; main-vm.md fixes the doubled word in the workflow-batch grant sentence.\nRetraction: Retracted: the reread said the paragraph names two delete scopes, but main_vm_plugin_run_cleanup also grants delete under plugin-runs/."
+- note: "okf/runbooks/main-vm.md"
+  by: "grok/sta-1206-cas-users-delete"
+  at: "2026-12-22T01:20:28.901810Z"
+  kind: reread
+  status: pass
+  method: "Reread the staging-delete paragraph of content-addressed-storage.md and the CAS grants section of main-vm.md against main_vm.tf at 4cfcdd539 plus this commit; other sections of both notes not reread"
+  details: "Review round 1 (PR 4279): the staging paragraph now names both delete scopes, staging/ and users/<owner>/workflows/; main-vm.md fixes the doubled word in the workflow-batch grant sentence."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "grok/sta-1206-cas-users-delete"
+  at: "2026-12-22T01:22:07.848986Z"
+  kind: reread
+  status: pass
+  method: "Reread the staging-delete paragraph against main_vm.tf cas_staging_delete (line 93), main_vm_plugin_run_cleanup (line 116) and main_vm_workflow_batch_cleanup (line 133), and infra/gcpbatch/main.tf worker_plugin_run_cleanup (line 367). Other sections not reread."
+  details: "The paragraph names three delete scopes for these accounts: staging/, plugin-runs/ and users/<owner>/workflows/, and names the worker account's separate plugin-runs/ grant."

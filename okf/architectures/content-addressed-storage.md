@@ -285,11 +285,12 @@ older than a day) removes what a crashed upload left (SN-U5). A refused staging 
 (403) is a logged warning, never a failed upload, since the digest key is already
 published; the sweep logs how many it left for a refusal (an object already gone is not one) and goes on. Since 2026-10-10
 `ge-dev-runtime`, `ge-poc-storage` and each contributor account from
-`infra/control-plane/dev/developers.tf` may delete in the CAS bucket only under `staging/`
-(`roles/storage.objectUser` with an IAM condition on that prefix, `cas_staging_delete` in
-`infra/control-plane/dev/main_vm.tf`); their `gePocCasRuntime` role has no delete. The same
-accounts, and not `ge-poc-storage`, delete under `users/<owner>/workflows/` through
-`main_vm_workflow_batch_cleanup`, which reuses the plugin-run delete-only role. GCS
+`infra/control-plane/dev/developers.tf` may delete in the CAS bucket under three scopes:
+`staging/` (`roles/storage.objectUser` with an IAM condition on that prefix, `cas_staging_delete` in
+`infra/control-plane/dev/main_vm.tf`, all three accounts), `plugin-runs/` (`main_vm_plugin_run_cleanup`,
+the runtime and contributor accounts) and `users/<owner>/workflows/` (`main_vm_workflow_batch_cleanup`,
+the same two, not `ge-poc-storage`; both reuse the plugin-run delete-only role). Their `gePocCasRuntime`
+role has no delete. The worker account deletes under `plugin-runs/` through its own grant in `infra/gcpbatch`. GCS
 resumable uploads send `StorageSettings.upload_chunk_bytes` per request (a 256 KiB
 multiple, refused at settings load otherwise). The GCS adapter no longer keeps a
 per-process set of digests it believes present: after another process's sweep deleted

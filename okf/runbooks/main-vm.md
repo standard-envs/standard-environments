@@ -281,7 +281,7 @@ at that resource alone (2 added, 0 changed, 0 destroyed).
 
 `main_vm_plugin_run_cleanup` grants the API runtime and each contributor account from
 `developers.tf` delete-only access under CAS `plugin-runs/`. Apply this binding before using analysis deletion on the VM.
-`main_vm_workflow_batch_cleanup` grants the same accounts that same delete-only role under
+`main_vm_workflow_batch_cleanup` grants the same accounts the same delete-only role under
 `users/<owner>/workflows/` (the condition requires `objects/users/` and a non-empty
 `extract()` of `/objects/users/{owner}/workflows/`). Apply it before deleting a workflow's live batches.
 

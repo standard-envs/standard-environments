@@ -128,9 +128,8 @@ resource "google_storage_bucket_iam_member" "main_vm_plugin_run_cleanup" {
 }
 
 # API confirmation deletes live workflow batches under users/<owner>/workflows/.
-# Review, shown invalid: extract() lets {owner} span slashes, so a deeper
-# users/.../workflows/ name would match too. The server builds every users/ name
-# from UUIDs (plans/contract.md section 7), so no such name exists.
+# extract() lets {owner} span slashes, so users/a/b/workflows/ would match too. The server
+# starts every users/ name with users/<owner UUID>/workflows/, so no such name exists.
 resource "google_storage_bucket_iam_member" "main_vm_workflow_batch_cleanup" {
   for_each = merge(
     { for name in local.main_vm : name => local.runtime_sa_member },
