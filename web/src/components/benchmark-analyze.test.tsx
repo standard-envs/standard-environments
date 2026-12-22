@@ -354,10 +354,23 @@ it.each([
   expect(Boolean(screen.queryByRole("link", { name: /Comparison synthesis/ }))).toBe(!cleared);
 });
 
+/** Keep Export's one-second revoke off the real clock, so none fires inside a later test; returns the held call. */
+function holdRevoke() {
+  const realSetTimeout = globalThis.setTimeout;
+  let revoke: (() => void) | undefined;
+  const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, delay?: number, ...rest: unknown[]) => {
+    if (delay === 1000 && String(handler).includes("revokeObjectURL")) { revoke = handler; return 0; }
+    return realSetTimeout(handler, delay, ...rest);
+  }) as unknown as typeof setTimeout);
+  onTestFinished(() => { timers.mockRestore(); });
+  return () => revoke;
+}
+
 it("exports a run group's counted trials under the run and job the stored board names", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  holdRevoke();
   const user = userEvent.setup();
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   mount("custom");
@@ -375,6 +388,7 @@ it.each([["custom", true], ["dataset", false]] as const)("marks an attempt a ret
   const early = BOARD_READ.board.configurations.map((c) => c.trial_ids[0]);
   vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...BOARD_READ, board: { ...BOARD_READ.board, configurations: BOARD_READ.board.configurations.map(({ trial_runs, ...c }, i) => (
     { ...c, replaced: [early[i]], ...(named ? { trial_runs } : {}) })) } } as never);
+  holdRevoke();
   const user = userEvent.setup();
   window.history.replaceState(null, "", `/?view=analyze&${kind === "custom" ? "compare" : "lineup"}=${encodeURIComponent(XHIGH_ROW)}`);
   mount(kind);
@@ -391,14 +405,7 @@ it.each([["custom", true], ["dataset", false]] as const)("marks an attempt a ret
 it("exports only the lineup's run groups of a custom benchmark, adding criterion text only when asked", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  // Hold the one-second revoke instead of racing a real timer; every other timer runs as usual.
-  const realSetTimeout = globalThis.setTimeout;
-  let revoke: (() => void) | undefined;
-  const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, delay?: number, ...rest: unknown[]) => {
-    if (delay === 1000 && String(handler).includes("revokeObjectURL")) { revoke = handler; return 0; }
-    return realSetTimeout(handler, delay, ...rest);
-  }) as unknown as typeof setTimeout);
-  onTestFinished(() => { timers.mockRestore(); });
+  const heldRevoke = holdRevoke();
   const user = userEvent.setup();
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&compare=${LOW_ROW}&baseline=${XHIGH_ROW}`);
   mount("custom");
@@ -408,6 +415,7 @@ it("exports only the lineup's run groups of a custom benchmark, adding criterion
   expect(vi.mocked(buildExport).mock.calls[0][0]).toHaveLength(2);
   expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: ["a6f63170-5bc1-4773-8131-f7fdfbb0e7d2", "2bb1c913-8002-4c1a-bafc-d2b12f5deedf"], includeCriterionText: false }));
   // The blob URL outlives click() so a browser that starts the download late still gets it.
+  const revoke = heldRevoke();
   expect(revoke).toBeDefined();
   expect(URL.revokeObjectURL).not.toHaveBeenCalled();
   revoke!();
