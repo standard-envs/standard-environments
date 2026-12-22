@@ -11,7 +11,7 @@ from contextlib import suppress
 #: the terminal that started it, and the first argument that server is started with.
 #: Review #4352 (5018645374): its tools run there too, so a variable only another
 #: terminal has never reaches their output.
-SHARED_SERVERS = {"codex": "app-server"}
+SHARED_SERVERS = {"codex": "app-server", "antigravity": "server"}
 _SHELLS = frozenset({"bash", "dash", "fish", "ksh", "sh", "zsh"})
 
 

@@ -380,16 +380,19 @@ Run `se workflow connect <workflow-id> --cli antigravity` to add workflow hooks 
 `~/.gemini/config/hooks.json`, keeping your existing hooks. Trust the project in
 Antigravity, then work in `agy`. The worker reads only the named transcript in the
 Antigravity folder. Tool results with no recorded call link appear separately, and
-subagents show under the session you started. `/clear` starts a new run; resume
-continues the existing session. A Stop does not end the run: use
+subagents show under the session you started. Without a named run, `/clear` starts a
+new run; resume continues the existing session. A Stop does not end the run: use
 `se workflow done` or **End run** on the page. If work spans a tracing switch,
 sending waits until Antigravity reports that session idle; steps already sent stay,
 and an idle stop while
 tracing is off also counts. Antigravity records without fractional timestamps
 in the same second as `connect` or `off` are not sent.
 
-Antigravity hooks ignore `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`
-and `SE_WORKFLOW_SEAT`. They use the project file and one run per lead session.
-`se workflow status` still reads `SE_WORKFLOW_ID`; `se workflow done` reads
-`SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`. Unset those overrides
-before checking or ending an Antigravity run.
+Antigravity hooks use `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
+`SE_WORKFLOW_SEAT` from their own terminal process. Hooks from a shared server, a
+headless process or an unreadable caller ignore them, so each lead session uses the
+project file and its own run. `se workflow status` still reads `SE_WORKFLOW_ID`;
+`se workflow done` reads the ID, run and lane. Unset those overrides before checking
+or ending a run that ignored them. The installed hooks name the full path of the `se`
+that ran connect; run connect again to update them after moving installations. Anyone
+who can write to a project can change a `se` installed inside it.

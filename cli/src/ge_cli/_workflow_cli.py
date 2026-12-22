@@ -415,8 +415,6 @@ CODEX = WorkflowCli(
     ),
 )
 
-ANTIGRAVITY_COMMAND = "se workflow hook antigravity"
-
 
 def _antigravity_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
     """Use the hook's own transcript and the top-level conversation it names."""
@@ -508,13 +506,33 @@ def _antigravity_add_hooks() -> tuple[Path, str]:
         entries = hook.setdefault(event, [])
         if not isinstance(entries, list):
             raise ValueError(f"{path} does not hold a list for {event}")
-        handler: dict[str, Any] = {"command": ANTIGRAVITY_COMMAND}
+        command = hook_command("antigravity")
         if event == "PostToolUse":
-            handler = {
+            ours = [
+                (entry["hooks"], item)
+                for entry in entries
+                if isinstance(entry, dict) and isinstance(entry.get("hooks"), list)
+                for item in entry["hooks"]
+                if isinstance(item, dict)
+                and is_hook_command(item.get("command"), "antigravity")
+            ]
+            handler: dict[str, Any] = {
                 "matcher": ".*",
-                "hooks": [{"type": "command", "command": ANTIGRAVITY_COMMAND}],
+                "hooks": [{"type": "command", "command": command}],
             }
-        if handler not in entries:
+        else:
+            ours = [
+                (entries, item)
+                for item in entries
+                if isinstance(item, dict)
+                and is_hook_command(item.get("command"), "antigravity")
+            ]
+            handler = {"command": command}
+        if ours:
+            ours[0][1]["command"] = command
+            for container, extra in ours[1:]:
+                container.remove(extra)
+        else:
             entries.append(handler)
     return path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
 
@@ -583,8 +601,6 @@ ANTIGRAVITY = WorkflowCli(
     accept_hook=_antigravity_accept_hook,
     read_group=_antigravity_read_group,
     project_session=project_antigravity_session,
-    # Shared-server hook environments have not been verified across terminals.
-    terminal_settings=False,
     add_hooks=_antigravity_add_hooks,
     approval="Trust the workspace in Antigravity to allow the workflow hooks to run.",
     note_wake=_antigravity_note_wake,

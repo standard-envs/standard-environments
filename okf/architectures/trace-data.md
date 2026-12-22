@@ -214,7 +214,8 @@ Usage without an input or output count is left out rather than read as zero.
 Only files under `sessions` in the hook's own Codex home are read, never through a link.
 Plain `codex` runs every terminal's hooks in one shared process with the variables of the
 terminal that started it. So before the uploader is detached, `_entry.py` asks `/bin/ps` about
-the first caller that is not a shell, for each CLI in its `SHARED_SERVERS` table (`codex`).
+the first caller that is not a shell, for each CLI in its `SHARED_SERVERS` table (`codex`
+and `antigravity`).
 It drops every `SE_WORKFLOW_` variable if that caller has no terminal, is the shared server
 or cannot be read, and the session is then its own run in the project file's workflow. A
 seat in its own process (`codex --no-daemon`, or the team's flags) keeps them. If the caller
@@ -231,9 +232,12 @@ conversation's transcript under `~/.gemini/antigravity-cli/brain`; only named
 files are read and links below the chosen root are refused. Children use the
 root conversation as their displayed parent. The log has no reliable call ID
 on its GENERIC results, so results are independent steps. Stop flushes but
-does not end the run. A new lead conversation starts a new run. Antigravity hooks
-ignore the four `SE_WORKFLOW_` variables. `status` still reads `SE_WORKFLOW_ID`;
-`done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
+does not end the run. Without a named run, a new lead conversation starts a new run.
+Antigravity hooks keep `SE_WORKFLOW_` variables from their own terminal process, and
+ignore them for a shared server, headless process or unreadable caller. `status` still
+reads `SE_WORKFLOW_ID`; `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
+Installed hook commands name the full path of the `se` that ran connect; reconnecting
+updates existing commands in place.
 A switch while work is open holds that session until its own idle Stop, even
 when the Stop arrives while tracing is off. The worker saves the idle boundary,
 held state and switch count with the byte cursor, and saves off-period idle

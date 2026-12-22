@@ -135,7 +135,8 @@ and trace-to-skill without slowing the single-process API.
      from its own process in a terminal, such as `codex --no-daemon`. Its shared background
      process gives hooks another terminal's variables, so there these and `SE_WORKFLOW_ID`
      are ignored (STA-1146).
-     Antigravity shared-server variable inheritance has not been established.
+     Antigravity hooks also keep them from their own terminal process and ignore them
+     for a shared server, a headless process or an unreadable caller.
    - Without `SE_WORKFLOW_RUN`, one session is one run and ends when the lead session
      ends.
    - A crashed run stays open showing `last_event_at` and is closed manually via the

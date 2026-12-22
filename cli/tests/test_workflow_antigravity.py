@@ -143,6 +143,18 @@ def test_connect_preserves_other_hooks_and_is_idempotent(
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.chdir(tmp_path)
+    _push.save_login(_push.Login(url="https://example.test/api", key="login-key"))
+    monkeypatch.setattr(
+        _push,
+        "client",
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, json={"workflow_id": WORKFLOW, "name": "made-up workflow"}
+                )
+            )
+        ),
+    )
     path = tmp_path / ".gemini/config/hooks.json"
     path.parent.mkdir(parents=True)
     theirs = {"enabled": True, "Stop": [{"command": "existing"}]}
@@ -646,11 +658,11 @@ def test_multiple_switches_before_first_wake_keep_earlier_running_call_private(
     assert agy.messages() == ["safe question"]
 
 
-def test_stale_terminal_settings_cannot_redirect_antigravity(
+def test_terminal_settings_name_the_antigravity_run(
     agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A shared server's inherited settings cannot redirect this project's run."""
-    monkeypatch.setenv("SE_WORKFLOW_ID", "87654321-4321-4321-8321-cba987654321")
+    """A hook with terminal settings uses its chosen run, seat and lane."""
+    monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW)
     monkeypatch.setenv("SE_WORKFLOW_RUN", "another-project-run")
     monkeypatch.setenv("SE_WORKFLOW_LANE", "another-project-lane")
     monkeypatch.setenv("SE_WORKFLOW_SEAT", "another-project-seat")
@@ -659,4 +671,61 @@ def test_stale_terminal_settings_cannot_redirect_antigravity(
     agy.hook("PostInvocation")
     assert agy.messages() == ["made-up question", "made-up answer"]
     [batch] = agy.batches
-    assert (batch["run"], batch["seat"], "lane" in batch) == (SESSION, None, False)
+    assert (batch["run"], batch["seat"], batch["lane"]) == (
+        "another-project-run",
+        "another-project-seat",
+        "another-project-lane",
+    )
+
+
+def test_installed_hooks_use_the_connect_installation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every Antigravity event invokes the installation that ran connect."""
+    from ge_cli import _workflow_cli
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    install = tmp_path / "se install"
+    install.mkdir()
+    (install / "se").touch()
+    monkeypatch.setattr(_workflow_cli.sys, "executable", str(install / "python"))
+    _, content = _workflow_cli._antigravity_add_hooks()
+    hooks = json.loads(content)["standardenvs-workflow"]
+    command = f"'{install / 'se'}' workflow hook antigravity"
+    assert hooks["PostInvocation"][0]["command"] == command
+    assert hooks["Stop"][0]["command"] == command
+    assert hooks["PostToolUse"][0]["hooks"][0]["command"] == command
+
+
+def test_connect_updates_legacy_hook_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reconnect updates existing commands while preserving the user's hooks."""
+    from ge_cli import _workflow_cli
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    install = tmp_path / "new install"
+    install.mkdir()
+    (install / "se").touch()
+    monkeypatch.setattr(_workflow_cli.sys, "executable", str(install / "python"))
+    path = tmp_path / ".gemini/config/hooks.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "standardenvs-workflow": {
+                    "enabled": True,
+                    "Stop": [
+                        {"command": "user-hook"},
+                        {"command": "/old/se workflow hook antigravity"},
+                    ],
+                }
+            }
+        )
+    )
+    _, content = _workflow_cli._antigravity_add_hooks()
+    hooks = json.loads(content)["standardenvs-workflow"]["Stop"]
+    assert hooks == [
+        {"command": "user-hook"},
+        {"command": f"'{install / 'se'}' workflow hook antigravity"},
+    ]

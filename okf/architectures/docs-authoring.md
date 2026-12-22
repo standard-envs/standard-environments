@@ -136,7 +136,7 @@ named runs, seats, lanes and ending a run.
 It lists the credentials the uploader masks, the symlink rules and how
 to sign back in. It covers resumed sessions, retries and which session pauses
 when a batch is malformed or a step is too large.
-Its Antigravity paragraph covers hook setup, parent display, manual completion, ignored terminal overrides, switch-second exclusion and the idle boundary after a tracing switch.
+Its Antigravity paragraph covers hook setup, parent display, manual completion, terminal override handling, switch-second exclusion and the idle boundary after a tracing switch.
 The API keys guide's CLI example prints the signed-in user ID. The Credentials
 guide says each role can list its own keys while contributors and admins can
 create them. The Harnesses guide says init updates a supported manifest or
