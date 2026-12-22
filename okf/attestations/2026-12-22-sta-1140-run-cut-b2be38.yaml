@@ -12,13 +12,6 @@
   status: pass
   method: "Re-read edited adr-0079 lines 124-154 and trace-data lines 143-160 and 225-258 against cli/src/ge_cli/_workflow*.py after edits"
   details: "Updated run-boundary, se workflow done selection, lead routing, timestamp cut, subagent exclusion, resume-after-done, and named-run status."
-- note: "okf/architectures/docs-authoring.md"
-  by: "antigravity/sta-1140-run-cut"
-  at: "2026-12-22T13:56:47.365797Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for se workflow, workflow done, and llms.txt references; full notes not re-read"
-  details: "No structural change to docs authoring, llms.txt policy, or main-vm runbook; only workflow-run description updated."
 - note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
   by: "antigravity/sta-1140-run-cut"
   at: "2026-12-22T13:56:47.365797Z"
@@ -61,3 +54,10 @@
   status: pass
   method: "Read lines 351-371 against find_next_prompt and _grok_prompt_time. Did not reread unrelated sections."
   details: "For the run boundary an undated Grok prompt can use the next dated prompt in the unread records."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T20:26:15.353370Z"
+  kind: reread
+  status: pass
+  method: "Read lines 132-144 and compared the workflow guide in cli.json lines 42 and 50 to select_run_to_end and _cut_and_flush. Did not reread other guide sections."
+  details: "The CLI guide describes run selection, closing turns and the next prompt after se workflow done."
