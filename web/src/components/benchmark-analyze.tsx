@@ -821,8 +821,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const handoff = handoffRows ? JSON.stringify(handoffRows) : null;
   const handoffTrials = JSON.stringify([...new Set(available.flatMap((c) => c.trialIds ?? []))].sort());
   const preference = grouping.models ? "models" : "standard";
+  // Paging can leave a first-page pick selected. Only ranked rows move between cuts.
+  const metricsOffset = split?.offset && split.items.some(row => selected.includes(GROUPING_ROWS.standard.rowId(row.configuration_id)))
+    ? split.offset : undefined;
   const draft = split ? JSON.stringify({ grouping: "standard", group_id: standardGroup,
-    partition_id: split.partition_id ?? null, revision: split.revision, candidate_ids: selected, analysis_ids: [], urlRows, metricsPage: group.live.row?.pageId }) : null;
+    partition_id: split.partition_id ?? null, revision: split.revision, candidate_ids: selected, analysis_ids: [], urlRows, metricsPage: group.live.row?.pageId, metricsOffset }) : null;
   const reserved = useRef<{key: string; value?: string} | null>(null);
   useEffect(/** Reserve early picks for Task QA, then publish attempts only if this selection still owns the handoff. */ () => {
     if (draft) {

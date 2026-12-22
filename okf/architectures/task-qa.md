@@ -579,18 +579,20 @@ When a custom Standard Metrics split page leaves no rows selected, the
 browser clears the previous handoff, even if the page has no default row.
 It keeps rows awaiting trial evidence separate from the last confirmed
 handoff. While those rows are pending, Task QA
-withholds the old preview. If Analyze closes first, opening Task QA reads the
-named group's first page for the selected partition, including an explicit
-partition. A pending selection's read uses the stored page version in its
-cache key and asks for current attempts even if the revision is unchanged.
-The group, partition and revision must match. A page still Building,
+withholds the old preview. If Analyze closes first, Task QA reads one page
+of the named group for the selected partition, including an explicit partition.
+Metrics saves the current offset when a ranked row on a later page is selected.
+Otherwise Task QA reads the first page, including for older drafts without an
+offset. The cache key includes the offset and stored page version. Task QA asks
+for current attempts even if the revision is unchanged.
+The offset, group, partition and revision must match. A page still Building,
 a missing row or incomplete trial evidence leaves the selection unresolved.
 The checksum includes attempts from incomplete rounds. Before publishing it,
 the browser checks that another selection or a discard has not superseded it.
 A hidden Task QA panel waits until it is shown to start these reads. If the URL
 still names a run picked before Metrics switched to whole rows, the browser
-compares that original pick and sends the row. The URL pick and page version
-stay in the browser.
+compares that original pick and sends the row. The preview request omits the
+URL pick, offset and page version.
 
 A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them
 with that field. The other grouping's rows the URL keeps are no request either, and New starts a plain conversation until

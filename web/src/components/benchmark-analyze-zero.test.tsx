@@ -283,6 +283,26 @@ it("keeps a hidden Task QA panel from starting a second Standard read", async ()
   await screen.findByText("Preview");
   expect(summaryReads()).toBe(1);
   expect(pageReads()).toHaveLength(1);
+  expect(pageReads()[0][0]).toContain("offset=0");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", firstSelection, expect.any(AbortSignal));
+});
+
+it("confirms a stored Metrics draft from before page offsets on the first page", async () => {
+  const {summary, evidence, full, split} = holdIncompletePage();
+  const {group_id, partition_id, revision, candidate_ids, analysis_ids} = firstSelection;
+  localStorage.setItem(`${qaKey}:pending`, JSON.stringify({
+    grouping: "standard", group_id, partition_id, revision, candidate_ids, analysis_ids,
+    preference: "standard", metricsPage: split.pageId, pending: FIRST, previous,
+  }));
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+  render(<QueryClientProvider client={createQueryClient()}><QaSelection /></QueryClientProvider>);
+  await act(async () => summary.resolve(groupsSummary));
+  await act(async () => evidence.resolve(full));
+  await screen.findByText("Preview");
+  expect(pageReads()).toHaveLength(1);
+  expect(pageReads()[0][0]).toContain("offset=0");
+  expect(localStorage.getItem(`${qaKey}:pending`)).toBeNull();
+  expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject(firstSelection);
   expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", firstSelection, expect.any(AbortSignal));
 });
 
@@ -387,6 +407,40 @@ function holdRankedPages(search: string) {
     evidence_part: JSON.stringify(["pageEvidence", row.pageId, meta.configuration_id])}))}}));
   return {summary, evidence, first: {...page, items: items.slice(0, 50)}};
 }
+
+it.each(["default", "restored", "first-page pick", "wrong offset"])("checks the selected Metrics page in Task QA after Next with %s", async mode => {
+  const onFirst = mode === "first-page pick";
+  const {first} = holdRankedPages(mode === "default" ? "" : `&compare=${onFirst ? XHIGH_ROW : LOW_ROW}`);
+  const second = {...first, offset: mode === "wrong offset" ? 0 : 50, items: twoPages(groupPage.items[0]).slice(50)};
+  const held = Promise.withResolvers<unknown>();
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+  let inQa = false;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async path => {
+    const answer = groupsResponse(path);
+    if (answer !== groupPage) return answer;
+    return path.includes("offset=50") ? inQa ? second : held.promise : first;
+  });
+  const view = mount("custom");
+  const nav = await screen.findByRole("navigation", {name: "Model row pages"});
+  fireEvent.click(within(nav).getByRole("button", {name: "Next"}));
+  await waitFor(() => expect(pageReads()[1]?.[0]).toContain("offset=50"));
+  expect(JSON.parse(localStorage.getItem(`${qaKey}:pending`)!).candidate_ids).toEqual([onFirst ? XHIGH_ROW : LOW_ROW]);
+  const before = localStorage.getItem(qaKey);
+  inQa = true;
+  view.rerender(<QaSelection />);
+  await screen.findByText(/Open Analyze to resolve|Preview/);
+  expect(pageReads()).toHaveLength(3);
+  expect(pageReads()[2][0]).toContain(onFirst ? "offset=0" : "offset=50");
+  if (mode === "wrong offset") {
+    expect(screen.getByText(/Open Analyze to resolve/)).toBeInTheDocument();
+    expect(preview).not.toHaveBeenCalled();
+    expect(localStorage.getItem(qaKey)).toBe(before);
+  } else {
+    expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST",
+      onFirst ? firstSelection : JSON.parse(previous), expect.any(AbortSignal));
+    expect(localStorage.getItem(`${qaKey}:pending`)).toBeNull();
+  }
+});
 
 it("keeps Task QA unresolved when the last selected row is on the second page after early unmount", async () => {
   const {summary, evidence, first} = holdRankedPages(`&compare=${XHIGH_ROW}&compare=${LOW_ROW}`);

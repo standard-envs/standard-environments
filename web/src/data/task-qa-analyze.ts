@@ -51,7 +51,7 @@ function serverSnapshot() { return null; }
 const pending = new Map<string, number>();
 
 type Preference = "standard" | "models";
-type BrowserSelection = { preference?: Preference; urlRows?: string[]; metricsPage?: string };
+type BrowserSelection = { preference?: Preference; urlRows?: string[]; metricsPage?: string; metricsOffset?: number };
 type Selectors = Omit<QaAnalyzeSelection, "evidence_digest"> & BrowserSelection;
 
 /** The pending selectors supersede the last confirmed handoff until another tab replaces it. */
@@ -95,12 +95,13 @@ export async function rememberQaAnalyzeSelection(userId: string, benchmarkId: st
   } catch { /* Task QA requires a resolved selection when browser preferences are disabled. */ }
 }
 
-/** Send the confirmed selection without the browser's grouping choice, URL picks or page version. */
+/** Send the confirmed selection without the browser's grouping choice, URL picks or page metadata. */
 function selectionBody(saved: string) {
   const body = JSON.parse(saved) as QaAnalyzeSelection & BrowserSelection;
   delete body.preference;
   delete body.urlRows;
   delete body.metricsPage;
+  delete body.metricsOffset;
   return body;
 }
 
@@ -120,7 +121,8 @@ export function forgetQaAnalyzeSelection(userId: string, benchmarkId: string) {
 
 /** Take every graded attempt from a matching complete page, or leave the whole selection unresolved. */
 function selectedTrials(page: BenchmarkLeaderboardPage | undefined, selection: Selectors) {
-  if (!page || page.building || page.group_id !== selection.group_id || (page.partition_id ?? null) !== selection.partition_id
+  if (!page || page.building || page.offset !== (selection.metricsOffset ?? 0)
+    || page.group_id !== selection.group_id || (page.partition_id ?? null) !== selection.partition_id
     || page.revision !== selection.revision) return;
   const rows = [...page.items, ...page.incomplete].filter(row => selection.candidate_ids.includes(GROUPING_ROWS.standard.rowId(row.configuration_id)));
   if (rows.length !== selection.candidate_ids.length || rows.some(row => !row.evidence.length
@@ -161,13 +163,14 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, open
   const resolvingGroup = Boolean(selection && !models && !navigation.groupId && (catalog.isPending || catalog.isFetching));
   const effectiveGroupId = navigation.groupId ?? catalog.data?.groups[0]?.group_id;
   const needsPage = Boolean(selection && !models && effectiveGroupId && (draft || !navigation.partitionId));
+  const offset = selection?.metricsOffset ?? 0;
   const page = useQuery({
-    queryKey: [...customBenchmarkKeys.leaderboard(userId, benchmarkId ?? ""), effectiveGroupId, navigation.partitionId, null, 0,
+    queryKey: [...customBenchmarkKeys.leaderboard(userId, benchmarkId ?? ""), effectiveGroupId, navigation.partitionId, null, offset,
       ...(selection?.metricsPage ? [{evidencePage: selection.metricsPage}] : [])],
     // The same revision can gain attempts. A pending selection needs a current answer before publishing its checksum.
     ...(draft ? {staleTime: 0} : {}),
     enabled: enabled && Boolean(benchmarkId && needsPage) && !resolvingGroup,
-    queryFn: /** Resolve the current partition and any rows left pending by Metrics. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId!, { groupId: effectiveGroupId, partitionId: navigation.partitionId, revision: null, offset: 0, signal }),
+    queryFn: /** Resolve the current partition and any rows left pending by Metrics. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId!, { groupId: effectiveGroupId, partitionId: navigation.partitionId, revision: null, offset, signal }),
     retry: false,
     refetchOnWindowFocus: false,
   });
@@ -188,8 +191,8 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, open
   const unavailable = changed || mismatch || regrouped || (draft && !resolvingDefault && !trials);
   useEffect(/** Finish the reserved handoff if Analyze unmounted before its checked page arrived. */ () => {
     if (!enabled || !benchmarkId || !selection || !saved || !trials || unavailable || resolutionError) return;
-    const {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, metricsPage} = selection;
-    void rememberQaAnalyzeSelection(userId, benchmarkId, {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, metricsPage},
+    const {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, metricsPage, metricsOffset} = selection;
+    void rememberQaAnalyzeSelection(userId, benchmarkId, {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, metricsPage, metricsOffset},
       trials, selection.preference, saved);
   }, [enabled, benchmarkId, selection, saved, trials, unavailable, resolutionError, userId]);
   const query = useQuery({
