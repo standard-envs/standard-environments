@@ -91,8 +91,8 @@ _RUN = ["-PE", "-m", "ge_cli", "workflow", "hook"]
 
 
 def hook_command(cli: str) -> str:
-    """The command a CLI runs at each event: the Python and package running now, with
-    the user folder it uses, which `-E` leaves to the hook's PYTHONUSERBASE and HOME."""
+    """The command a CLI runs at each event: this Python, package and user folder.
+    Python still reads PYTHONUSERBASE under `-E` (review #4352, 5020178328)."""
     # Review #4352 (5017042063, 5018185236, 5019687672): an installation the project can
     # change, or LD_PRELOAD, can still run its code. The README names the first, and the
     # loader acts before the shell reads this command. Refusing either is a new check,

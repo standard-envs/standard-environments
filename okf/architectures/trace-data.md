@@ -119,9 +119,9 @@ project connected.
 Each hook runs the Python and package that ran `connect` (`hook_command`), because a CLI
 runs hooks outside its sandbox and a bare `se` could be the project's own. `-PE` keeps the
 project folder off the import path and ignores Python's settings, in the hook and in the
-worker it starts. `-E` leaves out `PYTHONUSERBASE`, which says where `pip install --user`
-put the package, and without it Python looks under `HOME`. So the command sets it to the
-folder Python used at `connect`.
+worker it starts. Python still reads `PYTHONUSERBASE` under `-E`: it says where
+`pip install --user` put the package, and without it Python looks under `HOME`. So the
+command sets it to the folder Python used at `connect`.
 Connecting again from another installation updates our own entry in its place; only a
 command of exactly this shape counts as ours (`is_hook_command`).
 A nonempty `SE_WORKFLOW_ID` overrides
@@ -204,9 +204,11 @@ finds no saved login it records an error asking the user to run `se auth`.
 `status` displays that saved error separately from the current login address.
 
 The uploader masks known credential shapes and uses the same login key,
-provider environment values and nested tokens as `se traces push`, plus
-the workflow key. It skips exact matches shorter than eight characters or
-with fewer than five distinct characters. Manual push still refuses them.
+provider environment values, other environment secrets and nested tokens as
+`se traces push` (`credential_materials`), plus the workflow key. Other secrets are
+the values of variables whose names end in KEY, SECRET, TOKEN or PASSWORD, in any case.
+It skips exact matches shorter than eight characters or with fewer than five distinct
+characters. Manual push still refuses such a login or provider key, and skips the rest.
 The uploader saves each session's byte position, token count, batch and
 step numbers under the user's workflow config. It retries interrupted
 requests on the next hook, using the saved byte boundary. A 200 or 409
@@ -368,9 +370,9 @@ A selected metadata-less rollout with no identifiable children is standalone.
 The CLI stages masked snapshots, hashes
 those bytes and sends them through the existing upload session; the task packed
 fallback does not apply to trace groups. Masking covers known credential shapes,
-the SE login key and available provider credential environment values before
-any trace bytes leave the machine, and refuses filenames containing credential
-material. It cleans the temporary snapshot after the
+the SE login key, available provider credential environment values and the other
+environment secrets named above before any trace bytes leave the machine, and refuses
+filenames containing credential material. It cleans the temporary snapshot after the
 push, and the API masks again at conversion. Partial multi-group failures name
 the failed lead and report previously finalized group IDs. The result links to
 `/tasks/traces/{group_id}`. `se traces ls [--folder <name>]` uses authorized

@@ -219,6 +219,43 @@ def test_upload_refusal_names_group_not_temporary_ordinal(traces):
         _traces.push(LOGIN, client, list(traces.values()), folder="Work")
 
 
+def test_push_masks_environment_secrets_of_any_vendor(traces, monkeypatch):
+    """A value too short to mask stays in the text and does not stop the push."""
+    secret = "made/up+cloud+value+0123456789"
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", secret)
+    monkeypatch.setenv("X_TOKEN", "aaaa")
+    lead = next(iter(traces.values()))
+    lead.write_text(json.dumps({"message": f"{secret} aaaa"}) + "\n")
+    platform = Platform(traces)
+    with httpx.Client(transport=httpx.MockTransport(platform)) as client:
+        _traces.push(LOGIN, client, list(traces.values()), folder="Work")
+    sent = b"".join(platform.sent)
+    assert (secret.encode() in sent, b"aaaa" in sent) == (False, True)
+
+
+@pytest.mark.parametrize(
+    ("name", "masked"),
+    [
+        ("DEPLOY_KEY", True),
+        ("client_secret", True),
+        ("GH_TOKEN", True),
+        ("DbPassword", True),
+        ("MY_AUTH_SOCK", False),
+        ("MY_APPLICATION_CREDENTIALS", False),
+        ("TOKEN_FILE", False),
+    ],
+)
+def test_the_end_of_a_variable_name_says_whether_it_is_masked(
+    traces, monkeypatch, name, masked
+):
+    """Other names often hold a path, which would vanish from the text."""
+    value = "/made/up/value-0123456789"
+    monkeypatch.setenv(name, value)
+    # Compared first, so that a failure never prints this machine's own secrets.
+    found = value in _traces.credential_materials()
+    assert found is masked
+
+
 def test_short_provider_credential_still_refuses_staging(traces, monkeypatch):
     """Manual trace uploads refuse unsafe exact masking before sending any request."""
     monkeypatch.setenv("GOOGLE_API_KEY", "tiny")

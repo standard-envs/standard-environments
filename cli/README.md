@@ -312,8 +312,9 @@ or the lead's session end. The worker reads the lead and subagent files under
 `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`). The Claude home may
 be a symlink. The worker refuses links below it. Before sending completed
 steps, it masks known credential shapes, your login and workflow keys,
-and provider keys set in your environment. Exact masking skips values
-too short or repetitive to replace safely.
+provider keys set in your environment, and the values of environment
+variables whose names end in KEY, SECRET, TOKEN or PASSWORD. Exact masking
+skips values too short or repetitive to replace safely.
 
 If the API is unavailable, the next hook retries the outstanding batch.
 Check `se workflow status` for the last error. A hook that finds no saved
@@ -359,8 +360,9 @@ effect on Codex sessions, because Codex runs every terminal's hooks in one backg
 process that keeps the settings of the terminal that started it. The project comes from
 `.se/workflow.json`, and each lead session is its own run. `se workflow status` does
 read `SE_WORKFLOW_ID`, and `se workflow done` reads the ID, run and lane, so unset those
-before you check or end a Codex run. For the same reason, exact masking covers only the
-provider keys that process has. Known credential shapes and your login and workflow keys
-are masked too. Exact masking skips values too short or repetitive to replace safely.
-The worker reads only the session files Codex names, under `sessions` in that Codex
-folder.
+before you check or end a Codex run. For the same reason, exact masking covers only what
+that process has: its provider keys, and the values of environment variables whose names
+end in KEY, SECRET, TOKEN or PASSWORD. Known credential shapes and your login and
+workflow keys are masked too. Exact masking skips values too short or repetitive to
+replace safely. The worker reads only the session files Codex names, under `sessions` in
+that Codex folder.

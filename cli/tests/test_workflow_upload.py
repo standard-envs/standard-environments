@@ -656,7 +656,9 @@ def test_tool_result_masks_available_credentials(transcript, sent, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", provider)
     monkeypatch.setenv("CODEX_AUTH_JSON", json.dumps({"refresh_token": nested}))
     monkeypatch.setenv("GOOGLE_API_KEY", "tiny")
-    secrets = [provider, nested, "login-key-never-sent", KEY]
+    other = "made/up+cloud+value+0123456789"
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", other)
+    secrets = [provider, nested, "login-key-never-sent", KEY, other]
     call = {"type": "tool_use", "id": "tool-1", "name": "Bash", "input": {}}
     result = {
         "type": "tool_result",
