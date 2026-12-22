@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/rs-adr-combined-release"
+  at: "2026-12-22T13:55:45.620012Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CLAUDE.md, Alembic, one head and Dependencies rule 3 with or without and migrations. I did not reread the full notes or check their implementations."
+  details: "Dependencies and migrations rule 3 now requires one Alembic head per repository."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/rs-adr-combined-release"
+  at: "2026-12-22T13:55:45.620012Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CLAUDE.md, Alembic, one head and Dependencies rule 3 with or without and migrations. I did not reread the full notes or check their implementations."
+  details: "Dependencies and migrations rule 3 now requires one Alembic head per repository."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/rs-adr-combined-release"
+  at: "2026-12-22T13:55:45.620012Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CLAUDE.md, Alembic, one head and Dependencies rule 3 with or without and migrations. I did not reread the full notes or check their implementations."
+  details: "Dependencies and migrations rule 3 now requires one Alembic head per repository."
+- note: "okf/adrs/adr-0083-combined-hosted-release.md"
+  by: "codex/rs-adr-combined-release"
+  at: "2026-12-22T13:58:29.737434Z"
+  kind: reread
+  status: pass
+  method: "Compared ADR-0083 with the five approved release decisions, the pre-push and migration rulings, ADR-0062 and the release triggers in ADR-0028. Checked the current single-head reader and worker gate. Reproduced the dependency example with an in-memory Alembic revision graph. No live release or database was tested."
+  details: "Records the target combined release and one branch per repository."
