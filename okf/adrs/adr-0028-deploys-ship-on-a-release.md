@@ -60,12 +60,13 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
 
 1. **A merge builds its images and stops.** CI and Build images run on every merge as
    before. Build pushes `sha-<commit>` images and the egress sidecar for the tip it admits;
-   it skips a commit a newer merge superseded. The first checked pair or a change
-   to its hosted SHA starts a build even if the public diff is empty. If the
-   hosted marker has not succeeded, Build keeps the last deployed private
-   revision, using verified Build history before the first paired release.
-   When that history is unreadable, it rebuilds the checked tip or the
-   applied revision. Without either source the read failure stops Build.
+   it skips a commit a newer merge superseded. Build compares the selected
+   hosted SHA with the last successful production release. Until that SHA ships,
+   even a docs-only merge builds again and can reuse unchanged images. A failed
+   Migrate leaves that comparison unchanged. If the hosted marker has not
+   succeeded, Build keeps the deployed hosted revision. Only when neither
+   source is available does selection need verified Build history. A failure
+   to read it then stops Build.
    Migrate database no longer follows Build images.
 2. **A published GitHub release ships its tag's commit.** The orchestrator cuts one with
    `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes`, where
@@ -160,8 +161,8 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    job, so a release with no pending migration can ship a public dispatch build
    without that check.
 
-   The first checked pair or a change in its hosted SHA triggers a build even
-   when the public diff is empty. Build's cancel-older lists `workflow_run` runs
+   A dispatch uses the same comparison with production as a merge.
+   Build's cancel-older lists `workflow_run` runs
    in `deploy_decide.py` and leaves dispatches alone. Admission refuses
    a dispatch whose tip has moved. A dispatched Build's `hosted-image-build`
    record is read like a CI-started run's in `hosted_build_record.py`.
@@ -179,7 +180,11 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
     an explicit public selection or carries the checked pair, Build run number,
     image digests and effective heads from the control-plane row. Deploy reads
     that Migrate run's selection even if another Build has since finished for
-    the same public SHA. A paired release reuses those digests directly and
+    the same public SHA. A skipped job leaves an earlier successful build
+    of that SHA eligible. If only skipped jobs qualify, Migrate takes the
+    pair unchanged from the last successful production release, or selects
+    public scripts if that release has no pair. Gateway and Terraform still
+    use the requested commit. A paired release reuses those digests directly and
     records them on the production Deployment for rollback. The database
     Deployment records the pair's effective heads when a migration runs.
     A rollback still requires a matching schema. See [ADR-0083](adr-0083-combined-hosted-release.md).

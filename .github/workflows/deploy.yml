@@ -38,7 +38,8 @@ jobs:
     runs-on: [self-hosted, beast]
     outputs:
       deploy: ${{ steps.check.outputs.deploy }}
-      commit: ${{ steps.check.outputs.commit }}
+      commit: ${{ steps.check.outputs.app_commit || steps.check.outputs.commit }}
+      infra_commit: ${{ steps.check.outputs.commit }}
       noop: ${{ steps.check.outputs.noop }}
       selected: ${{ steps.check.outputs.selected }}
       rollback: ${{ steps.check.outputs.rollback }}
@@ -73,6 +74,7 @@ jobs:
           HEAD_SHA="${TITLE##* }"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Migrate run names no commit: $TITLE" >&2; exit 1; }
           echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          app_commit="$HEAD_SHA"
           # The last release, and --retry after a failed attempt; Migrate's preflight reads
           # the same arguments, so it admits a skipped build only when this builds nothing.
           pending="$(infra/main-vm/last-release.sh pending-args)"
@@ -82,13 +84,15 @@ jobs:
             python3 scripts/hosted_build_record.py "$selection" --migrated "$MIGRATE_RUN" "$HEAD_SHA"
             if jq -e '.pair' "$selection" >/dev/null; then
               selected="$(jq -c . "$selection")"
+              app_commit="$(jq -er .commit "$selection")"
+              echo "app_commit=$app_commit" >> "$GITHUB_OUTPUT"
               released="$(infra/main-vm/last-release.sh last-payload)"
               args+=(--candidate "$selected" --released "$released")
               echo "selected=$selected" >> "$GITHUB_OUTPUT"
             fi
           fi
           decision="$(uv run --no-project python scripts/deploy_decide.py pending \
-            "${args[@]}" --head "$HEAD_SHA")"
+            "${args[@]}" --head "$app_commit")"
           printf '%s\n' "$decision" >> "$GITHUB_OUTPUT"
           # A tick with nothing to ship skips every job that names an environment, since
           # GitHub opens a Deployment for one as soon as it starts. Each infra job's own
@@ -710,7 +714,7 @@ jobs:
       contents: read
       deployments: write
     env:
-      COMMIT: ${{ needs.pending.outputs.commit }}
+      COMMIT: ${{ needs.pending.outputs.infra_commit }}
       # The services Deploy updates in place with the files they mount; a fresh plan of the
       # whole root afterwards fails the job on anything else (2026-12-01).
       SERVICES: google_cloud_run_v2_service.gateway google_cloud_run_v2_service.runtime_proxy
@@ -882,7 +886,7 @@ jobs:
       contents: read
       deployments: write
     env:
-      COMMIT: ${{ needs.pending.outputs.commit }}
+      COMMIT: ${{ needs.pending.outputs.infra_commit }}
       MAIN_VM_INSTANCE: ${{ vars.MAIN_VM_INSTANCE }}
       MAIN_VM_ZONE: ${{ vars.MAIN_VM_ZONE }}
       TF_IN_AUTOMATION: "true"
@@ -894,7 +898,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.pending.outputs.commit }}
+          ref: ${{ needs.pending.outputs.infra_commit }}
           fetch-depth: 0
           persist-credentials: false
 

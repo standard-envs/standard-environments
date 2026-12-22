@@ -617,14 +617,15 @@ public tip. The App reads the hosted main SHA and its CI jobs. The latest matchi
 `ci.yml` push to main qualifies when its current attempt's `merged` job succeeds,
 even if the workflow is still dispatching Build. A missing, pending or failed
 marker keeps the hosted SHA and check ID from the last successful production
-release when it has a pair. Before then, Build uses the newest verified paired
-Build. With readable history and neither source, an unchecked tip does not
-trigger a hosted-only build. Public changes can proceed without a pair.
-On a Build history read failure, Build rebuilds the checked tip or the applied
-revision. That read failure stops Build if neither is available. With no App ID, Build uses the public diff alone.
+release when it has a pair. If both sources are missing, Build looks for
+the newest verified paired Build. A history read failure then stops Build.
+If the lookup finds no pair, public changes can proceed alone. With no App
+ID, Build uses the public diff alone.
 
-The first checked pair or a change to its hosted SHA starts a build even if the
-public diff is empty. Beast checks out both full SHAs, verifies the independent
+Build compares the selected hosted SHA with the last successful production
+release. Until that SHA ships, even a docs-only merge builds again, reusing
+unchanged images. This includes the next merge after a failed Migrate.
+Beast checks out both full SHAs, verifies the independent
 Git roots and revisions, and removes `.hosted/` after the image step. When no
 pair is set, the checkout and the verify step read an empty JSON object, so a
 skipped step still parses. The optional `pair` field records each repository,
@@ -836,7 +837,7 @@ next tick, release or Release now.
 
 With `HOSTED_READER_APP_ID` set, a dispatch looks up the latest matching public
 CI push for that SHA and requires success before selecting hosted sources.
-A first checked pair or changed hosted SHA can trigger a build on its own.
+A checked hosted SHA that differs from production can trigger a build on its own.
 Without the reader, a dispatch checks the public diff and skips the CI marker.
 Migrate checks CI in its `migrate` job, which a release with no pending migration
 can skip. Build's cancel-older leaves dispatches alone. Admission refuses a
@@ -982,6 +983,13 @@ handoff stops that Deploy. A first pair or a changed hosted SHA with changed
 images or schema can ship at the same public commit. An unchanged pair
 still honors the normal public diff and retry rules.
 
+A skipped `build` job has no record. Migrate can still select an earlier
+successful build of that SHA. If only skipped jobs qualify, it reads
+`last-release.sh last-payload`. A paired payload keeps its release ID,
+both commits, digests and heads for migrations and application code.
+Gateway and Terraform use the requested commit from the run title.
+Without a deployed pair, selection stays public.
+
 A manual Migrate dispatch skips the Build preflight. With the reader
 enabled, a missing or expired record for a successful Build whose hosted
 checkout succeeded stops selection with `missing selected Build record`.
@@ -1065,9 +1073,10 @@ When `main` moves, or releases overlap, mid-chain:
   cancellation. If GitHub has not stopped it within 60 seconds of that request,
   the step fails. That commit then has no images, so a release names a commit whose
   Build succeeded. The newest migration decision covers changes since the last applied run.
-- A release migrates and releases its tag's commit, never `main`'s tip, which may have
-  moved on: each run's own `head_sha` is the tip when it starts, so Release's
-  and Migrate's run names carry the commit to Deploy. A dispatched Migrate uses `main`.
+- Release and Migrate carry the tag's commit to Deploy in their run names.
+  Each run's own `head_sha` is the tip when it starts. A dispatched Migrate
+  uses `main`. For an infra-only release reusing a deployed pair, trace the
+  application's commits in `hosted-release.json` and infra by the run title.
 - Deploy's `apply` queue does not keep release order, so an automatic release whose commit
   the last successful release, or the newest attempted one (a failed release may already
   have moved the VM), already contains is skipped instead of rolling back

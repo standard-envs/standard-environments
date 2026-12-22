@@ -306,6 +306,7 @@ def _resolve(
     invalid_newer=False,
     prior_pair=None,
     unavailable=None,
+    public_sha="e" * 40,
 ):
     """Run the selector with Actions reads replaced by recorded response shapes."""
     import subprocess
@@ -346,7 +347,7 @@ def _resolve(
         **private,
         "id": 29,
         "head_repository": {"full_name": "owner/ge"},
-        "head_sha": "e" * 40,
+        "head_sha": public_sha,
         "status": "completed",
         "conclusion": dispatch,
     }
@@ -398,7 +399,7 @@ def _resolve(
         "GITHUB_REPOSITORY": "owner/ge",
         "GITHUB_RUN_ID": "35",
         "GITHUB_RUN_ATTEMPT": "1",
-        "HEAD_SHA": "e" * 40,
+        "HEAD_SHA": public_sha,
         "PUBLIC_CHECK_ID": "" if dispatch else "30",
         "GH_TOKEN": "public",
         "HOSTED_REPOSITORY": "owner/cloud",
@@ -416,6 +417,7 @@ def test_unchecked_private_tip_keeps_the_last_good_revision(
     tmp_path, monkeypatch, marker
 ):
     """A pending or unsuccessful job cannot block public work or replace a good SHA."""
+    monkeypatch.setenv("APPLIED_PRIVATE", json.dumps(_checked_pair()["private"]))
     assert _resolve(tmp_path, monkeypatch, marker=marker) == {
         "private_changed": False,
         "pair": {
@@ -622,6 +624,7 @@ def test_same_private_sha_with_a_new_marker_needs_the_public_diff(
     """Rechecking the same revision does not count as a private-only change."""
     prior = _checked_pair()
     prior["private"]["sha"] = "d" * 40
+    monkeypatch.setenv("APPLIED_PRIVATE", json.dumps(prior["private"]))
     result = _resolve(tmp_path, monkeypatch, marker="success", prior_pair=prior)
     assert result["private_changed"] is False
     assert result["pair"]["private"]["check_run_id"] == 31
@@ -712,7 +715,7 @@ def test_failed_marker_uses_applied_private_instead_of_unreleased_build(
     monkeypatch.setenv("APPLIED_PRIVATE", json.dumps(applied))
     selected = _resolve(tmp_path, monkeypatch, marker="failure")
     assert selected["pair"]["private"] == applied
-    assert selected["private_changed"] is True
+    assert selected["private_changed"] is False
 
 
 def _paired_record(*, zero=False):

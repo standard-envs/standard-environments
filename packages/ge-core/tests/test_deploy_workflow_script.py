@@ -327,9 +327,22 @@ def test_a_release_migrates_and_deploys_its_tag_commit() -> None:
     (check,) = [
         s for s in migrate["jobs"]["pending"]["steps"] if s.get("id") == "check"
     ]
-    assert check["env"]["TESTED_SHA"] == "${{ steps.commit.outputs.sha }}"
-    assert migrate["jobs"]["pending"]["outputs"]["commit"] == (
-        "${{ steps.commit.outputs.sha }}"
+    selected = "${{ steps.pair.outputs.public_sha || steps.commit.outputs.sha }}"
+    assert check["env"]["TESTED_SHA"] == selected
+    assert migrate["jobs"]["pending"]["outputs"]["commit"] == selected
+    jobs = _workflow()["jobs"]
+    assert jobs["pending"]["outputs"]["commit"] == (
+        "${{ steps.check.outputs.app_commit || steps.check.outputs.commit }}"
+    )
+    assert (
+        jobs["pending"]["outputs"]["infra_commit"]
+        == "${{ steps.check.outputs.commit }}"
+    )
+    for job in ("gateway", "terraform"):
+        assert jobs[job]["env"]["COMMIT"] == "${{ needs.pending.outputs.infra_commit }}"
+    assert (
+        jobs["terraform"]["steps"][0]["with"]["ref"]
+        == "${{ needs.pending.outputs.infra_commit }}"
     )
     assert migrate["jobs"]["migrate"]["env"]["MIGRATION_SHA"] == (
         "${{ needs.pending.outputs.commit }}"

@@ -126,14 +126,17 @@ still hold deployment, including manual rollbacks.
 
 With hosted selection enabled, the pending job saves its selected Build
 attempt and digest payload or an explicit public-only choice in the
-`hosted-release` artifact. Deploy reads this run's choice even if the
+`hosted-release` artifact. A skipped job leaves an earlier successful
+build of that SHA eligible. If only skipped jobs qualify, Migrate uses
+the last successful production release's pair when present. It compares
+migration files at the pair's two commits and keeps the requested commit
+for infrastructure. Deploy reads this run's choice even if the
 schema needs no upgrade. Only a migration that runs opens a database
 Deployment. A later code-only release checks its expected heads against
 the latest migration record.
 
 The job exchanges GitHub's OIDC token for the dedicated Cloud SQL
-migrator identity. When `pending` selects a paired hosted SHA from Build's
-`hosted-image-build` record (and checks private `migrations/versions/`,
+migrator identity. When `pending` selects a paired hosted SHA (and checks private `migrations/versions/`,
 `ge_hosted/features.toml`, or `hosted_web/**/zero/**` changes alongside public
 changes via `require-migration-head.sh --hosted-changed`), the `migrate` job
 mints a read-only GitHub App token (`actions/create-github-app-token`), checks

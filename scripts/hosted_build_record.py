@@ -200,25 +200,16 @@ def _checked(repository: str, sha: str, *, private: bool) -> dict[str, Any] | No
     return {"repository": repository, "sha": sha, "check_run_id": run_id}
 
 
-def _previous_private(
-    repository: str, hosted: str, *, current_checked: bool
-) -> dict[str, Any] | None:
-    """Rebuild the checked tip if previous Build records cannot be read."""
-    try:
-        for artifact, run in _artifacts(repository):
-            try:
-                pair = _record(repository, artifact, run).get("pair")
-            except (ValueError, KeyError, TypeError, zipfile.BadZipFile):
-                print("Skipping an invalid Build record.", file=sys.stderr)
-                continue
-            if pair and _source_valid(pair.get("private"), hosted):
-                return pair["private"]
-    except _HISTORY_ERRORS:
-        # Review: unreadable history cannot tell a first build from a paired one.
-        # Without a checked tip, continuing could drop private code from the images.
-        if not current_checked:
-            raise
-        print("Build history unavailable, building the checked tip.", file=sys.stderr)
+def _previous_private(repository: str, hosted: str) -> dict[str, Any] | None:
+    """Recover a checked revision before the first paired deployment."""
+    for artifact, run in _artifacts(repository):
+        try:
+            pair = _record(repository, artifact, run).get("pair")
+        except (ValueError, KeyError, TypeError, zipfile.BadZipFile):
+            print("Skipping an invalid Build record.", file=sys.stderr)
+            continue
+        if pair and _source_valid(pair.get("private"), hosted):
+            return pair["private"]
     return None
 
 
@@ -240,20 +231,17 @@ def resolve_pair() -> dict[str, Any]:
     applied = json.loads(os.environ.get("APPLIED_PRIVATE", "null"))
     if applied is not None and not _source_valid(applied, hosted):
         raise ValueError("unexpected applied hosted source")
-    prior = _previous_private(
-        repository, hosted, current_checked=private is not None or applied is not None
-    )
     if not private:
         print(
             "No successful hosted marker for main, retaining the previous selection.",
             file=sys.stderr,
         )
-        private = applied or prior
+        private = applied or _previous_private(repository, hosted)
     if private is None:
         return {"private_changed": False, "pair": None}
     run_id = os.environ["GITHUB_RUN_ID"]
     return {
-        "private_changed": not prior or private["sha"] != prior["sha"],
+        "private_changed": not applied or private["sha"] != applied["sha"],
         "pair": {
             "release_id": f"{run_id}-{os.environ['GITHUB_RUN_ATTEMPT']}",
             "public": public,
@@ -353,6 +341,7 @@ def select_release(
 ) -> dict[str, Any]:
     """Freeze the selected attempt before Migrate, including a no-migration run."""
     public = {"commit": sha, "release_id": None, "payload": None}
+    skipped = False
     for run in _build_runs(repository, sha, selected):
         run_id = run["id"]
         artifact = _artifact(repository, run_id, _NAME)
@@ -365,6 +354,7 @@ def select_release(
             ]
             (job,) = jobs
             if job["conclusion"] == "skipped" and not selected:
+                skipped = True
                 continue
             if job["conclusion"] != "success" or any(
                 step["name"] == "Check out the hosted revision"
@@ -377,12 +367,21 @@ def select_release(
         if "pair" not in record:
             return public
         payload = _payload(record, hosted, run["run_number"])
-        return {
-            "commit": sha,
-            "release_id": payload["pair"]["release_id"],
-            "payload": payload,
-        }
-    return public
+        break
+    else:
+        if not skipped:
+            return public
+        payload = json.loads(
+            subprocess.check_output(["infra/main-vm/last-release.sh", "last-payload"])
+        )
+        if not payload.get("pair"):
+            return public
+    return {
+        "requested_commit": sha,
+        "commit": payload["commit"],
+        "release_id": payload["pair"]["release_id"],
+        "payload": payload,
+    }
 
 
 def migration_release(repository: str, run_id: int, sha: str) -> dict[str, Any] | None:
@@ -392,13 +391,13 @@ def migration_release(repository: str, run_id: int, sha: str) -> dict[str, Any] 
         raise ValueError("missing Migrate release selection")
     choice = _archive(repository, artifact, "hosted-release.json")
     payload = choice["payload"]
-    if choice["commit"] != sha or (
+    if choice.get("requested_commit", choice["commit"]) != sha or (
         payload is None and choice["release_id"] is not None
     ):
         raise ValueError("wrong Migrate selection")
     if payload is not None and (
-        payload["commit"] != sha
-        or payload["pair"]["public"]["sha"] != sha
+        payload["commit"] != choice["commit"]
+        or payload["pair"]["public"]["sha"] != choice["commit"]
         or payload["pair"]["release_id"] != choice["release_id"]
     ):
         raise ValueError("wrong Migrate release ID or public commit")
