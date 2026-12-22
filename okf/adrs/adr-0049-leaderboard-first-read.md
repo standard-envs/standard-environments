@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0049: Subscribe before the first cold leaderboard fallback"
-description: "Visible cold reads can wait up to one second for live subscriptions. This covers leaderboard pages missing from Zero, comparison summaries, Analyze model rows and Run scores."
+description: "Visible cold reads can wait up to one second for live subscriptions. This covers leaderboard pages missing from Zero, comparison summaries and the group Analyze opens, Analyze model rows and Run scores."
 resource: "web/src/lib/zero-leaderboard-page.ts"
 tags: [adr, leaderboard, zero, live-events]
 status: stable
@@ -27,6 +27,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-970"
   - "https://linear.app/standard-environments/issue/STA-1229"
   - "https://linear.app/standard-environments/issue/STA-1288"
+  - "https://linear.app/standard-environments/issue/STA-1240"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -82,8 +83,9 @@ can give Metrics the group, partition, lineup and score flags while the full
 page loads. Zero checks the viewer's key for that page version. Access to an
 Analyze board alone grants no access to the leaderboard page.
 
-With no group in the selection, Zero reads position zero. With no partition,
-it reads the group's default. The stored page must match those choices or the
+With no group in the selection, Zero reads position zero. If that page ranks
+nothing, Metrics waits for the summary, which may open another group
+(STA-1240, below). With no partition, it reads the group's default. The stored page must match those choices or the
 explicit choices, and a conflicting group summary displaces it. A refusal of
 the summary or the named page also hides the early result. The evidence GET
 still needs a group ID. Until the summary supplies it, Refresh asks for the
@@ -103,6 +105,27 @@ delivery is not re-read until the next change: the summary carries no stamp,
 and comparing the server stamp with the browser receipt time proves nothing
 (`zero-leaderboard-page.ts`). A later stamp, or the first group changing at the
 same stamp, still asks for one fresh read.
+
+## The group Analyze opens (2026-12-22)
+
+With no group chosen, Analyze used to open the first saved group even when only
+a later one had results. The group list now also names the group to open
+([STA-1240](https://linear.app/standard-environments/issue/STA-1240)), because
+the trial evidence already waits for that list to learn the first group's id. When the
+first group has the results, or none has, the browser makes the same requests
+as before. When a later group has them, it reads that group's page. The opened
+group's first stored row counts as the page already read, so opening it asks
+for no second list.
+
+Metrics can draw a first group from Zero before the list answers (above). It does
+so only when that group ranks a row, and the group then counts as the one the
+visit opened. Drawing an empty one would read its board and then move the reader
+to another. Its Metrics now start with the list instead, still before the trial evidence.
+
+Two other designs were rejected. A Zero query would need a new published column,
+and a viewer with no stored key would still need the REST answer. Opening each
+group in turn from the browser would read one page for each empty group on every
+visit.
 
 ## Run scores (2026-12-21)
 

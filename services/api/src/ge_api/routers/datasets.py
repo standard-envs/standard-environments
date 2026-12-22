@@ -72,7 +72,7 @@ from ge_api.services.dataset_groups import (
     dataset_group_page,
     delete_dataset_group,
     preview_dataset_group,
-    read_dataset_groups,
+    read_dataset_groups_to_open,
     update_dataset_group,
 )
 from ge_api.services.dataset_reads import (
@@ -667,7 +667,7 @@ async def read_dataset_leaderboard_groups(
     return await _group_call(
         session,
         dataset_id,
-        lambda: read_dataset_groups(session, dataset_id, principal),
+        lambda: read_dataset_groups_to_open(session, dataset_id, principal),
     )
 
 

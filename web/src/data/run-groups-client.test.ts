@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, expectTypeOf, it, vi } from "vitest";
 
 import { ApiRequestError, HarnessVersionRequestError } from "./client";
 import {
@@ -27,6 +27,7 @@ import {
   type RunGroup,
   type RunGroupChild,
   type RunGroupProgress,
+  type SubmitRunGroupInput,
 } from "./run-groups-client";
 import { apiUrl } from "./test-support";
 
@@ -36,6 +37,12 @@ const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("keeps team seat gateway choices aligned with the API", () => {
+  type Lineup = NonNullable<SubmitRunGroupInput["run"]["teamLineup"]>;
+  type Seat = NonNullable<Lineup["seats"]>[string];
+  expectTypeOf<Seat["gateway"]>().toEqualTypeOf<"litellm" | undefined>();
+});
 
 it("names exactly the operator retry reasons the API contract declares", () => {
   // Review finding 11 (445): the generated contract, not a second hand-kept list,
@@ -747,6 +754,24 @@ function groupWire(extra: Record<string, unknown> = {}) {
   };
 }
 
+it("writes a team lineup and reads its public seat summary", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(Response.json(groupWire({ targets: [{
+    harness: "team-harness", model_name: null, lineup_digest: "sha256:abc",
+    seat_summary: [{ seat_name: "lead", role: "lead", cli: "codex", model: "gpt", reasoning: null,
+      harness_version: null, gateway: null, is_scripted: false }],
+  }] }), { status: 202 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const group = await submitRunGroup({
+    source: datasetSource(DATASET_ID), selection: { mode: "subset", taskIds: [TASK_ID] }, idempotencyKey: "team-intent",
+    run: { teamLineup: { seats: { lead: { harness: "codex", credential_id: GROUP_ID } } },
+      nAttempts: 2, maxConcurrency: 3, sandbox: "docker" },
+  });
+  const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+  expect(body.run).toEqual({ team_lineup: { seats: { lead: { harness: "codex", credential_id: GROUP_ID } } },
+    n_attempts: 2, max_concurrency: 3, automatic_retry: { max_retries: 1 }, sandbox: { provider: "docker" } });
+  expect(group.targets[0]).toMatchObject({ lineupDigest: "sha256:abc", seatSummary: [{ seatName: "lead", cli: "codex" }] });
+});
+
 async function readBack(extra: Record<string, unknown>) {
   vi.stubGlobal(
     "fetch",
@@ -903,6 +928,7 @@ it("reads the server's execution-lane registry with readiness", async () => {
             label: "Local Docker",
             description: "this worker (docker or gke)",
             accepts_drafts: true,
+            supports_team_harness: false,
             ready: false,
             reason: "Docker daemon is not running",
           },
@@ -912,6 +938,7 @@ it("reads the server's execution-lane registry with readiness", async () => {
             description: "GCP Batch (private VM pair)",
             accepts_drafts: true,
             sizes_boot_disk: true,
+            supports_team_harness: true,
             ready: true,
             reason: null,
           },
@@ -937,6 +964,7 @@ it("reads the server's execution-lane registry with readiness", async () => {
         canPrepare: false,
         acceptsDrafts: true,
         sizesBootDisk: false,
+        supportsTeamHarness: false,
         ready: false,
         reason: "Docker daemon is not running",
       },
@@ -946,6 +974,7 @@ it("reads the server's execution-lane registry with readiness", async () => {
         description: "GCP Batch (private VM pair)",
         acceptsDrafts: true,
         sizesBootDisk: true,
+        supportsTeamHarness: true,
         canPrepare: false,
         ready: true,
         reason: null,

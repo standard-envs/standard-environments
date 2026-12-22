@@ -158,6 +158,26 @@ it("renders running state, source_url link, structured steps, and updates URL", 
   expect(viewer).toHaveTextContent("running: think:hello world");
 });
 
+it("shows the run's estimated cost in the header and leaves it out when unknown", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json(makeRun({ estimated_cost_usd: 0.04 }))),
+  );
+  renderRun();
+  const header = await screen.findByText(/^2026-12-2[12] · 1 session/);
+  expect(header).toHaveTextContent(/estimated \$0\.04/);
+
+  cleanup();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json(makeRun({ estimated_cost_usd: null }))),
+  );
+  renderRun();
+  const blank = await screen.findByText(/^2026-12-2[12] · 1 session/);
+  expect(blank).not.toHaveTextContent(/estimated/);
+  expect(blank).toHaveTextContent(/1,200 tokens/);
+});
+
 it("renders ended state without source link when source_url is unsafe", async () => {
   const sse = openableSse();
   const ended = makeSession({ ended_at: "2026-12-22T00:05:00Z", step_count: 1 });
@@ -246,7 +266,7 @@ it("renders not found when the session stream returns 404", async () => {
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
-it("shows reconnecting banner while preserving steps and resumes with Last-Event-ID", async () => {
+it("reconnects quietly with Last-Event-ID when a delivered stream closes", async () => {
   const first = openableSse();
   const second = openableSse();
   const streamHeaders: (Record<string, string> | undefined)[] = [];
@@ -264,6 +284,68 @@ it("shows reconnecting banner while preserving steps and resumes with Last-Event
     }),
   );
 
+  const { container } = renderRun();
+  let sawBanner = false;
+  const observer = new MutationObserver(() => {
+    if (container.textContent?.includes("Stream lost. Reconnecting…")) sawBanner = true;
+  });
+  observer.observe(container, { childList: true, subtree: true, characterData: true });
+
+  try {
+    act(() => {
+      first.push(sseFrame("state", session));
+      first.push(sseFrame("step", makeStep(1, "first step", "agent"), 1));
+    });
+    expect(await screen.findByRole("status", { name: "transcript viewer" })).toHaveTextContent(
+      "running: think:first step",
+    );
+
+    act(() => {
+      first.close();
+    });
+
+    await waitFor(() => expect(streamCalls).toBe(2));
+    expect(streamHeaders[1]?.["Last-Event-ID"]).toBe("1");
+    expect(screen.queryByText("Stream lost. Reconnecting…")).toBeNull();
+
+    act(() => {
+      second.push(sseFrame("step", makeStep(2, "second step", "agent"), 2));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: "transcript viewer" })).toHaveTextContent(
+        "running: think:first step | think:second step",
+      ),
+    );
+    expect(sawBanner).toBe(false);
+    expect(screen.queryByText("Stream lost. Reconnecting…")).toBeNull();
+  } finally {
+    observer.disconnect();
+  }
+});
+
+it("shows reconnecting banner when the next attempt fails and clears it when a stream delivers", async () => {
+  const first = openableSse();
+  const third = openableSse();
+  let failSecond!: (response: Response) => void;
+  const secondResponse = new Promise<Response>((resolve) => {
+    failSecond = resolve;
+  });
+  let streamCalls = 0;
+  const session = makeSession({ step_count: 1 });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) {
+        streamCalls += 1;
+        if (streamCalls === 1) return first.response;
+        if (streamCalls === 2) return secondResponse;
+        return third.response;
+      }
+      return Response.json(makeRun({ sessions: [session] }));
+    }),
+  );
+
   renderRun();
 
   act(() => {
@@ -271,29 +353,33 @@ it("shows reconnecting banner while preserving steps and resumes with Last-Event
     first.push(sseFrame("step", makeStep(1, "first step", "agent"), 1));
   });
   expect(await screen.findByRole("status", { name: "transcript viewer" })).toHaveTextContent(
-    "first step",
+    "running: think:first step",
   );
 
   act(() => {
     first.close();
   });
 
-  expect(await screen.findByText("Stream lost. Reconnecting…")).toBeInTheDocument();
-  expect(screen.getByRole("status", { name: "transcript viewer" })).toHaveTextContent("first step");
-
   await waitFor(() => expect(streamCalls).toBe(2));
-  expect(streamHeaders[1]?.["Last-Event-ID"]).toBe("1");
+  expect(screen.queryByText("Stream lost. Reconnecting…")).toBeNull();
 
   act(() => {
-    second.push(sseFrame("step", makeStep(2, "second step", "agent"), 2));
+    failSecond(Response.json({ detail: "Command listener reconnecting" }, { status: 503 }));
+  });
+
+  expect(await screen.findByText("Stream lost. Reconnecting…")).toBeInTheDocument();
+  expect(screen.getByRole("status", { name: "transcript viewer" })).toHaveTextContent(
+    "running: think:first step",
+  );
+
+  await waitFor(() => expect(streamCalls).toBe(3));
+  act(() => {
+    third.push(sseFrame("step", makeStep(2, "second step", "agent"), 2));
   });
 
   await waitFor(() => expect(screen.queryByText("Stream lost. Reconnecting…")).toBeNull());
   expect(screen.getByRole("status", { name: "transcript viewer" })).toHaveTextContent(
-    "first step",
-  );
-  expect(screen.getByRole("status", { name: "transcript viewer" })).toHaveTextContent(
-    "second step",
+    "running: think:first step | think:second step",
   );
 });
 

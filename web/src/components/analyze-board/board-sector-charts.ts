@@ -1,5 +1,5 @@
 import { held, ranked, scopeIds, thinRow } from "./board-charts";
-import { bad, coversHalf, fmt, meta } from "./board-model";
+import { bad, barUnit, coversHalf, fmt } from "./board-model";
 import { empty, type Built, type Fit, type SectorAxis, type View } from "./chart-primitives";
 
 /** One term of a sector axis: its key, label, tasks and whether it is thin. */
@@ -17,7 +17,7 @@ export const cellCovers = (axis: SectorAxis, cell: SectorAxis["cells"][number]) 
     measure, leaving out a run group with no cell, or the reason a thin term has none; a cell's tasks are given on hover. */
 export function termScores(v: View, axis: SectorAxis, term: SectorTerm, metric: string, scope: string, fit: Fit): Built {
   if (term.thin) return empty(v, `Only ${term.tasks} task${term.tasks === 1 ? "" : "s"}; a sector's scores need ${v.m.d.sectors!.gate.thin}`);
-  const unit = meta(v.m, metric).unit;
+  const unit = barUnit(v.m, metric);
   const rows = scopeIds(v, scope).flatMap((id) => {
     const cell = axis.cells.find((c) => c.config === id && c.term === term.key && c.key === metric);
     if (cell && !cellCovers(axis, cell)) return thinRow(id, cell.n_tasks, scoredOn(axis, id, term.key));
@@ -27,7 +27,7 @@ export function termScores(v: View, axis: SectorAxis, term: SectorTerm, metric: 
     return cell ? [{ config: id, value: cell.value ?? cell.mean, extra: [counted(metric, cell.n_tasks, term.tasks),
       ...(bad(cell.lo) ? [] : [["95% interval", `${fmt(unit, held(cell.lo))} to ${fmt(unit, held(cell.hi))}`]])] as [string, string][] }] : [];
   });
-  return ranked(v, rows, metric, { upright: fit });
+  return ranked(v, rows, metric, { unit, upright: fit });
 }
 
 /** The All chip's bars: each run group's *metric* over the board in *scope*, by the registry's aggregate as a sector cell is,
@@ -42,5 +42,5 @@ export function overallScores(v: View, metric: string, scope: string, fit: Fit):
     const r = v.m.row(metric, id);
     return r ? [{ config: id, value: rebuilt ? r.value : r.mean, extra: [counted(metric, r.n, of)] }] : thinRow(id, v.m.stored(metric, id)?.n, v.m.cfg[id].tasks);
   });
-  return ranked(v, rows, metric, { upright: fit });
+  return ranked(v, rows, metric, { unit: barUnit(v.m, metric), upright: fit });
 }

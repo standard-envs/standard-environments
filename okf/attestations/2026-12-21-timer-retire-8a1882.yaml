@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/timer-retire"
+  at: "2026-12-21T20:30:07.572054Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for live-events, healer, followup, follow-up and timer; only its live-events dependency matched. Did not read the rest of the note."
+  details: "The referenced live-events note retires the CLI follow-up and release healer timers."

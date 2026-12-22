@@ -301,6 +301,13 @@
     scrollbar-color: var(--border) transparent;
   }
 
+  /* `auto` on both hands a wide table's bar to the `::-webkit-scrollbar` rules below, which Chromium draws at all times,
+     where `thin` leaves an overlay bar hidden until scrolled; Firefox and Safari are unmeasured. */
+  .table-scroll {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
   *::-webkit-scrollbar {
     width: 9px;
     height: 9px;

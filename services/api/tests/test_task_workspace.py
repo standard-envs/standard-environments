@@ -6,6 +6,10 @@ from pathlib import Path
 
 import pytest
 
+# Load the judge projector's first RewardKit import during collection so the
+# nested workspace test measures projection separately from package startup.
+import rewardkit.agents as _rewardkit_agents  # noqa: F401
+
 from ge_api.services import task_workspace as task_workspace_service
 from ge_api.testing import write_bundle
 
@@ -46,3 +50,122 @@ def test_a_rootless_multi_step_bundle_projects_its_first_declared_step(
     )
 
     assert instruction == "Step a.\n"
+
+
+@pytest.fixture
+def nested_judges(tmp_path: Path) -> Path:
+    """Build two distinct judge inputs with a shared local id in one step."""
+    (tmp_path / "task.toml").write_text('[task]\nname="local/nested"\n')
+    (tmp_path / "instruction.md").write_text("Review the result.")
+    for name, weight in (("alpha", 2), ("beta", 3)):
+        folder = tmp_path / "steps/review/tests/rubric" / name
+        folder.mkdir(parents=True)
+        (folder / "judge.toml").write_text(
+            f'[judge]\n[[criterion]]\nid="shared"\ndescription="{name}"\nweight={weight}\n'
+        )
+    return tmp_path
+
+
+def test_nested_judges_match_the_draft_and_still_require_the_digest(
+    nested_judges: Path,
+) -> None:
+    """Task and draft return the same rows and preserve the immutable source check."""
+    from ge_api.services import draft_workspace
+    from ge_api.services.authoring import AuthoringTreeEntry, AuthoringValidationError
+    from ge_api.services.bundles import harbor_content_digest
+
+    root = nested_judges
+    instruction, config, projected = task_workspace_service._project_workspace(
+        root, harbor_content_digest(root)
+    )
+    tree = tuple(
+        AuthoringTreeEntry(
+            file.relative_to(root).as_posix(),
+            file.is_dir(),
+            None if file.is_dir() else "sha256:" + "1" * 64,
+            None if file.is_dir() else file.stat().st_size,
+        )
+        for file in sorted(root.rglob("*"))
+    )
+    paths = draft_workspace._criterion_paths(tree)
+    _, draft = draft_workspace._project(
+        config, [(p, (root / p).read_text()) for p in paths]
+    )
+    assert instruction == "Review the result."
+    assert projected == draft
+    for projection in (projected, draft):
+        assert [
+            (c.id, c.path, c.dimension, c.statement, c.weight, c.editable)
+            for c in projection.criteria
+        ] == [
+            (
+                "shared",
+                "steps/review/tests/rubric/alpha/judge.toml",
+                "review/alpha",
+                "alpha",
+                2,
+                False,
+            ),
+            (
+                "shared",
+                "steps/review/tests/rubric/beta/judge.toml",
+                "review/beta",
+                "beta",
+                3,
+                False,
+            ),
+        ]
+    with pytest.raises(AuthoringValidationError, match="Harbor digest"):
+        task_workspace_service._project_workspace(root, "sha256:" + "0" * 64)
+
+
+@pytest.mark.parametrize("outcome", ["recovered", "withdrawn", "changed"])
+async def test_failed_display_rechecks_access_and_source_before_storing(
+    nested_judges: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """Only a still-visible and current task can recover its failed projection."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from ge_api.services import task_workspace as service
+    from ge_api.services.authoring import AuthoringNotFound, AuthoringStorageUnavailable
+    from ge_api.services.bundles import harbor_content_digest
+    from ge_core.ports.identity import Principal, Role
+
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        digest=harbor_content_digest(nested_judges),
+        archive_digest="sha256:" + "2" * 64,
+        superseded_by_task_id=None,
+    )
+    current = task
+    if outcome == "changed":
+        current = SimpleNamespace(
+            digest="sha256:" + "3" * 64, archive_digest=task.archive_digest
+        )
+    session = AsyncMock()
+    session.scalar.side_effect = [task, None if outcome == "withdrawn" else current]
+    session.get.side_effect = [SimpleNamespace(state="failed", document=None), None]
+    bundle = MagicMock()
+    bundle.return_value.__aenter__.return_value = SimpleNamespace(root=nested_judges)
+    monkeypatch.setattr(service, "open_bundle", bundle)
+    caps = SimpleNamespace(can_run=False, can_run_gate=False, can_save_private=False)
+    monkeypatch.setattr(service, "read_task_capabilities", AsyncMock(return_value=caps))
+    monkeypatch.setattr(service, "may_edit", AsyncMock(return_value=False))
+    principal = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+    pending = service.read_task_workspace(session, AsyncMock(), principal, task.task_id)
+    if outcome == "recovered":
+        workspace = await pending
+        assert not workspace.can_run and not workspace.can_edit
+        assert [row.statement for row in workspace.criteria.criteria] == [
+            "alpha",
+            "beta",
+        ]
+        session.execute.assert_awaited_once()
+    else:
+        with pytest.raises(
+            AuthoringNotFound if outcome == "withdrawn" else AuthoringStorageUnavailable
+        ):
+            await pending
+        session.execute.assert_not_awaited()

@@ -8,6 +8,7 @@ status: stable
 timestamp: "2026-12-22"
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/team.py"
+  - "cli/src/ge_cli/_team_run.py"
   - "services/api/src/ge_api/db/tables/run_groups.py"
   - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/db/tables/harbor.py"
@@ -16,6 +17,7 @@ sources:
   - "services/api/src/ge_api/routers/team_plans.py"
   - "services/api/src/ge_api/services/team_submission.py"
   - "web/src/components/team-planner.tsx"
+  - "web/src/components/team-launch.tsx"
   - "web/src/components/team-seat-picker.tsx"
   - "web/src/data/team-plans-client.ts"
   - "services/api/src/ge_api/services/reward_rules.py"
@@ -74,13 +76,15 @@ retry with fresh external state.
 
 ## Implementation boundary
 
-The task workbench and My Benchmarks share a read-only planner. The importer
+The task workbench and My Benchmarks share a planner. The importer
 adds a discovery tag so an ordinary selection needs no extra storage reads.
 The API reads the frozen workflow after checking task visibility. Both clients
 use the same lineup counter. The web planner exports one CLI experiment per
 version and shows trial counts, estimated machine capacity and peak concurrency,
 and available per-token rates before anyone allocates a machine. It counts seats
-without an established stored rate as unpriced.
+without an established stored rate as unpriced. Benchmark contexts submit one
+run group per task with its reviewed seat choices. A ready lane must advertise
+team support; the standalone workbench remains preview-only.
 
 The CLI and `POST /run-groups` accept profile experiments. The hosted preview
 accepts one configuration per seat and skips template comparisons.
@@ -89,7 +93,9 @@ round as one job (STA-1076, 2026-12-22). Its tasks must share the same lineups a
 seats. A comparison ignores whose key a seat uses and whether it compacts.
 [Run submission](../architectures/run-submission.md#team-lineup-run-groups-2026-12-22-sta-1076)
 lists the refusals. `POST /jobs` takes one lineup of one stored task as a single job, and
-sends more lineups or rounds to a run group. Its retry copies the lineup, seats and seat keys.
+sends more lineups or rounds to a run group. Its agent retry copies the lineup and seats, and each model
+seat's key and binding (ADR-0082). It keeps the judge's selectors and checks the judge again, on
+the original key or another one the caller names.
 No lane accepts a team launch until STA-1072 and STA-1073 turn one on.
 The CLI previews one task's lineups. It groups identical runtimes on each axis
 before counting combinations. A command template counts only the model

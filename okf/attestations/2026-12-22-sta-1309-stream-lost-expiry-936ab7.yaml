@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1309-stream-lost-expiry"
+  at: "2026-12-22T15:31:23.616952Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/docs-authoring.md for tasks.json, test_docs_seed_content, Stream lost, live-run and live workflow; read lines 198-216 (Live workflow runs summary already says stream reconnection from the last received step). Rest of note not re-read."
+  details: "Updated reconnect wording in docs_seed/tasks.json block tasks-agent-traces-live-run-stream-p and matching assertions in test_docs_seed_content.py; no docs-authoring.md text change needed."

@@ -86,8 +86,8 @@ Otherwise it starts nothing. `Deploy` follows it, so production's code and schem
 with the same release ([main VM runbook](main-vm.md)). The repository owner can also
 dispatch it from `main` to deploy by hand; a dispatch makes the same decision, so it
 migrates only when a migration is pending. Beast's release healer
-(`scripts/release_healer.py`) re-runs a missing or failed Build for `main`'s tip (or the CI
-it follows) so a release can name it, and never dispatches Migrate, paused or not
+(`scripts/release_healer.py`), when explicitly started, can re-run a missing or failed Build
+for `main`'s tip (or the CI it follows) so a release can name it; it never dispatches Migrate
 ([main VM runbook](main-vm.md)). A release of a commit behind a migration on `main` is
 refused before its production Deployment opens, so the refusal records no failed run and
 holds no later release. Either way the workflow and GCP

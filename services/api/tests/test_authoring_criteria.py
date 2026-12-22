@@ -343,3 +343,143 @@ def test_an_edit_by_an_id_two_steps_share_is_refused() -> None:
 
     with pytest.raises(AuthoringValidationError, match="more than one step"):
         _one_criterion(projection.criteria, "g01")
+
+
+def test_distinct_judge_inputs_keep_both_source_rows_for_a_repeated_id() -> None:
+    """Two nested rubrics sharing an id stay readable without guessing their scores."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    first = "steps/review/tests/rubric/a/judge.toml"
+    second = "steps/review/tests/rubric/b/judge.toml"
+    alpha = '[judge]\n[[criterion]]\nid="shared"\ndescription="Alpha"\nweight=2\n'
+    beta = '[judge]\n[[criterion]]\nid="shared"\ndescription="Beta"\n'
+    control = '[judge]\n[[criterion]]\nid="other"\ndescription="Other"\n'
+    projection = project_criteria_sources(
+        [(first, alpha), (second, beta), ("tests/c/judge.toml", control)]
+    )
+
+    assert projection.aggregation == "reported"
+    assert [
+        (c.id, c.path, c.dimension, c.statement, c.weight, c.editable)
+        for c in projection.criteria
+    ] == [
+        ("shared", first, "review/a", "Alpha", 2, False),
+        ("shared", second, "review/b", "Beta", 1, False),
+        ("other", "tests/c/judge.toml", "c", "Other", 1, True),
+    ]
+    assert [(d.path, d.content) for d in projection.rubric_documents] == [
+        (first, alpha),
+        (second, beta),
+    ]
+
+
+@pytest.mark.parametrize("second", ["tests/a/second.toml", "tests/b/judge.toml"])
+@pytest.mark.parametrize("extra", ["", 'type="rubric"\nlevels=["bad","good"]\n'])
+def test_derived_ids_across_judge_files_keep_source_scoring(
+    second: str, extra: str
+) -> None:
+    """Derived names may repeat across files, including read-only source rubrics."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    source = '[judge]\n[[criterion]]\ndescription="Alpha"\n'
+    result = project_criteria_sources(
+        [("tests/a/judge.toml", source), (second, source + extra)]
+    )
+
+    assert [(c.id, c.path, c.editable) for c in result.criteria] == [
+        ("alpha", "tests/a/judge.toml", False),
+        ("alpha", second, False),
+    ]
+    assert result.aggregation == "reported"
+
+
+@pytest.mark.parametrize(
+    ("path", "source"),
+    [
+        (
+            "tests/a/check.py",
+            'from rewardkit import criteria as rk\nrk.file_exists("a", name="shared")',
+        ),
+        (
+            "tests/grading_config.json",
+            '{"verifiers":[{"verifier_id":"shared","verifier_values":{"criteria":"A"}}]}',
+        ),
+        (
+            "tests/a/judge/child.toml",
+            '[judge]\n[[criterion]]\nid="shared"\ndescription="Child"',
+        ),
+        (
+            "tests/b/judge.toml",
+            '[judge]\n[[criterion]]\nid="shared"\ndescription="B"\ntype="rubric"\nlevels=["bad"]',
+        ),
+        (
+            "tests/b/judge.toml",
+            '[judge]\n[[criterion]]\nid="shared"\ndescription="B"\n[[criterion]]\nid="shared"\ndescription="C"',
+        ),
+    ],
+)
+def test_conflicting_or_invalid_sources_still_fail(path: str, source: str) -> None:
+    """A repeated id cannot rescue malformed, mixed or overlapping inputs."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    judge = '[judge]\n[[criterion]]\nid="shared"\ndescription="Alpha"\n'
+    with pytest.raises(
+        AuthoringValidationError, match="criteria projection is invalid"
+    ):
+        project_criteria_sources([("tests/a/judge.toml", judge), (path, source)])
+
+
+def test_invalid_python_reports_line_without_source_or_filename() -> None:
+    """A parse failure without a RewardKit import remains explicit and private."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    with pytest.raises(AuthoringValidationError) as caught:
+        project_criteria_sources(
+            [("tests/a/private.py", "x = 0\n    hidden_value = 1\n")]
+        )
+    message = str(caught.value)
+    assert "Python" in message and "line 2" in message
+    assert "private" not in message and "hidden_value" not in message
+
+
+@pytest.mark.parametrize("action", ["rename", "update", "remove"])
+async def test_ambiguous_edits_fail_before_the_writer(
+    action: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rename cannot create the ambiguity refused on update and delete."""
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.services import authoring_criteria as service
+    from ge_api.services.authoring import AuthoringFile
+
+    revision = uuid4()
+    path = "tests/a/judge.toml"
+    first = '[judge]\n[[criterion]]\ndescription="Alpha"\n'
+    second = first.replace("Alpha", "Beta") if action == "rename" else first
+    rows = service.project_criteria_sources(
+        [(path, first), ("tests/b/judge.toml", second)]
+    )
+    draft = service.DraftCriteriaProjection(
+        revision, rows.aggregation, rows.criteria, rows.rubric_documents
+    )
+    monkeypatch.setattr(service, "read_draft_criteria", AsyncMock(return_value=draft))
+    monkeypatch.setattr(
+        service,
+        "read_draft_file",
+        AsyncMock(return_value=AuthoringFile(revision, path, first)),
+    )
+    write, delete = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(service, "write_draft_file", write)
+    monkeypatch.setattr(service, "delete_draft_file", delete)
+    args = (AsyncMock(), AsyncMock(), OWNER, uuid4(), "alpha")
+
+    with pytest.raises(AuthoringValidationError, match="criterion id"):
+        if action == "remove":
+            await service.remove_draft_criterion(*args, expected_revision=revision)
+        else:
+            await service.update_draft_criterion(
+                *args, expected_revision=revision, statement="Beta"
+            )
+    write.assert_not_awaited()
+    delete.assert_not_awaited()

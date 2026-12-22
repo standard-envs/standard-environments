@@ -428,7 +428,9 @@ published GitHub release ([ADR-0028](okf/adrs/adr-0028-deploys-ship-on-a-release
 
 ## 8. Database migrations
 
-Keep exactly one Alembic head. The code expects the single head of
+Keep exactly one Alembic head per repository
+([ADR-0083](okf/adrs/adr-0083-combined-hosted-release.md)).
+In the public checkout the code expects the single head of
 `services/api/migrations` (`alembic_head()` in `ge_api/db/schema_revision.py` reads
 it from the scripts), and the worker refuses to start when the database is on a
 different revision. A new migration also writes its revision to

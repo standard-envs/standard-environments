@@ -135,6 +135,8 @@ export const groupsSchema = z.object({
   run_groups: z.array(z.object({ group_id: z.string(), created_at: z.string(), eligible_trials: z.number() })),
   task_versions: z.array(z.number()), harness_versions: z.record(z.string(), z.array(z.string())),
   harness_models: harnessModelsSchema.optional(),
+  // The group Analyze opens when none is chosen: the first with a ranked row this viewer may read.
+  opens_group_id: z.string().uuid().nullish(),
 });
 export type ComparisonGroup = z.infer<typeof comparisonGroupSchema>;
 export type LeaderboardGroups = z.infer<typeof groupsSchema>;
@@ -146,7 +148,7 @@ export async function fetchLeaderboardGroups(benchmarkId: string, signal?: Abort
 
 /** Read visible saved groups without loading editor choices. */
 export async function fetchLeaderboardGroupsSummary(benchmarkId: string, signal?: AbortSignal) {
-  return groupsSchema.pick({ archived: true, groups: true }).parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups/summary`, { signal }));
+  return groupsSchema.pick({ archived: true, groups: true, opens_group_id: true }).parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups/summary`, { signal }));
 }
 
 /** Replace saved groups against the editor's optimistic token. */

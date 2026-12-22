@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -42,7 +42,11 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
-from ge_api.services.observability import authorize_trial_set, trial_set_readable
+from ge_api.services.observability import (
+    authorize_trial_set,
+    readable_trial_sets,
+    trial_set_readable,
+)
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import public_history, visible_to
 from ge_core.ports.identity import Principal
@@ -107,7 +111,17 @@ async def viewer_reads_all(
         if exc.status_code != 404:
             raise
         return False
-    visible = set(
+    return set(run_ids) <= await _visible_runs(session, principal, benchmark, run_ids)
+
+
+async def _visible_runs(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    run_ids: Collection[UUID],
+) -> set[UUID]:
+    """Those of *run_ids* the viewer's leaderboard counts."""
+    return set(
         await session.scalars(
             sa.select(RunGroup.group_id).where(
                 *visible_run_scope(benchmark, principal),
@@ -115,7 +129,23 @@ async def viewer_reads_all(
             )
         )
     )
-    return set(run_ids) <= visible
+
+
+async def boards_viewer_reads(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    boards: Mapping[UUID, Any],
+) -> set[UUID]:
+    """The keys of *boards* `viewer_reads_all` admits, asked together."""
+    readable = await readable_trial_sets(
+        session, principal, {key: board.trial_ids for key, board in boards.items()}
+    )
+    runs = {run_id for key in readable for run_id in boards[key].run_group_ids}
+    if not runs:
+        return readable
+    visible = await _visible_runs(session, principal, benchmark, runs)
+    return {key for key in readable if visible.issuperset(boards[key].run_group_ids)}
 
 
 @dataclass(frozen=True)
@@ -725,8 +755,112 @@ async def stored_groups_summary(
     marks = await marks_of(session, boards)
     if not all(serves_stored_page(why) for _, why in marks.values()):
         return None
+
+    async def readable(boards: Mapping[UUID, Any]) -> set[UUID]:
+        """The boards the viewer reads too: one held while its page moved on can count a
+        trial the page's check above never saw."""
+        held = {
+            group_id: row
+            for group_id, row in boards.items()
+            if row.page_trial_ids is not None
+            and not set(row.trial_ids) <= set(row.page_trial_ids)
+        }
+        rest = boards.keys() - held.keys()
+        if not held:
+            return rest
+        return rest | await boards_viewer_reads(session, principal, benchmark, held)
+
     return LeaderboardGroupsSummary(
-        archived=benchmark.archived_at is not None, groups=entries
+        archived=benchmark.archived_at is not None,
+        groups=entries,
+        opens_group_id=await first_ranked_group(entries, stored, readable),
+    )
+
+
+#: Which of the boards it is given a viewer may read, by group id.
+type ReadableBoards = Callable[[Mapping[UUID, Any]], Awaitable[Collection[UUID]]]
+
+
+async def first_ranked_group(
+    groups: Sequence[LeaderboardComparisonGroup],
+    boards: Mapping[UUID, Any],
+    readable: ReadableBoards,
+) -> UUID | None:
+    """The first of *groups* whose stored board counts a trial and is *readable*; None
+    says as much of a refused group as of an empty one."""
+    ranked = {
+        group.group_id: boards[group.group_id]
+        for group in groups
+        if not group.unavailable
+        and group.group_id in boards
+        and boards[group.group_id].trial_ids
+    }
+    # Most viewers read the first, so it is asked alone; each check has a fixed cost
+    # (about 45 ms, 2026-12-22), so the others are asked together.
+    first = next(iter(ranked), None)
+    if first is None or await readable({first: ranked.pop(first)}):
+        return first
+    others = await readable(ranked) if ranked else ()
+    return next((group_id for group_id in ranked if group_id in others), None)
+
+
+async def _live_opening_group(
+    session: AsyncSession,
+    table: Any,
+    groups: Sequence[LeaderboardComparisonGroup],
+    readable: ReadableBoards,
+    *owned: sa.ColumnElement[bool],
+) -> UUID | None:
+    """`first_ranked_group` over the boards *table* stores for *groups*; one group alone
+    leaves nothing to choose, so its board is not read."""
+    if len(groups) < 2:
+        return None
+    rows = await session.execute(
+        sa.select(table.group_id, table.trial_ids, table.run_group_ids).where(
+            *owned, table.group_id == sa.any_(uuid_array([g.group_id for g in groups]))
+        )
+    )
+    boards = {row.group_id: row for row in rows.all()}
+    return await first_ranked_group(groups, boards, readable)
+
+
+async def benchmark_opening_group(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    groups: Sequence[LeaderboardComparisonGroup],
+) -> UUID | None:
+    """The benchmark group Analyze opens when the stored summary does not answer this
+    viewer, under the board read's own trial and run rules."""
+    # Review finding (the judge pairing is not checked) shown invalid: the one pairing
+    # joins every group's board check, so an unreadable one refuses them all, and null
+    # for that would tell the viewer a hidden group has results.
+    return await _live_opening_group(
+        session,
+        AnalyzeGroupStats,
+        groups,
+        lambda boards: boards_viewer_reads(session, principal, benchmark, boards),
+        AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+        AnalyzeGroupStats.is_default.is_(True),
+    )
+
+
+async def dataset_opening_group(
+    session: AsyncSession,
+    dataset_id: UUID,
+    principal: Principal,
+    groups: Sequence[LeaderboardComparisonGroup],
+) -> UUID | None:
+    """The dataset group Analyze opens for this viewer; the trial-set rule is a dataset
+    board's whole read rule."""
+    return await _live_opening_group(
+        session,
+        AnalyzeDatasetStats,
+        groups,
+        lambda boards: readable_trial_sets(
+            session, principal, {key: board.trial_ids for key, board in boards.items()}
+        ),
+        AnalyzeDatasetStats.dataset_id == dataset_id,
     )
 
 

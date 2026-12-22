@@ -70,7 +70,9 @@ Since STA-1236 its `runs-comparison-verdict` paragraph says how a comparison's v
 It also explains when comparison verdicts update in an open Runs tab or Analyze issue list.
 Quickstart, Review and Retry and rerun direct readers to those scoped surfaces.
 Read a trial and Retry and rerun explain the replacement workbench action and its access recheck.
+The Runs guide says a failed workbench recheck shows its message once, and that the message is gone when the group is opened again after the read succeeds.
 The Workbench guide explains when a batched rubric with separate evidence files needs a CLI judge and why its source stays read-only.
+Its Criteria section explains how to distinguish read-only rows with the same ID by their source paths and where to check a Python syntax error.
 The Settings detail guides sit in tab order by `position`: `settings-credentials` 0, `settings-api-keys` 1, `settings-repositories` 2,
 `settings-billing-organizations` 3 (the Organizations tab, STA-65), `settings-organizations` 4 (Task orgs), `settings-plugins` 5 and `settings-admin` 6.
 The Organizations guide's What members share section (STA-598) lists what a shared organization's members can open and run, what stays hidden and what leaving changes; the Evaluations and Custom benchmarks guides link to it. The Runs guide's Runs in a shared organization says which of a teammate's runs you see.
@@ -85,10 +87,12 @@ The Custom benchmarks guide explains how Community search and filters narrow pub
 The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
 The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
 dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
+The Analyze guide also says the frontier scatters' reward axis fits their dots and intervals, and where their names stand on a phone (STA-1234).
 Its `analyze-metrics-lineup` and `analyze-metrics-p` paragraphs (STA-1233) cover the lineup before a viewer chooses and a board with no complete round; [`analyze-board.md`](analyze-board.md#reading-a-board) states the rules.
 The Analyze and Custom benchmarks guides describe Create model group on the Standard group bar, including who is offered it, and say the form it opens scrolls into view (STA-1285).
 The Analyze guide's `analyze-cost-p` and `analyze-time-p` paragraphs also say which tasks the two reward scatters' dots, frontier and Cost per 0.1 reward use (STA-1223).
 The Analyze guide also says which measures the Sector card's bars take as a median and which as a mean, and why Where the time goes shows means (STA-1224).
+The Analyze and Custom benchmarks guides describe how the composition ring names and colours its sectors, and the Analyze guide that one chart's bar figures share one form, a lower-is-better rate axis fits its values, and how the stacked bars and board tables read (STA-1234).
 The Analyze guide also says which failed attempts raise the agent failure rate, that Trial outcomes splits failures into agent, grading and system (STA-1222), and how each figure treats an attempt a retry replaced (STA-1226).
 The `analyze-standard-lineup` paragraph (STA-1229) explains when the lineup can change while trial details load, which row Task QA receives by default and how it checks a new selection.
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
@@ -96,6 +100,7 @@ Since STA-1231 its `analyze-outcome-p` paragraph says what a Rasch ability bar m
 Its `analyze-metrics-narrow` paragraph (STA-1278) says how a chart narrower than 480 px, as on a phone, is laid out.
 Its `analyze-metrics-hidden-tasks` paragraph (STA-1039) says how a task you cannot see is named and lists when a published benchmark names an earlier version of its task instead.
 Its `analyze-metrics-shared` paragraph (STA-1034-P2) says which selections of a published, live custom benchmark show one shared board to every signed-in reader, the owner included, what that board counts, that a selection with no shared board reads with the reader's own access, that the board updates by itself only where the reader's own access already lets it and otherwise on reload, and that after unpublishing or archiving the next read uses the reader's own access; `test_docs_seed_content.py` checks those predicates.
+Its `analyze-metrics-opening-group` paragraph (STA-1240) says which group Standard opens on when neither the link nor an earlier visit names one, which groups it passes over, when Metrics waits to know the group, and that the page keeps that group without saving it.
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
 STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP,
@@ -199,11 +204,13 @@ Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains o
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.
 Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
-`/tasks/workflows/<workflowId>/runs/<runId>`, header details and load/error states,
+`/tasks/workflows/<workflowId>/runs/<runId>`, header details including the run's
+estimated cost (left out when a step's model has no price, STA-1308) and load/error states,
 selecting a session or subagent with `?session=` links, completed-step arrival, collapsed
 prompts behind `+ context`, and stream reconnection from the last received step.
 Its runs list and bounds paragraphs (`tasks-agent-traces-runs-p` and
-`tasks-agent-traces-run-bounds-p`, STA-1143) cover the lane-grouped runs list, Show more
+`tasks-agent-traces-run-bounds-p`, STA-1143) cover the lane-grouped runs list, each run's
+estimated cost (left out when a step's model has no price, STA-1308), Show more
 paging, live updates without timers, the owner-only End run confirmation (closing the run
 here without stopping the agent; later steps are saved and the run stays ended), and the
 CLI's `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`, and `se workflow done` behavior.

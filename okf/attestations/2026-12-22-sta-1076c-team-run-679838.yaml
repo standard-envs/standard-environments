@@ -1,0 +1,91 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:26:59.516009Z"
+  kind: reread
+  status: unknown
+  method: "Read ADR lines 75-110 against main.py team-plan and team-run registrations; the new command uses the existing entrypoint and imports its helper inside the command. Rest of ADR not reread."
+  details: "Retraction: Retract the earlier stamp because the entrypoint source had not yet been read; the later stamp records the source read."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:27:10.854086Z"
+  kind: reread
+  status: pass
+  method: "Read ADR lines 75-90, _entry.py and the team-run registration in main.py: other commands load ge_cli.main and team-run imports its helper inside the command. Rest of ADR not reread."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:28:14.548002Z"
+  kind: reread
+  status: pass
+  method: "Read ADR body lines 30-89 and task_fork registration in main.py: the separate team-run command does not change fork arguments or its call. Rest of ADR not reread."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:28:17.322240Z"
+  kind: reread
+  status: pass
+  method: "Read ADR body lines 20-41 and se push registration in main.py: team-run adds a separate command and does not change push benchmark selection. Rest of ADR not reread."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:28:20.146243Z"
+  kind: reread
+  status: pass
+  method: "Read ADR decision lines 35-50 against llms.txt team paragraphs: the hand-written team description still distinguishes task collections and launcher packages. Rest of ADR not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:28:22.999592Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1245-1258 about the retained plugin refinement API and the changed selection-run call; the new team benchmark source concerns evaluation submission, not the plugin launcher. Rest of note not reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:28:25.883664Z"
+  kind: reread
+  status: pass
+  method: "Read lines 61-74 about checked-in guides and the three edited guide blocks; these remain seeded JSON content. Rest of note not reread."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:28:50.636602Z"
+  kind: reread
+  status: pass
+  method: "Read the llms.txt sentence in lines 383-384 and the edited team paragraphs in the public file; the hand-written static-file description remains applicable. Rest of runbook not reread; deployment not checked."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:28:53.482029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these downstream notes for team-run, team-plans and team lineup after changing run-submission; did not reread their bodies or verify their independent behavior."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:28:53.482029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these downstream notes for team-run, team-plans and team lineup after changing run-submission; did not reread their bodies or verify their independent behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:28:53.482029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these downstream notes for team-run, team-plans and team lineup after changing run-submission; did not reread their bodies or verify their independent behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:28:53.482029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these downstream notes for team-run, team-plans and team lineup after changing run-submission; did not reread their bodies or verify their independent behavior."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:30:13.099537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these downstream notes for team-run, team-plans and team lineup after changing custom-benchmarks; did not reread their bodies or verify their independent behavior."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:30:13.099537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these downstream notes for team-run, team-plans and team lineup after changing custom-benchmarks; did not reread their bodies or verify their independent behavior."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1076c"
+  at: "2026-12-22T11:30:13.099537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these downstream notes for team-run, team-plans and team lineup after changing custom-benchmarks; did not reread their bodies or verify their independent behavior."

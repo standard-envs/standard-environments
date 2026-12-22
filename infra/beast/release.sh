@@ -166,11 +166,41 @@ checkout="${GE_CHECKOUT:-${HOME}/Projects/general-environments}"
 worktree="${GE_RELEASE_WORKTREE:-${HOME}/ge-release}"
 
 git -C "${checkout}" fetch --quiet origin
+# Serialize the release with healer units that use healer.lock.
+exec 8>"${state}/healer.lock"
+flock -w 240 8
+# Retire the old timer before checkout removes the linked unit file.
+units="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
+timer="${units}/ge-release-healer.timer"
+if systemctl --user is-active --quiet ge-release-healer.timer; then
+  systemctl --user stop ge-release-healer.timer
+fi
+if [[ -e "${timer}" || -L "${timer}" || -L "${units}/timers.target.wants/ge-release-healer.timer" ]]; then
+  if [[ -e "${timer}" ]]; then
+    systemctl --user disable ge-release-healer.timer
+  fi
+  [[ ! -L "${timer}" ]] || rm -f "${timer}"
+  [[ ! -L "${units}/timers.target.wants/ge-release-healer.timer" ]] \
+    || rm -f "${units}/timers.target.wants/ge-release-healer.timer"
+  systemctl --user daemon-reload
+fi
+healer_load="$(systemctl --user show -p LoadState --value ge-release-healer.service)"
+if [[ "${healer_load}" != not-found ]]; then
+  healer_exec="$(systemctl --user show -p ExecStart ge-release-healer.service)"
+  case "${healer_exec}" in
+    *"path=/usr/bin/flock ; argv[]=/usr/bin/flock ${state}/healer.lock "*) ;;
+    *)
+      # Review note: stopping the old unit can repeat a repair sent before its marker.
+      # A manual start can still race this checkout until the locked unit reloads.
+      systemctl --user stop ge-release-healer.service ;;
+  esac
+fi
 if [[ -d "${worktree}" ]]; then
   git -C "${worktree}" checkout --quiet --detach "${commit}"
 else
   git -C "${checkout}" worktree add --quiet --detach "${worktree}" "${commit}"
 fi
+systemctl --user daemon-reload
 # A worktree made by hand may lack .env; one written there is kept.
 [[ -e "${worktree}/.env" || -L "${worktree}/.env" ]] || ln -s "${checkout}/.env" "${worktree}/.env"
 (cd "${worktree}" && uv sync --frozen --quiet)
@@ -194,20 +224,20 @@ if [[ -s "${pending}" && "$(cat "${pending}")" != "${commit}" ]]; then
   rm -f "${pending}"
 fi
 echo "release.sh: ${unit} runs ${commit}"
-# The release healer's units, linked from this worktree so each release moves them; a
-# rollback to a commit older than them leaves the installed timer as it was.
+# Keep the one-shot service available for an explicit repair.
 healer="${worktree}/infra/beast/ge-release-healer"
-if [[ -f "${healer}.service" && -f "${healer}.timer" ]]; then
-  systemctl --user link "${healer}.service" "${healer}.timer"
+if [[ -f "${healer}.service" ]]; then
+  systemctl --user link "${healer}.service"
   systemctl --user daemon-reload
-  systemctl --user enable --now ge-release-healer.timer
-elif [[ -L "${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/ge-release-healer.timer" ]]; then
-  # A rollback past the healer stops its timer, whose linked files this commit lacks.
-  if systemctl --user is-active --quiet ge-release-healer.timer; then
-    systemctl --user stop ge-release-healer.timer
+elif [[ -L "${units}/ge-release-healer.service" ]]; then
+  if [[ -e "${units}/ge-release-healer.service" ]]; then
+    systemctl --user disable ge-release-healer.service
+  else
+    rm -f "${units}/ge-release-healer.service"
   fi
-  systemctl --user disable ge-release-healer.timer ge-release-healer.service
   systemctl --user daemon-reload
 fi
+flock -u 8
+exec 8>&-
 # Every step passed, so nothing is pending any more.
 rm -f "${pending}"

@@ -1494,7 +1494,10 @@ async def finalize_run_group(
     await session.flush()
     session.add_all(
         RunGroupTeamTargetSeat(
-            group_id=group.group_id, target_ordinal=ordinal, **asdict(seat)
+            group_id=group.group_id,
+            target_ordinal=ordinal,
+            # Each job keeps its own seats' bindings, beside their keys.
+            **{k: v for k, v in asdict(seat).items() if k != "binding"},
         )
         for ordinal, target in enumerate(team_targets)
         for seat in target.seats

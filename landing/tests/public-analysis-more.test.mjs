@@ -139,7 +139,7 @@ test("each bar prints as many of three figures as fit its slot, so at a phone's 
   widen(316);
   assert.deepEqual(printed(costs), ["<1¢", "$0.43", "$1.2M"]);
   // 7.2px a character is the module's estimate for 12px semibold text where no canvas measures it (`NAME_CHAR`).
-  for (const text of printed(values(perRound(root, charts).last.series[0].data))) assert.ok(text.length * 7.2 <= 40, `${text} fits the 40px least slot`);
+  for (const text of printed(values(perRound(root, charts).last.series[0].data))) assert.ok(text.length * 7.2 <= 38, `${text} fits the 38px least slot`);
   widen(0);
   assert.deepEqual(printed(costs), ["$0.0000123", "$0.427", "$1.23M"], "with the tile's full width, each keeps three figures");
 });
@@ -148,8 +148,9 @@ test("where the page has a canvas, a bar's printed value is measured with it rat
   const mine = watches.length;
   const drawn = page();
   const make = drawn.document.createElement.bind(drawn.document);
-  // A canvas that measures every character 4px wide, under the 7.2px estimate, so "$0.427" (24px) fits a 40px slot.
-  const pen = { font: "", measureText: /** *text* at 4px a character. */ text => ({ width: text.length * 4 }) };
+  // A canvas that measures every character 4px wide, under the 7.2px estimate, so "$0.427" (24px) fits the 38px slot.
+  let each = 4;
+  const pen = { font: "", measureText: /** *text* at *each* px a character. */ text => ({ width: text.length * each }) };
   drawn.document.createElement = /** *tag*, a canvas carrying the measuring pen. */ tag => (tag === "canvas" ? Object.assign(make(tag), { getContext: /** The pen. */ () => pen }) : make(tag));
   drawn.view.setParts(listing(/** The first cost, then plain ones. */ index => ({ cost_per_round: index === 0 ? 0.4271 : 2 + index })), true);
   await settle();
@@ -161,6 +162,9 @@ test("where the page has a canvas, a bar's printed value is measured with it rat
   const label = perRound(drawn.root, drawn.charts).last.series[0].label;
   assert.equal(label.formatter({ value: 0.4271 }), "$0.427", "the measured three figures fit, where the estimate would print $0.43");
   assert.match(pen.font, /^600 12px /, "measured in the value's own font");
+  // At 6.5px a character "$0.427" is 39px: over the 38px least slot, though under 40.
+  each = 6.5;
+  assert.equal(label.formatter({ value: 0.4271 }), "$0.43", "a value 1px wider than the least slot is shortened");
 });
 
 test("a reader who asks for reduced motion gets See more's charts unanimated", /** Fails if See more animates its charts for a reader who asked for reduced motion. */ async () => {

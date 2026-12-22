@@ -338,6 +338,11 @@ export function meta(m: Model, key: string): { label: string; unit: string; dire
   return { label: i?.[0] ?? key, unit: "fraction", direction: DIRECTION[key] ?? "higher" };
 }
 
+/** Failure signals: the agent failure rate and the registry's Reliability rows. */
+export const failSignals = (m: Model) => ["agent_failure", ...m.d.metrics.filter((r) => r.group === "Reliability").map((r) => r.key)];
+/** The unit a ranking's bars print a measure in: its own, but a percent for a failure signal's fraction. */
+export const barUnit = (m: Model, key: string) => (meta(m, key).unit === "fraction" && failSignals(m).includes(key) ? "percent" : meta(m, key).unit);
+
 /** The label, method and reason shown in a chart's (i) and tooltip. */
 export function whatWhy(m: Model, key: string): { label: string; what: string; why: string } {
   const i = INFO[key], r = m.reg[key];
@@ -373,6 +378,7 @@ export function fmt(unit: string, v: number | null | undefined): string {
     return v !== 0 && Math.abs(v) < 0.1 ? v.toFixed(3) : Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(0);
   }
   // A rate of rare events reads as a percent: 1.4% of attempts, where 0.014 read as a score.
+  if (unit === "percent" && v !== 0 && Math.abs(v) < 0.0005) return `${(v * 100).toPrecision(1)}%`;
   if (unit === "percent") return v === 0 ? "0%" : `${(v * 100).toFixed(Math.abs(v) < 0.1 ? 1 : 0)}%`;
   if (unit === "usd") return v === 0 ? "$0" : v < 0.1 ? `$${v.toFixed(3)}` : v < 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(0)}`;
   if (unit === "seconds") return v < 90 ? `${v.toFixed(0)} s` : v < 5400 ? `${(v / 60).toFixed(1)} min` : `${(v / 3600).toFixed(1)} h`;
@@ -381,7 +387,8 @@ export function fmt(unit: string, v: number | null | undefined): string {
   if (unit === "tokens") return v >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : v.toFixed(0);
   if (unit === "tokens_per_second") return `${v < 10 ? v.toFixed(1) : v.toFixed(0)} tok/s`;
   if (unit === "ratio") return `${v.toFixed(1)}×`;
-  if (unit === "count") return v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : v.toFixed(0);
+  // Skill calls ran 0.003 per trial on RandomBench, which two decimals print as zero.
+  if (unit === "count") return v !== 0 && Math.abs(v) < 0.005 ? v.toPrecision(1) : v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : v.toFixed(0);
   if (unit === "p") return v < 0.001 ? "<0.001" : v.toFixed(3);
   // One precision per value, so an interval reads 1.00 to 2.37, not 1 to 2.365.
   return Math.abs(v) < 100 ? v.toFixed(2) : String(Math.round(v));
@@ -391,8 +398,9 @@ export function fmt(unit: string, v: number | null | undefined): string {
 export const fp = (v: number | null | undefined) => fmt("p", v);
 /** A p-value as it reads inline: `p = 0.031`, `p < 0.001` below the printed precision, `p –` when missing. */
 export const pIs = (v: number | null | undefined) => { const s = fp(v); return s === "–" ? "p –" : s.startsWith("<") ? `p < ${s.slice(1)}` : `p = ${s}`; };
-/** A signed gap to two decimals. */
-export const signed = (v: number | null | undefined) => (v === null || v === undefined ? "–" : Math.abs(v) < 0.005 ? "0.00" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}`);
+/** A signed gap to *places* decimals, two unless told. */
+export const signed = (v: number | null | undefined, places = 2) => (v === null || v === undefined ? "–"
+  : Math.abs(v) < 0.5 * 10 ** -places ? (0).toFixed(places) : `${v >= 0 ? "+" : ""}${v.toFixed(places)}`);
 /** What a paired test with identical differences shows in place of a p-value. */
 export const ALL_EQUAL = "all differences equal";
 /** Whether every difference of a pair is equal and not zero, which leaves its t statistic undefined. */

@@ -82,6 +82,8 @@ it("lists each run group's strong and weak sectors with the count tested", () =>
   render(<SectorMarks v={v} />);
   const [a] = rows();
   expect(a.slice(1)).toEqual(["–", "Second sector -0.40", "2"]);
+  // Strong and Weak hold words, so they read from the left; the count reads from the right.
+  expect(rightAligned()).toEqual(Array(2).fill([false, false, false, true]));
 });
 
 it("shows no mark from a board stored before the marks were tested by shuffling", () => {
@@ -96,6 +98,9 @@ function withAxes(change: (axis: NonNullable<Board["sectors"]>["axes"][number]) 
   const axes = v.m.d.sectors!.axes.map((x) => ({ ...x, ...change(x) }));
   return { ...v, m: buildModel({ ...v.m.d, ...more, sectors: { ...v.m.d.sectors!, axes } } as Board) };
 }
+/** Whether each column's head and first cell read from the right. */
+const rightAligned = () => [screen.getAllByRole("columnheader"), within(screen.getAllByRole("row")[1]).getAllByRole("cell")]
+  .map((at) => at.map((c) => c.className.split(" ").includes("text-right")));
 /** The order table's column names. */
 const columns = () => screen.getAllByRole("columnheader").map((c) => c.textContent);
 
@@ -104,6 +109,8 @@ it("names each sector's leader and only the groups a tested change of leader mov
   render(<SectorRanks v={v} />);
   expect(columns()).toEqual(["Sector", "Shared tasks", "Leader", "Place changes", "Kendall τ with overall"]);
   expect(rows()).toEqual([["Second sector", "8", b, `${b} 2 to 1, ${a} 1 to 2`, "-1.00"], ["First sector", "20", a, "", "1.00"]]);
+  // Leader and Place changes hold words, so they read from the left; the figures beside them from the right.
+  expect(rightAligned()).toEqual(Array(2).fill([false, true, false, false, true]));
   expect(screen.getByText(`${a} leads overall.`)).toBeTruthy();
 });
 
@@ -197,6 +204,22 @@ it("draws the measure the card's switch picks: a chip per term with a cell of it
   expect(bars()).toEqual([[b, 0.3], [a, 0.9]]);
 });
 
+it("prints a sector's failure rate as a percent, on its bars and in its hover, as Failure signals does", () => {
+  const v = view();
+  const [a, b] = v.m.order;
+  const [axis] = v.m.d.sectors!.axes;
+  axis.cells.push({ config: a, term: "s1", key: "agent_failure", mean: 0.004, n_tasks: 20, sd: null, lo: 0.001, hi: 0.009 },
+    { config: b, term: "s1", key: "agent_failure", mean: 0.073, n_tasks: 20, sd: null });
+  render(<SectorMix v={v} metric="agent_failure" scope="all" draw={draw} />);
+  fireEvent.click(chips()[1]);
+  const { opt } = handed.filter((h) => !isRing(h)).at(-1) as Built;
+  const [series] = opt.series as { label: { formatter: (p: { value: number }) => string } }[];
+  expect([0.004, 0.073].map((value) => series.label.formatter({ value }))).toEqual(["0.4%", "7.3%"]);
+  const hover = (opt.tooltip as { formatter: (p: { dataIndex: number }) => string }).formatter({ dataIndex: 0 });
+  expect(hover).toContain("0.4%");
+  expect(hover).toContain("0.1% to 0.9%");
+});
+
 it("gives a term no chip for a measure every run group recorded on under half of its scored tasks there", () => {
   const v = view(), [a, b] = v.m.order;
   const [axis] = v.m.d.sectors!.axes;
@@ -262,14 +285,15 @@ it("draws one card: the axis switch, then tight term chips, then a row of the ri
   const ringBox = ringChart.parentElement!;
   expect(ringBox.contains(axisSwitch)).toBe(false);
   // A 1376 px row with the first term's two bars: the bars block is exactly as wide as its bars need and is the row's
-  // last part, and the ring is 28% of the row (385 px) at any bar count, centred in the space left of the bars.
+  // last part, and the ring is 28% of the row (385 px) tall at any bar count, in the whole space left of the bars.
   const fit = rowFit(2, 1376, { chars: barChars() });
   const row = ringChart.closest<HTMLElement>("[data-sector-row]")!;
   expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-row", "items-center"]));
   expect(row.style.columnGap).toBe("40px");
   expect(barChart.parentElement!.style.width).toBe(`${fit.bars}px`);
   expect(barChart.parentElement!.nextElementSibling).toBeNull();
-  expect([ringBox.style.width, ringBuilt().h]).toEqual([`${fit.ring}px`, 385]);
+  // The box is the 1376 px row less the bars and the 40 px gap, so names have the room the ring leaves.
+  expect([ringBox.style.width, ringBuilt().h]).toEqual([`${1376 - fit.bars - 40}px`, 385]);
   expect(ringBox.parentElement!.className.split(" ")).toEqual(expect.arrayContaining(["flex-1", "justify-center"]));
   // 20 + 8 + 3 sector tasks and 2 unlabelled.
   expect(within(ringBox).getByText("33").nextSibling?.textContent).toBe("tasks");
@@ -310,11 +334,12 @@ it("lays the row out again when its width changes: beside at a desktop width, st
     /** The card's row as drawn now. */
     const row = () => ringBox().closest<HTMLElement>("[data-sector-row]")!;
     expect(row().className.split(" ")).toContain("flex-row");
-    expect(ringBox().style.width).toBe(`${rowFit(2, 1376, { chars: barChars() }).ring}px`);
+    const wide = rowFit(2, 1376, { chars: barChars() });
+    expect([ringBox().style.width, ringBuilt().h]).toEqual([`${1376 - wide.bars - 40}px`, wide.ring]);
     width = 324;
     act(() => observed());
     expect(row().className.split(" ")).toContain("flex-col");
-    expect(ringBox().style.width).toBe("324px");
+    expect([ringBox().style.width, ringBuilt().h]).toEqual(["324px", rowFit(2, 324, { chars: barChars() }).ring]);
     expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(2, 324, { chars: barChars() }).bars}px`);
   } finally {
     vi.unstubAllGlobals();
@@ -329,7 +354,10 @@ it("keeps the ring's column at least as wide as the ring beside a chip with no b
   const fit = rowFit(0, 800, { notice: true });
   expect(fit.beside).toBe(true);
   const ringBox = screen.getByRole("group", { name: "Sectors by domain" });
-  expect([ringBox.style.width, ringBox.parentElement!.style.minWidth]).toEqual([`${fit.ring}px`, `${fit.ring}px`]);
+  // Half of the 800 px row less the gap; the column never narrows past the ring, and the box never past its column.
+  expect([ringBox.style.width, ringBox.parentElement!.style.minWidth]).toEqual(["380px", `${fit.ring}px`]);
+  expect(fit.ring).toBeLessThanOrEqual(380);
+  expect(ringBox.className.split(" ")).toContain("max-w-full");
 });
 
 it("stands the ring alone at its largest when no term has a score to draw beside it, as the public page does", /** Fails if a board with no scores draws the ring at 28% of the row, or beside bars, instead of alone at 472 px. */ () => {
@@ -338,7 +366,7 @@ it("stands the ring alone at its largest when no term has a score to draw beside
   const ringChart = screen.getByRole("img", { name: "What the benchmark is made of, by domain" });
   // With no bars and no notice the row stacks, and the ring draws at its 472 px most, not at 28% of the row (385 px).
   expect(ringChart.closest<HTMLElement>("[data-sector-row]")!.className.split(" ")).toContain("flex-col");
-  expect([ringChart.parentElement!.style.width, ringBuilt().h]).toEqual(["472px", 472]);
+  expect([ringChart.parentElement!.style.width, ringBuilt().h]).toEqual(["1376px", 472]);
   expect(screen.queryByRole("img", { name: "Bars" })).toBeNull();
 });
 
@@ -351,6 +379,19 @@ it("gives a chip with no bars the row's width when the row is stacked, so its no
   // Review finding (this checks a class, not a width) does not hold as a gap: jsdom lays nothing out, as for the ring's
   // column above, and the live walk measured the wrapper at 324 x 160 px with the notice drawn.
   expect(screen.getByText("No values recorded for these run groups").parentElement!.className.split(" ")).toContain("w-full");
+});
+
+it("sets the ring's total in the smaller size from four digits, so it stays inside the hole", () => {
+  /** The class of the total the ring prints for *view*'s first axis with *more* unlabelled tasks. */
+  const sized = (more: number) => {
+    const v = view();
+    v.m.d.sectors!.axes[0].unlabelled += more;
+    render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
+    const total = screen.getByText(String(33 + more), { selector: "strong" }).className;
+    cleanup();
+    return total.split(" ").filter((name) => name.includes("text-"));
+  };
+  expect([sized(0), sized(966), sized(967)]).toEqual([["text-3xl", "sm:text-4xl"], ["text-3xl", "sm:text-4xl"], ["text-3xl"]]);
 });
 
 it("lets a keyboard read every slice: the ring takes focus, describes each sector, and the arrow keys walk its hover card", () => {

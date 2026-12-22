@@ -680,8 +680,9 @@ it outlines no slice, a row with no `mean_score` has no bar, and with none score
 A pick a rebuild drops from its axis falls back to All, a picked term left with no means keeps its pick and says "No model
 has a score yet.", and a leaderboard change alone redraws the tile. The part's `pairs` is still written but no longer read. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
-as wide as its bars need, each slot the widest from 64px down to 40px at which the bars fit (a bar three-quarters of it), the ring centred left of it at 28% of the row
-(`RING_SHARE`), held to 300 to 460px, at any bar count. Bars past the 40px floor scroll inside their frame. `fadeFrame` puts that frame in the leaderboard's
+as wide as its bars need, each slot the widest from 64px down to 38px at which the bars fit (a bar three-quarters of it) beside a ring chart 28% of the row tall
+(`RING_SHARE`, held to 320 to 460px, at any bar count); the bars also thin to leave the ring's box 120px more than that height (`RING_NAMES`), never into
+scrolling, and the ring and its names sit in the box left of them. Bars past the 38px floor scroll inside their frame. `fadeFrame` puts that frame in the leaderboard's
 `tableFade` host, so its right edge fades while bars sit past it. `markEdges` marks the edges on each scroll. `markFrame` marks
 them on each layout and also gives the host `--bar`, the frame's scrollbar height, so the fade stops above a classic
 scrollbar as the leaderboard's does. See more's tiles use the same frame. Bars with no ring in their row (`alone`) take the stacked form, their slots
@@ -697,10 +698,13 @@ The light goes when the pick returns to All (a click, a switch of axis, or a reb
 and a rebuild that moves a task in or out of the picked term moves its light. The heading's (i) card gives
 the app's reward text (`ABOUT` in `about.ts`, which a test holds equal to `metric_registry.py` and `board-model.ts`'s
 INFO, "run group" read as "model group").
-The ring counts each term's tasks, each slice in its own solid colour with no stripe, prints its share on each slice with
-room for it in whichever of the theme's darkest and lightest tokens reads better there, and its centre counts only the labelled tasks. It takes no click; a hover or tap, or a chip reached by keyboard, shows the term's name,
+The ring counts each term's tasks in three neutral greys (`RING_SHADES`, a copy of the app's that a test holds equal), taken by place with a border between
+slices and never the same on neighbours. A slice whose name has every word fitting beside the ring is named there with its share while its side's names, at 12 px a
+line, stay within the ring's height less 2 px, as in the app (a shrunk ring stands them at the box's edges); any other prints its share on
+itself where it has room, in whichever of the theme's darkest and lightest tokens reads better there; labels that would collide are dropped. Its centre counts
+only the labelled tasks. It takes no click; a hover or tap, or a chip reached by keyboard, shows the term's name,
 definition, tasks and share (a keyboard focus first scrolls an off-screen ring into view), and the picked term's slice
-is outlined. Tasks with no label on the axis stay out of the ring
+is outlined; the slice under the pointer takes the text colour, as in the app. Tasks with no label on the axis stay out of the ring
 with no line printed about them (`unlabelled` stays in the part). A screen reader reads the ring's figures from a hidden
 domain table and the bars' from a hidden scores table. A bar
 chart shows each model's mean on the picked term, `means[i]` belonging to `models[i]`: one
@@ -1023,6 +1027,11 @@ alongside them. A preview saves no run group and starts no trial. The judge sele
 one version's seat choices and the shared judge when selected.
 The preview counts self-hosted seats as unpriced and shows no rate for
 a self-hosted judge, including when the model ID has a provider prefix.
+After a confirmed preview, a ready lane that advertises team support can submit
+one run group per selected team task. Each request keeps that task's seat choices
+and a key reused when retrying its failure; successful groups remain linked.
+The current lanes do not advertise team support. A standalone workbench keeps
+preview and download without submission.
 
 Runs using private Task QA skill revisions retain owner-only groups and execution
 evidence. The ordinary admin override does not expose those revisions through
@@ -1966,6 +1975,14 @@ sorts apart. Reasoning has no effort-level order in the data, so it sorts alphab
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.
 It uses the full settings read's task-family and source-run visibility masking.
+Its `opens_group_id` names the group Analyze opens when none is chosen (2026-12-22, STA-1240;
+rule in [Analyze board](../architectures/analyze-board.md)). The stored summary answers it from
+the rows it already read, and asks the board read's trial and run rules again only of a board that
+counts a trial its newer page dropped. For a viewer the live summary answers,
+`benchmark_opening_group` reads the listed groups' default boards once, then asks those two rules
+(`boards_viewer_reads`) of the first ranked group alone and, only when that one is refused, of all
+the others together. A benchmark with one group skips that read and answers null, and so does the
+full settings read.
 No leaderboard read (settings, groups, groups summary, preview) locks the benchmark row
 (2026-11-16), so none waits behind a fork update or save holding it `FOR UPDATE`. A groups or
 settings save still takes the row `FOR UPDATE`, so two saves take turns.

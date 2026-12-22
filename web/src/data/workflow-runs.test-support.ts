@@ -31,6 +31,18 @@ export function makeSession(overrides: Partial<WorkflowSession> = {}): WorkflowS
   };
 }
 
+/** The run's cost: null when no session has one or a session with steps has none. */
+function runCost(sessions: readonly WorkflowSession[]): number | null {
+  const costs = sessions.flatMap((session) =>
+    session.estimated_cost_usd === null ? [] : [session.estimated_cost_usd],
+  );
+  const unpriced = sessions.some(
+    (session) => session.step_count > 0 && session.estimated_cost_usd === null,
+  );
+  if (unpriced || costs.length === 0) return null;
+  return costs.reduce((sum, cost) => sum + cost, 0);
+}
+
 /** Build a contract-shaped `Run` + `sessions` fixture with optional overrides. */
 export function makeRun(
   overrides: Partial<WorkflowRunDetail> = {},
@@ -49,6 +61,7 @@ export function makeRun(
     session_count: sessions.length,
     step_count: sessions.reduce((sum, session) => sum + session.step_count, 0),
     total_tokens: sessions.reduce((sum, session) => sum + (session.total_tokens ?? 0), 0),
+    estimated_cost_usd: runCost(sessions),
     ...overrides,
     sessions,
   };

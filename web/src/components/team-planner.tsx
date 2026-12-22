@@ -11,24 +11,28 @@ import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } fro
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { JudgeControls, useJudgeSetup } from "./run-setup";
 import { TeamSeatPicker } from "./team-seat-picker";
+import { TeamLaunch } from "./team-launch";
+import type { BenchmarkSource } from "@/data/run-groups-client";
 
 type Version = { id: string; title: string; version: number | string; tags?: readonly string[] };
 const input = "min-w-0 rounded border border-border bg-elev px-2 py-1 text-xs text-text";
 const caption = "font-mono text-[11px] text-muted";
 
 /** Avoid any extra requests for ordinary tasks. The tag is a discovery hint only. */
-export function TeamSetup({ tasks, devUserId, children }: {
-  tasks: readonly Version[]; devUserId: string; children: ReactNode;
+export function TeamSetup({ tasks, devUserId, children, source, onLaunchingChange }: {
+  tasks: readonly Version[]; devUserId: string; children: ReactNode; source?: BenchmarkSource;
+  onLaunchingChange?: (launching: boolean) => void;
 }) {
   const teams = tasks.filter((task) => task.tags?.includes("team-harness"));
   if (!teams.length) return children;
   return <Planner key={JSON.stringify([devUserId, tasks.map((task) => task.id).sort(), teams.map((task) => task.id).sort()])}
-    versions={teams} user={devUserId} selection={tasks.length}>{children}</Planner>;
+    versions={teams} user={devUserId} selection={tasks.length} source={source} onLaunchingChange={onLaunchingChange}>{children}</Planner>;
 }
 
 /** Keep edits separate from the last server-confirmed choices. */
-function Planner({ versions, user, children, selection }: {
-  versions: Version[]; user: string; children: ReactNode; selection: number;
+function Planner({ versions, user, children, selection, source, onLaunchingChange }: {
+  versions: Version[]; user: string; children: ReactNode; selection: number; source?: BenchmarkSource;
+  onLaunchingChange?: (launching: boolean) => void;
 }) {
   const judge = useJudgeSetup(user);
   const [review, setReview] = useState(0);
@@ -40,6 +44,7 @@ function Planner({ versions, user, children, selection }: {
   const [active, setActive] = useState(versions[0].id);
   const [rounds, setRounds] = useState("1");
   const [parallel, setParallel] = useState("1");
+  const [launchLocked, setLaunchLocked] = useState(false);
   const query = (body: TeamRequest) => ({
     queryKey: ["team-plans", user, body],
     queryFn: ({ signal }: { signal: AbortSignal }) => preview(body, signal),
@@ -87,9 +92,10 @@ function Planner({ versions, user, children, selection }: {
   // stay unmounted for the whole selection, including a mix with ordinary tasks.
   return (
     <section aria-label="Team lineup" className="@container min-h-0 min-w-0 overflow-auto border-y border-border bg-panel p-4 text-xs">
+      <fieldset disabled={launchLocked} className="contents">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-semibold text-text">Team lineup</h3>
-        <Chip tone="accent">Preview only</Chip>
+        {!source && <Chip tone="accent">Preview only</Chip>}
         <span className="ml-auto font-mono text-ok" aria-live="polite">
           {confirmed ? `${confirmed.trials} trial${confirmed.trials === "1" ? "" : "s"}` : "Unconfirmed"}
         </span>
@@ -138,7 +144,7 @@ function Planner({ versions, user, children, selection }: {
             if (current && result.isError) void result.refetch();
             else setSubmitted(body);
           }}>{current && result.isFetching ? "Preparing preview…" : "Preview trials"}</Button>
-        <span className="text-muted">Team launches are unavailable. Preview and download the plan without using credits.</span>
+        {!source && <span className="text-muted">Team launches are unavailable here. Preview and download the plan without using credits.</span>}
       </div>
       {review > 0 && confirmed && (
         <section key={review} aria-label="Trial preview" tabIndex={-1}
@@ -192,6 +198,9 @@ function Planner({ versions, user, children, selection }: {
       )}
       {!valid && <p role="alert" className="mt-2 text-err">Enter positive whole numbers for rounds and concurrency.</p>}
       {current && result.error && <p role="alert" className="mt-2 text-err">{result.error.message}</p>}
+      </fieldset>
+      {source && <TeamLaunch source={source} user={user} tasks={teams} request={submitted}
+        confirmed={Boolean(confirmed)} onLockChange={setLaunchLocked} onLaunchingChange={onLaunchingChange} />}
     </section>
   );
 }

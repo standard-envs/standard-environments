@@ -514,8 +514,15 @@ The estimate uses the roster and `task.toml` with a separate verifier phase.
 It excludes Compose services and operator requests. GPU demand, invalid kernel
 metadata or a machine family that cannot fit the request leave no estimate.
 Available seat and judge token rates are shown per million input and output
-tokens; unavailable seats are counted as unpriced. The preview
-cannot submit a job. The published dataset launch form is unchanged.
+tokens; unavailable seats are counted as unpriced. In a custom benchmark or a
+normal selection prepared as a custom benchmark, Team lineup offers a lane and an
+automatic retry toggle. Submit team tasks creates one run group per team task
+with the confirmed seat choices, judge, rounds and concurrency. A lane must be
+ready and advertise team support. The current lanes do not support it. Each task
+shows its group link or error; Retry failed tasks reuses the failed requests' keys.
+Edit setup discards that batch. Task QA comparisons opened from a task selection
+and the standalone task workbench remain preview-only for team tasks.
+The published dataset launch form is unchanged.
 
 My tasks also lists the caller's custom benchmarks and has a "Create custom
 benchmark" form; a create refetches that list, and a failed load shows a Retry. Beside
@@ -654,6 +661,8 @@ prompt editing with the baseline's recommendations.
 Verifier-defined task rubrics hide synthetic weights, weight totals, and weight inputs in the criteria list; RewardKit weights remain editable when the structured editor supports their scoring format, even beside read-only criteria. Mixed views hide aggregate weight totals; each explicitly editable criterion retains its weight display and input in the list. Grading-detail requests bound report and companion reads to 32 reports and 32 MiB, showing an incomplete diagnostic for omitted evidence while raw artifacts remain available.
 
 The task workspace projects native `tests/grading_config.json` criteria alongside RewardKit Python and TOML criteria, including step-local sources. RewardKit TOML with descriptive rubric levels, negative penalties, or aggregations outside the structured editor is displayed read-only using RewardKit-validated output formats, weights and derived criterion identities. Per-criterion configuration stays with its row; shared judge and scoring configuration remains once in the preserved source TOML, avoiding response multiplication. These task and draft views retain the source TOML and report verifier-defined scoring; they do not rewrite the grader to fit the editor. Task and draft browser contracts accept finite signed penalty weights; structured write limits remain unchanged. Unnamed supported criteria use RewardKit-derived identities for both display and draft edit/removal lookup. Removing a draft's last criterion in a folder deletes that file, and when the parent folder's `reward.toml` weights the folder by name, the weight is dropped in the revision before, and the `reward.toml` itself once nothing under its folder is left to score, repeating up each emptied folder to the step's `tests/`, since RewardKit refuses a weight with no input and a `[[reward]]` with no inputs. Task and draft workspaces keep a batched rubric with per-criterion files read-only when the launch selects the judge. RewardKit’s registered CLI judges accept those files in a batch. Explicit model and JEV judges require individual mode for them. Invalid scales still raise a projection error. Native criteria are read-only and retain their declared scoring policy. Native configurations without prose criteria still report verifier-defined scoring. Fork comparison includes added, removed and changed rubric source documents by path and content. Added and removed files are labeled explicitly, including empty files; absent files contribute no lines to the diff. Standalone `rubric.json`, `rubrics.json`, and Markdown/YAML rubric files remain readable as source documents when no structured adapter applies. An invalid recognized configuration, including a non-string native function ID, raises a projection error instead of reporting an empty rubric. Draft and published standalone rubric files that cannot be read remain visible as diagnostic documents.
+
+When separate validated judge TOMLs in one step reuse a criterion ID, task and draft workspaces keep each row read-only with its source path and original ID. The verifier supplies the scores. The workbench compares these rows by path on both sides of a fork. A grade with a repeated ID uses projected wording only when its reported dimension selects one row. Otherwise it keeps the recorded wording or shows the ID. Actions that take only an ID require an unambiguous target, and a structured edit cannot introduce a duplicate ID. Repeated IDs within a file or across rubric formats still fail projection. Python syntax errors identify the line when available and omit paths and source text.
 
 The trial and task workbench collect the artifact pages described in
 [prepared display reads](prepared-display-reads.md). They follow the cursor

@@ -1,6 +1,7 @@
 // The public Benchmarks page's Analysis tile: the Domain / Capability switch, its chips and ring, and the picked term's scores, from the `analysis` part.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { analysisLayout } from "../src/lib/public-benchmark/analysis.ts";
@@ -85,7 +86,101 @@ test("hovering or tapping a slice shows its domain's name, definition, tasks and
   assert.deepEqual([label.show, label.position], [true, "inside"]);
   assert.equal(label.formatter({ data: slice }), "7.9%");
   assert.equal(pie.series[0].labelLayout.hideOverlap, true);
-  assert.ok(pie.series[0].minShowLabelAngle > 0, "a slice too narrow for its share prints none");
+  // A slice with room for its name prints it and its share beside the ring, on a leader line.
+  assert.deepEqual([slice.label.position, slice.labelLine.show, slice.label.formatter()], ["outside", true, "Mathematics 7.9%"]);
+});
+
+/** A page whose Analysis row is *width* px wide, on the Capability axis of *content*, with its ring drawn, measuring with *pen* if given. */
+async function capabilityRing(width, pen, content) {
+  const observers = [];
+  const kept = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    /** Keep the callback the helper fires. */
+    constructor(callback) { observers.push(callback); }
+    /** Watch nothing; the helper fires the callback itself. */
+    observe() {}
+  };
+  // The page takes its pen as it mounts, so a given one goes on the canvas prototype first.
+  const canvas = parseHTML("<html></html>").HTMLCanvasElement.prototype, getContext = canvas.getContext;
+  if (pen) canvas.getContext = /** The given pen. */ () => pen;
+  try {
+    const built = page();
+    built.view.setParts([...parts(), analysisPart(content)], true);
+    await settle();
+    Object.defineProperty(section(built.root).querySelector(".analysisRow"), "clientWidth", { value: width, configurable: true });
+    for (const callback of observers) callback([]);
+    axisButton(built.root, "Capability").click();
+    return built;
+  } finally {
+    globalThis.ResizeObserver = kept;
+    canvas.getContext = getContext;
+  }
+}
+
+test("on a phone a slice whose name does not fit keeps its share, and a thin one only its card, while the ring shrinks to fit names", /** Fails if a name that would break is printed, a thin unnamed slice prints a share, or no name is printed. */ async () => {
+  const { charts } = await capabilityRing(ROW[390]);
+  const series = chartOf(charts, "pie").last.series[0];
+  // A 316px box: the ring's 71px radius leaves each side 77px for a name, about 10 characters a word with no canvas.
+  assert.deepEqual(series.radius, [45, 71]);
+  const named = series.data.filter(slice => slice.label.position === "outside");
+  assert.ok(named.length > 0 && named.length < series.data.length, `${named.length} of ${series.data.length} named`);
+  for (const slice of series.data) {
+    const longest = Math.max(...slice.name.split(" ").map(word => word.length));
+    assert.equal(slice.label.position === "outside", longest * 7.2 <= 77, slice.name);
+  }
+  const total = series.data.reduce((sum, slice) => sum + slice.value, 0);
+  // A share needs 28px of arc on the ring's 58px middle circle, 7.7% of the ring.
+  for (const slice of series.data.filter(each => each.label.position !== "outside")) {
+    assert.equal(slice.label.show, slice.value / total >= 28 / (2 * Math.PI * 58), slice.name);
+  }
+});
+
+test("a hovered slice takes the text colour, and a share printed on it the tile's, as in the app", /** Fails if a hovered slice keeps its grey, or its share keeps an ink the new fill hides. */ async () => {
+  const { charts } = await capabilityRing(ROW[390]);
+  const series = chartOf(charts, "pie").last.series[0];
+  assert.deepEqual(series.emphasis.itemStyle, { color: "var(--fg)" });
+  const inside = series.data.filter(slice => slice.label.position !== "outside");
+  assert.ok(inside.length > 0);
+  for (const slice of inside) assert.deepEqual(slice.emphasis, { label: { color: "var(--raised)" } }, slice.name);
+});
+
+test("a ring name is measured at the weight it prints, so no word breaks beside the ring", /** Fails if names are measured lighter than they are drawn. */ async () => {
+  // A bold face is wider than a normal one: 9px a character here, against 5.
+  const pen = { font: "", measureText: /** *text* at the set weight. */ text => ({ width: text.length * (pen.font.startsWith("600 ") ? 9 : 5) }) };
+  const { charts } = await capabilityRing(ROW[390], pen);
+  // Each side has 77px: a word of 9 to 15 characters fits at 5px a character and not at 9.
+  const { data } = chartOf(charts, "pie").last.series[0];
+  for (const slice of data) assert.equal(slice.label.position === "outside", Math.max(...slice.name.split(" ").map(word => word.length)) * 9 <= 77, slice.name);
+  assert.ok(data.some(slice => slice.label.position === "outside"));
+});
+
+test("a ring name is measured as drawn, a line break in it read as a space and a brace at its full width", /** Fails if a name is fitted in another form than the ring prints it. */ async () => {
+  const content = fixture("public-analysis-part.json");
+  content.terms.capability.coding_software_maintenance.label = "Security\nAnalysis";
+  content.terms.capability.analysis_reasoning.label = "{Scripts}";
+  // A full-width brace prints wider than a half-width one: 30px here, any other character 6.
+  const pen = { font: "", measureText: /** *text* at those widths. */ text => ({ width: [...text].reduce((w, c) => w + ("｛｝".includes(c) ? 30 : 6), 0) }) };
+  const { charts } = await capabilityRing(ROW[390], pen, content);
+  // Each side has 77px: raw, the first name is one 102px word and the second 54px; drawn, 48px words and 102px.
+  const at = name => chartOf(charts, "pie").last.series[0].data.find(slice => slice.name === name).label.position;
+  assert.deepEqual([at("Security\nAnalysis"), at("{Scripts}")], ["outside", undefined]);
+});
+
+test("the ring names every domain and the five biggest capabilities whole, on a phone and a 1024px page", /** Fails if one of those names is left off for want of room beside the ring. */ async () => {
+  // The widest words' px as Chrome drew them on 2026-12-22 at 600 11px in the Arial-metric face; other words run 5.5px a character.
+  const widths = { "Cross-domain": 74, Cybersecurity: 73.4, Mathematics: 66.6, Maintenance: 66.6, Engineering: 63.6, Accounting: 60.5,
+    Information: 60.5, Operations: 58.1, Computing: 58, Reasoning: 56.2 };
+  const pen = { font: "", measureText: /** *text*'s words at those widths, 3px a space. */ text => ({
+    width: text.split(" ").reduce((sum, word) => sum + (widths[word] ?? word.length * 5.5), 3 * (text.split(" ").length - 1)) }) };
+  for (const width of [ROW[390], ROW[1024]]) {
+    const { root, charts } = await capabilityRing(width, pen);
+    /** The drawn ring's slices, biggest first, and where each label stands. */
+    const stands = () => [...chartOf(charts, "pie").last.series[0].data].sort((a, b) => b.value - a.value).map(slice => [slice.name, slice.label.position]);
+    for (const [name, position] of stands().slice(0, 5)) assert.equal(position, "outside", `${width}px ${name}`);
+    axisButton(root, "Domain").click();
+    assert.equal(stands().length, 12);
+    for (const [name, position] of stands()) assert.equal(position, "outside", `${width}px ${name}`);
+  }
 });
 
 test("after All, every domain is a chip, biggest first, naming it and its tasks, none picked, one no model has a mean on too", async () => {
@@ -386,21 +481,31 @@ test("a line break in a model name stays on the label's first line", async () =>
   assert.equal(bar.xAxis.axisLabel.formatter(String(at), at).split("\n").length, 2);
 });
 
-/** The app's sector hues for *mode* in `board-theme.ts`. */
-const appHues = mode => readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8")
-  .match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
+/** The app's ring shades for *mode* in `board-theme.ts`. */
+const appShades = mode => readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8")
+  .split("RING_SHADES = ")[1].match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
+/** The model bars' first eight hues in each theme. */
+const BAR_HUES = {
+  light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
+  dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
+};
+/** The second steps the bars past eight take, in each theme. */
+const SECOND_STEPS = {
+  light: ["#184276", "#812c04", "#006745", "#956a25", "#b10463", "#005200", "#8d85ff", "#ac011a"],
+  dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
+};
 /** The bars' screen-reader table. */
 const scoreTable = root => section(root).querySelector("table[aria-label^='Mean score by model']");
 /** The domains' screen-reader table. */
 const domainTable = root => section(root).querySelector("table[aria-label='Tasks by domain']");
 
-test("the pie's hues are the app's sector hues in web/src/components/analyze-board/board-theme.ts", async () => {
+test("the pie's slices cycle the app's three ring shades in web/src/components/analyze-board/board-theme.ts", async () => {
   const { view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 8).map(slice => slice.itemStyle.color);
-  assert.equal(pie.length, 8);
-  assert.deepEqual(pie, appHues("light"));
+  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 6).map(slice => slice.itemStyle.color);
+  assert.equal(appShades("light").length, 3);
+  assert.deepEqual(pie, [...appShades("light"), ...appShades("light")]);
 });
 
 test("the term on screen stays through an update that makes another term biggest or reorders the terms", async () => {
@@ -445,7 +550,7 @@ test("the tile lays its row out from the row's width: bars frame against the rig
     const names = longestOf(chartOf(charts, "bar").last.series[0].data);
     const wide = analysisLayout(ROW[1440], rows, { longest: names });
     assert.equal(row.style.gridTemplateColumns, `minmax(0, 1fr) ${wide.frameWidth}px`);
-    assert.equal(ring.style.width, `${wide.ring}px`);
+    assert.deepEqual([ring.style.width, ring.style.height], [`${wide.box}px`, `${wide.ring}px`]);
     assert.equal(box.style.width, `${wide.barsWidth}px`);
     assert.equal(box.style.height, `${wide.height}px`);
     assert.equal(chartOf(charts, "bar").last.series[0].barWidth, wide.bar);
@@ -455,7 +560,7 @@ test("the tile lays its row out from the row's width: bars frame against the rig
     for (const callback of observers) callback([]);
     const phone = analysisLayout(ROW[390], rows, { longest: names });
     assert.equal(row.style.gridTemplateColumns, "minmax(0, 1fr)");
-    assert.equal(ring.style.width, `${phone.ring}px`);
+    assert.deepEqual([ring.style.width, ring.style.height], ["316px", `${phone.ring}px`]);
     assert.equal(box.style.width, `${phone.barsWidth}px`);
     assert.equal(box.style.height, `${phone.height}px`);
     assert.deepEqual(["tabindex", "role"].map(name => frame.getAttribute(name)), ["0", "group"]);
@@ -507,7 +612,8 @@ test("the tile sizes the bars box, its plot and the ring's offset from the row's
   assert.deepEqual([grid.left, grid.bottom], [layout.left, layout.names]);
   assert.equal(box, layout.height);
   assert.equal(box - grid.top - grid.bottom, layout.plot);
-  assert.equal(ring.style.width, `${layout.ring}px`);
+  // The ring's frame spans what the bars frame and the 40px gap leave of the row, so its names have room.
+  assert.deepEqual([ring.style.width, ring.style.height], [`${1254 - layout.frameWidth - 40}px`, `${layout.ring}px`]);
   assert.equal(ring.style.marginTop, `${layout.ringTop}px`);
 });
 
@@ -519,14 +625,15 @@ const hexOf = (value, mode) => {
   return found[mode === "dark" ? 1 : 0][1];
 };
 
-test("each slice prints its share in whichever ink, the theme's darkest or lightest token, reads best on that slice, in both themes", async () => {
-  const { document, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  await settle();
+test("a share printed on its slice takes whichever ink, the theme's darkest or lightest token, reads best there, and a name beside the ring takes the text colour, in both themes", async () => {
+  const { document, charts } = await capabilityRing(ROW[390]);
   for (const mode of ["light", "dark"]) {
     document.documentElement.dataset.theme = mode;
     await settle();
-    for (const slice of chartOf(charts, "pie").last.series[0].data) {
+    const data = chartOf(charts, "pie").last.series[0].data;
+    const printed = data.filter(slice => slice.label.position !== "outside" && slice.label.show);
+    assert.ok(printed.length > 0, "some share is printed on its slice");
+    for (const slice of printed) {
       const fill = slice.itemStyle.color;
       // The darker ink is the darkest token the theme has: the text in light, the page in dark.
       const inks = mode === "dark" ? ["var(--bg)", "var(--fg)"] : ["var(--fg)", "var(--raised)"];
@@ -536,6 +643,7 @@ test("each slice prints its share in whichever ink, the theme's darkest or light
       assert.equal(got, best, `${mode} ${slice.key} on ${fill}: ${got.toFixed(2)} of ${best.toFixed(2)}`);
       assert.ok(got >= 4.4, `${mode} ${slice.key} on ${fill}: ${got.toFixed(2)}:1`);
     }
+    for (const slice of data.filter(each => each.label.position === "outside")) assert.equal(slice.label.color, "var(--fg)", slice.key);
   }
 });
 
@@ -621,14 +729,14 @@ test("an opening brace in a model name stays inside its label's rich-text span",
   assert.match(bar.xAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^{}]*\}$/);
 });
 
-test("switching the page to dark redraws the pie in the app's dark sector hues", async () => {
+test("switching the page to dark redraws the pie in the app's dark ring shades", async () => {
   const { document, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   document.documentElement.dataset.theme = "dark";
   await settle();
-  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 8).map(slice => slice.itemStyle.color);
-  assert.deepEqual(pie, appHues("dark"));
+  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 3).map(slice => slice.itemStyle.color);
+  assert.deepEqual(pie, appShades("dark"));
 });
 
 test("a negative mean keeps its bar on the plot: the axis floor is left to the chart once a score falls outside 0 to 1", async () => {
@@ -772,7 +880,7 @@ test("two rows of one model on different harnesses get different bar fills", asy
   assert.notEqual(JSON.stringify(same[0].itemStyle), JSON.stringify(same[1].itemStyle));
 });
 
-test("rows one to eight take the sector hues, nine to sixteen a solid second step of them, and the seventeenth starts the sixteen over", async () => {
+test("rows one to eight take the bar hues, nine to sixteen a solid second step of them, and the seventeenth starts the sixteen over", async () => {
   const content = fixture("public-analysis-part.json");
   const extra = Array.from({ length: 7 }, (_, n) => ({ ...content.models[0], model: `model-x${n}` }));
   content.models.push(...extra);
@@ -783,8 +891,8 @@ test("rows one to eight take the sector hues, nine to sixteen a solid second ste
   biggest(root);
   const bar = chartOf(charts, "bar").last;
   const of = model => bar.series[0].data.find(point => point.model === model).itemStyle;
-  assert.equal(of("claude-fable-5-2").color, appHues("light")[0]);
-  assert.equal(of("gpt-6-astra").color, appHues("light")[7]);
+  assert.equal(of("claude-fable-5-2").color, BAR_HUES.light[0]);
+  assert.equal(of("gpt-6-astra").color, BAR_HUES.light[7]);
   assert.equal(of("claude-fable-5-2").decal, undefined);
   assert.equal(of("gpt-6.1-terra").color, "#812c04");
   assert.equal(of("model-x5").color, "#ac011a");
@@ -793,7 +901,7 @@ test("rows one to eight take the sector hues, nine to sixteen a solid second ste
   assert.equal(new Set(["claude-fable-5-2", "gpt-6-astra", "gpt-6.1-terra", "grok-4.7", "model-x0", "model-x5"].map(model => of(model).color)).size, 6);
   assert.deepEqual(of("model-x6"), of("claude-fable-5-2"), "the seventeenth row takes the first row's solid fill, with no stripe");
   assert.equal(bar.series[0].label.color, bar.xAxis.axisLabel.rich.name.color);
-  assert.ok(!appHues("light").includes(bar.series[0].label.color));
+  assert.ok(!BAR_HUES.light.includes(bar.series[0].label.color));
 });
 
 /** The tile colour (`--raised`) for *mode* in `tokens.css`. */
@@ -821,16 +929,26 @@ test("every bar's edge, its outline or else its fill, holds 3:1 against the tile
   }
 });
 
-test("the ring gives each slice its own solid colour, the sector hues and then the second steps", async () => {
-  const { view, charts } = page();
+test("neighbouring slices never share a shade, the last beside the first too, none wears a bar's hue, and each shade holds 3:1 on the tile", async () => {
+  const { root, document, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  const slices = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle);
-  assert.ok(slices.length >= 10, `${slices.length} slices`);
-  for (const style of slices) assert.equal(style.decal, undefined);
-  assert.equal(new Set(slices.map(style => style.color)).size, slices.length, "no slice repeats a fill");
-  assert.deepEqual(slices.slice(0, 8).map(style => style.color), appHues("light"));
-  assert.deepEqual(slices.slice(8, 12).map(style => style.color), ["#812c04", "#956a25", "#b10463", "#005200"]);
+  for (const mode of ["light", "dark"]) {
+    document.documentElement.dataset.theme = mode;
+    await settle();
+    // Twelve domains, then sixteen capabilities, whose last slice would meet the first in one shade by place alone.
+    for (const [axis, count] of [["Domain", 12], ["Capability", 16]]) {
+      axisButton(root, axis).click();
+      const styles = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle);
+      assert.equal(styles.length, count);
+      styles.forEach((style, i) => {
+        assert.equal(style.decal, undefined);
+        assert.notEqual(style.color, styles[(i + 1) % styles.length].color, `${mode} ${axis} slice ${i}`);
+        assert.ok(![...BAR_HUES[mode], ...SECOND_STEPS[mode]].includes(style.color), `${mode} ${axis} ${style.color}`);
+        assert.ok(contrast(style.color, tile(mode)) >= 3, `${mode} ${style.color} is ${contrast(style.color, tile(mode)).toFixed(2)}:1`);
+      });
+    }
+  }
 });
 
 test("two rows that share a model, harness and reasoning, as two providers of one model would, still get different bar fills", async () => {
@@ -916,6 +1034,67 @@ test("drawn through the real chart module, a ring with too many slices drops the
   assert.ok(shown > 0 && shown < slices.length, `${shown} of ${slices.length} shares drawn`);
 });
 
+/** Whether each slice of the Capability ring on a *width* px row draws its label, through the real chart module, the ring's box
+ *  and its drawing; the pen reads *share* of what the chart draws, 1 as a browser's does. */
+async function ringDrawn(width, content, share = 1) {
+  // The pen measures as the chart draws, so the names that fit here are the ones a browser would print.
+  const { platformApi } = createRequire(import.meta.resolve("echarts/core"))("zrender/lib/core/platform.js");
+  const pen = { font: "", measureText: /** *text* at the set font. */ text => ({ width: share * platformApi.measureText(text, pen.font).width }) };
+  const { root, charts } = await capabilityRing(width, pen, content);
+  // A picked term draws a bar per analysis model group, as All does on a page whose leaderboard lists them.
+  biggest(root);
+  await settle();
+  const { use } = await import("echarts/core");
+  const { SVGRenderer } = await import("echarts/renderers");
+  use([SVGRenderer]);
+  const { init } = await import("../src/lib/public-benchmark/analysis-charts.ts");
+  const frame = section(root).querySelector(".pieFrame");
+  const box = [parseInt(frame.style.width, 10) || width, parseInt(frame.style.height, 10)];
+  const chart = init(null, null, { renderer: "svg", ssr: true, width: box[0], height: box[1] });
+  chart.setOption({ ...chartOf(charts, "pie").last, animation: false });
+  const labelled = [];
+  chart._chartsViews[0].group.traverse(/** Note whether a slice draws its label. */ el => {
+    if (el.type === "sector") labelled.push(Boolean(el.getTextContent()) && !el.getTextContent().ignore);
+  });
+  const svg = chart.renderToSVGString();
+  chart.dispose();
+  return { labelled, box, svg };
+}
+
+/** The fixture with its capability sectors cut to *tasks*, by key and in that order. */
+const capabilitiesOf = (content, tasks) => ({ ...content, capabilities: Object.entries(tasks).map(([key, count]) => ({ ...sectorAt(content, "capabilities", key), tasks: count })) });
+
+test("drawn through the real chart module, a phone's ring leaves no slice wide enough for its share bare", /** Fails if a name pushed over the ring takes a slice's name and share with it. */ async () => {
+  const crowded = { coding_software_maintenance: 66, safety_robustness: 42, content_transformation: 41, communication_support: 22,
+    research_information_retrieval: 14, memory_context_management: 3, analysis_reasoning: 2, knowledge_question_answering: 2, computer_gui_use: 2 };
+  const { labelled } = await ringDrawn(ROW[390], capabilitiesOf(fixture("public-analysis-part.json"), crowded));
+  // 28px of arc on the 64.5px middle circle is 6.9% of the ring: the first five slices of these 194 tasks.
+  assert.equal(labelled.length, 9);
+  assert.deepEqual(labelled.slice(0, 5), [true, true, true, true, true]);
+});
+
+test("drawn through the real chart module, a desktop's ring leaves no slice wide enough for its share bare", /** Fails if more names than a side's height holds hide an 8.8% slice, as RandomBench's ring did at 1440. */ async () => {
+  const content = fixture("public-analysis-part.json");
+  const extra = Array.from({ length: 17 - content.models.length }, (_, n) => ({ ...content.models[0], model: `model-x${n}` }));
+  content.models.push(...extra);
+  addMeans(content, extra.length, (n, sector) => ({ mean: 0.2 + n / 100, scored: sector.tasks }));
+  const live = { coding_software_maintenance: 85, analysis_reasoning: 77, data_analysis_modeling: 49, workflow_execution: 32, research_information_retrieval: 26,
+    content_transformation: 17, knowledge_question_answering: 14, perception_multimodal_understanding: 12, tool_api_use: 10, safety_robustness: 9,
+    planning_optimization: 8, communication_support: 7, games_simulation: 6, memory_context_management: 5, computer_gui_use: 3, scientific_experimentation: 2 };
+  const { labelled, box } = await ringDrawn(ROW[1440], capabilitiesOf(content, live));
+  // RandomBench's ring had a 482x351 box beside its bars; these shorter model names leave it 4px more.
+  assert.deepEqual(box, [486, 351]);
+  assert.equal(labelled.length, 16);
+  // The five slices of 26 tasks or more are each over 28px of arc.
+  assert.deepEqual(labelled.slice(0, 5), [true, true, true, true, true]);
+});
+
+test("drawn through the real chart module, a ring prints every line of a name whole, though the chart measures it wider than the pen did", /** Fails if the chart cuts a line short with dots. */ async () => {
+  const { svg } = await ringDrawn(ROW[390], fixture("public-analysis-part.json"), 0.8);
+  assert.match(svg, />Coding/);
+  assert.doesNotMatch(svg, /\.\.\.</);
+});
+
 test("the row's column gap comes from the layout, not a second copy in the stylesheet", async () => {
   const { root, view } = page();
   view.setParts([...parts(), analysisPart()], true);
@@ -925,12 +1104,6 @@ test("the row's column gap comes from the layout, not a second copy in the style
   assert.doesNotMatch(css.match(/\.analysisRow \{[^}]*\}/)[0], /column-gap/);
 });
 
-/** The app's `board-theme.ts`, which holds the sector colours and the order of their second steps. */
-const theme = () => readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8");
-/** The app's second steps for *mode*. */
-const appSteps = mode => theme().slice(theme().indexOf("SECTOR_SECOND_STEPS")).match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
-/** The app's order for the second steps on slots nine to sixteen. */
-const appOrder = () => JSON.parse(theme().match(/SECTOR_STEP_ORDER = (\[[^\]]+\])/)[1]);
 /** *hex* in OKLab as seen with full colour vision, or under the Machado (2009) *kind* simulation at severity 1. */
 const oklabOf = (hex, kind) => {
   const lin = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -945,18 +1118,24 @@ const oklabOf = (hex, kind) => {
 /** The OKLab distance ×100 between *a* and *b*, with full colour vision or under *kind*. */
 const deltaE = (a, b, kind) => 100 * Math.hypot(...oklabOf(a, kind).map((value, i) => value - oklabOf(b, kind)[i]));
 
-test("a sixteen-slice ring takes the app's step order, and every pair of neighbours stays ΔE 15 apart, 8 under colour blindness, in both themes", async () => {
+test("the sixteen bar fills, in slot order, keep every pair of neighbours ΔE 15 apart, 8 under colour blindness, in both themes", async () => {
+  const content = fixture("public-analysis-part.json");
+  const extra = Array.from({ length: 16 - content.models.length }, (_, n) => ({ ...content.models[0], model: `model-x${n}` }));
+  content.models.push(...extra);
+  addMeans(content, extra.length, (n, sector) => ({ mean: 0.2 + n / 100, scored: sector.tasks }));
   const { root, document, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
+  view.setParts([...parts(), analysisPart(content)], true);
   await settle();
-  axisButton(root, "Capability").click();
+  biggest(root);
+  /** A row's identity, whose sorted order is the order the slots are taken in. */
+  const id = row => [row.model, row.harness, row.reasoning].join("\u0000");
   for (const mode of ["light", "dark"]) {
     document.documentElement.dataset.theme = mode;
     await settle();
-    const ring = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle.color);
-    assert.deepEqual(ring, [...appHues(mode), ...appOrder().map(step => appSteps(mode)[step])], mode);
-    ring.forEach((hex, i) => {
-      const next = ring[(i + 1) % ring.length];
+    const fills = [...chartOf(charts, "bar").last.series[0].data].sort((a, b) => (id(a) < id(b) ? -1 : 1)).map(point => point.itemStyle.color);
+    assert.equal(new Set(fills).size, 16, mode);
+    fills.forEach((hex, i) => {
+      const next = fills[(i + 1) % fills.length];
       assert.ok(deltaE(hex, next) >= 15, `${mode} ${hex}/${next} normal ${deltaE(hex, next).toFixed(1)}`);
       const cvd = Math.min(deltaE(hex, next, "protan"), deltaE(hex, next, "deutan"));
       assert.ok(cvd >= 8, `${mode} ${hex}/${next} cvd ${cvd.toFixed(1)}`);

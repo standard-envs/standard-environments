@@ -5,6 +5,7 @@ import { buildModel, fmt, signed } from "./board-model";
 import { timeTick } from "./board-charts";
 import type { View } from "./chart-primitives";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
+import { Table } from "./board-ui";
 import type { Card } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
@@ -136,6 +137,13 @@ it("names each tool a run group called, busiest first, and its MCP servers apart
   expect(screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual(["enterprise_matter"]);
 });
 
+it("orders tools on a model board by most model groups, not run groups", () => {
+  const base = stored as unknown as Board;
+  const w = view({ group: { ...base.group, kind: "model" }, tool_names: [{ config: view().m.order[0], kind: "tool", name: "read_file", class: "read", calls: 4, trials: 2, traced: 4, per_trial: 1 }] });
+  render(<ToolTable v={w} ids={w.m.order} />);
+  expect(within(screen.getByRole("group", { name: "Order" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Most calls per trial", "Most model groups"]);
+});
+
 it("compares two judges and a judge against itself, and names the run groups that carry them", () => {
   const v = view();
   const [a] = v.m.order;
@@ -186,6 +194,10 @@ it("prints a rare-event rate as a percent", () => {
   expect(fmt("percent", 0)).toBe("0%");
 });
 
+it("never prints a rare rate or count as zero", () => {
+  expect([fmt("percent", 0.0004), fmt("count", 0.003), fmt("count", 0), fmt("count", 0.4)]).toEqual(["0.04%", "0.003", "0.00", "0.40"]);
+});
+
 it("drops a run group with under half of its scored attempts' traces read from Tools called, and names it with its count", () => {
   const base = view(), [a, b] = base.m.order;
   const row = (config: string, name: string, traced: number) => ({ config, kind: "tool" as const, name, class: "run", calls: 9, trials: 3, traced, per_trial: 3 });
@@ -196,6 +208,9 @@ it("drops a run group with under half of its scored attempts' traces read from T
     return screen.queryAllByRole("columnheader").map((h) => h.textContent);
   };
   expect(table(100)).toEqual(["Tool", "Class", base.m.label[a]]);
+  // Class holds words, so its column reads from the left; the calls beside it from the right.
+  for (const at of [screen.getAllByRole("columnheader"), within(screen.getAllByRole("row")[1]).getAllByRole("cell")])
+    expect(at.map((c) => c.className.split(" ").includes("text-right"))).toEqual([false, false, true]);
   expect(screen.queryByText("browse")).toBeNull();
   expect(screen.getByText(`No value here for: ${base.m.label[b]} (100 of 362 traces read).`)).toBeVisible();
   cleanup();
@@ -205,4 +220,22 @@ it("drops a run group with under half of its scored attempts' traces read from T
   table(100, [b]);
   expect(screen.queryByText("No tool calls recorded.")).toBeNull();
   expect(screen.getByText(/under half of these run groups' scored attempts/)).toBeVisible();
+});
+
+it("reads a column from the left when its heading marks it as words, whatever the heading says", () => {
+  render(<Table head={["Group", { words: "Anything" }, "Count"]} rows={[{ key: "a", cells: ["g", "w", 1] }]} />);
+  expect(screen.getAllByRole("columnheader").map((h) => [h.textContent, h.className.split(" ").includes("text-right")]))
+    .toEqual([["Group", false], ["Anything", false], ["Count", true]]);
+});
+
+it("reads word columns from the left and keeps figures on one line, in a table-scroll frame", () => {
+  const tasks = view().m.tasks.map((task, i) => ({ task, field_mean: 0.5, spread: 0.1, discrimination: (i + 1) / 10, saturated: false }));
+  render(<WeakTasks v={view({ stats: { ...(stored as unknown as Board).stats, tasks } })} />);
+  const [task, discrimination, mean, flag, significant] = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
+  const heads = screen.getAllByRole("columnheader");
+  for (const i of [3, 4]) expect(heads[i].className.split(" ")).not.toContain("text-right");
+  for (const cell of [flag, significant]) expect(cell.className.split(" ")).toContain("text-left");
+  for (const cell of [discrimination, mean]) expect(cell.className.split(" ")).toEqual(expect.arrayContaining(["text-right", "whitespace-nowrap"]));
+  expect(task.className.split(" ")).toContain("truncate");
+  expect(screen.getByRole("table").parentElement!.className.split(" ")).toContain("table-scroll");
 });

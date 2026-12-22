@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import type { Criterion, JsonValue } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
 import { Chip, Glyph } from "@/components/ui/chip";
-import { aggregationLabel, criterionKey, criterionShowsWeight } from "@/lib/criterion-key";
+import { aggregationLabel, criterionRowKey, criterionShowsWeight, repeatedKeys } from "@/lib/criterion-key";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -28,6 +28,11 @@ export default function CriteriaList({
   actions,
   capabilities,
 }: Props) {
+  const rowKey = useMemo(() => criterionRowKey(data.criteria.criteria), [data.criteria.criteria]);
+  const ambiguous = useMemo(
+    () => repeatedKeys(data.criteria.criteria, (item) => item.id),
+    [data.criteria.criteria],
+  );
   const visible = useMemo(
     () => data.criteria.criteria.filter((c) => config.kinds.includes(c.kind)),
     [data.criteria.criteria, config.kinds],
@@ -82,17 +87,21 @@ export default function CriteriaList({
 
             {items.map((criterion) => (
               <CriterionRow
-                key={criterionKey(criterion)}
-                instanceId={instanceId}
+                key={rowKey(criterion)}
+                bodyId={`${instanceId}-${encodeURI(rowKey(criterion))}-body`}
                 criterion={criterion}
-                config={{ ...config, showWeights: config.showWeights && criterionShowsWeight(criterion, data.criteria.aggregation) }}
-                canWrite={capabilities.canWrite && criterion.editable !== false}
+                config={{
+                  ...config,
+                  showPaths: config.showPaths || ambiguous.has(criterion.id),
+                  showWeights: config.showWeights && criterionShowsWeight(criterion, data.criteria.aggregation),
+                }}
+                canWrite={capabilities.canWrite && criterion.editable !== false && !ambiguous.has(criterion.id)}
                 onWeight={(w) => actions["criteria.setWeight"](criterion.id, w)}
                 onStatement={(statement) =>
                   actions["criteria.setStatement"](criterion.id, statement)
                 }
                 onRemove={() => actions["criteria.remove"](criterion.id)}
-                onOpen={() => actions["ui.openCriterion"](criterion.id)}
+                onOpen={ambiguous.has(criterion.id) ? undefined : () => actions["ui.openCriterion"](criterion.id)}
               />
             ))}
           </div>
@@ -122,18 +131,18 @@ export default function CriteriaList({
 }
 
 interface RowProps {
-  instanceId: string;
+  bodyId: string;
   criterion: Criterion;
   config: CriteriaListConfig;
   canWrite: boolean;
   onWeight: (weight: number) => Promise<void>;
   onStatement: (statement: string) => Promise<void>;
   onRemove: () => Promise<void>;
-  onOpen: () => void;
+  onOpen?: () => void;
 }
 
 function CriterionRow({
-  instanceId,
+  bodyId,
   criterion,
   config,
   canWrite,
@@ -197,7 +206,7 @@ function CriterionRow({
       <button
         type="button"
         aria-expanded={open}
-        aria-controls={`${instanceId}-${criterionKey(criterion)}-body`}
+        aria-controls={bodyId}
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-start gap-2.5 px-[11px] py-2.5 text-left hover:bg-elev"
       >
@@ -222,7 +231,7 @@ function CriterionRow({
 
       {open ? (
         <div
-          id={`${instanceId}-${criterionKey(criterion)}-body`}
+          id={bodyId}
           className="border-t border-border-soft px-[11px] pb-3 pl-[37px] pt-2.5"
         >
           {canWrite ? (
@@ -298,13 +307,15 @@ function CriterionRow({
               </label>
             ) : null}
             <div className="flex-1" />
-            <button
-              type="button"
-              onClick={onOpen}
-              className="rounded-[5px] px-2 py-1 font-mono text-[11px] text-muted hover:bg-elev2 hover:text-text"
-            >
-              open ↗
-            </button>
+            {onOpen ? (
+              <button
+                type="button"
+                onClick={onOpen}
+                className="rounded-[5px] px-2 py-1 font-mono text-[11px] text-muted hover:bg-elev2 hover:text-text"
+              >
+                open ↗
+              </button>
+            ) : null}
             {canWrite ? (
               <button
                 type="button"

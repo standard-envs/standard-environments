@@ -56,7 +56,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 1. Pin every dependency with `==`.
 2. Every new or updated package must be at least 14 days old when resolved, except a principal-approved Aikido security fix with recorded advisories and an exact version or fixed release cutoff; the Harbor fork's commit pin is outside this age rule, as recorded beside the pin in `packages/ge-core/pyproject.toml`.
-3. Keep exactly one Alembic head.
+3. Keep exactly one Alembic head per repository.
 4. No runtime, image or library pin is older than the main project's own version of it: every Node pin is `.nvmrc`'s release, held by `cli/tests/test_aikido_dependency_floors.py`.
 
 ## Database

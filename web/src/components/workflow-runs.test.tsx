@@ -27,6 +27,7 @@ function run(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     session_count: 2,
     step_count: 4,
     total_tokens: 1200,
+    estimated_cost_usd: 0.18,
     ...overrides,
   };
 }
@@ -66,6 +67,27 @@ it("groups runs by lane, newest first, and hides End run from someone the workfl
   expect(within(mac).getAllByText(/2 sessions/).length).toBe(2);
   expect(screen.getByRole("region", { name: "cloud lane" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "End run" })).not.toBeInTheDocument();
+});
+
+it("shows a run's estimated cost and replaces it when a newer read arrives", async () => {
+  const open = run({ name: "priced", estimated_cost_usd: 0.18 });
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([open]);
+  const one = vi.spyOn(runsApi, "fetchWorkflowRun");
+
+  renderList(false);
+  const row = await screen.findByRole("listitem", { name: "priced" });
+  expect(within(row).getByText(/1,200 tokens · estimated \$0\.18/)).toBeInTheDocument();
+
+  one.mockResolvedValue({ ...open, estimated_cost_usd: 1.25, sessions: [] });
+  act(() => emitChange([`trace_run:${open.run_id}`]));
+  await waitFor(() =>
+    expect(within(row).getByText(/estimated \$1\.25/)).toBeInTheDocument(),
+  );
+
+  one.mockResolvedValue({ ...open, estimated_cost_usd: null, sessions: [] });
+  act(() => emitChange([`trace_run:${open.run_id}`]));
+  await waitFor(() => expect(within(row).queryByText(/estimated/)).not.toBeInTheDocument());
+  expect(within(row).getByText(/1,200 tokens/)).toBeInTheDocument();
 });
 
 it("loads the next page on Show more and drops the button when that page is short", async () => {
