@@ -1,5 +1,5 @@
 import { Chip } from "@/components/ui/chip";
-import { isWorking, type RefinementRound, type RefinementStage } from "@/data/refinement-client";
+import { isOver, isWorking, type RefinementRound, type RefinementStage } from "@/data/refinement-client";
 import { formatRelative } from "@/lib/utils";
 
 /** Each round status in the words its chip says. */
@@ -19,11 +19,15 @@ const ROUND_WORDS: Readonly<Record<string, string>> = {
   pr_failed: "PR failed",
 };
 
-/** A round's status as a chip: working blue, failed red, else done green; an unknown one is its plain word. */
+/**
+ * A round's status as a chip: blue at work, green or failed red once over, else amber as it waits on a person.
+ * A status this page doesn't know shows as its plain word.
+ */
 export function RoundChip({ status }: { status: string }) {
   const words = ROUND_WORDS[status];
   if (words === undefined) return <Chip>{status}</Chip>;
-  return <Chip tone={isWorking(status) ? "accent" : status.endsWith("_failed") ? "err" : "ok"}>{words}</Chip>;
+  const ended = status.endsWith("_failed") ? "err" : "ok";
+  return <Chip tone={isWorking(status) ? "accent" : isOver(status) ? ended : "warn"}>{words}</Chip>;
 }
 
 const STAGE_NAMES: Readonly<Record<string, string>> = { plan: "Plan", build: "Build", pull_request: "Pull request" };

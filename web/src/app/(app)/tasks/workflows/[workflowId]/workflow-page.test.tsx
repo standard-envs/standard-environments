@@ -354,12 +354,12 @@ it("says since when a run has been importing, and when one was marked done", asy
   expect(within(hand).getByText("5h ago")).toBeInTheDocument();
 });
 
-// Label and tone from the approved state table: working blue, done green, failed red.
+// Label and tone: working blue, waiting on a person amber, done green, failed red.
 it.each([
   ["starting", "Round starting", "text-accent"],
   ["plan_queued", "Plan queued", "text-accent"],
   ["planning", "Planning", "text-accent"],
-  ["plan_ready", "Plan ready for review", "text-ok"],
+  ["plan_ready", "Plan ready for review", "text-warn"],
   ["plan_in_master", "Plan done · in the master plan", "text-ok"],
   ["build_queued", "Build queued", "text-accent"],
   ["building", "Building", "text-accent"],

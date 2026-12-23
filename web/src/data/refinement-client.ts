@@ -4,8 +4,8 @@ import { datasetJson } from "./dataset-client";
 
 // The refinement service's records become front-end types here and nowhere else (ADR-0086).
 // A field a page doesn't read is dropped, and a status it doesn't know stays as its word.
-// Review note: a field is required here only where the service's record format requires it, and takes null
-// where the format does, so a document that misses one is broken and reads as unavailable.
+// Review note: a field is required here only where the service's record format requires it, and takes null where
+// it does; version 1 has required them from the start, so a document missing one is broken and reads as unavailable.
 
 const noteSchema = z.object({ summary: z.string() }).nullable();
 const actionSchema = z.object({
