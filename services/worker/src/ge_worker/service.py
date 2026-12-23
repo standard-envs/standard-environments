@@ -148,6 +148,7 @@ from ge_api.services.gateway_activation import (
 from ge_api.services.gateway_cleanup import request_gateway_cleanup
 from ge_api.services.gateway_cleanup_predicates import (
     ended_plugin_route,
+    expired_refinement_route,
     job_owned_role,
     open_job_role_route,
     unended_job_role_route,
@@ -2060,7 +2061,8 @@ class JobService:
 
     async def _end_finished_jobs_role_routes(self, session: AsyncSession) -> None:
         """End the judge and seat routes of a finished job whose finish step never
-        ran."""
+        ran, and the refinement keys whose job nobody finished in time."""
+        await self._end_role_routes(session, expired_refinement_route())
         await self._end_role_routes(session, unended_job_role_route(self.deployment))
 
     @staticmethod

@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import sqlalchemy as sa
 
-from ge_api.db.tables import JobGatewayRoute, JobSubmission, PluginRunGatewayRoute
+from ge_api.db.tables import (
+    JobGatewayRoute,
+    JobSubmission,
+    PluginRunGatewayRoute,
+    RefinementJob,
+)
+from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import JUDGE_ROLE, REFINEMENT_ROLE_PREFIX, SEAT_ROLE_PREFIX
 
@@ -39,6 +47,17 @@ def open_refinement_route() -> sa.ColumnElement[bool]:
         PluginRunGatewayRoute.role.startswith(REFINEMENT_ROLE_PREFIX),
         PluginRunGatewayRoute.ended_at.is_(None),
         PluginRunGatewayRoute.released_at.is_(None),
+    )
+
+
+def expired_refinement_route() -> sa.ColumnElement[bool]:
+    """A refinement job's key not marked ended though the job's access is over, since
+    nobody finished the job."""
+    lasts = timedelta(days=VIRTUAL_KEY_DAYS)
+    return sa.and_(
+        PluginRunGatewayRoute.run_id == RefinementJob.job_id,
+        open_refinement_route(),
+        RefinementJob.admitted_at <= sa.func.now() - lasts,
     )
 
 

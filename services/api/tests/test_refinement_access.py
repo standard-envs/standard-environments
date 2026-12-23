@@ -46,6 +46,7 @@ from ge_api.services import (
     refinement_jobs,
 )
 from ge_api.services.gateway_cleanup import CLEANUP_KEY
+from ge_api.services.gateway_cleanup_predicates import expired_refinement_route
 from ge_api.services.jobs import JobSubmissionRefused, OwnKeyPrice
 from ge_api.services.launch_admission import admission_scope
 from ge_api.services.refinement_jobs import JOB_ACCESS
@@ -805,3 +806,24 @@ async def test_removing_a_credential_ends_the_keys_jobs_hold_on_it(
     assert not any(map(ended, (DEFAULT_ROLE, JUDGE_ROLE, "seat/a", "refinement")))
     assert not ended("refinement/writer", uuid4())
     assert not ended("refinement/writer", ended_at=NOW)
+
+
+def test_the_cleanup_ends_the_keys_of_a_job_nobody_finished_in_time() -> None:
+    """A job whose machine died leaves its keys open; the pass takes them once the job's
+    access is over, and no running job's, no ended key and no plugin run's."""
+    late, running = (
+        RefinementJob(job_id=uuid4(), admitted_at=NOW - age)
+        for age in (JOB_ACCESS, JOB_ACCESS - timedelta(seconds=1))
+    )
+    read = sa.select(PluginRunGatewayRoute).where(expired_refinement_route())
+
+    def taken(job: RefinementJob, role: str, **values: Any) -> bool:
+        """Whether the pass takes this route of *job*."""
+        route = PluginRunGatewayRoute(run_id=job.job_id, role=role, **values)
+        return passes((route, job), read, now=NOW)
+
+    assert taken(late, "refinement/writer")
+    assert not taken(running, "refinement/writer")
+    assert not taken(late, "refinement/writer", ended_at=NOW)
+    assert not taken(late, "refinement/writer", released_at=NOW)
+    assert not taken(late, DEFAULT_ROLE)

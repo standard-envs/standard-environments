@@ -166,8 +166,9 @@ another: every job's machine runs as the same Google account.
     that one, and the account is active. This renewal ends the job's copy, so a role asks
     for access again before its next run. For the other CLIs nothing is taken back.
 12. **Ending a job, or removing the credential, ends its model keys.** The gateway cleanup
-    revokes them, as it does for other runs. A key can't be minted past that moment: both
-    take a lock on the job's row, and the app checks the job and the account again under it.
+    revokes them, as it does for other runs. It also ends the keys of a job that
+    nobody finished in its 16 days. A key can't be minted past the end: both take a lock on
+    the job's row, and the app checks the job and the account again under it.
 
 ## Alternatives considered
 

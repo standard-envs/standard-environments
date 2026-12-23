@@ -1163,7 +1163,8 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   repeated ask gets the live key back. The key ends with the job's access, 16 days after
   admission (`GatewayRouteRequest.lifetime`), not 16 days after it was minted. Finishing the job or removing
   the credential marks the route `ended_at` (`gateway_cleanup.end_refinement_routes`), and the
-  cleanup pass revokes it ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)).
+  cleanup pass revokes it. The pass itself ends the routes of a job nobody finished once its
+  access is over (`expired_refinement_route`) ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)).
 - **Own-key judges (2026-11-09).** A judge on a saved API key goes through the gateway like
   every other own-key spend, and its provider key never reaches a grader. The selector is one
   namespace for every provider with an upstream row: `openai/byok/<harbor prefix>/<model>`

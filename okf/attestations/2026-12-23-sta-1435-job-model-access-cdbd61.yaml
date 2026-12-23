@@ -152,3 +152,24 @@
   status: pass
   method: "Read only decision 6's table and decision 10, against _admission, _check_admission and admit_roles. The rest was not re-read."
   details: "The credential each role runs on is compared between the two looks at admission."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T03:13:22.465277Z"
+  kind: reread
+  status: pass
+  method: "Read only the Gateway cleanup section's first paragraph, against run_gateway_cleanup and _end_finished_jobs_role_routes. The rest was not re-read."
+  details: "The pass also ends the keys of a refinement job nobody finished."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T03:13:24.876298Z"
+  kind: reread
+  status: pass
+  method: "Read only the bullet on refinement job roles, against gateway_cleanup_predicates.py and end_refinement_routes. The rest was not re-read."
+  details: "The cleanup pass ends the routes of a job nobody finished once its access is over."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T03:13:27.041320Z"
+  kind: reread
+  status: pass
+  method: "Read only decision 12, against end_refinement_routes, _locked_job and expired_refinement_route. The rest was not re-read."
+  details: "The keys of a job nobody finished are ended by the cleanup pass."
