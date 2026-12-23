@@ -354,6 +354,10 @@ def session_ttft(
         resolved, step_names, reader.pattern, reader.suffixes, max_bytes
     )
     try:
+        # Review finding (cap a trial's files, bytes or calls) does not hold: a timed
+        # call keeps 8 bytes, 40 while sorted, and a file's bytes last only until the
+        # next is read. The most seen on boards was 28 MB in one of 96 trials sized,
+        # and 264 calls in one of 208 counted (2026-12-23).
         own = _own_calls(
             (call for parts in files for call in reader.calls(*parts)), model
         )
