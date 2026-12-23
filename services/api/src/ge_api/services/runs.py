@@ -1530,6 +1530,8 @@ async def read_trial_summaries(
     viewer = None if principal is None else BoundViewer(is_admin=principal.is_admin)
     values: dict[str, Any] = {"trial_ids": list(trial_ids)}
     if principal is not None:
+        # Review finding (an admin's statement binds no `viewer_id`) shown invalid: an
+        # owner-only run opens to its submitter alone, so the admin statement binds it.
         values["viewer_id"] = principal.user_id
 
     async def read(build: Callable[[Any, Any], sa.Select[Any]]) -> list[Any]:

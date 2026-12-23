@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: searched each note for shared_job, _shared_job_ids, candidate_job_ids, organization_run, _shared_run_jobs, trial-summaries, read_trial_summaries, job_visible_to and trial_visible_to and found none. The note bodies were not re-read."
   details: "A keyed access check now builds only the requested jobs' shared and organization runs; who may read a run is unchanged (STA-1351)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T17:52:52.560469Z"
+  kind: reread
+  status: pass
+  method: "Read the shared_job_exists sentence against visibility.trial_visible_to_candidates and _trial_readable_with; the rest of the note was not re-read."
+  details: "Names the organization set trial_visible_to_candidates still builds whole (STA-1351 local review)."
