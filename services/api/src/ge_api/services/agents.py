@@ -618,7 +618,8 @@ async def list_agent_roster(
             if credential_health(credential) in RUNNABLE_HEALTH
         ]
         runnable_selected = preferred_credential(runnable)
-        # STA-1482: the CLI's own sign-in leads saved OpenRouter keys.
+        # STA-1482: the CLI's own sign-in leads saved OpenRouter keys. Of the harnesses
+        # with a sign-in, only grok-build routes OpenRouter models.
         own_sign_in = (
             runnable_selected is not None
             and runnable_selected.kind is CredentialKind.OAUTH_SUBSCRIPTION
@@ -941,7 +942,8 @@ async def list_agent_roster(
             )
             model_choices = list(model_catalog.choices)
             if own_sign_in and openrouter_path:
-                # The keys stay choices; the default or only one is marked.
+                # The keys stay choices; the default or only one is marked, as the
+                # sign-in is. `preferred` is per provider; readers filter by provider.
                 listed = credential_ids | {
                     key.credential_id for key in (openrouter_selected,) if key
                 }

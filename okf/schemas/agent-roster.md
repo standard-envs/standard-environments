@@ -694,8 +694,9 @@ default, the roster no longer hides the native path. Each item carries:
 - Since 2026-12-23 (STA-1482), when the preferred credential of the agent's own provider
   (marked default, or the only one) is a sign-in, a trial read picks that sign-in over saved
   OpenRouter keys. The keys are choices beside it, and the default or only key carries
-  `preferred`. That key and each key a read names carry the routed model list. A CLI API
-  proxy is not a sign-in here, and plugin reads are unchanged.
+  `preferred`, so a row can carry one `preferred` choice per provider. That key and each key
+  a read names carry the routed model list. A CLI API proxy is not a sign-in here, and
+  plugin reads are unchanged.
 
 - Every launch surface honours the pick: the run launcher's route picker, the
   task and draft workbench (model discovery lists choice catalogs and offers a

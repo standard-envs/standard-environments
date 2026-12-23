@@ -19,3 +19,45 @@
   status: pass
   method: "Read the launch-gate freshness passage against run-setup.tsx and harness-routing.ts on this branch. The rest of the note was not re-read."
   details: "STA-1482: the launch-gate passage says a named OpenRouter model is filled from the default or only key and that several with no default ask."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:44:14.107650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
+  details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:44:14.107650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
+  details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:44:14.107650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
+  details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:44:14.107650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
+  details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:44:14.107650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
+  details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:44:14.107650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
+  details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."

@@ -698,7 +698,8 @@ export function agentUsesGatewayRoute(
   );
 }
 
-/** The saved OpenRouter keys that run a named model the card's own sign-in does not (STA-1482). */
+/** The saved OpenRouter keys that run a named model the card's own sign-in does not (STA-1482).
+ *  A sign-in's ids are bare or `xai/`; another `vendor/model`, `x-ai/` too, is OpenRouter's. */
 function openRouterKeysFor(agent: AgentRosterEntry, model: string | undefined) {
   const own = agent.credentialProvider;
   if (!model?.includes("/") || !own || own === OWNER_KEYS_PROVIDER) return [];
@@ -710,6 +711,8 @@ function openRouterKeysFor(agent: AgentRosterEntry, model: string | undefined) {
 
 /** Whether a named OpenRouter model has keys but no default among them, so the user picks. */
 export function needsKeyPick(agent: AgentRosterEntry, target: RunTargetSelection): boolean {
+  // A named credential is kept: the model picker never leaves an OpenRouter model on the
+  // sign-in's (a search hit drops it, and switching back to the sign-in drops the model).
   if (target.credentialId || target.gateway) return false;
   const keys = openRouterKeysFor(agent, target.providerModelId);
   return keys.length > 0 && !keys.some((key) => key.preferred);
