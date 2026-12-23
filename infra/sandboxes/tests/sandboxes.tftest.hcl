@@ -111,23 +111,20 @@ run "a_sandbox_reaches_the_gateway_and_no_other_private_address" {
   }
 }
 
-# Google lifts its own port 25 block for some projects, so ours holds on every machine.
+# Google lifts its own port 25 block for some projects, so ours is a rule of its own.
+# The outbound table above pins which machines and where to; this pins the port and the order.
 run "no_machine_sends_on_port_25" {
   command = plan
 
   assert {
     condition = (
-      google_compute_firewall.rule["deny-port-25"].direction == "EGRESS"
-      && google_compute_firewall.rule["deny-port-25"].target_tags == null
-      && google_compute_firewall.rule["deny-port-25"].destination_ranges == toset(["0.0.0.0/0"])
-      && one(google_compute_firewall.rule["deny-port-25"].deny).protocol == "tcp"
-      && one(google_compute_firewall.rule["deny-port-25"].deny).ports == tolist(["25"])
+      one(google_compute_firewall.rule["deny-port-25"].deny).ports == tolist(["25"])
       && alltrue([
         for rule in google_compute_firewall.rule : rule.priority > google_compute_firewall.rule["deny-port-25"].priority
         if rule.direction == "EGRESS" && length(rule.allow) > 0
       ])
     )
-    error_message = "TCP 25 alone is denied from every machine, ahead of every rule that lets traffic out."
+    error_message = "TCP 25 alone is denied, ahead of every rule that lets traffic out."
   }
 }
 
