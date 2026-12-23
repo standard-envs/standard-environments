@@ -188,6 +188,11 @@ running product or its data.
    Tests check the relative order of core tabs and the complete Settings order.
    During STA-1061, the Settings extension modules register Organizations and
    Charges before Task orgs, and People and Compute usage before Activity.
+   Also since STA-1061, `schema-extensions.ts` and `queries-extensions.ts` declare the
+   People, compute usage, charge, organization billing and organization invitation
+   tables and queries, and core no longer does. `composition.test.ts` and
+   `handler.test.ts` in `services/zero/tests` name them, so those two tests pass only
+   with public's own two Zero modules.
 
 4. **One database, two migration chains.** Production keeps one database, and each
    repository owns one Alembic branch with one tip. Hosted revisions use `branch_labels`

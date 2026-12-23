@@ -13,7 +13,7 @@ import type { StoredAttemptDocument, StoredMarkup, StoredMonthIndexEntry, Stored
 
 /** One pending invitation to a billing organization; its email reaches the organization's members and the invited account. */
 export type ZeroBillingInvitation = { invitationId: string; organizationId: string; email: string; role: string; invitedBy: string; createdAt: number };
-/** One organization with every member and pending invitation, as `billingOrganizations.detail` returns it. */
+/** One organization with every member, as `billingOrganizations.detail` returns it; only page test fixtures still fill `invitations`. */
 export type ZeroBillingDetail = ZeroBillingOrganization & { invitations?: ZeroBillingInvitation[] };
 /** One invitation to the viewer's own email, with the organization that sent it and the sender's name. */
 export type ZeroReceivedInvitation = ZeroBillingInvitation & { organization?: ZeroBillingOrganization | null; inviter?: { displayName?: string | null } | null };

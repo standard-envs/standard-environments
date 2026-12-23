@@ -969,51 +969,19 @@ export const coreQueryDefinitions = {
         ...(ctx.role === undefined || isAdminRole(ctx.role) ? [cmp('kind', 'internal')] : [])))
       .related('members', /** The viewer's own row only. */ member => member.where('userId', ctx.userId))
       .orderBy('createdAt', 'asc').orderBy('organizationId', 'asc')),
-    // Review finding (a wrong browser clock shows or hides an invitation), left as is: the server applies its own clock before it
-    // sends a row, so a slow one shows nothing extra; a fast one hides it early, as it does a GitHub grant, and the API decides Accept.
-    // One organization the viewer is in, with every member and open invitation; the internal one's rows are not kept current.
+    // One organization the viewer is in, with every member; the internal one's rows are not kept current.
     detail: defineQuery(billingOrganizationArgs, /** The organization, for its members alone. */ ({args, ctx}) => zql.billingOrganizations
       .where('organizationId', args.organizationId).where('kind', '!=', 'internal')
       .whereExists('members', /** The viewer's own row. */ member => member.where('userId', ctx.userId))
       .related('members', /** Every member by name, in the order they joined. */ members =>
         members.related('user').orderBy('createdAt', 'asc').orderBy('userId', 'asc'))
-      .related('invitations', /** Every open invitation, oldest first. */ invitations =>
-        invitations.where('createdAt', '>', Date.now() - ORGANIZATION_INVITATION_MS).orderBy('createdAt', 'asc').orderBy('invitationId', 'asc'))
       .one()),
-    // `detail` lists these too, for tabs opened before this query shipped.
-    invitations: defineQuery(billingOrganizationArgs, /** One organization's open invitations, oldest first, for its members alone. */ ({args, ctx}) =>
-      zql.billingOrganizationInvitations.where('organizationId', args.organizationId)
-        .where('createdAt', '>', Date.now() - ORGANIZATION_INVITATION_MS)
-        .whereExists('organization', /** Never the internal one. */ organization => organization.where('kind', '!=', 'internal')
-          .whereExists('members', /** The viewer's own row. */ member => member.where('userId', ctx.userId)))
-        .orderBy('createdAt', 'asc').orderBy('invitationId', 'asc')),
-    // Open invitations to the viewer's own email; a viewer with none matches no row, as no invitation's email is empty.
-    received: defineQuery(viewerArgs, /** The viewer's invitations, oldest first, each with its organization and sender's name. */ ({ctx}) =>
-      zql.billingOrganizationInvitations.where('email', ctx.email ?? '')
-        .where('createdAt', '>', Date.now() - ORGANIZATION_INVITATION_MS).related('organization').related('inviter')
-        .orderBy('createdAt', 'asc').orderBy('invitationId', 'asc')),
   },
   people: {
     // Review finding (rename `scrubOwners` to `users` for this read), left as is: the name predates it (`viewer.generation` reads a
     // viewer's own row through the same table), and renaming a schema table is a refactor this read does not need.
     // Any signed-in member may read any account's name and role, as `GET /identity/names` answers (2026-10-07); an unknown id has no row.
     names: defineQuery(personNamesArgs, ({args}) => zql.scrubOwners.where('userId', 'IN', args.userIds)),
-    // The owner key is `people_owner`'s grant. A client has no keys and keeps the rows the server synced.
-    accounts: defineQuery(viewerArgs, ({ctx}) => {
-      const keys = ctx.keys;
-      const rows = zql.peopleDirectory.orderBy('createdAt', 'asc').orderBy('userId', 'asc');
-      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
-    }),
-    invitations: defineQuery(viewerArgs, /** The owner's pending invitations, kept when the viewer holds the owner key. */ ({ctx}) => {
-      const keys = ctx.keys;
-      const rows = zql.peopleInvitations.orderBy('createdAt', 'desc');
-      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
-    }),
-    state: defineQuery(viewerArgs, /** The owner's deletion-sync row, kept when the viewer holds the owner key. */ ({ctx}) => {
-      const keys = ctx.keys;
-      const rows = zql.peopleDirectoryState;
-      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
-    }),
   },
   activity: {
     // Owner-only in-flight work counts, unfolded deltas, and 30d 1ms launch buckets.
@@ -1033,72 +1001,6 @@ export const coreQueryDefinitions = {
       // `maintain_activity_counts` prunes >30d rows in Postgres (replicated as deletes to open tabs)
       // and `activityFromZero` + the one-shot expiry timer exclude expired buckets without polling.
       const rows = zql.activityLaunchBuckets.where('bucketAt', '>=', Date.now() - ACTIVITY_WINDOW_MS);
-      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
-    }),
-  },
-  charges: {
-    // By account and current ownership, never by a key, so removing an owner takes the rows away as the change replicates.
-    mine: defineQuery(viewerArgs, /** The viewer's own totals, newest month first. */ ({ctx}) => zql.computeChargeTotals
-      .where('userId', ctx.userId)
-      .orderBy('month', 'desc').orderBy('organizationId', 'asc').orderBy('feature', 'asc')),
-    organization: defineQuery(billingOrganizationArgs, /** A shared organization's totals by person, for its owners. */ ({args, ctx}) => zql.computeChargeTotals
-      .where('organizationId', args.organizationId)
-      .whereExists('organization', ownedBy(ctx.userId))
-      .orderBy('month', 'desc').orderBy('userId', 'asc').orderBy('feature', 'asc')),
-    balance: defineQuery(billingOrganizationArgs, /** A personal or shared organization's plan and balance, for its current owners. */ ({args, ctx}) => zql.organizationBilling
-      .where('organizationId', args.organizationId)
-      .whereExists('organization', billingOwnedBy(ctx.userId))
-      .one()),
-    runs: defineQuery(chargeRunsArgs, /** A month's runs, newest first, within the requested page window. */ ({args, ctx}) => {
-      let rows = zql.computeCharges.where('month', args.month);
-      rows = args.organizationId === undefined
-        ? rows.where('userId', ctx.userId)
-        : rows.where('organizationId', args.organizationId).whereExists('organization', ownedBy(ctx.userId));
-      if (args.userId !== undefined) rows = rows.where('userId', args.userId);
-      if (args.feature !== undefined) rows = rows.where('feature', args.feature);
-      // Review finding (add tie-breakers before the limit) shown invalid: Zero ends every sort with the rest of the primary key.
-      return rows.orderBy('launchedAt', 'desc').orderBy('subjectId', 'asc').limit(args.limit);
-    }),
-  },
-  computeUsage: {
-    // Every row carries the owner key, so a dev or a revoked owner is sent none of the books.
-    index: defineQuery(viewerArgs, /** The owner's month index and whether its backfill finished. */ ({ctx}) => {
-      const keys = ctx.keys;
-      const rows = zql.computeUsageViewState;
-      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
-    }),
-    month: defineQuery(usageMonthArgs, /** One month's stored document, before markup. */ ({args, ctx}) => {
-      const keys = ctx.keys;
-      const rows = zql.computeUsageMonthViews.where('month', args.month);
-      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
-    }),
-    markups: defineQuery(viewerArgs, /** Every markup row, future effective dates included. */ ({ctx}) => {
-      const keys = ctx.keys;
-      const rows = zql.computeUsageMarkupViews;
-      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
-    }),
-    // Review finding (rule 12 cap) does not hold for either probe: `limit(1)` asks whether any
-    // ask waits, which one row answers; it hides no row a viewer sees and never copies the queue.
-    pendingMonths: defineQuery(usageMonthArgs, /** One waiting rewrite of the month's lines, if any. */ ({args, ctx}) => {
-      const keys = ctx.keys;
-      const rows = zql.computeUsageMonthAsks.where('month', args.month).limit(1);
-      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
-    }),
-    pendingViews: defineQuery(usageMonthArgs, /** One waiting rebuild of the month's view, or of every month's. */ ({args, ctx}) => {
-      const keys = ctx.keys;
-      const rows = zql.computeUsageViewAsks
-        .where(({cmp, or}) => or(cmp('month', args.month), cmp('month', 'IS', null))).limit(1);
-      return keys ? rows.where('ownerKey', 'IN', keys) : rows;
-    }),
-    attempts: defineQuery(usageAttemptsArgs, /** One user-month's attempts in REST's sort order, bounded to the requested page window. */ ({args, ctx}) => {
-      const keys = ctx.keys;
-      let rows = zql.computeUsageAttemptViews.where('month', args.month).where('userId', args.userId);
-      if (args.organizationId !== undefined) rows = rows.where('organizationId', args.organizationId);
-      if (args.feature !== undefined) rows = rows.where('feature', args.feature);
-      if (args.sort === 'estimate') rows = rows.orderBy('hasEstimate', 'desc').orderBy('estimateCents', 'desc');
-      else if (args.sort === 'billed') rows = rows.orderBy('hasBilled', 'desc').orderBy('billedCents', 'desc');
-      else if (args.sort === 'outcome') rows = rows.orderBy('outcome', 'desc');
-      rows = rows.orderBy('startedAtKey', 'desc').orderBy('attemptKey', 'asc').orderBy('attemptId', 'asc').limit(args.limit);
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),
   },
@@ -1175,6 +1077,11 @@ const coreQueryHelpers = {
   lowerUuid,
   ownedBy,
   billingOwnedBy,
+  billingOrganizationArgs,
+  chargeRunsArgs,
+  usageMonthArgs,
+  usageAttemptsArgs,
+  ORGANIZATION_INVITATION_MS,
 };
 export type CoreQueryHelpers = typeof coreQueryHelpers;
 
