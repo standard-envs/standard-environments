@@ -340,7 +340,7 @@ and the last `user_run` `[start, end, count]` across its replies inside `carried
 cursor and marks save atomically in `_advance`, `pending`, and `reset_position`, and
 deleting unjoined results on `SessionEnd` only when no batch is
 pending), and excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]`
-entry per `UserPromptSubmit`, closed by `Stop` on the latest earlier open entry (requiring
+entry per `UserPromptSubmit` (with its `promptId` when Grok sends one), closed by `Stop` on the latest earlier open entry (requiring
 at least one entry per prompt across any run of adjacent user records, holding an
 unmarked trailing user record or run until its hook arrives, another turn follows, or session
 end, and rechecking switches after reading the transcript). A session that ends while
@@ -769,6 +769,36 @@ cross-workflow IDs get 404.
 `step_count`, `total_tokens` (null when no session reported tokens) and
 `estimated_cost_usd` (null while any session that stored a batch has no figure) across
 each run's sessions.
+
+**Cancelled replies (STA-1462).** A session reader sets `extra.stop_reason` to `aborted` on
+a step its log or hook says the user cancelled, the value Harbor writes for a saved Pi run. Claude
+Code's reader marks the reply it still holds when a user line starts
+`[Request interrupted by user`: a cut reply, a cancelled tool or a rejected permission
+prompt. A line whose `interruptedMessageId` names another message marks nothing: Claude Code
+writes that for a next reply it never saved. A reply already sent keeps no mark, since an
+uploaded step is not changed. A line written while tracing was off marks nothing. Codex's log names no cancelled
+reply, so its reader marks the `<turn_aborted>` message, a system step. Antigravity's marks a
+record whose `status` is `CANCELED`. Pi's marks an assistant record whose `stopReason` is
+`aborted`, never an `error` one. When the user stops a tool, or cancels a
+reply before it writes anything, Pi's record is empty. The reader keeps it as its own step, so the
+cancel shows; with zero usage that step is priced at 0. An empty record with no usage at all is
+still dropped, since a step that cannot be priced leaves the run without a cost. Harbor leaves an
+empty aborted message out of a saved Pi trial, so a saved trial has no mark for either case.
+Grok's transcript records no cancel, so its mark comes from the `StopCancelled` hook. With
+tracing on, the hook saves the prompt id and time of a cancel the user made (`cancelledBy`
+`user`: Ctrl+C or a rejected permission prompt) privately beside the tool results, before it
+queues its wake. The reader marks that prompt's last record when it is a reply with no tool
+call, or with a call that has no result. Some stops mark nothing. A turn that had already
+stopped is one: Ctrl+C while a Stop hook runs, or during a turn a Stop hook kept going. So are
+runtime stops (turn limit, no progress, a hook's block), cancel-and-send (Grok reports no
+cancel for it), a cancel before the reply wrote anything, one after a finished tool and before
+the next reply, and a report that arrives after a queued prompt already sent the reply. A batch
+awaiting its receipt is sent again with the cancels it was first built with. Cancel files are
+removed when the session's end is confirmed; a session that never ends keeps them, as it keeps
+tool results. The run page and the trial page label a marked step
+cancelled, on live runs and saved Pi trials, and show no `Final answer` for a reply up to the
+newest marked step. The diagnostics view (`trajectory-viewer`, on `/bench/[trial]` and
+`/tasks/traces/[groupId]`) shows no mark and is unchanged.
 
 **Cost (STA-1147).** The server prices a batch that names no cost of its own, in the
 off-loop step, and adds it to the session's `estimated_cost_usd` under the lock that

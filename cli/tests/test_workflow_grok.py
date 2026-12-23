@@ -115,11 +115,13 @@ def _call(call_id: str, name: str, **args: Any) -> dict[str, Any]:
     return {"type": "tool_use", "id": call_id, "name": name, "input": args}
 
 
-def _result_files(project: Path, workflow: str = WORKFLOW) -> list[Path]:
-    """Every pending Grok tool-result file on disk for *project* and *workflow*."""
+def _result_files(
+    project: Path, workflow: str = WORKFLOW, kind: str = "results"
+) -> list[Path]:
+    """Every pending Grok *kind* file on disk for *project* and *workflow*."""
     found: list[Path] = []
     for session_path, _ in state.sessions(project, workflow):
-        folder = session_path.with_suffix("") / "results"
+        folder = session_path.with_suffix("") / kind
         if folder.is_dir():
             found.extend(sorted(folder.glob("*.json")))
     return found
@@ -2338,3 +2340,106 @@ def test_kill_after_post_before_receipt_and_server_rewind_match_offset(
         assert disk3["offset"] == u2_end
         assert disk3["carried"] == {"last_user_pos": u1_end, "user_run": [0, u2_end, 2]}
     assert received[-1] == ["u1", "u2"]
+
+
+def _cancel_files() -> list[Path]:
+    """Every saved Grok cancel record of this project."""
+    return _result_files(Path.cwd(), kind="cancels")
+
+
+def _marked(steps: list[dict[str, Any]]) -> list[str]:
+    """The messages of the steps sent as cancelled."""
+    aborted = {"stop_reason": "aborted"}
+    return [step["message"] for step in steps if step.get("extra") == aborted]
+
+
+def test_a_cancel_is_saved_before_its_wake_and_marks_the_reply(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The id and time are on disk, privately, before the wake that may send."""
+    from ge_cli import _workflow_upload
+
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="count", promptId="p1")
+    grok.user(path, "count")
+    grok.assistant(path, _text("part"))
+
+    queued: list[list[str]] = []
+    enqueue = _workflow_upload._enqueue
+
+    def spy(*args: Any, **kwargs: Any) -> None:
+        """Note which cancel records exist as the wake is queued."""
+        queued.append([file.read_text() for file in _cancel_files()])
+        assert all(file.stat().st_mode & 0o777 == 0o600 for file in _cancel_files())
+        enqueue(*args, **kwargs)
+
+    monkeypatch.setattr(_workflow_upload, "_enqueue", spy)
+    grok.hook("stop_cancelled", path, promptId="p1", cancelledBy="user")
+    assert [json.loads(text) for text in queued[0]] == [{"id": "p1", "ts": grok.now}]
+    assert _marked(_steps(sent)) == ["part"]
+
+    grok.hook("session_end", path, reason="shutdown")
+    assert _cancel_files() == []
+
+
+def test_a_runtime_stop_or_a_cancel_with_tracing_off_saves_nothing(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """Only the user's own cancel is recorded, and never while tracing is off."""
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="count", promptId="p1")
+    grok.user(path, "count")
+    grok.assistant(path, _text("part"))
+    grok.hook("stop_cancelled", path, promptId="p1", cancelledBy="runtime")
+    assert (_cancel_files(), _marked(_steps(sent))) == ([], [])
+
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+    grok.hook("stop_cancelled", path, promptId="p1", cancelledBy="user")
+    assert _cancel_files() == []
+
+
+def test_a_pending_batch_sent_again_keeps_its_steps_after_a_cancel(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A batch resent after a failure is unchanged though a cancel came in between."""
+    bodies: list[list[dict[str, Any]]] = []
+    up = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Refuse until *up*, recording every batch offered."""
+        body = json.loads(request.content)
+        bodies.append(body["steps"])
+        if not up:
+            return httpx.Response(503)
+        last = body["steps"][-1]["step_id"]
+        receipt = dict(stored=True, last_batch=body["batch"], last_step_id=last)
+        return httpx.Response(200, json=receipt)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="count", promptId="p1")
+    grok.user(path, "count")
+    grok.assistant(path, _text("part"))
+    grok.user(path, "queued")
+    grok.hook("user_prompt_submit", path, prompt="queued", promptId="p2")
+    assert [step["message"] for step in bodies[0]] == ["count", "part", "queued"]
+
+    up = True
+    grok.hook("stop_cancelled", path, promptId="p1", cancelledBy="user")
+    assert bodies[1] == bodies[0]
+
+
+def test_saved_turn_entries_decode_with_and_without_a_prompt_id() -> None:
+    """Three-part entries from earlier state still read; a bad id reads as none."""
+    from ge_cli._workflow_cli import _grok_turns
+
+    raw = [[0, 1.0, None], [1, 2.0, 3.0, "p"], [2, 3.0, None, 5], [3, 4.0, None, ""]]
+    assert [(e.pos, e.stop_ts, e.prompt) for e in _grok_turns(raw)] == [
+        (0, None, None),
+        (1, 3.0, "p"),
+        (2, None, None),
+        (3, None, None),
+    ]

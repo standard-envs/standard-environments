@@ -9,7 +9,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
+from ge_cli_core.claude_code_projection import (
+    SessionPiece,
+    TracingPeriods,
+    mark_aborted,
+)
 
 _FALLBACK_RESULT = "[no output recorded]"
 _ERROR_NOTE = "[error] tool reported failure"
@@ -475,6 +479,7 @@ def project_pi_session(
         step_model = model if isinstance(model, str) and model else None
         start_interval = _start_interval(message, periods)
         metrics = _metrics(message.get("usage"))
+        aborted = message.get("stopReason") == "aborted"
         if calls:
             item = {
                 "timestamp": timestamp,
@@ -493,16 +498,21 @@ def project_pi_session(
             if message.get("stopReason") in _TERMINAL_TOOL_STOPS:
                 if _close_pending(item, steps, periods, next_step_id, reading):
                     model_name = step_model
+                    if aborted:
+                        mark_aborted(steps[-1])
                 consumed, interval = line.stop, line.interval
                 continue
             pending = item
             continue
+        # Keep an empty cancelled reply to show the cancel. One with no usage is still
+        # dropped: a step that cannot be priced leaves the run without a cost.
         if (
             not text
             and not reasoning
             and (
                 metrics is None
-                or metrics["prompt_tokens"] + metrics["completion_tokens"] == 0
+                or not aborted
+                and metrics["prompt_tokens"] + metrics["completion_tokens"] == 0
             )
         ):
             consumed, interval = line.stop, line.interval
@@ -519,6 +529,8 @@ def project_pi_session(
                 model=step_model,
                 metrics=metrics,
             )
+            if aborted:
+                mark_aborted(step)
             steps.append(step)
             model_name = step_model
         consumed, interval = line.stop, line.interval

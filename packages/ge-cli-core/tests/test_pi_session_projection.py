@@ -667,7 +667,7 @@ def test_missing_model_usage_and_format_version() -> None:
     assert piece.consumed == len(log.data)
 
 
-def test_empty_error_or_aborted_reply_kept_only_with_tokens() -> None:
+def test_empty_failed_reply_kept_only_with_tokens() -> None:
     """An empty failed retry with no tokens adds no step; a billed one is kept."""
     log = Log().header()
     log.user("try", second=1)
@@ -1319,3 +1319,56 @@ def test_undated_tool_result_after_off_stays_private_at_every_split() -> None:
     log.data += _undated_result("c1", "secret")
     steps = _at_every_split(log.data, periods)
     assert [step["message"] for step in steps] == ["visible"]
+
+
+ABORTED = {"stop_reason": "aborted"}
+
+
+def _stopped(kind: str, reason: str) -> Log:
+    """A turn Pi 1.10.0 ends with *reason*, then a turn that finishes."""
+    log = Log().header().user("go", second=1)
+    calls: list[tuple[str, str, dict[str, Any]]] = [("c1", "bash", {})]
+    if kind == "cut-reply":
+        log.assistant("word-001", second=2, stop_reason=reason)
+    elif kind == "running-tool":
+        log.assistant("running", second=2, calls=calls)
+        log.result("c1", "Command aborted", second=3, error=True)
+        log.assistant("", second=3, usage=ZERO_USAGE, stop_reason=reason)
+    else:
+        log.assistant("partial", second=2, calls=calls, stop_reason=reason)
+    return log.user("again", second=4).assistant("after", second=5)
+
+
+@pytest.mark.parametrize(
+    ("kind", "marks"),
+    [
+        ("cut-reply", [None, ABORTED, None, None]),
+        ("running-tool", [None, None, ABORTED, None, None]),
+        ("reply-with-calls", [None, ABORTED, None, None]),
+    ],
+)
+def test_an_aborted_reply_is_marked(kind: str, marks: list[object]) -> None:
+    """The record that says aborted is marked and priced, however the file is cut."""
+    data = _stopped(kind, "aborted").data
+    steps = _whole(data).steps
+    assert [step.get("extra") for step in steps] == marks
+    assert all("metrics" in step for step in steps if step["source"] == "agent")
+    ends = [at + 1 for at, byte in enumerate(data) if byte == ord("\n")]
+    for end in ends:
+        assert _in_pieces(data, [end]) == steps, end
+    assert _in_pieces(data, ends) == steps
+
+
+@pytest.mark.parametrize("kind", ["cut-reply", "running-tool", "reply-with-calls"])
+def test_an_error_stop_is_not_marked(kind: str) -> None:
+    """A failed request is no cancel, and its empty record still adds no step."""
+    steps = _whole(_stopped(kind, "error").data).steps
+    assert not any("extra" in step for step in steps)
+    assert all(step["message"] for step in steps)
+
+
+def test_an_empty_aborted_reply_with_no_usage_adds_no_step() -> None:
+    """A step with no usage cannot be priced, so it would blank the run's cost."""
+    log = Log().header().user("go", second=1)
+    log.assistant("", second=2, usage=None, stop_reason="aborted")
+    assert _messages(_whole(log.data)) == ["go"]

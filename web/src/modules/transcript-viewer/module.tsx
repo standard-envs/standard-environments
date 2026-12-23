@@ -902,8 +902,8 @@ function OutputBlock({
   );
 }
 
-/** A step's reported input, output and thinking tokens (zero included, unreported left out)
- * and its wall time, each when the config turns it on. */
+/** A step's cancel mark, its reported input, output and thinking tokens (zero included,
+ * unreported left out) and its wall time; the config turns the last two on. */
 function Meta({
   step,
   config,
@@ -919,6 +919,9 @@ function Meta({
   }
   return (
     <>
+      {step.cancelled ? (
+        <span className="shrink-0 font-mono text-[10.5px] text-warn">cancelled</span>
+      ) : null}
       {tokenParts.length > 0 ? (
         <span className="shrink-0 font-mono text-[10.5px] text-faint">
           {tokenParts.join(" ")}

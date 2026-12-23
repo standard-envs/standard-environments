@@ -59,6 +59,7 @@ export function groupRows(rows: readonly TranscriptStep[]): RowGroup[] {
       } else {
         run.push(step);
       }
+      if (step.cancelled) run = null; // a block shows its last chunk's mark, so end it here
     } else {
       run = null;
       groups.push({ kind: "row", step });

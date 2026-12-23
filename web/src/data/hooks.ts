@@ -2639,6 +2639,11 @@ function agentStepShowsRow(step: AtifStep): boolean {
   );
 }
 
+/** Was the step cancelled? Session readers and Harbor's saved Pi runs write this one value. */
+function isAborted(step: AtifStep): boolean {
+  return step.extra?.stop_reason === "aborted";
+}
+
 /** Project an ATIF trajectory into the viewer's transcript: ordered rows, per-step tokens, and
  * header totals, whose thinking count is shown only when sealed or summed over a whole source. */
 function transcriptFromAtifView(
@@ -2670,6 +2675,8 @@ function transcriptFromAtifView(
     // The final answer is the last agent message, tool calls or not — the
     // toolless-last-step rule below misses it whenever a run ends on a tool.
     if (step.source === "agent" && step.message?.trim()) lastMessage = step.message;
+    // Nothing said up to a cancelled step is the run's final answer (STA-1462).
+    if (isAborted(step)) lastAgent = lastMessage = undefined;
     const timestamp = step.timestamp ? Date.parse(step.timestamp) : Number.NaN;
     at.push(timestamp);
     if (Number.isFinite(timestamp)) {
@@ -2732,6 +2739,7 @@ function transcriptFromAtifView(
         ...(step.message
           ? { payload: visibleText(step.message) }
           : {}),
+        ...(isAborted(step) ? { cancelled: true } : {}),
       });
       return;
     }
@@ -2748,6 +2756,7 @@ function transcriptFromAtifView(
         durationMs,
         ...base,
         ...(preview ? { payload: preview } : {}),
+        ...(isAborted(step) ? { cancelled: true } : {}),
       });
       return;
     }
@@ -2767,13 +2776,18 @@ function transcriptFromAtifView(
             ...(stepThinking !== null ? { thinking: stepThinking } : {}),
           }
         : undefined;
-    // One response, one token count and one duration: on its narration, else
-    // on its first row; its other rows show neither.
+    // One response, one token count, duration and cancel mark: on its narration, else
+    // on its first row; its other rows show none of them.
+    const aborted = isAborted(step);
     let claimed = false;
     const claim = () => {
       const first = !claimed;
       claimed = true;
-      return { durationMs: first ? durationMs : 0, ...(first && tokens ? { tokens } : {}) };
+      return {
+        durationMs: first ? durationMs : 0,
+        ...(first && tokens ? { tokens } : {}),
+        ...(first && aborted ? { cancelled: true } : {}),
+      };
     };
     // Trimmed only to test for presence: the agent's whitespace is its own.
     const messageText = step.message ?? "";
@@ -2791,12 +2805,13 @@ function transcriptFromAtifView(
       });
     }
     const final = status === "complete" && step.step_id === lastAgent;
-    if (message) {
+    // A cancelled step with nothing in it still gets a row, or its cancel would not show.
+    if (message || (aborted && !agentStepShowsRow(step))) {
       converted.push({
         id: `${id}:message`,
         kind: final ? "final" : "think",
         name: final ? "Final answer" : "Agent",
-        detail: visibleText(message),
+        detail: visibleText(message ?? ""),
         ...base,
         ...claim(),
       });

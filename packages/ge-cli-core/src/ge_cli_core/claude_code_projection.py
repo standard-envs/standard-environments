@@ -29,6 +29,11 @@ _STREAM_KEYS = ("stdout", "stderr", "exitCode", "exit_code", "interrupted")
 _FINAL_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens", "refusal"})
 
 
+def mark_aborted(step: dict[str, Any]) -> None:
+    """Mark a cancelled step with the value Harbor writes for saved Pi runs."""
+    step.setdefault("extra", {})["stop_reason"] = "aborted"
+
+
 class ClaudeCodeProjector:
     """Project the ATIF preview subset from a claude-code stream-json transcript."""
 
@@ -419,6 +424,19 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
                 self.subagent and reason == "tool_use" and bool(self.pending_call_ids)
             )
 
+    def _emit_user(
+        self, event: dict[str, Any], text: str, steps: list[dict[str, Any]]
+    ) -> None:
+        """Mark the held reply when the line says the user cancelled it. A line naming
+        another message cancelled a reply the file never got. Claude Code 2.1.354 fired
+        no PostToolBatch for a cancelled call, so that reply is held (2026-12-23)."""
+        named = event.get("interruptedMessageId", self.pending_id)
+        ours = named == self.pending_id and self.saw_content
+        if ours and text.startswith(_INTERRUPTED):
+            self._flush_pending(steps)
+            mark_aborted(steps[-1])
+        super()._emit_user(event, text, steps)
+
     def _consume_assistant(
         self, message: dict[str, Any], timestamp: object, steps: list[dict[str, Any]]
     ) -> None:
@@ -539,9 +557,11 @@ def _instant(timestamp: object) -> float | None:
     return None if instant.tzinfo is None else instant.timestamp()
 
 
+#: How Claude Code starts the line it writes when the user cancels.
+_INTERRUPTED = "[Request interrupted by user"
 #: How the text starts on user lines that Claude Code writes itself.
 _NOT_TYPED = (
-    "[Request interrupted by user",
+    _INTERRUPTED,
     "<bash-stdout>",
     "<bash-stderr>",
     "<command-name>",

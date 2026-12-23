@@ -5702,3 +5702,107 @@ it("summarizes a huge argument without splitting the whole value into lines", ()
     split.mockRestore();
   }
 });
+
+/** STA-1462: the one mark a session reader sets on a step the user cancelled. */
+describe("a cancelled step", () => {
+  const aborted = { stop_reason: "aborted" } as const;
+  const call = { tool_call_id: "c1", function_name: "bash", arguments: {} } as const;
+  /** A finished live session's transcript over *steps*. */
+  const view = (steps: Parameters<typeof transcriptFromAtif>[1]["steps"]) =>
+    transcriptFromAtif(
+      "made-up-session",
+      { schema_version: "ATIF-v1.7-preview", agent: { name: "pi" }, steps },
+      "complete",
+      null,
+      { structured: true },
+    );
+
+  it("labels a cancelled reply and does not call it the final answer", () => {
+    const transcript = view([
+      { step_id: 1, source: "user", message: "go" },
+      { step_id: 2, source: "agent", message: "word-001 word-002", extra: aborted },
+    ]);
+
+    expect(transcript.steps[1]).toMatchObject({ kind: "think", name: "Agent", cancelled: true });
+    expect(transcript.finalAnswer).toBeUndefined();
+  });
+
+  it("labels a cancelled raw chunk, as a saved text-only Pi trial holds it", () => {
+    const transcript = transcriptFromAtif(
+      "made-up-trial",
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "pi" },
+        steps: [
+          { step_id: 1, source: "user", message: "go" },
+          { step_id: 2, source: "agent", message: "word-001", extra: aborted },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps[1]).toMatchObject({ kind: "output", cancelled: true });
+  });
+
+  it("keeps a reply after the cancel as the final answer", () => {
+    const transcript = view([
+      { step_id: 1, source: "agent", message: "cut", extra: aborted },
+      { step_id: 2, source: "user", message: "again" },
+      { step_id: 3, source: "agent", message: "done" },
+    ]);
+
+    expect(transcript.steps.at(-1)).toMatchObject({ kind: "final", name: "Final answer" });
+    expect(transcript.steps.at(-1)?.cancelled).toBeUndefined();
+    expect(transcript.finalAnswer).toBe("done");
+  });
+
+  it("leaves no final answer when a later record of the turn is cancelled", () => {
+    const transcript = view([
+      { step_id: 1, source: "agent", message: "Running it.", tool_calls: [call] },
+      { step_id: 2, source: "system", message: "made-up stop notice", extra: aborted },
+    ]);
+
+    expect(transcript.steps.map((s) => [s.kind, s.cancelled])).toEqual([
+      ["think", undefined],
+      ["tool", undefined],
+      ["setup", true],
+    ]);
+    expect(transcript.finalAnswer).toBeUndefined();
+  });
+
+  it("gives a reply cancelled before any text its own row", () => {
+    const transcript = view([
+      { step_id: 1, source: "user", message: "go" },
+      {
+        step_id: 2,
+        source: "agent",
+        message: "",
+        metrics: { prompt_tokens: 5, completion_tokens: 1 },
+        extra: aborted,
+      },
+    ]);
+
+    expect(transcript.steps).toHaveLength(2);
+    expect(transcript.steps[1]).toMatchObject({
+      kind: "think",
+      name: "Agent",
+      detail: "",
+      cancelled: true,
+      tokens: { input: 5, output: 1 },
+    });
+  });
+
+  it("labels a step once: on its narration, else on its first row", () => {
+    const transcript = view([
+      { step_id: 1, source: "agent", reasoning_content: "hm", message: "Running.", tool_calls: [call], extra: aborted },
+      { step_id: 2, source: "agent", tool_calls: [call, { ...call, tool_call_id: "c2" }], extra: aborted },
+      { step_id: 3, source: "agent", reasoning_content: "hm", extra: aborted },
+    ]);
+
+    expect(transcript.steps.filter((s) => s.cancelled).map((s) => s.id)).toEqual([
+      "1:message",
+      "2:call:0",
+      "3:reasoning",
+    ]);
+  });
+});

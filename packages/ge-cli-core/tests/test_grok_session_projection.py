@@ -6,6 +6,8 @@ import itertools
 import json
 from typing import Any
 
+import pytest
+
 from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY, TracingPeriods
 from ge_cli_core.grok_session import (
     GrokToolResult,
@@ -918,3 +920,124 @@ def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
             check_seq((first, "off", second, "on", "asst"))
             check_seq((first, "stop", second, "off", "asst", "on"))
             check_seq((first, "stop", second, "off", "asst", "asst"))
+
+
+def _marked(steps: list[dict[str, Any]]) -> list[str]:
+    """The messages of the steps the reader marked cancelled."""
+    aborted = {"stop_reason": "aborted"}
+    return [step["message"] for step in steps if step.get("extra") == aborted]
+
+
+def _cancelled_log(*reply: dict[str, Any]) -> tuple[GrokLog, int]:
+    """A finished turn, then a prompt with *reply*; and that prompt's position."""
+    log = GrokLog().user("first").assistant(_text("done"))
+    pos = len(log.data)
+    return log.user("second").assistant(*reply), pos
+
+
+@pytest.mark.parametrize(
+    ("reply", "answered", "marked"),
+    [
+        ((_text("part"),), (), ["part"]),
+        ((_text("run"), _call("c1", "Shell")), (), ["run"]),
+        ((_text("run"), _call("c1", "Shell"), _call("c2", "Read")), ("c1",), ["run"]),
+        ((_text("run"), _call("c1", "Shell")), ("c1",), []),
+    ],
+    ids=["cut text", "running call", "one of two calls", "finished call"],
+)
+def test_a_cancelled_reply_is_marked_aborted(
+    reply: tuple[dict[str, Any], ...], answered: tuple[str, ...], marked: list[str]
+) -> None:
+    """A cancel marks a reply it cut, or with a call lacking a result; no other."""
+    log, pos = _cancelled_log(*reply)
+    turns = [GrokTurnEntry(0, 1.0, 2.0, "p1"), GrokTurnEntry(pos, 3.0, 5.0, "p2")]
+    results = {cid: GrokToolResult("ok") for cid in answered}
+    piece = project_grok_session(
+        log.data, final=True, turns=turns, results=results, cancels={"p2": 5.0}
+    )
+    assert len(piece.steps) == 4
+    assert _marked(piece.steps) == marked
+
+
+@pytest.mark.parametrize(
+    ("entry", "cancels"),
+    [
+        ((3.0, 4.0, "p2"), {"p2": 5.0}),
+        ((3.0, 5.0, "p2"), {"other": 5.0}),
+        ((3.0, 5.0, None), {"p2": 5.0}),
+        ((3.0, 5.0, "p2"), None),
+    ],
+    ids=["finished before the cancel", "another prompt", "no prompt id", "no cancel"],
+)
+def test_a_cancel_that_is_not_this_replys_marks_nothing(
+    entry: tuple[float, float, str | None], cancels: dict[str, float] | None
+) -> None:
+    """Ctrl+C during a slow Stop hook, or another turn's cancel, labels no reply."""
+    log, pos = _cancelled_log(_text("part"))
+    turns = [GrokTurnEntry(0, 1.0, 2.0, "p1"), GrokTurnEntry(pos, *entry)]
+    piece = project_grok_session(log.data, final=True, turns=turns, cancels=cancels)
+    assert (len(piece.steps), _marked(piece.steps)) == (4, [])
+
+
+def _queued_log() -> tuple[GrokLog, int, list[GrokTurnEntry]]:
+    """A cut reply, then a queued prompt and its reply; neither turn closed yet."""
+    log = GrokLog().user("first").assistant(_text("part"))
+    pos = len(log.data)
+    log.user("queued").assistant(_text("next"))
+    return log, pos, [GrokTurnEntry(0, 1.0, None, "p1")]
+
+
+def test_a_queued_prompt_releases_the_cut_reply_already_marked() -> None:
+    """A cancel counts before its wake closes the turn, in whole and split reads."""
+    log, pos, turns = _queued_log()
+    turns.append(GrokTurnEntry(pos, 3.0, None, "p2"))
+    whole = project_grok_session(log.data, turns=turns, cancels={"p1": 2.0})
+    assert _marked(whole.steps) == ["part"]
+
+    held = project_grok_session(
+        log.data[: len(log.lines[0] + log.lines[1])], turns=turns, cancels={"p1": 2.0}
+    )
+    assert _texts(held.steps) == ["first"]
+    rest = project_grok_session(
+        log.data[held.consumed :],
+        next_step_id=held.next_step_id,
+        base_offset=held.consumed,
+        carried=held.carried,
+        turns=turns,
+        cancels={"p1": 2.0},
+    )
+    assert held.steps + rest.steps == whole.steps
+
+
+def test_a_cancel_after_the_reply_was_sent_changes_nothing() -> None:
+    """A late report never marks the reply that follows the one already sent."""
+    log, pos, turns = _queued_log()
+    turns.append(GrokTurnEntry(pos, 3.0, None, "p2"))
+    sent = project_grok_session(log.data, turns=turns)
+    assert (_texts(sent.steps), _marked(sent.steps)) == (
+        ["first", "part", "queued"],
+        [],
+    )
+    turns[1] = GrokTurnEntry(pos, 3.0, 9.0, "p2")
+    later = project_grok_session(
+        log.data[sent.consumed :],
+        final=True,
+        next_step_id=sent.next_step_id,
+        base_offset=sent.consumed,
+        carried=sent.carried,
+        turns=turns,
+        cancels={"p1": 2.0},
+    )
+    assert (_texts(later.steps), _marked(later.steps)) == (["next"], [])
+
+
+@pytest.mark.parametrize("prompt", ["p1", None, "", 7])
+def test_turn_entries_keep_the_prompt_id_when_it_is_text(prompt: Any) -> None:
+    """A Stop closes entries with and without an id; an unusable id is left out."""
+    row: dict[str, Any] = {}
+    record_turn_event(
+        row, {"kind": "UserPromptSubmit", "ts": 1.0, "pos": 0, "prompt": prompt}
+    )
+    assert record_turn_event(row, {"kind": "Stop", "ts": 2.0})
+    extra = ["p1"] if prompt == "p1" else []
+    assert row["turns"] == [[0, 1.0, 2.0, *extra]]
