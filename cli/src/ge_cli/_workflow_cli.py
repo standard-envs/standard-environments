@@ -203,17 +203,18 @@ def _claude_calls(data: bytes) -> set[str]:
     return calls
 
 
-def _claude_parent(session: Session, calls: dict[str, str]) -> str | None:
-    """Link a sidechain to its spawner even when their files are siblings."""
+def _claude_own_call(session: Session) -> str | None:
+    """The call that started a sidechain, from the file beside its log."""
     try:
         meta = json.loads(
             read_confined_text(
                 session.file.with_suffix(".meta.json"), root=session.root
             )
         )
-        return calls[meta["toolUseId"]]
+        call = meta["toolUseId"]
     except (OSError, KeyError, ValueError, TypeError):
         return None
+    return call if isinstance(call, str) else None
 
 
 def _claude_read_group(
@@ -231,6 +232,7 @@ def _claude_read_group(
 
     group: list[tuple[Session, bytes]] = []
     calls: dict[str, str] = {}
+    own: dict[str, str | None] = {}
     for name, session in files.items():
         try:
             data = session.read()
@@ -240,6 +242,10 @@ def _claude_read_group(
             continue
         group.append((session, data))
         spawned = set(session.row.get("spawned", [])) | _claude_calls(data)
+        if session is not lead:
+            # A fork's log opens with a copy of the call that started it.
+            own[name] = _claude_own_call(session)
+            spawned.discard(own[name] or "")
         if spawned:
             session.row["spawned"] = sorted(spawned)
             calls.update(dict.fromkeys(spawned, name))
@@ -247,7 +253,7 @@ def _claude_read_group(
     resolved = group[:1]
     for child, data in group[1:]:
         if not child.started:
-            parent = _claude_parent(child, calls)
+            parent = calls.get(own[child.row["session"]] or "")
             if parent is None:
                 if (
                     not lead.row.get("ending")

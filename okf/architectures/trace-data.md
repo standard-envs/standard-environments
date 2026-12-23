@@ -196,7 +196,8 @@ lead's file. The saved request keeps them, so a retry sends the same steps.
 Each send
 reads the lead file and `agent-*.jsonl` under both `<session>/subagents/`
 and its `workflows/wf_*/` directories. A sidecar's `toolUseId` identifies
-the spawning Agent or Task call. A child can upload as soon as both the sidecar
+the spawning Agent or Task call. A fork's log opens with a copy of that call, so a
+child's own call never counts as one it made. A child can upload as soon as both the sidecar
 and the call are present. Without a match, it appears under the lead at its
 own `SubagentStop` or at the lead's `SessionEnd`.
 

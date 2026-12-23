@@ -1038,6 +1038,90 @@ def test_subagents_of_a_private_turn_stay_private(transcript, sent, monkeypatch)
     }
 
 
+def _fork(call, second):
+    """A fork's log: a copy of the call that started it, then its task and its work."""
+    ref = json.dumps({"type": "fork-context-ref", "agentId": "a1", "contextLength": 19})
+    result = {"type": "tool_result", "tool_use_id": call, "content": "Fork started"}
+    task = {"type": "text", "text": f"<fork-boilerplate> {call}"}
+    return (
+        ref
+        + "\n"
+        + _dated(_spawn(call), second)
+        + _dated(_line("user", [result, task]), second)
+        + _dated(_answer(f"work {call}", f"msg-work-{call}"), second)
+    )
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+def test_a_fork_shows_under_the_agent_that_started_it(
+    transcript, sent, monkeypatch, backwards
+):
+    """Two come from one reply, and a third from a helper, whichever log comes first."""
+    from ge_cli._workflow_upload import upload
+
+    found = Path.glob
+    monkeypatch.setattr(
+        Path, "glob", lambda *args: sorted(found(*args), reverse=backwards)
+    )
+    calls = [
+        {"type": "tool_use", "id": call, "name": "Agent", "input": {}}
+        for call in ("one", "two", "three")
+    ]
+    transcript.write_text(
+        _dated(_line("user", "ask"), 1)
+        + _dated(_line("assistant", calls, id="m", stop_reason="tool_use"), 1)
+    )
+    helper = _dated(_line("user", "task"), 1) + _dated(_spawn("nested"), 1)
+    _subagents(
+        transcript,
+        a=("one", _fork("one", 1)),
+        b=("nested", _fork("nested", 1)),
+        c=("three", helper),
+        d=("two", _fork("two", 1)),
+    )
+    upload(_event(transcript, "PostToolUse"))
+    parents = {body["session"]: body["parent_session"] for _, body in sent}
+    lead = transcript.stem
+    assert parents == {lead: None, "a": lead, "b": "c", "c": lead, "d": lead}
+    assert _texts_by_session(sent)["a"] == ["", "<fork-boilerplate> one"]
+
+
+@pytest.mark.parametrize(("asked", "expected"), [(3, None), (5, ["work one"])])
+def test_a_fork_after_a_switch_follows_its_parents_turn(
+    transcript, sent, monkeypatch, asked, expected
+):
+    """Its own log holds no turn of its parent's, only the call."""
+    from ge_cli._workflow_upload import upload
+
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    transcript.write_text(
+        _dated(_line("user", "ask"), asked) + _dated(_spawn("one"), 6)
+    )
+    _subagents(transcript, kid=("one", _fork("one", 6)))
+    upload(_event(transcript, "SessionEnd"))
+    assert _texts_by_session(sent).get("kid") == expected
+
+
+def test_a_fork_whose_own_call_was_saved_finds_its_parent(tmp_path):
+    """Saved calls are left out like those just read."""
+    from ge_cli._workflow_batches import Session
+    from ge_cli._workflow_cli import CLAUDE_CODE
+
+    def load(root, file, name):
+        """A session no batch was sent for, with the call an older read saved."""
+        saved = {} if name == "lead" else {"spawned": ["one"]}
+        row = {"session": name, "offset": 0, "last_batch": 0, "stopped": {}, **saved}
+        return Session(root / f"{name}.json", file, root, row)
+
+    file = tmp_path / "lead.jsonl"
+    file.write_text(_spawn("one"))
+    _subagents(file, kid=("one", _fork("one", 1)))
+    lead = load(tmp_path, file, "lead")
+    _, (kid, _) = CLAUDE_CODE.read_group(lead, None, load)
+    assert kid.row["parent_session"] == "lead"
+
+
 def _refusing(monkeypatch, code, refused):
     """Answer *code* to the sessions in *refused* and accept the rest."""
     requests: list[tuple[str, dict]] = []

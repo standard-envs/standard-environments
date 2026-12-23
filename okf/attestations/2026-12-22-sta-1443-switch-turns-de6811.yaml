@@ -68,3 +68,10 @@
   status: pass
   method: "Read trace-data.md:470-518 against open_turn and shows in claude_code_projection.py, session_lines there, and one real Claude Code 2.1.354 fork log. The rest was not read again."
   details: "With switch history, a sub-agent is shown only from its own first prompt on."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-23T01:49:50.705089Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:186-203 against _claude_calls, _claude_own_call and _claude_read_group in _workflow_cli.py. The rest was not read again."
+  details: "A child's own call never counts as one it made, so a fork shows under the agent that started it."
