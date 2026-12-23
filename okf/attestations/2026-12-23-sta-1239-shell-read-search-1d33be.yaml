@@ -117,3 +117,10 @@
   status: pass
   method: "Read the shell-class paragraphs and the skills bullet after editing them, against reads_skill_file, _PATH_VARIABLE, _FILLED_RANGE, shell_class and _sed_prints_only in trace_tool_metrics.py. The rest was not read again."
   details: "A skill loads only when Tool mix calls the line a read; the separate rule for a lone sed is gone."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T19:29:15.346866Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraphs after adding the one on expansion, against command_words, _sed_prints_only and shell_class in trace_tool_metrics.py, and ran both named lines in bash. The rest was not read again."
+  details: "Words are judged as written; a brace or a glob that turns into a flag is a named limit."

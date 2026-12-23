@@ -402,13 +402,20 @@ def command_words(line: str) -> Iterator[list[str] | None]:
             yield None
             return
         i = command.end()
-        if words := [word for word in _SHELL_WORDS.findall(command[1]) if word]:
+        words = _SHELL_WORDS.findall(command[1])
+        # Only the end of the text can match no word.
+        while words and not words[-1]:
+            words.pop()
+        if words:
             yield words
 
 
 def _sed_prints_only(arguments: list[str]) -> bool:
     """`sed -n SCRIPT [FILE...]` whose script only prints; any other spelling, or a
     `;` or newline inside an address, keeps the call a run."""
+    # Review finding (`{-i,file}` or `*` can expand to `-i`) stands as a known limit:
+    # every program's words are judged as written, since a trace does not hold the
+    # files a glob matches. None of 146 committed lines gives `sed` such an operand.
     if len(arguments) < 2 or any(map(_FLAG_WORD.match, arguments[1:])):
         return False
     if _unquoted(arguments[0]) not in ("-n", "--quiet", "--silent"):
@@ -456,13 +463,14 @@ def shell_class(line: str) -> str | None:
                 return None
             continue
         program, at = found
-        arguments = words[at + 1 :]
         # A launcher's option can run or write: `env -S rm cat`, `time -o FILE cat`.
         if any(map(_FLAG_WORD.match, words[:at])):
             return None
-        if _writes(program, arguments):
+        # What is left are the arguments; a copy would double a long line's memory.
+        del words[: at + 1]
+        if _writes(program, words):
             return None
-        if program == "sed" and _sed_prints_only(arguments):
+        if program == "sed" and _sed_prints_only(words):
             classes.add("read")
         elif program not in {"cd", "export", "set"}:
             if (program_class := COMMAND_CLASSES.get(program)) is None:

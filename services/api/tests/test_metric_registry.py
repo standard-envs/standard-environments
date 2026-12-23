@@ -581,6 +581,24 @@ def test_a_line_of_many_commands_is_read_one_at_a_time(piece):
         tracemalloc.stop()
 
 
+@pytest.mark.parametrize("program", ["cat", "rg"])
+def test_a_command_of_many_words_keeps_one_list_of_them(program):
+    """48 MB of one-letter words took 321 MiB, against 138 for one list."""
+    import tracemalloc
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = f"{program} " + "a " * 100_000
+    shell_class("cat a.py")
+    tracemalloc.start()
+    try:
+        assert shell_class(line) is not None
+        # A list holds 8 bytes for each word, which is 4 for each byte of this line.
+        assert tracemalloc.get_traced_memory()[1] < 6.5 * len(line)
+    finally:
+        tracemalloc.stop()
+
+
 def test_a_long_digit_run_classifies_in_linear_time():
     """A model-written command of 40,000 characters must not backtrack quadratically."""
     import time

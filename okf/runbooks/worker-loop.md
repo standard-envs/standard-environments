@@ -2055,6 +2055,10 @@ words that do not start with `-`. The script needs a `p`, `P` or `l` at line or 
 `q` may stand beside it. Any other spelling (`-e`, `-ne`, `-E`, `--`) or command (`=`, `s/a/b/p`,
 `{p}`, `\cREc`, an address holding a `;` or a variable) stays a run.
 
+Every program's words are judged as written, before the shell expands them. A brace or a glob that
+turns into a flag is not seen: `sed -n 1p {-i,FILE}`, or `sed -n 1p *` beside a file named `-i`,
+edits files and still counts as a read.
+
 Since 2026-10-21 (`EXTRACTOR_VERSION` 6) the trace projection also keeps facts it used
 to drop. Each one's source is a data row, so the next harness is a row:
 
