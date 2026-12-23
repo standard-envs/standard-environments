@@ -21,6 +21,16 @@ vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
   ),
 }));
 vi.mock("../../../runs/benchmark-runs", () => ({ BenchmarkRuns: () => <p>runs</p> }));
+// A test that pages lowers the default page size, so only the rows it asks about render.
+const paging = vi.hoisted(() => ({ size: undefined as number | undefined }));
+vi.mock("@/lib/zero-custom-members", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/zero-custom-members")>();
+  return {
+    ...actual,
+    /** The real default page size, unless the running test lowered it. */
+    get DEFAULT_MEMBER_PAGE_SIZE() { return paging.size ?? actual.DEFAULT_MEMBER_PAGE_SIZE; },
+  };
+});
 
 beforeEach(() => {
   vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
@@ -30,6 +40,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  paging.size = undefined;
 });
 
 /** Fires a drag event with a stand-in DataTransfer (jsdom has none); true when not cancelled. */
@@ -152,7 +163,8 @@ it("ignores a drag that did not start in the list, such as a file from the deskt
 });
 
 it("moves a row from page 2 to the top and back to the bottom, following it across pages", async () => {
-  serve(Array.from({ length: 101 }, (_, index) => member(index + 1)));
+  paging.size = 2;
+  serve(Array.from({ length: 5 }, (_, index) => member(index + 1)));
   const order = vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockResolvedValue(undefined);
   const user = userEvent.setup();
 
@@ -161,7 +173,6 @@ it("moves a row from page 2 to the top and back to the bottom, following it acro
   const pagination = screen.getByRole("navigation", { name: "Benchmark task pages" });
   const table = screen.getByRole("table");
   expect(pagination.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(pageSize).toHaveValue("100");
   expect(Array.from((pageSize as HTMLSelectElement).options).map((option) => option.value)).toEqual([
     "50",
     "100",
@@ -173,32 +184,30 @@ it("moves a row from page 2 to the top and back to the bottom, following it acro
   expect(screen.getByRole("menuitem", { name: "Move to bottom" })).toBeEnabled();
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Next page" }));
-  expect(screen.getByText("101–101 of 101")).toBeInTheDocument();
-  await user.selectOptions(pageSize, "50");
-  expect(screen.getByText("1–50 of 101")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Next page" }));
-  await user.click(screen.getByRole("button", { name: "Next page" }));
-  expect(screen.getByText("101–101 of 101")).toBeInTheDocument();
-  await chooseRowAction(user, "task-101-fork", "Move to top");
+  expect(screen.getByText("5–5 of 5")).toBeInTheDocument();
+  await chooseRowAction(user, "task-5-fork", "Move to top");
 
-  expect(screen.getByText("1–50 of 101")).toBeInTheDocument();
-  expect(rowNames()[0]).toBe("task-101-fork");
-  expect(screen.getByRole("status")).toHaveTextContent("Moved task-101-fork to position 1 of 101.");
-  expect(screen.getByRole("button", { name: "Actions for task-101-fork" })).toHaveFocus();
+  expect(screen.getByText("1–2 of 5")).toBeInTheDocument();
+  expect(rowNames()[0]).toBe("task-5-fork");
+  expect(screen.getByRole("status")).toHaveTextContent("Moved task-5-fork to position 1 of 5.");
+  expect(screen.getByRole("button", { name: "Actions for task-5-fork" })).toHaveFocus();
 
-  await chooseRowAction(user, "task-101-fork", "Move to bottom");
-  expect(screen.getByText("101–101 of 101")).toBeInTheDocument();
-  expect(rowNames().at(-1)).toBe("task-101-fork");
-  expect(screen.getByRole("status")).toHaveTextContent("Moved task-101-fork to position 101 of 101.");
+  await chooseRowAction(user, "task-5-fork", "Move to bottom");
+  expect(screen.getByText("5–5 of 5")).toBeInTheDocument();
+  expect(rowNames().at(-1)).toBe("task-5-fork");
+  expect(screen.getByRole("status")).toHaveTextContent("Moved task-5-fork to position 5 of 5.");
 
-  await chooseRowAction(user, "task-101-fork", "Move to top");
+  await chooseRowAction(user, "task-5-fork", "Move to top");
   await user.click(screen.getByRole("button", { name: "Save order" }));
-  const ids = Array.from({ length: 101 }, (_, index) => member(index + 1).task.id);
-  expect(order).toHaveBeenCalledWith(BENCHMARK_ID, [ids[100], ...ids.filter((_, index) => index !== 100)], ids);
+  const ids = Array.from({ length: 5 }, (_, index) => member(index + 1).task.id);
+  expect(order).toHaveBeenCalledWith(BENCHMARK_ID, [ids[4], ...ids.slice(0, 4)], ids);
 });
 
 it("keeps selection and unsaved order when the page size changes", async () => {
-  serve(Array.from({ length: 101 }, (_, index) => member(index + 1)));
+  paging.size = 2;
+  // 51 rows: the fewest where choosing 50 from page 2 has to go back to page 1.
+  serve(Array.from({ length: 51 }, (_, index) => member(index + 1)));
   const order = vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockResolvedValue(undefined);
   const user = userEvent.setup();
 
@@ -209,7 +218,7 @@ it("keeps selection and unsaved order when the page size changes", async () => {
   await user.click(screen.getByRole("button", { name: "Next page" }));
   await user.selectOptions(await screen.findByLabelText("per page"), "50");
 
-  expect(screen.getByText("1–50 of 101")).toBeInTheDocument();
+  expect(screen.getByText("1–50 of 51")).toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
   expect(screen.getByRole("button", { name: "Save order" })).toBeEnabled();
@@ -219,7 +228,7 @@ it("keeps selection and unsaved order when the page size changes", async () => {
   expect(rowNames().slice(0, 2)).toEqual(["task-2-fork", "task-1-fork"]);
 
   await user.click(screen.getByRole("button", { name: "Save order" }));
-  const ids = Array.from({ length: 101 }, (_, index) => member(index + 1).task.id);
+  const ids = Array.from({ length: 51 }, (_, index) => member(index + 1).task.id);
   expect(order).toHaveBeenCalledWith(BENCHMARK_ID, [ids[1], ids[0], ...ids.slice(2)], ids);
 });
 
@@ -230,6 +239,7 @@ it("keeps the page-size control available to a read-only viewer on a short list"
   renderDetail();
   const pageSize = await screen.findByLabelText("per page");
   expect(pageSize).toBeEnabled();
+  expect(pageSize).toHaveValue("100");
   expect(screen.getByText("1–80 of 80")).toBeInTheDocument();
   await user.selectOptions(pageSize, "50");
 
