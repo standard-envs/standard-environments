@@ -597,7 +597,8 @@ export function useDelistedTargetConfirmation(
 }
 
 /** The picker's roster, its one resolved target and why that pick cannot run, as the run
- *  form reads them; the plugin settings page passes `pluginPicks` for a plugin run's roster. */
+ *  form reads them; the plugin settings page passes `pluginPicks` for a plugin run's roster,
+ *  and `ownLevels` where the plugin, not Harbor, starts the CLI. */
 export function useTargetPick(
   devUserId: string,
   chosenTargets: readonly RunTargetSelection[] | null,
@@ -605,6 +606,7 @@ export function useTargetPick(
   vaultCredentials: readonly Credential[] | undefined,
   pluginPicks = false,
   skipDelistedConfirmation = false,
+  ownLevels = false,
 ) {
   const agents = usePickerRoster(devUserId, chosenTargets ?? NO_CHOSEN_TARGETS, pluginPicks);
   const catalog = useAgentCatalog(devUserId, !pluginPicks);
@@ -620,8 +622,11 @@ export function useTargetPick(
   // The picker's live listings ride the roster (424, Codex r6), so route
   // recognition, target validation and defaults all see the same catalog.
   const roster = useMemo(
-    () => rosterWithListings([...agents.rows.values()], listings),
-    [agents.rows, listings],
+    () => {
+      const listed = rosterWithListings([...agents.rows.values()], listings);
+      return ownLevels ? listed.map((agent) => ({ ...agent, ownLevels })) : listed;
+    },
+    [agents.rows, listings, ownLevels],
   );
   const selectorAgents = useMemo(
     /** Append unavailable catalog harnesses once the roster settles or keeps cached rows. */

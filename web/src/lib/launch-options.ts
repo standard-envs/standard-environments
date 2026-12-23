@@ -51,7 +51,8 @@ export function launchOptionDefault(
   return option.default;
 }
 
-/** Gateway controls require provider support and values shared by the model and harness. */
+/** Gateway controls require provider support and values shared by the model and harness;
+ *  a plugin's pick of a model that lists no levels takes the harness's own, or none. */
 export function offeredLaunchOptions(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
@@ -59,8 +60,11 @@ export function offeredLaunchOptions(
 ): readonly LaunchOption[] {
   if (target.gateway) {
     if (!model?.provider) return [];
-    return (agent.launchOptions ?? []).flatMap((option) => {
+    return (agent.launchOptions ?? []).flatMap((option): readonly LaunchOption[] => {
       if (!option.gatewayProviders?.includes(model.provider!)) return [];
+      if (agent.ownLevels && !model.efforts.length && !option.catalogField && option.choices.length) {
+        return [{ ...option, default: undefined, required: false }];
+      }
       // A pass-through option lists nothing of its own: the model's tiers are its choices.
       const choices = option.choices.length
         ? model.efforts.filter((value) => option.choices.includes(value))

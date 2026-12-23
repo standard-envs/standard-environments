@@ -19,6 +19,7 @@ from ge_api.services.model_catalogs import (
     StoredAccountCatalogs,
     credential_live_account_catalog,
     credential_models_catalog,
+    credential_ref,
 )
 from ge_api.services.own_key_catalogs import own_key_catalogs
 from ge_api.services.user_cli_models import _entry
@@ -248,6 +249,7 @@ async def test_old_openrouter_stored_prices_leave_model_selectable_on_both_reads
         "openrouter/vendor/model",
         "Model",
         price=ModelPrice(Decimal("0.000001"), Decimal("0.000002"), old),
+        provider="openrouter",
     )
     entry = _entry(
         models=[model_to_json(model)],
@@ -274,6 +276,41 @@ async def test_old_openrouter_stored_prices_leave_model_selectable_on_both_reads
     assert listing.models == (model,) and listing.models[0].available
     assert await credential_models_catalog(session, service, key) == listing
     gateway.list_models.assert_not_awaited()
+
+
+async def test_a_stored_list_from_before_the_provider_field_names_its_provider() -> (
+    None
+):
+    """The page offers a key's model no launch option without a provider, and lists
+    stored before 2026-12-19 hold none."""
+    key = _key(LISTED, default=True)
+    row = litellm_byok_provider(CredentialProvider.OPENAI)
+    assert row is not None
+    now = datetime.now(UTC)
+    stored = model_to_json(
+        CatalogModel("gpt-6-luna", "openai/gpt-6-luna", "GPT 6 Luna")
+    )
+    assert "provider" not in stored
+    entry = _entry(
+        models=[stored],
+        reason=None,
+        reported_version=None,
+        listed_at=now,
+        listed_with=str(LISTED),
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=key),
+        scalar=AsyncMock(
+            return_value=SimpleNamespace(
+                versions={"*": {str(LISTED): entry}}, requested=[]
+            )
+        ),
+    )
+
+    listing = await StoredAccountCatalogs(session).read(row, credential_ref(key))
+
+    assert listing is not None
+    assert [model.provider for model in listing.models] == ["openai"]
 
 
 @pytest.mark.parametrize("days", [None, 0, 10])

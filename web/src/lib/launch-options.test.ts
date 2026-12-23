@@ -669,3 +669,35 @@ describe("catalog-bound context_window (grok-build)", () => {
     ).toBe("context_window 300000 is not offered for grok-4.7.");
   });
 });
+
+/** A key's list that names no levels, as OpenAI's, Anthropic's and CheaperInference's did on 2026-12-22. */
+describe("a gateway model that lists no levels", () => {
+  const model: AgentCatalogModel = { ...catalogModel("gpt-6-luna"), provider: "openai" };
+  const own: LaunchOption = { ...effort, catalogField: undefined, required: true, gatewayProviders: ["openai"] };
+  const opencode: AgentRosterEntry = { ...codex, name: "opencode", launchOptions: [own, webSearch] };
+  const plugin = { ...opencode, ownLevels: true };
+  const pick = { harness: "opencode", providerModelId: model.providerModelId, credentialId: "key-1", gateway: "litellm" as const };
+  const high = { ...pick, gatewayCatalogModel: model, options: { reasoning_effort: "high" } };
+
+  it("offers a plugin's pick the harness's own levels, and needs none", () => {
+    const [option, ...rest] = offeredLaunchOptions(plugin, pick, model);
+    expect(rest).toEqual([]);
+    expect(launchOptionChoices(option, model)).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(launchOptionRefusal(plugin, pick, model)).toBeNull();
+    expect(launchOptionRefusal(plugin, high, model)).toBeNull();
+    expect(carryLaunchOptions(plugin, high, pick).options).toEqual(high.options);
+  });
+
+  it("narrows a plugin's pick to the levels a model does list", () => {
+    const listed = { ...model, efforts: ["high", "max"] };
+    expect(launchOptionChoices(offeredLaunchOptions(plugin, pick, listed)[0], listed)).toEqual(["high"]);
+    expect(launchOptionRefusal(plugin, pick, listed)).toBe("gpt-6-luna needs a reasoning effort; pick one of its tiers.");
+  });
+
+  it("offers none to a run Harbor admits, or to a harness whose levels are the model's", () => {
+    expect(offeredLaunchOptions(opencode, pick, model)).toEqual([]);
+    expect(launchOptionRefusal(opencode, high, model)).not.toBeNull();
+    const bound = { ...plugin, launchOptions: [{ ...own, catalogField: "efforts" }] };
+    expect(offeredLaunchOptions(bound, pick, model)).toEqual([]);
+  });
+});
