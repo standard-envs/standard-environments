@@ -897,6 +897,15 @@ The diagnostics `trajectory-viewer` (`web/src/lib/atif.ts` `deriveRun`, on `/ben
 and counts neither as failed nor as passed. Training export
 (`web/src/components/training-export/records.ts`) exports the recorded text and is unchanged.
 
+**Failed tool results (GROK-FAIL, STA-1490).** Readers such as Grok (`grok_session.py`) set
+`extra.tool_result_is_error` true without adding an `[error]` text line. Both
+`transcriptFromAtifView` (`web/src/data/hooks.ts`, run page, trial page and live view) and
+`deriveRun` (`web/src/lib/atif.ts`, `trajectory-viewer` on keyed and lone-unkeyed call results)
+read `RESULT_ERROR_KEY` (`"tool_result_is_error"`) beside `MISSING_RESULT_KEY`: a result fails when
+the flag is strictly `true` or when its text matches the existing markers, `false` or absent keeps
+text-only behavior, and `tool_result_missing` still wins. `looseResults` in `trajectory-viewer`
+(`failed={false}`) and `trace_tool_metrics.py`'s `RESULT_ERROR_FIELDS` (no `grok` row) are unchanged.
+
 **Cost (STA-1147).** The server prices a batch that names no cost of its own, in the
 off-loop step, and adds it to the session's `estimated_cost_usd` under the lock that
 advances the batch, so a batch stored twice adds nothing. Each agent step is priced by

@@ -1,0 +1,28 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "antigravity/sta-1490-grok-fail"
+  at: "2026-12-23T17:13:33.991621Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for tool_result_is_error, tool_result_missing, resultFailed, FAILURE_MARKS and tool result (0 matches); the note bodies were not re-read."
+  details: "GROK-FAIL (STA-1490) changes only how transcriptFromAtifView and deriveRun read extra.tool_result_is_error on tool results; none of these notes mention tool results or error flags."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1490-grok-fail"
+  at: "2026-12-23T17:13:33.991621Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for tool_result_is_error, tool_result_missing, resultFailed, FAILURE_MARKS and tool result (0 matches); the note bodies were not re-read."
+  details: "GROK-FAIL (STA-1490) changes only how transcriptFromAtifView and deriveRun read extra.tool_result_is_error on tool results; none of these notes mention tool results or error flags."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "antigravity/sta-1490-grok-fail"
+  at: "2026-12-23T17:13:33.991621Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for tool_result_is_error, tool_result_missing, resultFailed, FAILURE_MARKS and tool result (0 matches); the note bodies were not re-read."
+  details: "GROK-FAIL (STA-1490) changes only how transcriptFromAtifView and deriveRun read extra.tool_result_is_error on tool results; none of these notes mention tool results or error flags."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1490-grok-fail"
+  at: "2026-12-23T17:13:42.545680Z"
+  kind: reread
+  status: pass
+  method: "Read the added Failed tool results paragraph against web/src/lib/atif.ts (RESULT_ERROR_KEY and deriveRun), web/src/data/hooks.ts (resultFailed and both callers), web/src/lib/atif.test.ts and web/src/data/hooks.test.tsx; the rest of the note was not re-read for this change."
+  details: "transcriptFromAtifView and deriveRun (keyed and lone-unkeyed call results) mark a result failed when extra.tool_result_is_error === true or text matches existing markers; false/absent keeps text-only behavior; tool_result_missing still wins; looseResults and trace_tool_metrics.py remain unchanged."

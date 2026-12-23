@@ -5841,4 +5841,95 @@ describe("a missing tool result", () => {
     expect(row?.result).toBe("[c1] [no output recorded]");
     expect(row?.failed).toBe(false);
   });
+
+  it("lets missing win over tool_result_is_error", () => {
+    const row = view({
+      results: [
+        {
+          source_call_id: "c1",
+          content: "[no output recorded]",
+          extra: { tool_result_missing: true, tool_result_is_error: true },
+        },
+      ],
+    }).steps.find((s) => s.kind === "tool");
+    expect(row?.result).toBeUndefined();
+    expect(row?.failed).toBeUndefined();
+  });
+});
+
+/** GROK-FAIL (STA-1490): readers such as Grok mark failures with extra.tool_result_is_error. */
+describe("a flagged failed tool result", () => {
+  const call = { tool_call_id: "c1", function_name: "bash", arguments: {} } as const;
+  const view = (
+    step: Parameters<typeof transcriptFromAtif>[1]["steps"][number],
+  ) =>
+    transcriptFromAtif(
+      "made-up-session",
+      {
+        schema_version: "ATIF-v1.7-preview",
+        agent: { name: "grok" },
+        steps: [step],
+      },
+      "complete",
+      null,
+      { structured: true },
+    );
+
+  it("marks a paired result failed from the flag alone", () => {
+    const row = view({
+      step_id: 1,
+      source: "agent",
+      message: "",
+      tool_calls: [call],
+      observation: {
+        results: [
+          {
+            source_call_id: "c1",
+            content: "[exit_code] 3",
+            extra: { tool_result_is_error: true },
+          },
+        ],
+      },
+    }).steps.find((s) => s.kind === "tool");
+    expect(row?.result).toBe("[c1] [exit_code] 3");
+    expect(row?.failed).toBe(true);
+  });
+
+  it("marks a result with no call failed from the flag alone", () => {
+    const row = view({
+      step_id: 1,
+      source: "agent",
+      observation: {
+        results: [
+          {
+            source_call_id: "",
+            content: "[exit_code] 3",
+            extra: { tool_result_is_error: true },
+          },
+        ],
+      },
+    }).steps.find((s) => s.kind === "tool");
+    expect(row?.result).toBe("[exit_code] 3");
+    expect(row?.failed).toBe(true);
+  });
+
+  it("keeps a plain result with flag false ok", () => {
+    const row = view({
+      step_id: 1,
+      source: "agent",
+      message: "",
+      tool_calls: [call],
+      observation: {
+        results: [
+          {
+            source_call_id: "c1",
+            content: "[exit_code] 0",
+            extra: { tool_result_is_error: false },
+          },
+        ],
+      },
+    }).steps.find((s) => s.kind === "tool");
+    expect(row?.result).toBe("[c1] [exit_code] 0");
+    expect(row?.failed).toBe(false);
+  });
 });
