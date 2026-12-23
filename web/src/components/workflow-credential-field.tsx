@@ -75,6 +75,8 @@ export function WorkflowCredentialField({ agent, place }: { agent: RefinementSet
   if (!offered && !credentials.isError) return null;
   const choices = credentials.data?.choices.filter((choice) => choice.cli === cli) ?? [];
   const cliName = agent.choices.find((choice) => choice.value === service)?.label ?? service;
+  // With nothing listed and nothing saved there is no select to draw.
+  const nothing = offered?.credentials.length === 0 && choices.length === 0;
 
   return (
     <div role="group" aria-label={LABEL} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
@@ -91,22 +93,21 @@ export function WorkflowCredentialField({ agent, place }: { agent: RefinementSet
             </button>
           </p>
         ) : null}
-        {!offered ? null : offered.credentials.length === 0 && choices.length === 0 ? (
-          <p className="text-[11.5px] text-warn">{noticeOf(undefined, offered, cliName)}</p>
-        ) : (
-          ROLES.map(([role, label]) => (
-            <RoleSelect
-              // What one CLI's save said is not said about another.
-              key={`${cli} ${role}`}
-              role={role}
-              label={label}
-              offered={offered}
-              cliName={cliName}
-              choices={choices.filter((choice) => choice.role === role)}
-              place={place}
-            />
-          ))
-        )}
+        {offered && nothing ? <p className="text-[11.5px] text-warn">{noticeOf(undefined, offered, cliName)}</p> : null}
+        {offered && !nothing
+          ? ROLES.map(([role, label]) => (
+              <RoleSelect
+                // What one CLI's save said is not said about another.
+                key={`${cli} ${role}`}
+                role={role}
+                label={label}
+                offered={offered}
+                cliName={cliName}
+                choices={choices.filter((choice) => choice.role === role)}
+                place={place}
+              />
+            ))
+          : null}
       </div>
     </div>
   );
