@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched each body for factory, HTTPAdapter, TLS, certificate, connection pool, KMS, build_secret_store, secret store and AuthorizedSession. The ADR names only build_identity_provider; the runbook's hits are its handler factory and Temporal's TLS settings. The rest of each body was not read."
   details: "build_secret_store in factory.py mounts GoogleHTTPAdapter on the KMS session; no text change."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-1493-scrubber"
+  at: "2026-12-23T16:33:41.402217Z"
+  kind: reread
+  status: pass
+  method: "Read the connection and blocking-pool paragraph again after adding the sentence on a replaced list, against google_http.py, which parses the list on first use and keeps it for the adapter's life. The client certificate path now has a test in test_gcs_http_tls.py. The rest of the note was not re-read."
+  details: "Says a list replaced on disk reaches these sessions only when they are rebuilt."

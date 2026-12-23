@@ -23,11 +23,12 @@ from ge_core.google_http import GoogleHTTPAdapter
 
 
 class _Site(NamedTuple):
-    """A local HTTPS server for `localhost` and the authority that signed it."""
+    """A local HTTPS server for `localhost`, its authority and a client certificate."""
 
     url: str
     authority: str
     other_authority: str
+    client_pem: str
 
 
 class _Reply(BaseHTTPRequestHandler):
@@ -141,6 +142,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Site]:
         f"https://localhost:{server.server_port}/",
         str(folder / "signer.pem"),
         str(folder / "stranger.pem"),
+        str(pem),
     )
     server.shutdown()
     thread.join()
@@ -285,3 +287,32 @@ def test_verify_false_stays_with_its_own_request(site, monkeypatch):
             assert session.get(site.url, verify=False).status_code == 200
         with pytest.raises(requests.exceptions.SSLError):
             session.get(site.url)
+
+
+def test_a_client_certificate_never_reaches_the_shared_context(site, monkeypatch):
+    """A request with its own certificate loads it into its own context only."""
+    _trust(monkeypatch, site.authority)
+    holders, used = [], []
+    load, wrap = ssl.SSLContext.load_cert_chain, ssl.SSLContext.wrap_socket
+
+    def loaded(self: ssl.SSLContext, *args, **kwargs) -> None:
+        """Note the context a client certificate goes into."""
+        holders.append(self)
+        load(self, *args, **kwargs)
+
+    def wrapped(self: ssl.SSLContext, *args, **kwargs):
+        """Note each client context at its handshake."""
+        if not kwargs.get("server_side") and self.protocol == ssl.PROTOCOL_TLS_CLIENT:
+            used.append(self)
+        return wrap(self, *args, **kwargs)
+
+    monkeypatch.setattr(ssl.SSLContext, "load_cert_chain", loaded)
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", wrapped)
+    with _session() as session:
+        assert session.get(site.url).status_code == 200
+        assert session.get(site.url, cert=site.client_pem).status_code == 200
+        assert session.get(site.url).status_code == 200
+
+    default, with_certificate, default_again = used
+    assert holders == [with_certificate]
+    assert default is default_again is not with_certificate

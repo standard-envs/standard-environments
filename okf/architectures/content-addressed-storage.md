@@ -131,7 +131,8 @@ threads start only as calls arrive, and adapters made per manifest share it. Sin
 run on that pool too. The KMS session keeps `GE_STORAGE__HTTP_POOL_SIZE` connections, as the
 GCS clients do. Since 2026-12-23 each of these sessions parses the default certificate
 authority list once and shares it across its connections (`google_http.GoogleHTTPAdapter`);
-stock requests parses it again for every new connection. Certificate and host name checks
+stock requests parses it again for every new connection. A list replaced on disk therefore
+reaches these sessions only when they are rebuilt. Certificate and host name checks
 are the same, and `REQUESTS_CA_BUNDLE`, a chosen `verify` or a client certificate takes
 stock requests' path. See [vault credential refresh](oidc-byok-vaulting.md#implemented-boundary)
 for how these sessions prepare Google credentials. The named store's other calls
