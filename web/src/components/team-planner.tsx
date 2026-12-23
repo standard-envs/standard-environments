@@ -22,7 +22,8 @@ type Version = { id: string; title: string; version: number | string; tags?: rea
 type SeatRoster = ReturnType<typeof useTargetPick>;
 const input = "min-w-0 rounded border border-border bg-elev px-2 py-1 text-xs text-text";
 const caption = "font-mono text-[11px] text-muted";
-/** A seat is judged from its roster row alone, so the planner passes no key's own list. */
+/** A seat is judged from its roster row alone, so the planner passes no key's own list.
+ *  Run setup, which also reads the key's live list, can refuse more. */
 const NO_KEY_LISTS = new Map<string, never>();
 
 /** Avoid any extra requests for ordinary tasks. The tag is a discovery hint only. */
