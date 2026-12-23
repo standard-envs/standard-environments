@@ -5,13 +5,6 @@
   status: pass
   method: "read against the code"
   details: "Read the whole decision against settings.py, which no longer has spend_alert_usd, the 20261213_compute_spend_alerts migration and alerting.tf, which still hold the table and the alert."
-- note: "okf/architectures/compute-usage-metering.md"
-  by: "claude/sta-1061-remove-billing-settings"
-  at: "2026-12-23T21:07:22.394889Z"
-  kind: reread
-  status: pass
-  method: "read against the code"
-  details: "Read the paragraph on bill line jumps, the one on the spend alert and the one on reading labels in the export against both settings.py files, which define none of the settings they name. The rest of the note was not read again."
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "claude/sta-1061-remove-billing-settings"
   at: "2026-12-23T21:07:24.474625Z"
@@ -19,13 +12,6 @@
   status: pass
   method: "read against the code"
   details: "Read the compute usage metering section, one paragraph, against ports/runner.py, which keeps RunnerLaunchMetering, and the API settings, which no longer have billing_export_table. The rest of the note was not read again."
-- note: "okf/runbooks/main-vm.md"
-  by: "claude/sta-1061-remove-billing-settings"
-  at: "2026-12-23T21:07:26.360657Z"
-  kind: reread
-  status: pass
-  method: "read against the code"
-  details: "Read the Stripe settings, billing job and spend alert paragraphs against both settings.py files, compose.yaml and infra/control-plane/dev/billing_job.tf. The rest of the runbook was not read again."
 - note: "okf/architectures/temporal-orchestration.md"
   by: "claude/sta-1061-remove-billing-settings"
   at: "2026-12-23T21:08:49.872174Z"
@@ -33,3 +19,17 @@
   status: unknown
   method: "Dependency-only: searched the note"
   details: "Named only because one sentence in dataset-loading-pipeline.md changed: the month close's export table setting left the API settings. Searched this note for STRIPE_, BILLING_EXPORT, SPEND_ALERT, COST_JUMP and month close: no match. The note was not read again."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-remove-billing-settings"
+  at: "2026-12-23T21:11:27.404526Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the paragraph on bill line jumps, the one on the spend alert and the one on reading labels in the export against both settings.py files, which define none of the settings they name, and billing_job.tf, which sets the export table on the job. The rest of the note was not read again."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1061-remove-billing-settings"
+  at: "2026-12-23T21:11:29.725903Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the Stripe Checkout, Stripe usage delivery, billing job and spend alert paragraphs against both settings.py files, compose.yaml, env.example and infra/control-plane/dev/billing_job.tf. compose.yaml still blanks the Stripe keys per service and env.example still lists the variables, both for the build that reads them; env.example now says so. The rest of the runbook was not read again."

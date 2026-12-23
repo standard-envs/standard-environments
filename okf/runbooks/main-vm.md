@@ -311,8 +311,8 @@ re-mints every client.
   that stack before turning `legacy_public_management_enabled` off.
   In a build that takes payments, Stripe Checkout reads `GE_API_STRIPE_SECRET_KEY`,
   `GE_API_STRIPE_WEBHOOK_SECRET` and `GE_API_WEB_ORIGIN` from the control-plane env file. This
-  repository's settings have neither Stripe value since STA-1061 slice 1.17 and ignore both. Compose overrides both
-  Stripe secrets with empty values in the workers. Use a restricted Stripe key
+  repository's settings have neither Stripe value since STA-1061 slice 1.17 and ignore both.
+  Compose overrides both Stripe secrets with empty values in the workers. Use a restricted Stripe key
   with Customers and Checkout Sessions write access (including Session reads)
   and read access to list Refunds. Verify those permissions in Stripe test mode.
   Register the public `/api/stripe/webhook` endpoint (served by a web build that takes payments;
@@ -322,15 +322,14 @@ re-mints every client.
   `charge.dispute.funds_withdrawn`. Checkout answers
   503 when its API key or return origin is missing, and the signed endpoint answers
   404 when its signing secret is missing.
-  For [Stripe usage delivery](../adrs/adr-0047-stripe-usage-meter-delivery.md), set
-  `GE_WORKER_STRIPE_METER_SECRET_KEY` and `GE_WORKER_STRIPE_METER_EVENT_NAME` in
-  the control-plane env file. Use a separate restricted key with Customers and
-  Billing Meter Events write access in the same Stripe account and mode as
+  In a build that registers [Stripe usage delivery](../adrs/adr-0047-stripe-usage-meter-delivery.md),
+  `GE_WORKER_STRIPE_METER_SECRET_KEY` and `GE_WORKER_STRIPE_METER_EVENT_NAME` in the
+  control-plane env file turn it on, and it stays off until both are set. This repository's worker
+  has no delivery since STA-1061 slice 1.5 and neither setting since slice 1.17. For that build, use
+  a separate restricted key with Customers and Billing Meter Events write access in the same Stripe account and mode as
   Checkout. Compose masks it in the API, score and finish workers. Configure
   the meter to sum integer USD cents from `value` for the customer in
-  `stripe_customer_id`. The build that registers usage delivery leaves it off until both
-  settings are set; this repository's worker has no delivery since STA-1061 slice 1.5 and
-  neither setting since slice 1.17. Enroll a billable organization with a future `stripe_usage_from`
+  `stripe_customer_id`. Enroll a billable organization with a future `stripe_usage_from`
   after the key and meter are ready. Attempts must also meet `charges_from`.
   The worker logs permanent failures with their ledger entry ID. Read
   `stripe_usage_deliveries` for that ID to see the outcome and retry deadline.

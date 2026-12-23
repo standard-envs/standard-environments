@@ -745,7 +745,7 @@ rows for that VM carry them within about a day.
 
 To read it, open Cloud Billing → Reports, filter Labels to `ge-user` or `ge-organization` and group by that
 label. For a month's totals per user, query the resource-level export the `ge-billing` job
-imports (`GE_WORKER_BILLING_EXPORT_TABLE`), then match each id to its email in the `users`
+imports (`GE_WORKER_BILLING_EXPORT_TABLE`, which Terraform sets on the job and only a build with a billing pass reads), then match each id to its email in the `users`
 table (or swap `l.key = 'ge-organization'` to group by billing organization). The query nets credits and prunes partitions as the import's `INVOICE_QUERY` does, so its totals match Reports' net cost:
 
 ```sql
