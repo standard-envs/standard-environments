@@ -68,6 +68,30 @@ it("holds a highlight named before a lazy chart starts and lights it once the ch
   }
 });
 
+it("watches from the box the page scrolls in, so its margin reaches past that box, not from the frame that scrolls a wide chart sideways", () => {
+  const roots: unknown[] = [];
+  vi.stubGlobal("IntersectionObserver", class {
+    /** Note the box it watches from. */
+    constructor(_seen: unknown, options: IntersectionObserverInit) { roots.push((options.root as HTMLElement | null)?.dataset.testid ?? null); }
+    /** Watch nothing. */
+    observe() {}
+    /** Stop watching. */
+    disconnect() {}
+  });
+  // A sideways frame computes to `overflow-y: auto` too, but its content is no taller than it.
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.dataset.testid ? 5000 : 100; });
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100);
+  const chart = (w?: number) => <EChart built={{ h: 100, w, opt: {} }} hub={new Set()} onPick={() => undefined} label="bars" configOf={() => null} labelOf={(key) => key} />;
+  try {
+    render(<div data-testid="clipped" style={{ overflowY: "clip" }}><div data-testid="page" style={{ overflowY: "auto" }}><div style={{ overflowY: "auto" }}>{chart(480)}</div></div></div>);
+    render(chart());
+    expect(roots).toEqual(["page", null]);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("draws a chart that names its width at exactly that width, in a frame that scrolls it sideways when the card is narrower", () => {
   const props = { hub: new Set() as ChartHub, onPick: () => undefined, label: "bars", configOf: () => null, labelOf: (key: string) => key };
   render(<EChart {...props} built={{ h: 100, w: 480, opt: {} }} />);

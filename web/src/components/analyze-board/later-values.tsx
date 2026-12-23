@@ -2,13 +2,22 @@
 
 import { createContext, useContext, useEffect, useRef, useState, type RefObject } from "react";
 
+/** The box *el* scrolls up and down in, none when the window does; a frame that only scrolls sideways holds nothing taller than itself. */
+function scrollingBox(el: HTMLElement): HTMLElement | null {
+  for (let box = el.parentElement; box; box = box.parentElement) {
+    if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY)) return box;
+  }
+  return null;
+}
+
 /** Whether *box* has come within 400 px of the screen; at once without IntersectionObserver (tests, old browsers). */
 export function useNearScreen(box: RefObject<HTMLElement | null>): boolean {
   const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {
     const el = box.current;
     if (!el || near) return;
-    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setNear(true); }, { rootMargin: "400px 0px" });
+    // The margin widens the observer's own root only, so it has to be the box the page scrolls in.
+    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setNear(true); }, { root: scrollingBox(el), rootMargin: "400px 0px" });
     io.observe(el);
     return () => io.disconnect();
   }, [box, near]);
