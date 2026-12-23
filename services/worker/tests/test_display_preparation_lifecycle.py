@@ -33,7 +33,6 @@ async def lifecycle(monkeypatch, tmp_path):
     """Keep the real worker lifecycle and replace its external startup services."""
     events = []
     signals: dict[signal.Signals, Callable[[], None]] = {}
-    monkeypatch.delenv("GE_WORKER_SPEND_ALERT_USD", raising=False)
     settings = WorkerSettings(_env_file=None, serves=["control"])  # type: ignore[call-arg]
     core = SimpleNamespace(
         runner_work_dir=tmp_path,

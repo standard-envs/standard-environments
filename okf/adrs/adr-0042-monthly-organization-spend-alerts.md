@@ -22,8 +22,9 @@ links:
 
 Since STA-1061 slice 1.8 this repository has no compute usage rebuild and no consumer
 to run it, so a public-only build records no crossing and logs no warning. A build that
-charges registers its own, which works as described below. The table, the setting and the
-Cloud Monitoring alert stay here.
+charges registers its own, which works as described below. The table and the Cloud
+Monitoring alert stay here. The threshold's setting left `WorkerSettings` in slice 1.17, and
+that build defines it.
 
 The compute usage rebuild sums existing charges across people and kinds of work
 for each organization and billing month. A total above

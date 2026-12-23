@@ -1195,4 +1195,4 @@ The runner port keeps the optional `RunnerPhaseAdmission` protocol, whose `for_p
 
 ## Compute usage metering (2026-10-18)
 
-`ports/runner.py` gains the record-only `RunnerLaunchMetering` port (`LaunchRecord`, `PhaseEnding`); the API settings gain `billing_export_table` for the month close (`compute-usage-metering.md`).
+`ports/runner.py` gains the record-only `RunnerLaunchMetering` port (`LaunchRecord`, `PhaseEnding`). The month close's `billing_export_table` setting left the API settings in STA-1061 slice 1.17 (`compute-usage-metering.md`).

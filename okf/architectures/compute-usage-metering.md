@@ -455,7 +455,8 @@ days before, with a missing day counted as zero. Every usage day the pass import
 line for is judged, so a pass catching up on several days of export judges each one.
 A pass reports a jump only when it was not already true of the lines exported up to the
 pass's starting watermark, so each jump is reported once and no record of past reports
-is kept. The first import of a bill reports nothing. A pass whose pricing step fails
+is kept. The build whose pass this is defines both settings; this repository's `WorkerSettings`
+has neither since STA-1061 slice 1.17. The first import of a bill reports nothing. A pass whose pricing step fails
 still reports, because its import has already moved the watermark and no later pass
 would see those jumps as new. The pass logs one WARNING line,
 `cost lines jumped n=<count>: <day> <service> / <sku> $<cost> (7-day avg $<average>); ...`,
@@ -706,7 +707,7 @@ rows, and takes an owner's rows away when they are removed.
 This repository has no Settings → Charges page since STA-1061 slice 1.1: a public-only build shows accounts no charges page, while the Zero queries above stay. In a build that serves it, `GET /charges/runs` answers a month's runs newest first, 50 per page, optionally narrowed to one person or feature. A running run can have a nonzero charge, and a charged run can be zero; launches before the cutoff are absent.
 
 The worker that runs the registered consumer sums those same charge totals by
-organization during the view rebuild. When the total exceeds `GE_WORKER_SPEND_ALERT_USD` (default $100), it
+organization during the view rebuild. When the total exceeds that build's `GE_WORKER_SPEND_ALERT_USD` (default $100), it
 inserts into `compute_spend_alerts` in the view transaction, once per month,
 organization and threshold. The internal organization and the `platform` group
 are excluded. Each new committed row yields one warning for the platform owner's
