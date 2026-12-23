@@ -269,6 +269,26 @@ def test_each_agents_log_is_sent_under_the_id_its_hooks_use(saved, server):
     assert parents[CHILD] == LEAD and parents[THREAD] is None
 
 
+@pytest.mark.parametrize("named", [True, False])
+def test_a_pi_log_straight_in_the_session_folder_is_pushed(saved, server, named):
+    """Pi's hooks take such a log, so a push does too: named, or found in a folder."""
+    at = "2026-12-20T10:00:00.000Z"
+    said = {"role": "user", "content": [{"type": "text", "text": "hi"}]}
+    sessions = saved / ".pi" / "agent" / "sessions"
+    log = sessions / "2026-12-20T10-00-00_direct.jsonl"
+    _write(
+        log,
+        {"type": "session", "version": 3, "id": "direct", "timestamp": at},
+        {"type": "message", "id": "e1", "parentId": None, "message": said},
+    )
+    _write(sessions / "notes.jsonl", {})  # not a name Pi gives a session
+
+    result = _push_run(log if named else saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert [name for cli, name in server.steps if cli == "pi"] == ["direct"]
+
+
 def test_a_rewound_codex_thread_is_one_session_across_its_logs(saved, server):
     """The further log of a rewind continues the first one's step numbers."""
     logs = saved / ".codex" / "sessions" / "2026" / "12" / "19"

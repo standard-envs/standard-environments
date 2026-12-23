@@ -47,7 +47,9 @@ def _agent(path: Path) -> str | None:
         return "claude-code"
     if "sessions" in parts and path.name.startswith("rollout-"):
         return "codex"
-    if parts[-4:-2] == ("agent", "sessions"):
+    below = parts[-4:-2] == ("agent", "sessions")
+    # A log straight in that folder carries Pi's own name, <time>_<session id>.
+    if below or (parts[-3:-1] == ("agent", "sessions") and "_" in path.stem):
         return "pi"
     if parts[-5:-4] == ("brain",) and path.stem in ("transcript", "transcript_full"):
         return "antigravity"
