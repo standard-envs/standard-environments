@@ -200,3 +200,9 @@ pr = 146
 patch = "nvm-agents-skip-distro-node"
 why = "codex and opencode apt-installed Debian Node before installing Node 22 with nvm, which pushed allowlist installs past the 360 s setup limit"
 proof = "tests/unit/agents/installed/test_system_dependencies.py"
+
+[224266b20bc8e458f35bd9a278895037fd16adab]
+pr = 149
+patch = "tar-live-file-warning"
+why = "a folder that changed while it was packed failed the trial, as seen in hub row 86's gate"
+proof = "tests/unit/environments/test_docker_stream_collection.py"
