@@ -45,6 +45,8 @@ async def _launch_payer(
     organization, read here so the caller stores it on the row and on each transfer."""
     if organization_id is not None or user_id is None:
         return organization_id
+    # `launch_organization` selects from `organizations` in every branch, so what it
+    # returns exists and needs no second lookup.
     return await session.scalar(
         sa.select(sa.func.launch_organization(user_id, type_=sa.Uuid))
     )

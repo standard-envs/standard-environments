@@ -713,7 +713,8 @@ class ComputeSpendAlert(Base):
 
 
 class TransferUsageEvent(Base):
-    """Append-only transfer event with exact micro-dollar cost and charge (ADR-0048)."""
+    """Append-only transfer event; its cost and charge are exact micro-dollars, or
+    null when nothing priced it (ADR-0048)."""
 
     __tablename__ = "transfer_usage_events"
     __table_args__ = (
