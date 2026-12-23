@@ -475,22 +475,22 @@ it("resolves the nearest lower-level parent heading target and falls back from w
   expect(state.showInApp).toHaveBeenLastCalledWith("settings-plugins");
 });
 
-it.each([[true, "settings-people"], [false, "settings"]])("reveals an owner-only section only for an owner (owner: %s)", /** Hold the reader to the registry's owner audience. */ async (owner, revealed) => {
+it.each([[true, "settings-activity"], [false, "settings"]])("reveals an owner-only section only for an owner (owner: %s)", /** Hold the reader to the registry's owner audience. */ async (owner, revealed) => {
   state.currentSlug = "settings-admin";
   state.admin = true;
   state.owner = owner;
-  const adminSummary = { ...summary, id: "admin", slug: "settings-admin", title: "Admin settings", targets: [{ key: "settings", block_id: "h1-root" }, { key: "settings-people", block_id: "h2-people" }] };
+  const adminSummary = { ...summary, id: "admin", slug: "settings-admin", title: "Admin settings", targets: [{ key: "settings", block_id: "h1-root" }, { key: "settings-activity", block_id: "h2-activity" }] };
   state.pages.mockResolvedValue({ items: [adminSummary], total: 1 });
   state.page.mockResolvedValue({
     ...adminSummary,
     blocks: [
       { id: "h1-root", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Admin settings" }] },
-      { id: "h2-people", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "People" }] },
+      { id: "h2-activity", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Activity" }] },
     ],
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><DocsReader slug="settings-admin" /></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole("link", { name: "People" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Activity" }));
   expect(state.showInApp).toHaveBeenLastCalledWith(revealed);
 });
 
