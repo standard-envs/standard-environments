@@ -754,6 +754,7 @@ export function AgentSelector({
   const [pickRefusal, setPickRefusal] = useState<string | null>(null);
   const harnessId = useId();
   const harnessLoading = loadingHarnesses.length > 0;
+  // No cleanup report: the one page passing this renders the selector for as long as it is mounted itself.
   useEffect(() => {
     onHarnessLoading?.(harnessLoading);
   }, [harnessLoading, onHarnessLoading]);
@@ -1099,11 +1100,14 @@ export function AgentSelector({
     pickWaits.current.get(key)?.abort();
     pickWaits.current.delete(key);
     pickRereads.current.delete(key);
-    // Back on the card's own harness: the pick still loading is dropped and the card stays as it is.
-    if (maxTargets === 1 && name === targets[0]?.harness) {
-      setPendingHarness("");
+    if (maxTargets === 1) {
+      // A single pick replaces the one still loading, which must not hold the card any longer.
       setLoadingHarnesses([]);
-      return;
+      // Back on the card's own harness: like any select's current value, it changes and reads nothing.
+      if (name === targets[0]?.harness) {
+        setPendingHarness("");
+        return;
+      }
     }
     let wait: AbortController | undefined;
     // A new card uses the sign-in or own key the run's cards are on, so its read names it (#1784).

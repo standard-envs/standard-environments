@@ -1345,7 +1345,7 @@ it.each([
 
 /** Open Code Review's card with OpenCode saved on the proxy; `land` lets the read of Pi, held until then, answer. */
 function renderSavedOpenCode() {
-  const role = { role: "reviewer", clis: ["opencode", "pi"], agent: "opencode", agentOptions: { reasoning_effort: "high" }, ...ON_PROXY.pick };
+  const role = { role: "reviewer", clis: ["opencode", "pi", "claude-code"], agent: "opencode", agentOptions: { reasoning_effort: "high" }, ...ON_PROXY.pick };
   const card: pluginsApi.PluginSettings = {
     ...UNSET, plugin: "open-code-review", title: "Open Code Review", external: true, launch: "admins", clis: role.clis, roles: [role],
   };
@@ -1353,7 +1353,7 @@ function renderSavedOpenCode() {
   const save = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(card);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([PROXY_CREDENTIAL]);
   vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(PROXY_LISTING);
-  const roster = stubAgentRoster({ items: [onProxyOrKey("opencode"), onProxyOrKey("pi")] });
+  const roster = stubAgentRoster({ items: [onProxyOrKey("opencode"), onProxyOrKey("pi"), onProxyOrKey("claude-code")] });
   const answer = roster.models.getMockImplementation()!;
   const { promise: held, resolve: land } = Promise.withResolvers<void>();
   roster.models.mockImplementation(async (name, ...rest) => {
@@ -1386,6 +1386,27 @@ it("switches a saved card's harness in its own box, and holds Save until the new
   expect(save).toHaveBeenCalledWith("open-code-review", expect.objectContaining({
     rolePicks: { reviewer: { agent: "pi", ...ON_PROXY.pick, agentOptions: { reasoning_effort: "low" } } },
   }));
+});
+
+/** Breaks caught: a slow harness the person has left still holding Save and the drop-down, or landing
+ *  over the one picked after it. */
+it("lets go of a harness still loading once another is picked", async () => {
+  const user = userEvent.setup();
+  const { save, land } = renderSavedOpenCode();
+  const harness = await screen.findByRole("combobox", { name: "Harness" });
+  await waitFor(() => expect(harness).toHaveValue("opencode"));
+  await user.selectOptions(harness, "pi");
+
+  await user.selectOptions(harness, "claude-code");
+  await user.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "low");
+  expect(screen.queryByText("loading pi models…")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Credential and model: / })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(save).toHaveBeenCalledWith("open-code-review", expect.objectContaining({
+    rolePicks: { reviewer: { agent: "claude-code", ...ON_PROXY.pick, agentOptions: { reasoning_effort: "low" } } },
+  }));
+  await act(async () => land());
+  expect(harness).toHaveValue("claude-code");
 });
 
 /** Breaks caught: going back to the saved harness mid-load rebuilding its model or effort, or the
