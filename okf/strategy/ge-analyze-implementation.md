@@ -176,6 +176,11 @@ paired t test is undefined, so the pair's p is the exact sign test's, 2 / 2**n (
 six give 0.031. Before 2026-11-03 such a pair stored p = 0 and was decided from two tasks; for a
 few days on the card-fixes branch it raised `TypeError` and failed the comparison's whole build.
 
+Since STA-1513 (2026-12-23) a reward within 1e-9 under the 0.5 pass line passes (`reaches`), and a task whose two
+means differ by 1e-9 or less is neither up nor down (`pair`), as on the board. A stored row keeps its counts until
+its comparison is measured again. On 2026-12-23 production held 18 rows with numbers, and the new rule gave the
+stored counts for all 18.
+
 A stored row keeps the plain 95% interval and detectable gap of one test. Since STA-1236 (2026-12-22)
 `_read` in `comparison_verdict_reads.py` restates both for every reader with the board's `match_holm`: it takes the
 standard error back from the stored detectable gap (`gap_error`) and the raw p from that (`paired_p`),

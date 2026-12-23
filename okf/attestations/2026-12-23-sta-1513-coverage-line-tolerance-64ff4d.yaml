@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1513-coverage-line-tolerance"
+  at: "2026-12-23T22:13:01.244898Z"
+  kind: reread
+  status: pass
+  method: "Reread only the passages STA-1513 edits (the BOARD_SECTIONS sentence on rounded_ties, the reaches and levels paragraph, the Fleiss and reference_agreement lines) against reaches, levels, _pass_entry, _config_record, pair, _field, _task_quality and _agreement in analyze_statistics.py, _pair_reference_metrics and summarize in analyze_judging.py, the tau in _axis of analyze_sectors.py, and BOARD_SECTIONS and _document in analyze_stats.py. The 14-board figures come from recomputing saved rewards with the old and the new code. The rest of the note was not reread."
+  details: "STA-1513: a score within 1e-9 of a line is on it, two that close are a tie, and boards without rounded_ties rebuild once."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1513-coverage-line-tolerance"
+  at: "2026-12-23T22:13:05.398878Z"
+  kind: reread
+  status: pass
+  method: "Reread only the paragraph STA-1513 adds against _means and measure_comparison in comparison_verdicts.py and pair and reaches in analyze_statistics.py; the 18 stored rows were compared with their scored values in a read-only production read on 2026-12-23. The rest of the note was not reread."
+  details: "STA-1513: the comparison verdicts' pass line and up and down counts take the board's rounding tolerance; stored rows are left as they are."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1513-coverage-line-tolerance"
+  at: "2026-12-23T22:13:09.416300Z"
+  kind: reread
+  status: pass
+  method: "Checked the clause STA-1513 adds against the analyze-outcome-p paragraph in docs_seed/analyze.json. The rest of the note was not checked."
+  details: "STA-1513: names the paragraph that says a task exactly on a line counts."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1513-coverage-line-tolerance"
+  at: "2026-12-23T22:13:13.764953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for rounded_ties, BOARD_SECTIONS, reaches a line, Friedman, saturated, Cover@ and tolerance, no hit. The note was not reread."
+  details: "Nothing in the note changed. It was named because analyze-board.md, a source of it, changed."

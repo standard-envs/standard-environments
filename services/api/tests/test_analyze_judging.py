@@ -191,6 +191,25 @@ def test_reference_agreement_computes_hand_checked_roc_auc_precision_and_recall(
     }
 
 
+def test_a_grade_rounded_just_under_the_pass_line_is_a_pass_for_every_judge():
+    """0.49999999999999994 is a pass at 0.5, as the reference's, as the candidate's and
+    in Fleiss' kappa (STA-1513)."""
+    under, rows, task_id = 0.49999999999999994, [], uuid4()
+    for luna, haiku in ((under, 0.9), (0.9, under), (0.1, 0.2)):
+        run, job = uuid4(), uuid4()
+        kept = {"source_agent_job_id": job, "task_id": task_id}
+        rows.append(_grade(run, LUNA, luna, **kept))
+        rows.append(_grade(run, HAIKU, haiku, is_regrade=True, **kept))
+    for entry in reference_agreement(rows):
+        [found] = entry["candidates"]
+        assert (found["reference_positive"], found["reference_negative"]) == (2, 1)
+        assert found["precision"] == found["recall"] == 1.0
+    one, two = uuid4(), uuid4()
+    graded = [(one, HAIKU, under), (one, LUNA, 0.9), (one, OPUS, 0.8)]
+    graded += [(two, judge, 0.0) for judge in (HAIKU, LUNA, OPUS)]
+    assert summarize(graded, {})["fleiss"]["kappa"] == 1
+
+
 def test_named_judge_label_excludes_deterministic_and_unnamed_cli_judges():
     """Only named judge configs identify references or candidates; BYOK routes pass."""
     assert named_judge_label(None) is None

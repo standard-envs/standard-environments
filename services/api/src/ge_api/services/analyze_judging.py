@@ -31,6 +31,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import JudgeSelectorsRead
 from ge_api.services.agent_receipts import held_by_a_round
 from ge_api.services.analyze_cells import config_keys
+from ge_api.services.analyze_statistics import reaches
 from ge_api.services.evaluation_config import (
     TASK_DEFAULT,
     judge_model_identity,
@@ -197,11 +198,11 @@ def _pair_reference_metrics(
     pairs: Sequence[tuple[float, float]], threshold: float
 ) -> dict[str, Any]:
     """ROC-AUC, precision, and recall of candidate scores against reference verdicts."""
-    pos_scores = [cand for ref, cand in pairs if ref >= threshold]
-    neg_scores = [cand for ref, cand in pairs if ref < threshold]
+    pos_scores = [cand for ref, cand in pairs if reaches(ref, threshold)]
+    neg_scores = [cand for ref, cand in pairs if not reaches(ref, threshold)]
     n_pos, n_neg = len(pos_scores), len(neg_scores)
-    tp = sum(cand >= threshold for cand in pos_scores)
-    fp = sum(cand >= threshold for cand in neg_scores)
+    tp = int(reaches(pos_scores, threshold).sum())
+    fp = int(reaches(neg_scores, threshold).sum())
     fn = n_pos - tp
     roc_auc: float | None = None
     if n_pos > 0 and n_neg > 0:
@@ -329,7 +330,8 @@ def summarize(
     # first `width` by name. On the 2026-11-04 production copy no run had three judges.
     width = min((len(r) for r in many), default=0)
     verdicts = [
-        [sum(r[j]) / len(r[j]) >= PASS_LINE for j in sorted(r)[:width]] for r in many
+        [bool(reaches(sum(r[j]) / len(r[j]), PASS_LINE)) for j in sorted(r)[:width]]
+        for r in many
     ]
     studied: dict[str, int] = defaultdict(int)
     for run, judged in by_run.items():

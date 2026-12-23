@@ -5,6 +5,7 @@ import math
 import statistics
 import warnings
 
+import numpy as np
 import pytest
 from scipy import stats as scipy_stats
 
@@ -608,3 +609,151 @@ def test_a_median_measure_stores_no_interval_and_a_mean_keeps_its_t_interval():
     found = {row["key"]: (row["ci_low"], row["ci_high"]) for row in rows}
     assert found["wall_seconds"] == found["agent_execution_seconds"] == (None, None)
     assert found["cost_usd"] == pytest.approx((6.8176, 13.1824), abs=1e-4)
+
+
+def _attempts(scores):
+    """Reward rows of `{config: {task: attempts}}`."""
+    return [
+        TrialValue(config, task, "reward", value, f"{config}-{task}-{n}")
+        for config, tasks in scores.items()
+        for task, attempts in tasks.items()
+        for n, value in enumerate(attempts)
+    ]
+
+
+def test_a_task_mean_rounded_just_under_a_line_counts_at_it():
+    """Five attempts that average 0.75 are stored as 0.7499999999999999 and reach the
+    0.75 line (STA-1513); a task at 0.749 does not."""
+    on_line = [0.35, 0.7, 0.9, 0.9, 0.9]
+    assert float(np.mean(on_line)) == 0.7499999999999999
+    rows = _attempts({"c0": {"o/on": on_line, "o/under": [0.749] * 5}})
+    cover = group_statistics(rows, ["c0"], ["c0"])["config"]["c0"]["cover"]
+    assert (cover["0.7"], cover["0.75"], cover["0.8"]) == (1.0, 0.5, 0.0)
+
+
+@pytest.mark.parametrize("attempts", [1, 2])
+def test_a_reward_rounded_just_under_a_pass_line_passes(attempts):
+    """0.7 as 0.6999999999999998 (0.15, 0.95 and 1.0 averaged) passes at 0.7 in the pass
+    rate, its interval and pass^k; 0.699 does not."""
+    rows = _attempts(
+        {"c0": {"o/on": [0.6999999999999998] * attempts, "o/under": [0.699] * attempts}}
+    )
+    entry = group_statistics(rows, ["c0"], ["c0"])["config"]["c0"]["pass"]["0.7"]
+    assert entry["pass1"] == 0.5
+    if attempts == 1:
+        exact = scipy_stats.binomtest(1, 2).proportion_ci(method="exact")
+        assert (entry["ci_low"], entry["ci_high"]) == (exact.low, exact.high)
+    else:
+        assert entry["pass_at_k"]["2"] == entry["pass_hat_k"]["2"] == 0.5
+
+
+def test_a_tie_that_rounding_splits_is_no_win_and_ranks_as_a_tie():
+    """c0 and c1 tie on t0, stored one rounding step apart: no win, no loss, and the
+    same Friedman test as when both hold 0.8."""
+    exact = {
+        "c0": [0.8, 0.6, 0.5, 0.9, 0.3],
+        "c1": [0.8, 0.5, 0.4, 0.7, 0.2],
+        "c2": [0.3, 0.2, 0.1, 0.4, 0.15],
+    }
+    split = {**exact, "c1": [0.7999999999999999, *exact["c1"][1:]]}
+    want, got = (group_statistics(_values(r), list(r), list(r)) for r in (exact, split))
+    pairs = {(p["a"], p["b"]): p for p in got["pairs"]}
+    assert (pairs["c0", "c1"]["wins"], pairs["c0", "c1"]["losses"]) == (4, 0)
+    assert (pairs["c1", "c0"]["wins"], pairs["c1", "c0"]["losses"]) == (0, 4)
+    for field in ("friedman_chi2", "friedman_p", "kendall_w"):
+        assert got["omnibus"][field] == pytest.approx(want["omnibus"][field])
+
+
+def test_a_real_small_difference_still_counts_as_a_win():
+    """A millionth is far above rounding: one win, one loss and one tie."""
+    ahead = {"t0": 0.500001, "t1": 0.4, "t2": 0.25}
+    behind = {"t0": 0.5, "t1": 0.400001, "t2": 0.25}
+    row = pair("a", "b", {"a": ahead, "b": behind})
+    assert (row["wins"], row["losses"]) == (1, 1)
+
+
+def test_run_groups_whose_means_differ_only_by_rounding_share_a_rank():
+    """0.1, 0.2, 0.3 and 0.3, 0.2, 0.1 add to different floats: both groups are first,
+    in the shown rank and in each resample that draws the three tasks alike."""
+    scores = {
+        "c0": [0.1, 0.2, 0.3, 0.0, 0.0],
+        "c1": [0.3, 0.2, 0.1, 0.0, 0.0],
+        "c2": [0.0, 0.0, 0.0, 0.0, 0.0],
+    }
+    ranks = group_statistics(_values(scores), list(scores), list(scores))["ranks"]
+    assert [ranks[c]["point"] for c in scores] == [1, 1, 3]
+    # c0 is first when it draws t2 at least as often as t0: over half by the tied draws.
+    draws = np.random.default_rng(7).integers(0, 5, (200_000, 5))
+    first = np.mean((draws == 2).sum(axis=1) >= (draws == 0).sum(axis=1))
+    assert ranks["c0"]["p_first"] == pytest.approx(first, abs=0.03)
+
+
+def test_a_rounding_step_between_tied_means_does_not_pick_the_tier_leader():
+    """c0 and c1 both average 2.6 / 6, c1 a float step higher: c0, listed first, leads,
+    and c2 is not told apart from it, though it is from c1."""
+    scores = {
+        "c0": [0.3, 0.5, 0.3, 0.4, 0.4, 0.7],
+        "c1": [0.7, 0.2, 0.7, 0.2, 0.6, 0.2],
+        "c2": [0.5, 0.0, 0.5, 0.0, 0.3, 0.0],
+    }
+    assert np.mean(scores["c1"]) > np.mean(scores["c0"])
+    rows = _attempts(
+        {c: {f"t{i}": [v] for i, v in enumerate(r)} for c, r in scores.items()}
+    )
+    out = group_statistics(rows, list(scores), list(scores))
+    held = {(p["a"], p["b"]): p["p_holm"] < 0.05 for p in out["pairs"]}
+    assert held["c1", "c2"] and not held["c0", "c2"]
+    assert out["tiers"] == {"c0": 1, "c1": 1, "c2": 1}
+
+
+def test_a_task_exactly_on_a_saturation_line_is_read_as_on_it():
+    """Field means of 0.9 and 0.1 are saturated and a spread of exactly 0.05 is not,
+    whichever side of the line the float falls."""
+    four = {"high": [0.7, 0.95, 0.95, 1.0], "plain": [0.2, 0.5, 0.7, 0.6]}
+    three = {
+        "low": [0.0, 0.1, 0.2],
+        "spread": [0.5, 0.55, 0.6],
+        "plain": [0.2, 0.5, 0.7],
+    }
+    assert np.mean(four["high"]) < 0.9 and np.mean(three["low"]) > 0.1
+    assert np.std(three["spread"], ddof=1) < 0.05
+    found = {}
+    for columns in (four, three):
+        ids = [f"c{i}" for i in range(len(columns["plain"]))]
+        rows = _attempts(
+            {c: {t: [v[i]] for t, v in columns.items()} for i, c in enumerate(ids)}
+        )
+        for task in group_statistics(rows, ids, ids)["tasks"]:
+            found[task["task"]] = task["saturated"]
+    assert found == {"high": True, "low": True, "spread": False, "plain": False}
+
+
+def test_equal_repeats_have_no_noise_to_divide_by():
+    """Three attempts of 0.1 have a float spread of 1.7e-17, not zero; the task gets no
+    signal-to-noise, where one with real noise keeps its ratio."""
+    rows = _attempts(
+        {
+            c: {"same": [v] * 3, "noisy": [v - 0.05, v, v + 0.05]}
+            for c, v in (("c0", 0.1), ("c1", 0.4), ("c2", 0.7))
+        }
+    )
+    ids = ["c0", "c1", "c2"]
+    tasks = {t["task"]: t["snr"] for t in group_statistics(rows, ids, ids)["tasks"]}
+    assert tasks["same"] is None
+    assert tasks["noisy"] == pytest.approx(0.3 / 0.05)
+
+
+def test_graders_rank_two_cases_that_tie_but_for_rounding_as_a_tie():
+    """Spearman and Kendall over cases read 0.7999999999999999 and 0.8 as one rank."""
+    exact = [0.8, 0.8, 0.5, 0.3, 0.1]
+    other = [0.9, 0.7, 0.6, 0.2, 0.3]
+    split = [0.7999999999999999, *exact[1:]]
+    values = [
+        TrialValue("c0", f"case-{i}", grader, value, "")
+        for grader, rewards in (("recall", split), ("review", other))
+        for i, value in enumerate(rewards)
+    ]
+    [found] = judge_agreement(values)["pairs"]
+    level = found["case_level"]
+    assert level["kendall"] == pytest.approx(scipy_stats.kendalltau(exact, other)[0])
+    assert level["spearman"] == pytest.approx(scipy_stats.spearmanr(exact, other)[0])

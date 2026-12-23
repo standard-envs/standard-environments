@@ -112,15 +112,27 @@ def _standard(rows: np.ndarray) -> np.ndarray:
     return centred / np.linalg.norm(centred, axis=1, keepdims=True)
 
 
+def reaches(values: Any, line: float) -> Any:
+    """Whether each value is at or above *line*, one within `FLAT` under it included."""
+    return np.asarray(values) >= line - FLAT
+
+
+def levels(rows: np.ndarray) -> np.ndarray:
+    """Each row's values as whole levels from 0 up, sorted neighbours within `FLAT` on
+    one level, so a rank over them reads a rounding difference as a tie."""
+    order = np.argsort(rows, axis=1)
+    steps = np.diff(np.take_along_axis(rows, order, axis=1), axis=1) > FLAT
+    out = np.zeros(rows.shape, dtype=int)
+    np.put_along_axis(out, order[:, 1:], np.cumsum(steps, axis=1), axis=1)
+    return out
+
+
 def _tie_floor(rows: np.ndarray) -> np.ndarray:
     """Per row, the smallest two-sided p an ordering test gives it: the orderings that
     keep it, twice over when it is symmetric and an ordering reflects it (r = -1)."""
     k = rows.shape[1]
     ordered = np.sort(rows, axis=1)
-    starts = np.ones(rows.shape, dtype=bool)
-    starts[:, 1:] = np.diff(ordered, axis=1) > FLAT
-    runs = np.cumsum(starts, axis=1) - 1
-    slot = np.arange(len(rows))[:, None] * k + runs
+    slot = np.arange(len(rows))[:, None] * k + levels(rows)
     counts = np.bincount(slot.ravel(), minlength=rows.size).reshape(rows.shape)
     kept = np.exp(special.gammaln(counts + 1).sum(axis=1) - special.gammaln(k + 1))
     centre = ordered.mean(axis=1, keepdims=True)
@@ -281,10 +293,10 @@ def _pass_entry(
     n = len(rewards)
     k_min = min(len(v) for v in rewards.values())
     k_max = max(len(v) for v in rewards.values())
-    p = np.array([np.mean(np.array(v) >= tau) for v in rewards.values()])
+    p = np.array([np.mean(reaches(v, tau)) for v in rewards.values()])
     entry: dict[str, Any] = {"pass1": num(p.mean())}
     if k_max == 1:
-        hits = int(sum(v[0] >= tau for v in rewards.values()))
+        hits = int(sum(reaches(v[0], tau) for v in rewards.values()))
         ci = stats.binomtest(hits, n).proportion_ci(method="exact")
         entry.update(
             ci_low=num(ci.low),
@@ -304,7 +316,7 @@ def _pass_entry(
         for k in range(1, top + 1):
             a, h = [], []
             for v in rewards.values():
-                tries, hits = len(v), int(sum(s >= tau for s in v))
+                tries, hits = len(v), int(reaches(v, tau).sum())
                 a.append(1 - math.comb(tries - hits, k) / math.comb(tries, k))
                 h.append(math.comb(hits, k) / math.comb(tries, k))
             at[str(k)], hat[str(k)] = float(np.mean(a)), float(np.mean(h))
@@ -335,7 +347,7 @@ def _config_record(
         rec["boot_low"] = num(np.percentile(boot, 2.5))
         rec["boot_high"] = num(np.percentile(boot, 97.5))
     rec["pass"] = {str(tau): _pass_entry(rewards, tau, rng) for tau in PASS_TAUS}
-    rec["cover"] = {str(t): num(np.mean(x >= t)) for t in COVER_TAUS}
+    rec["cover"] = {str(t): num(np.mean(reaches(x, t))) for t in COVER_TAUS}
     return rec
 
 
@@ -351,7 +363,7 @@ def pair(
     sd = d.std(ddof=1)
     row: dict[str, Any] = {"a": a, "b": b, "n": n, "delta": num(d.mean())}
     row["p_t"] = paired_p(d.mean(), sd, n)
-    wins, losses = int((d > 0).sum()), int((d < 0).sum())
+    wins, losses = int((d > FLAT).sum()), int((d < -FLAT).sum())
     row["wins"], row["losses"] = wins, losses
     row["p_sign"] = (
         num(stats.binomtest(wins, wins + losses, 0.5).pvalue) if wins + losses else 1.0
@@ -388,7 +400,7 @@ def _field(
         return {"omnibus": None, "ranks": {}, "tiers": {}}
     x = np.array([[means[c][t] for c in compared] for t in shared])
     n, k = x.shape
-    friedman = stats.friedmanchisquare(*x.T)
+    friedman = stats.friedmanchisquare(*levels(x).T)
     grand = x.mean()
     ssm = n * ((x.mean(0) - grand) ** 2).sum()
     sst = k * ((x.mean(1) - grand) ** 2).sum()
@@ -414,8 +426,8 @@ def _field(
     draws, step = np.empty((RESAMPLES, k)), max(1, 2_000_000 // (n * k))
     for lo in range(0, RESAMPLES, step):
         boot = x[picks[lo : lo + step]].mean(1)
-        draws[lo : lo + step] = stats.rankdata(-boot, axis=1, method="min")
-    point = stats.rankdata(-x.mean(0), method="min")
+        draws[lo : lo + step] = stats.rankdata(-levels(boot), axis=1, method="min")
+    point = stats.rankdata(-levels(x.mean(0)[None])[0], method="min")
     ranks = {
         c: {
             "low": num(np.percentile(draws[:, j], 2.5)),
@@ -428,7 +440,7 @@ def _field(
     }
     tiers: dict[str, int] = {}
     leader, tier = None, 0
-    for c in sorted(compared, key=lambda c: -float(x[:, compared.index(c)].mean())):
+    for c in sorted(compared, key=lambda c: int(point[compared.index(c)])):
         if leader is None or lookup[(leader, c)].get("p_holm", 1.0) < 0.05:
             leader, tier = c, tier + 1
         tiers[c] = tier
@@ -453,7 +465,9 @@ def _task_quality(
         spread = float(x[j].std(ddof=1))
         mean = float(x[j].mean())
         saturated = bool(
-            mean >= SATURATED_HIGH or mean <= SATURATED_LOW or spread < SATURATED_SPREAD
+            reaches(mean, SATURATED_HIGH)
+            or mean <= SATURATED_LOW + FLAT
+            or not reaches(spread, SATURATED_SPREAD)
         )
         # A correlation over equal scores is undefined, and a saturated row's is noise.
         varies = x[j].std() > FLAT and rest.std() > FLAT and not saturated
@@ -471,7 +485,7 @@ def _task_quality(
                 "spread": num(spread),
                 "discrimination": num(disc),
                 "repeat_sd": num(noise),
-                "snr": num(spread / noise) if noise else None,
+                "snr": num(spread / noise) if noise and noise > FLAT else None,
                 "saturated": saturated,
             }
         )
@@ -502,11 +516,12 @@ def _cell_means(
 
 def _agreement(xs: Sequence[float], ys: Sequence[float]) -> dict[str, Any]:
     """Pearson, Spearman and Kendall between two paired series, with Kendall's p."""
-    tau = stats.kendalltau(xs, ys)
+    ranked = levels(np.array([xs, ys]))
+    tau = stats.kendalltau(*ranked)
     return {
         "n": len(xs),
         "pearson": num(stats.pearsonr(xs, ys)[0]),
-        "spearman": num(stats.spearmanr(xs, ys)[0]),
+        "spearman": num(stats.spearmanr(*ranked)[0]),
         "kendall": num(tau[0]),
         "kendall_p": num(tau[1]),
         "mean_abs_gap": num(np.mean(np.abs(np.array(ys) - np.array(xs)))),

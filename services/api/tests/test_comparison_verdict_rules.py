@@ -24,7 +24,7 @@ from ge_api.services.comparison_verdict_reads import (
     _read,
     _readable,
 )
-from ge_api.services.comparison_verdicts import _scored, verdict_rows
+from ge_api.services.comparison_verdicts import _means, _scored, verdict_rows
 from ge_api.services.metric_registry import VERDICT_MEASURES, VerdictMeasure
 from ge_api.services.run_group_visibility import group_trial_data_readable_to
 from ge_core.ports.identity import Principal, Role
@@ -289,6 +289,14 @@ def test_mean_reward_is_the_first_measure_and_pass_at_k_its_own_line() -> None:
 
     assert keys[:2] == ["reward", "pass@0.5"]
     assert "cost_usd" in keys
+
+
+def test_a_reward_rounded_just_under_the_pass_line_passes_as_on_the_board() -> None:
+    """A stored 0.49999999999999994 is a pass at 0.5, and 0.499 is not (STA-1513)."""
+    rewards = {"a/one": [0.49999999999999994, 0.499], "a/two": [0.5, 0.9]}
+    means = _means({"reward": {BASE: rewards}})
+
+    assert means["pass@0.5"] == {BASE: {"a/one": 0.5, "a/two": 1.0}}
 
 
 def test_a_comparisons_groups_bind_as_one_array_at_any_count() -> None:
