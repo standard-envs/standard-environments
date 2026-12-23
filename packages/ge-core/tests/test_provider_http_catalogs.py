@@ -482,10 +482,14 @@ async def test_deepseek_catalog_prices_each_model_from_the_row(
     from ge_core.adapters import provider_http_catalogs
 
     row = MODEL_PROVIDERS["deepseek"]
-    fixed_now = datetime(2026, 12, 23, tzinfo=UTC)
+    #: The day after the row's re-read, and never before the 2026-12-23 one.
+    fixed_now = max(
+        row.static_prices[0].verified_at + timedelta(days=1),
+        datetime(2026, 12, 23, tzinfo=UTC),
+    )
 
     class FixedDateTime(datetime):
-        """Hold the catalog clock on 2026-12-23."""
+        """Hold the catalog clock inside the row's verification window."""
 
         @classmethod
         def now(cls, tz: tzinfo | None = None) -> Self:
