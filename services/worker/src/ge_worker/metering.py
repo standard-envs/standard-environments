@@ -649,7 +649,7 @@ def cloud_run_recorder(
         # A Batch VM goes under its job id (`plugin_run_attempt_key`).
         # Reviewed 2026-11-11 (PR 1773): `shape.job` is the bare id, and
         # rpartition keeps a name with no `/jobs/` whole, so both forms give
-        # one key (test_usage_backfill's keyed-by-its-batch-job params).
+        # one key (`test_a_batch_plugin_run_is_keyed_by_its_batch_job`).
         key = (
             plugin_run_attempt_key("", shape.job)
             if shape.lane and shape.lane != CLOUD_RUN_LANE

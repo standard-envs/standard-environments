@@ -330,11 +330,9 @@ its submitter every value.
   and `ge-organization`.
 - **Metering and ledger accounts (`organization:<id>`):** `Launch.organization_id`
   is written directly into `compute_usage_attempts` by `record_launch` from
-  `JobUsageMeter._launched`, `cloud_run_recorder`, and `usage_backfill`
-  (`backfill_jobs`, `backfill_analyses`; `task_qa` leaves `None` for the DB
-  trigger). `account_for(payer, user_id, *, organization_id=None)` in
-  `packages/ge-core/src/ge_core/metering/usage.py` posts `Payer.USER` estimates
-  and allocations to `organization:<id>` when `organization_id` is present
+  `JobUsageMeter._launched` and `cloud_run_recorder`. Since STA-1061 slice 1.10
+  this repository books no amounts; a build with a billing pass posts
+  `Payer.USER` estimates and allocations to `organization:<id>` when `organization_id` is present
   (falling back to `user:<id>` when absent), while non-user payers always stay
   on `platform:compute`. Because `compute_usage_amounts` is append-only,
   pre-PR-C rows retain `user:<id>` while post-deploy `billed`/`allocated` rows

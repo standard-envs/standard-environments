@@ -1,4 +1,4 @@
-"""Unit tests for `ge-organization` Batch labels and `organization:<id>` accounts."""
+"""Unit tests for `ge-organization` Batch labels."""
 
 from __future__ import annotations
 
@@ -23,8 +23,6 @@ from ge_core.gcp_batch.client import (
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.testing import FakeBatch
-from ge_core.metering.payer import Payer
-from ge_core.metering.usage import PLATFORM_COMPUTE_ACCOUNT, account_for
 from ge_core.ports.runner import JobSpec
 
 USER = "6f1c2a9e-0d4b-4c51-9a63-2f0e7b1d8c44"
@@ -109,22 +107,6 @@ def test_invalid_organization_id_is_omitted_with_warning(
     assert dict(job.labels) == {"ge-job-id": "j", "ge-user": USER}
     assert dict(job.allocation_policy.labels) == {"ge-job-id": "j", "ge-user": USER}
     assert any(ORGANIZATION_LABEL in rec.getMessage() for rec in caplog.records)
-
-
-def test_account_for_uses_organization_with_user_fallback_and_platform_override() -> (
-    None
-):
-    """User amounts post to `organization:<id>` or `user:<id>`; platform stays."""
-    assert account_for(Payer.USER, "alice", organization_id=ORG) == (
-        f"organization:{ORG}"
-    )
-    assert account_for(Payer.USER, "alice", organization_id=None) == "user:alice"
-    assert account_for(Payer.USER, "alice", organization_id="") == "user:alice"
-    assert account_for(Payer.USER, "alice") == "user:alice"
-    assert (
-        account_for(Payer.PLATFORM, "alice", organization_id=ORG)
-        == PLATFORM_COMPUTE_ACCOUNT
-    )
 
 
 async def test_lane_jobs_forwards_organization_id_to_batch_plugin_jobs() -> None:

@@ -1,4 +1,4 @@
-"""Shared vocabulary for usage records: amount kinds, sources, accounts and months."""
+"""Shared vocabulary for usage records: amount kinds, sources and months."""
 
 from __future__ import annotations
 
@@ -6,8 +6,6 @@ from collections.abc import Container
 from datetime import date, datetime
 from enum import StrEnum
 from zoneinfo import ZoneInfo
-
-from ge_core.metering.payer import Payer
 
 
 class AmountKind(StrEnum):
@@ -35,24 +33,6 @@ class PriceSource(StrEnum):
 
 #: The bill's day: the export's `usage_date` is the date in this zone (U5 query).
 BILL_DAY = ZoneInfo("America/Los_Angeles")
-#: The advisory lock a month close and the `ge-billing` job's steps all take, so no
-#: import or split lands between a close's sums and its row.
-IMPORT_LOCK = "compute_bill_import"
-#: The ledger account platform-absorbed compute posts to.
-PLATFORM_COMPUTE_ACCOUNT = "platform:compute"
-#: The ledger account organization transfer charges credit.
-PLATFORM_TRANSFER_ACCOUNT = "platform:transfer"
-
-
-def account_for(
-    payer: Payer, user_id: str, *, organization_id: str | None = None
-) -> str:
-    """The ledger account name an attempt's amounts are booked to."""
-    if payer is not Payer.USER:
-        return PLATFORM_COMPUTE_ACCOUNT
-    if organization_id:
-        return f"organization:{organization_id}"
-    return f"user:{user_id}"
 
 
 def month_of(moment: date | datetime) -> str:

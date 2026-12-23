@@ -66,18 +66,11 @@ covers:
   - "services/api/tests/test_transfer_metering_migration.py"
   - "services/api/tests/test_stripe_transfer_delivery_migration.py"
   - "services/worker/src/ge_worker/billing_job.py"
-  - "services/worker/src/ge_worker/billing_sync.py"
   - "services/worker/src/ge_worker/lost_launches.py"
   - "services/worker/src/ge_worker/metering.py"
-  - "services/worker/src/ge_worker/usage_allocate.py"
-  - "services/worker/src/ge_worker/usage_backfill.py"
   - "services/worker/tests/test_billing_job.py"
-  - "services/worker/tests/test_billing_sync.py"
   - "services/worker/tests/test_compute_metering_batch.py"
   - "services/worker/tests/test_metering_shadow_charges.py"
-  - "services/worker/tests/test_price_catalog_sync.py"
-  - "services/worker/tests/test_usage_allocate.py"
-  - "services/worker/tests/test_usage_backfill.py"
   - "infra/control-plane/dev/billing_export.tf"
   - "infra/control-plane/dev/billing_job.tf"
   - "infra/control-plane/dev/main.tf"
@@ -198,7 +191,7 @@ The address is the one optional part. With no price row the attempt is priced wi
 missing core, RAM, disk or GPU price still leaves it unpriced. The estimate charges the list price
 from the first hour and does not pass on the Catalog's 744 free hours a month. Left out, each with
 its reason: Cloud Run lanes (no VM), review runners (platform cost class, not attempts),
-`usage_backfill` history (no record of an address), and `write_estimates` for attempts priced late
+rebuilt history (no record of an address), and attempts a billing pass prices late
 (the attempt row has no address column).
 
 `SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
@@ -272,9 +265,8 @@ With no compute policy bound (STA-1061 slice 1.6), `_launch_rates` returns `(Non
 so the attempt is stored with no rates, and `record_close` stores the close, its payer and its
 measurement but no estimate, ledger entry or Stripe delivery. The payer still comes from the
 public rule.
-Public reconciliation and backfill (`write_estimates`, the billing job) stay outside
-this seam until STA-1061 removes them, so a build that runs them can still price such an
-attempt later.
+Since slice 1.10 nothing in this repository prices such an attempt later; the pass of a build
+that has one still can.
 
 A close carries what the attempt used when its lane measured it. With a policy bound,
 `record_launch` fixes
@@ -284,7 +276,7 @@ and `charge_micros_per_second` stays NULL if no markup row is in effect then, wi
 later markup because attempts are append-only) on the `compute_usage_attempts` row, so a mid-run
 price change never reprices a running attempt. A launch may name optional `rates_at` to read its
 rates at that instant instead of `started_at`; its running window still starts at `started_at`. An
-attempt with no stored rate that `write_estimates` prices later uses `started_at`'s bill day. When
+attempt with no stored rate that a billing pass prices later uses `started_at`'s bill day. When
 `record_close` closes an attempt that carries a stored rate, the policy appends its pre-markup `estimate`
 row to `compute_usage_amounts` in the same transaction (booked to the first open month, without
 reading `compute_prices`, `price_ids` left NULL), which immediately wakes `queue:compute-usage` to
@@ -394,6 +386,8 @@ Run as built here it exits 1 with `this build has no billing pass`, so the execu
 the "GE billing pass failed" alert emails. A build that has a pass replaces the module's last two
 lines when its image is built (`_HOSTED_LAUNCHERS` in `scripts/build_hosted_image.py`), and
 brings the catalog price sync, the statement limit and the cost-jump report described below.
+Since slice 1.10 the bill import, the estimates, the split and the history rebuild are that
+build's too, so the functions this section names are not in this repository.
 
 The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs daily at
 00:30 UTC from Cloud Scheduler with its own CPU and connections. The rest of this section
@@ -622,10 +616,11 @@ waits: its lag is the consumer's normal processing time, plus any outage and sta
 There is no fixed upper bound when the worker is unavailable or repeatedly fails.
 The Zero reader keeps already stored months visible through that lag.
 
-`uv run python -m ge_worker.usage_backfill` rebuilds history from 2026-08-01 with the
-live keys, so it is safe to rerun; its records say what history could not.
+A build with a billing pass can also rebuild history from 2026-08-01 with the live keys, so
+that is safe to rerun; its records say what history could not. This repository's own
+`ge_worker.usage_backfill` went in STA-1061 slice 1.10.
 
-Task QA backfill requires a broker heartbeat for the latest generation. A new
+That rebuild's Task QA step requires a broker heartbeat for the latest generation. A new
 generation clears the prior heartbeat; an execution name, terminal timestamp or
 usage record written before `:run` alone cannot prove runtime. Without a heartbeat,
 backfill leaves the attempt for the provider close and may leave it open if that
