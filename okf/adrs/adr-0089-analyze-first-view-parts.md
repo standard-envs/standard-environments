@@ -79,9 +79,10 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
    queries exclude instead: every other part but the cells and the page evidence, so a section
    stored later reaches a page without a change to Zero. `publicView` carries the judge
    pairing whole, as `publicSelection` does.
-8. **The page asks for the later parts when a card that needs them comes within one screen
-   height of the screen.** Those are the two By task cards, Tools called and the tasks under Where to look;
-   until then each shows one loading line. A page that has drawn a board's values asks for the
+8. **The page asks for the later parts when a card that needs them comes within 1,300 px of
+   the screen.** Those are the two By task cards, Tools called and the tasks under Where to look;
+   until then each shows one loading line. The distance is in pixels, not screen heights, so a
+   taller window asks no further ahead. A page that has drawn a board's values asks for the
    next build's at once, and keeps the old board on screen until they match. Later parts that
    are missing or do not match for 3 seconds send the page to the REST board, reported as a
    fallback with the reason `mismatch` when the digest was the cause.
@@ -116,9 +117,15 @@ published columns are the same.
 - A reader receives the later parts only on nearing them. In Chromium on a local stack at
   50 Mbps with 20 ms added each way, on a synthetic board of that size (2026-12-23, medians of
   6 loads of each page), the first cards showed after 1,288 ms against 2,788 ms, with 3.0 MB
-  received against 35.8 MB. The later parts add 5.7 MB. Scrolling straight to By task showed
-  its loading line for 116 ms, and not at all with no limit on the link. Starting 400 px ahead
-  instead, the line showed for 517 ms (4 loads). Hosted times are not measured.
+  received against 35.8 MB. The later parts add 5.7 MB. Scrolling straight to By task, on a
+  page that asked one screen height ahead, showed its loading line for 116 ms, and not at all
+  with no limit on the link. On a page that asked 400 px ahead it showed for 517 ms (4 loads).
+- On the released page (2026-12-23, RandomBench's Model groups board, a 720 px window, 3 loads
+  each), scrolling at about 1,000 px/s showed By task's loading line for a median of 768 ms when
+  the page asked one screen height ahead (658 px) and for 0 ms at twice that. The values took
+  1.0 to 1.5 s from one screen away to drawn (6 loads at a slower scroll), so a faster scroll, or a
+  sector link that jumps to the card, can still show the line. A reader who stops up to 1,300 px
+  short of a card loads the later parts without seeing it.
 - The one-time rebuild withdraws each public board's shared answer until the worker grants it
   again, as every rebuild that changes a part does
   ([ADR-0061](adr-0061-public-analyze-boards.md)). The last key added to every board marked

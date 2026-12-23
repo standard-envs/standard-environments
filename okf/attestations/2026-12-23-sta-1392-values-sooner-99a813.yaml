@@ -1,0 +1,13 @@
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "claude/sta-1392-values-sooner"
+  at: "2026-12-23T05:27:23.274854Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after the last edit. Decision 8 and the new consequence were checked against useNearScreen, VALUES_AHEAD and LaterLine in later-values.tsx and against the live rounds of 2026-12-23. Decisions 1 to 7, the release table, the alternatives and the other figures were read, not checked against the code again."
+  details: "The page asks for the later parts 1,300 px ahead of the screen instead of one screen height, with the live figures behind the number."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1392-values-sooner"
+  at: "2026-12-23T05:27:25.903701Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md changed one distance (1,300 px instead of one screen height). Searched the whole file with grep -i for screen height, 1,300, loading line, LaterLine, useNearScreen, IntersectionObserver, task_values, first_view, publicValues, later parts, By task and analyze-board: only its frontmatter source and one line on converting a round match, and neither says when values load. The rest was not read."
