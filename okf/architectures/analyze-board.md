@@ -2050,7 +2050,26 @@ The SE Analyze tab of a custom benchmark follows the same grouping and lists the
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
 refresh it on a matching definition notice or a leaderboard rebuild. They subscribe to both
 notices with the model summary, and a cold first read of either waits for that stream's ready
-([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)). In both groupings, custom
+([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)). Since 2026-12-23 (STA-1034)
+Model groups Metrics, on custom benchmarks and datasets, opens the board from the setup's
+stored page in Zero while that read is pending. The stored page supplies the group ids,
+names and default lineup. It carries no trials, so Task QA previews, SE Analyze and launches still
+wait for a REST answer, which replaces it. A viewer Zero holds no page for waits for REST,
+and a REST failure or refusal hides the board until REST answers. On a custom
+benchmark, [Task QA](task-qa.md) finishes a lineup left before the REST rows arrive, as it
+does under Standard. Analyze reads every saved model group: whole from Zero's stored page, and
+from REST in pages of 500 until it has `total` (`fetchEveryModelGroup`). It accepts the list only
+when every group is there once and all pages agree on `total`, revision and calculation time. If a
+rebuild or a score change moves the pages apart between two of those reads, the read fails and the
+query client's one retry reads the list again. A second change hides the board behind "The model
+groups changed while they were loading. Try again." The list is read again on a rebuild notice, a
+Refresh, or the live stream's next heartbeat, which re-reads every failed read
+([live events](live-events.md)). An answer calculated live has no calculation time. If scores change
+between its pages and no group changes page, the list is whole but its scores and ranks come from two
+moments, until the rebuild's notice reads it again. Only a setup of more than 500 groups can meet
+this. The Leaderboard tab pages them 50 at a time.
+If a custom benchmark's saved lineup names a group the stored page lacks, "Load the remaining
+pages" shows until REST answers. In both groupings, custom
 SE Analyze shows a launch control to an operator or to the submitter of every run the row
 pools, including the runs behind graded attempts from incomplete rounds. Mixed or unknown
 submitters withhold the launch control. Authorized report controls use the report's own

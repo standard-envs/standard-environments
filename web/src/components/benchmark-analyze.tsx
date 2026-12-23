@@ -2,8 +2,8 @@
 
 import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { useLeaderboardRestEnabled, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import Link from "next/link";
@@ -15,7 +15,7 @@ import { CardChoices } from "@/components/analyze-board/card-choices";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
 import { GroupingControl, ModelGroupControls, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
-import { fetchModelGroupPage, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
+import { fetchEveryModelGroup, modelGroupKey, modelGroupScopes, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
 import { buildExport } from "@/data/analysis-export";
 import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
@@ -648,15 +648,23 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     canEdit: canEditGroups, showEditing: !modelView, enabled: standardComparisonEnabled(followsGrouping, modelDeciding, modelRows), completeEvidence: custom, keepComparisonFocus, openOnResults: true, onCreateModelGroup: grouping.createModelGroup });
   const modelBoardShown = modelMetrics && modelRows;
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
-  const modelPageKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"];
+  const modelOwnerKey = modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience);
+  const modelPageKey = [...modelOwnerKey, "analyze-rows"];
   // A summary cached by the Leaderboard tab enables this read at mount, so it too waits for the stream (ADR-0049).
   const readModelRows = useLeaderboardRestEnabled({ key: hashKey(modelPageKey), subject: liveSubject.leaderboard(source.id),
     scope: hashKey(modelPageKey), selection: settingsId, enabled: modelRows, eligible: true, hasRow: false });
   const modelPage = maskRefusedQueryResult(client, modelPageKey, useQuery({
     queryKey: modelPageKey,
-    queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal),
+    queryFn: ({ signal }) => fetchEveryModelGroup(ownerKind, source.id, grouping.audience, signal),
     enabled: readModelRows, refetchOnWindowFocus: false,
   }));
+  // Metrics opens from the setup's stored page while REST gathers its rows' trials, as Standard's `split` does;
+  // rows REST ever refused or failed, here or on the Leaderboard tab, wait for REST alone.
+  // Review finding (`modelPage.data` readers go empty while the board shows) shown invalid: Metrics reads it
+  // for the Task QA handoff, which must wait, and the group list's effort names, which waited before too.
+  const storedRefused = useQueryScopeAccessRefused(modelGroupScopes.page(modelOwnerKey));
+  const modelSplit: ModelGroupPage | undefined = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: custom ? "benchmark" : "dataset", limit: Infinity },
+    modelBoardShown && modelPage.isPending && !modelPage.errorUpdateCount && !storedRefused).page;
   // Subscribed with the summary, so the ready that releases the summary already covers this page.
   // Completion can arrive before the definition read's Building response.
   // Review finding shown invalid: AnalyzeBoard refetches status when its delivered
@@ -668,14 +676,14 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     modelSubjects && modelDefinitionSubject(ownerKind, source.id, identity.userId ?? "", grouping.audience),
     (modelSubjects || awaitingSetup) && liveSubject.leaderboard(source.id),
   ], modelPageKey);
-  // Review (PR 1446, groups past the first page): this reads the first 50-row page; production's
-  // only setup held 5 groups on 2026-11-03, so every saved group is on it.
+  // Review (PR 1446, groups past the first page): both reads hold every saved group, however many pages REST takes.
   // Task QA and GE Analyze name a model group by its id; the stored board names one by a short key, its saved name and `group_id`.
   // Review (PR 1446, duplicate names): a name maps to one id because validate_model_settings refuses
   // case-folded repeats in a setup at every save route; production held 5 groups, 0 repeats, on 2026-11-03.
-  // A board stored before `group_id` is matched by name through the model page, so the board draws once that page has loaded.
-  const modelBoard = modelBoardShown && modelPage.isSuccess;
-  const groupIds = useMemo(() => new Map((modelPage.data?.items ?? []).map((row) => [row.model_group_name, row.model_group_id])), [modelPage.data]);
+  // A board stored before `group_id` is matched by name through the model page, so the board draws once that page has loaded, from Zero or REST.
+  const modelBoard = modelBoardShown && (modelPage.isSuccess || !!modelSplit);
+  const namedPage = modelPage.data ?? modelSplit;
+  const groupIds = useMemo(() => new Map((namedPage?.items ?? []).map((row) => [row.model_group_name, row.model_group_id])), [namedPage]);
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.group_id ?? (c.name ? groupIds.get(c.name) : undefined); return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
   const rowsRead = modelRows ? modelPage : group.query;
   const rowsPage = rowsRead.data;
@@ -703,9 +711,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const rowsBuilding = custom ? !!rowsPage?.building : Boolean(roundsPage?.building);
   const groupRows = useMemo(() => modelRows ? modelPage.data && rowCandidates({ grouping: "models", page: modelPage.data })
     : group.query.data && rowCandidates({ grouping: "standard", page: group.query.data }), [modelRows, modelPage.data, group.query.data]);
+  // Stored rows name the lineup only: they hold no trials for Task QA or a launch.
+  const lineupRows = useMemo(() => groupRows ?? (modelSplit && rowCandidates({ grouping: "models", page: modelSplit })), [groupRows, modelSplit]);
   const list = custom ? { data: groupRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch }
     : { data: datasetRows, isPending: runList.isPending || roundsPending, error: runList.error ?? roundsError, refetch: /** Refresh run groups and, during REST fallback, the dataset snapshot. */ () => Promise.all([runList.refetch(), datasetRounds.refetch()]) };
-  useMarkContent(!modelDeciding && (split !== undefined || rowsPage !== undefined || list.data !== undefined));
+  useMarkContent(!modelDeciding && (split !== undefined || modelSplit !== undefined || rowsPage !== undefined || list.data !== undefined));
   const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
   // and a source change, edited group or Refresh starts over so dropped rows are not kept.
@@ -746,20 +756,21 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Each grouping keeps its ticked rows in its own field; Task QA and launches default to the first row.
   const rowField = GROUPING_ROWS[modelRows ? "models" : "standard"].field;
   const savedRows = params.getAll(rowField).filter(Boolean);
-  const askedRows = modelRows && groupRows ? savedRows.map((id) => savedGroupRowId(id, groupRows)) : savedRows;
+  const askedRows = modelRows && lineupRows ? savedRows.map((id) => savedGroupRowId(id, lineupRows)) : savedRows;
   const splitRows = split && [...split.items, ...split.incomplete].map((row) => GROUPING_ROWS.standard.rowId(row.configuration_id));
   // A saved group not run yet has no attempts to hand over, so the default skips it.
   const candidates = modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data;
   let asked: string[];
   if (params.has(rowField)) asked = askedRows;
   else if (splitRows) asked = splitRows.slice(0, 1);
+  else if (modelSplit) asked = modelSplit.items.filter((row) => row.evidence_count ?? row.evidence.length).slice(0, 1).map((row) => GROUPING_ROWS.models.rowId(row.model_group_id));
   else if (datasetCandidatesPending) asked = [];
   else asked = (candidates ?? []).slice(0, 1).map((c) => c.id);
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
   // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
   const selected = customBoard ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : asked;
   // With nothing chosen the board opens on every row the group holds (STA-1233); `selected` stays for the rest.
-  const boardLineup = params.has(rowField) ? selected : splitRows ?? (groupRows ?? []).map((c) => c.id);
+  const boardLineup = params.has(rowField) ? selected : splitRows ?? (lineupRows ?? []).map((c) => c.id);
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   /** The run ids a run candidate names, or every run a model row pools. */
   const runsOf = (c: Candidate) => c.children ? c.children.flatMap((run) => runId(run) ?? []) : runId(c) ? [runId(c)!] : [];
@@ -776,6 +787,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const page = rowsPage;
   const allPagesLoaded = page && paged.key === pagesKey && Array.from({ length: Math.ceil(page.total / page.limit) }, (_, index) => index * page.limit).every((offset) => paged.pages.has(offset));
   const unresolvedSelection = custom && selected.some((id) => !available.some((candidate) => candidate.id === id)) && !allPagesLoaded;
+  // The stored page may lack a saved lineup's group; then the status line stays until REST answers.
+  const storedLineup = !!modelSplit && selected.every((id) => lineupRows?.some((row) => row.id === id));
   // Rows ticked on pages not loaded yet still count as selected.
   const selectionCount = unresolvedSelection ? selected.length : available.length;
   const options = useQuery(launchOptionsQuery(identity.userId, identity.role));
@@ -862,7 +875,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const metricsOffset = split?.offset && split.items.some(row => selected.includes(GROUPING_ROWS.standard.rowId(row.configuration_id)))
     ? split.offset : undefined;
   const draft = split ? JSON.stringify({ grouping: "standard", group_id: standardGroup,
-    partition_id: split.partition_id ?? null, revision: split.revision, candidate_ids: selected, analysis_ids: [], urlRows, opened, metricsPage: group.live.row?.pageId, metricsOffset }) : null;
+    partition_id: split.partition_id ?? null, revision: split.revision, candidate_ids: selected, analysis_ids: [], urlRows, opened, metricsPage: group.live.row?.pageId, metricsOffset })
+    : custom && modelSplit ? JSON.stringify({ grouping: "models", group_id: null, partition_id: null, revision: modelSplit.revision, candidate_ids: selected, analysis_ids: [] }) : null;
   const reserved = useRef<{key: string; value?: string} | null>(null);
   useEffect(/** Reserve early picks for Task QA, then publish attempts only if this selection still owns the handoff. */ () => {
     if (draft) {
@@ -1059,7 +1073,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {ownership.error ? <p role="alert">Could not check run ownership. {ownership.error.message}</p> : null}
     {standardList && list.data?.length === 0 ? rowsBuilding ? <p role="status">{BUILDING_PAGE}</p>
       : <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
-    {unresolvedSelection && !split ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
+    {unresolvedSelection && !split && !storedLineup ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
 
     {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId}
       onView={/** Open this row's report in the current setup. */ (id) => setViewed({ id, key: viewKey })}

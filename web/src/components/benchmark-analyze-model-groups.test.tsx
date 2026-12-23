@@ -12,9 +12,16 @@ import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
 import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { pageReplica } from "@/lib/zero-leaderboard-page.test-support";
+import { modelGroupKey, modelGroupScopes } from "@/data/leaderboard-model-groups";
+import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
+import { createQueryClient } from "@/lib/query-client";
+import { observeQueryCacheRefusals } from "@/lib/zero-revocation-gate";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
+import { useQaAnalyzeSelection } from "@/data/task-qa-analyze";
+import * as qa from "@/data/task-qa-client";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 
@@ -133,6 +140,12 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     settle();
     await screen.findByText(/when this setup's scores last changed/);
   },
+  "REST rows pending, stored page shown": /** Draw the board from Zero alone. */ async () => { holdModelRows(); mount("custom"); await expectBothLineup(); },
+  "REST rows pending, no stored page": /** Leave the page waiting on REST. */ async () => {
+    const { reads } = holdModelRows("custom", false);
+    mount("custom");
+    await waitFor(() => expect(reads).toHaveLength(1));
+  },
 };
 
 it("has an arrangement for every benchmark-analyze-model-groups row of the mark table", () => {
@@ -204,6 +217,38 @@ it("shows Standard, saying why, when Model groups is chosen but no group is save
   expect(await screen.findByText("No model groups are saved for this benchmark yet; showing Standard groups.")).toBeInTheDocument();
   expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
   expect(statusSources().every((source) => !("settingsId" in source))).toBe(true);
+});
+
+/** Open Analyze on both model groups under the app's own retry rule, one group to a page; *calculation* numbers each read's page. */
+function openPagedModels(calculation: (read: number) => number) {
+  remember("custom", "models");
+  window.history.replaceState(null, "", `/?view=analyze&${new URLSearchParams([EARLY, LATE].map((id) => [GROUPING_ROWS.models.field, GROUPING_ROWS.models.rowId(id)]))}`);
+  withSetup();
+  const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
+  const offsets: number[] = [];
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => {
+    if (!/\/leaderboard\/model-groups\?/.test(path)) return answered(path, init);
+    const offset = Number(new URLSearchParams(path.split("?")[1]).get("offset")), page = modelPage();
+    offsets.push(offset);
+    return { ...page, limit: 1, offset, computed_at: `2026-12-23T18:0${calculation(offsets.length)}:00Z`, items: page.items.slice(offset, offset + 1) };
+  });
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+  mount("custom", client);
+  return offsets;
+}
+
+it("hands over every model group on the one retry when a rebuild replaces the page between two reads", async () => {
+  const offsets = openPagedModels((read) => Math.min(read, 2));
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`, `group:${LATE}`] }));
+  expect(offsets).toEqual([0, 1, 0, 1]);
+});
+
+it("says the model groups changed, and stops reading, when rebuilds keep replacing the page", async () => {
+  const offsets = openPagedModels((read) => read);
+  expect(await screen.findByText("The model groups changed while they were loading. Try again.")).toHaveAttribute("role", "alert");
+  expect(offsets).toEqual([0, 1, 0, 1]);
+  expect(handoff()).toBeNull();
 });
 
 /** The fallback's Standard handoff records that Model groups was chosen, so Task QA keeps it under that grouping. */
@@ -483,6 +528,231 @@ it("opens a dataset's model board on every group, while its SE Analyze still pic
   expect(screen.getAllByRole("radio", { name: /^Baseline /, checked: true })).toHaveLength(1);
   await user.click(run);
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(1));
+});
+
+/** Serve the setup's page from Zero, its trials kept apart as the replica holds them, while each REST rows read waits. */
+function holdModelRows(kind: "custom" | "dataset" = "custom", stored = true, page = modelPage()) {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  serveModelBoard();
+  remember(kind, "models");
+  const reads: PromiseWithResolvers<object>[] = [];
+  withSetup({ audience: kind === "custom" ? "custom" : "public" });
+  const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Hold each rows read and answer the rest. */ async (path, init) => {
+    if (!/\/leaderboard\/model-groups\?/.test(path)) return answered(path, init);
+    reads.push(Promise.withResolvers<object>());
+    const limit = Number(new URLSearchParams(path.split("?")[1]).get("limit"));
+    return reads.at(-1)!.promise.then(/** Cut the rows to the asked limit, as the API does. */ (answer) => ({ ...answer, limit, items: (answer as typeof page).items.slice(0, limit) }));
+  });
+  const parted = (rows: typeof page.items) => rows.map(/** Leave the row its trials' count and reference. */ ({ evidence, ...row }) => ({ ...row, evidence_count: evidence.length, evidence_part: "part" }));
+  const row = { settingsId: SETUP, page: { ...page, items: parted(page.items), incomplete: parted(page.incomplete), evidence_board_id: FIRST }, pageId: SETUP, pageOrders: {}, scoresUpdating: false, scoresStale: false, computedAt: 1000 };
+  const table = kind === "custom" ? "analyze_model_stats" : "analyze_dataset_model_stats";
+  synced.zero = pageReplica(/** Answer only this owner's table. */ (args) => stored && "table" in args && args.table === table ? row : undefined);
+  return { page, reads };
+}
+
+it.each(["custom", "dataset"] as const)("draws a %s's model board from its stored page while the REST rows are pending", /** Only a custom benchmark hands its rows' trials to Task QA. */ async (kind) => {
+  window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? "&leaderboard_models_audience=public" : ""}`);
+  const { page, reads } = holdModelRows(kind);
+  mount(kind);
+  await expectBothLineup();
+  expect(screen.queryByText("Loading stored statistics…")).not.toBeInTheDocument();
+  expect(reads).toHaveLength(1);
+  expect(handoff()).toBeNull();
+  await act(async () => reads[0]!.resolve(page));
+  if (kind === "custom") await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`], evidence_digest: digestOf([groupPage.items[0]]) }));
+  await expectBothLineup();
+  if (kind === "dataset") expect(handoff()).toBeNull();
+  if (kind === "dataset") expect(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}:pending`)).toBeNull();
+  expect(reads).toHaveLength(1);
+});
+
+/** Task QA's own handoff reader under Model groups, mounted in Analyze's place. */
+function QaSelection() {
+  const read = useQaAnalyzeSelection("dev-contributor", FIRST, true, true);
+  return <>
+    <output>{!read.selected ? "None" : read.error?.message ?? (read.isPending ? "Resolving" : "Preview")}</output>
+    {read.error && <button onClick={/** Ask for the rows again. */ () => void read.refetch()}>Retry</button>}
+  </>;
+}
+
+/** Change the lineup over the stored page if *change* does, then open Task QA before Analyze's REST rows arrive. */
+async function openQaEarly(page = modelPage(), change?: () => void) {
+  const { reads } = holdModelRows("custom", true, page);
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({ task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: [] });
+  const view = mount("custom");
+  await expectBothLineup();
+  change?.();
+  expect(reads).toHaveLength(1);
+  view.rerender(<QaSelection />);
+  await waitFor(/** Task QA asks for the rows itself. */ () => expect(reads).toHaveLength(2));
+  expect(screen.getByText("Resolving")).toBeInTheDocument();
+  expect(preview).not.toHaveBeenCalled();
+  return { reads, preview };
+}
+
+/** The request Task QA sends for these saved groups and graded rows. */
+const modelRequest = (groups: string[], rows: typeof groupPage.items) => [`/benchmarks/${FIRST}/analyze-context`, "POST", { grouping: "models", group_id: null, partition_id: null,
+  revision: "sha256:models-revision", candidate_ids: groups.map((id) => `group:${id}`), analysis_ids: [], evidence_digest: digestOf(rows) }, expect.any(AbortSignal)];
+
+/** The page with its first saved group not run yet, listed again in `incomplete` as the server does. */
+function unrunPage() {
+  const page = modelPage();
+  const unrun = { ...page.items[0], mean_score: null as never, completed_rounds: 0, covered_tasks: 0, evidence: [] };
+  return { ...page, items: [page.items[1], unrun], incomplete: [unrun] as never[] };
+}
+
+it("hands Task QA the lineup changed over the stored model page when Analyze closes before the REST rows", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const page = modelPage();
+  const { reads, preview } = await openQaEarly(page, /** Take the first group off. */ () => fireEvent.click(screen.getByRole("button", { name: /Remove .*Early window/ })));
+  await act(async () => reads[1]!.resolve(page));
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(...modelRequest([LATE], [groupPage.items[1]]));
+  expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${LATE}`] });
+});
+
+it("hands Task QA the first model group with graded attempts when Analyze closes before the REST rows", /** The stored page counts each group's attempts, so its default skips a group not run yet as the REST rows do. */ async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const page = unrunPage();
+  page.items.reverse();
+  const { reads, preview } = await openQaEarly(page);
+  await act(async () => reads[1]!.resolve(page));
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(...modelRequest([LATE], [groupPage.items[1]]));
+});
+
+it("keeps a ticked model group with no attempts in the handoff Task QA finishes", /** Analyze's own handoff keeps it too, and the server adds nothing for it. */ async () => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${EARLY}&model_lineup=group:${LATE}`);
+  const page = unrunPage();
+  const { reads, preview } = await openQaEarly(page);
+  await act(async () => reads[1]!.resolve(page));
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(...modelRequest([EARLY, LATE], [groupPage.items[1]]));
+});
+
+it.each([
+  ["another revision", { revision: "sha256:later" }],
+  ["a building page", { building: true }],
+  ["a group missing", { items: modelPage().items.slice(1), total: 1 }],
+  ["fewer attempts than it counts", { items: modelPage().items.map((row) => ({ ...row, evidence_count: row.evidence.length + 1 })) }],
+])("leaves an early model handoff unresolved when Task QA reads %s", async (_label, change) => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const page = modelPage();
+  const { reads, preview } = await openQaEarly(page);
+  await act(async () => reads[1]!.resolve({ ...page, ...change }));
+  expect(await screen.findByText("Open Analyze to resolve the selected model groups.")).toBeInTheDocument();
+  expect(preview).not.toHaveBeenCalled();
+  expect(handoff()).toBeNull();
+});
+
+it("shows Task QA's refused read of an early model handoff, and asks again on Retry", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const page = modelPage();
+  const { reads, preview } = await openQaEarly(page);
+  await act(async () => reads[1]!.reject(new CustomBenchmarkRequestError("Refused", 403)));
+  await screen.findByText("Refused");
+  expect(preview).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(reads).toHaveLength(3));
+  await act(async () => reads[2]!.resolve(page));
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(...modelRequest([EARLY], [groupPage.items[0]]));
+});
+
+it("keeps a saved lineup over the stored page, and hands Task QA its trials once REST answers", /** The lineup was saved with the board's key, which the stored page's names resolve. */ async () => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:c${LATE.slice(0, 8)}`);
+  const { page, reads } = holdModelRows();
+  mount("custom");
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  expect(await within(lineup).findByRole("button", { name: /Remove .*Late window/ })).toBeInTheDocument();
+  expect(within(lineup).queryByRole("button", { name: /Remove .*Early window/ })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Load the remaining pages/)).not.toBeInTheDocument();
+  expect(handoff()).toBeNull();
+  await act(async () => reads[0]!.resolve(page));
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${LATE}`], evidence_digest: digestOf([groupPage.items[1]]) }));
+});
+
+/** Fifty-one saved groups with the late one last, *finished* or listed again in `incomplete` as the server does. */
+function fiftyOneGroups(finished: boolean) {
+  const page = modelPage();
+  const [early, late] = page.items;
+  const last = finished ? late : { ...late, completed_rounds: 0, covered_tasks: late.task_count - 1 };
+  const between = Array.from({ length: 49 }, (_, i) => ({ ...early, model_group_id: `cccccccc-cccc-4ccc-8ccc-${String(i).padStart(12, "0")}`, model_group_name: `Between ${i}` }));
+  return { ...page, total: 51, items: [early, ...between, last], incomplete: (finished ? [] : [last]) as never[] };
+}
+
+it("says a saved lineup is unresolved while the model rows load when the stored page lacks its group", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${SETUP}`);
+  const { page, reads } = holdModelRows();
+  mount("custom");
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.getByText(/Load the remaining pages/)).toBeInTheDocument();
+  await act(async () => reads[0]!.resolve(page));
+  await waitFor(() => expect(screen.queryByText(/Load the remaining pages/)).not.toBeInTheDocument());
+});
+
+it.each([["finished", true], ["unfinished", false]] as const)("hands Task QA a saved lineup's %s 51st group", async (_label, finished) => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${LATE}`);
+  const { page, reads } = holdModelRows("custom", true, fiftyOneGroups(finished));
+  mount("custom");
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.queryByText(/Load the remaining pages/)).not.toBeInTheDocument();
+  await act(async () => reads[0]!.resolve(page));
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${LATE}`], evidence_digest: digestOf([groupPage.items[1]]) }));
+  expect(screen.queryByText(/Load the remaining pages/)).not.toBeInTheDocument();
+});
+
+it.each([["finished", true], ["unfinished", false]] as const)("hands Task QA a %s 51st group when Analyze closes before the REST rows", async (_label, finished) => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${EARLY}&model_lineup=group:${LATE}`);
+  const page = fiftyOneGroups(finished);
+  const { reads, preview } = await openQaEarly(page);
+  await act(async () => reads[1]!.resolve(page));
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(...modelRequest([EARLY, LATE], groupPage.items.slice(0, 2)));
+});
+
+it("waits for the REST rows when the reader has no stored model page", /** Zero answers that it holds no page. */ async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const { page, reads } = holdModelRows("custom", false);
+  mount("custom");
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await drawn(/** Let Zero's answer arrive. */ () => Promise.resolve());
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
+  await act(async () => reads[0]!.resolve(page));
+  await expectBothLineup();
+});
+
+it("keeps the stored model page hidden after the Leaderboard tab's read of it was refused", /** Zero can still hold a page REST refused; Analyze's own REST answer shows it again. */ async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const { page, reads } = holdModelRows();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  observeQueryCacheRefusals(client);
+  const scope = modelGroupScopes.page(modelGroupKey("custom", PRESETS.contributor.userId, FIRST, "custom"));
+  await client.fetchQuery({ queryKey: [...scope, { offset: 0 }], queryFn: /** Refuse the page. */ () => Promise.reject(new CustomBenchmarkRequestError("Refused", 403)) }).catch(/** The refusal is the arrangement. */ () => undefined);
+  mount("custom", client);
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await drawn(/** Let the stored page and its board arrive. */ () => Promise.resolve());
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
+  await act(async () => reads[0]!.resolve(page));
+  await expectBothLineup();
+});
+
+it("hides the stored model page once REST refuses the rows, also while they are asked for again", /** A second ask is pending again, which alone would show the stored page. */ async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const { page, reads } = holdModelRows();
+  mount("custom");
+  await expectBothLineup();
+  await act(async () => reads[0]!.reject(new CustomBenchmarkRequestError("Rows refused", 409)));
+  expect(await screen.findByText("Rows refused")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
+  await act(async () => reads[1]!.resolve(page));
+  await expectBothLineup();
 });
 
 it("lists the model groups on the SE Analyze tab under Model groups, with the grouping switch", async () => {

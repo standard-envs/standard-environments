@@ -103,10 +103,25 @@ export async function saveModelGroupSettings(ownerKind: GroupOwnerKind, ownerId:
 // These pages stay in memory with every benchmark read.
 // The shared query client holds them, and the API admits one read per user and four per process.
 /** Read every saved group with completed rounds, partial coverage and original evidence. */
-export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, offset: number, sort: readonly string[], signal?: AbortSignal) {
-  const params = new URLSearchParams({ limit: "50", offset: String(offset) });
+export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, offset: number, sort: readonly string[], signal?: AbortSignal, limit = 50) {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (sort.length) params.set("sort", sort.join(","));
   return modelGroupPageSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "", params), { signal }));
+}
+
+/** Read every saved group for Analyze and Task QA in the API's largest pages. A list that misses or repeats a group, or joins pages of another
+ *  `total`, revision or calculation time, throws, and the query's own retry reads again. Live pages carry no time: their scores may be moments apart. */
+export async function fetchEveryModelGroup(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, signal?: AbortSignal): Promise<ModelGroupPage> {
+  const page = await fetchModelGroupPage(ownerKind, ownerId, audience, 0, [], signal, 500);
+  const items = [...page.items], changed = "The model groups changed while they were loading. Try again.";
+  while (items.length < page.total) {
+    const next = await fetchModelGroupPage(ownerKind, ownerId, audience, items.length, [], signal, 500);
+    if (!next.items.length || next.total !== page.total || next.revision !== page.revision || next.computed_at !== page.computed_at) throw new Error(changed);
+    items.push(...next.items);
+  }
+  // A score that moves a group across a page edge repeats one group and drops another.
+  if (new Set(items.map((row) => row.model_group_id)).size !== page.total) throw new Error(changed);
+  return { ...page, items, limit: Math.max(page.limit, items.length) };
 }
 
 /** Preview unsaved membership and rules without changing either saved leaderboard. */

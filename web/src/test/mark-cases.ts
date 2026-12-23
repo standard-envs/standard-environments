@@ -105,6 +105,8 @@ export const MARK_CASES: MarkCase[] = [
   { page: "benchmark-analyze", state: "run list read, rows pending", marks: 1 },
   { page: "benchmark-analyze-model-groups", state: "Model groups choice not settled, Standard rows not read", marks: 0 },
   { page: "benchmark-analyze-model-groups", state: "Model groups choice settled", marks: 1 },
+  { page: "benchmark-analyze-model-groups", state: "REST rows pending, stored page shown", marks: 1 },
+  { page: "benchmark-analyze-model-groups", state: "REST rows pending, no stored page", marks: 0 },
   // Review (STA-1061), shown invalid: these rows stay because a build that registers the page reads them in its own test.
   { page: "settings-compute-usage", state: "months pending", marks: 0 },
   { page: "settings-compute-usage", state: "months read failed", marks: 0 },

@@ -5,7 +5,7 @@ description: "Visible cold reads can wait up to one second for live subscription
 resource: "web/src/lib/zero-leaderboard-page.ts"
 tags: [adr, leaderboard, zero, live-events]
 status: stable
-timestamp: "2026-12-22"
+timestamp: "2026-12-23"
 sources:
   - "web/src/lib/zero-leaderboard-page.ts"
   - "web/src/lib/live-events.tsx"
@@ -32,6 +32,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1352"
   - "https://linear.app/standard-environments/issue/STA-1353"
   - "https://linear.app/standard-environments/issue/STA-1433"
+  - "https://linear.app/standard-environments/issue/STA-1034"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -162,6 +163,22 @@ On a visible cold open from this split page, the first board status read
 waits up to one second for `benchmark_analyses` on the current stream.
 Otherwise the first ready frame can repeat the read. The subscription
 still catches up after a late ready and follows later report changes.
+
+## Model groups Metrics (2026-12-23)
+
+Metrics under Model groups opens the same way on custom benchmarks and datasets
+([STA-1034](https://linear.app/standard-environments/issue/STA-1034)). Once the
+summary names the setup, Metrics reads that setup's stored page from Zero and
+draws the board from it. The REST rows keep their own wait and still supply the
+trials for Task QA, SE Analyze and launches. A viewer with no stored page waits
+for REST as before. If the REST read fails or is refused, the board goes, and
+only a REST answer brings it back.
+
+On a custom benchmark, a lineup left before the REST rows arrive reaches Task QA
+as it does under Standard. Metrics reserves the groups with the stored page's
+revision. If Analyze closes first, Task QA reads every model group over REST and
+takes the reserved groups only when the revision matches. Dataset Analyze has no
+Task QA handoff, so it reserves nothing.
 
 ## The stored row's first delivery (2026-12-17)
 

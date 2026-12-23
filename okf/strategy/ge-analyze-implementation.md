@@ -1336,7 +1336,7 @@ ids in the boards' order of a task's repeats, without other judges' gradings. Ex
 their configuration ahead of `requested`, so pooled harness versions stay one series.
 A row's snapshot is cached in the browser until its trial list changes (an Export snapshot also until the board's `computed_at` changes).
 Standard follows Zero's stored row. Analyze reads the active Model rows over REST on a matching definition notice
-or the owner's leaderboard completion event.
+or the owner's leaderboard completion event. Model groups Metrics draws from Zero's stored page until those rows arrive (2026-12-23).
 On the SE Analyze tab (2026-10-18) each model row launches and shows its own analyses with no
 selection: a row that is a whole run targets that `run_group`, any other row the `jobs` its evidence names narrowed to its evidence `trial_ids`.
 The narrowed set is stored in `analysis_trials`, staged with only those trials (job bodies unredacted), and matched exactly.

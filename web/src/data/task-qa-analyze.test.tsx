@@ -4,7 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as leaderboard from "./custom-benchmark-leaderboard";
 import { deferQaAnalyzeSelection, rememberQaAnalyzeSelection, useQaAnalyzeSelection } from "./task-qa-analyze";
 import * as qa from "./task-qa-client";
+import groupPage from "./__fixtures__/code-review-leaderboard-group-page.json";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
+import { createQueryClient } from "@/lib/query-client";
 
 const SELECTION = { grouping: "standard" as const, group_id: "second", partition_id: "partition", revision: "r", candidate_ids: ["row:a"], analysis_ids: [] };
 const RESOLVE = "Open Analyze to resolve the selected rows for the active leaderboard group.";
@@ -16,8 +18,7 @@ function serve(...groups: string[]) {
 }
 
 /** Open Task QA's reader of the handoff Analyze saved. */
-function open() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function open(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return renderHook(() => useQaAnalyzeSelection("viewer", "benchmark"), {
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   }).result;
@@ -75,4 +76,52 @@ it("keeps the mark of an opened group when it confirms rows Metrics left pending
   await waitFor(() => expect(handoff.current.data).toBeDefined());
   expect(handoff.current.error).toBeNull();
   expect(vi.mocked(qa.qaRequest).mock.calls[0][2]).not.toHaveProperty("opened");
+});
+
+/** The app's own client and retry rule, without the pause before a retry. */
+function appClient() {
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+  return client;
+}
+
+const GROUP_IDS = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"];
+
+/** Leave both saved model groups pending and serve them one to a page; *stamp* dates each read's calculation. */
+function deferModelGroups(stamp: (read: number) => string) {
+  const offsets: number[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    const offset = Number(new URL(String(url), "http://localhost").searchParams.get("offset"));
+    offsets.push(offset);
+    const rows = groupPage.items.map((row, i) => ({ ...row, model_group_id: GROUP_IDS[i], model_group_name: `Group ${i}` }));
+    return Response.json({ ...groupPage, group_id: null, partition_id: null, partitions: [], incomplete: [], limit: 1, offset, computed_at: stamp(offsets.length), items: rows.slice(offset, offset + 1) });
+  });
+  deferQaAnalyzeSelection("viewer", "benchmark", { grouping: "models", group_id: null, partition_id: null, revision: groupPage.revision,
+    candidate_ids: GROUP_IDS.map(GROUPING_ROWS.models.rowId), analysis_ids: [] }, "models");
+  return offsets;
+}
+
+it("takes every model group on the one retry when a rebuild replaces the page between two reads", async () => {
+  const offsets = deferModelGroups((read) => read === 1 ? "2026-12-23T18:00:00Z" : "2026-12-23T18:05:00Z");
+  const handoff = open(appClient());
+  await waitFor(() => expect(handoff.current.data).toBeDefined());
+  expect(handoff.current.error).toBeNull();
+  expect(offsets).toEqual([0, 1, 0, 1]);
+});
+
+it("says the model groups changed, and stops reading, when rebuilds keep replacing the page", async () => {
+  const offsets = deferModelGroups((read) => new Date(Date.UTC(2026, 11, 23, 18, read)).toISOString());
+  const handoff = open(appClient());
+  await waitFor(() => expect(handoff.current.error?.message).toBe("The model groups changed while they were loading. Try again."));
+  expect(offsets).toEqual([0, 1, 0, 1]);
+  expect(qa.qaRequest).not.toHaveBeenCalled();
+});
+
+it("shows a failed Standard read at once, without a retry", async () => {
+  serve("first", "second");
+  vi.mocked(leaderboard.fetchBenchmarkLeaderboard).mockRejectedValue(new Error("Statistics unavailable"));
+  deferQaAnalyzeSelection("viewer", "benchmark", { ...SELECTION, opened: true }, "standard");
+  const handoff = open(appClient());
+  await waitFor(() => expect(handoff.current.error?.message).toBe("Statistics unavailable"));
+  expect(leaderboard.fetchBenchmarkLeaderboard).toHaveBeenCalledTimes(1);
 });

@@ -660,6 +660,16 @@ it("signals a group change by the stored row's update time, else by the REST ans
 });
 
 const SETUP = "22222222-2222-4222-8222-222222222222";
+it.each([
+  ["a table's read to its 50-row page", {}, 50, 50, 0],
+  ["a later offset to the rows left", { offset: 50 }, 50, 1, 50],
+  ["nothing off a read that asks for every row", { limit: Infinity }, Infinity, 51, 0],
+])("cuts %s", (_name, cut, limit, shown, first) => {
+  const row = { page: { items: Array.from({ length: 51 }, (_, i) => i), limit: 51 }, pageOrders: {}, scoresUpdating: false, scoresStale: false, computedAt: 1000 };
+  const page = pageForRead(row, cut)!;
+  expect([page.limit, page.items.length, page.items[0]]).toEqual([limit, shown, first]);
+});
+
 /** A model setup's stored row as its table replicates it: two groups, ranked, with a stored score order. */
 function modelRow(settingsId = SETUP) {
   /** One ranked model-group row of the page, at this rank and mean score. */

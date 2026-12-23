@@ -1,0 +1,199 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:11.320703Z"
+  kind: reread
+  status: pass
+  method: "Read the 'viewer's stored leaderboard page' and 'SE Analyze tab of a custom benchmark' passages (about lines 2030-2085) against BenchmarkAnalyze in web/src/components/benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Model groups Metrics opens the board from the setup's stored Zero page while its REST rows are pending."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:14.379363Z"
+  kind: reread
+  status: pass
+  method: "Read the stored leaderboard page, split page and hidden-scope passages (about lines 522-545) against useZeroLeaderboardPage and its new call in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Model groups Metrics reads leaderboards.modelPage or datasetModelPage while its REST rows are pending."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:17.448305Z"
+  kind: reread
+  status: pass
+  method: "Read the frontmatter, 'Summaries and Analyze model rows', 'Standard Metrics on a custom benchmark' and the new 'Model groups Metrics' section against benchmark-analyze.tsx, useLeaderboardRestEnabled and useQaAnalyzeSelection. The measurements and other sections were not re-read."
+  details: "Adds the Model groups Metrics section."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:20.111899Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1332-1344 against the model page read in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Model groups Metrics draws from Zero's stored page until the REST rows arrive."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:22.914135Z"
+  kind: reread
+  status: pass
+  method: "Read the added line against docs_seed/analyze.json paragraph analyze-standard-lineup. The rest of the note was not re-read."
+  details: "The Analyze guide says how charts open under Model groups while trial details load."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:26.338730Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md and zero-display-sync.md changed for STA-1034. Searched both files with grep -i for modelPage, analyze-rows, useZeroLeaderboardPage, lineup, Analyze Metrics and Model groups: one match, campaigns.md's Convert to Campaign passage, which does not describe how Analyze reads rows. Neither note was read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:26.338730Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md and zero-display-sync.md changed for STA-1034. Searched both files with grep -i for modelPage, analyze-rows, useZeroLeaderboardPage, lineup, Analyze Metrics and Model groups: one match, campaigns.md's Convert to Campaign passage, which does not describe how Analyze reads rows. Neither note was read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:40:15.659653Z"
+  kind: reread
+  status: pass
+  method: "Read the split page and hidden-scope passages (about lines 526-545) after the last edit, against modelSplit and storedRefused in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "The stored model page is not read while a refusal hides the setup's pages."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:01:12.534382Z"
+  kind: reread
+  status: pass
+  method: "Read the 'viewer's stored leaderboard page' and 'SE Analyze tab of a custom benchmark' passages (about lines 2034-2066) after the last edit, against modelSplit, the lineup default and the draft in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Task QA finishes a Model groups lineup left before the REST rows arrive, on custom benchmarks."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:01:15.743513Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze handoff passages (about lines 590-628) against useQaAnalyzeSelection, selectedTrials and deferQaAnalyzeSelection in task-qa-analyze.ts and _model_rows in task_qa_analyze.py. The rest of the note was not re-read."
+  details: "Adds how Task QA finishes a Model groups lineup Analyze reserved from the stored page."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:01:18.817281Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Model groups Metrics' section after the last edit, against the draft in benchmark-analyze.tsx and useQaAnalyzeSelection. The other sections were not re-read."
+  details: "A lineup left before the REST rows arrive reaches Task QA on custom benchmarks."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:01:22.090524Z"
+  kind: reread
+  status: pass
+  method: "Read the changed line against docs_seed/analyze.json paragraph analyze-standard-lineup. The rest of the note was not re-read."
+  details: "The Analyze guide says what Task QA uses when opened before the details arrive."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:02:14.137431Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because task-qa.md changed for STA-1034. Searched this note with grep -i for analyze-context, useQaAnalyzeSelection, handoff, hand-off, lineup, Analyze Metrics and model_lineup: no match. The note was not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:02:17.624675Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because task-qa.md changed for STA-1034. Searched this note with grep -i for analyze-context, useQaAnalyzeSelection, handoff, hand-off, lineup, Analyze Metrics and model_lineup: no match. The note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T18:15:04.408903Z"
+  kind: reread
+  status: unknown
+  method: "Read the 'SE Analyze tab of a custom benchmark' passage (about lines 2049-2066) after the last edit, against modelPage, modelSplit and storedLineup in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Analyze reads up to 500 model groups at once; the status line shows while the stored page lacks a saved lineup's group.\nRetraction: Retracted: the passage was read before one sentence in it was reworded, not after the last edit as the record says."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T18:15:08.454565Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups hand-over passage (about lines 618-625) after the last edit, against useQaAnalyzeSelection and selectedTrials in task-qa-analyze.ts and _model_rows in task_qa_analyze.py. The rest of the note was not re-read."
+  details: "Task QA reads up to 500 saved model groups when it finishes a hand-over."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T18:15:12.457014Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups Metrics lines (about 532-535) and the first sentences of the useZeroLeaderboardPage paragraph (line 543) after the last edit, against pageForRead and usePage in zero-leaderboard-page.ts. The rest of the note was not re-read."
+  details: "A caller may name its own limit for the stored page's cut."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T18:21:31.938302Z"
+  kind: reread
+  status: pass
+  method: "Read the 'SE Analyze tab of a custom benchmark' passage (lines 2049-2067) after its last edit, against modelPage, modelSplit, unresolvedSelection and storedLineup in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Analyze reads up to 500 model groups at once; the status line shows while the stored page lacks a saved lineup's group."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T18:22:15.854796Z"
+  kind: reread
+  status: pass
+  method: "Read the model-groups endpoint passage (lines 2121-2130) after its last edit, against fetchModelGroupPage in leaderboard-model-groups.ts, its four callers, and max_page_size in settings.py and the routes. The rest of the note was not re-read."
+  details: "Names the page limit each model-groups reader asks for."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:16:32.538152Z"
+  kind: reread
+  status: pass
+  method: "Read the 'SE Analyze tab of a custom benchmark' passage (about lines 2049-2068) after its last edit and the rebase, against fetchEveryModelGroup in leaderboard-model-groups.ts and modelPage and modelSplit in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Analyze reads every saved model group: whole from Zero, and over REST page by page until it has total."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:16:35.611116Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups hand-over passage (about lines 618-625) after its last edit and the rebase, against the page query in task-qa-analyze.ts and fetchEveryModelGroup. The rest of the note was not re-read."
+  details: "Task QA reads every saved model group when it finishes a hand-over, 500 to a page."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:16:38.784341Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups Metrics lines (about 532-535) and the first sentences of the useZeroLeaderboardPage paragraph after their last edit and the rebase, against modelSplit in benchmark-analyze.tsx and the limit lines of pageForRead and usePage in zero-leaderboard-page.ts. The rest of the note was not re-read."
+  details: "Model groups Metrics asks for every row of the stored page."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:16:42.005087Z"
+  kind: reread
+  status: pass
+  method: "Read the model-groups endpoint passage (about lines 2121-2130) after its last edit and the rebase, against fetchModelGroupPage and fetchEveryModelGroup in leaderboard-model-groups.ts and the limit handling in routers/leaderboard_model_groups.py. The rest of the note was not re-read."
+  details: "Analyze and Task QA follow total through the later pages."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:16:45.014234Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Model groups Metrics (2026-12-23)' section after its last edit, against the page query in task-qa-analyze.ts and modelPage and modelSplit in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Task QA reads every model group over REST when Analyze closes first."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:53:45.095220Z"
+  kind: reread
+  status: pass
+  method: "Read 'The SE Analyze tab of a custom benchmark follows the same grouping' (lines 2049-2074) against fetchEveryModelGroup, the modelPage query and useLiveSubjects in benchmark-analyze.tsx, and the retry default in query-client.ts. The rest of the note was not re-read."
+  details: "A page replaced between two REST reads now fails the read, and the query retries once."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:53:49.385812Z"
+  kind: reread
+  status: pass
+  method: "Read the hand-over passage (lines 598-632) against useQaAnalyzeSelection, fetchEveryModelGroup, query-client.ts and the two places that show Retry Analyze selection. The rest of the note was not re-read."
+  details: "The Model groups read takes the client's one retry; the Standard read has none."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T20:09:01.406108Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2049-2075 after their last edit against fetchEveryModelGroup, the modelPage query, the query client's retry default, and retryFailed in live-events.tsx; a browser run showed the heartbeat re-read. The rest of the note was not re-read."
+  details: "Adds that the live stream's heartbeat re-reads the failed list."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T21:03:46.893206Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2049-2075 after their last edit against fetchEveryModelGroup, model_group_page and answer_from_store on the API side, the modelPage subscription in benchmark-analyze.tsx, reread in live-events.tsx and the trigger in 20261107_live_leaderboard_pages.py. The rest of the note was not re-read."
+  details: "The list is accepted only when whole; a live answer's pages may hold scores from two moments."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T21:03:48.727174Z"
+  kind: reread
+  status: pass
+  method: "Read the hand-over passage (lines 598-632) after its last edit against useQaAnalyzeSelection, selectedTrials and fetchEveryModelGroup; searched workspace.tsx, analyze-selection.tsx and the task-qa data files for a live subscription and found none. The rest of the note was not re-read."
+  details: "A list that misses or repeats a group is never used, and what a live answer's two moments mean here."
