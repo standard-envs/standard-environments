@@ -203,6 +203,29 @@ it("gives no chart already drawn new options when the values arrive, so none is 
   expect(given.length - before).toBe(charts() - drawn);
 });
 
+it("gives Ranked its sector chips when the values arrive, and keeps the bars it drew from the first view", async () => {
+  const task_keys = (assembleBoard(VIEW).tasks as { task: string }[]).map((t) => t.task);
+  const sectors = { gate: { ok: true, tasks: 33, labelled: 33, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 }, cross: [],
+    axes: [{ axis: "domain", primaries: true, unlabelled: 0, overall_order: [], marks: [], ranks: [], balanced: [], terms: [{ key: "s1", label: "First sector", tasks: 3, thin: true, task_keys }],
+      cells: configs.map((c) => ({ config: c.key, term: "s1", key: "reward", value: 0.5, mean: 0.5, n_tasks: 3, sd: 0 })) }] };
+  // The stored medians are equal, and Ranked offers no measure whose bars all print one value.
+  /** *rows* with the second group's median wall time at 90 s. */
+  const slower = (rows: { key: string; config: string; value: number }[]) => rows.map((r) => (r.key === "wall_seconds" && r.config === configs[1].key ? { ...r, value: 90 } : r));
+  await openView(serve(), withBoard(VIEW, "s", (content) => ({ ...content, sectors, configs: slower(content.configs as never) })));
+  const ranked = within(screen.getByRole("region", { name: "Time and speed" })).getByRole("heading", { name: /^Ranked/ }).closest("article")!;
+  const bars = within(ranked).getByRole("img").textContent, charts = document.querySelectorAll("[role=img]").length, before = given.length;
+  expect(within(ranked).getByRole("status")).toHaveTextContent("Loading sector figures…");
+  expect(opened("values")).toBe(false);
+  near(ranked);
+  await opens(values);
+  await deliver(values, LATER);
+  const chip = await within(ranked).findByRole("button", { name: "First sector, 3 tasks" });
+  expect(within(ranked).getByRole("img").textContent).toBe(bars);
+  expect(given.length - before).toBe(document.querySelectorAll("[role=img]").length - charts);
+  fireEvent.click(chip);
+  expect(given.at(-1)).toMatchObject({ empty: "Only 3 tasks; a sector's scores need 5" });
+});
+
 it("gives no chart new options when the same values arrive again", async () => {
   await openView();
   near(byTask());
