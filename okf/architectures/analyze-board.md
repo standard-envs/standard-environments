@@ -2132,7 +2132,8 @@ The page reads the status once per group, partition, calculation time and the sh
 Metrics reopens more than 30 s later (the app's usual query staleness), on Refresh or a
 group save; it sets no timer while a board updates. When
 `replicated` is true and a Zero client is mounted, it subscribes to the board's first view
-(`useZeroBoardView`, below) and the pairing's parts (`useZeroBoardParts`) and assembles them (`assembleBoard` in
+(`useZeroBoardView`, below) and the pairing's parts (`useZeroBoardParts`) and assembles
+them (`assembleBoard` in
 `web/src/data/analyze-board.ts`, which needs no copy of the split list), adding the
 status's `regrades`, `judging` and `invented_claims` (`viewerStats`). A REST board gets the same
 three from the status too, since its own read follows only `computed_at`. A report published,
@@ -2163,7 +2164,9 @@ The rule is the same for a custom group, a dataset, a model setup and a shared a
 
 The 400 px are measured from the box the page scrolls in (`scrollingBox`), for the loading
 lines and for the charts, which share the hook (`useNearScreen`). Until 2026-12-23 the margin
-was set against the window, which an inner scrolling box cuts off, so a chart began only once it was on screen.
+was set against the window, which an inner scrolling box cuts off, so a chart began only
+once it was on screen. A card with no loading line keeps drawing from the first view's
+document after the later parts join, so its chart is not set again.
 
 For a built board with no live document, the page enables the REST document query if
 status says `replicated` is false or a required parts read yields to REST. The page reads

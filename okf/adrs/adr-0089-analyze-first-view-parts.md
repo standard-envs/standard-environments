@@ -60,7 +60,7 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
 4. **The new content is no part of the document.** Every document read leaves it out, so the
    REST board does not change. The Zero queries that return the whole board leave out the
    values parts, so an open tab receives the parts it received before; `first_view` arrives
-   inside the board-wide part, and the page's schema drops it.
+   inside the board-wide part, and a page from before the third change drops it.
 5. **The later parts are drawn only when their digest is the one `first_view` names.** The page
    reads the two through separate queries, and the digest keeps it from drawing the values of
    one build beside the board of another. The page checks `later`, not each values part's own
@@ -113,6 +113,11 @@ published columns are the same.
   stores about 2.6 MB more.
 - Splitting takes longer, on the worker's event loop. On a synthetic board of that size, the
   values parts added 185 ms to a 544 ms split and hash.
+- A reader receives the later parts only on reaching them. In Chromium on a local stack, on a
+  synthetic board of that size (2026-12-23, medians of 6 loads of each page), the first cards
+  showed after 820 ms against 1,889 ms, with 3.0 MB received against 35.8 MB, and 8.7 MB once
+  the later parts were in. Scrolling straight to By task showed its loading line for 200 ms, and for
+  442 ms at 50 Mbps with 20 ms added each way (4 loads). Hosted times are not measured.
 - The one-time rebuild withdraws each public board's shared answer until the worker grants it
   again, as every rebuild that changes a part does
   ([ADR-0061](adr-0061-public-analyze-boards.md)). The last key added to every board marked
