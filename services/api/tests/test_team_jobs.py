@@ -393,7 +393,7 @@ GATEWAY_SEAT = {"harness": "codex", "provider_model_id": "m", "gateway": "litell
 @pytest.fixture
 def relist(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Callable[[str], None]:
     """Catalog seats pass the options check; the returned call moves the codex release
-    the stored list was read at, which an unpicked seat runs."""
+    the stored list was read at."""
     monkeypatch.setattr(
         team_submission.TeamLaunch, "_catalog_options", AsyncMock(return_value={})
     )
@@ -419,8 +419,9 @@ async def test_the_same_launch_answers_with_its_active_job(
     release that job froze even after a newer one was listed."""
     body = _body(SEATS)
     job = await launch.submit(body)
+    # The release the launch froze, not the one codex's models were listed at.
     assert [s.harness_version for s in launch.session.of(JobTeamSeat)] == [
-        LISTED_RELEASE,
+        "9.9.9",
         None,
         None,
     ]
@@ -558,6 +559,60 @@ async def test_a_launch_freezes_each_seats_binding(launch: Launch) -> None:
     assert "vault/" not in repr(stored)
     seats = {row.seat_name: _columns(row) for row in launch.session.of(JobTeamSeat)}
     assert _normalize_team_seats(seats) is not None
+
+
+async def test_a_tier_in_a_picks_model_name_reaches_the_team_that_runs(
+    launch: Launch, relist: Callable[[str], None], listed: Any
+) -> None:
+    """The team, the seat row and the grant name one model and effort: the hub refuses
+    a model its grant does not name, and the CLI takes the effort apart from it."""
+    listed["openai"]["sol"] = ("medium", "high")
+    seats = {
+        "lead": {**SEAT, "provider_model_id": "openai/sol-high"},
+        "worker-1": {**SEAT, "options": {"reasoning_effort": "medium"}},
+        "worker-2": {**SEAT, "options": {"reasoning_effort": "high"}},
+    }
+    await launch.submit(_body({"seats": seats}))
+    want = {
+        "lead": ("openai/sol", "high"),
+        "worker-1": ("openai/sol", "medium"),
+        "worker-2": ("openai/sol", "high"),
+    }
+    [lineup] = launch.session.of(JobTeamLineup)
+    members = lineup.effective_team["members"]
+    assert {m["name"]: (m["model"], m["reasoning"]) for m in members} == want
+    rows = launch.session.of(JobTeamSeat)
+    assert {s.seat_name: (s.model, s.reasoning) for s in rows} == want
+    grants = _bindings(launch.session)
+    assert {n: (f"openai/{b['model']}", b["effort"]) for n, b in grants.items()} == want
+
+
+@pytest.mark.parametrize(
+    "command, model, reasoning, granted, runs",
+    [
+        (None, "openai/sol-high", None, "sol", ("openai/sol", "high")),
+        ("x {model} {reasoning}", "sol-high", None, "sol", ("sol", "high")),
+        ("x {model} {reasoning}", "sol-{reasoning}", "high", "sol", ("sol", "high")),
+        ("agy --model {model}", "sol-high", "high", "sol", ("sol-high", "high")),
+        ("x {model} {reasoning}", "sol-high", "high", "sol-high", ("sol-high", "high")),
+    ],
+    ids=["a pick", "an effort argument", "a template", "no argument", "a whole name"],
+)
+def test_a_seat_keeps_its_tier_where_its_command_can_pass_it(
+    command: str | None,
+    model: str,
+    reasoning: str | None,
+    granted: str,
+    runs: tuple[str, str],
+) -> None:
+    """A command with no effort argument, as Roll Call's agy seats have, says its effort
+    only in the model name, and a listed name that ends in a tier is a whole name."""
+    member = {"name": "a", "cli": "x", "command": command}
+    member |= {"model": model, "reasoning": reasoning}
+    frozen = team_submission._frozen_runtime(
+        member, {"model": granted, "effort": "high"}
+    )
+    assert (frozen["model"], frozen["reasoning"]) == runs
 
 
 def _lead(**seat: Any) -> dict[str, Any]:
@@ -1136,20 +1191,28 @@ async def test_a_retry_refuses_a_seat_that_no_longer_resolves_as_it_froze(
     assert session.rows == []
 
 
+@pytest.mark.parametrize(
+    "lineup, seat, version",
+    [(None, "worker-1", LISTED_RELEASE), (SEATS, "lead", "9.9.9")],
+    ids=["its list's release", "the launch's release, which no list has"],
+)
 async def test_a_retry_keeps_its_release_after_a_newer_one_is_listed(
     monkeypatch: pytest.MonkeyPatch,
     launch: Launch,
     relist: Callable[[str], None],
+    lineup: dict[str, Any] | None,
+    seat: str,
+    version: str,
 ) -> None:
     """A new CLI release changes neither whether a seat may retry nor what it runs."""
-    source = await launch.submit(_body())
+    source = await launch.submit(_body(lineup) if lineup else _body())
     frozen = _bindings(launch.session)
     launch.services.model_gateway = None
     session = _retried(monkeypatch, launch, source)
     relist("0.179.0")
     await _retry(launch, session, source)
     assert _bindings(session) == frozen
-    assert frozen["worker-1"]["version"] == LISTED_RELEASE
+    assert frozen[seat]["version"] == version
 
 
 async def test_a_catalog_seat_runs_the_newest_release_when_its_list_names_none(

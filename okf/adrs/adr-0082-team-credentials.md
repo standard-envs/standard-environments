@@ -133,15 +133,19 @@ credential and list the API reads itself. Agreed at the plan stop on
 
 - A model seat needs a saved credential. There is no owner-funded gateway
   seat and no self-hosted seat in a hosted team.
-- The binding freezes the picked release, else the one the model list was
-  read at, else for a catalog seat the launch's newest release. A seat that
-  keeps its own command may freeze none. This does not prove what the image contains.
+- The binding freezes the picked release, else for a catalog seat the
+  harness's newest release, else the one the model list was read at. A seat
+  that keeps its own command may freeze none. This does not prove what the
+  image contains.
+- The launch freezes each seat's model and effort once, for the seat row and
+  the team the VM runs. A tier in a model's name moves to the effort, unless
+  the seat's own command takes a model and no effort.
 - The result is frozen on `job_seat_credentials.binding`, beside the key.
   `job_team_seats.options` feeds the public evaluation digest, so a binding
   there would have cost every team trial its evaluation identity.
 - An agent retry resolves each seat again and refuses any difference from
-  its binding. It keeps the frozen release, and is refused when a Codex or
-  Antigravity list no longer covers it.
+  its binding. It keeps the frozen release. When that release has no Codex or
+  Antigravity list, the key's newest list decides.
 - A repeated launch compares the binding too, but counts a CLI's release only
   when that launch picked one. A newly listed release does not refuse it.
 - A regrade carries only the judge's credential.

@@ -5805,13 +5805,18 @@ key's provider and kind, reads that key's own model list, and refuses with 409 a
 - the CLI is not a harness or a program one installs, or an ordinary run of it could not use that provider and
   kind (`team_cli_route`);
 - several harnesses install that program and the key's provider does not say which one is meant;
-- a picked Codex or Antigravity release has no list of its own on a sign-in or native key. A seat with no pick
-  freezes the release its list was read at, and a catalog seat with neither freezes the newest one. A catalog seat
-  stores it as `harness_version`. Nothing here reads the image, so a seat that keeps the task's own command may
-  freeze no release;
+- a picked Codex or Antigravity release has no list of its own on a sign-in or native key. A catalog seat with
+  no pick freezes the harness's newest release, whatever release its list was read at, and stores it as
+  `harness_version`. A seat that keeps the task's own command freezes its list's release, or none, as nothing
+  here reads the image;
 - the key's list is stale or failed, does not name the model exactly once, or names levels
   for it and not the seat's;
 - the seat sets compaction, or any option but `reasoning_effort`.
+
+Before anything is stored, `_freeze_seats` writes each admitted seat's model and effort into the seat row and into
+the team the VM runs. A tier in the model's name (`gpt-x-high`) moves to the effort. The name is kept when the seat's
+own command has a `{model}` and no `{reasoning}`, as `agy` and `cursor-agent` commands do: there the name is the
+only place the effort is passed.
 
 A script seat gets no key. The result is stored beside the key in `job_seat_credentials.binding`: provider, kind,
 route, protocol, harness, version, model and effort, never a secret or a vault reference. It is not in
@@ -5831,8 +5836,8 @@ own list, after the ADR-0066 rule on whose task may see a raw key. A launch that
 own grading. An agent retry checks the judge again.
 
 An agent retry resolves each seat again from its stored CLI, model, effort, release and key, and refuses unless
-the result equals the binding. So it never moves a seat to another model, route, release or way of paying, and a
-Codex or Antigravity seat whose release has no list any more needs a new launch. A regrade reads no seat key: `retry_grading_job`
+the result equals the binding. So it never moves a seat to another model, route, release or way of paying. A Codex
+or Antigravity seat whose release has no list is checked on the key's newest list and keeps its release. A regrade reads no seat key: `retry_grading_job`
 and the run group's grader retry carry only the judge's, so a dead seat key does not block one.
 
 With an explicit execution descriptor, the worker checks the lineup and roster

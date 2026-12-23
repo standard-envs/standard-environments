@@ -377,21 +377,23 @@ async def _seat_binding(
     key: UserCredential | None,
     *,
     versions: Mapping[str, str],
-    newest: Mapping[str, str] | None = None,
+    frozen: Mapping[str, str] | None = None,
     selection: SeatCredential | SeatTarget | None = None,
 ) -> dict[str, Any] | None:
     """What *seat* runs on *key*, or none for a script, with no credential material. Its
-    release is the one in *versions*, else its model list's, else *newest*'s, if any."""
+    release is the pick in *versions*, else *frozen*'s, else its model list's."""
     member = {"cli": seat.cli, "model": seat.model, "reasoning": seat.reasoning}
-    credential = version = None
+    credential = version = release = None
     try:
         if not seat.is_scripted:
             if key is None:
                 raise JobSubmissionRefused("a model seat needs a saved credential")
             route = team_cli_route(seat.cli, key.provider, key.kind)
             version = versions.get(route.harness)
+            # As in an ordinary run, only a pick must match its list's release.
+            release = version or (frozen or {}).get(route.harness)
             credential = await _team_credential(
-                session, catalogs, key, CredentialRole.AGENT, route, version
+                session, catalogs, key, CredentialRole.AGENT, route, release
             )
             selection = selection or SeatCredential(credential_id=key.credential_id)
         choice = resolve_team_seat(
@@ -407,7 +409,7 @@ async def _seat_binding(
         "route": choice.route,
         "protocol": choice.protocol,
         "harness": choice.harness,
-        "version": choice.version or (newest or {}).get(choice.harness or ""),
+        "version": release or choice.version,
         "model": choice.model,
         "effort": choice.effort,
     }
@@ -619,7 +621,7 @@ class TeamLaunch:
                     seat,
                     selected.get(CredentialRole.AGENT),
                     versions=launch.harness_versions,
-                    newest=self.versions if isinstance(choice, SeatTarget) else None,
+                    frozen=self.versions if isinstance(choice, SeatTarget) else None,
                     selection=choice,
                 )
             except (JobSubmissionRefused, CredentialUnusable) as exc:
@@ -634,6 +636,40 @@ class TeamLaunch:
             )
             for target in targets
         )
+
+
+def _frozen_runtime(
+    member: Mapping[str, Any], binding: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """The model and effort *member* runs as admitted. A tier in its model's name moves
+    to its effort, unless its own command line has no other place for one."""
+    effort = (binding or {}).get("effort")
+    if binding is None or effort is None:
+        return {}
+    model = member["model"]
+    if not member.get("command") or command_inputs(dict(member))[1]:
+        base = model.replace("{reasoning}", effort).removesuffix(f"-{effort}")
+        if base.rpartition("/")[2] == binding["model"].rpartition("/")[2]:
+            model = base
+    return {"model": model, "reasoning": effort}
+
+
+def _freeze_seats(
+    targets: Sequence[TeamTarget], teams: Sequence[dict[str, Any]]
+) -> tuple[tuple[TeamTarget, ...], list[dict[str, Any]]]:
+    """Admitted *targets* and their *teams*, each seat and its member naming one model
+    and effort: the VM runs the team, and every page and retry reads the seats."""
+    frozen_targets, frozen_teams = [], []
+    for target, team in zip(targets, teams, strict=True):
+        bindings = {seat.seat_name: seat.binding for seat in target.seats}
+        runs = {
+            m["name"]: _frozen_runtime(m, bindings[m["name"]]) for m in team["members"]
+        }
+        seats = tuple(replace(s, **runs[s.seat_name]) for s in target.seats)
+        frozen_targets.append(replace(target, seats=seats))
+        members = [{**member, **runs[member["name"]]} for member in team["members"]]
+        frozen_teams.append({**team, "members": members})
+    return tuple(frozen_targets), frozen_teams
 
 
 def team_job_config(
@@ -941,7 +977,16 @@ async def submit_team_jobs(
     plan = await plan_group(
         context.services.storage, prepared, launch, context.versions
     )
-    plan = replace(plan, targets=await context.admit(launch, plan.targets))
+    admitted = await context.admit(launch, plan.targets)
+    frozen = {
+        task: _freeze_seats(admitted, teams) for task, teams in plan.teams.items()
+    }
+    plan = replace(
+        plan,
+        # Every task has the same targets, or `plan_group` refused the launch.
+        targets=next(iter(frozen.values()))[0],
+        teams={task: teams for task, (_, teams) in frozen.items()},
+    )
     judge = await _team_judge(context, launch, [s.ran for s in prepared.tasks])
     sandbox_by_task = {
         selected.task.task_id: sandbox
@@ -1035,7 +1080,8 @@ async def submit_team_job(
         launch,
         context.versions,
     )
-    [target] = await context.admit(launch, targets)
+    admitted = await context.admit(launch, targets)
+    [target], [team] = _freeze_seats(admitted, [team])
     judge = await _team_judge(context, launch, [task])
     descriptors = await _freeze_task(
         context, task, sandbox, [target], [team], fingerprint
@@ -1151,7 +1197,7 @@ async def require_seat_bindings(
             key = await session.get(UserCredential, key_id) if key_id else None
             versions = {frozen["harness"]: frozen["version"]} if frozen else {}
             binding = await _seat_binding(
-                session, catalogs, seat, key, versions=versions
+                session, catalogs, seat, key, versions={}, frozen=versions
             )
         except JobSubmissionRefused as exc:
             raise refusal(f"seat {name!r}: {exc}") from exc

@@ -87,3 +87,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for runner image, operator image, distinct and digest. runner_images.py gained a comment only, so no stated behavior changed. The note was not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T16:19:11.442468Z"
+  kind: reread
+  status: pass
+  method: "Read the seat and judge credential section against _seat_binding, _release_catalog, _frozen_runtime, _freeze_seats, submit_team_jobs, submit_team_job and require_seat_bindings. Other sections not read."
+  details: "A catalog seat freezes the harness's newest release over its list's, a tier in a model name moves to the effort, and a retry no longer needs a list at its release."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T16:19:15.655747Z"
+  kind: reread
+  status: pass
+  method: "Read the Admission, replay and retry section against _seat_binding, _release_catalog, _frozen_runtime, _freeze_seats and require_seat_bindings. Other sections not read."
+  details: "The release order, the one place that settles model and effort, and what a retry checks."
