@@ -43,6 +43,8 @@ export function hideable(
 ): boolean {
   if (isOn(records, lane.name)) return false;
   if (lane.runs.some((run) => run.ended_at === null)) return false;
+  // An import runs before its round exists.
+  if ((records.runs ?? []).some((run) => run.lane === lane.name && run.importing)) return false;
   return !(records.rounds ?? []).some(
     (round) => round.lane === lane.name && (isWorking(round.status) || round.status === "plan_ready"),
   );

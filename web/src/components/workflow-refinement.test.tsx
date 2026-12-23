@@ -252,14 +252,19 @@ it("re-reads only the workflow a notice names, and changes its chip", async () =
   expect(made.calls.map((call) => call.path)).toEqual([`/refinement/workflows/${FIRST}`]);
 });
 
-it("hides the lanes that are off, but not one with a run going, a round working or a plan to review", async () => {
-  const names = ["idle", "running", "building", "review", "on"];
+it("hides the lanes that are off, but not one with a run going or being imported, a round working or a plan to review", async () => {
+  const names = ["idle", "running", "importing", "held", "building", "review", "on"];
   folders([FIRST], {
     runs: names.map((name) => run(name, `run-${name}`, name === "running" ? { ended_at: null } : {})),
   });
   answering({
     workflows: [workflow({ hide_off: true })],
     lanes: names.map((name) => lane(name, { on: name === "on", status: name === "on" ? "done" : "off" })),
+    // An import runs before its round exists. A sentence on why a run waits keeps no lane that is off.
+    runs: [
+      record("run-importing", { lane: "importing", importing_since: "2026-12-22T00:04:00Z" }),
+      record("run-held", { lane: "held", waiting: { summary: "No repository is linked." } }),
+    ],
     rounds: [
       round("run-1", { lane: "building", status: "building" }),
       round("run-2", { lane: "review", status: "plan_ready" }),
@@ -272,7 +277,8 @@ it("hides the lanes that are off, but not one with a run going, a round working 
   const row = within(await screen.findByRole("listitem", { name: "Refactors" }));
   expect(await row.findByRole("checkbox", { name: "Hide the lanes that are off" })).toBeChecked();
   await waitFor(() => expect(row.queryByRole("region", { name: "idle lane" })).not.toBeInTheDocument());
-  for (const name of ["running", "building", "review", "on"]) {
+  expect(row.queryByRole("region", { name: "held lane" })).not.toBeInTheDocument();
+  for (const name of ["running", "importing", "building", "review", "on"]) {
     expect(row.getByRole("region", { name: `${name} lane` })).toBeInTheDocument();
   }
 });

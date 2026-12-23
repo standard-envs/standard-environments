@@ -176,6 +176,8 @@ class SettingValue(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # Review (PR 4506, bound these values) does not hold: no size limit without a
+    # measured incident and its date; the bridge's body cap is every signed-in route's.
     value: StrictInt | StrictStr | dict[str, str] | None
     lane: str | None = None
 

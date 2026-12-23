@@ -97,7 +97,8 @@ class RefinementService:
             raise _unavailable(workflows, exc) from None
         named = reply.headers.get(_CHANGED)
         if named is not None:
-            # The workflow, then the rounds; the service sends no empty name.
+            # Every 200 of an action names what changed, by the service's contract:
+            # the workflow, then the rounds. The service sends no empty name.
             await changed([name.strip() for name in named.split(",")[1:]])
         elif reply.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
             await changed([])
