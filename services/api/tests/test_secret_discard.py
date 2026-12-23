@@ -288,7 +288,7 @@ def test_only_a_plugin_routes_retired_marker_is_ever_cleared() -> None:
     }
 
     # A relay slot and a blog reviewer own no secret.
-    assert clearing == {"plugin_runs.py", "relay_slots.py", "blog_reviews.py"}
+    assert clearing == {"gateway_activation.py", "relay_slots.py", "blog_reviews.py"}
 
 
 async def test_a_moved_plugin_routes_uncommitted_key_stays() -> None:
