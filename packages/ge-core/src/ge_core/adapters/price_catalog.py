@@ -3,7 +3,7 @@ covers Compute Engine, Cloud Run, Cloud Storage, Artifact Registry, and Networki
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -55,8 +55,10 @@ class PriceCatalog(AuthorizedJsonClient):
         services: Mapping[str, str] = CATALOG_SERVICES,
         quota_project: str | None = None,
         session: AuthorizedHttpSession | None = None,
+        accept_sku: Callable[[str], bool] = prices_sku,
     ) -> None:
-        """Query *services* (`{name: service_id}`) using ADC or *session*."""
+        """Query *services* (`{name: service_id}`) using ADC or *session*, keeping
+        SKUs *accept_sku* matches."""
         super().__init__(
             scopes=SCOPES,
             error_type=PriceCatalogError,
@@ -66,6 +68,7 @@ class PriceCatalog(AuthorizedJsonClient):
         )
         self._services = dict(services)
         self._quota_project = quota_project
+        self._accept_sku = accept_sku
 
     async def _get(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
         """One GET off the event loop; returns decoded JSON or raises."""
@@ -78,7 +81,7 @@ class PriceCatalog(AuthorizedJsonClient):
         return payload if isinstance(payload, dict) else {}
 
     async def prices(self) -> list[CatalogPrice]:
-        """All regional prices matching `prices_sku()` across configured services."""
+        """Regional prices accepted by the SKU predicate across configured services."""
         found: list[CatalogPrice] = []
         for service_id in self._services.values():
             url = f"{API}/services/{service_id}/skus"
@@ -89,7 +92,7 @@ class PriceCatalog(AuthorizedJsonClient):
                     params["pageToken"] = token
                 page = await self._get(url, params)
                 for raw in page.get("skus") or []:
-                    found.extend(_parse_sku(raw))
+                    found.extend(_parse_sku(raw, self._accept_sku))
                 token = page.get("nextPageToken") or None
                 if not token:
                     break
@@ -146,13 +149,13 @@ def _select_pricing_info(
     return valid[-1][1], None
 
 
-def _parse_sku(raw: Any) -> list[CatalogPrice]:
+def _parse_sku(raw: Any, accept_sku: Callable[[str], bool]) -> list[CatalogPrice]:
     """Expand one raw Catalog SKU into one `CatalogPrice` per `serviceRegions` entry."""
     if not isinstance(raw, Mapping):
         return []
     sku = str(raw.get("description") or "")
     sku_id = str(raw.get("skuId") or "")
-    if not sku or not sku_id or not prices_sku(sku):
+    if not sku or not sku_id or not accept_sku(sku):
         return []
     pricing_info = raw.get("pricingInfo") or []
     if not isinstance(pricing_info, list) or not pricing_info:

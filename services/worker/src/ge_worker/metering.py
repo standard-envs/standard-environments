@@ -105,18 +105,19 @@ class Launch:
     approximations: tuple[str, ...] = ()
     organization_id: str | None = None
     external_ip: bool = False
+    rates_at: datetime | None = None
 
 
 async def _launch_rates(
-    session: AsyncSession, shape: AttemptShape, started_at: datetime
+    session: AsyncSession, shape: AttemptShape, priced_at: datetime
 ) -> tuple[Decimal | None, Decimal | None]:
-    """Cost and marked-up charge in micro-dollars per second for *shape* at launch."""
+    """Cost and marked-up per-second rates for *shape* priced at *priced_at*."""
     policy = current_compute_accounting()
     if policy is not None:
-        return await policy.launch_rates(session, shape, started_at)
+        return await policy.launch_rates(session, shape, priced_at)
     if not has_priced_parts(shape):
         return None, None
-    on = started_at.astimezone(BILL_DAY).date()
+    on = priced_at.astimezone(BILL_DAY).date()
     regions = [shape.region]
     newest_per: list[Any] = [ComputePrice.sku, ComputePrice.source]
     if shape.external_ip:
@@ -357,7 +358,7 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
         external_ip=launch.external_ip,
     )
     cost_rate, charge_rate = await _launch_rates(
-        session, attempt_shape, launch.started_at
+        session, attempt_shape, launch.rates_at or launch.started_at
     )
     await session.execute(
         pg_insert(ComputeUsageAttempt)

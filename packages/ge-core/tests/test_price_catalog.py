@@ -455,6 +455,63 @@ async def test_catalog_raises_on_http_error() -> None:
         await catalog.prices()
 
 
+async def test_catalog_accept_sku_filters_and_defaults_to_prices_sku() -> None:
+    """`accept_sku` replaces the SKU filter; leaving it out keeps `prices_sku`."""
+    url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Storage']}/skus"
+    )
+    session = _FakeSession(
+        {
+            (url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "MYSTERY-1",
+                            "description": "Mystery Storage Capacity",
+                            "serviceRegions": ["us-east1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "gibibyte month",
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "1",
+                                                    "nanos": 500000000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                },
+            )
+        }
+    )
+    services = {"Cloud Storage": CATALOG_SERVICES["Cloud Storage"]}
+    assert await PriceCatalog(services=services, session=session).prices() == []
+    kept = await PriceCatalog(
+        services=services,
+        session=session,
+        accept_sku=lambda sku: sku.startswith("Mystery"),
+    ).prices()
+    assert kept == [
+        CatalogPrice(
+            sku="Mystery Storage Capacity",
+            sku_id="MYSTERY-1",
+            region="us-east1",
+            unit="gibibyte month",
+            unit_price=Decimal("1.5"),
+        )
+    ]
+
+
 async def test_catalog_skips_free_tier_and_malformed_numbers() -> None:
     """A free first tier yields the paid tier; malformed numeric fields are skipped."""
     url = (
