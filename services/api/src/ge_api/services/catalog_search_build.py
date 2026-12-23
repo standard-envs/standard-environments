@@ -480,7 +480,9 @@ async def publish_catalog_index(
                 .offset(_VERSIONS_KEPT)
             )
         )
-        # Only the rows go: the worker may not delete under the shared CAS's sha256/.
+        # Review: only the rows go. Production's worker may not delete under the shared
+        # CAS's sha256/, and that bucket keeps deleted versions, so a delete alone frees
+        # nothing. Local stores keep these files too (STA-1473).
         await session.execute(
             sa.delete(CatalogSearchIndexVersion).where(
                 CatalogSearchIndexVersion.digest.in_(stale)
