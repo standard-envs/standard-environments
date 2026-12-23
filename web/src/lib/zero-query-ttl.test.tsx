@@ -839,11 +839,14 @@ it("masks cached REST members in useBillingMembers when billingOrganizations.det
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "billingOrganizations.detail")).toBe(true));
-    act(() => deliverComplete("billingOrganizations.detail", {
-      organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1,
-      members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
-      invitations: [],
-    }, undefined));
+    act(() => {
+      deliverComplete("billingOrganizations.detail", {
+        organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1,
+        members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
+        invitations: [],
+      }, undefined);
+      deliverComplete("billingOrganizations.invitations", [], []);
+    });
     expect(screen.getByTestId("member-name")).toHaveTextContent("Live Alice");
     view.rerender(page(false));
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
@@ -1004,6 +1007,7 @@ it.each(["mounted", "remounted", "still denied"])("rechecks a recorded 403 once 
         members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
         invitations: [],
       }, undefined);
+      deliverComplete("billingOrganizations.invitations", [], []);
       deliverComplete("plugins.cards", [{
         plugin: "run-analysis", launch: "everyone",
         card: {
