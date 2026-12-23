@@ -157,6 +157,21 @@ def viewer_audience(principal: Principal | None) -> Audience:
     return "evidence" if principal.is_admin else "signed_in"
 
 
+def _job_visible_with(
+    principal: QueryViewer | None,
+    evidence: sa.ColumnElement[bool],
+    shared: sa.ColumnElement[bool],
+) -> sa.ColumnElement[bool]:
+    """Combine job evidence privacy with ownership, org, public tasks and *shared*."""
+    if principal is None:
+        # An identity-free benchmark reader opens shared or public-task jobs,
+        # as `trial_readable_to` does for trials.
+        return sa.and_(evidence, sa.or_(shared, _public_task_runs()))
+    own = JobSubmission.submitted_by == principal.user_id
+    team = organization_run(principal, JobSubmission.job_id)
+    return sa.and_(evidence, sa.or_(own, shared, team, _public_task_runs()))
+
+
 def job_visible_to(
     principal: QueryViewer | None,
     *,
@@ -176,13 +191,7 @@ def job_visible_to(
         benchmark_id=benchmark_id,
         candidate_job_ids=candidate_job_ids,
     )
-    if principal is None:
-        # An identity-free benchmark reader opens shared or public-task jobs,
-        # as `trial_readable_to` does for trials.
-        return sa.and_(evidence, sa.or_(shared, _public_task_runs()))
-    own = JobSubmission.submitted_by == principal.user_id
-    team = organization_run(principal, JobSubmission.job_id)
-    return sa.and_(evidence, sa.or_(own, shared, team, _public_task_runs()))
+    return _job_visible_with(principal, evidence, shared)
 
 
 def run_audience() -> sa.ColumnElement[str]:

@@ -4313,23 +4313,28 @@ list level; the row itself is safe for every reader. Non-owner list reads always
 shared projection, even when a reader's own grants could open more. A reader who cannot open
 every contributing trial (`group_trial_data_readable_to`) gets the row withheld from REST
 either way: read from its stored row, or recalculated because that row was missing or of an
-older shape. `group_trial_evidence_readable_to` is the same check without its purge filter,
-built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`, keeping the
-same submitter override, trial-less job arm, and 3-valued `IS NOT TRUE` semantics while
-probing each contributing trial via correlated `EXISTS (... OFFSET 0)` in `_hidden_trials_probe`
-and each trial-less job via correlated `EXISTS (... OFFSET 0)` in `_hidden_jobs_probe` when
-`probe_each_trial=True` so `OFFSET 0` keeps both subquery boundaries; `group_trial_data_readable_to`
-without `probe_each_trial`, `_hidden_job_group_ids`, `trial_data_visible_to_group_list`, and
-`_hidden_shared_group_ids` retain the join arms). `GET /run-groups`
+older shape. For reports published over a group, `shared_analysis_grants`
+(`shared_analysis_grants_query` in `run_group_visibility.py`) runs the same check without its
+purge filter (`trial_evidence_allowed`/`_trial_readable_with` and `job_evidence_allowed`/
+`_job_visible_with`), built over `_hidden_group_arms(..., probe_each_trial=True)` so it keeps
+the submitter override, 3-valued `IS NOT TRUE` semantics, and correlated `EXISTS (... OFFSET 0)`
+probes in `_hidden_trials_probe` and `_hidden_jobs_probe`, while materializing the batch's
+distinct groups' contributing trials (`analysis_group_trials`), trial-less jobs
+(`analysis_trialless_jobs`, so empty trial-less sets never execute the job probe), and one
+candidate-anchored `_shared_job_ids` CTE (`shared_report_jobs`) shared with the named-job arm
+in one statement (`group_trial_data_readable_to` without `probe_each_trial`,
+`_hidden_job_group_ids`, `trial_data_visible_to_group_list`, and `_hidden_shared_group_ids`
+retain the join arms). `GET /run-groups`
 (`list_run_groups`) and `GET /run-groups/{id}` (`read_stored_run_group`) ask
 `group_trial_data_readable_to` with `probe_each_trial=True`, the same predicates and purge
 filter read through that probe: the list asks it for every group up to the page's end, the
 ones its offset skips too, and on a 16,824-trial fixture the join arm read about 16,000
 trials for each one (STA-1297, 2026-12-22). `_evidence_readable_groups`, the cohort and the
-verdict check keep the join arm. The group branch of `shared_analysis` pairs it
-with `shared_group` (alongside the named-job branch and outer analysis read gates) to gate
+verdict check keep the join arm. The group branch of `shared_analysis_grants` pairs that
+evidence check with `shared_group` (alongside the `analyses.owner_only IS FALSE` and named-job
+branches in the same statement) to gate
 reports published over a group, where an unreadable input fails the group branch for
-non-submitters while a purge alone does not (2026-11-28, probe 2026-12-14). The Runs list reads
+non-submitters while a purge alone does not (2026-11-28, probe 2026-12-14, unified CTE 2026-12-23). The Runs list reads
 this one shared Zero row, including for the submitting owner. The owner sees full values
 on the group page and its expansion; direct REST detail reads for other readers apply trial
 visibility per reader; for a benchmark-share reader that check runs in the statement that looks
