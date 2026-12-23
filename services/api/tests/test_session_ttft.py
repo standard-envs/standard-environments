@@ -1,0 +1,348 @@
+"""First-token times read from the session files each CLI saves with its run."""
+
+import asyncio
+import io
+import json
+import sqlite3
+from pathlib import Path, PurePosixPath
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from ge_api.db.tables import TrialMetricProjection
+from ge_api.services import trace_metrics
+from ge_api.services.run_outputs import LaneOutputUnavailable, StoredTree
+from ge_api.services.trace_metrics import extract_metrics
+from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+
+CODEX = "sessions/2026/12/01/rollout-2026-12-01T00-00-00-a.jsonl"
+CLAUDE = "sessions/projects/-workspace/a.jsonl"
+GROK = "sessions/%2Fworkspace/a/events.jsonl"
+ANTIGRAVITY = "antigravity-conversation.db"
+
+
+def _at(ms: int) -> str:
+    """An instant *ms* after the run began, as the CLIs write one."""
+    return f"2026-12-01T00:00:{ms // 1000:02}.{ms % 1000:03}Z"
+
+
+def _lines(*rows: dict[str, Any]) -> bytes:
+    """A JSONL file of *rows*."""
+    return "".join(json.dumps(row) + "\n" for row in rows).encode()
+
+
+def _codex(*delays: int, model: Any = "gpt-6-luna") -> bytes:
+    """A rollout whose calls each start *delay* ms after their input."""
+    start = 1_796_083_200_000  # 2026-12-01T00:00:00Z
+    rows: list[dict[str, Any]] = [{"type": "turn_context", "payload": {"model": model}}]
+    for i, delay in enumerate(delays):
+        sent = i * 10_000
+        call = {
+            "type": "custom_tool_call",
+            "internal_chat_message_metadata_passthrough": {
+                "create_time": (start + sent + delay + 40) / 1000
+            },
+        }
+        item = {
+            "type": "item_completed",
+            "item": {"type": "Reasoning"},
+            "started_at_ms": start + sent + delay,
+        }
+        said = {"type": "AgentMessage"}
+        later = {**item, "item": said, "started_at_ms": start + sent + delay + 90}
+        given = {"type": "custom_tool_call_output", "output": "ok"}
+        if i == 0:
+            given = {"type": "message", "role": "user"}
+        rows += [
+            {"timestamp": _at(sent), "type": "response_item", "payload": given},
+            # Every other call opens with a tool call, which only its own time dates.
+            *(
+                {"timestamp": _at(sent + 900), "type": "event_msg", "payload": part}
+                for part in ((item, later) if i % 2 == 0 else ())
+            ),
+            {"timestamp": _at(sent + 950), "type": "response_item", "payload": call},
+            {
+                "timestamp": _at(sent + 990),
+                "type": "event_msg",
+                "payload": {"type": "token_count"},
+            },
+        ]
+    return _lines(*rows)
+
+
+def _claude(*delays: int | None, model: str = "claude-haiku-5-5") -> bytes:
+    """A session whose calls open with thinking, or with text for None."""
+    rows: list[dict[str, Any]] = []
+    for i, delay in enumerate(delays):
+        sent = i * 10_000
+        said = {"type": "text" if delay is None else "thinking"}
+        rows += [
+            {"type": "user", "timestamp": _at(sent)},
+            {"type": "api-request", "timestamp": _at(sent + 100)},
+            {
+                "type": "assistant",
+                "timestamp": _at(sent + 100 + (delay or 0) + 700),
+                "message": {"id": f"m{i}", "model": model, "content": [said]},
+                **({} if delay is None else {"thinkingDurationMs": 700}),
+            },
+            {
+                "type": "assistant",
+                "timestamp": _at(sent + 5_000),
+                "message": {"id": f"m{i}", "model": model, "content": [said]},
+                "thinkingDurationMs": 1,
+            },
+        ]
+    return _lines(*rows)
+
+
+def _grok(*delays: int | None, model: str = "grok-4.7") -> bytes:
+    """An event log of one loop per delay; None is a loop with no first token."""
+    rows: list[dict[str, Any]] = [{"type": "turn_started", "model_id": model}]
+    for i, delay in enumerate(delays):
+        began = i * 10_000 + 1_000
+        rows.append({"type": "loop_started", "ts": _at(began)})
+        rows.append({"type": "phase_changed", "ts": _at(began + 1)})
+        if delay is not None:
+            rows.append({"type": "first_token", "ts": _at(began + delay)})
+    return _lines(*rows)
+
+
+def _field(number: int, value: bytes | int) -> bytes:
+    """One protobuf field: a varint, or bytes with their length."""
+    out = bytearray()
+    parts = [number << 3 | (0 if isinstance(value, int) else 2)]
+    parts.append(value if isinstance(value, int) else len(value))
+    for part in parts:
+        while part > 127:
+            out.append(part & 127 | 128)
+            part >>= 7
+        out.append(part)
+    return bytes(out) + (b"" if isinstance(value, int) else value)
+
+
+def _antigravity(folder: Path, *delays: int | None, journal: str = "wal") -> bytes:
+    """A conversation database with one `gen_metadata` row per call."""
+    path = folder / "made.db"
+    database = sqlite3.connect(path)
+    database.execute(f"PRAGMA journal_mode={journal}")
+    database.execute("CREATE TABLE gen_metadata (idx integer, data blob, size integer)")
+    for i, delay in enumerate(delays):
+        call = _field(3, b"a prompt")
+        if delay is not None:
+            seconds, rest = divmod(delay, 1000)
+            call += _field(11, _field(1, seconds) + _field(2, rest * 1_000_000))
+        row = _field(1, call) + _field(5, b"\xff text")
+        database.execute("INSERT INTO gen_metadata VALUES (?, ?, 0)", (i, row))
+    database.commit()
+    database.close()
+    return path.read_bytes()
+
+
+async def _stored(trial: Path, agent: str) -> ResolvedTrialArtifacts:
+    """The same trial read from a bucket's tree, as a shipped run is."""
+    storage = LocalFileStorage(trial.parent / "cas")
+    kept = await storage.put_dir_layered(trial)
+    entries = decode_layer_manifest(await read_layer_manifest(storage, kept.digest))
+    tree = StoredTree(storage, {f"trial/{entry.path}": entry for entry in entries})
+    return ResolvedTrialArtifacts(
+        uuid4(), PurePosixPath("trial"), PurePosixPath("."), agent, tree
+    )
+
+
+def _metrics(
+    folder: Path, agent: str, files: dict[str, bytes], steps: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """The projection's measurements for a run that saved *files* under its trial."""
+    trial = folder / "trial"
+    trace = json.dumps(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": agent, "model_name": "as-traced"},
+            "steps": [{"source": "agent", "step_id": n} for n in (1, 2)],
+        }
+    ).encode()
+    homes = [f"steps/{name}/agent" for name in steps] or ["agent"]
+    traces = {f"{home}/trajectory.json": trace for home in homes}
+    for name, body in (traces | files).items():
+        path = trial / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+    names = list(steps)
+    local = extract_metrics(
+        ResolvedTrialArtifacts(uuid4(), trial, folder, agent), names
+    )
+    stored = extract_metrics(asyncio.run(_stored(trial, agent)), names)
+    assert local is not None and stored == local and local["metrics"]["steps"]["value"]
+    return local["metrics"]
+
+
+def _ttft(metrics: dict[str, Any]) -> tuple[Any, ...]:
+    """Each percentile's value, then the calls timed and the calls made."""
+    p50, p90 = metrics["ttft_p50_ms"], metrics["ttft_p90_ms"]
+    assert (p50["covered"], p50["eligible"]) == (p90["covered"], p90["eligible"])
+    return p50["value"], p90["value"], p50["covered"], p50["eligible"]
+
+
+def test_codex_times_each_call_from_its_input_to_its_first_output_item(tmp_path):
+    """Reasoning dates a call by its start, a tool call by when it was made."""
+    metrics = _metrics(tmp_path, "codex", {f"agent/{CODEX}": _codex(400, 560, 800)})
+    assert _ttft(metrics) == (600.0, 760.0, 3, 3)
+
+
+def test_claude_times_only_calls_that_open_with_thinking(tmp_path):
+    """Other calls record no first token, so they count as made but not as timed."""
+    session = {f"agent/{CLAUDE}": _claude(500, None, 700)}
+    assert _ttft(_metrics(tmp_path, "claude-code", session)) == (600.0, 680.0, 2, 3)
+
+
+def test_claude_without_request_rows_is_timed_from_the_last_input(tmp_path):
+    """A version that logs no request leaves the input row as the call's start."""
+    rows = _claude(500, 700).splitlines(keepends=True)
+    kept = b"".join(row for row in rows if b"api-request" not in row)
+    metrics = _metrics(tmp_path, "claude-code", {f"agent/{CLAUDE}": kept})
+    assert _ttft(metrics) == (700.0, 780.0, 2, 2)
+
+
+def test_grok_times_each_loop_to_its_first_token(tmp_path):
+    """A loop that ends with no token is a call without a time."""
+    session = {f"agent/{GROK}": _grok(300, None, 500)}
+    assert _ttft(_metrics(tmp_path, "grok-build", session)) == (400.0, 480.0, 2, 3)
+
+
+@pytest.mark.parametrize("journal", ["wal", "delete"])
+def test_antigravity_reads_each_calls_recorded_time(tmp_path, journal):
+    """The CLI stores the time itself, in a database either journal mode wrote."""
+    database = _antigravity(tmp_path, 2_500, None, 3_500, journal=journal)
+    metrics = _metrics(tmp_path, "antigravity-cli", {f"agent/{ANTIGRAVITY}": database})
+    assert _ttft(metrics) == (3_000.0, 3_400.0, 2, 3)
+
+
+def test_every_step_and_subagent_session_is_pooled(tmp_path):
+    """A trial's percentiles cover all its sessions, not the first or an average."""
+    beside = CODEX.replace("-a.", "-b.")
+    files = {
+        f"steps/one/agent/{CODEX}": _codex(100, 200),
+        f"steps/one/agent/{beside}": _codex(300),
+        f"steps/two/agent/{CODEX}": _codex(1_140),
+    }
+    metrics = _metrics(tmp_path, "codex", files, steps=("one", "two"))
+    assert _ttft(metrics) == (270.0, 888.0, 4, 4)
+
+
+def test_calls_to_a_second_model_are_left_out(tmp_path):
+    """The trial's model is the one most calls name; a helper model's do not count."""
+    beside = CLAUDE.replace("/a.", "/b.")
+    synthetic = {"id": "s", "model": "<synthetic>", "content": [{"type": "text"}]}
+    row = {"type": "assistant", "timestamp": _at(9_000), "message": synthetic}
+    files = {
+        f"agent/{CLAUDE}": _claude(500, 500) + _lines(row),
+        f"agent/{beside}": _claude(9, model="claude-haiku-4-5"),
+    }
+    assert _ttft(_metrics(tmp_path, "claude-code", files)) == (500.0, 500.0, 2, 2)
+
+
+@pytest.mark.parametrize(
+    ("agent", "files"),
+    [
+        ("codex", {}),
+        ("claude-code", {f"agent/{CLAUDE}": _claude(None)}),
+        ("grok-build", {f"agent/{GROK}": _grok(-5)}),
+        ("goose", {f"agent/{CODEX}": _codex(400)}),
+        ("antigravity-cli", {f"agent/{ANTIGRAVITY}": b"not a database"}),
+        ("codex", {f"agent/{CODEX}": b'["response_item"]\n'}),
+        ("codex", {f"agent/{CODEX}": _codex(400, model=["a"])}),
+    ],
+)
+def test_a_trial_with_no_usable_time_has_no_value(tmp_path, agent, files):
+    """No session, no timed call, an unlisted CLI or a malformed file leaves the
+    measure out, never zero, and the trace's other measures stand."""
+    metrics = _metrics(tmp_path, agent, files)
+    assert not {"ttft_p50_ms", "ttft_p90_ms"} & set(metrics)
+
+
+def test_a_line_cut_short_ends_its_file_and_keeps_the_calls_before_it(tmp_path):
+    """A CLI stopped at its time limit leaves half a line behind."""
+    cut = _codex(400) + b'{"type": "response_item", "payload": {"text": "' + b"[" * 9
+    files = {f"agent/{CODEX}": cut, f"agent/{CODEX.replace('-a.', '-b.')}": _codex(600)}
+    assert _ttft(_metrics(tmp_path, "codex", files)) == (500.0, 580.0, 2, 2)
+
+
+def test_the_traced_model_wins_over_a_busier_helper(tmp_path):
+    """The model the trace names is the trial's own, whatever its provider prefix."""
+    beside = CODEX.replace("-a.", "-b.")
+    files = {
+        f"agent/{CODEX}": _codex(400, model="openai/as-traced"),
+        f"agent/{beside}": _codex(1, 2, 3),
+    }
+    assert _ttft(_metrics(tmp_path, "codex", files)) == (400.0, 400.0, 1, 1)
+
+
+def test_a_database_with_a_view_is_not_read(tmp_path):
+    """The run can write this file, so a view posing as the table never runs."""
+    _antigravity(tmp_path, 2_500, journal="delete")
+    with sqlite3.connect(tmp_path / "made.db") as database:
+        database.execute("ALTER TABLE gen_metadata RENAME TO kept")
+        database.execute("CREATE VIEW gen_metadata AS SELECT * FROM kept")
+    database.close()
+    files = {f"agent/{ANTIGRAVITY}": (tmp_path / "made.db").read_bytes()}
+    assert "ttft_p50_ms" not in _metrics(tmp_path, "antigravity-cli", files)
+
+
+def test_a_linked_session_file_is_not_followed(tmp_path):
+    """A run can plant a link, and the reader opens only the trial's own files."""
+    outside = tmp_path / "outside.jsonl"
+    outside.write_bytes(_codex(400))
+    link = tmp_path / "trial/agent" / CODEX
+    link.parent.mkdir(parents=True)
+    _metrics(tmp_path, "codex", {})
+    link.symlink_to(outside)
+    trial = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    result = extract_metrics(trial, [])
+    assert result is not None and "ttft_p50_ms" not in result["metrics"]
+
+
+def test_a_session_past_the_fold_limit_has_no_value(tmp_path, monkeypatch):
+    """The transcript fold's own size limit holds for a session file too."""
+    session = {f"agent/{CODEX}": _codex(400)}
+    monkeypatch.setattr(trace_metrics, "MAX_METRIC_FOLD_BYTES", 50)
+    assert "ttft_p50_ms" not in _metrics(tmp_path, "codex", session)
+
+
+def test_a_projection_from_before_the_sessions_were_read_is_stale(tmp_path):
+    """The start pass re-reads version 10, and a current one serves the times."""
+    _metrics(tmp_path, "codex", {f"agent/{CODEX}": _codex(400)})
+    trial = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    row = {"source_revision": "r", "document": extract_metrics(trial, [])}
+    old = TrialMetricProjection(extractor_version=10, **row)
+    assert trace_metrics.current_projection(old, "r") is None
+    new = TrialMetricProjection(extractor_version=11, **row)
+    served = trace_metrics.current_projection(new, "r")
+    assert served is not None and served["metrics"]["ttft_p50_ms"]["value"] == 400.0
+
+
+def test_a_bucket_outage_fails_the_read_instead_of_storing_a_blank(tmp_path):
+    """A stored projection is final, so an outage never looks like no time."""
+    _metrics(tmp_path, "codex", {f"agent/{CODEX}": _codex(400)})
+    resolved = asyncio.run(_stored(tmp_path / "trial", "codex"))
+    assert resolved.tree is not None
+    digest = resolved.tree.entries[f"trial/agent/{CODEX}"].digest
+    storage = resolved.tree.storage
+    whole = storage.open_reader
+
+    class Down(io.RawIOBase):
+        """A stream whose bucket does not answer."""
+
+        def readinto(self, _target: Any) -> int:
+            """Fail as a transport does."""
+            raise ConnectionError("bucket")
+
+    def reader(wanted: str, **kwargs: Any) -> Any:
+        """Only the session's object is out of reach."""
+        return Down() if wanted == digest else whole(wanted, **kwargs)
+
+    storage.open_reader = reader  # type: ignore[method-assign]
+    with pytest.raises(LaneOutputUnavailable):
+        extract_metrics(resolved, [])

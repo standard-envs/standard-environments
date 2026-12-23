@@ -1,13 +1,15 @@
 ---
 type: adr
 title: "ADR-0035: Gateway Time to First Token by Read-Time Trial Attribution"
-description: "A gateway-routed job's calls reach a trial by its agent window and session when the drain reads them, with no per-trial key or header."
+description: "A gateway-routed job's calls reach a trial by its agent window and session when the drain reads them, with no per-trial key or header; a trial without them uses the first-token times in the session its CLI saved."
 resource: "services/api/src/ge_api/services/gateway_ttft.py"
 tags: [adr, gateway, analyze-board, metrics]
-timestamp: "2026-12-11"
+timestamp: "2026-12-23"
 status: stable
 sources:
   - "services/api/src/ge_api/services/gateway_ttft.py"
+  - "services/api/src/ge_api/services/session_ttft.py"
+  - "services/api/src/ge_api/services/trace_metrics.py"
   - "services/api/migrations/versions/20261212_gateway_call_ttft.py"
   - "services/api/src/ge_api/services/metric_registry.py"
   - "services/api/src/ge_api/services/score_projection.py"
@@ -20,6 +22,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-121"
   - "https://linear.app/standard-environments/issue/STA-940"
+  - "https://linear.app/standard-environments/issue/STA-966"
 ---
 
 # ADR-0035: Gateway Time to First Token by Read-Time Trial Attribution
@@ -31,6 +34,9 @@ Accepted for [STA-121](https://linear.app/standard-environments/issue/STA-121) o
 backfill: 0 of 3,511 rows had a job judge route, and sampled stored reward files
 named `judge.agent` but no `judge.model`.
 
+Extended for [STA-966](https://linear.app/standard-environments/issue/STA-966) on 2026-12-23 with
+the saved sessions as a second source.
+
 ## Context
 
 The gateway records `first_token_at` on every streamed call, but a job's key is minted once per
@@ -38,6 +44,9 @@ job with no trial id (`litellm_route_lifecycle.py`). Harbor creates the trial id
 after the key has gone out in the job's frozen channel (`lane-contract.md`). So a call record
 names its job and, except where a client sends one, no trial. On 2026-12-11 the 84 calls of the 3
 benchmark jobs that used the gateway each fell inside exactly one trial's agent window.
+
+On 2026-12-23 none of the 7,746 trials on the boards had used the gateway, so no board showed a
+first-token time. The CLIs had recorded one in the session files each trial keeps.
 
 ## Decision
 
@@ -56,12 +65,38 @@ queues the job and task family for the existing score drain. The new projector's
 marks trials with retained samples and missing TTFT metrics, so a job that ran before deployment
 can be projected too.
 
+### Trials the gateway did not time
+
+A trial with no gateway value uses the times its CLI saved (`session_ttft.py`). The trace extractor
+reads every step's session files, pools their calls and stores p50, p90, the calls timed and the
+calls made in the trial's trace projection. The registry takes the gateway's pair when there is one,
+else the projection's, and never one percentile from each. A trial with neither has no row.
+
+| CLI | Session file | First-token time of a call |
+| -- | -- | -- |
+| `codex` | `sessions/**/rollout-*.jsonl` | the start of its first output item, minus the last input row |
+| `claude-code` | `sessions/projects/*/*.jsonl` | the start of its thinking, minus the request row, or the last input row when there is none |
+| `grok-build` | `sessions/*/*/events.jsonl` | `first_token` minus `loop_started` |
+| `antigravity-cli` | `antigravity-conversation.db` | the duration the CLI stores (`gen_metadata`, field 1.11) |
+
+Claude Code saves how long a call's thinking took and no first-token time for any other call, so only
+calls that open with thinking are timed. As agreed at plan review on 2026-12-23, such a value counts as
+complete, and the metric's help says what was timed.
+
+Calls to another model are left out, as they are for the gateway. The trial's model is the one its
+trace names, else the one most of its calls name, because a CLI can write an alias (`sonnet`) or a
+build name (`grok-4.7-build`). Negative delays are left out. A file that cannot be read, or is over
+the extractor's 64 MB limit, leaves the trial without a session value and keeps its other trace
+measures. A line cut short ends its file and keeps the calls before it.
+
 ## Alternatives considered
 
 - A trial header from each agent CLI: a harbor-patches change for every installed agent, and the
   header is whatever the client sends.
 - A per-trial key minted on the machine: it puts the gateway master key on the machine, which the
   lane contract rules out.
+- A separate backfill job for the session times: the worker's start pass already re-reads every stored
+  trace when `EXTRACTOR_VERSION` rises, so version 11 fills them.
 
 ## Consequences
 
@@ -80,6 +115,13 @@ change names no job and the whole family is rebuilt (`project_changes`, `score_p
 The records go when their owner asks for deletion (`call_record_deletion.py:107`, rows deleted at
 :144), or when they expire (`settle_expiry`, `call_record_deletion.py:265`) 30 days after the
 record was stored (`object_created_at`, `call_record_retention.json`, #3888). A rebuild
-after that computes no TTFT for the trial, and `project_family` deletes every stored metric value
-the rebuild did not compute (`score_projection.py:764-775`). The trial then shows no
-`ttft_p50_ms` or `ttft_p90_ms`; a trial no rebuild covers keeps its rows.
+after that has no gateway value for the trial and uses its session's, which does not expire. Without
+one, `project_family` deletes the stored values the rebuild did not compute
+(`score_projection.py:764-775`), and the trial shows no `ttft_p50_ms` or `ttft_p90_ms`. A trial no
+rebuild covers keeps its rows.
+
+The two sources start the clock at different places: the gateway when a call reaches it, a session
+when the CLI records the call. In 8 Codex trials that had both, the session's p50 was 36 to 56 ms
+higher. Claude Code was compared on 1 trial, and Grok Build and Antigravity on none. A board can hold
+both kinds, and nothing on it says which trial used which. Every other CLI stays blank without the
+gateway.

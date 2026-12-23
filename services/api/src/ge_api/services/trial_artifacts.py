@@ -873,6 +873,48 @@ def _step_entries(resolved: ResolvedTrialArtifacts, names: set[str]) -> list[_En
     ]
 
 
+def agent_files(
+    resolved: ResolvedTrialArtifacts,
+    step_names: list[str] | None,
+    pattern: re.Pattern[str],
+) -> Iterator[_Opened]:
+    """Open each file whose path under a step's `agent/`, or the root one, matches
+    *pattern*; one that is absent or unsafe is skipped. Blocking."""
+    homes: list[tuple[str, ...]]
+    if step_names:
+        homes = [("steps", name, "agent") for name in step_names if is_step_name(name)]
+    else:
+        homes = [entry.segments for entry in _agent_trajectory_entries(resolved)]
+    for home in homes:
+        base = PurePosixPath(resolved.trial_dir, *home).as_posix() + "/"
+        paths = (
+            (path for path in resolved.tree.entries if path.startswith(base))
+            if resolved.tree is not None
+            else (
+                f"{folder}/{name}"
+                for folder, _, names in os.walk(base)
+                for name in names
+            )
+        )
+        for path in paths:
+            inside = os.path.relpath(path, base)
+            if not pattern.fullmatch(inside):
+                continue
+            *folders, filename = inside.split("/")
+            opened = _open_entry(
+                _Entry(
+                    name="/".join((*home, inside)),
+                    kind="agent-session",
+                    root=resolved.trial_dir,
+                    segments=(*home, *folders),
+                    filename=filename,
+                    tree=resolved.tree,
+                )
+            )
+            if opened is not None:
+                yield opened
+
+
 def _team_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
     """Look up one visible member without enumerating the trial tree."""
     if resolved.agent_name != TEAM_HARNESS or not _unmasked(resolved, path):

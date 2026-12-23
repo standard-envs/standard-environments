@@ -409,6 +409,33 @@ def test_ttft_accepts_equal_percentiles_and_omits_unmeasured_trials():
     assert _values(ttft_ms=None) == {}
 
 
+def _session_trace(p50: float, p90: float) -> dict[str, object]:
+    """A projection whose session timed two of the trial's three calls."""
+    timed = {"source": "the CLI's saved session", "covered": 2, "eligible": 3}
+    return {
+        "metrics": {
+            "ttft_p50_ms": {"value": p50, **timed},
+            "ttft_p90_ms": {"value": p90, **timed},
+        }
+    }
+
+
+def test_ttft_from_a_partly_timed_session_is_complete_and_keeps_a_zero():
+    """A board drops an incomplete value, and a call can start at once."""
+    assert _values(trace=_session_trace(0, 640.0)) == {
+        "ttft_p50_ms": (0.0, True),
+        "ttft_p90_ms": (640.0, True),
+    }
+
+
+def test_the_gateways_ttft_wins_over_the_sessions():
+    """Both percentiles come from one source, the gateway when it timed the trial."""
+    assert _values(ttft_ms=(300.0, 760.0), trace=_session_trace(1, 2)) == {
+        "ttft_p50_ms": (300.0, True),
+        "ttft_p90_ms": (760.0, True),
+    }
+
+
 def _recall_rewards(recall: float, findings: float) -> tuple[RewardInput, ...]:
     """The scored `recall` and `findings` reward dimensions of a code review."""
     return (

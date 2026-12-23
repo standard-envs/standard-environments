@@ -96,7 +96,7 @@ Describe what you want to measure, such as a domain, a language or a failure mod
 **Analyze** compares run groups on the evaluations they share, as a tab on every benchmark. Its statistics cover:
 
 - cost and tokens, including reward-versus-cost frontiers;
-- time and speed, including gateway time to first token (p50 and p90);
+- time and speed, including time to first token (p50 and p90);
 - outcome and quality, including agent precision, recall and F1 and the model-judged hallucination (invented-claim) rate;
 - consistency across reruns (pass@k and pass^k);
 - head-to-head comparisons with paired significance tests;

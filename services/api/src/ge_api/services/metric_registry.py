@@ -11,7 +11,7 @@ from datetime import datetime
 from functools import cached_property
 from typing import Any, Literal, NamedTuple
 
-from ge_api.services.gateway_ttft import TTFT_PERCENTILES, Ttft
+from ge_api.services.gateway_ttft import TTFT_METRIC_KEYS, TTFT_PERCENTILES, Ttft
 from ge_api.services.trace_tool_metrics import (
     TOOL_CLASS_NAMES,
     has_tool_classes,
@@ -32,7 +32,6 @@ REWARD_PREFIX = "reward:"
 AGENT_FAILURE = "agent_failure"
 RETRIED_PREFIX = "retried:"
 RETRIED_ATTEMPTS = "retried_attempts"
-TTFT_METRIC_KEYS = tuple(f"ttft_p{p}_ms" for p in TTFT_PERCENTILES)
 #: The usage measures a board sums per round, and the retried spend stores per key.
 USAGE_KEYS = (
     "cost_usd",
@@ -239,11 +238,16 @@ def _gateway(field_name: str) -> Callable[[TrialMetricInput], Measured | None]:
 
 
 def _ttft(index: int) -> Callable[[TrialMetricInput], Measured | None]:
-    """An extractor for one of the trial's projected first-token percentiles."""
+    """An extractor for one of the trial's first-token percentiles."""
+    saved = _trace_count(TTFT_METRIC_KEYS[index])
 
     def extract(source: TrialMetricInput) -> Measured | None:
-        """None for a trial with no streamed call to its model, which has no delay."""
-        return Measured(source.ttft_ms[index]) if source.ttft_ms is not None else None
+        """The gateway's value, else the one from the CLI's saved session, which counts
+        as complete when only some calls recorded a first token."""
+        if source.ttft_ms is not None:
+            return Measured(source.ttft_ms[index])
+        found = saved(source)
+        return None if found is None else Measured(found.value)
 
     return extract
 
@@ -647,10 +651,11 @@ STORED_METRICS: tuple[MetricRow, ...] = (
             "milliseconds",
             "lower",
             _EFFICIENCY,
-            f"The {quantile}th percentile, over the trial's successful streamed "
-            "gateway calls to its own model, of the time from a call's start to its "
-            "first token; only runs whose agent called the model through the gateway "
-            "record it.",
+            f"The {quantile}th percentile, over the trial's calls to its own model, of "
+            "the time from a call's start to its first token. Runs through the gateway "
+            "use the gateway's times. Other runs use the session the CLI saved: Codex, "
+            "Grok Build and Antigravity time each call, and Claude Code only the calls "
+            "that open with thinking. Other CLIs save no such time and stay blank.",
             _ttft(index),
             "median",
         )

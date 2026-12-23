@@ -2056,7 +2056,8 @@ agent window holds its start, ends included. The window is `harbor_payload.agent
 or each agent-running step's window. In overlapping windows an unnamed call follows its session's
 unambiguous calls when they all belong to one active trial. Untimed calls can establish or
 contradict that ownership. The reader passes normalized windows and receives the exact p50 and
-p90 of each trial's nonnegative delays in milliseconds, one result per measured trial.
+p90 of each trial's nonnegative delays in milliseconds, one result per measured trial. A trial with
+no result here uses the session its CLI saved, when that has first-token times (ADR-0035).
 
 The paired `(job_id, model)` lookup uses `ix_gateway_call_records_ttft` for successful job-key
 calls with a start time and either a first token at or after that start or a nonempty session.
