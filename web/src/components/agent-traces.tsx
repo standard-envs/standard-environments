@@ -118,6 +118,9 @@ export function AgentTraces() {
   async function mintKey(workflow: TraceFolder, label: string, expiresInDays: number): Promise<boolean> {
     try {
       const created = await createKey.mutateAsync({ label, expiresInDays, workflowId: workflow.folder_id });
+      // Review note (#4291): leaving Workflows before this runs drops the secret, as leaving Settings,
+      // API keys mid-create does. Only the mounted section holds a one-time secret, so the owner makes
+      // another key and revokes the unused one.
       setSlot({
         step: "shown",
         secret: {

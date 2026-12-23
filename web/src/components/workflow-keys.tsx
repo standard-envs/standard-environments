@@ -41,6 +41,9 @@ export function buildWorkflowTerminalCommands(workflowId: string): string {
 
 /** Build an install-only prompt for Claude Code that never contains or asks for the key. */
 export function buildWorkflowSetupPrompt(workflowId: string): string {
+  // Review note (#4291): a checkout naming your workflow does send with your saved key, with no new
+  // connect. `se` decides that, not this prompt (ADR-0079: the project file holds only the id and is
+  // safe to commit). Whether `se` should ask once per checkout is still undecided.
   return [
     `Install live tracing for Standard Environments workflow ${workflowId} by running only these commands:`,
     `1. uv tool install standardenvs==${WORKFLOW_CLI_VERSION}`,
