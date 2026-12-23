@@ -316,6 +316,8 @@ export function boardFromParts(status: BoardStatus, board: readonly BoardPart[],
 
 /** *read*, opened from its first view, with the parts loaded after it: each run group's task values, the field medians and the tool names. */
 export function withLater(read: BoardRead, parts: readonly BoardPart[]): BoardRead {
+  // Review finding (a build with no tool names throws here), shown invalid: `toolNamesSchema` is optional, and the page
+  // reads a missing list as an empty one; "draws the same page for a build that read no tool call" holds it.
   const later = laterParts(parts).map((p) => ({ ...p, keys: JSON.parse(p.part) as string[] }));
   const { task_field = [], tool_names } = assembleBoard(later.filter(({ keys }) => keys[0] !== "task_values"));
   return { ...read, board: { ...read.board, task_field: taskFieldSchema.parse(task_field), tool_names: toolNamesSchema.parse(tool_names),

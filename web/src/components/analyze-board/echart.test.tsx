@@ -103,10 +103,13 @@ it("asks for the task values a whole screen ahead, since they have to travel, an
     /** Stop watching. */
     disconnect() {}
   });
+  // A tall, narrow screen: the margin is its height, not its width.
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
   try {
     render(<><LaterLine name="task values" /><EChart built={{ h: 100, opt: {} }} hub={new Set()} onPick={() => undefined} label="bars" configOf={() => null} labelOf={(key) => key} /></>);
-    expect(margins).toEqual(["100% 0px", "400px 0px"]);
-  } finally { vi.unstubAllGlobals(); }
+    expect(margins).toEqual(["900px 0px", "400px 0px"]);
+  } finally { vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
 it("draws a chart that names its width at exactly that width, in a frame that scrolls it sideways when the card is narrower", () => {

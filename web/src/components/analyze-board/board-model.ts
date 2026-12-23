@@ -277,7 +277,7 @@ export function buildModel(d: Board): Model {
     const part = values.get(id), at = part?.at.get(task);
     if (!part) return cellIdx.get(`${key}|${id}`)?.get(task);
     const mean = at === undefined ? undefined : part.mean[key]?.[at], n = at === undefined ? undefined : part.n[key]?.[at];
-    return mean == null || n == null ? undefined : { task, mean, n };
+    return mean === null || mean === undefined || n === null || n === undefined ? undefined : { task, mean, n };
   };
   /** Rows by their key, for lookups. */
   const index = <T,>(rows: T[], key: (r: T) => string) => new Map(rows.map((r) => [key(r), r]));

@@ -382,7 +382,10 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   if (holding && asked !== keptKey) setAsked(keptKey);
   const wanted = !!firstView && (holding || asked === keptKey);
   const later = useZeroLaterParts(source, ids?.board_id, !!grant, firstView?.later, wanted);
-  const full = useMemo(() => (live && firstView ? (Array.isArray(later) ? withLater(live, later) : undefined) : live), [live, firstView, later]);
+  const full = useMemo(() => {
+    if (!live || !firstView) return live;
+    return Array.isArray(later) ? withLater(live, later) : undefined;
+  }, [live, firstView, later]);
   // Any rewritten part means a refresh ran (one may rewrite only the task list), and only the status
   // carries its time, flags, regrades and judge pairing. The mark counts by its presence, not its time,
   // so a job end that only bumps it refetches nothing, and its clearing does.
@@ -438,11 +441,14 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const masked = refused || status.masked;
   const restRead = restAnswering && (!live || laterViaRest) ? rest.data : undefined;
   // Values already drawn stay, on their own board, until the next build's have matched it or REST has failed to give them.
-  const fresh = masked ? undefined : (full ?? restRead ?? (holding && !(laterViaRest && rest.error) ? undefined : live));
+  const firstAlone = holding && !(laterViaRest && rest.error) ? undefined : live;
+  const fresh = masked ? undefined : (full ?? restRead ?? firstAlone);
   // A card with no loading line keeps the document it was first drawn from, so its chart is not set again when the values join.
-  const drawn = masked ? undefined : fresh ? { key: keptKey, read: fresh, first: (fresh === full && live) || fresh } : kept?.key === keptKey ? kept : undefined;
+  const next = fresh && { key: keptKey, read: fresh, first: (fresh === full && live) || fresh };
+  const last = kept?.key === keptKey ? kept : undefined;
+  const drawn = masked ? undefined : (next ?? last);
   if (masked && kept !== undefined) setKept(undefined);
-  else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept(drawn);
+  else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept(next);
   const shown = drawn?.read, first = drawn?.first;
   // Bound to the drawn document, not the status, so kept controls only reopen beside the labels they were chosen on.
   const choices = useHeldBoard(shown ? JSON.stringify([...board, shown.board_id]) : null, masked);

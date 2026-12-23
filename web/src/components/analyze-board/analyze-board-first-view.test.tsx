@@ -112,12 +112,12 @@ async function openView(paths = serve(), first = VIEW, worth = false) {
   return { client, paths };
 }
 /** The whole page's cards when every cell is read, as the page drew them before it had a first view. */
-async function wholeCards() {
+async function wholeCards(parts = WHOLE) {
   render(page(fresh()));
   await opens(view);
-  await deliver(view, WHOLE.filter(({ part }) => FIRST.includes(part)));
+  await deliver(view, parts.filter(({ part }) => FIRST.includes(part)));
   await opens(whole);
-  await deliver(whole, WHOLE);
+  await deliver(whole, parts);
   await screen.findByRole("heading", { name: "Outcome and quality" });
   const drawn = cards();
   cleanup();
@@ -176,6 +176,20 @@ it.each([
   await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
   expect(paths.filter((path) => path === "board")).toHaveLength(1);
   expect(fallbacks()).toEqual(["analyzeBoards.values: mismatch"]);
+});
+
+it("draws the same page for a build that read no tool call, which stores no part for them", async () => {
+  /** *parts* less their tool name parts. */
+  const less = (parts: BoardPart[]) => parts.filter(({ part }) => !part.startsWith('["tool_names"'));
+  const paths = serve();
+  const before = await wholeCards(less(WHOLE)), later = less(LATER), digest = await laterDigest(later);
+  await openView(paths, withBoard(VIEW, "b", (content) => ({ ...content, first_view: { ...(content.first_view as object), later: digest } })));
+  near(byTask());
+  await opens(values);
+  await deliver(values, later);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  expect(cards()).toEqual(before);
+  expect(Object.entries(before).find(([name]) => name.includes("Tools called"))![1]).toContain("No trace was read for these run groups");
 });
 
 it("gives no chart already drawn new options when the values arrive, so none is drawn again", async () => {
