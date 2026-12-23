@@ -1,0 +1,84 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T19:09:08.391335Z"
+  kind: reread
+  status: pass
+  method: "Read the new Refinement service section against infra/refinement/*.tf, and its connection counts against Cloud Monitoring on 2026-12-22. Read the Development sizing and Access boundary sections. The rest was not re-read."
+  details: "Adds the refinement service's root, its callers and its share of ge-dev-pg's connections."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T19:09:14.209510Z"
+  kind: reread
+  status: pass
+  method: "Read the whole record against infra/refinement/main.tf."
+  details: "Names the root, and accepts that the Batch job role reaches the whole project."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T19:09:18.521377Z"
+  kind: reread
+  status: pass
+  method: "Read only the TB14 row against infra/refinement/job_events.tf and main.tf. The rest was not re-read."
+  details: "TB14 covers the refinement service's job event topic."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T19:09:20.548384Z"
+  kind: reread
+  status: pass
+  method: "Read only 'After a merge that changes the VM's config' against infra/terraform-roots.toml and deploy.yml's terraform job. The rest was not re-read."
+  details: "Deploy's terraform job applies infra/refinement last."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T19:09:22.566242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for connections, Cloud SQL, Cloud Run, Batch, quota and control plane, and read the matching lines; not otherwise re-read."
+  details: "Named because gcp-control-plane.md changed. No text change: the refinement service's root starts no job and adds no metered run."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T19:09:22.566242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for connections, Cloud SQL, Cloud Run, Batch, quota and control plane, and read the matching lines; not otherwise re-read."
+  details: "Named because gcp-control-plane.md changed. No text change: the refinement service's root starts no job and adds no metered run."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T20:17:57.091616Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section again against infra/refinement/main.tf, database.tf and grant_refinement.sql after the job account lost its bucket and database access. The rest was not re-read."
+  details: "Only the service reaches the bucket and the database; the shared job account does not."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T20:17:58.951452Z"
+  kind: reread
+  status: pass
+  method: "Read Decision and Consequences against infra/refinement/main.tf and database.tf after that change. The rest was not re-read this time."
+  details: "The job account reaches no stored data; the service opens only the claimed owner's."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T20:18:00.776398Z"
+  kind: reread
+  status: pass
+  method: "Read only the TB6 and TB14 rows against infra/refinement/main.tf, database.tf and job_events.tf. The rest was not re-read."
+  details: "TB6 says the refinement jobs share one account, which is granted no bucket, database or secret."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T21:03:10.818112Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section again against grant_refinement.sql, check_roles.sql and README.md after the grant script began to compare the whole state of its roles. The rest was not re-read."
+  details: "No change to the note: the section still says who reaches the database, and the README says what the script accepts."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T23:37:30.205579Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section again against infra/refinement/main.tf and deployer.tf after the updates job was added. The rest was not re-read."
+  details: "Names the Cloud Run job that updates the database's tables, and that Terraform ignores its template too."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T23:55:56.889104Z"
+  kind: reread
+  status: pass
+  method: "Read the whole record after the rebase, against infra/refinement/*.tf and okf/runbooks/refinement-service.md. The app's signing code was not read."
+  details: "The status names both parts that exist: the cloud resources' Terraform and the app's signed reads."

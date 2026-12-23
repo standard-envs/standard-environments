@@ -21,11 +21,13 @@ sources:
   - resource: "infra/control-plane/dev/alert_triage.tf"
   - resource: "infra/control-plane/dev/cas_bucket.tf"
   - resource: "infra/control-plane/dev/workflow_traces.tf"
+  - resource: "infra/refinement/main.tf"
   - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
 covers:
   - "infra/control-plane/**"
+  - "infra/refinement/**"
   - "services/api/src/ge_api/performance.py"
   - "services/api/src/ge_api/main.py"
   - "services/api/src/ge_api/serve.py"
@@ -302,6 +304,30 @@ Deploy needs to read and set bucket IAM on later releases. The policy keeps
 `roles/storage.legacyBucketOwner` for `projectOwner:<project>` and drops the default
 project editor and viewer bindings. That owner role allows listing and deleting
 objects without granting reads of their contents. Project-level grants still apply.
+
+## Refinement service (2026-12-22)
+
+`infra/refinement` declares the private refinement service
+([ADR-0086](../adrs/adr-0086-refinement-service.md)): one Cloud Run service, `ge-refinement`, one
+Cloud Run job, `ge-refinement-updates`, that updates the database's tables in a release, and the
+accounts, database, bucket, image repository and job events they use. A private repository builds
+and releases the image, so Terraform ignores both templates and the service's traffic. The
+[root's README](../../infra/refinement/README.md) lists who may do what.
+
+Only the API's account, the worker's account and the job-event push account are granted calls to
+the service; the deployer can call it too, through its release role. A project editor can still get round the lists on the service, its images and its
+topic, and Google's default compute account is one until STA-1424 settles that. So the service
+also checks the app's signed claim, and that a job event came from the push account.
+
+Of these accounts, only the service reaches the bucket and signs in to the database. All its
+jobs run as one account and work on files an agent wrote, so that account may read the images,
+report to Batch and write logs, and nothing else: with more, one job could read every other
+job's data. How a job gets its own run's files and rows is not built yet.
+
+The database, `refinement`, is on `ge-dev-pg` and shares that instance's 400 connections. On
+2026-12-22 the instance held about 125 connections, and at most 200 over the seven days before
+(the sum of each database's highest hour). Nothing caps the service's share, so count
+connections before many jobs run at once.
 
 ## Billing export dataset (2026-10-04)
 

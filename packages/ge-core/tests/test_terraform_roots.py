@@ -88,11 +88,13 @@ def test_this_repository_registers_every_root_it_has() -> None:
 
 
 def test_deploy_applies_the_live_roots_in_registry_order() -> None:
-    """Deploy's terraform job gets control-plane/dev, then gcpbatch, then sandboxes."""
+    """Deploy's terraform job gets the app's two roots, then the sandboxes', then
+    refinement, so a failure of the refinement service's root stops no other."""
     assert _roots().deployed(ROOT) == [
         "infra/control-plane/dev",
         "infra/gcpbatch",
         "infra/sandboxes",
+        "infra/refinement",
     ]
 
 
@@ -111,7 +113,8 @@ def test_each_identity_deploy_passes_is_a_required_variable() -> None:
     for job in ("terraform", "gateway"):
         names = [
             k.removeprefix("TF_VAR_")
-            for k in jobs[job]["env"]
+            for part in (jobs[job], *jobs[job]["steps"])
+            for k in part.get("env", {})
             if k.startswith("TF_VAR_")
         ]
         assert names, job
@@ -124,6 +127,26 @@ def test_each_identity_deploy_passes_is_a_required_variable() -> None:
             block = re.search(rf'^variable "{name}" {{\n(.*?)^}}', tf, re.S | re.M)
             assert block, f"{job} passes TF_VAR_{name}, which no root of it declares"
             assert not re.search(r"^\s*default\s*=", block.group(1), re.M), name
+
+
+def test_only_the_apply_step_gets_the_refinement_repository() -> None:
+    """The private repository's name and id reach the step that plans and applies, and
+    no other step, checkout and third-party actions included."""
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    holders = [
+        (k, part.get("name"))
+        for part in (
+            workflow,
+            *workflow["jobs"].values(),
+            *(s for j in workflow["jobs"].values() for s in j.get("steps", ())),
+        )
+        for k, v in part.get("env", {}).items()
+        if "TF_VAR_REFINEMENT" in str(v)
+    ]
+    assert holders == [
+        ("TF_VAR_refinement_repository", "Plan, apply and re-plan each root"),
+        ("TF_VAR_refinement_repository_id", "Plan, apply and re-plan each root"),
+    ]
 
 
 def test_the_gate_tests_each_root_with_a_tests_folder(tmp_path: Path) -> None:

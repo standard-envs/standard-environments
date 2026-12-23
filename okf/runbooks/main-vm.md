@@ -455,7 +455,7 @@ with the Deploy job that applies it (`terraform` or `gateway`) or why none does,
 module a root calls (`[[modules]]`). Deploy's `terraform` job applies `infra/control-plane/dev`,
 then `infra/gcpbatch`, then `infra/sandboxes` (the sandbox network, in a Google project of its
 own; its [README](../../infra/sandboxes/README.md) lists the project and the GitHub secret
-it needs before its first apply). Its `gateway` job applies `infra/litellm/gcp`, the one root the
+it needs before its first apply), then `infra/refinement`. Its `gateway` job applies `infra/litellm/gcp`, the one root the
 merge's own registry gives it (`terraform_roots.py deploy --job gateway --one` turns red unless
 there is exactly one). That job applies the gateway and runtime facade services and the files
 they mount, then fails red with `Terraform drift` on whatever a fresh plan of that root still

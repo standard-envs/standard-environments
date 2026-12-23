@@ -980,8 +980,12 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
       # The script mints beast's gcloud token before each stage, and reads no stdin.
+      # The job's other TF_VAR_* sit on the job because the masking step reads them too.
       - name: Plan, apply and re-plan each root
         if: env.SUPERSEDED != 'true'
+        env:
+          TF_VAR_refinement_repository: ${{ secrets.TF_VAR_REFINEMENT_REPOSITORY }}
+          TF_VAR_refinement_repository_id: ${{ secrets.TF_VAR_REFINEMENT_REPOSITORY_ID }}
         run: |
           set -euo pipefail
           uv run python scripts/terraform_roots.py deploy > "$RUNNER_TEMP/terraform-roots.txt"
