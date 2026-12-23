@@ -54,3 +54,10 @@
   status: pass
   method: "Read trace-data.md:482-502 against open_turn, shows and session_lines in claude_code_projection.py and the read loop and close of codex_session.py. The rest was not read again."
   details: "A prompt or line with no usable time is judged by the same turn rule as a dated one."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-23T00:47:35.156746Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:470-512 against _flush in _workflow_upload.py, open_turn and shows in claude_code_projection.py and _codex_read_group in _workflow_cli.py. The rest was not read again."
+  details: "With switch history, a sub-agent whose parent has no saved turns stays private."

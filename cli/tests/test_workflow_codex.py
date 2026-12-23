@@ -268,10 +268,17 @@ def test_grandchild_with_private_work_first_keeps_its_parent(
     codex.hook("PostToolUse", grand, GRANDCHILD)
     assert not sent
     codex.second = 45
+    for name, parent in ((LEAD, None), (CHILD, LEAD)):
+        path = codex.file(name)
+        codex.open(path, name, parent)
+        codex.write(path, ("event_msg", {"type": "task_started"}))
+        codex.turn(path, "public", "answer")
+        codex.hook("PostToolUse", path, name if parent else "")
     codex.turn(grand, "ask", "answer")
     codex.hook("PostToolUse", grand, GRANDCHILD)
     assert _shown(sent, GRANDCHILD) == ["ask", "answer"]
-    assert sent[0][1]["parent_session"] == CHILD
+    parents = {b["session"]: b["parent_session"] for r, b in sent if r == "batches"}
+    assert parents == {LEAD: None, CHILD: LEAD, GRANDCHILD: CHILD}
 
 
 def test_subagent_of_a_private_turn_stays_private(
@@ -301,6 +308,71 @@ def test_subagent_of_a_private_turn_stays_private(
     assert _shown(sent, LEAD) == ["next at 30", "answer", "next at 45", "answer"]
     assert _shown(sent, CHILD) == []
     assert _shown(sent, GRANDCHILD) == ["task at 40", "work at 40"]
+
+
+def test_subagent_of_a_refused_parent_stays_private(
+    codex: Codex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The parent's turns are never saved, so nothing shows the prompt was public."""
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Refuse the lead's batches and store any other."""
+        body = json.loads(request.content)
+        sent.append((request.url.path.split("/")[-1], body))
+        if body["session"] == LEAD:
+            return httpx.Response(422)
+        step = body["steps"][-1]["step_id"]
+        return httpx.Response(
+            200, json=dict(stored=True, last_batch=body["batch"], last_step_id=step)
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    off = datetime.fromisoformat("2026-12-22T10:05:12Z").timestamp()
+    periods = TracingPeriods((off, off + 10))
+    monkeypatch.setattr(state, "off_periods", lambda project: periods)
+    started = ("event_msg", {"type": "task_started"})
+    lead, child = codex.file(LEAD), codex.file(CHILD)
+    for second, text in ((11, "public"), (15, "private")):
+        codex.second = second
+        if second == 11:
+            codex.open(lead, LEAD)
+        codex.write(lead, started)
+        codex.turn(lead, text, f"{text} answer")
+    codex.second = 24
+    codex.hook("PostModelRequest", lead)
+    codex.open(child, CHILD, LEAD)
+    codex.write(child, started)
+    codex.turn(child, "private task", "private work")
+    codex.hook("PostToolUse", child, CHILD)
+    codex.hook("Stop", lead)
+    assert _shown(sent, LEAD)[:2] == ["public", "public answer"]
+    assert _shown(sent, CHILD) == []
+
+
+def test_subagent_of_a_parent_no_hook_named_stays_private(
+    codex: Codex, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hooks of a prompt typed while off name no log, so its own must not decide."""
+    off = datetime.fromisoformat("2026-12-22T10:05:12Z").timestamp()
+    periods = [TracingPeriods((off,))]
+    monkeypatch.setattr(state, "off_periods", lambda project: periods[-1])
+    started = ("event_msg", {"type": "task_started"})
+    lead, child = codex.file(LEAD), codex.file(CHILD)
+    codex.second = 15
+    codex.open(lead, LEAD)
+    codex.write(lead, started, _said("user", "private"))
+    codex.hook("UserPromptSubmit", lead)
+    periods.append(TracingPeriods((off, off + 10)))
+    codex.second = 25
+    codex.open(child, CHILD, LEAD)
+    codex.write(child, started)
+    codex.turn(child, "private task", "private work")
+    codex.hook("PostToolUse", child, CHILD)
+    codex.hook("Stop", lead)
+    assert _shown(sent, CHILD) == []
 
 
 def test_grandchild_of_an_older_codex_keeps_its_parent(

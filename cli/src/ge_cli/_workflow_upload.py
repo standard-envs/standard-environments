@@ -105,8 +105,12 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
             finished = False
             with active.record_refusal():
                 data = active.reset_history(target, data)
-                parent = rows.get(active.row.get("parent_session"), {})
-                active.parent_turns = (parent.get("carried") or {}).get("turns")
+                parent = active.row.get("parent_session")
+                turns = (rows.get(parent, {}).get("carried") or {}).get("turns")
+                if turns is None and parent and target.periods.boundaries:
+                    # No hook named its log, or its first batch was refused.
+                    turns = []
+                active.parent_turns = turns
                 if target.cli.prepare_read is not None:
                     data = target.cli.prepare_read(lead, active, target, data)
                 active.send(

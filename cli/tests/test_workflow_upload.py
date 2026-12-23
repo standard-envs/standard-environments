@@ -1038,6 +1038,85 @@ def test_subagents_of_a_private_turn_stay_private(transcript, sent, monkeypatch)
     }
 
 
+def _refusing(monkeypatch, code, refused):
+    """Answer *code* to the sessions in *refused* and accept the rest."""
+    requests: list[tuple[str, dict]] = []
+
+    def accept(request):
+        """Record each request, then refuse it or return its last step."""
+        body = json.loads(request.content)
+        requests.append((request.url.path.rsplit("/", 1)[-1], body))
+        if body.get("session") in refused:
+            return httpx.Response(code)
+        steps = body.get("steps")
+        return _receipt(body.get("batch", 0), steps[-1]["step_id"] if steps else 0)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    return requests
+
+
+@pytest.mark.parametrize("code", [413, 422])
+def test_subagent_of_a_refused_parent_stays_private(transcript, monkeypatch, code):
+    """The parent's turns are never saved, so nothing shows the prompt was public."""
+    from ge_cli._workflow_upload import upload
+
+    requests = _refusing(monkeypatch, code, {transcript.stem})
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    transcript.write_text(
+        _dated(_line("user", "public"), 1)
+        + _dated(_line("user", "private"), 3)
+        + _dated(_spawn("call"), 5)
+    )
+    _subagents(transcript, child=("call", _dated(_line("user", "private task"), 6)))
+    upload(_event(transcript, "PostToolUse"))
+    assert _texts_by_session(requests) == {transcript.stem: ["public"]}
+
+
+def test_subagent_of_a_parent_refused_later_stays_private(transcript, monkeypatch):
+    """The turns saved from the parent's first batch end before the private one."""
+    from ge_cli._workflow_upload import upload
+
+    refused: set[str] = set()
+    requests = _refusing(monkeypatch, 422, refused)
+    transcript.write_text(_dated(_line("user", "ask"), 0))
+    upload(_event(transcript, "UserPromptSubmit"))
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    refused.add(transcript.stem)
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "more"), 1))
+        stream.write(_dated(_line("user", "private"), 3))
+        stream.write(_dated(_spawn("call"), 5))
+    _subagents(transcript, child=("call", _dated(_line("user", "private task"), 6)))
+    upload(_event(transcript, "PostToolUse"))
+    assert _texts_by_session(requests) == {transcript.stem: ["ask", "more"]}
+
+
+def test_a_refusal_before_any_switch_does_not_hide_a_subagent(transcript, monkeypatch):
+    """It is sent at once, and after a switch once its parent's turns are known."""
+    from ge_cli._workflow_upload import upload
+
+    refused = {transcript.stem}
+    requests = _refusing(monkeypatch, 422, refused)
+    transcript.write_text(_dated(_line("user", "ask"), 0) + _dated(_spawn("call"), 0))
+    _subagents(transcript, child=("call", _dated(_line("user", "task"), 1)))
+    upload(_event(transcript, "PostToolUse"))
+    assert _texts_by_session(requests)["child"] == ["task"]
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    refused.clear()
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "next"), 5))
+    child = transcript.with_suffix("") / "subagents" / "agent-child.jsonl"
+    with child.open("a") as stream:
+        stream.write(_dated(_line("user", "message"), 6))
+    upload(_event(transcript, "PostToolUse"))
+    assert _texts_by_session(requests)["child"] == ["task", "message"]
+
+
 def test_a_rewound_subagent_keeps_its_private_turn(transcript, monkeypatch):
     """The server lost its steps, so its log is read again from the first byte."""
     from ge_cli._workflow_upload import upload

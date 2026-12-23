@@ -521,8 +521,9 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   Codex turn, so a message typed during a turn does not. A sub-agent's prompt opens
   one only after a prompt of its direct parent in the same interval
   (`carried.parent`), and one started in a private turn, or while off, stays private
-  whatever it is sent later. If no hook has named a Codex parent's log yet, the
-  sub-agent's own prompts decide.
+  whatever it is sent later. With switch history, a sub-agent whose parent has no saved
+  turns stays private too: no hook has named the parent's log, or the server refused
+  the parent's first batch.
 - After a switch that follows a session's first prompt, or with switch history and no
   known prompt, a compaction summary (Claude Code) and a finished task's notice
   (`<task-notification>`, Codex `<subagent_notification>`) are never sent, as they can
