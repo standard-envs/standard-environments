@@ -1436,10 +1436,50 @@ async def test_a_plugin_pick_offers_grok_build_no_openrouter_key(
     assert row.model_catalog.choices == []
 
 
-async def test_a_plugin_read_leaves_a_harness_no_plugin_runs_as_it_was(
+@pytest.mark.parametrize(
+    "name",
+    ["codex", "claude-code", "opencode", "pi", "langgraph", "antigravity-cli"],
+)
+async def test_a_plugin_read_offers_no_pinned_cli_an_openrouter_key_directly(
+    monkeypatch, name
+) -> None:
+    """STA-1471: a plugin takes the key only through the gateway, whatever Harbor
+    declares for a trial of that harness."""
+    monkeypatch.setattr(agents_service, "routes_openrouter_model", lambda *_: True)
+    keys = [_openrouter_key(4), _openrouter_key(5)]
+
+    row = await _roster_row(monkeypatch, name, keys, plugin_picks=True)
+
+    assert row.credential_choice_required is False
+    assert row.credential_choices == []
+    assert row.satisfying_credential_id is None
+
+
+async def test_a_sign_in_stays_a_choice_beside_the_openrouter_keys(monkeypatch) -> None:
+    """STA-1471: the added keys join the harness's own sign-in, never replace it."""
+    sign_in = _openrouter_key(
+        1,
+        label="xai_sign_in",
+        provider=CredentialProvider.XAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        is_default=True,
+    )
+    keys = [sign_in, _openrouter_key(4), _openrouter_key(5)]
+
+    row = await _roster_row(monkeypatch, "grok-build", keys, include_models=False)
+
+    assert [(c.label, c.preferred) for c in row.credential_choices] == [
+        ("xai_sign_in", True),
+        ("key_5", False),
+        ("key_4", False),
+    ]
+    assert row.satisfying_credential_id is None
+
+
+async def test_a_plugin_read_still_offers_the_keys_of_a_harness_no_plugin_runs(
     monkeypatch,
 ) -> None:
-    """STA-1471: junie has no pinned CLI, so it is not one that takes a sign-in only."""
+    """STA-1471: junie has no pinned CLI, so a plugin read judges it as a trial does."""
     keys = [_openrouter_key(4), _openrouter_key(5)]
 
     row = await _roster_row(monkeypatch, "junie", keys, plugin_picks=True)

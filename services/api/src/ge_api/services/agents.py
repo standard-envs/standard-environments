@@ -607,10 +607,11 @@ async def list_agent_roster(
             )
         offered = _offered_credentials(runnable, runnable_selected)
         probe = "openrouter/__ge_catalog_probe__"
-        # A plugin pick is saved only with a key its CLI can take (STA-1471).
+        # A plugin run takes no OpenRouter key directly: a CLI with a gateway route
+        # lists it in `model_routes`, and the rest sign in (STA-1471).
         cli = pinned_cli(definition.name) if plugin_picks else None
         openrouter_path = routes_openrouter_model(definition, probe) and not (
-            cli and cli.run and plugin_gateway_channel(definition.name) is None
+            cli and cli.run
         )
         # The public OpenRouter list every key enumerates (193); a choice's
         # catalog is that list filtered through the pinned Harbor route.

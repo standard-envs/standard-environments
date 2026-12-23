@@ -272,8 +272,9 @@ and is a stored list with no `fresh_until` (a live read's list has one and would
 nothing rebuilds). Both need
 `cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
 natively is left to its credential path. With the flag those are the row's only own-key routes:
-a trial's gateway proof adds none. A CLI that takes a sign-in only (grok-build, antigravity-cli)
-is not read as an OpenRouter harness there, since a save refuses the key (STA-1471). A CLI API proxy appears as a native credential
+a trial's gateway proof adds none. No CLI a plugin runs is read as an
+OpenRouter harness there: one with a gateway route lists the key as an own-key route, and a save
+refuses it for one that takes a sign-in only (grok-build, antigravity-cli) (STA-1471). A CLI API proxy appears as a native credential
 choice with its saved model list. It can coexist with the provider's other
 sign-ins. Claude Code offers the Anthropic proxy and Antigravity CLI offers the
 Antigravity proxy, including Claude IDs that Antigravity owns. A provider
@@ -680,9 +681,10 @@ default, the roster no longer hides the native path. Each item carries:
   leave the agent `available` with `credential_choice_required`, each choice the
   read names carrying the public OpenRouter catalog filtered through the pinned Harbor
   route, instead of the former "revoke extras" refusal.
-- That holds for a harness with no provider of its own, or a different one (junie, goose,
-  grok-build and the others that take OpenRouter models): each usable key is offered and
-  none is picked. Until 2026-12-23 (STA-1471) such a row asked for a pick and offered no key.
+- On a trial read that holds for a harness with no provider of its own, or a different one
+  (junie, goose, grok-build and the others that take OpenRouter models): each usable key is
+  offered and none is picked. Until 2026-12-23 (STA-1471) such a row asked for a pick and
+  offered no key.
 
 - Every launch surface honours the pick: the run launcher's route picker, the
   task and draft workbench (model discovery lists choice catalogs and offers a
