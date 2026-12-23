@@ -17366,6 +17366,33 @@
         "title": "LineupChoices",
         "type": "object"
       },
+      "Mark": {
+        "additionalProperties": false,
+        "description": "Whether the run counts as refined.",
+        "properties": {
+          "lane": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Lane",
+            "type": "string"
+          },
+          "refined": {
+            "title": "Refined",
+            "type": "boolean"
+          },
+          "run": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane",
+          "run",
+          "refined"
+        ],
+        "title": "Mark",
+        "type": "object"
+      },
       "MatchedBenchmarkRead": {
         "description": "The caller's live benchmark holding exactly the asked versions, or none.",
         "properties": {
@@ -23355,6 +23382,40 @@
           "created_at"
         ],
         "title": "ReceivedInvitationRead",
+        "type": "object"
+      },
+      "Refine": {
+        "additionalProperties": false,
+        "description": "`seen` is the newest round of the run that the page showed, or null.",
+        "properties": {
+          "lane": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Lane",
+            "type": "string"
+          },
+          "run": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Run",
+            "type": "string"
+          },
+          "seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen"
+          }
+        },
+        "required": [
+          "lane",
+          "run",
+          "seen"
+        ],
+        "title": "Refine",
         "type": "object"
       },
       "RefinementCreate": {
@@ -53529,6 +53590,180 @@
           }
         },
         "summary": "One workflow's run-ended events and what came of each, newest first",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/mark": {
+      "post": {
+        "description": "The workflow's records once the run is marked.",
+        "operationId": "markRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Mark"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Markrun",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Mark a run refined, or put it back in line",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/refine": {
+      "post": {
+        "description": "The workflow's records once the round is asked for. The run's id and times are\nthe app's own, so a run whose end the service has not heard of can be refined.",
+        "operationId": "refineRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Refine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refinerun",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Start a refinement round from a run",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/rounds/{round_id}/build/retry": {
+      "post": {
+        "description": "The round's records once the build is asked for. The claim names this workflow\nalone, so the service finds no round of another.",
+        "operationId": "retryRefinementBuild",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "title": "Round Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Retryrefinementbuild",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Start a round's approved build again, or for the first time",
         "tags": [
           "refinement"
         ]

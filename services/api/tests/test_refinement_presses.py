@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -14,6 +17,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy.dialects import postgresql
 from test_refinement_routes import (
     ADMIN,
+    ADMINS_WORKFLOW,
     OWNER,
     SERVICE_URL,
     SHAREE,
@@ -27,6 +31,7 @@ from test_refinement_routes import (
 )
 
 from ge_api import deps
+from ge_api.db.tables import TraceRun
 from ge_api.routers import refinement
 from ge_api.services import refinement_service
 from ge_api.services.refinement_service import RefinementService
@@ -37,7 +42,21 @@ ONE = f"/refinement/workflows/{WORKFLOW}"
 ABOUT = f"refinement:{WORKFLOW}"
 SWITCH = (f"{ONE}/switch", {"lane": "mac", "on": False})
 GROUP = (f"{ONE}/settings/group", {"lane": "mac", "value": "off"})
-PRESSES = {"switch": SWITCH, "setting": GROUP}
+NIGHTLY = {"lane": "mac", "run": "f-nightly"}
+REFINE = (f"{ONE}/refine", {**NIGHTLY, "seen": None})
+MARK = (f"{ONE}/mark", {**NIGHTLY, "refined": True})
+ROUND = "run-0123456789abcdef"
+RETRY = (f"{ONE}/rounds/{ROUND}/build/retry", None)
+PRESSES = {
+    "switch": SWITCH,
+    "setting": GROUP,
+    "refine": REFINE,
+    "mark": MARK,
+    "retry": RETRY,
+}
+RUN = UUID(int=7)
+STARTED = datetime(2026, 12, 22, 10, tzinfo=UTC)
+ENDED = datetime(2026, 12, 22, 11, tzinfo=UTC)
 NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again."
 
 
@@ -74,6 +93,22 @@ def _document(request: httpx.Request) -> httpx.Response:
     )
 
 
+def _run(
+    number: int, folder: str, workflow: UUID = WORKFLOW, ended: datetime | None = ENDED
+) -> TraceRun:
+    """One stored run, whose name on the page is not its folder."""
+    return TraceRun(
+        run_id=UUID(int=number),
+        workflow_id=workflow,
+        lane="mac",
+        name=folder.removeprefix("f-"),
+        folder=folder,
+        started_at=STARTED,
+        last_event_at=ENDED,
+        ended_at=ended,
+    )
+
+
 class Presses(World):
     """The app with the owner's rows, and a service that answers a press."""
 
@@ -81,6 +116,11 @@ class Presses(World):
         """A deployed service that takes what it is sent."""
         super().__init__()
         self.store = Rows()
+        self.store.rows += [
+            _run(RUN.int, "f-nightly"),
+            _run(8, "f-live", ended=None),
+            _run(9, "f-theirs", workflow=ADMINS_WORKFLOW),
+        ]
         self.answer = _document
 
     async def press(
@@ -236,7 +276,10 @@ async def test_a_refusal_carries_the_services_sentence(
     assert world.store.log == ["read", "commit", "call"]
 
 
-@pytest.mark.parametrize("action", ["switch", "settings/{name}"])
+@pytest.mark.parametrize(
+    "action",
+    ["switch", "settings/{name}", "refine", "mark", "rounds/{round_id}/build/retry"],
+)
 def test_a_press_does_not_document_every_422_as_a_list(action: str) -> None:
     """Break: a client generated to read a list, where a refusal sends a sentence."""
     app = FastAPI()
@@ -306,6 +349,17 @@ async def test_a_press_without_an_answer_tells_the_pages_to_read_again(
     assert world.store.log == ["read", "commit", "call", *notice]
 
 
+async def test_a_press_no_claim_is_made_for_says_nothing_was_sent(
+    world: Presses,
+) -> None:
+    """Break: a press that never left the app, said to be perhaps under way."""
+    world.settings["refinement_claim_private_key"] = "not a key"
+    got = await world.press(OWNER, *SWITCH)
+    said = "Refinement is unavailable, so nothing was sent. Try again later."
+    assert (got.status_code, got.json()) == (503, {"detail": said})
+    assert "call" not in world.store.log
+
+
 async def test_without_an_address_there_is_no_button(world: Presses) -> None:
     """Break: the check left off a write route."""
     world.settings["refinement_service_url"] = ""
@@ -313,3 +367,135 @@ async def test_without_an_address_there_is_no_button(world: Presses) -> None:
         answer = await world.press(OWNER, *press)
         assert (answer.status_code, answer.json()) == (404, {"detail": "Not Found"})
     assert world.store.log == []
+
+
+@pytest.mark.parametrize("seen", [None, ROUND], ids=["no round", "a round"])
+async def test_a_refine_carries_the_runs_facts_from_the_apps_own_row(
+    world: Presses, seen: str | None
+) -> None:
+    """Break: the run's id or times left out or taken from the browser, the run found
+    by its name, or the round the page showed dropped."""
+    answer = await world.press(OWNER, f"{ONE}/refine", {**NIGHTLY, "seen": seen})
+
+    assert answer.status_code == 200
+    (call,) = world.calls
+    assert (call.method, str(call.url)) == (
+        "POST",
+        f"{SERVICE_URL}/v1/workflows/{WORKFLOW}/refine",
+    )
+    assert json.loads(call.content) == {
+        **NIGHTLY,
+        "seen": seen,
+        "run_id": str(RUN),
+        "started_at": "2026-12-22T10:00:00+00:00",
+        "ended_at": "2026-12-22T11:00:00+00:00",
+    }
+    # The row is read while the folder is still held, and the connection goes back.
+    assert world.store.log[:4] == ["read", "read", "commit", "call"]
+
+
+async def test_a_run_still_going_is_sent_with_no_end(world: Presses) -> None:
+    """Break: an end made up, or a run refused here by a rule that is the service's."""
+    sent = {"lane": "mac", "run": "f-live", "seen": None}
+    await world.press(OWNER, f"{ONE}/refine", sent)
+    (call,) = world.calls
+    assert json.loads(call.content)["ended_at"] is None
+
+
+@pytest.mark.parametrize("folder", ["f-theirs", "nightly"], ids=["another", "a name"])
+async def test_a_run_the_workflow_has_not_is_not_found(
+    world: Presses, folder: str
+) -> None:
+    """Break: a run looked up without its workflow, or by its name."""
+    sent = {"lane": "mac", "run": folder, "seen": None}
+    answer = await world.press(OWNER, f"{ONE}/refine", sent)
+    assert (answer.status_code, world.calls) == (404, [])
+
+
+@pytest.mark.parametrize(
+    ("action", "body"),
+    [
+        ("refine", {**NIGHTLY, "seen": None, "run_id": str(UUID(int=9))}),
+        ("refine", {**NIGHTLY, "seen": None, "ended_at": "2026-01-01T00:00:00Z"}),
+        ("refine", NIGHTLY),
+        ("refine", {"lane": "", "run": "f-nightly", "seen": None}),
+        ("refine", {"lane": "mac", "run": "f\x00", "seen": None}),
+        ("mark", {**NIGHTLY, "refined": "no"}),
+        ("mark", NIGHTLY),
+    ],
+    ids=["an id", "a time", "no seen", "no lane", "a nul", "a word", "no value"],
+)
+async def test_a_body_of_another_shape_is_not_sent_on(
+    world: Presses, action: str, body: dict[str, Any]
+) -> None:
+    """Break: the browser's own facts sent on, `seen` left to default, or a yes
+    read out of a word."""
+    answer = await world.press(OWNER, f"{ONE}/{action}", body)
+    assert (answer.status_code, world.calls) == (422, [])
+
+
+async def test_a_mark_goes_to_its_own_address(world: Presses) -> None:
+    """Break: a mark sent elsewhere, or its value turned over."""
+    await world.press(OWNER, f"{ONE}/mark", {**NIGHTLY, "refined": False})
+    (call,) = world.calls
+    assert str(call.url) == f"{SERVICE_URL}/v1/workflows/{WORKFLOW}/mark"
+    assert json.loads(call.content) == {**NIGHTLY, "refined": False}
+
+
+async def test_a_retry_names_the_round_and_claims_only_its_workflow(
+    world: Presses,
+) -> None:
+    """Break: the retry sent under the workflow's address, or a claim for more than
+    the workflow the caller was checked to own."""
+    await world.press(OWNER, *RETRY)
+    (call,) = world.calls
+    assert (call.method, str(call.url)) == (
+        "POST",
+        f"{SERVICE_URL}/v1/rounds/{ROUND}/build/retry",
+    )
+    assert call.content == b""
+    claim = _claim(call)
+    assert (claim["may_act"], claim["workflows"]) == (True, [str(WORKFLOW)])
+
+
+@pytest.mark.parametrize("round_id", ["..%2F..%2Fmaster", ".hidden", "Run%3Fx"])
+async def test_a_name_that_is_no_round_builds_no_address(
+    world: Presses, round_id: str
+) -> None:
+    """Break: the browser's text put into the service's address."""
+    answer = await world.press(OWNER, f"{ONE}/rounds/{round_id}/build/retry", None)
+    assert answer.status_code in (404, 422)
+    assert world.calls == []
+
+
+@pytest.mark.parametrize(
+    ("press", "waited_for"),
+    [
+        (REFINE, True),
+        (RETRY, True),
+        ((f"{ONE}/switch", {"lane": "mac", "on": True}), True),
+        ((f"{ONE}/settings/group", {"lane": "mac", "value": "on"}), True),
+        (SWITCH, False),
+        (MARK, False),
+        ((f"{ONE}/settings/hide_off", {"value": "on"}), False),
+    ],
+    ids=["refine", "retry", "on", "group", "off", "mark", "another setting"],
+)
+async def test_only_a_press_that_can_start_work_is_waited_for(
+    world: Presses,
+    monkeypatch: pytest.MonkeyPatch,
+    press: tuple[str, Any],
+    waited_for: bool,
+) -> None:
+    """Break: the call's limit back on a press that starts a machine, which then reads
+    as failed while it goes on, or the limit taken off every press."""
+    monkeypatch.setattr(refinement_service, "STEP_SECONDS", 0.01)
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        """A service that answers only after the app's limit."""
+        await asyncio.sleep(0.2)
+        return _document(request)
+
+    world.answer = slow
+    answer = await world.press(OWNER, *press)
+    assert answer.status_code == (200 if waited_for else 503)

@@ -50,6 +50,7 @@ export function WorkflowRuns({
   owned,
   onRuns,
   refinement,
+  linked,
 }: {
   workflowId: string;
   userId: string;
@@ -58,6 +59,8 @@ export function WorkflowRuns({
   onRuns?: (count: number) => void;
   /** What the refinement service holds of the workflow, where it is set up and has answered. */
   refinement?: WorkflowRefinement | null;
+  /** Whether the workflow has a linked repository. */
+  linked: boolean;
 }) {
   const list = useRunPages(workflowId, userId, owned);
   const count = list.data?.pages[0]?.runs.length;
@@ -112,7 +115,7 @@ export function WorkflowRuns({
       {shown.map((lane) => (
         <section key={lane.name} aria-label={`${lane.name} lane`}>
           {records ? (
-            <LaneHeading workflowId={workflowId} userId={userId} name={lane.name} runs={lane.runs} records={records} owned={owned} />
+            <LaneHeading workflowId={workflowId} userId={userId} name={lane.name} runs={lane.runs} records={records} owned={owned} linked={linked} />
           ) : (
             <h4 className="font-mono text-[10.5px] text-muted">{lane.name}</h4>
           )}

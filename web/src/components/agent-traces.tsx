@@ -327,6 +327,7 @@ function TraceFolderRow({
               owned={folder.owner_id === userId}
               onRuns={reportRuns}
               refinement={refinement}
+              linked={Boolean(detail.data.refinement?.repository)}
             />
           ) : null}
           {detail.data?.groups.length ? (

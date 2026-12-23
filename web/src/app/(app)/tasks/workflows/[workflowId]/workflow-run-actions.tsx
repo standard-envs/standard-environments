@@ -1,0 +1,107 @@
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { refusalOf } from "@/components/workflow-refinement";
+import { DatasetRequestError } from "@/data/dataset-client";
+import { markRun, refineRun, refinementKeys, retryBuild, type RefinementRound, type RefinementRun } from "@/data/refinement-client";
+import type { WorkflowRun } from "@/data/workflow-runs-client";
+
+const NO_ANSWER = "No answer came back, so this may already be under way. The page was read again.";
+/** The app's 503 for a press that never left it, word for word. */
+const NOT_SENT = "Refinement is unavailable, so nothing was sent. Try again later.";
+
+/** The line for a press that got no yes: the service's refusal, or that nobody knows what happened. */
+function pressFailure(error: unknown): string {
+  if (error instanceof DatasetRequestError && error.message === NOT_SENT) return NOT_SENT;
+  // From 500 up, the web's own 502 included, or a dropped connection: it may have been done.
+  if (!(error instanceof DatasetRequestError) || error.status >= 500) return NO_ANSWER;
+  const refused = refusalOf(error);
+  // The service's sentences start in lower case.
+  return refused.charAt(0).toUpperCase() + refused.slice(1);
+}
+
+/** One button's press: the workflow is read again however it is answered, and nothing is pressed again. */
+function usePress<Sent>(userId: string, workflowId: string, send: (sent: Sent) => Promise<void>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: send,
+    /** Stays "Sending…" until the workflow is read again. */
+    onSettled: () => client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) }),
+  });
+}
+
+/** Why a press got no yes. */
+function Refused({ error }: { error: unknown }) {
+  return <p role="alert" className="text-[11.5px] text-err">{pressFailure(error)}</p>;
+}
+
+/** The owner's buttons on one finished run. */
+export function RunActions({ userId, run, record }: { userId: string; run: WorkflowRun; record: RefinementRun | undefined }) {
+  const pressed = { lane: run.lane, run: run.folder };
+  const refine = usePress(userId, run.workflow_id, (seen: string | null) => refineRun(run.workflow_id, pressed, seen));
+  const mark = usePress(userId, run.workflow_id, (refined: boolean) => markRun(run.workflow_id, pressed, refined));
+  // A run the service has no record of offers nothing, and can be refined all the same.
+  const offer = record ? record.refine : { label: "Refine this run", enabled: true, whyNot: null };
+  const marking = record?.mark;
+  if (!offer && !marking) return null;
+  const reasons = [...new Set([offer?.whyNot, marking?.whyNot])].filter((why) => why != null);
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-2">
+        {offer ? (
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={refine.isPending || !offer.enabled}
+            onClick={() => {
+              // An earlier refusal is not about this press.
+              if (mark.isError) mark.reset();
+              refine.mutate(record?.round ?? null);
+            }}
+          >
+            {refine.isPending ? "Sending…" : offer.label}
+          </button>
+        ) : null}
+        {record && marking ? (
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={mark.isPending || !marking.enabled}
+            onClick={() => {
+              if (refine.isError) refine.reset();
+              mark.mutate(!record.refined);
+            }}
+          >
+            {mark.isPending ? "Sending…" : record.refined ? "Mark as not refined" : "Mark as refined"}
+          </button>
+        ) : null}
+      </div>
+      {reasons.map((why) => <p key={why} className="text-[11px] text-faint">{why}</p>)}
+      {refine.isError ? <Refused error={refine.error} /> : null}
+      {mark.isError ? <Refused error={mark.error} /> : null}
+    </div>
+  );
+}
+
+/** The owner's button on a round whose build failed, or that no machine has taken, with what it does. */
+export function RetryBuild({ userId, workflowId, round }: { userId: string; workflowId: string; round: RefinementRound }) {
+  const retry = usePress<void>(userId, workflowId, () => retryBuild(workflowId, round.id));
+  const offer = round.retryBuild;
+  // The service also offers it switched off while a build runs; the page draws it only when it can be pressed.
+  const shown = retry.isPending || offer?.enabled === true;
+  if (!shown && !retry.isError) return null;
+  return (
+    <div className="space-y-1">
+      {shown ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="button-secondary" disabled={retry.isPending} onClick={() => retry.mutate()}>
+            {retry.isPending ? "Sending…" : offer?.label}
+          </button>
+          {offer?.note ? <span className="text-[11px] text-muted">{offer.note}</span> : null}
+        </div>
+      ) : null}
+      {retry.isError ? <Refused error={retry.error} /> : null}
+    </div>
+  );
+}

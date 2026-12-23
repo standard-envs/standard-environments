@@ -3,13 +3,14 @@ import Link from "next/link";
 import { Chip } from "@/components/ui/chip";
 import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
-import { RoundChip, WorkflowRound } from "@/components/workflow-round";
+import { reasonText, RoundChip, WorkflowRound } from "@/components/workflow-round";
 import { runFigures } from "@/components/workflow-runs";
 import type { RefinementOutcomes, RefinementRound, RefinementRun, WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import { formatRelative } from "@/lib/utils";
 
 import { workflowRunHref } from "../workflow-addresses";
+import { RetryBuild, RunActions } from "./workflow-run-actions";
 
 /** The local dashboard's words for each graded event: one, many, and its column by seat. */
 const GRADES = [
@@ -22,8 +23,15 @@ const GRADES = [
   ["wrong", "call struck", "calls struck", "Calls struck"],
 ] as const;
 
-/** One finished run: its figures, and what the service holds of it once *records* are read. */
-export function WorkflowPageRun({ run, records }: { run: WorkflowRun; records: WorkflowRecords | null }) {
+/** One finished run: its figures, what the service holds of it once *records* are read, and its owner's buttons. */
+export function WorkflowPageRun({ run, records, owned, userId, linked }: {
+  run: WorkflowRun;
+  records: WorkflowRecords | null;
+  owned: boolean;
+  userId: string;
+  /** Whether the workflow has a linked repository. */
+  linked: boolean;
+}) {
   const record = records?.runs?.find((each) => each.lane === run.lane && each.folder === run.folder);
   const lane = records?.lanes.find((each) => each.name === run.lane);
   // A workflow the service holds nothing of says so once, above; its runs then say nothing.
@@ -33,6 +41,9 @@ export function WorkflowPageRun({ run, records }: { run: WorkflowRun; records: W
   const earlier = rounds
     .filter((round) => round !== newest)
     .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  /** The owner's button on one round, where the round's record offers it. */
+  const retry = (round: RefinementRound) =>
+    owned ? <RetryBuild userId={userId} workflowId={run.workflow_id} round={round} /> : null;
   return (
     <li aria-label={run.name} className="space-y-1 py-2.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -48,18 +59,22 @@ export function WorkflowPageRun({ run, records }: { run: WorkflowRun; records: W
         {record && record.traceFiles > 0 ? ` · ${counted(record.traceFiles, "trace file")}` : ""}
       </p>
       {unsent ? <p className="text-[11px] text-muted">This run&apos;s end hasn&apos;t reached Trace to Skill yet.</p> : null}
-      {record?.waiting ? <p className="text-[11px] text-muted">{record.waiting}</p> : null}
+      {record?.waiting ? <p className="text-[11px] text-muted">{reasonText(record.waiting, linked)}</p> : null}
       {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
       {record?.outcomes ? <Grades outcomes={record.outcomes} /> : null}
-      {newest ? <WorkflowRound round={newest} /> : null}
+      {newest ? <WorkflowRound round={newest} linked={linked}>{retry(newest)}</WorkflowRound> : null}
       {earlier.length > 0 ? (
         <details className="text-[11px]">
           <summary className="cursor-pointer text-muted">{counted(earlier.length, "earlier round")}</summary>
           <div className="mt-1 space-y-2">
-            {earlier.map((round) => <WorkflowRound key={round.id} round={round} withStatus />)}
+            {earlier.map((round) => (
+              <WorkflowRound key={round.id} round={round} linked={linked} withStatus>{retry(round)}</WorkflowRound>
+            ))}
           </div>
         </details>
       ) : null}
+      {/* Without records the page can't say what a press would do, so it offers none. */}
+      {owned && records ? <RunActions userId={userId} run={run} record={record} /> : null}
     </li>
   );
 }

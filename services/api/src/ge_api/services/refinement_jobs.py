@@ -393,7 +393,7 @@ async def _ended_run(session: AsyncSession, asked: JobAdmission) -> UUID | None:
     still going; None for a job that reads no run."""
     if asked.run is None:
         return None
-    run = await _named_run(session, asked.workflow_id, asked.run)
+    run = await named_run(session, asked.workflow_id, asked.run)
     if run is None:
         raise RefinementRefused("run_missing", "this workflow has no such run")
     if run.ended_at is None:
@@ -401,7 +401,7 @@ async def _ended_run(session: AsyncSession, asked: JobAdmission) -> UUID | None:
     return run.run_id
 
 
-async def _named_run(
+async def named_run(
     session: AsyncSession, workflow_id: UUID, named: NamedRun
 ) -> TraceRun | None:
     """The one run of this workflow kept under these names."""
@@ -659,7 +659,7 @@ async def _same_workflow_and_run(
         return False
     if asked.run is None:
         return known.job.trace_run_id is None
-    run = await _named_run(session, asked.workflow_id, asked.run)
+    run = await named_run(session, asked.workflow_id, asked.run)
     return run is not None and run.run_id == known.job.trace_run_id
 
 

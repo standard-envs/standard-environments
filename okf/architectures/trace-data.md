@@ -578,17 +578,32 @@ and `on`, and `POST /refinement/workflows/{id}/settings/{name}` with a value and
 lane's own, the lane. Only a signed-in owner may: an API key, a workflow's own included,
 answers 403, and anyone else 404. A 409 or 422 of the service answers with its sentence, or
 one of the app's own where that holds a path, a stack trace or nothing; anything else but
-a 200 answers 503. After the call the app tells the open pages: `refinement:<id>` and one
+a 200 answers 503; where no claim could be made to call with, a press's 503 says that nothing
+was sent. After the call the app tells the open pages: `refinement:<id>` and one
 subject for each round the service's `X-Refinement-Changed` names, or the workflow's alone
 when no answer came.
+
+Three more press from a workflow's page (STA-1440), under the same rule of who may:
+`POST /refinement/workflows/{id}/refine` with a run's lane, folder and `seen`, the newest
+round the page showed for it or null; `.../mark` with the lane, folder and `refined`; and
+`.../rounds/{round_id}/build/retry` with no body. Refine's run id and times come from the
+app's own row, so a run the service has no record of can be refined, and a folder the
+workflow has no run at answers 404 with no call. A press that can start work (Refine, a
+retry, a switch on and the grouping setting) has no limit of the app's on its call: the web
+proxy stops waiting for it after 240 seconds and answers 502, and Cloud Run's request
+timeout on the service, 300 seconds unless its release sets another, ends the call itself.
 
 Where the folder's `refinement` is set, its name on the list links to the workflow's own
 page, `/tasks/workflows/{id}` (STA-1395). The page lists the ended runs of
 `GET /workflows/{id}/runs` by lane and joins each to the service's record by lane and run
-name; a run with no record says its end hasn't reached the service, unless the service holds
+folder; a run with no record says its end hasn't reached the service, unless the service holds
 nothing about the workflow at all. It reads the folder, its runs and
 `GET /refinement/workflows/{id}`, each under the rules above, re-reads the last on
-`refinement:<id>` and the other two on `trace_folder:<id>`, and changes nothing.
+`refinement:<id>` and the other two on `trace_folder:<id>`. Only its owner gets buttons, drawn
+from the records' actions (STA-1440); a finished run with no record has Refine too. After a
+press the page reads the workflow again, shows a 409 or 422 sentence with a capital, says for
+a 502, 503 or dropped connection that the press may be under way (unless the app says it sent
+nothing), and presses nothing again.
 
 The page's second view, Event log (`?view=log`, STA-1421), reads
 `GET /refinement/workflows/{id}/events` with the search fields the reader picks, `from` as

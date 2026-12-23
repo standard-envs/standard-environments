@@ -16,6 +16,7 @@ import {
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 
 import { counted, refusalOf } from "./workflow-refinement";
+import { reasonText } from "./workflow-round";
 
 /** A lane's status in its own color; an off lane has none, the switch says it. */
 export const LANE_CHIPS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
@@ -51,18 +52,19 @@ export function hideable(
 }
 
 /** What a lane that was just turned on is doing, by the records the service answered that press with. */
-function doing(records: WorkflowRecords, lane: string, loaded: readonly Pick<WorkflowRun, "folder" | "name">[]): string {
+function doing(records: WorkflowRecords, lane: string, loaded: readonly Pick<WorkflowRun, "folder" | "name">[], linked: boolean): string {
   const working = new Set((records.rounds ?? []).filter((round) => isWorking(round.status)).map((round) => round.id));
   const runs = (records.runs ?? []).filter((run) => run.lane === lane);
   const current = runs.find((run) => run.importingSince !== null || (run.round !== null && working.has(run.round)));
   // The app's name for that folder; the folder itself while its run isn't among the pages loaded.
   if (current) return `Working on ${loaded.find((run) => run.folder === current.folder)?.name ?? current.folder}.`;
   const next = records.lanes.find((each) => each.name === lane)?.nextRun;
-  return runs.find((run) => run.folder === next)?.waiting ?? "Nothing starts now. The next run that ends will.";
+  const waiting = runs.find((run) => run.folder === next)?.waiting;
+  return waiting ? reasonText(waiting, linked) : "Nothing starts now. The next run that ends will.";
 }
 
 /** A lane's heading: its name, status and counts, and for the owner its grouping and On switch. */
-export function LaneHeading({ workflowId, userId, name, runs, records, owned }: {
+export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked }: {
   workflowId: string;
   userId: string;
   name: string;
@@ -70,6 +72,8 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned }: 
   runs: readonly WorkflowRun[];
   records: WorkflowRecords;
   owned: boolean;
+  /** Whether the workflow has a linked repository. */
+  linked: boolean;
 }) {
   const record: RefinementLane | undefined = records.lanes.find((each) => each.name === name);
   const client = useQueryClient();
@@ -86,7 +90,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned }: 
   });
   const on = isOn(records, name);
   // The press's answer, shown below only while the records held now still give the same sentence.
-  const said = flip.isSuccess && flip.variables && on ? doing(recordsOf([flip.data], workflowId), name, runs) : null;
+  const said = flip.isSuccess && flip.variables && on ? doing(recordsOf([flip.data], workflowId), name, runs, linked) : null;
   const [label, tone] = record && record.status !== "off" ? (LANE_CHIPS[record.status] ?? [record.status, "neutral"]) : [];
   // A lane the service has no record of has no buttons to offer, and its owner may still turn it on.
   const switchable = owned && (!record || record.switchAction !== null);
@@ -141,7 +145,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned }: 
           )}
         </span>
       </div>
-      {said !== null && said === doing(records, name, runs) ? <p className="text-[11px] text-muted">{said}</p> : null}
+      {said !== null && said === doing(records, name, runs, linked) ? <p className="text-[11px] text-muted">{said}</p> : null}
       {owned && record?.switchAction?.whyNot ? <p className="text-[11px] text-faint">{record.switchAction.whyNot}</p> : null}
       {owned && grouping?.whyNot ? <p className="text-[11px] text-faint">{grouping.whyNot}</p> : null}
       {flip.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(flip.error)}</p> : null}

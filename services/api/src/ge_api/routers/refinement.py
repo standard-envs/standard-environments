@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
 
 from ge_api.deps import (
     CurrentUser,
@@ -28,7 +28,8 @@ from ge_api.services.refinement_credentials import (
     read_choices,
     save_choice,
 )
-from ge_api.services.refinement_roles import RefinementRefused
+from ge_api.services.refinement_jobs import NamedRun, named_run
+from ge_api.services.refinement_roles import RefinementRefused, Text
 from ge_api.services.traces import (
     TraceNotFound,
     readable_workflow_owners,
@@ -215,8 +216,39 @@ class SettingValue(BaseModel):
     lane: str | None = None
 
 
-#: One press: the service's action and its body, for the records it answers with.
-Press = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
+class RunPressed(BaseModel):
+    """A run as a button names it: the lane and folder the service knows it by."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lane: Text
+    run: Text
+
+
+class Refine(RunPressed):
+    """`seen` is the newest round of the run that the page showed, or null."""
+
+    seen: StrictStr | None
+
+
+class Mark(RunPressed):
+    """Whether the run counts as refined."""
+
+    refined: StrictBool
+
+
+#: One press, `press(action, body)`, for the records the service answers it with.
+Press = Callable[..., Awaitable[dict[str, Any]]]
+
+
+# Review note: the service's answers name no press that starts work, so they are listed
+# here, in the one place that decides. A press added later is judged here.
+def _starts_work(action: str, body: dict[str, Any] | None) -> bool:
+    """Whether a press can start a machine. The service answers such a one once it has
+    asked for the machine, so giving up on it would call a press that worked failed."""
+    if action == "switch":
+        return bool(body and body["on"])
+    return action in ("refine", "build/retry", "settings/group")
 
 
 async def _owner_press(
@@ -233,23 +265,33 @@ async def _owner_press(
         await notify_refinement(session, workflow_id, rounds=rounds)
         await session.commit()
 
-    async def press(action: str, body: dict[str, Any]) -> dict[str, Any]:
-        """Send one press for a workflow the caller owns, and tell its open pages."""
+    async def press(
+        action: str,
+        body: dict[str, Any] | None = None,
+        *,
+        of: str | None = None,
+        read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        """Send one press for a workflow the caller owns, and tell its open pages.
+        *of*: what is pressed on, if not the workflow. *read*: facts the app adds."""
         try:
             await require_owned_folder(session, principal, workflow_id)
         except TraceNotFound:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, "Workflow not found"
             ) from None
-        # The folder's lock and the connection go back before the call. Two presses at
-        # once are safe: each sets one value, so the later one stands.
+        if read is not None:
+            body = {**(body or {}), **await read()}
+        # No lock is held over the call: a switch, setting or mark sets one value, and
+        # the service's reservation keeps Refine and Retry to one job.
         await session.commit()
         return await refinement.write(
             principal.user_id,
             OwnedWorkflows(principal.user_id, (workflow_id,)),
-            f"/v1/workflows/{workflow_id}/{action}",
+            f"{of or f'/v1/workflows/{workflow_id}'}/{action}",
             body,
             tell,
+            unhurried=_starts_work(action, body),
         )
 
     return press
@@ -296,3 +338,57 @@ async def save_refinement_setting(
 ) -> dict[str, Any]:
     """The workflow's settings once saved."""
     return await press(f"settings/{name}", sent.model_dump(exclude_unset=True))
+
+
+@router.post(
+    "/workflows/{workflow_id}/refine",
+    response_model=dict[str, Any],
+    summary="Start a refinement round from a run",
+    responses=_REFUSED,
+)
+async def refine_run(
+    workflow_id: UUID, sent: Refine, press: OwnerPress, session: DbSession
+) -> dict[str, Any]:
+    """The workflow's records once the round is asked for. The run's id and times are
+    the app's own, so a run whose end the service has not heard of can be refined."""
+
+    async def facts() -> dict[str, Any]:
+        """What the app's row says of the run."""
+        named = NamedRun(lane=sent.lane, folder=sent.run)
+        run = await named_run(session, workflow_id, named)
+        if run is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found")
+        return {
+            "run_id": str(run.run_id),
+            "started_at": run.started_at.isoformat(),
+            "ended_at": run.ended_at and run.ended_at.isoformat(),
+        }
+
+    return await press("refine", sent.model_dump(), read=facts)
+
+
+@router.post(
+    "/workflows/{workflow_id}/mark",
+    response_model=dict[str, Any],
+    summary="Mark a run refined, or put it back in line",
+    responses=_REFUSED,
+)
+async def mark_run(sent: Mark, press: OwnerPress) -> dict[str, Any]:
+    """The workflow's records once the run is marked."""
+    return await press("mark", sent.model_dump())
+
+
+@router.post(
+    "/workflows/{workflow_id}/rounds/{round_id}/build/retry",
+    response_model=dict[str, Any],
+    summary="Start a round's approved build again, or for the first time",
+    responses=_REFUSED,
+)
+async def retry_refinement_build(
+    # The shape of the service's ids, so nothing that could name another address.
+    round_id: Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9_.-]*$")],
+    press: OwnerPress,
+) -> dict[str, Any]:
+    """The round's records once the build is asked for. The claim names this workflow
+    alone, so the service finds no round of another."""
+    return await press("build/retry", of=f"/v1/rounds/{round_id}")

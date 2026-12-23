@@ -250,7 +250,10 @@ when and how a workflow sends its run-ended event, and what each answer means.
 Its subsection "A workflow's page" (`tasks-agent-traces-workflow-page`, STA-1395) shows only
 where the refinement service is turned on. It covers opening the page from a workflow's name, the
 finished runs by lane, each status a run reads, its round's steps and grade counts, and what the
-page says when it holds nothing or the service does not answer.
+page says when it holds nothing or the service does not answer. Its actions paragraph
+(`tasks-agent-traces-workflow-page-actions-p`, STA-1440) covers the owner's buttons on a
+finished run and on a failed or unstarted build, what a pressed run reads until its round shows,
+and what the page says when a press gets no answer.
 Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396) covers opening a
 workflow's or a lane's settings, who sees controls, the Harness box before an agent's model,
 how each kind of value saves and is refused, and what a lane or workflow shows for a value it

@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1440-refine-mark"
+  at: "2026-12-23T20:41:10.794763Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for _named_run, named_run and the presses; read the diff of refinement_jobs.py against 1afb2d1572. The note body was not re-read."
+  details: "The run lookup by workflow, lane and folder is renamed named_run so the Refine route can use it too; admission is unchanged (STA-1440)."

@@ -84,6 +84,16 @@ function run(laneName: string, name: string, over: Partial<WorkflowRun> = {}): W
   };
 }
 
+/** A button of a record, as the service offers it. */
+function action(id: string, label: string, over: Record<string, unknown> = {}) {
+  return { id, label, enabled: true, why_not: null, input: [], ...over };
+}
+
+/** A finished run's two buttons. */
+function buttons(label = "Refine this run") {
+  return [action("refine", label), action("mark_refined", "Refined")];
+}
+
 type Answer = { status?: number; body: unknown };
 
 /** A workflow document as the app's one-workflow route answers it. */
@@ -91,12 +101,21 @@ function doc(over: { workflows?: unknown[]; lanes?: unknown[]; runs?: unknown[];
   return { body: { format: 1, workflows: [workflowRecord()], lanes: [lane("mac")], runs: [], rounds: [], ...over } };
 }
 
-/** Stand in for the app's /refinement routes; `answer` is what the next read gets. */
+/**
+ * Stand in for the app's /refinement routes; `answer` is what the next read gets and
+ * `press` what a button's POST gets, with status 0 for a connection that drops.
+ */
 function service(answer: Answer = doc()) {
-  const made = { answer, calls: [] as string[] };
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+  const made = { answer, press: null as Answer | Promise<Answer> | null, calls: [] as string[], sent: [] as unknown[] };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
     if (!path.startsWith("/refinement/")) throw new Error(`unexpected fetch ${String(input)}`);
+    if (init?.method === "POST") {
+      made.sent.push([path, init.body ? JSON.parse(String(init.body)) : undefined]);
+      const { status = 200, body } = await (made.press ?? made.answer);
+      if (status === 0) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify(body), { status });
+    }
     made.calls.push(path);
     return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
   }));
@@ -104,14 +123,15 @@ function service(answer: Answer = doc()) {
 }
 
 /** The app's own reads of the workflow: its folder and its runs. */
-function app({ runs = [run("mac", "nightly")], owner = USER, setUp = true } = {}) {
+function app({ runs = [run("mac", "nightly")], owner = USER, setUp = true, linked = false } = {}) {
   const folder = {
     folder_id: WF, owner_id: owner, name: "Refactors", created_at: "2026-12-04T10:00:00Z",
   };
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([folder]);
   return {
     folder: vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
-      ...folder, groups: [], refinement: setUp ? { repository: null } : null,
+      // The page asks only whether a repository is linked, not which.
+      ...folder, groups: [], refinement: setUp ? { repository: linked ? ({} as never) : null } : null,
     }),
     runs: vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(runs),
   };
@@ -257,6 +277,8 @@ it("keeps the runs, with no status, while the service does not answer, and reads
   );
   expect(within(nightly).queryByText("Waiting")).not.toBeInTheDocument();
   expect(within(nightly).queryByText(/hasn't reached/)).not.toBeInTheDocument();
+  // With no records the page can't say what a press would do, so it offers none.
+  expect(within(nightly).queryByRole("button")).not.toBeInTheDocument();
 
   made.answer = doc({ runs: [record("nightly")] });
   await userEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -522,4 +544,156 @@ it("offers the owner the workflow's settings and each lane's, and someone it is 
   renderPage();
   await row("nightly", "a&b");
   expect(screen.queryByRole("link", { name: /settings/i })).toBeNull();
+});
+
+it("sends a run's folder and the newest round it shows, and nothing twice while it waits", async () => {
+  app({ runs: [run("mac", "nightly"), run("mac", "unsent")] });
+  const made = service(doc({
+    runs: [record("nightly", { refined: true, refined_by: "loop", rounds: ["r1"], round: "r1", actions: buttons("Refine again") })],
+    rounds: [round("r1", { status: "pr_opened", stages: [] })],
+  }));
+  let answer: (held: Answer) => void = () => {};
+  made.press = new Promise<Answer>((done) => { answer = done; });
+  renderPage();
+  const unsent = await refinedRow("unsent");
+  await userEvent.click(within(unsent).getByRole("button", { name: "Refine this run" }));
+  const sending = within(unsent).getByRole("button", { name: "Sending…" });
+  expect(sending).toBeDisabled();
+  await userEvent.click(sending);
+  await userEvent.click(within(await row("nightly")).getByRole("button", { name: "Refine again" }));
+  expect(made.sent).toEqual([
+    [`/refinement/workflows/${WF}/refine`, { lane: "mac", run: "f-unsent", seen: null }],
+    [`/refinement/workflows/${WF}/refine`, { lane: "mac", run: "f-nightly", seen: "r1" }],
+  ]);
+  expect(within(unsent).getByText(/hasn't reached/)).toBeInTheDocument();
+
+  made.answer = doc({
+    runs: [record("unsent", { waiting: { code: "not_started_yet", summary: "The round has not started yet." }, actions: buttons() })],
+  });
+  act(() => answer(made.answer));
+  expect(await within(unsent).findByText("The round has not started yet.")).toBeInTheDocument();
+  expect(within(unsent).getByRole("button", { name: "Refine this run" })).toBeEnabled();
+});
+
+it.each([
+  ["someone the workflow is shared with", "someone-else", buttons()],
+  ["an owner whose records offer none", USER, []],
+])("draws no button on a run for %s", async (_who, owner, actions) => {
+  app({ owner });
+  service(doc({
+    runs: [record("nightly", { rounds: ["r1"], round: "r1", actions })],
+    rounds: [round("r1", { status: "build_failed", actions: owner === USER ? [] : [action("retry_build", "Retry the build")] })],
+  }));
+  renderPage();
+  const nightly = await refinedRow("nightly");
+  expect(within(nightly).getByText("Build failed")).toBeInTheDocument();
+  expect(within(nightly).queryByRole("button")).not.toBeInTheDocument();
+});
+
+it("switches a button off with why where the record says no, and says one reason once", async () => {
+  app({ runs: [run("mac", "nightly"), run("mac", "saving")] });
+  const taken = "A round is already starting from this run";
+  service(doc({
+    runs: [
+      record("nightly", {
+        actions: [
+          action("refine", "Refine again", { enabled: false, why_not: taken }),
+          action("mark_refined", "Refined", { enabled: false, why_not: taken }),
+        ],
+      }),
+      record("saving", {
+        finished: false,
+        actions: [action("refine", "Refine this run", { enabled: false, why_not: "This run is still being saved" }), action("mark_refined", "Refined")],
+      }),
+    ],
+  }));
+  renderPage();
+  const nightly = await refinedRow("nightly");
+  expect(within(nightly).getByRole("button", { name: "Refine again" })).toBeDisabled();
+  expect(within(nightly).getByRole("button", { name: "Mark as refined" })).toBeDisabled();
+  expect(within(nightly).getAllByText(taken)).toHaveLength(1);
+  const saving = await row("saving");
+  expect(within(saving).getByRole("button", { name: "Refine this run" })).toBeDisabled();
+  expect(within(saving).getByRole("button", { name: "Mark as refined" })).toBeEnabled();
+  expect(within(saving).getByText("This run is still being saved")).toBeInTheDocument();
+});
+
+const NO_ANSWER = "No answer came back, so this may already be under way. The page was read again.";
+
+it.each([
+  [409, "a round is starting from this run", "A round is starting from this run"],
+  [422, "the newer round is there", "The newer round is there"],
+  [503, "Refinement is unavailable. Try again later.", NO_ANSWER],
+  // The app's word that the press never left it, as `NOT_SENT` in its refinement service.
+  [503, "Refinement is unavailable, so nothing was sent. Try again later.", "Refinement is unavailable, so nothing was sent. Try again later."],
+  [502, "API is unavailable", NO_ANSWER],
+  [0, "", NO_ANSWER],
+  [404, "Workflow not found", "Refinement is unavailable. Try again later."],
+])("after a %s to a press says so, reads once more and presses nothing again", async (status, detail, said) => {
+  app();
+  const made = service(doc({ runs: [record("nightly", { actions: buttons() })] }));
+  made.press = { status, body: { detail } };
+  renderPage();
+  const nightly = await refinedRow("nightly");
+  const reads = made.calls.length;
+  await userEvent.click(within(nightly).getByRole("button", { name: "Refine this run" }));
+  expect(await within(nightly).findByRole("alert")).toHaveTextContent(said);
+  await waitFor(() => expect(made.calls).toHaveLength(reads + 1));
+  expect(made.sent).toHaveLength(1);
+  expect(within(nightly).getByRole("button", { name: "Refine this run" })).toBeEnabled();
+});
+
+it.each([
+  [false, "Mark as refined", true],
+  [true, "Mark as not refined", false],
+])("marks a run whose refined is %s with the other value", async (refined, name, sent) => {
+  app({ runs: [run("mac", "nightly"), run("mac", "unsent")] });
+  const made = service(doc({ runs: [record("nightly", { refined, actions: buttons() })] }));
+  renderPage();
+  const nightly = await refinedRow("nightly");
+  expect(within(await row("unsent")).queryByRole("button", { name: /^Mark/ })).not.toBeInTheDocument();
+  await userEvent.click(within(nightly).getByRole("button", { name }));
+  expect(made.sent).toEqual([[`/refinement/workflows/${WF}/mark`, { lane: "mac", run: "f-nightly", refined: sent }]]);
+});
+
+it("offers a failed or unstarted build's button only when it can be pressed, with what it does", async () => {
+  app({ runs: [run("mac", "failed"), run("mac", "running"), run("mac", "unstarted")] });
+  const again = "The approved plan is built again from the start.";
+  const retry = action("retry_build", "Retry the build", { note: { code: "builds_again", summary: again } });
+  const made = service(doc({
+    runs: [
+      record("failed", { rounds: ["r1"], round: "r1" }),
+      record("running", { rounds: ["r2"], round: "r2" }),
+      record("unstarted", { rounds: ["r3"], round: "r3" }),
+    ],
+    rounds: [
+      round("r1", { status: "build_failed", actions: [retry] }),
+      round("r2", { status: "building", actions: [action("retry_build", "Retry the build", { enabled: false, why_not: "This plan is still being built" })] }),
+      round("r3", { status: "build_queued", actions: [action("retry_build", "Start the build")] }),
+    ],
+  }));
+  renderPage();
+  const failed = await refinedRow("failed");
+  expect(within(failed).getByText(again)).toBeInTheDocument();
+  expect(within(await row("running")).queryByRole("button")).not.toBeInTheDocument();
+  const unstarted = await row("unstarted");
+  expect(within(unstarted).getByRole("button", { name: "Start the build" })).toBeEnabled();
+  expect(within(unstarted).queryByText(again)).not.toBeInTheDocument();
+  await userEvent.click(within(failed).getByRole("button", { name: "Retry the build" }));
+  expect(made.sent).toEqual([[`/refinement/workflows/${WF}/rounds/r1/build/retry`, undefined]]);
+});
+
+it.each([
+  [false, "No repository is linked."],
+  [true, "The linked repository can't be reached."],
+])("words a repository it can't use by whether one is linked (%s)", async (linked, words) => {
+  app({ linked, runs: [run("mac", "nightly"), run("mac", "built")] });
+  const unreachable = { code: "repository", summary: "The linked repository can't be reached." };
+  service(doc({
+    runs: [record("nightly", { waiting: unreachable }), record("built", { rounds: ["r1"], round: "r1" })],
+    rounds: [round("r1", { status: "build_failed", failure: unreachable })],
+  }));
+  renderPage();
+  expect(within(await refinedRow("nightly")).getByText(words)).toBeInTheDocument();
+  expect(within(await row("built")).getByText(words)).toBeInTheDocument();
 });
