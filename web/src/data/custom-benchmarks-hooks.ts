@@ -882,6 +882,8 @@ export { useBehindForksSummary, useCustomBenchmarkMembers };
 export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSource, benchmarkId: string, enabled = true) {
   const queryClient = useQueryClient();
   const groups = useRunGroups(devUserId, source, { limit: 50, offset: 0 }, enabled);
+  // Review finding (`seen` outlives a closed gate, so reopening can reread), shown invalid: a group that settled meanwhile left
+  // the cached members behind, so that reread is the update and a reset would miss it; with nothing settled, none happens.
   const seen = useRef<{ readonly active: ReadonlySet<string>; readonly inactive: ReadonlySet<string> } | null>(null);
   const [offPage, setOffPage] = useState<readonly string[]>([]);
   // Review finding (followed groups keep reading while `enabled` is false), shown invalid: a followed group was already seen
