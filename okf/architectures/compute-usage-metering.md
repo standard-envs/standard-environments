@@ -183,7 +183,8 @@ The Catalog lists both SKUs for the region `global` (read 2026-12-08), so the ad
 (`services/api/src/ge_api/services/launch_records.py`) loads the `global`
 rows only for a launch with an address, and then keeps the newest row per SKU, source and region.
 `part_of` names the two SKUs `address`, so the daily sync and the bill export learn their prices.
-The export's `location.region` is a VM region or null, so `_refresh_prices` stores an `address`
+The export's `location.region` is a VM region or null, so the billing pass a build brings
+(`_refresh_prices`, see "The bill") stores an `address`
 SKU under `GLOBAL_REGION`: the bill export then prices the address when the Catalog row is absent.
 The Catalog lists one price for `global`, so a day's lines from every region blend into that price.
 
