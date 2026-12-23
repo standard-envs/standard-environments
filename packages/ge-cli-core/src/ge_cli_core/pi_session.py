@@ -19,14 +19,15 @@ _TERMINAL_TOOL_STOPS = ("aborted", "error")
 
 @dataclass(slots=True)
 class _Line:
-    """One parsed record, its byte offsets, interval, fork status and seen turns."""
+    """One parsed record, its byte offsets, interval, fork status and turn state."""
 
     event: dict[str, Any]
     start: int
     stop: int
     interval: int | None
     dropped: bool = False
-    turns: list[str] | None = None
+    turns: list[str | None] | None = None
+    unopened: bool = False
 
 
 def _instant(value: object) -> datetime | None:
@@ -356,6 +357,16 @@ def _close_pending(
     return True
 
 
+def _saved_state(turns: list[str | None] | None, unopened: bool) -> dict[str, Any]:
+    """The saved turn state, keeping an unknown turn as None."""
+    state: dict[str, Any] = {}
+    if turns is not None:
+        state["turns"] = list(turns)
+    if unopened:
+        state["unopened"] = True
+    return state
+
+
 def project_pi_session(
     data: bytes,
     *,
@@ -371,7 +382,7 @@ def project_pi_session(
     """Project a Pi session file from the last piece's end. `force` takes a
     trailing unanswered tool call and a whole last line with no newline."""
     # Carry fork cutoff and prompt turns across reads.
-    del subagent, final, final_before
+    del final, final_before
     carried_cutoff = (
         _instant(carried.get("fork_cutoff")) if isinstance(carried, dict) else None
     )
@@ -380,8 +391,11 @@ def project_pi_session(
     known: dict[str, Any] = {}
     raw_turns = carried.get("turns") if isinstance(carried, dict) else None
     if isinstance(raw_turns, list):
-        known["turns"] = [turn for turn in raw_turns if isinstance(turn, str)]
+        known["turns"] = [turn if isinstance(turn, str) else None for turn in raw_turns]
+    if isinstance(carried, dict) and carried.get("unopened") is True:
+        known["unopened"] = True
     periods = periods or TracingPeriods()
+    periods.begin(known, previous, subagent=subagent)
     turn_interval = (
         periods.interval(turn_timestamp) if turn_timestamp is not None else None
     )
@@ -394,6 +408,7 @@ def project_pi_session(
 
     for index, line in enumerate(lines):
         line.turns = reading.get("turns")
+        line.unopened = bool(reading.get("unopened"))
         event = {} if line.dropped else line.event
         message = event.get("message")
         if pending is not None:
@@ -438,8 +453,9 @@ def project_pi_session(
             turn_interval = (
                 periods.interval(turn_timestamp) if turn_timestamp is not None else None
             )
-            periods.open_turn(reading, turn_timestamp, subagent=False)
+            periods.open_turn(reading, turn_timestamp, subagent=subagent)
             line.turns = reading.get("turns")
+            line.unopened = bool(reading.get("unopened"))
             text = _join_text(message.get("content"))
             if text is not None and _visible_group(
                 _reply_intervals(None, start_interval, [line]), periods, reading
@@ -509,9 +525,10 @@ def project_pi_session(
             model_name = pending["model"]
         consumed = lines[-1].stop
         interval = lines[-1].interval
+    saved = _saved_state(known.get("turns"), bool(known.get("unopened")))
     for line in lines:
-        if line.stop <= consumed and line.turns is not None:
-            known["turns"] = line.turns
+        if line.stop <= consumed:
+            saved = _saved_state(line.turns, line.unopened)
     with_metrics = [
         step["metrics"] for step in steps if isinstance(step.get("metrics"), dict)
     ]
@@ -528,8 +545,7 @@ def project_pi_session(
         next_carried["fork_cutoff"] = cutoff.isoformat()
     if turn_timestamp is not None:
         next_carried["turn_timestamp"] = turn_timestamp
-    if "turns" in known:
-        next_carried["turns"] = known["turns"]
+    next_carried.update(saved)
     return SessionPiece(
         steps=steps,
         consumed=consumed,

@@ -13,6 +13,7 @@ import pytest
 
 from ge_cli_core.claude_code_projection import TracingPeriods, project_claude_session
 from ge_cli_core.codex_session import project_codex_session
+from ge_cli_core.pi_session import project_pi_session
 
 #: A period no switch gives, for work whose own is not known.
 UNKNOWN = -1
@@ -61,6 +62,15 @@ def _codex(event: str, at: int) -> list[bytes]:
     if event == "notice":
         return [said]
     return [_line(when, type="event_msg", payload={"type": "task_started"}), said]
+
+
+@cache
+def _pi(event: str, at: int) -> list[bytes]:
+    """The records Pi writes for *event*."""
+    name, when = f"{event}{at}", None if event == "undated" else at
+    role = "assistant" if event == "reply" else "user"
+    message = {"role": role, "content": [{"type": "text", "text": name}]}
+    return [_line(when, type="message", message=message)]
 
 
 def _orders(recaps: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
@@ -128,8 +138,9 @@ def _allowed(order: tuple[str, ...], opens: tuple[str, ...]) -> list[str]:
     [
         (project_claude_session, _claude, ("notice", "summary"), ("notice", "reply")),
         (project_codex_session, _codex, ("notice",), ()),
+        (project_pi_session, _pi, (), ()),
     ],
-    ids=["claude", "codex"],
+    ids=["claude", "codex", "pi"],
 )
 def test_every_order_sends_only_work_known_to_be_public(
     project: Callable[..., Any],

@@ -274,13 +274,12 @@ through a link. A clone or fork header names its parent file, and records dated
 before that header are copied parent history and are skipped. `session_shutdown`
 ends the run, a resume or `--continue` reopens it, and Pi has no built-in
 sub-agent event. Pi uses the same turn rule: `carried.turns` holds the prompt times
-as of the last consumed byte, and a record is sent only when tracing is on in its
-interval and a prompt falls in that interval unless no prompt is known. A user
-message opens a turn at its `message.timestamp` when present, else its record time;
-without a usable time it opens none, so its reply stays private after a switch
-unless an earlier prompt shares its interval. A queued prompt or reply whose
-`message.timestamp` and outer record sit in different periods is skipped with its
-turn. Pi usage is
+as of the last consumed byte, and `carried.unopened` marks a log read from its
+start with no prompt yet. A user message opens a turn at its `message.timestamp`
+when present, else its record time; without a usable time it opens none, so its
+reply stays private after a switch unless an earlier prompt shares its interval.
+A queued prompt or reply whose `message.timestamp` and outer record sit in
+different periods is skipped with its turn. Pi usage is
 sent in the metric names the server prices, with reasoning tokens under
 `extra.reasoning_tokens` (already inside `output`), the one-hour cache-write
 subset under `extra.cache_creation`, and positive finite `usage.cost.total`
