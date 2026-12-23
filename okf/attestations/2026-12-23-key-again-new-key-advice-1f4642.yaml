@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/key-again-new-key-advice"
+  at: "2026-12-23T06:59:23.445027Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md lines 103-125 in full and cli/src/ge_cli/_workflow.py lines 86-93 (the 403 message) in full. The 403 sentence in the connect section says to check the workflow ID and create a new key on the workflow's page, which matches the message. Not read: the rest of the connect section (126-367) and the upload sections. The 'shown once' reason is the STA-1104 ticket's rationale, not a predicate the code checks."
+  details: "The 403 sentence in the connect section now gives the new-key advice and its reason, in place of copy the old key again."
