@@ -2945,6 +2945,7 @@ function transcriptFromAtifView(
  * goose `[tool error]`) or close it (claude-code's trailing note); a word in
  * ordinary output is not a verdict. */
 const FAILURE_MARKS = ["[error]", "[tool error]"];
+/** True when `extra.tool_result_is_error === true` or content carries a failure mark. */
 function resultFailed(
   content: string,
   extra?: Readonly<Record<string, unknown>> | null,
