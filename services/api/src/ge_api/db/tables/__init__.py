@@ -744,6 +744,7 @@ __all__ = [
     "PromptWorkspaceView",
     "PublicBenchmark",
     "PublicBenchmarkPart",
+    "RefinementCredentialChoice",
     "RefinementJob",
     "RefinementJobRole",
     "RefinementRound",
@@ -860,6 +861,7 @@ from ge_api.db.tables.prompt_workspaces import (
 )
 from ge_api.db.tables.public_benchmarks import PublicBenchmark, PublicBenchmarkPart
 from ge_api.db.tables.refinement import (
+    RefinementCredentialChoice,
     RefinementJob,
     RefinementJobRole,
     RefinementRound,

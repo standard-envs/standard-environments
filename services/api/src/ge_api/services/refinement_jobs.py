@@ -36,13 +36,13 @@ from ge_api.services.launch_admission import admit_launch
 from ge_api.services.launch_records import Launch, record_launch
 from ge_api.services.live_changes import notify_refinement
 from ge_api.services.plugin_runs import BALANCE_EXHAUSTED, parties_active
+from ge_api.services.refinement_credentials import choose_credentials
 from ge_api.services.refinement_roles import (
     RefinementRefused,
     RoleName,
     RolePick,
     Text,
     admit_roles,
-    choose_credentials,
     role_refused,
 )
 from ge_api.services.refinement_runs import JobRun, StoredRun, stored_run
@@ -378,7 +378,14 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
         else _kept(session, started)
     )
     connection = _made_for(asked.user_id, source)
-    credentials = await choose_credentials(session, asked.user_id, asked.roles)
+    credentials = await choose_credentials(
+        session,
+        asked.user_id,
+        asked.roles,
+        workflow_id=asked.workflow_id,
+        lane=asked.lane,
+        round_id=asked.round_id,
+    )
     return _Admission(organization_id, started, connection, folder, credentials, run_id)
 
 

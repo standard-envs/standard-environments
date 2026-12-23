@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1441-saved-choice"
+  at: "2026-12-23T08:31:44.329731Z"
+  kind: reread
+  status: pass
+  method: "Read whole after the last edit; decision 16, the sentence on it in decision 10, and the frontmatter, Status and Alternatives lines this change touches, against refinement_credentials.py, the two routes in routers/refinement.py, the call in refinement_jobs.py, the table and its migration. The rest of decision 10 and decisions 1 to 9 and 11 to 15 were read, not checked against the code again."
+  details: "STA-1441 adds the owner's saved choice of a credential, as decision 16; decision 10 points to it."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1441-saved-choice"
+  at: "2026-12-23T08:31:45.823276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for refinement, user_credentials, credential_choice, saved credential, saved sign-in, saved key and db/tables. No line matches. The rest was not read."
+  details: "STA-1441 adds one table, refinement_credential_choices, to db/tables and to the list in its __init__.py; no table this note describes changes."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1441-saved-choice"
+  at: "2026-12-23T08:31:47.316543Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for refinement, user_credentials, credential_choice, saved credential, saved sign-in, saved key and db/tables. The matching lines name compute_usage.py's tables and STA-1415's paragraph on a refinement job's machine time, which was read; none is about a credential. The rest was not read."
+  details: "STA-1441 adds one table, refinement_credential_choices, to db/tables and to the list in its __init__.py; no table this note describes changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1441-saved-choice"
+  at: "2026-12-23T08:31:48.808944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for refinement, user_credentials, credential_choice, saved credential, saved sign-in, saved key and db/tables. The matching lines are about Skill refinement, a run's own saved keys and other tables; none is about a workflow's refinement jobs. The rest was not read."
+  details: "STA-1441 adds one table, refinement_credential_choices, to db/tables and to the list in its __init__.py; no table this note describes changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1441-saved-choice"
+  at: "2026-12-23T08:31:48.808944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for refinement, user_credentials, credential_choice, saved credential, saved sign-in, saved key and db/tables. The matching lines are about Skill refinement, a run's own saved keys and other tables; none is about a workflow's refinement jobs. The rest was not read."
+  details: "STA-1441 adds one table, refinement_credential_choices, to db/tables and to the list in its __init__.py; no table this note describes changes."

@@ -14,9 +14,11 @@ sources:
   - "services/api/src/ge_api/services/refinement_jobs.py"
   - "services/api/src/ge_api/services/refinement_roles.py"
   - "services/api/src/ge_api/services/refinement_access.py"
+  - "services/api/src/ge_api/services/refinement_credentials.py"
   - "services/api/src/ge_api/services/refinement_runs.py"
   - "services/api/src/ge_api/services/google_callers.py"
   - "services/api/src/ge_api/routers/internal_refinement.py"
+  - "services/api/src/ge_api/routers/refinement.py"
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/db/tables/refinement.py"
   - "packages/ge-core/src/ge_core/gcp_batch/objects.py"
@@ -38,6 +40,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1390"
   - "https://linear.app/standard-environments/issue/STA-1420"
   - "https://linear.app/standard-environments/issue/STA-1415"
+  - "https://linear.app/standard-environments/issue/STA-1441"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
@@ -54,6 +57,8 @@ Decision 14, the run a job reads, was added the same day for
 [STA-1420](https://linear.app/standard-environments/issue/STA-1420), and decision 15, a
 job's machine time, on 2026-12-23 for
 [STA-1415](https://linear.app/standard-environments/issue/STA-1415).
+Decision 16, the owner's saved choice of a credential, was added on 2026-12-23 for
+[STA-1441](https://linear.app/standard-environments/issue/STA-1441); no page shows it yet.
 The routes are built and off: both account settings are empty by default, and nothing
 calls them yet.
 
@@ -171,12 +176,12 @@ another: every job's machine runs as the same Google account.
    keys and no data of the app's, so keeping them in memory does not go against the rule
    that a stored row owns its data.
 10. **A job gets model access for the roles it was admitted with, and no other.** A role is
-    a name with one agent CLI and one model. For each, admission picks the workflow owner's
-    saved key or sign-in by the rule a launch uses when it names none, checks that it serves
-    the model, and stores the choice. If none fits, or more than one does and none is the
-    default, the job is refused before a machine starts. A job that asks for another role,
-    CLI or model is refused. If the owner removes the chosen credential, the role gets no
-    other.
+    a name with one agent CLI and one model. For each, admission takes the key or sign-in the
+    workflow's owner chose (decision 16), or else picks one of theirs by the rule a launch
+    uses when it names none. It checks that it serves the model, and stores the choice. If
+    none fits, or more than one does and none is the default, the job is refused before a
+    machine starts. A job that asks for another role, CLI or model is refused. If the owner
+    removes the chosen credential, the role gets no other.
     - An API key never leaves the app. The role gets a gateway key that serves its one model,
       and a repeated ask gets the same key while it is live. A key asked for late ends with
       the job's access.
@@ -279,6 +284,30 @@ another: every job's machine runs as the same Google account.
     so does the check. The rule for who pays is the app's own for every machine
     (`packages/ge-core/src/ge_core/metering/payer.py`).
 
+16. **The owner's saved choice comes first, and is never replaced silently.** The owner of a
+    workflow may choose one of their saved sign-ins or keys for a role and CLI. The first of
+    these that exists decides:
+
+    | Order | The choice for | Who saves it |
+    | -- | -- | -- |
+    | 1 | this one eval | nothing does yet; the eval form will |
+    | 2 | the lane whose settings the job runs with | the owner, for the roles `planner` and `builder` |
+    | 3 | the whole workflow | the owner, for the same roles |
+    | 4 | none saved | the default, or the only one that fits; else the job is refused |
+
+    A choice is for one CLI, so a lane that is switched to another CLI does not use it. If the
+    chosen credential was removed, the job is refused (`choice_removed`), and so it is when it
+    expired or can't run the CLI (`choice_unusable`). The search does not go on to the next
+    line: the job would then spend on an account nobody chose. For the same reason a choice
+    outlives the credential's row, with nothing in it.
+
+    `GET` and `PUT /refinement/workflows/{id}/credentials` read, save and clear the choices for
+    a workflow or a lane, for its owner alone. A person it is shared with, and an admin, get
+    the 404 of a workflow that is not there, since a credential's name is its owner's. The
+    owner reads which chosen one was removed. Saving takes only a credential of theirs that
+    could run the CLI now, and answers the same for another person's as for one that does not
+    exist. A new choice counts from the next job; a running job keeps what it was admitted with.
+
 ## Alternatives considered
 
 - **A Google account for each job.** Google would tell jobs apart, but the service would
@@ -293,6 +322,10 @@ another: every job's machine runs as the same Google account.
   token, and all have to be made again when they end.
 - **Let the jobs' Google account read the bucket.** All jobs share it, so each job could
   read every person's runs.
+- **Delete a choice together with its credential.** The next job would run on the default
+  without a word.
+- **One choice for a role, whatever its CLI.** A lane switched to another CLI would be
+  refused, and switched back it would have lost its choice.
 - **One token at admission.** It would end during a long job, and every job would hold the
   right to push, also while it only reads.
 

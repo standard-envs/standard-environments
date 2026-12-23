@@ -1,5 +1,5 @@
-"""What the refinement service knows of the caller's workflows (ADR-0086). Each route
-builds its own call: nothing the browser sends becomes an address or a header."""
+"""What the refinement service knows of the caller's workflows (ADR-0086), in calls no
+browser input can steer, and whose credentials its agents use, kept here (ADR-0092)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from ge_api.deps import CurrentUser, DbSession, Refinement, require_refinement
 from ge_api.services.refinement_claim import OwnedWorkflows, for_claims
-from ge_api.services.traces import readable_workflow_owners
+from ge_api.services.refinement_credentials import (
+    CredentialChoiceWrite,
+    Lane,
+    SettingsRole,
+    WorkflowCredentialsRead,
+    read_choices,
+    save_choice,
+)
+from ge_api.services.refinement_roles import RefinementRefused
+from ge_api.services.traces import TraceNotFound, readable_workflow_owners
 
 router = APIRouter(
     prefix="/refinement",
@@ -93,3 +102,47 @@ async def list_refinement_events(
         f"/v1/workflows/{workflow_id}/events",
         {name: value for name, value in asked.items() if value is not None},
     )
+
+
+@router.get(
+    "/workflows/{workflow_id}/credentials",
+    summary="Which sign-in or key the agents of the caller's workflow use",
+)
+async def get_workflow_credentials(
+    workflow_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    lane: Annotated[Lane, Query()] = "",
+) -> WorkflowCredentialsRead:
+    """The workflow's choices and *lane*'s, for its owner alone; a chosen one that was
+    removed since is still there, with the reason."""
+    try:
+        return await read_choices(session, principal, workflow_id, lane)
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+
+
+@router.put(
+    "/workflows/{workflow_id}/credentials/{role}",
+    responses={409: {"description": "Not a saved credential that can run this CLI"}},
+    summary="Choose or clear the sign-in or key one agent role uses",
+)
+async def put_workflow_credential(
+    workflow_id: UUID,
+    role: SettingsRole,
+    body: CredentialChoiceWrite,
+    principal: CurrentUser,
+    session: DbSession,
+) -> WorkflowCredentialsRead:
+    """For the workflow or one of its lanes; the next job uses it, a running one keeps
+    what it was admitted with."""
+    try:
+        await save_choice(session, principal, workflow_id, role, body)
+        await session.commit()
+        return await read_choices(session, principal, workflow_id, body.lane)
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    except RefinementRefused as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"code": exc.code, "message": str(exc)}
+        ) from exc
