@@ -232,6 +232,7 @@ def test_launcher_packages_select_only_direct_committed_children():
     files = [
         "start.sh",
         "task/task.toml",
+        "task/team/plugins/x/se.toml",
         "task/tests/docker-compose.yaml",
         "jobs/a",
         "gate.json",
@@ -257,6 +258,7 @@ def test_launcher_packages_select_only_direct_committed_children():
     assert listing.evidence.path == "gate.json"
     assert {item.path for item in listing.files} == {
         "task.toml",
+        "team/plugins/x/se.toml",
         "team/launcher/start.sh",
         "team/launcher/runtime/tool",
         "team/launcher/task/tests/docker-compose.yaml",
