@@ -778,7 +778,12 @@ prompt. A line whose `interruptedMessageId` names another message marks nothing:
 writes that for a next reply it never saved. A reply already sent keeps no mark, since an
 uploaded step is not changed. A line written while tracing was off marks nothing. Codex's log names no cancelled
 reply, so its reader marks the `<turn_aborted>` message, a system step. Antigravity's marks a
-record whose `status` is `CANCELED`. The run page and the trial page label a marked step
+record whose `status` is `CANCELED`. Pi's marks an assistant record whose `stopReason` is
+`aborted`, never an `error` one. When a tool is stopped, or before a reply writes anything, Pi's
+record is empty with zero usage: the reader keeps it as its own step, so the cancel shows and the
+step is priced at 0. An empty record with no usage is still dropped, since a step that cannot be
+priced leaves the run without a cost. Harbor leaves an empty aborted message out of a saved Pi
+trial, so a trial shows no mark for those. The run page and the trial page label a marked step
 cancelled, on live runs and saved Pi trials, and show no `Final answer` for a reply up to the
 newest marked step. The diagnostics view (`trajectory-viewer`, on `/bench/[trial]` and
 `/tasks/traces/[groupId]`) shows no mark and is unchanged.
