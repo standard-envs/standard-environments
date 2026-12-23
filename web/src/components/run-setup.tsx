@@ -989,7 +989,7 @@ export function JudgeControls({
     judgeCredentialChoices.length > 0 && !soleUsableCredentialIsSelected;
 
   return (
-    <fieldset className="contents" aria-label="Judge configuration" disabled={disabled}>
+    <fieldset className="contents [&_select]:w-full [&_select]:min-w-0 [&_select]:truncate" aria-label="Judge configuration" disabled={disabled}>
       <label className="grid gap-1 font-mono text-[10.5px] text-faint">
         judge
         <select
