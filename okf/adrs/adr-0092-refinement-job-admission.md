@@ -178,10 +178,10 @@ another: every job's machine runs as the same Google account.
 10. **A job gets model access for the roles it was admitted with, and no other.** A role is
     a name with one agent CLI and one model. For each, admission takes the key or sign-in the
     workflow's owner chose (decision 16), or else picks one of theirs by the rule a launch
-    uses when it names none. It checks that it serves the model, and stores the choice. If none fits, or more than one does and none is the
-    default, the job is refused before a machine starts. A job that asks for another role,
-    CLI or model is refused. If the owner removes the chosen credential, the role gets no
-    other.
+    uses when it names none. It checks that it serves the model, and stores the choice. If
+    none fits, or more than one does and none is the default, the job is refused before a
+    machine starts. A job that asks for another role, CLI or model is refused. If the owner
+    removes the chosen credential, the role gets no other.
     - An API key never leaves the app. The role gets a gateway key that serves its one model,
       and a repeated ask gets the same key while it is live. A key asked for late ends with
       the job's access.
