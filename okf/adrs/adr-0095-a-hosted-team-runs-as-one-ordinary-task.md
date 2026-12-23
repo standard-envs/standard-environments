@@ -74,19 +74,23 @@ place of the task's command.
 
 ## How each agent signs in
 
-Harbor's own class signs in every agent, on a swapped CLI or on the task's default. It writes the login, key, address and settings as in an ordinary run, and it removes them as an ordinary run does. No list of CLIs is kept: the worker sends each paid agent its ordinary entry, and a CLI that Harbor learns to run works the day the pin has it.
+Harbor's own class signs in every agent, on a swapped CLI or on the task's default. It writes the login, key, address and settings as in an ordinary run. No list of CLIs is kept: the worker sends each paid agent its ordinary entry, and a CLI that Harbor learns to run works the day the pin has it. No login type is refused.
 
 Only the start of the CLI differs:
 
 | The task gives the agent | What runs |
 |---|---|
 | a CLI and a model | Harbor's own launch |
-| also plugins | the same launch, with the plugin's `wrap` words in front of the program and its `args` right after it |
-| its own command line | that line, in place of Harbor's launch and in the same environment |
+| also plugins | the same launch, with the plugin's `setup` once before it, its `wrap` words in front of the program and its `args` right after it |
+| its own command line, on a CLI the harness has no headless line for (today Pi and the lineup's Grok) | that line, in a terminal, in place of Harbor's launch and in the same environment |
 
-For the second and third row, the class finds the launch by one rule: the command that carries the agent's prompt and has its program in command position. An agent whose launch is not found is reported as not started, and the others go on. Two of Harbor's classes are known cases, `nemo-agent` (`nat`) and `kimi-cli`, because Harbor starts them from Python. With only a CLI and a model they run as Harbor starts them.
+For the second and third row, the class finds the launch by one rule: the command that carries the agent's prompt and has its program in command position. An agent whose launch is not found is marked failed, by name, and the others go on. Two of Harbor's classes are known cases, `nemo-agent` (`nat`) and `kimi-cli`, because Harbor starts them from Python. With only a CLI and a model they run as Harbor starts them.
 
-An agent left on the task's default uses the CLI that the image has (Harbor's `skip_install`), and one the image lacks is installed. A swapped agent gets the picked version, installed as Harbor does. One marked line covers agy, whose class places its saved login only while installing; it goes when the Harbor fork moves that step.
+An agent left on the task's default gets the CLI that its plugins install, else the one in the image, else the newest that Harbor installs. A swapped agent gets the picked version, installed as Harbor does. The trial's log names the source for each agent. Agy's installer always runs, since it keeps an agy that is already there and only it places agy's login.
+
+A plugin's `setup` can read the model address and key that Harbor's class found, as `TEAM_MODEL_PROXY` and `TEAM_MODEL_PROXY_KEY`. An agent on a saved login has neither.
+
+A saved login is good only for the program it was made for. The lineup's Grok shows it: the task installs Grok's unified build under the name `cursor-agent`, and that build does not find a login made for the ordinary Grok. So an agent with its own command line, on a saved login, runs Harbor's CLI and launch when the task's program may be another one. The plugins still load, and the log says why.
 
 A login that a CLI renews during the run is not saved back, as in an ordinary run. The platform renews a due login before launch ([ADR-0008](adr-0008-platform-owned-subscription-refresh.md)).
 
@@ -96,7 +100,7 @@ Known limit: two agents on one saved login each hold a copy. If one CLI renews i
 
 The hub and every agent run in the task's own `main` container, which Harbor starts as for any other task. Sidecars, network rules, the workdir and the grader are therefore those of an ordinary run, and we keep no launcher, image or container layout of our own. Each agent has its own home, temp folder and log folder, so two agents on the same CLI, or on two versions of it, do not mix. The rest is shared: the workdir, the ports, and `/tmp` in the agents' own shells. A member's own container image from the older team form has no effect.
 
-Harbor saves what changed in the container with the trial. The homes, sign-ins, CLIs, the hub program and its secrets are left out; the message board is saved.
+When a task is graded in the agents' own container, Harbor saves what changed there with the trial, for a later regrade. The homes, sign-ins, CLIs, the hub program and its secrets are left out; the message board is saved.
 
 ## No protection between agents
 
