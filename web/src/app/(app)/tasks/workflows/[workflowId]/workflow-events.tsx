@@ -144,7 +144,7 @@ function EventRow({ workflowId, event, asked }: {
 }) {
   const { run, delivery, result } = event;
   const { state, attempts, problem } = delivery;
-  // The service can hold an event that was tried, but none never sent and none it refused.
+  // The service can hold only an event that was tried: not one never sent, nor one it refused.
   const tried = state === "retrying" || state === "delivered";
   const next = delivery.next_attempt_at ? `, next ${formatViewerTimestamp(delivery.next_attempt_at)}` : "";
   return (

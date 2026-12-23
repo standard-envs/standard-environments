@@ -354,13 +354,18 @@ export const refinementKeys = {
   events: (userId: string, workflowId: string) => ["refinement-events", userId, workflowId] as const,
 };
 
-/** When *day* starts where the reader is, or the day *later* days after it. */
+/** The first and last instants the events read takes: `services/workflow_events.py` refuses a time outside UTC's dates. */
+const READ_FROM = Date.parse("0001-01-01T00:00:00Z");
+const READ_TO = Date.parse("9999-12-31T23:59:59.999Z");
+
+/** When *day* starts where the reader is, or the day *later* days after it, held to what the read takes. */
 function startOfDay(day: string, later = 0): string {
-  // A date box takes years no event has and the read refuses; the nearest year both hold finds the same.
-  const held = day.length > 10 ? "9999-12-30" : day < "0001-01-02" ? "0001-01-02" : day;
-  const start = new Date(`${held}T00:00:00`);
-  start.setDate(start.getDate() + later);
-  return start.toISOString();
+  const [year, month, date] = day.split("-").map(Number);
+  const start = new Date(0);
+  // A date box takes years past any the read or a Date holds; 10000 is already past the read's last.
+  start.setFullYear(Math.min(year, 10000), month - 1, date + later);
+  start.setHours(0, 0, 0, 0);
+  return new Date(Math.min(Math.max(start.getTime(), READ_FROM), READ_TO)).toISOString();
 }
 
 /** A page of a workflow's events, newest first: those *search* finds that are older than the event *before*. */
