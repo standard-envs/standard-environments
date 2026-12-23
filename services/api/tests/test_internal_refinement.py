@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -160,9 +162,15 @@ class GitHub:
         self.changed: dict[str, Any] = {}
         self.asked: list[str] = []
         self.permissions: list[Any] = []
-        #: The tokens handed back, and what others commit while GitHub is asked.
+        #: The tokens made and handed back, and what happens while GitHub is asked.
+        self.made: list[str] = []
         self.revoked: list[str] = []
-        self.meanwhile: Callable[[], None] | None = None
+        self.meanwhile: Callable[[], Any] | None = None
+
+    def alive(self) -> list[str]:
+        """The tokens made and not handed back; each still opens the repository."""
+        ended = Counter(sent.removeprefix("Bearer ") for sent in self.revoked)
+        return list((Counter(self.made) - ended).elements())
 
     def app(self) -> Any:
         """The App over a transport that also notes each request."""
@@ -182,13 +190,20 @@ class GitHub:
             if route == MINT and response.status_code == 201:
                 wanted = httpx.Response(200, content=request.content).json()
                 self.permissions.append(wanted["permissions"])
-                if wanted["permissions"].get("contents") == "write":
-                    return httpx.Response(
-                        201, json={**response.json(), "token": "ghs_write"}
-                    )
+                pushes = wanted["permissions"].get("contents") == "write"
+                self.made.append("ghs_write" if pushes else READ_TOKEN)
+                return httpx.Response(
+                    201, json={**response.json(), "token": self.made[-1]}
+                )
             return response
 
-        transport.handler = noted
+        async def answered(request: httpx.Request) -> httpx.Response:
+            """GitHub takes its time, in which everything else gets its turns."""
+            for _ in range(20):
+                await asyncio.sleep(0)
+            return noted(request)
+
+        transport.handler = answered
         return app
 
 
@@ -213,6 +228,27 @@ def store() -> Store:
 def github() -> GitHub:
     """GitHub as recorded."""
     return GitHub()
+
+
+def _left(app: Any) -> Any:
+    """*app* under a server that says, as uvicorn does, that the caller is gone."""
+
+    async def served(scope: Any, receive: Any, send: Any) -> None:
+        """Pass the whole request on, then only the hang-up."""
+        whole = False
+
+        async def heard() -> Any:
+            """The request's next part, or that nobody waits for the answer."""
+            nonlocal whole
+            if whole:
+                return {"type": "http.disconnect"}
+            part = await receive()
+            whole = not part.get("more_body", False)
+            return part
+
+        await app(scope, heard, send)
+
+    return served
 
 
 Call = Callable[..., Any]
@@ -249,11 +285,15 @@ def call(
         account: str = SERVICE,
         key: str | None = None,
         policy: Any = balance,
+        leaves: bool = False,
         **claims: Any,
     ) -> httpx.Response:
-        """The app's answer over the stored rows, which it has not read yet."""
+        """The app's answer over the stored rows, which it has not read yet. A caller
+        who *leaves* hangs up once the request is sent."""
         store.expire_all()
         app = FastAPI()
+        # The app has middleware of this kind, which changes how a hang-up is heard.
+        app.middleware("http")(lambda request, answered: answered(request))
         app.include_router(internal_refinement.router)
         app.dependency_overrides[deps.get_session] = lambda: store
         app.dependency_overrides[deps.get_github_app] = github.app
@@ -263,7 +303,8 @@ def call(
             headers["x-refinement-job-key"] = key
         with admission_scope(policy):
             async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url="http://test"
+                transport=httpx.ASGITransport(app=_left(app) if leaves else app),
+                base_url="http://test",
             ) as client:
                 return await client.post(
                     f"/internal/refinement{path}", json=body, headers=headers
@@ -680,8 +721,8 @@ async def test_what_changes_while_github_answers_decides(
     github.meanwhile = lambda: change(store, inactive)
     assert _code(await call(path, body)) == refusal
     assert len(store.of(RefinementJob)) == jobs
-    made = "ghs_write" if body == WRITE else READ_TOKEN
-    assert github.revoked == [f"Bearer {made}"]
+    assert github.made
+    assert github.alive() == []
 
 
 async def test_a_key_that_no_longer_fits_while_github_answers_gets_nothing(
@@ -692,7 +733,7 @@ async def test_a_key_that_no_longer_fits_while_github_answers_gets_nothing(
     github.meanwhile = lambda: _other_key(store, inactive)
     refused = await call(JOB_TOKEN, READ, account=JOB, key=KEY)
     assert (refused.status_code, refused.json()["detail"]) == (404, "no such job")
-    assert github.revoked == [f"Bearer {READ_TOKEN}"]
+    assert github.alive() == []
 
 
 @pytest.mark.parametrize("change", [_relinked, _unlinked])
@@ -704,7 +745,77 @@ async def test_a_jobs_token_does_not_rest_on_its_workflows_link(
     github.meanwhile = lambda: change(store, inactive)
     answer = await call(JOB_TOKEN, WRITE, account=JOB, key=KEY)
     assert answer.json()["token"] == "ghs_write"
-    assert github.revoked == []
+    assert github.alive() == ["ghs_write"]
+
+
+MAY_ONLY_READ = (
+    200,
+    {**recorded("collaborator_permission_admin"), "permission": "read"},
+)
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "answers", "status", "given"),
+    [
+        ("/jobs", _asked(), {}, 200, []),
+        ("/jobs", SECOND_JOB, {}, 200, []),
+        ("/jobs", _asked(), {NEWEST: (409, {})}, 409, []),
+        ("/jobs", _asked(), {NEWEST: (500, {})}, 502, []),
+        ("/jobs", _asked(), {PERMISSION: (404, {})}, 403, []),
+        (JOB_TOKEN, READ, {}, 200, [READ_TOKEN]),
+        (JOB_TOKEN, READ, {PERMISSION: (404, {})}, 403, []),
+        (JOB_TOKEN, WRITE, {}, 200, ["ghs_write"]),
+        (JOB_TOKEN, WRITE, {PERMISSION: MAY_ONLY_READ}, 403, []),
+        (FLOW_TOKEN, None, {}, 200, [READ_TOKEN]),
+    ],
+)
+async def test_only_the_token_given_out_stays_alive(
+    github, call, path, body, answers, status, given
+):
+    """The app makes a read token to ask GitHub its questions; it ends on every way
+    out, unless it is the one the caller asked for."""
+    if body != _asked():
+        assert (await call("/jobs", _asked())).status_code == 200
+    github.made.clear()
+    github.revoked.clear()
+    github.changed |= answers
+    answer = await call(path, body)
+    assert answer.status_code == status
+    assert github.made
+    assert github.alive() == given
+    assert [t for t in github.made if t == answer.json().get("token")] == given
+
+
+@pytest.mark.parametrize(
+    ("path", "body"), [(JOB_TOKEN, READ), (JOB_TOKEN, WRITE), (FLOW_TOKEN, None)]
+)
+async def test_a_token_whose_caller_hung_up_ends(github, call, path, body):
+    """Nobody receives it, so nobody could end it either."""
+    assert (await call("/jobs", _asked())).status_code == 200
+    github.made.clear()
+    github.revoked.clear()
+    await call(path, body, leaves=True)
+    assert github.made
+    assert github.alive() == []
+
+
+@pytest.mark.parametrize(("path", "body"), [("/jobs", _asked()), (FLOW_TOKEN, None)])
+async def test_a_call_cancelled_while_github_answers_ends_its_token(
+    github, call, path, body
+):
+    """A server that shuts down cancels the calls still open."""
+    asking = asyncio.create_task(call(path, body))
+
+    def cancelled() -> None:
+        """End the call at its next wait."""
+        asking.cancel()
+
+    # The first request makes the token, the second reads the repository.
+    github.meanwhile = lambda: cancelled
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    assert github.made == [READ_TOKEN]
+    assert github.alive() == []
 
 
 async def test_a_token_github_does_not_take_back_is_still_not_given(
@@ -712,6 +823,7 @@ async def test_a_token_github_does_not_take_back_is_still_not_given(
 ):
     """It ends by itself within the hour; the log names the job, never the token."""
     await call("/jobs", _asked())
+    github.asked.clear()
     github.changed["DELETE /installation/token"] = (500, {})
     github.meanwhile = lambda: _ended(store, inactive)
     assert _code(await call(JOB_TOKEN, READ, account=JOB, key=KEY)) == (
@@ -731,7 +843,6 @@ async def test_linking_elsewhere_while_github_answers_changes_the_next_round(
     github.meanwhile = lambda: _relinked(store, inactive)
     assert (await call("/jobs", _asked())).status_code == 200
     assert store.of(RefinementRound)[0].source_id == SOURCE
-    assert github.revoked == []
 
 
 async def test_two_first_jobs_at_once_share_the_commit_that_was_stored(store, call):
@@ -772,7 +883,7 @@ async def test_a_token_is_for_the_repository_the_job_was_admitted_for(
         for sent in (READ_TOKEN, "ghs_write")
     ]
     assert {answer.headers["cache-control"] for answer in answers} == {"no-store"}
-    assert github.revoked == []
+    assert github.alive() == [READ_TOKEN, "ghs_write"]
     assert [held.get("contents") for held in github.permissions] == [
         "read",
         "read",
@@ -790,10 +901,7 @@ async def test_a_token_ends_with_the_owners_own_access(store, github, inactive, 
     await call("/jobs", _asked())
     ask = {"account": JOB, "key": KEY}
     path = f"/jobs/{FIRST}/github-token"
-    github.changed[PERMISSION] = (
-        200,
-        {**recorded("collaborator_permission_admin"), "permission": "read"},
-    )
+    github.changed[PERMISSION] = MAY_ONLY_READ
     assert (await call(path, {"access": "read"}, **ask)).status_code == 200
     refused = await call(path, {"access": "write"}, **ask)
     assert _code(refused) == (403, "no-access")

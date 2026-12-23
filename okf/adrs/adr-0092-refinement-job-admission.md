@@ -80,9 +80,8 @@ another: every job's machine runs as the same Google account.
    write, and gets no more than that. A job admitted only to read never gets a token that
    can push, and no job does once the workflow is deleted; reading goes on until the job
    ends. Wherever the app waits for GitHub, for a job or a token, it reads its own rows
-   before and again after the answer; the second look decides, and when it refuses, the
-   app asks GitHub to end the token it just made. A token goes out only when the second
-   look finds everything it was made from unchanged:
+   before and again after the answer, and the second look decides. A token goes out only
+   when that look finds everything it was made from unchanged:
 
    | What a token rests on | First look | Second look |
    | -- | -- | -- |
@@ -98,15 +97,22 @@ another: every job's machine runs as the same Google account.
    read the repository, or push to it for a write token. A caller refused because the
    connection changed hears `disconnected` and may ask again. A change that lands after
    the second look, or on GitHub after its answer, does not reach the token on its way:
-   nothing in the app ends it, and GitHub does an hour after it was made. A token made
-   after its caller left reaches nobody, is neither logged nor stored, and ends the same
-   way.
+   nothing in the app ends it, and GitHub does an hour after it was made.
+
+   The app also makes a read token to ask GitHub its questions. Every token it made for a
+   call, but the one it hands out, is ended before the call is over: when the job is
+   admitted, when anything refuses or fails, when the caller hung up while GitHub
+   answered, and when the server cancels the call. Three cases are left to GitHub, which
+   ends each token an hour after it was made: GitHub fails at ending it, which the log
+   says with the job's or workflow's id; the call is cancelled while GitHub is making the
+   token, so the app never learns it; and the caller hangs up after the app's last check,
+   while the answer is on its way. No token is logged or stored.
 7. **A job that ends gets no more tokens.** The service says when a job has ended, also
    when its machine died. A job may say it itself. The first end stands. A token already
    given still works until GitHub ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
    web app passes on these four routes and no other. It stops waiting when its caller
-   leaves, and sets no deadline of its own, since the API may ask GitHub up to eight times
+   leaves, and sets no deadline of its own, since the API may ask GitHub up to nine times
    in one call. No session guards the routes. The check of the Google identity is the only
    door: Google's signature, its expiry, the app's own address as the audience, and one of
    the two account names. With an account's setting empty, the routes answer 404.

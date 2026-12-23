@@ -5,13 +5,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-import httpx
+import anyio
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.dialects.postgresql import insert
@@ -36,11 +35,10 @@ from ge_core.github_app import (
     GithubApp,
     GithubFileMissing,
     GithubPermissionsNotApproved,
+    OneCallApp,
     Repository,
 )
 from ge_core.ports.meter import SpendRefused
-
-logger = logging.getLogger(__name__)
 
 
 class RefinementRefused(Exception):
@@ -167,26 +165,29 @@ async def _look_ask_look[Seen, Answer](
     github: GithubApp,
     asked_for: str,
     look: Callable[[], Awaitable[Seen]],
-    ask: Callable[[Seen], Awaitable[tuple[str, Answer]]],
-    compare: Callable[[Seen, Seen], None] = lambda _first, _second: None,
+    ask: Callable[[GithubApp, Seen], Awaitable[tuple[str | None, Answer]]],
+    fit: Callable[[Seen, Seen], None] = lambda _first, _second: None,
 ) -> tuple[Seen, Answer]:
-    """What *look* reads and GitHub answers to *ask*, with the token *ask* got. Rows
-    change while GitHub answers, so a second look decides, and *compare* may refuse what
-    differs from the first; refused, the token ends."""
+    """What *look* reads and GitHub answers to *ask*, which names the token to hand out,
+    if any. Rows change while GitHub answers, so a second look decides, and *fit* may
+    refuse what differs from the first. Every token but the one handed out ends."""
     first = await look()
-    token, answer = await ask(first)
+    app = OneCallApp(github, asked_for)
     try:
+        token, answer = await ask(app, first)
+        # Before the look that decides, so that no call to GitHub follows it.
+        await app.end(but=token)
         # A session gives back a row it read before for as long as anything holds it.
         session.expire_all()
         second = await look()
-        compare(first, second)
+        fit(first, second)
+        if token is not None:
+            app.keep(token)
         return second, answer
-    except Exception:
-        try:
-            await github.revoke_installation_token(token)
-        except httpx.HTTPError as exc:
-            logger.warning("GitHub did not end the token for %s: %s", asked_for, exc)
-        raise
+    finally:
+        # Also when the server cancels the call, which would cancel this too.
+        with anyio.CancelScope(shield=True):
+            await app.end()
 
 
 async def admit_job(
@@ -198,13 +199,15 @@ async def admit_job(
     if known is not None:
         return _repeated(known, asked)
 
-    async def ask(seen: _Admission) -> tuple[str, dict[str, Any] | None]:
+    async def ask(
+        app: GithubApp, seen: _Admission
+    ) -> tuple[None, dict[str, Any] | None]:
         """Every new job asks GitHub, or a machine could start that can get no token;
         a round's first job also asks what the round works on."""
-        token, repository = await _reading(seen.source, github)
+        token, repository = await _reading(seen.source, app)
         if seen.started is not None:
-            return token, None
-        return token, await _new_round(github, asked, seen, token, repository)
+            return None, None
+        return None, await _new_round(app, asked, seen, token, repository)
 
     seen, new_round = await _look_ask_look(
         session,
@@ -402,6 +405,7 @@ async def job_token(
     job_id: UUID,
     key: str | None,
     access: Literal["read", "write"],
+    caller_left: Callable[[], bool],
 ) -> RepositoryToken:
     """A new token for the repository the job was admitted for, while it runs and its
     owner may still read, or for `write` push to, that repository on GitHub."""
@@ -417,11 +421,16 @@ async def job_token(
         source, _ = await _kept(session, known.round)
         return _made_for(known.round.user_id, source)
 
-    return await _fresh_token(session, github, f"job {job_id}", look, access)
+    return await _fresh_token(
+        session, github, f"job {job_id}", look, access, caller_left
+    )
 
 
 async def workflow_read_token(
-    session: AsyncSession, github: GithubApp, workflow_id: UUID
+    session: AsyncSession,
+    github: GithubApp,
+    workflow_id: UUID,
+    caller_left: Callable[[], bool],
 ) -> RepositoryToken:
     """A read token for a workflow's linked repository, with no job: the service uses it
     to see the repository's visibility and whether the last round was merged."""
@@ -436,7 +445,9 @@ async def workflow_read_token(
             raise RefinementRefused("user_inactive", "this account is not active")
         return _made_for(owner_id, source)
 
-    return await _fresh_token(session, github, f"workflow {workflow_id}", look, "read")
+    return await _fresh_token(
+        session, github, f"workflow {workflow_id}", look, "read", caller_left
+    )
 
 
 async def _fresh_token(
@@ -445,18 +456,23 @@ async def _fresh_token(
     asked_for: str,
     look: Callable[[], Awaitable[_MadeFor]],
     access: Literal["read", "write"],
+    caller_left: Callable[[], bool],
 ) -> RepositoryToken:
     """A new token made from what *look* finds, given out only when it finds the same
-    after GitHub answered."""
+    after GitHub answered and the caller is still there to receive it."""
 
-    async def ask(seen: _MadeFor) -> tuple[str, RepositoryToken]:
+    async def ask(app: GithubApp, seen: _MadeFor) -> tuple[str, RepositoryToken]:
         """GitHub's token, and the answer that carries it."""
-        made = await _token(seen.source, github, access)
+        made = await _token(seen.source, app, access)
         return made.token, made
 
-    _, made = await _look_ask_look(
-        session, github, asked_for, look, ask, _check_unchanged
-    )
+    def fit(first: _MadeFor, second: _MadeFor) -> None:
+        """Refuse a token made from other rows, or one that nobody waits for."""
+        _check_unchanged(first, second)
+        if caller_left():
+            raise RefinementRefused("caller_left", "the caller hung up")
+
+    _, made = await _look_ask_look(session, github, asked_for, look, ask, fit)
     return made
 
 

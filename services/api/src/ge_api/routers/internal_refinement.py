@@ -3,11 +3,13 @@ its Google account, and a job also proves which job it is."""
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ge_api.deps import ApiConfig, DbSession, Github
@@ -65,8 +67,25 @@ async def _job_key(
     return None if caller is RefinementCaller.SERVICE else key
 
 
+async def _caller_left(request: Request) -> AsyncIterator[Callable[[], bool]]:
+    """Whether the caller has hung up by now. A task hears it, since behind this app's
+    middleware `is_disconnected` never does."""
+
+    async def hung_up() -> None:
+        """Wait for the message that follows the request once its caller is gone."""
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    heard = asyncio.create_task(hung_up())
+    try:
+        yield heard.done
+    finally:
+        heard.cancel()
+
+
 ServiceOnly = Depends(_service_only)
 JobKey = Annotated[str | None, Depends(_job_key)]
+CallerLeft = Annotated[Callable[[], bool], Depends(_caller_left)]
 
 
 class TokenAsk(BaseModel):
@@ -93,12 +112,13 @@ async def github_token(
     key: JobKey,
     session: DbSession,
     github: Github,
+    caller_left: CallerLeft,
     response: Response,
 ) -> RepositoryToken:
     """A new GitHub token for a running job's own repository."""
     response.headers["Cache-Control"] = "no-store"
     try:
-        return await job_token(session, github, job_id, key, body.access)
+        return await job_token(session, github, job_id, key, body.access, caller_left)
     except (RefinementRefused, RefinementJobMissing, httpx.HTTPError) as exc:
         raise _answer(exc) from exc
 
@@ -115,12 +135,16 @@ async def finish(job_id: UUID, key: JobKey, session: DbSession) -> Response:
 
 @router.post("/workflows/{workflow_id}/github-token", dependencies=[ServiceOnly])
 async def workflow_token(
-    workflow_id: UUID, session: DbSession, github: Github, response: Response
+    workflow_id: UUID,
+    session: DbSession,
+    github: Github,
+    caller_left: CallerLeft,
+    response: Response,
 ) -> RepositoryToken:
     """A read token for a workflow's linked repository, with no job running."""
     response.headers["Cache-Control"] = "no-store"
     try:
-        return await workflow_read_token(session, github, workflow_id)
+        return await workflow_read_token(session, github, workflow_id, caller_left)
     except (RefinementRefused, httpx.HTTPError) as exc:
         raise _answer(exc) from exc
 

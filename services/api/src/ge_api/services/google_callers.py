@@ -129,6 +129,7 @@ def _names_a_caller(token: str, audience: str, accounts: Container[str]) -> bool
     try:
         header, claims = jwt.decode_header(token), jwt.decode(token, verify=False)
     except (ValueError, RecursionError):
+        # Also a header or payload that is no JSON object: the library refuses it here.
         return False
     # Google signs with RS256 alone; its library raises on a key of another kind, and on
     # a key id that is no text.

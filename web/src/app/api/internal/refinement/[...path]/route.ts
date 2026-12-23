@@ -21,7 +21,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     if (value !== null) headers[name] = value;
   }
   try {
-    // No deadline: one call may ask GitHub eight times, each with its own, and giving up early would strand a token nobody received.
+    // No deadline: one call may ask GitHub nine times, each with its own, and giving up early would strand a token nobody received.
     const response = await fetch(`${authConfiguration().upstream}/internal/refinement/${path}`, {
       method: "POST", headers, body: body as BodyInit, cache: "no-store", signal: request.signal, redirect: "error",
     });

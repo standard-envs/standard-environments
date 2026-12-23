@@ -239,11 +239,11 @@ async def test_google_is_not_waited_for_longer_than_the_sign_in_waits(
     assert await refinement_caller(f"Bearer {token()}", settings()) == "service"
 
 
-def unsigned(header: str, **claims: Any) -> str:
+def unsigned(header: str, payload: str | None = None, **claims: Any) -> str:
     """A token anyone can write: this exact *header*, the claims of a good one
-    *changed*, and no valid signature."""
+    *changed* or this exact *payload*, and no valid signature."""
     good = jwt.decode(token(), options={"verify_signature": False})
-    parts = (header, json.dumps({**good, **claims}), "signature")
+    parts = (header, payload or json.dumps({**good, **claims}), "signature")
     return ".".join(
         base64.urlsafe_b64encode(part.encode()).decode().rstrip("=") for part in parts
     )
@@ -264,6 +264,11 @@ NAMED = '{"alg": "RS256", "kid": "key-1"}'
         f"Bearer {unsigned(NAMED, email='other@project.iam.gserviceaccount.com')}",
         f"Bearer {unsigned(NAMED, email=[SERVICE])}",
         f"Bearer {unsigned('[]')}",
+        f"Bearer {unsigned('"RS256"')}",
+        f"Bearer {unsigned('5')}",
+        f"Bearer {unsigned(NAMED, payload='[]')}",
+        f"Bearer {unsigned(NAMED, payload='"text"')}",
+        f"Bearer {unsigned(NAMED, payload='5')}",
         f"Bearer {unsigned('{}')}",
         f"Bearer {unsigned(json.dumps({'alg': [], 'kid': 'key-1'}))}",
         f"Bearer {unsigned(json.dumps({'alg': 'ES256', 'kid': 'key-1'}))}",
@@ -280,6 +285,11 @@ NAMED = '{"alg": "RS256", "kid": "key-1"}'
         "another account",
         "a list of accounts",
         "header is a list",
+        "header is text",
+        "header is a number",
+        "payload is a list",
+        "payload is text",
+        "payload is a number",
         "header is empty",
         "alg is a list",
         "alg is not Google's",
