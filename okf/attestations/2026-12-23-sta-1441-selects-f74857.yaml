@@ -1,0 +1,6 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1441-selects"
+  at: "2026-12-23T21:38:41.825825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md changed (one more page listed as re-reading on credentials:<owner>). Read lines 55-92, which cover the docs live subjects, and searched the note for credential, sign-in, re-read, subscribe, settings page, workflow and refinement: nothing about that subject or its readers. The rest was not read."
