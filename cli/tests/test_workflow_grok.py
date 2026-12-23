@@ -3155,3 +3155,84 @@ def test_replacement_keeps_its_own_cancel_id(
         grok.hook("stop", path, promptId="p2", reason="end_turn")
     assert [s["message"] for s in _steps(sent)] == ["old", "new", "part"]
     assert _marked(_steps(sent)) == (["part"] if cancel_again else [])
+
+
+@pytest.mark.parametrize(
+    ("prompt", "record"),
+    [
+        (
+            "/trace-form [[after]] invoke skill",
+            "<user_query>\n/trace-form [[after]] invoke skill\n</user_query>\n"
+            "<manually_attached_skills>\nSkill Name: trace-form\n"
+            "SKILL.md content:\nUse the synthetic prompt.\n</manually_attached_skills>",
+        ),
+        (
+            "[Image #1]  [[after]] describe swatch",
+            "[Image]\n<image_files>\n1. /project/assets/image.png\n</image_files>\n"
+            "<user_query>\n[Image #1]  [[after]] describe swatch\n</user_query>",
+        ),
+    ],
+    ids=["skill", "image"],
+)
+def test_cut_submit_matches_query_with_attached_metadata(
+    grok: Grok,
+    sent: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    prompt: str,
+    record: str,
+) -> None:
+    """Metadata outside the submitted query preserves visibility and the cancel ID."""
+    path = grok.file()
+    _switch_grok(grok, monkeypatch, off=True)
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("user_prompt_submit", None, prompt=prompt, promptId="p1")
+    grok.user(path, record)
+    grok.assistant(path, _text("part"))
+    grok.hook("stop_cancelled", path, promptId="p1", cancelledBy="user")
+    assert [s["message"] for s in _steps(sent)] == [record, "part"]
+    assert _marked(_steps(sent)) == ["part"]
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        "<user_query>\nshown\n</user_query>\n<user_query>\nprivate\n</user_query>",
+        "<user_query>\nprivate\n</user_query>\n<user_query>\nshown\n</user_query>",
+        "</user_query>\nprivate\n<user_query>\nshown",
+    ],
+    ids=["first", "last", "reversed"],
+)
+def test_cut_ambiguous_query_cannot_authorize_a_private_record(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch, record: str
+) -> None:
+    """A matching fragment cannot identify a record with multiple or reversed tags."""
+    path = grok.file()
+    _switch_grok(grok, monkeypatch, off=True)
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("user_prompt_submit", None, prompt="shown")
+    grok.user(path, record)
+    grok.assistant(path, _text("hidden"))
+    grok.hook("stop", path, reason="end_turn")
+    grok.hook("session_end", path, reason="shutdown")
+    assert not sent
+
+
+def test_cut_larger_old_stop_cannot_authorize_a_unique_position(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancelled submit can be the only mark at a shorter private replacement."""
+    path = grok.file()
+    old = "deleted" * 30
+    old_time = grok.now
+    grok.user(path, f"<user_query>\n{old}\n</user_query>")
+    old_size = path.stat().st_size
+    _switch_grok(grok, monkeypatch, off=True)
+    grok.lines[path].clear()
+    grok.user(path, "<user_query>\nprivate\n</user_query>")
+    grok.assistant(path, _text("hidden"))
+    assert path.stat().st_size < old_size
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("user_prompt_submit", None, prompt=old, ts=old_time)
+    grok.hook("stop_cancelled", path, ts=old_time + 0.5, pos=old_size)
+    grok.hook("session_end", path, reason="shutdown")
+    assert not sent

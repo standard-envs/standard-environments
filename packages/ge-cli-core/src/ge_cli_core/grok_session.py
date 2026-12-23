@@ -165,8 +165,11 @@ def grok_prompts(data: bytes, start: int) -> list[tuple[int, int, str]]:
             continue
         step = _step_from_record(rec, step_id=0, results={})
         text = step["message"] if step else ""
-        if text.startswith("<user_query>\n") and text.endswith("\n</user_query>"):
-            text = text.removeprefix("<user_query>\n").removesuffix("\n</user_query>")
+        opening, closing = "<user_query>", "</user_query>"
+        if text.count(opening) == text.count(closing) == 1:
+            query, end, _ = text.partition(opening)[2].partition(closing)
+            if end:
+                text = query.removeprefix("\n").removesuffix("\n")
         prompts.append(
             (
                 start + rec.start,

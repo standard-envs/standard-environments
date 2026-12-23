@@ -360,8 +360,12 @@ marks and rebuilds the cursor and adjacent user count together. Uploaded steps s
 For a changed pending batch it sends an empty batch to recover server counters and
 keeps the acknowledged prefix. Older rows gain digests on read. A submit behind
 the old cursor can reveal a cut before then, but an earlier rewrite can go unseen.
-A submit fingerprint ties a mark to its user line. After a switch, a new mark at the
-file end waits for another record, a stop or session end. Without matching text
+A submit fingerprint ties a mark to its user line. With exactly one opening
+`<user_query>` and one closing `</user_query>` in order, the reader compares the
+text between them, removing one framing newline at either end. Otherwise it compares
+the whole text. After a switch, Grok's `!` shell commands stay private because
+they have no submit hook. After a switch, a new mark at the file end waits
+for another record, a stop or session end. Without matching text
 it cannot release that final prompt. If a switch follows a stop that recorded
 no bytes beyond the user line or no size, an apparent continuation can belong to
 an identical private replacement. The reader withholds that reply unless it already
