@@ -129,6 +129,10 @@ it("judges a cut roster page only once the key's own list is read, and keeps tha
   expect(row).toHaveTextContent(lacks);
   fireEvent.click(screen.getByLabelText("Configure worker"));
   expect(row).toHaveTextContent(lacks);
+  // This seat's picker reads another key's list, which leaves the lead's key list held.
+  picker.read = [["another-key", { items: [], total: 0, freshness: "fresh", observedAt: "2026-12-23T13:00:00Z" }]];
+  fireEvent.click(screen.getByText("Read key list"));
+  expect(row).toHaveTextContent(lacks);
   readKeyList(["vendor/other", "vendor/model"]);
   expect(row).not.toHaveTextContent("does not offer");
   // A list older than the latest roster read is not applied, which leaves only the cut page.
