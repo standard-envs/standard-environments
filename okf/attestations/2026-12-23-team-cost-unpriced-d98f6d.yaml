@@ -47,3 +47,10 @@
   status: pass
   method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against with_known_trial_cost in trajectory_metrics.py, ingest_trial_result, _beside_row_cost and _backfill_replayed_usage in results.py, _project_team_run in retained_job_metrics.py, and formatRetainedCost in web/src/lib/retained-metrics.ts. The section's other paragraphs and the rest of the note were not re-read."
   details: "An estimate below a team trial's or run's known amount is dropped, and the usage backfill weighs a team trial's traces, hub amount and row cost by the shared rule, counting a seat that left no trace (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T19:29:52.142356Z"
+  kind: reread
+  status: pass
+  method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against ingest_trial_result in results.py (the silent-seat count when files are withheld, copied_previous_partial, the known amount), and project_retained_job_metrics, _project_team_run and copied_harness_estimate_cost in retained_job_metrics.py. The section's other paragraphs and the rest of the note were not re-read."
+  details: "A run's previous cost gets the checks a fresh one gets: a copy of the seats' estimates and a gateway zero beside a trial with no cost are left out. A replay without the trial's files still counts a silent seat (STA-1077)."

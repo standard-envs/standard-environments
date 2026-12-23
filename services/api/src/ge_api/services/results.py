@@ -51,7 +51,7 @@ import logging
 import math
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -2702,6 +2702,12 @@ async def ingest_trial_result(
         n_input, n_output, cost, cost_source, trial_gateway
     )
     hub = hub_usage or TeamUsageSummary()
+    if harness == TEAM_HARNESS and hub_usage is None:
+        # `result.json` names a seat that left no trace, even with the files withheld.
+        seats = evidence.team_usage
+        if evidence.retained_metrics is None:
+            seats = parse_team_evidence(None, usage_record).usage
+        hub = replace(hub, untraced_seats=seats.untraced_seats if seats else 0)
     team_known: float | None = None
     if harness == TEAM_HARNESS and (cost is not None or hub.cost_usd is not None):
         # Harbor adds up only the seats that report it a cost, and the hub skips calls
@@ -3359,6 +3365,8 @@ async def ingest_trial_result(
             catalog_cache=context.catalog_cache,
             provider=model_info.get("provider"),
         )
+        # Review finding shown invalid: a known $0 is left out on purpose. The hub logs
+        # $0 for a call it refused, so beside unpriced calls it is no cost.
         if cost is None and team_known:
             # After the estimate, which adds up the traces alone and can fall below it.
             retained = with_known_trial_cost(retained, team_known)

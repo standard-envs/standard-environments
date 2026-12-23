@@ -276,19 +276,23 @@ async def _project_team_run(
             ).where(Trial.job_id == job_id)
         )
     ).all()
+    every_trial_costed = len(rows) == expected_trials and all(
+        row[4] is not None for row in rows
+    )
     # An unread trial's stored row may hold a sum of some seats from an older read.
     every_trial_read = every_trial_read and len(rows) == expected_trials
     known = [_known_trial_cost(row[0], row[4], row[5]) for row in rows]
     # Review finding shown invalid: a $0 gateway reading is dropped on purpose, since
     # the gateway also logs $0 for a call it has no price for. A self-hosted trial
-    # stores its metered $0 itself, and the trials' sum below carries it.
+    # stores its metered $0 itself, and the trials' sum below carries it. A stored $0
+    # stays only beside a cost for every trial.
     cost, source, whole = settled_cost(
         (gateway_cost or None, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT, True),
-        previous,
+        previous if previous[0] or every_trial_costed else (None, None, False),
         (
             metric_sum([amount for amount, _ in filter(None, known)]),
             summed_cost_source(source for _, source in filter(None, known)),
-            every_trial_read and all(row[4] is not None for row in rows),
+            every_trial_read and every_trial_costed,
         ),
         (reported_cost, CostMeasurementSource.HARBOR_CONTEXT, False),
     )
@@ -296,7 +300,9 @@ async def _project_team_run(
     # nor did Harbor, the gateway or an earlier read. The retry limit then counts the
     # estimate, which a smaller known part would replace; pages show that part from the
     # summary. A run with an unread trial stored Harbor's $0.00 in the estimate's place.
-    recorded = any((reported_cost, previous[0], every_trial_read and gateway_cost)) or (
+    recorded = any(
+        (reported_cost, previous[0], previous[2], every_trial_read and gateway_cost)
+    ) or (
         None not in team_costs.values()
         if every_trial_read
         else (reported_cost, previous[0]) != (None, None)
@@ -375,6 +381,12 @@ async def project_retained_job_metrics(
             previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
             and not previous_partial_trial_cost
         )
+        # A sum that copies the seats' token-price estimates is not a recorded cost, nor
+        # is one stored before, unless the gateway charged it.
+        copied, stored_copy = (
+            copied_harness_estimate_cost(cost, trial_candidates, expected_trials)
+            for cost in (reported_cost, None if previous_metered else previous_cost)
+        )
         await _project_team_run(
             session,
             job_id,
@@ -382,13 +394,10 @@ async def project_retained_job_metrics(
             every_trial_read=every_trial_read,
             team_costs=team_costs,
             gateway_cost=gateway_cost if seats_metered else None,
-            # A sum that copies the seats' token-price estimates is not a recorded cost.
-            reported_cost=None
-            if copied_harness_estimate_cost(
-                reported_cost, trial_candidates, expected_trials
-            )
-            else reported_cost,
-            previous=(previous_cost, previous_source, previous_metered),
+            reported_cost=None if copied else reported_cost,
+            previous=(None, None, False)
+            if stored_copy
+            else (previous_cost, previous_source, previous_metered),
         )
         return
     if every_trial_read:

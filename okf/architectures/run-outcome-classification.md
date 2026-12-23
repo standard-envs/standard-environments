@@ -3138,13 +3138,16 @@ its own CLI login, whose calls pass no hub, is not missed. A self-hosted agent's
 `_ge_retained_metrics.known_cost_usd` keeps the amount (`with_known_trial_cost`), with at least one
 trace counted as unpriced because pages read full coverage as a whole cost. The trial page then reads
 `$X recorded · partial`, or shows the token-price estimate where `estimate_retained_cost` made one.
+A $0 from the hub or Harbor is not kept as a known amount, because the hub logs $0 for a call it
+refused.
 Pages show an estimate before a known amount, and an estimate adds up the traces alone. So
 `with_known_trial_cost` drops one that is below the known amount, for a team trial and its run.
 `backfill_cost_metrics` skips a trial whose cost is not whole.
 A replay never takes over a stored `harbor_context` total as whole, because an older version stored
 Harbor's sum and partial hub totals that way: the trial has a total again only when the replay's own
-sources show one. It also clears a stored total from transcripts when it finds a seat they missed, and
-any stored total below what is now known. The known amount becomes the largest of the stored one and
+sources show one. It also clears a stored total from transcripts when it finds a seat they missed,
+which `result.json` still names when the trial's files are withheld, and any stored total below what is
+now known. The known amount becomes the largest of the stored one and
 what the replay reads, except for a self-hosted agent or a stored copy of a token-price estimate. A
 regrade of a team trial follows the same rule on every lane.
 `task_history.read_attempt` hands ingest no hub usage, so a history import's Harbor cost for a team
@@ -3157,9 +3160,11 @@ reading, a previous gateway cost with no partial marker, and the trials' sum whe
 and has a total can be the whole cost. Otherwise the job keeps the amount under
 `_ge_partial_trial_cost`: `run_group_retries._retained_group_spend` still counts it against the retry
 limit while pages read it as partial. Harbor's sum is left out when it copies the seats' token-price
-estimates (`copied_harness_estimate_cost`). A gateway reading of $0.00 is left out too, because the
-gateway logs $0 for a call it has no price for; a self-hosted trial stores its metered $0 itself, and
-the trials' sum carries it. When a trial was not read or recorded nothing, Harbor reported no cost and
+estimates (`copied_harness_estimate_cost`), and so is a previous cost that does, unless the gateway
+metered it. A gateway reading of $0.00 is left out too, because the gateway logs $0 for a call it has no
+price for; a self-hosted trial stores its metered $0 itself, and the trials' sum carries it. A previous
+gateway cost of $0.00, which a run that lost its result keeps, is no total while a trial has no cost.
+When a trial was not read or recorded nothing, Harbor reported no cost and
 the job had none before, the job stores no cost and the limit counts a retry's launch estimate. When
 every trial was read, a gateway reading also counts as a reported cost, and Harbor's `$0.00` does not.
 `_backfill_replayed_usage` makes the summary of a trial stored without one when its receipt is replayed,
@@ -3168,6 +3173,9 @@ amount and the row's cost by the same rule, and a seat that worked and left no t
 The summary is whole only when the row's cost is the whole cost too, because pages then show that cost
 as the total. The job's summary follows the same rule, and takes a stored gateway total as whole only
 when its trials know of no more.
-Two limits: a replay that carries only `result.json` marks a whole hub total as partial, because
+Three limits: a replay that carries only `result.json` marks a whole hub total as partial, because
 nothing stored shows that the hub counted every call. It also keeps a total that an older version took
 from transcripts or the gateway when the hub knew of more, because the larger amount was not stored.
+Harbor's sum counts as known although it holds token-price estimates when it cannot be shown to be a
+copy: a seat or trial has no cost, a trial was not read, the seats' files are missing, or the run is a
+regrade.

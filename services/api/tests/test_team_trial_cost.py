@@ -350,6 +350,79 @@ async def test_a_replay_never_records_a_stored_copy_of_an_estimate(
     assert (row["cost_usd"], summary["known_cost_usd"]) == (None, None)
 
 
+async def test_a_replay_keeps_a_metered_total_equal_to_the_estimates(
+    tmp_path: Path,
+) -> None:
+    """The gateway charged it, so it is no copy of the token-price estimates."""
+    candidate = _candidate(
+        tmp_path, traces=_ALL_PRICED, harbor=None, guessed=tuple(_CLIS)
+    )
+    total = sum(_ALL_PRICED.values())
+    session = _ReplaySession()
+    usage = GatewayUsage(5, 10, 10, total)
+    assert (await _ingest_row(candidate, session, gateway=usage))["cost_usd"] == total
+    row = await _ingest_row(candidate, session)
+    assert (row["cost_usd"], row["cost_measurement_source"]) == (total, _GATEWAY)
+
+
+@pytest.mark.parametrize("withheld", ["no-files", "cancelled"])
+async def test_a_replay_without_files_still_counts_a_silent_seat(
+    tmp_path: Path, withheld: str
+) -> None:
+    """`result.json` names the seat no trace covers, so the total stored before this
+    rule from the other seats' transcripts stays no total."""
+    traces = {"orchestrator": 0.3, "agent10": 0.2}
+    candidate = _candidate(tmp_path, traces=traces, harbor=None, untraced="agent8")
+    session = _ReplaySession()
+    await _ingest(candidate, session)
+    [stored] = session.trials.values()
+    stored |= {
+        "cost_usd": 0.5,
+        "cost_measurement_source": CostMeasurementSource.ATIF_FINAL_METRICS,
+    }
+    evidence = results._TrialEvidence()
+    if withheld == "cancelled":
+        record = cast(dict[str, Any], candidate.result)
+        evidence = replace(
+            candidate.evidence,
+            authority="absent",
+            reason="trial_cancelled",
+            agent_record=record,
+        )
+    row, summary = await _ingest(candidate, session, evidence)
+    assert row["cost_usd"] is None
+    assert summary["known_cost_usd"] == 0.5
+
+
+async def test_a_trace_the_result_does_not_name_still_covers_its_seat(
+    tmp_path: Path,
+) -> None:
+    """The seat's file was read, so what `result.json` says of it changes nothing."""
+    candidate = _candidate(tmp_path, traces=_ALL_PRICED, harbor=None, untraced="agent8")
+    row, summary = await _ingest(candidate)
+    assert row["cost_usd"] == pytest.approx(sum(_ALL_PRICED.values()))
+    assert _coverage(summary) == (3, 3)
+
+
+@pytest.mark.parametrize(
+    ("harbor", "unpriced", "bare", "shown"),
+    [(None, 7, False, None), (0.0, 7, True, None), (None, 0, False, 0.0)],
+    ids=["hub", "harbor-without-files", "every-call-priced"],
+)
+async def test_a_known_zero_is_shown_only_as_a_whole_cost(
+    tmp_path: Path, harbor: float | None, unpriced: int, bare: bool, shown: float | None
+) -> None:
+    """The hub logs $0 for a refused call, so beside unpriced calls it says nothing."""
+    candidate = _candidate(
+        tmp_path, traces=dict.fromkeys(_CLIS), harbor=harbor, hub=_hub(0.0, unpriced)
+    )
+    row = await _ingest_row(
+        candidate, evidence=results._TrialEvidence() if bare else None
+    )
+    summary = row["harbor_payload"].get(RETAINED_METRICS_KEY) or {}
+    assert (row["cost_usd"], summary.get("known_cost_usd")) == (shown, shown)
+
+
 @pytest.mark.parametrize("harbor", [_CLAUDE, None], ids=["harbor-sum", "traces-only"])
 async def test_a_seat_with_calls_and_no_trace_is_missing(
     tmp_path: Path, harbor: float | None
@@ -497,7 +570,8 @@ async def _run_update(
     [statement] = updates
     params = statement.compile(dialect=postgresql.dialect()).params
     payload = next((v for v in params.values() if isinstance(v, dict)), {})
-    return {**payload, "cost_usd": params["cost_usd"]}
+    columns = ("cost_usd", "n_input_tokens")
+    return {**payload, **{key: params[key] for key in columns if key in params}}
 
 
 async def _job_update(
@@ -621,6 +695,57 @@ async def test_a_run_never_records_a_sum_of_estimates(tmp_path: Path) -> None:
     )
     assert job["cost_usd"] is None
     assert job[RETAINED_METRICS_KEY]["known_cost_usd"] == 0.3
+
+
+@pytest.mark.parametrize(
+    ("source", "cost", "known"),
+    [(_HARBOR, None, 0.3), (_GATEWAY, 0.6, 0.6)],
+    ids=["harbor-copy", "metered"],
+)
+async def test_a_run_drops_a_stored_copy_of_its_seats_estimates(
+    tmp_path: Path, source: CostMeasurementSource, cost: float | None, known: float
+) -> None:
+    """A run read first with a trial lost stores Harbor's sum, since no copy can be
+    proven yet; one the gateway metered was charged, whatever the seats guessed."""
+    candidate = _candidate(
+        tmp_path,
+        traces={"orchestrator": 0.3, "agent10": 0.2, "agent8": 0.1},
+        guessed=("agent10", "agent8"),
+        harbor=0.6,
+    )
+    lost = await _job_update(candidate, reported=0.6, expected_trials=2)
+    assert lost["cost_usd"] == 0.6
+    job = await _job_update(candidate, reported=0.6, previous=0.6, source=source)
+    assert job["cost_usd"] == cost
+    assert job[RETAINED_METRICS_KEY]["known_cost_usd"] == known
+
+
+@pytest.mark.parametrize(
+    ("costs", "read", "expected", "cost"),
+    [
+        ([None], 1, 1, None),
+        ([], 0, 1, None),
+        ([0.3, None], 2, 2, 0.3),
+        ([0.0, 0.0], 0, 2, 0.0),
+    ],
+    ids=["silent", "lost", "one-silent", "every-trial-metered-zero"],
+)
+async def test_a_stored_gateway_zero_is_no_total_while_a_trial_has_no_cost(
+    costs: list[float | None], read: int, expected: int, cost: float | None
+) -> None:
+    """A run that lost its result keeps the gateway's reading, $0.00 for calls it had
+    no price for; the retry limit still counts the known part once it is there."""
+    job = await _run_update(
+        [_trial_row(amount) for amount in costs],
+        {uuid4(): amount for amount in costs[:read]},
+        candidates=[results._TrialCandidate({}, results._TrialEvidence())] * read,
+        expected_trials=expected,
+        previous=0.0,
+        source=_GATEWAY,
+    )
+    assert job["cost_usd"] == cost
+    assert _reads_whole(job) is (PARTIAL_TRIAL_COST_KEY not in job)
+    assert (PARTIAL_TRIAL_COST_KEY in job) is bool(cost)
 
 
 async def test_a_fully_priced_team_run_takes_its_trials_total(tmp_path: Path) -> None:
@@ -858,6 +983,7 @@ async def test_a_row_the_run_does_not_expect_keeps_its_sum_partial(
     job = await _job_update(candidate, reported=_CLAUDE, unread=_trial_row(0.5))
     assert job["cost_usd"] == pytest.approx(sum(_ALL_PRICED.values()) + 0.5)
     assert not _reads_whole(job)
+    assert "n_input_tokens" not in job  # nor are its tokens added to the run's
 
 
 async def test_a_regrades_gateway_reading_is_not_the_run_cost(tmp_path: Path) -> None:
@@ -921,9 +1047,10 @@ async def _usage_backfill(
     cost: float | None,
     source: CostMeasurementSource | None = _HARBOR,
     run_cost: float | None = None,
+    partial: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The summaries a replayed receipt gives a trial stored without one, and its run,
-    whose rows both hold *cost* unless the run has a *run_cost*."""
+    whose rows both hold *cost* unless the run has a *run_cost*, marked if *partial*."""
     patches: list[dict[str, Any]] = []
 
     async def _patch(_session: Any, _row: Any, owned: dict[str, Any]) -> None:
@@ -945,8 +1072,14 @@ async def _usage_backfill(
                     "cost_usd"
                 ]
             }
-        },
-        **stored | ({"cost_usd": run_cost} if run_cost else {}),
+        }
+        | ({PARTIAL_TRIAL_COST_KEY: True} if partial else {}),
+        **stored
+        | (
+            {"cost_usd": run_cost, "cost_measurement_source": source}
+            if run_cost
+            else {}
+        ),
     )
     trial = SimpleNamespace(
         trial_id=uuid4(),
@@ -1047,6 +1180,19 @@ async def test_a_usage_backfill_keeps_what_only_the_run_knows(
     assert (trial["known_cost_usd"], trial["estimated_cost_usd"]) == (0.3, 0.5)
     assert (run["known_cost_usd"], run["estimated_cost_usd"]) == (5.0, None)
     assert _coverage(run) == (1, 3)
+
+
+async def test_a_usage_backfill_keeps_a_run_marked_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gateway metered what it could, and an earlier read knew it was not all."""
+    candidate = _candidate(tmp_path, traces=_PRICED)
+    _, run = await _usage_backfill(
+        monkeypatch, candidate, None, _GATEWAY, run_cost=4.0, partial=True
+    )
+    assert run["known_cost_usd"] == 4.0
+    assert "recorded_cost_scope" not in run
+    assert _coverage(run)[0] < _coverage(run)[1]
 
 
 async def test_a_usage_backfill_counts_a_seat_that_left_no_trace(
