@@ -138,6 +138,15 @@ it("renders audience-gated extension panels below core content and outside loadi
     expect(screen.getByText("owner extension panel")).toBeInTheDocument();
     expect(screen.getByText("general extension panel")).toBeInTheDocument();
     loadingView.unmount();
+
+    vi.resetModules();
+    vi.doMock("./credentials-extensions", /** Inject duplicate panel ids. */ () => ({
+      EXTRA_CREDENTIAL_PANELS: [
+        { id: "dup", audience: "all", render: allRender },
+        { id: "dup", audience: "owner", render: ownerRender },
+      ],
+    }));
+    await expect(import("./credentials-settings-section")).rejects.toThrow("Duplicate credential panel id: dup");
   } finally {
     currentIdentityStore?.setIdentity(currentIdentityStore.PRESETS.contributor);
     vi.doUnmock("./credentials-extensions");

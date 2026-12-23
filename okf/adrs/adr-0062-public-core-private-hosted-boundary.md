@@ -163,7 +163,7 @@ running product or its data.
    `settings-surface-extensions.tsx`, `credentials-extensions.tsx`,
    `tasks-extensions.ts`, `tasks-surface-extensions.tsx`, `nav-extensions.ts`,
    `schema-extensions.ts`, `queries-extensions.ts`, `publication-extensions.ts`) and pure compose helpers
-   (`composeSettingsSections`, `composeSectionBodies`, `composeTasksSections`,
+   (`composeSettingsSections`, `composeSectionBodies`, `composeCredentialPanels`, `composeTasksSections`,
    `verifyTasksSectionBodies`, `composeNav`, `buildProxyMatcher`,
    `composeSchema`, `defineValidatedQuery`, `composeQueries`, `publicationDocument` options,
    and an optional schema-bound `QueryRegistry` built via `createQueryRegistry(schema, buildExtra)` on `handleRequest`). `web/src/proxy.ts` keeps its Next.js static

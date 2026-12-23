@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import type { SettingsAudience } from "./settings-sections";
 
-/** Build-time extension panel rendered inside the Settings Credentials section. */
+/** Build-time Credentials slot; render stays hook-free and outside the core page_load mark. */
 export interface CredentialPanelMeta {
   readonly id: string;
   readonly audience: SettingsAudience;
