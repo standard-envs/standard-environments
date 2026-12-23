@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from harbor.agents import agent_auth_resolution
@@ -12,20 +13,49 @@ from harbor.agents.factory import AgentFactory
 from harbor.agents.installed import opencode
 
 from ge_api.adapters import harbor_roster
-from ge_api.adapters.harbor_roster import routes_openrouter_model
+from ge_api.adapters.harbor_roster import (
+    credential_requirement_for_agent,
+    routes_openrouter_model,
+)
+from ge_cli_core.models.credential import GATEWAY_KINDS
+from ge_cli_core.models.model_providers import PROXY_PROVIDERS, litellm_byok_provider
+from ge_cli_core.team import SeatCredential
+from ge_core.cli_listing import listing_provider_id, listing_row
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.harness_registry import (
     HarnessRegistryRow,
     HarnessRegistryView,
 )
-from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
+from ge_core.harbor.provider_support import (
+    PINNED_HARNESS_PROVIDER_SUPPORT,
+    TeamCredential,
+    resolve_team_seat,
+    supports_proxy,
+    team_cli_route,
+)
 from ge_core.models.agent_roster import (
     HarnessRoutingClass,
     HarnessRoutingMechanism,
     NativeAgentDefinition,
 )
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.ports.gateway_route import GatewayProtocol
+from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
 
 _LING = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+_KEY = UUID(int=1)
+#: A model as each provider's own list spells it, where its row is particular.
+_LISTED = {
+    CredentialProvider.ANTHROPIC: "claude-opus-5-6",
+    CredentialProvider.ANTIGRAVITY: "gemini-3-pro",
+    CredentialProvider.OPENROUTER: "z-ai/glm-5",
+    CredentialProvider.XAI: "grok-5",
+}
 _SOURCE_PROVEN_OPENAI_HANDOFFS = (
     "aider",
     "mini-swe-agent",
@@ -132,7 +162,8 @@ def native_definition(
         }
         with monkeypatch.context() as patch:
             patch.setattr(AgentFactory, "_AGENT_MAP", entries)
-            patch.setattr(harbor_roster, "CUSTOM_AGENT_BINDINGS", ())
+            custom = tuple(b for b in CUSTOM_AGENT_BINDINGS if b.name == harness)
+            patch.setattr(harbor_roster, "CUSTOM_AGENT_BINDINGS", custom)
             (row,) = harbor_roster.load_native_agent_definitions()
         return row
 
@@ -318,3 +349,97 @@ def test_copilot_byok_does_not_advertise_native_openai_credentials(
         registry_view.gateway_smoke_plan("copilot-cli", _LING).protocol
         is GatewayProtocol.OPENAI_COMPATIBLE
     )
+
+
+@pytest.fixture(scope="module")
+def _litellm_loaded() -> None:
+    """Import LiteLLM once, which one harness's class needs, outside any test's time."""
+    with local_litellm_model_cost_map():
+        import harbor.agents.terminus_2  # noqa: F401
+
+
+def _team_refusal(
+    harness: str, provider: CredentialProvider, kind: CredentialKind
+) -> str | None:
+    """Why no seat of *harness* runs a model this key lists with tiers, or None when one
+    does, at a tier or at none."""
+    try:
+        route = team_cli_route(harness, provider, kind)
+    except ValueError as exc:
+        return str(exc)
+    row = route.catalog_provider
+    tiers = tuple(sorted(row.effort_values)) or ("low", "high")
+    model = _LISTED.get(provider, "gpt-6-luna")
+    listing = listing_row(listing_provider_id(row)) if route.mode != "proxy" else None
+    catalog = ModelCatalog(
+        provider,
+        _KEY,
+        "stored",
+        CatalogFreshness.FRESH,
+        (
+            CatalogModel(
+                model,
+                row.harbor_model_name(model),
+                model,
+                provider=provider.value,
+                efforts=tiers,
+            ),
+        ),
+        datetime(2026, 12, 23, tzinfo=UTC),
+        None,
+        None,
+        provider_total=1,
+        listed_release="1" if listing is not None and listing.per_version else None,
+    )
+    funding = TeamCredential(
+        _KEY, CredentialRole.AGENT, provider, kind, route.mode, catalog
+    )
+    requested = model
+    refusals = []
+    for effort in (None, *tiers):
+        try:
+            resolve_team_seat(
+                {"cli": harness, "model": requested, "reasoning": effort},
+                SeatCredential(credential_id=_KEY),
+                version=None,
+                credential=funding,
+            )
+        except ValueError as exc:
+            refusals.append(str(exc))
+        else:
+            return None
+    return "; ".join(refusals)
+
+
+@pytest.mark.usefixtures("_litellm_loaded")
+@pytest.mark.parametrize("harness", PINNED_HARNESS_PROVIDER_SUPPORT)
+def test_a_team_seat_refuses_nothing_an_ordinary_run_takes(
+    harness: str,
+    registry_view: HarnessRegistryView,
+    native_definition: Callable[[str], NativeAgentDefinition],
+    gateway_model_lookup: Callable[..., tuple[str, str]],
+) -> None:
+    """Every provider and kind an ordinary run of *harness* admits runs a team seat: its
+    own sign-in or key, a CLI proxy, a gateway key and OpenRouter's direct key."""
+    definition = native_definition(harness)
+    own = credential_requirement_for_agent(harness, definitions={harness: definition})
+    takes = {(own[0], kind) for kind in own[1]} if own else set()
+    if supports_proxy(harness):
+        takes |= {(provider, CredentialKind.API_PROXY) for provider in PROXY_PROVIDERS}
+    for provider in CredentialProvider:
+        if (row := litellm_byok_provider(provider)) is None:
+            continue
+        try:
+            registry_view.gateway_smoke_plan(harness, f"{row.harbor_model_prefix}/m")
+        except ValueError:
+            continue
+        takes |= {(provider, kind) for kind in GATEWAY_KINDS}
+    if routes_openrouter_model(definition, _LING):
+        takes.add((CredentialProvider.OPENROUTER, CredentialKind.API_KEY))
+
+    refused = {
+        (provider.value, kind.value, why)
+        for provider, kind in takes
+        if (why := _team_refusal(harness, provider, kind))
+    }
+    assert refused == set()

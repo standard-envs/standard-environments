@@ -1070,6 +1070,34 @@ async def test_only_the_submitter_runs_a_team_with_seat_keys_again(grid: Any) ->
     assert set(run.seat_credential_ids) == {LEAD_KEY, WORKER_KEY, SPARE_KEY}
 
 
+@pytest.mark.parametrize(
+    "user, lineup, bound, forbidden",
+    [
+        ("bob", True, True, True),
+        ("bob", True, False, False),
+        ("bob", False, True, False),
+        ("alice", True, True, False),
+    ],
+    ids=["picked keys", "no seat key", "one agent", "the submitter"],
+)
+async def test_only_the_submitter_reruns_a_team_whose_keys_were_picked_for_it(
+    user: str, lineup: bool, bound: bool, forbidden: bool
+) -> None:
+    """The launch names no key, but its seats still ran on the submitter's."""
+    run = {"team_lineup": {"authored": True}} if lineup else {"agents": ["nop"]}
+    group = RunGroup(
+        group_id=uuid4(), submitted_by="alice", launch_request={"run": run}
+    )
+    session: Any = SimpleNamespace(scalar=AsyncMock(return_value=bound))
+    who: Any = SimpleNamespace(user_id=user)
+    checked = retries.require_own_seat_keys(session, [group], who)
+    if not forbidden:
+        await checked
+        return
+    with pytest.raises(run_groups.RunGroupForbidden, match="stored credentials"):
+        await checked
+
+
 async def test_a_void_rerun_finds_a_team_slot_of_any_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1254,6 +1282,9 @@ async def test_a_launch_writes_each_slots_priced_pending_job(
         judge_credential_id=str(JUDGE_KEY),
         profile_credentials=KEYS,
     ).run
+    session: Any = context.session
+    written: list[int] = []
+    covered = AsyncMock(side_effect=lambda _keys: written.append(len(session.rows)))
     jobs, targets = await team_submission.submit_team_jobs(
         context,
         launch,
@@ -1261,13 +1292,16 @@ async def test_a_launch_writes_each_slots_priced_pending_job(
         [team_submission.ChildSandbox("gcpbatch", {}, preflight_pending=True)],
         {ran.archive_digest: None},  # type: ignore[dict-item]
         None,
+        covered,
     )
+    # Every seat's key is refreshed before a row names it, a picked one's too.
+    assert written == [0]
+    assert set(covered.await_args.args[0]) == {None, LEAD_KEY, WORKER_KEY, SPARE_KEY}
     assert (len(jobs), len(targets)) == (12, 6)
     assert {job.estimated_usd for job in jobs} == {6.0}
     assert {job.wait_reason for job in jobs} == {"sandbox_preflight"}
     assert {job.harbor_job_config["n_attempts"] for job in jobs} == {1}
     assert all(job.credentials[0].credential_id == JUDGE_KEY for job in jobs)
-    session: Any = context.session
     assert {row.n_seats for row in session.of(JobTeamLineup)} == {4}
     assert len(session.of(JobTeamSeat)) == 48
     # The script seat runs in all 12 jobs and is granted nothing.
@@ -1296,6 +1330,7 @@ async def test_a_judge_on_the_platform_gateway_is_refused(
             [team_submission.ChildSandbox("gcpbatch", {})],
             {},
             None,
+            AsyncMock(),
         )
     session: Any = context.session
     assert session.rows == []
@@ -1461,6 +1496,7 @@ async def test_installed_group_keeps_individual_contracts(
         [team_submission.ChildSandbox("gcpbatch", {})],
         {task.archive_digest: TaskContinuation(default=False)},
         None,
+        AsyncMock(),
     )
     assert len(targets) == 6 and len(jobs) == 12
     assert all(job.sandbox_graded_in_place for job in jobs)

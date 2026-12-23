@@ -56,6 +56,14 @@ A replacement supplies the harness, model and reasoning together. A script
 takes no model, reasoning or credential. The caller must supply the chosen
 ID and role explicitly. There is no host login or first-seat fallback.
 
+A seat that names no credential and no gateway gets one from
+`select_credentials_for_job`, the function an ordinary run uses. It looks at the
+launcher's live credentials of the harness's own provider, leaves out the
+judge's, and takes the default one or the only one. Several with no default, or
+none, refuse the launch and name the seat. It never moves to the owner's keys.
+No credential is chosen for a program several harnesses install, because the
+credential would be guessing the harness too.
+
 A seat runs on what an ordinary run of its harness runs on: a sign-in, a raw
 key or a CLI proxy. The principal ruled this on 2026-12-23 for
 [STA-1072](https://linear.app/standard-environments/issue/STA-1072). It replaced
@@ -70,8 +78,19 @@ A new harness or provider row needs no team edit.
 | `login` | A subscription of the harness's own provider | The CLI's own service |
 | `native` | A key of the harness's own provider | That provider |
 | `gemini` | A Google key on `gemini-cli`, `agy` or `antigravity-sdk` | Gemini's own API |
-| `proxy` | A CLI proxy the harness may use (`supports_proxy`, `offers_proxy`) | The proxy, through the platform relay |
+| `proxy` | A CLI proxy, when the harness can take its key and address (`supports_proxy`) | The proxy, through the platform relay |
 | `byok` | A key of a provider the gateway serves, when the harness has a gateway channel | The platform gateway |
+| `direct` | An OpenRouter key, when no route above fits and the harness runs OpenRouter models on its own | OpenRouter |
+
+`offers_proxy` only decides which proxies a picker shows. An ordinary launch
+accepts the others, so a seat does too: Claude Code on an OpenAI proxy, for
+example. Nothing at launch proves that such a proxy serves that CLI. If it does
+not, the run fails, as an ordinary run would.
+
+On `direct` the CLI holds the key itself, because it takes no other address.
+Junie is the one harness on it today. The rule names no harness: it asks
+`harness_accepts_provider` and `harness_key_path_is_reachable`, as the ordinary
+OpenRouter route does.
 
 A key of the harness's own provider never moves to the gateway. A replacement
 names `litellm` for a `byok` key and omits it for other routes. A gateway or
@@ -85,9 +104,12 @@ harnesses install one program, the credential's provider picks the harness it is
 native to: `cursor-agent` is Grok Build on an xAI credential and Cursor on a Cursor
 one. With no such harness the seat is refused and must name one, as for `kimi`.
 
-A seat is refused when no route exists. Fifteen harnesses have none, because an
-ordinary run takes no saved credential for them either. `junie` is one: only the
-platform's own OpenRouter key runs it.
+A seat is refused when no route exists. Fourteen harnesses have none, because an
+ordinary run takes no saved credential for them either.
+`test_a_team_seat_refuses_nothing_an_ordinary_run_takes` compares the two rules
+for every harness row, so a harness that gains an ordinary route needs a team one.
+A team takes seven pairs more: `antigravity-cli` on a Google key, or through the
+gateway on a key of another provider, which the ordinary gateway plan refuses.
 
 Match a fresh catalog without a reported failure to the selected provider
 and credential ID. When several logins share a stored listing, the API
@@ -101,8 +123,11 @@ Require one available match by full ID or canonical Harbor name.
 Keep the original request alongside the resolved ID. Reject self-hosted
 aliases even inside provider and judge routes.
 
-A listed set of tiers requires an explicit selection. On any route the model
-can end in a listed tier, unless the list holds that full name as a model.
+A listed set of tiers requires an explicit selection, unless the harness can take
+none of them on that route: Kimi CLI has no effort setting, so its seat names no
+tier. An ordinary run follows the same rule (`effort_option`, `takes_a_tier`). On
+any route the model can end in a listed tier, unless the list holds that full name
+as a model.
 A conflicting effort fails.
 Apply Harbor's option checks and intersect gateway and proxy choices with
 the model's tiers ([ADR-0068](adr-0068-reasoning-effort-on-every-gateway-route.md)).

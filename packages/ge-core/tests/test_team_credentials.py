@@ -518,7 +518,7 @@ def test_a_credential_the_harness_cannot_use_has_no_route():
         _seat("pi", "deepseek-flash", "1.10.0", deepseek)
     openai = _funding("openai", PROXY, "proxy", "gpt-5.6-sol")
     with pytest.raises(ValueError, match="no team route"):
-        _seat("claude", "gpt-5.6-sol", None, openai)
+        _seat("junie", "gpt-5.6-sol", None, openai)
 
 
 def test_agy_proxy_is_not_a_gemini_key():
@@ -666,6 +666,9 @@ def test_the_first_five_harnesses_keep_their_routes(names, provider, kind, route
         ("qwen", "openai", KEY, "qwen-coder native chat_completions"),
         ("aider", "openai", KEY, "aider byok chat_completions"),
         ("aider", "anthropic", PROXY, "aider proxy chat_completions"),
+        ("claude", "openai", PROXY, "claude-code proxy messages"),
+        ("codex", "xai", PROXY, "codex proxy responses"),
+        ("junie", "openrouter", KEY, "junie direct chat_completions"),
         ("claude", "openai", KEY, "claude-code byok messages"),
         ("trae-cli", "openai", KEY, "trae-agent byok responses"),
         ("opencode", "openai", KEY, "opencode byok chat_completions"),
@@ -699,6 +702,89 @@ def test_a_key_no_ordinary_run_takes_has_no_route(cli, provider):
         support.team_cli_route(cli, CredentialProvider(provider), KEY)
 
 
+@pytest.mark.parametrize(
+    "cli,route",
+    [("claude", "byok"), ("archipelago-loop", "native"), ("junie", "direct")],
+)
+def test_an_openrouter_keys_listed_model_runs_on_every_route(cli, route):
+    """OpenRouter lists `vendor/model`, while its row's own rule names the whole
+    `openrouter/vendor/model`."""
+    key = _funding("openrouter", KEY, route, "z-ai/glm-5")
+    choice = _seat(cli, "openrouter/z-ai/glm-5", None, key)
+    want = "openrouter/z-ai/glm-5" if route == "byok" else "z-ai/glm-5"
+    assert (choice.route, choice.model) == (route, want)
+
+
+TIERS = ("low", "high")
+
+
+@pytest.mark.parametrize(
+    "cli,provider,kind,route,model",
+    [
+        ("kimi-cli", "openai", PROXY, "proxy", "gpt-6-luna"),
+        ("cline-cli", "openrouter", KEY, "byok", "z-ai/glm-5"),
+        ("junie", "openrouter", KEY, "direct", "z-ai/glm-5"),
+        ("qwen-coder", "openai", KEY, "native", "gpt-6-luna"),
+    ],
+)
+def test_a_harness_with_no_effort_setting_runs_a_model_that_lists_tiers(
+    cli, provider, kind, route, model
+):
+    """As in an ordinary run: nothing to choose, so none is asked, and none is taken."""
+    key = _funding(provider, kind, route, model, TIERS)
+    assert _seat(cli, model, None, key).effort is None
+    with pytest.raises(ValueError, match="does not accept launch option"):
+        _seat(cli, model, None, key, "high")
+
+
+@pytest.mark.parametrize(
+    "cli,provider,kind,route,model",
+    [
+        ("claude", "anthropic", KEY, "native", "claude-opus-5-5"),
+        ("claude", "anthropic", PROXY, "proxy", "claude-opus-5-5"),
+        ("terminus-2", "openrouter", KEY, "byok", "z-ai/glm-5"),
+    ],
+)
+def test_a_harness_with_an_effort_setting_still_needs_one_named(
+    cli, provider, kind, route, model
+):
+    """A listed tier is chosen, never left to the CLI."""
+    key = _funding(provider, kind, route, model, TIERS)
+    with pytest.raises(ValueError, match="choose an explicit effort"):
+        _seat(cli, model, None, key)
+    assert _seat(cli, model, None, key, "high").effort == "high"
+
+
+def test_a_direct_key_seat_names_openrouters_model_and_reaches_only_it():
+    """No hub sits between, so the CLI needs the provider's prefix and its own host."""
+    key = _funding("openrouter", KEY, "direct", "z-ai/glm-5")
+    choice = _seat("junie", "z-ai/glm-5", None, key)
+    assert (choice.route, choice.model, choice.channel) == (
+        "direct",
+        "z-ai/glm-5",
+        None,
+    )
+    route = support.team_cli_route("junie", CredentialProvider.OPENROUTER, KEY)
+    run = support.team_seat_run(route, choice.model)
+    assert run.model_name == "openrouter/z-ai/glm-5"
+    assert run.extra_allowed_hosts == ("openrouter.ai",)
+
+
+@pytest.mark.parametrize(
+    "cli,harness",
+    [
+        ("claude", "claude-code"),
+        ("junie", "junie"),
+        ("cursor-agent", None),
+        ("kimi", None),
+        ("unknown", None),
+    ],
+)
+def test_a_cli_means_a_harness_only_when_one_goes_by_it(cli, harness):
+    """A program two harnesses install says neither, so no sign-in is picked for it."""
+    assert support.seat_harness(cli) == harness
+
+
 def test_a_program_two_harnesses_install_must_be_named():
     """Both Kimi harnesses run `kimi`, and no credential says which one is meant."""
     with pytest.raises(ValueError, match="kimi-code, kimi-cli"):
@@ -718,7 +804,7 @@ def test_the_harnesses_no_saved_credential_runs():
         )
     }
     assert without == {
-        *("oracle", "nop", "acp", "cortex-code", "rovodev-cli", "junie", "langgraph"),
+        *("oracle", "nop", "acp", "cortex-code", "rovodev-cli", "langgraph"),
         *("devin", "eve", "fabric", "kiro-cli", "code-puppy", "fx-dev", "strands"),
         "fx",
     }

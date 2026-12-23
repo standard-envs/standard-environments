@@ -75,6 +75,7 @@ __all__ = [
     "supports_proxy",
     "resolve_team_judge",
     "resolve_team_seat",
+    "seat_harness",
     "team_cli_route",
     "team_seat_run",
     "harness_accepts_provider",
@@ -337,6 +338,12 @@ def _team_harnesses(cli: str) -> tuple[str, ...]:
     )
 
 
+def seat_harness(cli: str) -> str | None:
+    """The one harness a member's `cli` means, or None when it names several or none."""
+    harnesses = _team_harnesses(cli)
+    return harnesses[0] if len(harnesses) == 1 else None
+
+
 def _team_wire(harness: str) -> str | None:
     """The model API *harness* calls through a key and base URL, or None without one."""
     try:
@@ -358,7 +365,6 @@ def _harness_route(
             wire is None
             or provider not in PROXY_PROVIDERS
             or not supports_proxy(harness)
-            or not offers_proxy(harness, provider)
         ):
             return None
         row = MODEL_PROVIDERS[PROXY_PROVIDERS[provider][0]]
@@ -379,6 +385,15 @@ def _harness_route(
         return TeamCliRoute(harness, "native", own, wire or own.login_protocol)
     if kind is CredentialKind.API_KEY and key_row is not None and wire is not None:
         return TeamCliRoute(harness, "byok", key_row, wire)
+    # OpenRouter's direct route (`routes_openrouter_model`): the CLI holds the key.
+    if (
+        kind is CredentialKind.API_KEY
+        and key_row is not None
+        and provider is CredentialProvider.OPENROUTER
+        and harness_accepts_provider(harness, provider.value)
+        and harness_key_path_is_reachable(harness)
+    ):
+        return TeamCliRoute(harness, "direct", key_row, "chat_completions")
     return None
 
 
@@ -463,9 +478,12 @@ def _team_catalog_model(
     version: str | None,
     model: str,
     effort: str | None,
+    harness: str | None = None,
 ) -> tuple[CatalogModel, str | None]:
-    """Match the complete catalog ID, else a listed model with one of its tiers."""
+    """Match the complete catalog ID, else a listed model with one of its tiers. A tier
+    must be named, unless *harness* can take none of the model's on this route."""
     from ge_core.cli_listing import ListingKind, listing_provider_id, listing_row
+    from ge_core.harbor.launch_options import effort_option, takes_a_tier
 
     listing = listing_row(listing_provider_id(provider))
     own_list = listing if funding.route != "proxy" else None
@@ -514,7 +532,16 @@ def _team_catalog_model(
         raise ValueError("model suffix conflicts with the selected effort")
     effort = tier if tier is not None else effort
     if item.efforts and effort not in item.efforts:
-        raise ValueError("choose an explicit effort listed for this model")
+        gateway = funding.route in ("proxy", "byok")
+        option = harness and effort_option(
+            harness, funding.provider.value if gateway else None
+        )
+        if (
+            effort is not None
+            or harness is None
+            or (option and takes_a_tier(option, item.efforts))
+        ):
+            raise ValueError("choose an explicit effort listed for this model")
     return item, effort
 
 
@@ -554,10 +581,16 @@ def _team_cli_choice(
         if effort is None or not model.endswith("-{reasoning}"):
             raise ValueError("unsupported team model effort template")
         model = model.replace("{reasoning}", effort)
-    item, effort = _team_catalog_model(funding, provider, version, model, effort)
+    item, effort = _team_catalog_model(
+        funding, provider, version, model, effort, route.harness
+    )
     mediated = route.mode in ("proxy", "byok")
     channel = gateway_channel_for(route.harness) if mediated else None
-    if route.mode != "proxy" and not provider.admits_model(item.provider_model_id):
+    # OpenRouter's rule reads the whole name (`openrouter/vendor/model`), others the ID.
+    if route.mode != "proxy" and not any(
+        provider.admits_model(name)
+        for name in (item.provider_model_id, item.harbor_model_name)
+    ):
         raise ValueError("model does not match the selected provider")
     if effort is not None:
         admit_launch_options(

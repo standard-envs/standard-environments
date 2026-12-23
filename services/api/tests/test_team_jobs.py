@@ -22,6 +22,7 @@ from test_team_run_groups import (
     JUDGE_KEY,
     LEAD_KEY,
     LISTED_RELEASE,
+    LOGIN,
     SAVED,
     SPARE_KEY,
     TASK_ID,
@@ -42,6 +43,7 @@ from ge_api.db.tables import (
     JobTeamSeat,
     PluginRunGatewayRoute,
     Task,
+    UserCredential,
 )
 from ge_api.routers import jobs as router
 from ge_api.schemas import JobSubmitRequest
@@ -53,7 +55,11 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.evaluation_config import _normalize_team_seats
-from ge_core.models.credential import CredentialKind, CredentialRole
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -285,6 +291,88 @@ def test_a_team_job_takes_no_other_shape(fields: dict[str, Any], message: str) -
     """More rounds, a draft, a single agent's field, or keys with nothing to key."""
     with pytest.raises(ValidationError, match=message):
         _body(profile_credentials=KEYS, **fields)
+
+
+def _stored(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch, *keys: UserCredential
+) -> None:
+    """Alice's saved *keys*, read by the selection an ordinary run uses."""
+    real = jobs_service.ModelAdmission()
+    launch.admission.select = real.select
+    needs = {
+        "claude-code": (CredentialProvider.ANTHROPIC, frozenset({LOGIN})),
+        "codex": (CredentialProvider.OPENAI, frozenset({LOGIN})),
+    }
+    for name, value in {
+        "list_credentials": AsyncMock(return_value=list(keys)),
+        "assert_usable_for_run": AsyncMock(
+            side_effect=lambda *_, credential_id, **__: SAVED[credential_id]
+        ),
+        # What Harbor's roster answers; loading it takes seconds.
+        "credential_requirements_for_agents": lambda agents: [
+            needs.get(agent) for agent in agents
+        ],
+    }.items():
+        monkeypatch.setattr(credentials, name, value)
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["the only one", "the default"])
+async def test_an_untouched_seat_gets_the_sign_in_an_ordinary_run_would(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch, default: bool
+) -> None:
+    """The judge's key is left out, then the only sign-in or the default one runs the
+    seat, stored and refreshed like one that was picked."""
+    keys = [SAVED[LEAD_KEY], SAVED[WORKER_KEY], SAVED[JUDGE_KEY]]
+    if default:
+        keys.append(saved(SPARE_KEY, "openai", is_default=True))
+        monkeypatch.setitem(SAVED, SPARE_KEY, keys[-1])
+    worker = SPARE_KEY if default else WORKER_KEY
+    _stored(monkeypatch, launch, *keys)
+    await launch.submit(_body(profile_credentials={}))
+    rows = launch.session.of(JobSeatCredential)
+    assert {row.seat_name: row.credential_id for row in rows} == {
+        "lead": LEAD_KEY,
+        "worker-1": worker,
+        "worker-2": worker,
+    }
+    assert {row.binding["provider"] for row in rows} == {"anthropic", "openai"}
+    assert set(launch.preflight.await_args.args[0]) == {LEAD_KEY, worker, JUDGE_KEY}
+
+
+async def test_a_harness_picked_with_no_sign_in_gets_one_too(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch, relist: Callable[[str], None]
+) -> None:
+    """A catalog pick that names no credential is chosen for like an untouched seat."""
+    _stored(monkeypatch, launch, SAVED[WORKER_KEY])
+    pick = {"harness": "codex", "provider_model_id": "openai/sol"}
+    await launch.submit(_body({"seats": {"lead": pick}}))
+    [lead] = [
+        row for row in launch.session.of(JobSeatCredential) if row.seat_name == "lead"
+    ]
+    assert (lead.credential_id, lead.binding["model"]) == (WORKER_KEY, "sol")
+
+
+@pytest.mark.parametrize(
+    "keys, message",
+    [
+        ((LEAD_KEY, WORKER_KEY, SPARE_KEY), "'worker-1': more than one stored cred"),
+        ((LEAD_KEY, JUDGE_KEY), "'worker-1': a model seat needs a saved credential"),
+        ((), "'lead': a model seat needs a saved credential"),
+    ],
+    ids=["two and no default", "only the judge's", "none"],
+)
+async def test_a_seat_no_sign_in_can_be_chosen_for_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    keys: tuple[UUID, ...],
+    message: str,
+) -> None:
+    """Choosing between two would guess who pays, so the launch names the seat."""
+    _stored(monkeypatch, launch, *(SAVED[key] for key in keys))
+    with pytest.raises(HTTPException, match=message) as refused:
+        await launch.submit(_body(profile_credentials={}))
+    assert refused.value.status_code == 409
+    assert launch.session.rows == []
 
 
 async def test_a_judge_on_the_platform_gateway_is_refused(launch: Launch) -> None:
@@ -650,7 +738,7 @@ def _lead(**seat: Any) -> dict[str, Any]:
         ),
         (
             {"profile_credentials": {k: KEYS[k] for k in ("lead", "worker-1")}},
-            "seat 'worker-2': a model seat needs a saved credential",
+            "seat 'worker-2': a model seat needs a saved credential, and none was",
         ),
         (_lead(provider_model_id="openai/other"), "seat 'lead': .*exact team model"),
         (_lead(compaction=True), "seat 'lead': unsupported team seat option"),

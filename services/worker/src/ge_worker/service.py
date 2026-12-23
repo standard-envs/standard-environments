@@ -1821,8 +1821,8 @@ class JobService:
                     logins[key.credential_id] = material
             transport = None
             upstream = route.catalog_provider.upstream
-            # A provider with no upstream row (Cursor, Meta) has nothing to relay to, so
-            # its CLI gets the key itself, as in an ordinary run.
+            # A provider with no upstream row (Cursor, Meta) has no address to relay to,
+            # and a `direct` CLI takes none: each gets the key, as in an ordinary run.
             if route.mode in ("proxy", "gemini") or (
                 route.mode == "native" and upstream is not None
             ):

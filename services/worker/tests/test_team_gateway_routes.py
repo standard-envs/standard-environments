@@ -1120,11 +1120,13 @@ async def test_a_picked_antigravity_release_brings_its_digests(
 async def test_a_native_key_runs_with_or_without_an_upstream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """OpenRouter's key goes to its own address; Cursor has none, so its CLI has it."""
+    """OpenRouter's key goes to its own address. Cursor has none and Junie takes none,
+    so each of those CLIs holds its key."""
     attempt = Launch(monkeypatch)
-    for i, name, harness, protocol, model in (
-        (4, "cursor", "cursor-cli", "cursor", "grok-4.7"),
-        (5, "openrouter", "archipelago-loop", "chat_completions", "z-ai/glm-5"),
+    for i, seat_name, name, harness, protocol, model in (
+        (4, "cursor", "cursor", "cursor-cli", "cursor", "grok-4.7"),
+        (5, "routed", "openrouter", "archipelago-loop", "chat_completions", "z-ai/m"),
+        (6, "junie", "openrouter", "junie", "chat_completions", "z-ai/m"),
     ):
         key = UserCredential(
             credential_id=UUID(int=i),
@@ -1137,7 +1139,7 @@ async def test_a_native_key_runs_with_or_without_an_upstream(
         attempt.keys.append(key)
         attempt.seats.append(
             JobTeamSeat(
-                seat_name=name,
+                seat_name=seat_name,
                 job_id=attempt.job.job_id,
                 cli=harness,
                 model=model,
@@ -1148,12 +1150,12 @@ async def test_a_native_key_runs_with_or_without_an_upstream(
         attempt.grants.append(
             JobSeatCredential(
                 job_id=attempt.job.job_id,
-                seat_name=name,
+                seat_name=seat_name,
                 credential_id=key.credential_id,
                 binding={
                     "provider": name,
                     "kind": "api_key",
-                    "route": "native",
+                    "route": "direct" if harness == "junie" else "native",
                     "protocol": protocol,
                     "harness": harness,
                     "version": None,
@@ -1171,11 +1173,14 @@ async def test_a_native_key_runs_with_or_without_an_upstream(
         await attempt.launch()
     spec = attempt.runner.submit.await_args.args[0]
     seats = SecretPayload.for_phase(spec, BatchPhase.AGENT).team_roles.seats
-    cursor, routed = seats["cursor"], seats["openrouter"]
+    cursor, routed, junie = (seats[name] for name in ("cursor", "routed", "junie"))
     assert cursor.binding is None
     assert cursor.credential.env["CURSOR_API_KEY"] == "provider-material"
     assert routed.binding.upstream_base == "https://openrouter.ai/api"
-    assert routed.binding.allowed_model == "z-ai/glm-5"
+    assert routed.binding.allowed_model == "z-ai/m"
+    assert junie.binding is None
+    assert junie.credential.env["OPENROUTER_API_KEY"] == "provider-material"
+    assert junie.run.model_name == "openrouter/z-ai/m"
 
 
 @pytest.mark.parametrize("change", ["missing", "script", "binding", "route"])
