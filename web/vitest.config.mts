@@ -16,7 +16,7 @@ const THREADS = availableParallelism();
 const SIZED_WORKERS =
   THREADS >= 2 * MAX_WORKERS ? MAX_WORKERS : THREADS <= SMALL_CONTAINER_CORES ? SMALL_CONTAINER_MAX_WORKERS : undefined;
 // 2026-12-23: a push held to 2 lanes still ran 16 web workers and pinned a busy box. The limit only
-// lowers the count, one worker a lane; `vitest run` defaults to threads - 1.
+// lowers `vitest run`'s count (threads - 1 unless set above), one worker a lane.
 const LANES = Number.parseInt(process.env.GE_TEST_MAX_LANES ?? "", 10);
 const WORKERS = LANES > 0 ? Math.min(LANES, SIZED_WORKERS ?? THREADS - 1) : SIZED_WORKERS;
 
