@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1383-end-event-guide"
+  at: "2026-12-23T16:32:41.543091Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the edit the paragraph that begins 'The Set up a workflow guide' against the guide's headings, links and code blocks and against test_docs_seed_workflow_setup.py. The rest of the note was not re-read."
+  details: "Adds the Set up a workflow guide and its test."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-1383-end-event-guide"
+  at: "2026-12-23T16:32:43.562287Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the edit the sentence on the tests that load every guide against GUIDE_READERS, GUIDE_FILES and SHARED_GUARD_INPUTS in scripts/run_touched_tests.py. The rest of the runbook was not re-read."
+  details: "A fourth test loads every guide, so the sentence no longer counts them."
