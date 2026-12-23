@@ -496,6 +496,9 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
     // closed step's credential chip needs the comparison and search must read only masked text.
     const rawReasoning = step.reasoning_content ?? "";
     const reasoning = redactSecrets(rawReasoning);
+    // Review #4544 (shown invalid): `loose` holds only results with no `source_call_id`,
+    // and every writer of `tool_result_is_error` sets one (claude_code_projection.py,
+    // pi_session.py, antigravity_session.py, grok_session.py, Harbor's claude_code.py).
     const looseResults = loose.map((item) => redactSecrets(item.content));
 
     return {
