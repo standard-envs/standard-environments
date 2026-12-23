@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1147-gateway-api"
+  at: "2026-12-23T02:12:51.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow run and session schemas, gateway cost and estimate fields, the summary table, trace_reads.py, workflow routes and workflow run text. Checked the storage and upload matches. Other sections were not reread."
+  details: "OpenAPI adds workflow cost response fields. Batch uploads and saved run storage are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1147-gateway-api"
+  at: "2026-12-23T02:12:51.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow run and session schemas, gateway cost and estimate fields, the summary table, trace_reads.py, workflow routes and workflow run text. Checked the storage and upload matches. Other sections were not reread."
+  details: "OpenAPI adds workflow cost response fields. Batch uploads and saved run storage are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1147-gateway-api"
+  at: "2026-12-23T02:12:51.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow run and session schemas, gateway cost and estimate fields, the summary table, trace_reads.py, workflow routes and workflow run text. Checked the storage and upload matches. Other sections were not reread."
+  details: "OpenAPI adds workflow cost response fields. Batch uploads and saved run storage are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1147-gateway-api"
+  at: "2026-12-23T02:12:51.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow run and session schemas, gateway cost and estimate fields, the summary table, trace_reads.py, workflow routes and workflow run text. Checked the storage and upload matches. Other sections were not reread."
+  details: "OpenAPI adds workflow cost response fields. Batch uploads and saved run storage are unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1147-gateway-api"
+  at: "2026-12-23T02:12:51.565725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow run and session schemas, gateway cost and estimate fields, the summary table, trace_reads.py, workflow routes and workflow run text. Checked the storage and upload matches. Other sections were not reread."
+  details: "OpenAPI adds workflow cost response fields. Batch uploads and saved run storage are unchanged."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1147-gateway-api"
+  at: "2026-12-23T02:12:55.295118Z"
+  kind: reread
+  status: pass
+  method: "Read the workflow runs paragraph against both GET routes, the web client and inventory rows. Ran the REST inventory check. Other operations were outside this check."
+  details: "The list and detail keep their page-read classification with added gateway cost fields."
