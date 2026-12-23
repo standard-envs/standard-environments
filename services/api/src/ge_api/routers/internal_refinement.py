@@ -57,6 +57,7 @@ from ge_api.services.refinement_jobs import (
 )
 from ge_api.services.refinement_roles import RefinementRefused, RoleName
 from ge_api.services.refinement_runs import JobRun
+from ge_api.services.workflow_databases import JobDatabase, job_database
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +76,7 @@ _REFUSAL_STATUS = {
     "workflow_missing": status.HTTP_404_NOT_FOUND,
     "role_unknown": status.HTTP_404_NOT_FOUND,
     "no_sign_in": status.HTTP_404_NOT_FOUND,
+    "no_database": status.HTTP_404_NOT_FOUND,
     "gateway_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
     "provider_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
     "no_bucket": status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -204,6 +206,22 @@ async def run_steps(
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, "Google did not answer"
         ) from exc
+    except (RefinementRefused, RefinementJobMissing) as exc:
+        raise _answer(exc) from exc
+
+
+@router.post("/jobs/{job_id}/database", dependencies=[JobOnly])
+async def database(
+    job_id: UUID,
+    key: JobKey,
+    session: DbSession,
+    services: CoreServices,
+    response: Response,
+) -> JobDatabase:
+    """The team database saved for the run a running job was admitted for."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await job_database(session, services.secrets, job_id, key)
     except (RefinementRefused, RefinementJobMissing) as exc:
         raise _answer(exc) from exc
 

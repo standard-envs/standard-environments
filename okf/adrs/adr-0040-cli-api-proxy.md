@@ -4,21 +4,24 @@ title: "ADR-0040: Run CLIs through a user’s API proxy"
 description: "Each provider login binds its proxy URL and client key. The selected CLI uses that connection directly."
 resource: "services/api/src/ge_api/services/api_proxy.py"
 tags: [adr, credentials, gateway, plugins]
-timestamp: "2026-12-22"
+timestamp: "2026-12-23"
 status: stable
 sources:
   - "services/api/src/ge_api/services/api_proxy.py"
   - "services/api/src/ge_api/routers/cli_proxy.py"
+  - "services/api/src/ge_api/services/tailnets.py"
   - "services/api/src/ge_api/services/jobs.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
   - "services/worker/src/ge_worker/plugin_runs.py"
   - "services/api/migrations/versions/20261212_api_proxy.py"
 related:
+  - "okf/adrs/adr-0092-refinement-job-admission.md"
   - "okf/architectures/platform-gateway.md"
   - "okf/architectures/run-submission.md"
   - "okf/architectures/run-analysis-plugin.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-852"
+  - "https://linear.app/standard-environments/issue/STA-1431"
 ---
 
 # ADR-0040: Run CLIs through a user’s API proxy
@@ -84,6 +87,23 @@ have no quote. An absent rate is distinct from a published zero rate.
 Downgrading requires retiring saved tailnets, proxy credentials and routes
 the previous schema cannot represent. The migrations stop before discarding
 those records or replacing unknown prices with invented amounts.
+
+## A team database over the same network (2026-12-23, STA-1431)
+
+The saved Tailscale key also reaches a workflow's own Postgres
+([ADR-0092](adr-0092-refinement-job-admission.md), decision 17). That is the one private
+connection that something other than the API opens. The API joins the network once, to try
+the connection before it is saved. Afterwards the refinement job joins it from its own
+machine, with the owner's key, and reads the database there. For CLI proxies nothing
+changes: only the API opens those connections, and no runner gets the network's key.
+
+The API could have carried the rows instead. It would then run a job's queries on a
+person's server and hold each connection open for as long as they take.
+
+A job that holds the key can reach whatever that key may reach, so an owner should save one
+whose tag opens the database's port and nothing else. Settings returns the day a key was
+saved, because Tailscale ends a key after 90 days at most. A key that a saved connection
+uses cannot be removed.
 
 ## Hosted team proxy launch scope (2026-12-22, STA-1073)
 

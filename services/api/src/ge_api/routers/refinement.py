@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
 
 from ge_api.deps import (
+    CoreServices,
     CurrentUser,
     DbSession,
     Refinement,
@@ -36,6 +37,16 @@ from ge_api.services.traces import (
     readable_workflow_owners,
     require_owned_folder,
 )
+from ge_api.services.workflow_databases import (
+    DatabaseRefused,
+    SavedLane,
+    WorkflowDatabaseRead,
+    WorkflowDatabasesRead,
+    WorkflowDatabaseWrite,
+    read_workflow_databases,
+    remove_workflow_database,
+    save_workflow_database,
+)
 from ge_api.services.workflow_events import (
     EventOutcome,
     EventSearch,
@@ -44,6 +55,7 @@ from ge_api.services.workflow_events import (
     WorkflowEventsRead,
     read_events,
 )
+from ge_core.models.credential import CredentialShapeRejected
 
 router = APIRouter(
     prefix="/refinement",
@@ -588,3 +600,64 @@ async def cancel_refinement_eval(
     if not told:
         await tell([])
     return document
+
+
+@router.get(
+    "/workflows/{workflow_id}/database",
+    summary="The team database saved for a workflow and its lanes",
+)
+async def get_workflow_database(
+    workflow_id: UUID, principal: CurrentUser, session: DbSession
+) -> WorkflowDatabasesRead:
+    """Each connection for the owner, without its password; anyone the workflow is
+    shared with learns only whether there is one."""
+    try:
+        return await read_workflow_databases(session, principal, workflow_id)
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+
+
+@router.put(
+    "/workflows/{workflow_id}/database",
+    responses={422: {"description": "The database could not be reached this way"}},
+    summary="Save the team database of the caller's workflow, or of one of its lanes",
+)
+async def put_workflow_database(
+    workflow_id: UUID,
+    body: WorkflowDatabaseWrite,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    lane: Annotated[SavedLane, Query()] = "",
+) -> WorkflowDatabaseRead:
+    """Logs in once first, so a private machine must be on; a connection that fails is
+    not saved, and the answer says why."""
+    try:
+        saved = await save_workflow_database(
+            session, services.secrets, principal, workflow_id, lane, body
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    except (DatabaseRefused, CredentialShapeRejected) as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    await session.commit()
+    return saved
+
+
+@router.delete(
+    "/workflows/{workflow_id}/database",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Forget the team database of the caller's workflow, or of one of its lanes",
+)
+async def delete_workflow_database(
+    workflow_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    lane: Annotated[SavedLane, Query()] = "",
+) -> None:
+    """The password goes too; a workflow with none saved answers the same."""
+    try:
+        await remove_workflow_database(session, principal, workflow_id, lane)
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    await session.commit()

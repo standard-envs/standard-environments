@@ -70,6 +70,7 @@ func main() {
 	defer cancel()
 	status, err := node.Up(ctx)
 	if err != nil {
+		fmt.Println("join") // the key opened no network
 		return
 	}
 	// Only a peer advertised by this tailnet can supply the destination.
@@ -81,6 +82,7 @@ func main() {
 		}
 	}
 	if address == "" {
+		fmt.Println("peer") // the network shows this key no such machine
 		return
 	}
 	listener, err := net.Listen("unix", cfg.Dir+"/peer")

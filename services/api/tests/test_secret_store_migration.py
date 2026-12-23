@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     ModelEndpoint,
     PluginRunGatewayRoute,
     UserCredential,
+    WorkflowDatabase,
 )
 from ge_api.db.tables.credentials import UserTailnet
 from ge_api.services.credentials import SecretStoreMigration, migrate_secret_store
@@ -42,6 +43,7 @@ NONE_MOVED = {
     "refinement_job_roles.secret_ref": 0,
     "model_endpoints.connector_secret_ref": 0,
     "model_endpoints.upstream_key_secret_ref": 0,
+    "workflow_databases.secret_ref": 0,
     "job_gateway_routes.credential_secret_ref": 0,
     "plugin_run_gateway_routes.credential_secret_ref": 0,
     "gateway_login_models.credential_secret_ref": 0,
@@ -153,6 +155,7 @@ async def _scene(source: LocalFileSecretStore) -> tuple[RefTables, dict[str, str
             "plugin",
             "context",
             "connector",
+            "database",
             "revoked",
             "loose",
         )
@@ -188,6 +191,7 @@ async def _scene(source: LocalFileSecretStore) -> tuple[RefTables, dict[str, str
             revoked_at=None,
         ),
         GatewayLoginModel(credential_secret_ref=refs["key"]),
+        WorkflowDatabase(secret_ref=refs["database"]),
     )
     return tables, refs
 
@@ -219,12 +223,21 @@ async def test_each_secret_is_copied_and_read_back_before_every_reference_moves(
 
     moved = await migrate_secret_store(tables.session, source, cast(Any, target))
 
-    live = ("tailnet", "key", "route", "plugin", "context", "connector", "loose")
+    live = (
+        "tailnet",
+        "key",
+        "route",
+        "plugin",
+        "context",
+        "connector",
+        "database",
+        "loose",
+    )
     assert target.held == {_kms(refs[role]): f"made-up-{role}" for role in live}
     assert moved == SecretStoreMigration(
-        material=8,
-        copied=7,
-        verified=7,
+        material=9,
+        copied=8,
+        verified=8,
         rewritten={
             **NONE_MOVED,
             "user_credentials.secret_ref": 2,
@@ -233,6 +246,7 @@ async def test_each_secret_is_copied_and_read_back_before_every_reference_moves(
             "plugin_run_gateway_routes.secret_ref": 2,
             "job_log_redaction_contexts.secret_ref": 1,
             "model_endpoints.connector_secret_ref": 1,
+            "workflow_databases.secret_ref": 1,
             "job_gateway_routes.credential_secret_ref": 1,
             "plugin_run_gateway_routes.credential_secret_ref": 2,
             "gateway_login_models.credential_secret_ref": 1,
@@ -251,12 +265,13 @@ async def test_each_secret_is_copied_and_read_back_before_every_reference_moves(
         (_kms(refs["context"]),),
         (_kms(refs["connector"]), None),
         (key,),
+        (_kms(refs["database"]),),
     ]
     assert sorted([ref async for ref in source.iter_refs()]) == sorted(
         ref for role, ref in refs.items() if role != "unminted"
     )
     assert tables.log[0] == "ge:secret-reference-registry"
-    assert tables.log[-11:] == ["update"] * 11
+    assert tables.log[-13:] == ["update"] * 13
 
 
 async def test_a_live_reference_with_no_material_refuses_before_anything_moves(
@@ -291,7 +306,7 @@ async def test_a_dry_run_counts_the_material_and_moves_nothing(
         tables.session, source, cast(Any, target), dry_run=True
     )
 
-    assert counted == SecretStoreMigration(8, 0, 0, {}, 1)
+    assert counted == SecretStoreMigration(9, 0, 0, {}, 1)
     assert (target.held, _refs(tables)) == ({}, before)
     assert "update" not in tables.log
 

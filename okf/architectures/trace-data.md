@@ -34,6 +34,7 @@ sources:
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
   - resource: "services/api/src/ge_api/routers/traces.py"
   - resource: "services/api/src/ge_api/services/workflow_repositories.py"
+  - resource: "services/api/src/ge_api/services/workflow_databases.py"
   - resource: "web/src/components/workflow-repository.tsx"
   - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
@@ -659,6 +660,12 @@ repository the caller connected, and an admin gets no exception. It locks the
 workflow, then the source `FOR KEY SHARE`, so a source being removed at that moment is
 not found. `workflow_repositories` keeps one row per workflow and cascades from both
 `trace_folders` and `repo_sources`.
+
+`workflow_databases` keeps a workflow's team database (STA-1431,
+[ADR-0092](../adrs/adr-0092-refinement-job-admission.md)): one row for the workflow, whose
+`lane` is empty, and one for each lane that has its own. The password is in the vault and
+the row holds its place there. `delete_trace_folder` deletes these rows itself and hands
+their passwords to the cleanup, since the cascade alone would leave them in the vault.
 
 The app passes on what the refinement service knows (STA-1380,
 [ADR-0086](../adrs/adr-0086-refinement-service.md)) through two routes of its own:

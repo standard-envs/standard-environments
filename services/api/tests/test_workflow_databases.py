@@ -1,0 +1,789 @@
+"""Which team database a workflow keeps, what its owner is told when one cannot be
+reached, and which job is handed it (STA-1431)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import traceback
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import certifi
+import httpx
+import psycopg
+import pytest
+import sqlalchemy as sa
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from google_identity_support import JOB, SERVICE
+from pydantic import SecretStr
+from refinement_store_support import NOW, OWNER, Store
+from selected_reads_support import passes, selected_rows
+from test_internal_refinement import (
+    FIRST,
+    KEY,
+    OTHER_KEY,
+    SECOND_WORKFLOW,
+    STRANGER,
+    WORKFLOW,
+    _asked,
+    _code,
+)
+from test_refinement_access import App
+from test_refinement_access import app as app  # noqa: F401 -- fixture
+from test_refinement_runs import ENDED, FOLDER, LANE, _delete_workflow, _run
+
+from ge_api import deps
+from ge_api.db.tables import (
+    RefinementJob,
+    TraceFolder,
+    TraceFolderShare,
+    UserCredential,
+    WorkflowDatabase,
+)
+from ge_api.db.tables.credentials import UserTailnet
+from ge_api.main import _validation_error_without_echo
+from ge_api.routers import refinement, settings
+from ge_api.services import tailnets, workflow_databases
+from ge_api.services.gateway_cleanup import DISCARD_KEY
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.ports.identity import Principal, Role
+
+NETWORK, OTHER_NETWORK = UUID(int=71), UUID(int=72)
+PASSWORD, NETWORK_KEY = "made-up-password", "tskey-auth-made-up"
+PUBLIC = {"host": "db.example.com", "database": "evals", "login": "reader"}
+PRIVATE = PUBLIC | {"host": "box.tail1234.ts.net", "tailnet_id": str(NETWORK)}
+OF_JOB = f"/{FIRST}/database"
+#: Where libpq says it was, before its reason.
+AT = 'connection failed: connection to server at "192.0.2.7", port 5432 failed: '
+#: What psycopg 3.3.4 raised against scratch servers, by what was wrong.
+CLOSED = psycopg.OperationalError(
+    f"{AT}could not receive data from server: Connection refused"
+)
+SILENT = psycopg.errors.ConnectionTimeout("connection timeout expired")
+NOT_POSTGRES = psycopg.OperationalError(
+    f"{AT}received invalid response to SSL negotiation: H"
+)
+PLAIN = psycopg.OperationalError(
+    f"{AT}server does not support SSL, but SSL was required"
+)
+WRONG_NAME = psycopg.OperationalError(
+    f'{AT}server certificate for "db.example.test" does not match host name '
+    '"db.example.com"'
+)
+UNKNOWN_CA = psycopg.OperationalError(f"{AT}SSL error: certificate verify failed")
+WRONG_LOGIN = psycopg.OperationalError(
+    f'{AT}FATAL:  password authentication failed for user "reader"'
+)
+#: The same from a server that writes German, once it was sent the password.
+WRONG_LOGIN_IN_GERMAN = psycopg.OperationalError(
+    f"{AT}FATAL-Fehler:  Passwort-Authentifizierung fehlgeschlagen",
+    pgconn=SimpleNamespace(used_password=True),  # type: ignore[arg-type]
+)
+
+
+class Found(list[Any]):
+    """The rows of one read."""
+
+    def one_or_none(self) -> Any:
+        """The only row, or None."""
+        (row,) = self or [None]
+        return row
+
+
+class Rows(Store):
+    """The refinement store, with the saved connections' upsert and delete."""
+
+    async def execute(self, statement: Any, _values: Any = None) -> Any:
+        """A read's rows, which some callers walk through; the rest as in the store."""
+        if isinstance(statement, sa.Select) and "pg_notify" not in str(statement):
+            self.connected = True
+            return Found(selected_rows(statement, self.rows, now=self.now))
+        return await super().execute(statement, _values)
+
+    async def scalar(self, statement: Any) -> Any:
+        """The first value read, or the one an upsert or a delete returns."""
+        if isinstance(statement, sa.sql.dml.Insert):
+            entity = statement.entity_description["entity"]
+            if entity is WorkflowDatabase:
+                return self._upsert(statement)
+        if isinstance(statement, sa.sql.dml.Delete):
+            self.connected = True
+            (gone,) = [
+                row
+                for row in self.of(statement.entity_description["entity"])
+                if passes(row, statement)
+            ] or [None]
+            self.rows = [row for row in self.rows if row is not gone]
+            (column,) = statement._returning
+            return getattr(gone, column.key, None)
+        if isinstance(statement, sa.Select) and not statement.get_final_froms():
+            # `SELECT EXISTS`, asked only of the proxies that use a Tailscale key.
+            assert not self.of(UserCredential)
+            return False
+        return await super().scalar(statement)
+
+    def _upsert(self, statement: Any) -> Any:
+        """Store the row, or change the one that has its key."""
+        self.connected = True
+        values = {c.key: v.value for c, v in statement._values.items()}
+        conflict = statement._post_values_clause
+        keys = conflict.inferred_target_elements
+        for row in self.of(WorkflowDatabase):
+            if all(getattr(row, key) == values[key] for key in keys):
+                for name, value in conflict.update_values_to_set:
+                    now = isinstance(value, sa.sql.functions.now)
+                    setattr(row, name, self.now if now else value)
+                return row.saved_at
+        self.rows.append(WorkflowDatabase(saved_at=self.now, **values))
+        return self.now
+
+
+class Vault(LocalFileSecretStore):
+    """The file vault, noting each read and whether *rows* held a connection then."""
+
+    def __init__(self, folder: Path, rows: Store) -> None:
+        """Nothing read yet."""
+        super().__init__(folder)
+        self.rows = rows
+        self.read: list[str] = []
+        self.held: list[bool] = []
+        self.meanwhile: Callable[[], None] = lambda: None
+
+    async def get(self, ref: str) -> str:
+        """One secret, while something else may happen."""
+        self.read.append(ref)
+        self.held.append(self.rows.connected)
+        found = await super().get(ref)
+        self.meanwhile()
+        return found
+
+
+class World:
+    """The page's and the jobs' routes over one owner's workflows, and every server a
+    connection is tried on."""
+
+    def __init__(self, app: App, folder: Path) -> None:
+        """The owner has two workflows, one shared, with a run in the shared one."""
+        self.app = app
+        self.store = app.store = Rows(
+            *app.store.rows,
+            TraceFolder(
+                folder_id=SECOND_WORKFLOW, owner_id=OWNER, name="b", created_at=NOW
+            ),
+            TraceFolderShare(folder_id=WORKFLOW, user_id="sharee"),
+            _run(1, folder=FOLDER),
+        )
+        self.vault = app.secrets = Vault(folder / "vault", self.store)
+        #: What each try was made with, whether the app held a connection meanwhile,
+        #: and how it ends.
+        self.tries: list[dict[str, Any]] = []
+        self.held: list[bool] = []
+        self.fails: Exception | None = None
+        self.meanwhile: Callable[[], None] = lambda: None
+        #: Each name looked up, and where a name leads.
+        self.asked: list[str] = []
+        self.addresses: tuple[str, ...] = ("192.0.2.7",)
+        #: The workflows whose pages were told of a change.
+        self.told: list[UUID] = []
+
+    async def connect(self, **way: Any) -> Any:
+        """The person's own server, as `psycopg.AsyncConnection.connect` reaches it."""
+        self.held.append(self.store.connected)
+        if os.path.isabs(way["host"]):
+            way["leads_to"] = os.readlink(f"{way['host']}/.s.PGSQL.{way['port']}")
+        else:
+            way["authorities"] = Path(way["sslrootcert"]).read_text()
+        self.tries.append(way)
+        self.meanwhile()
+        if self.fails is not None:
+            raise self.fails
+
+        async def close() -> None:
+            """Leave the server."""
+
+        return SimpleNamespace(close=close)
+
+    async def resolve(self, _resolver: Any, host: str) -> tuple[str, ...]:
+        """Where *host* leads."""
+        self.asked.append(host)
+        return self.addresses
+
+    async def network(self, tailnet_id: UUID = NETWORK, user: str = OWNER) -> str:
+        """Save a Tailscale key; its place in the vault."""
+        ref = await self.vault.put(NETWORK_KEY)
+        self.store.rows.append(
+            UserTailnet(
+                tailnet_id=tailnet_id,
+                user_id=user,
+                label="lab",
+                secret_ref=ref,
+                saved_at=NOW,
+            )
+        )
+        return ref
+
+    async def page(
+        self, method: str, path: str = "", *, who: str = OWNER, **body: Any
+    ) -> httpx.Response:
+        """One request from a person's page about the first workflow."""
+        self.store.expire_all()
+        self.store.connected = False
+        served = FastAPI()
+        served.add_exception_handler(
+            RequestValidationError, _validation_error_without_echo
+        )
+        served.include_router(refinement.router)
+        served.include_router(settings.router)
+        served.dependency_overrides |= {
+            deps.get_current_user: lambda: Principal(
+                user_id=who, role=Role.CONTRIBUTOR
+            ),
+            deps.get_session: lambda: self.store,
+            deps.get_services: lambda: SimpleNamespace(secrets=self.vault),
+            deps.require_refinement: lambda: None,
+        }
+        if not path.startswith("/settings"):
+            path = f"/refinement/workflows/{WORKFLOW}/database{path}"
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=served), base_url="http://test"
+        ) as client:
+            return await client.request(method, path, json=body or None)
+
+    async def save(self, lane: str = "", **changed: Any) -> httpx.Response:
+        """Save a public database, *changed*, for the workflow or one of its lanes."""
+        body = PUBLIC | {"password": PASSWORD} | changed
+        return await self.page("PUT", f"?lane={lane}", **body)
+
+    async def keep(
+        self, workflow_id: UUID = WORKFLOW, lane: str = "", **changed: Any
+    ) -> WorkflowDatabase:
+        """A connection saved before."""
+        row = WorkflowDatabase(
+            workflow_id=workflow_id,
+            lane=lane,
+            secret_ref=await self.vault.put(f"{PASSWORD} {workflow_id.int} {lane}"),
+            saved_at=NOW,
+            **{**PUBLIC, "port": 5432, "tailnet_id": None, "ca_certificate": None}
+            | changed,
+        )
+        self.store.rows.append(row)
+        return row
+
+    async def admit(self, **changed: Any) -> None:
+        """Admit the first job, for the first workflow's run unless *changed*."""
+        asked = _asked(**{**ENDED, "may_write": False, **changed})
+        answer = await self.app.call("", asked, account=SERVICE, key=None)
+        assert answer.status_code == 200, answer.text
+
+    async def ask(self, key: str | None = KEY, account: str = JOB) -> httpx.Response:
+        """Ask for the database as the first job."""
+        self.store.connected = False
+        return await self.app.call(OF_JOB, key=key, account=account)
+
+    def saved(self) -> list[WorkflowDatabase]:
+        """Every connection stored now."""
+        return self.store.of(WorkflowDatabase)
+
+    def discarded(self) -> list[str]:
+        """The secrets the next commit hands to the cleanup."""
+        return self.store.sync_session.info.get(DISCARD_KEY, [])
+
+
+@pytest.fixture
+def world(app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> World:
+    """Every server and name answered here, and files in this test's own folder."""
+    built = World(app, tmp_path)
+
+    async def told(_session: Any, workflow_id: UUID) -> None:
+        """Note whose pages hear of a change."""
+        built.told.append(workflow_id)
+
+    async def resolve(resolver: Any, host: str) -> tuple[str, ...]:
+        """Look one name up."""
+        return await built.resolve(resolver, host)
+
+    monkeypatch.setattr(workflow_databases, "notify_trace_folder", told)
+    monkeypatch.setattr(workflow_databases.SystemResolver, "resolve", resolve)
+    # 192.0.2.0/24 is for documents; it stands for a public address here.
+    public = workflow_databases.address_is_public
+    monkeypatch.setattr(
+        workflow_databases,
+        "address_is_public",
+        lambda address: address.startswith("192.0.2.") or public(address),
+    )
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", built.connect)
+    for module in (workflow_databases, tailnets):
+        monkeypatch.setattr(
+            module, "get_settings", lambda: SimpleNamespace(data_dir=tmp_path / "data")
+        )
+    return built
+
+
+# --- The job's side ---------------------------------------------------------------
+
+
+async def test_a_job_gets_no_database_that_another_workflow_saved(world):
+    """The owner's other workflow has one, for the same lane name too; the job is told
+    there is none, and no password is read."""
+    await world.keep(SECOND_WORKFLOW)
+    await world.keep(SECOND_WORKFLOW, LANE)
+    await world.admit()
+
+    answer = await world.ask()
+
+    assert _code(answer) == (404, "no_database")
+    assert world.vault.read == []
+
+
+@pytest.mark.parametrize(
+    ("lanes", "used"),
+    [(("", LANE, "zebra"), LANE), (("", "zebra"), ""), (("zebra",), None)],
+    ids=["the run's lane has its own", "only the workflow has one", "neither"],
+)
+async def test_the_runs_lane_decides_which_connection(world, lanes, used):
+    """Its own first, then the workflow's, and never another lane's. The round's lane
+    holds the round's settings and says nothing about the rows."""
+    for lane in lanes:
+        await world.keep(lane=lane, database=f"of-{lane}")
+    await world.admit(lane="zebra")
+
+    answer = await world.ask()
+
+    if used is None:
+        assert _code(answer) == (404, "no_database")
+        return
+    assert answer.status_code == 200, answer.text
+    assert answer.headers["cache-control"] == "no-store"
+    assert answer.json() == {
+        "host": PUBLIC["host"],
+        "port": 5432,
+        "database": f"of-{used}",
+        "login": PUBLIC["login"],
+        "password": f"{PASSWORD} {WORKFLOW.int} {used}",
+        "ca_certificate": None,
+        "tailscale_key": None,
+    }
+
+
+async def test_a_private_database_comes_with_its_key(world):
+    """The job joins the owner's network itself."""
+    await world.network()
+    await world.keep(host=PRIVATE["host"], tailnet_id=NETWORK)
+    await world.admit()
+
+    assert (await world.ask()).json()["tailscale_key"] == NETWORK_KEY
+
+
+async def test_a_job_without_a_run_is_told_so_and_not_that_there_is_no_database(world):
+    """The two answers mean different things to the round."""
+    await world.keep()
+    await world.admit(run=None)
+
+    assert _code(await world.ask()) == (409, "no_run")
+
+
+async def test_only_the_running_job_itself_gets_the_password(world):
+    """The service's own account holds every job's key hash and still gets nothing."""
+    await world.keep()
+    await world.admit()
+
+    assert (await world.ask(account=SERVICE)).status_code == 403
+    wrong = await world.ask(key=OTHER_KEY)
+    assert wrong.status_code == 404
+    ended = await world.app.call(f"/{FIRST}/finish", key=KEY)
+    assert ended.status_code == 204
+    assert _code(await world.ask()) == (409, "job_ended")
+    _delete_workflow(world.store)
+    assert world.vault.read == []
+
+
+@pytest.mark.parametrize("change", ["removed", "replaced", "ended", "key removed"])
+async def test_what_changed_while_the_vault_answered_is_not_given_out(world, change):
+    """The second look decides, and the password read before it stays here."""
+    await world.network()
+    row = await world.keep(host=PRIVATE["host"], tailnet_id=NETWORK)
+    await world.admit()
+
+    def meanwhile() -> None:
+        """What the owner or the service commits."""
+        if change == "removed":
+            world.store.rows.remove(row)
+        elif change == "replaced":
+            row.host = "other.tail1234.ts.net"
+        elif change == "ended":
+            (job,) = world.store.of(RefinementJob)
+            job.ended_at = NOW
+        else:
+            (network,) = world.store.of(UserTailnet)
+            network.revoked_at = NOW
+
+    world.vault.meanwhile = lambda: meanwhile() if len(world.vault.read) == 2 else None
+
+    answer = await world.ask()
+
+    assert answer.status_code in (404, 409)
+    assert PASSWORD not in answer.text
+    assert NETWORK_KEY not in answer.text
+
+
+async def test_no_connection_is_held_while_the_vault_answers_a_job(world):
+    """One slow vault must not use up the app's few database connections."""
+    await world.network()
+    await world.keep(host=PRIVATE["host"], tailnet_id=NETWORK)
+    await world.admit()
+
+    assert (await world.ask()).status_code == 200
+
+    assert world.vault.held == [False, False]
+
+
+# --- The owner's side -------------------------------------------------------------
+
+
+async def test_a_saved_connection_reads_back_without_its_password(world):
+    """Every field survives a reload but the password, which only a job is given."""
+    saved = await world.save()
+    lane = await world.save("nightly", port=6432)
+
+    assert (saved.status_code, lane.status_code) == (200, 200), saved.text
+    read = await world.page("GET")
+    kept = PUBLIC | {"tailnet_id": None, "ca_certificate": None}
+    whole, own = read.json()["connections"]
+    assert whole.pop("saved_at") and own.pop("saved_at")
+    assert whole == kept | {"lane": "", "port": 5432}
+    assert own == kept | {"lane": "nightly", "port": 6432}
+    for answer in (saved, lane, read):
+        assert PASSWORD not in answer.text
+    assert [await world.vault.get(row.secret_ref) for row in world.saved()] == [
+        PASSWORD
+    ] * 2
+    assert world.told == [WORKFLOW, WORKFLOW]
+
+
+async def test_others_learn_only_that_there_is_a_database(world):
+    """A sharee sees a yes; a stranger sees no workflow; neither may change it."""
+    await world.keep()
+
+    shared = await world.page("GET", who="sharee")
+    assert shared.json() == {"is_set": True, "connections": None}
+    assert (await world.page("GET", who=STRANGER)).status_code == 404
+    for who in ("sharee", STRANGER):
+        body = PUBLIC | {"password": PASSWORD}
+        assert (await world.page("PUT", who=who, **body)).status_code == 404
+        assert (await world.page("DELETE", who=who)).status_code == 404
+    assert (world.tries, len(world.saved())) == ([], 1)
+
+
+async def test_a_replaced_connection_gives_up_its_old_password(world):
+    """Its row stays one row, dated now, and names the new secret."""
+    earlier = await world.keep()
+    old, earlier.saved_at = earlier.secret_ref, NOW.replace(year=2025)
+    other = await world.keep(lane="nightly")
+
+    assert (await world.save(database="new")).status_code == 200
+
+    assert world.saved() == [earlier, other]
+    assert (earlier.database, earlier.saved_at) == ("new", NOW)
+    assert await world.vault.get(earlier.secret_ref) == PASSWORD
+    assert world.discarded() == [old]
+
+
+async def test_a_removed_connection_gives_up_its_password(world):
+    """Only the lane asked for goes; asking again changes nothing."""
+    whole, lane = await world.keep(), await world.keep(lane="nightly")
+
+    for _ in range(2):
+        assert (await world.page("DELETE", "?lane=nightly")).status_code == 204
+
+    assert world.saved() == [whole]
+    assert world.discarded() == [lane.secret_ref]
+    assert world.told == [WORKFLOW]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"host": "db.example.com,evil.example.com"},
+        {"host": "/tmp/socket"},
+        {"host": "192.0.2.7"},
+        {"host": "localhost"},
+        {"port": 0},
+        {"password": ""},
+        {"password": "a\x00b"},
+        {"host": "box.tail1234.ts.net"},
+        {"tailnet_id": str(NETWORK)},
+        {"ca_certificate": "made-up"},
+        PRIVATE | {"ca_certificate": Path(certifi.where()).read_text()[:6000]},
+        {"sslmode": "disable"},
+    ],
+    ids=[
+        "two hosts",
+        "a folder",
+        "an address",
+        "a local name",
+        "no port",
+        "no password",
+        "NUL in the password",
+        "a Tailscale name without its key",
+        "a key for a public name",
+        "no certificate in the CA",
+        "a CA for a Tailscale name",
+        "an unknown field",
+    ],
+)
+async def test_a_connection_that_reads_two_ways_is_refused_untried(world, changed):
+    """libpq would take a list of hosts or a folder; a private name needs its key. The
+    refusal doesn't repeat the password."""
+    answer = await world.save(**changed)
+
+    assert answer.status_code == 422
+    assert PASSWORD not in answer.text
+    assert (world.asked, world.tries, world.saved()) == ([], [], [])
+
+
+async def _refusal(world: World, fails: Exception, **changed: Any) -> str:
+    """The sentence a save answers with when the server *fails* it so."""
+    world.fails = fails
+    answer = await world.save(**changed)
+    assert answer.status_code == 422, answer.text
+    assert world.saved() == []
+    sentence: str = answer.json()["detail"]
+    for private in (PASSWORD, "reader", "192.0.2.7", "5432", "db.example"):
+        assert private not in sentence
+    return sentence
+
+
+async def test_saving_tells_nobody_which_ports_a_machine_has_open(world):
+    """A closed port, silence and a server that isn't Postgres read the same."""
+    said = {await _refusal(world, end) for end in (CLOSED, SILENT, NOT_POSTGRES)}
+
+    assert said == {workflow_databases.NO_ANSWER}
+
+
+async def test_a_postgres_server_that_refuses_says_which_part_to_fix(world):
+    """No TLS, a certificate that doesn't fit and a refused login are told apart, the
+    last also when the server writes another language."""
+    assert await _refusal(world, PLAIN) == workflow_databases.NO_TLS
+    for end in (WRONG_NAME, UNKNOWN_CA):
+        assert await _refusal(world, end) == workflow_databases.WRONG_CERTIFICATE
+    for end in (WRONG_LOGIN, WRONG_LOGIN_IN_GERMAN):
+        assert await _refusal(world, end) == workflow_databases.LOGIN_REFUSED
+
+
+async def test_no_traceback_carries_the_drivers_words(world):
+    """They name the address and the login, and an unexpected error is logged whole."""
+    world.fails = WRONG_LOGIN
+    body = workflow_databases.WorkflowDatabaseWrite(**PUBLIC, password=PASSWORD)
+
+    with pytest.raises(workflow_databases.DatabaseRefused) as refused:
+        await workflow_databases._try(body, None)
+
+    logged = "".join(traceback.format_exception(refused.value))
+    assert "192.0.2.7" not in logged
+    assert "password authentication failed" not in logged
+
+
+@pytest.mark.parametrize(
+    "addresses",
+    [
+        (),
+        ("10.0.0.4",),
+        ("192.0.2.7", "127.0.0.1"),
+        ("192.0.2.7", "169.254.169.254"),
+        ("64:ff9b::a00:4",),
+    ],
+    ids=str,
+)
+async def test_a_name_that_leads_inside_is_refused_untried(world, addresses):
+    """One private answer among public ones is enough, and so is 10.0.0.4 written as
+    the address a NAT64 gateway turns into it."""
+    world.addresses = addresses
+
+    answer = await world.save()
+
+    assert answer.json()["detail"] == workflow_databases.NOT_PUBLIC
+    assert (world.tries, world.saved()) == ([], [])
+
+
+async def test_a_public_server_is_reached_only_at_the_addresses_checked(world):
+    """The name is looked up once, so no second answer can lead inside; the certificate
+    must still fit the name, and one of the app's connections is not held."""
+    world.addresses = ("192.0.2.7", "192.0.2.8")
+
+    assert (await world.save(port=6432)).status_code == 200
+
+    (way,) = world.tries
+    assert world.asked == ["db.example.com"]
+    assert way["host"] == "db.example.com,db.example.com"
+    assert way["hostaddr"] == "192.0.2.7,192.0.2.8"
+    assert way["port"] == "6432,6432"
+    assert (way["sslmode"], way["gssencmode"]) == ("verify-full", "disable")
+    assert way["authorities"] == Path(certifi.where()).read_text()
+    assert world.held == [False]
+
+
+async def test_a_servers_own_ca_replaces_the_public_ones(world, tmp_path):
+    """Only the certificates in what was pasted are kept, and the file is gone after."""
+    bundle = Path(certifi.where()).read_text()
+    own = bundle[bundle.index("-----BEGIN") :].split("-----END CERTIFICATE-----")[0]
+    own += "-----END CERTIFICATE-----"
+
+    answer = await world.save(ca_certificate=f"my notes\n{own}\nmore notes")
+
+    assert answer.status_code == 200, answer.text
+    assert world.tries[0]["authorities"] == own + "\n"
+    assert world.saved()[0].ca_certificate == own + "\n"
+    assert list((tmp_path / "data").iterdir()) == []
+
+
+@pytest.mark.parametrize("change", ["workflow deleted", "key replaced"])
+async def test_what_changed_while_the_server_answered_is_not_saved(
+    world, helper, change
+):
+    """The workflow and the key are looked at again before the password is kept."""
+    ref = await world.network()
+    helper("ready")
+
+    def meanwhile() -> None:
+        """What the owner commits in another window."""
+        if change == "workflow deleted":
+            _delete_workflow(world.store)
+        else:
+            (network,) = world.store.of(UserTailnet)
+            network.secret_ref = "file:newer"
+
+    world.meanwhile = meanwhile
+
+    answer = await world.save(**PRIVATE)
+
+    assert answer.status_code == (404 if change == "workflow deleted" else 422)
+    assert world.saved() == []
+    assert [held async for held in world.vault.iter_refs()] == [ref]
+
+
+# --- Over Tailscale ---------------------------------------------------------------
+
+
+@pytest.fixture
+def helper(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Any]:
+    """Put a `ge-tailnet` on the path that says one word, as the built one does, and
+    writes down what it was given; it leaves when its input closes."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    monkeypatch.setenv("PATH", str(folder))
+
+    def says(word: str) -> Path:
+        """Install it; where it writes its arguments and environment, then its input."""
+        given = tmp_path / "given"
+        script = folder / "ge-tailnet"
+        script.write_text(
+            "#!/bin/sh\nread -r line\n"
+            f'{{ echo "$*"; export -p; echo; echo "$line"; }} > \'{given}\'\n'
+            f"echo {word}\n[ '{word}' = ready ] && while read -r _; do :; done\n"
+        )
+        script.chmod(0o755)
+        return given
+
+    yield says
+
+
+async def _left() -> None:
+    """Wait until every helper has left and its folder is gone."""
+    async with asyncio.timeout(2):
+        await asyncio.gather(*tailnets._reapers)
+
+
+async def test_a_private_server_is_reached_over_the_owners_network(
+    world, helper, tmp_path
+):
+    """The key goes to the helper on its input and nowhere else; the client finds the
+    server in the helper's folder, and both are gone afterwards."""
+    await world.network()
+    given = helper("ready")
+
+    answer = await world.save(**PRIVATE)
+
+    assert answer.status_code == 200, answer.text
+    around, asked = given.read_text().split("\n\n")
+    assert NETWORK_KEY not in around
+    told = json.loads(asked)
+    assert (told["Key"], told["Host"]) == (NETWORK_KEY, PRIVATE["host"])
+    (way,) = world.tries
+    assert way["leads_to"] == "peer"
+    assert (world.held, world.vault.held) == ([False], [False])
+    assert world.asked == []
+    await _left()
+    assert not os.path.exists(way["host"])
+    (row,) = world.saved()
+    assert (row.host, row.tailnet_id) == (PRIVATE["host"], NETWORK)
+
+
+async def test_each_way_a_private_server_is_missed_is_told_apart(world, helper):
+    """An expired key and a machine that is off need different fixes; a helper that says
+    neither, and a machine that doesn't answer, read like any other silence."""
+    await world.network()
+    said = {}
+    for word in ("join", "peer", "''"):
+        helper(word)
+        said[word] = (await world.save(**PRIVATE)).json()["detail"]
+    assert world.tries == []
+    assert "expired" in said["join"]
+    assert "no such machine" in said["peer"]
+    assert said["''"] == workflow_databases.NO_ANSWER
+
+    helper("ready")
+    assert await _refusal(world, CLOSED, **PRIVATE) == workflow_databases.NO_ANSWER
+    await _left()
+
+
+async def test_someone_elses_key_is_no_key(world, helper):
+    """The key is looked for among the caller's own; the helper is not started."""
+    await world.network(user=STRANGER)
+    given = helper("ready")
+
+    answer = await world.save(**PRIVATE)
+
+    assert answer.json()["detail"] == workflow_databases.KEY_MISSING
+    assert not given.exists()
+    assert (world.vault.read, world.saved()) == ([], [])
+
+
+async def test_a_key_a_database_needs_is_not_removed(world):
+    """The refusal names the workflows, so their owner knows where to go; a key that no
+    connection names can go."""
+    await world.network()
+    await world.network(OTHER_NETWORK)
+    await world.keep(SECOND_WORKFLOW, host=PRIVATE["host"], tailnet_id=NETWORK)
+
+    kept = await world.page("DELETE", f"/settings/tailnets/{NETWORK}")
+    gone = await world.page("DELETE", f"/settings/tailnets/{OTHER_NETWORK}")
+
+    assert kept.status_code == 409
+    assert kept.json()["detail"].endswith("in these workflows first: b")
+    assert gone.status_code == 204
+    listed = await world.page("GET", "/settings/tailnets")
+    assert [row["tailnet_id"] for row in listed.json()] == [str(NETWORK)]
+    assert listed.json()[0]["saved_at"] == NOW.isoformat().replace("+00:00", "Z")
+
+
+def test_a_password_shows_in_no_repr() -> None:
+    """A log line that prints either object prints no secret."""
+    job = workflow_databases.JobDatabase(
+        **PUBLIC,
+        port=5432,
+        password=PASSWORD,
+        ca_certificate=None,
+        tailscale_key=NETWORK_KEY,
+    )
+    body = workflow_databases.WorkflowDatabaseWrite(**PUBLIC, password=PASSWORD)
+
+    assert isinstance(body.password, SecretStr)
+    for shown in (repr(job), str(job), repr(body)):
+        assert PASSWORD not in shown
+        assert NETWORK_KEY not in shown

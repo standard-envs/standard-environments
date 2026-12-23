@@ -30665,6 +30665,18 @@
             "title": "Label",
             "type": "string"
           },
+          "saved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved At"
+          },
           "tailnet_id": {
             "format": "uuid",
             "title": "Tailnet Id",
@@ -30673,7 +30685,8 @@
         },
         "required": [
           "tailnet_id",
-          "label"
+          "label",
+          "saved_at"
         ],
         "title": "TailnetRead",
         "type": "object"
@@ -37446,6 +37459,165 @@
           "choices"
         ],
         "title": "WorkflowCredentialsRead",
+        "type": "object"
+      },
+      "WorkflowDatabaseRead": {
+        "description": "A saved connection as its owner sees it; the password never comes back.",
+        "properties": {
+          "ca_certificate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ca Certificate"
+          },
+          "database": {
+            "title": "Database",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "login": {
+            "title": "Login",
+            "type": "string"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "title": "Saved At",
+            "type": "string"
+          },
+          "tailnet_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tailnet Id"
+          }
+        },
+        "required": [
+          "lane",
+          "host",
+          "port",
+          "database",
+          "login",
+          "tailnet_id",
+          "ca_certificate",
+          "saved_at"
+        ],
+        "title": "WorkflowDatabaseRead",
+        "type": "object"
+      },
+      "WorkflowDatabaseWrite": {
+        "additionalProperties": false,
+        "description": "A connection to save. The password is always sent again: one kept from before\nwould go to whatever server the new address names.",
+        "properties": {
+          "ca_certificate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ca Certificate"
+          },
+          "database": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Database",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "login": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Login",
+            "type": "string"
+          },
+          "password": {
+            "format": "password",
+            "minLength": 1,
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "port": {
+            "default": 5432,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "tailnet_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tailnet Id"
+          }
+        },
+        "required": [
+          "host",
+          "database",
+          "login",
+          "password"
+        ],
+        "title": "WorkflowDatabaseWrite",
+        "type": "object"
+      },
+      "WorkflowDatabasesRead": {
+        "description": "Whether a workflow has a database, and for its owner each saved connection.",
+        "properties": {
+          "connections": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WorkflowDatabaseRead"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connections"
+          },
+          "is_set": {
+            "title": "Is Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "is_set",
+          "connections"
+        ],
+        "title": "WorkflowDatabasesRead",
         "type": "object"
       },
       "WorkflowEventDelivery": {
@@ -53634,6 +53806,168 @@
           }
         },
         "summary": "Choose or clear the sign-in or key one agent role uses",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/database": {
+      "delete": {
+        "description": "The password goes too; a workflow with none saved answers the same.",
+        "operationId": "deleteWorkflowDatabase",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lane",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Forget the team database of the caller's workflow, or of one of its lanes",
+        "tags": [
+          "refinement"
+        ]
+      },
+      "get": {
+        "description": "Each connection for the owner, without its password; anyone the workflow is\nshared with learns only whether there is one.",
+        "operationId": "getWorkflowDatabase",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDatabasesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "The team database saved for a workflow and its lanes",
+        "tags": [
+          "refinement"
+        ]
+      },
+      "put": {
+        "description": "Logs in once first, so a private machine must be on; a connection that fails is\nnot saved, and the answer says why.",
+        "operationId": "putWorkflowDatabase",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lane",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowDatabaseWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDatabaseRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "422": {
+            "description": "The database could not be reached this way"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Save the team database of the caller's workflow, or of one of its lanes",
         "tags": [
           "refinement"
         ]

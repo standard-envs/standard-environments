@@ -19,8 +19,10 @@ from ge_api.db.tables import (
     TraceLane,
     TraceRun,
     User,
+    WorkflowDatabase,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
+from ge_api.services.gateway_cleanup import discard_secret
 from ge_api.services.live_changes import notify_trace_folder
 from ge_api.services.share_accounts import resolve_share_account
 from ge_api.services.transcript_projection import run_read_in_projection_slot
@@ -348,6 +350,13 @@ async def delete_trace_folder(
     # subjects once, at subscribe, and re-checks only owner and operator subjects on
     # events, so its `trace_folder:<id>` stays subscribed and its re-read answers 404.
     await notify_trace_folder(session, folder_id)
+    # Its database passwords, which the cascade would leave in the vault.
+    for ref in await session.scalars(
+        sa.delete(WorkflowDatabase)
+        .where(WorkflowDatabase.workflow_id == folder_id)
+        .returning(WorkflowDatabase.secret_ref)
+    ):
+        discard_secret(session, ref)
     await session.execute(
         sa.delete(TraceFolder).where(TraceFolder.folder_id == folder_id)
     )

@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0092: The app admits refinement jobs and gives each one its GitHub token and model access"
-description: "The refinement service asks the app before each job. The app checks the workflow, the balance and GitHub, fixes the commit, and gives a running job short-lived tokens for that one repository and for the steps of the one run it reads, and one model key or sign-in for each role."
+description: "The refinement service asks the app before each job. The app checks the workflow, the balance and GitHub, fixes the commit, and gives a running job short-lived tokens for that one repository and for the steps of the one run it reads, the team database saved for that run, and one model key or sign-in for each role."
 resource: "services/api/src/ge_api/services/refinement_jobs.py"
 tags:
   - adr
@@ -9,13 +9,15 @@ tags:
   - authorization
   - repo-sources
 status: stable
-timestamp: "2026-12-22"
+timestamp: "2026-12-23"
 sources:
   - "services/api/src/ge_api/services/refinement_jobs.py"
   - "services/api/src/ge_api/services/refinement_roles.py"
   - "services/api/src/ge_api/services/refinement_access.py"
   - "services/api/src/ge_api/services/refinement_credentials.py"
   - "services/api/src/ge_api/services/refinement_runs.py"
+  - "services/api/src/ge_api/services/workflow_databases.py"
+  - "services/api/src/ge_api/db/tables/workflow_databases.py"
   - "services/api/src/ge_api/services/google_callers.py"
   - "services/api/src/ge_api/routers/internal_refinement.py"
   - "services/api/src/ge_api/routers/refinement.py"
@@ -25,6 +27,7 @@ sources:
   - "services/worker/src/ge_worker/refinement_ends.py"
   - "web/src/app/api/internal/refinement/[...path]/route.ts"
 related:
+  - "okf/adrs/adr-0040-cli-api-proxy.md"
   - "okf/adrs/adr-0046-prepaid-launch-gate.md"
   - "okf/adrs/adr-0085-app-write-token.md"
   - "okf/adrs/adr-0086-refinement-service.md"
@@ -41,6 +44,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1420"
   - "https://linear.app/standard-environments/issue/STA-1415"
   - "https://linear.app/standard-environments/issue/STA-1441"
+  - "https://linear.app/standard-environments/issue/STA-1431"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
@@ -61,8 +65,9 @@ same day for [STA-1485](https://linear.app/standard-environments/issue/STA-1485)
 charged for the machine Google says it had, not for the one the service named.
 Decision 16, the owner's saved choice of a credential, was added on 2026-12-23 for
 [STA-1441](https://linear.app/standard-environments/issue/STA-1441); a workflow's and a
-lane's settings pages show it since the same day. The routes are built and off: both account
-settings are empty by default.
+lane's settings pages show it since the same day. Decision 17, the team database, was added
+the same day for [STA-1431](https://linear.app/standard-environments/issue/STA-1431). The
+routes are built and off: both account settings are empty by default.
 
 ## Context
 
@@ -104,6 +109,7 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs/{id}/github-token`: read or write token | yes | its own |
    | `POST /jobs/{id}/finish`: end a job | yes | its own |
    | `POST /jobs/{id}/run`: the run it reads, and a token for that run's steps | no | its own |
+   | `POST /jobs/{id}/database`: the team database saved for that run | no | its own |
    | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
    | `POST /jobs/{id}/roles/{role}/sign-in`: send a renewed sign-in back | no | its own |
    | `POST /workflows/{id}/github-token`: read token that lists pull requests, no job | yes | no |
@@ -163,7 +169,7 @@ another: every job's machine runs as the same Google account.
    key works (`VIRTUAL_KEY_DAYS`). A GitHub token already given still works until GitHub
    ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
-   web app passes on these nine routes and no other. It stops waiting when its caller
+   web app passes on these ten routes and no other. It stops waiting when its caller
    leaves, and sets no deadline of its own, since the API may ask GitHub up to nine times
    in one call. No session guards the routes. The check of the Google identity is the only
    door: Google's signature, its expiry, the app's own address as the audience, and one of
@@ -337,6 +343,40 @@ another: every job's machine runs as the same Google account.
     The service's records name a CLI as it does itself (`claude`, `codex`, `agy`), so the page
     maps each to the app's name, and draws nothing for one it can't name.
 
+17. **A job opens the team database itself.** A workflow's owner may save one Postgres
+    connection for the workflow, and another for any of its lanes. A job asks once and gets
+    the one for the run it was admitted for: the run's own lane decides, and the workflow's
+    connection serves every lane without one. The round's lane says which settings apply
+    and has no part in this, because the rows belong to the run. A job names neither a run
+    nor a workflow, so it cannot ask for another's.
+
+    `no_database` is a plain answer and not an error: the round goes on without a database.
+    The service is told nothing about it, at admission or later. A flag there would be a
+    second copy of what the job is told anyway, and could be out of date when the job asks.
+    `no_run` is another answer, for a job that was admitted without a run.
+
+    The answer holds the password and, for a machine on the owner's Tailscale network, the
+    saved auth key ([ADR-0040](adr-0040-cli-api-proxy.md)). The app holds no database
+    connection while the vault answers, and looks at its rows again afterwards, as in
+    decision 6. If another connection is saved by then, the job hears `database_changed`
+    and may ask again. The service may not ask, even with a job's key.
+
+    | The address | How it is reached | What proves the server |
+    | -- | -- | -- |
+    | A public name | TLS, always; a server without it is refused | a certificate for that name, signed by a public CA or by the one the owner pasted |
+    | A name ending in `.ts.net` | the owner's Tailscale network, with their saved key | the network, which knows the machine by that name |
+
+    The app logs in once before it keeps a connection. It looks a public name up once,
+    refuses it unless every address is a public one, and connects to those addresses. A
+    closed port, silence and a server that isn't Postgres get the same sentence, so that
+    saving a connection tells nobody which ports a machine has open. A server that answers
+    as Postgres gets a sentence of its own for no TLS, a certificate that does not fit and a
+    refused login. None holds the server's words, the address or the login.
+
+    The password goes to the vault and never comes back to a page. It has to be typed again
+    for every change, since one kept from before would go to whatever server the new address
+    names. Anyone the workflow is shared with sees only that there is a database.
+
 ## Alternatives considered
 
 - **A Google account for each job.** Google would tell jobs apart, but the service would
@@ -355,6 +395,8 @@ another: every job's machine runs as the same Google account.
   without a word.
 - **One choice for a role, whatever its CLI.** A lane switched to another CLI would be
   refused, and switched back it would have lost its choice.
+- **Send the database's rows through the app.** The app would have to run the job's queries
+  on a person's own server, and keep a connection open for as long as they take.
 - **One token at admission.** It would end during a long job, and every job would hold the
   right to push, also while it only reads.
 
@@ -383,9 +425,16 @@ another: every job's machine runs as the same Google account.
 - Nothing limits what a job may spend on the owner's own provider account while it has
   access.
 - A job that ends may still read its run with a token it already has, for an hour at most.
+- The app does not check what the saved login may do, so an owner should save one that can
+  only read. A job keeps what it was given: removing the connection stops the next ask, and
+  only changing the login on the server ends one that was handed out.
+- A job looks a public name up again by itself. What holds it to the same server is the
+  certificate, not the app's check of the address.
+- A Tailscale key that a saved connection uses cannot be removed. The refusal names the
+  workflows.
 - Google does not check the app's own token when it narrows it. If that token were no
   longer good, the job would hear so from the bucket, not from the app.
-- `web/src/proxy.ts` lists the same nine routes, since they carry no session. A route added
+- `web/src/proxy.ts` lists the same ten routes, since they carry no session. A route added
   later needs a line there, in the relay and in the table above.
 - GitHub is asked during the request, so a job cannot start while GitHub is down. The
   service gets a 502 and may ask again.

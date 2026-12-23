@@ -1,0 +1,231 @@
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/runbooks/incident-response.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:37:03.287539Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for tailnet, Tailscale, _SECRET_REFERENCE_, _SECRET_OWNER, TailnetRead, delete_trace_folder, certifi, services/traces and internal/refinement, and read the passages that match. None says how a Tailscale key is listed or removed, which tables hold secrets, or that certifi is only an indirect dependency, so all stay true. The notes were not read otherwise."
+  details: "STA-1431 adds a table of saved database connections, its secrets' place in the registry, a Tailscale key's saved_at, three page routes and a direct certifi pin at the version already locked."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:38:49.711289Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, then decision 15 and the route table against services/workflow_databases.py, refinement_jobs.admitted_run, routers/internal_refinement.py and the web relay. A scratch Postgres with and without TLS, and Tailscale's test control server, gave the refusals the decision names."
+  details: "STA-1431: decision 15, the team database a job opens itself; ten routes for nine."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:38:51.670679Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. The new section was read against services/tailnets.py (peer_database), routers/settings.py (remove_tailnet, saved_at) and workflow_databases.py; the other sections were not checked against their code."
+  details: "STA-1431: the saved Tailscale key also reaches a workflow's database, which the job opens itself."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:38:53.807098Z"
+  kind: reread
+  status: pass
+  method: "Read the relay row, TM-40, Private CLI proxies and the new section against workflow_databases.py, refinement_jobs.admitted_run, tailnets.py and the web relay. The rest of the note was not read."
+  details: "STA-1431: the database route, what TM-40's machine now also holds, and the section on the saved database."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:38:55.682899Z"
+  kind: reread
+  status: pass
+  method: "Read the ge-tailnet paragraph against scripts/tailnet/main.go and services/tailnets.py. The rest of the note was not read."
+  details: "STA-1431: the helper's join and peer words, and its use for a workflow's database."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:38:57.638310Z"
+  kind: reread
+  status: pass
+  method: "Read the sweep paragraphs and the CLI API proxy section against services/credentials.py and routers/settings.py (save_tailnet, remove_tailnet, list_tailnets). The rest of the note was not read."
+  details: "STA-1431: workflow_databases joins the secret registry; a key a database uses can't be removed; saved_at."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:38:59.782551Z"
+  kind: reread
+  status: pass
+  method: "Read the repository-link paragraph and the new one against services/traces.py and db/tables/workflow_databases.py. The rest of the note was not read."
+  details: "STA-1431: the workflow_databases table and how its passwords are deleted."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1431-database"
+  at: "2026-12-23T07:39:01.947287Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-1380 passage against web/rest-inventory.json, regenerated by pnpm rest-inventory. The rest of the note was not read."
+  details: "STA-1431: three operations under /refinement/workflows/{workflow_id}/database."

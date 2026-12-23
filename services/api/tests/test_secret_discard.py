@@ -256,11 +256,13 @@ async def test_only_a_secret_no_live_row_names_is_orphaned() -> None:
                 ("file:network", False),
                 ("file:expired", True),
             ],
+            "workflow_databases.secret_ref": [("file:database", False)],
             "plugin_run_gateway_routes.secret_ref": [("file:released", True)],
         }
     )
     refs = [
         "file:network",
+        "file:database",
         "file:expired",
         "file:live",
         "file:gone",
@@ -274,6 +276,16 @@ async def test_only_a_secret_no_live_row_names_is_orphaned() -> None:
     )
 
     assert orphaned == ["file:expired", "file:gone", "file:nobody"]
+
+
+async def test_a_table_that_does_not_say_when_it_gives_a_secret_up_stops_the_check(
+    monkeypatch,
+) -> None:
+    """Counted as never given up, a revoked key's secret would stay for good."""
+    monkeypatch.delitem(credentials._SECRET_OWNER_RETIRED, "user_tailnets")
+
+    with pytest.raises(KeyError, match="user_tailnets"):
+        await credentials.orphaned_secrets(Database(), ["file:any"], None)
 
 
 def test_only_a_plugin_routes_retired_marker_is_ever_cleared() -> None:
@@ -324,9 +336,9 @@ async def test_a_launching_jobs_uncommitted_judge_key_stays(status, stays) -> No
     assert orphaned == ([] if stays else [written])
 
 
-@pytest.mark.parametrize("after", range(1, 11))
+@pytest.mark.parametrize("after", range(1, 12))
 async def test_a_job_that_finishes_during_the_check_keeps_its_judge_key(after) -> None:
-    """Its row commits before it finishes, so whichever of the ten reads it falls
+    """Its row commits before it finishes, so whichever of the 11 reads it falls
     after, the jobs read before the columns name one of them."""
     job_id = uuid4()
     written = LIFECYCLE.secret_ref(role_route_id(job_id, JUDGE_ROLE))
@@ -339,7 +351,7 @@ async def test_a_job_that_finishes_during_the_check_keeps_its_judge_key(after) -
     database = Database(jobs={job_id: RunStatus.RUNNING}, race=finish, after=after)
 
     assert await credentials.orphaned_secrets(database, [written], LIFECYCLE) == []
-    assert database.reads == 10
+    assert database.reads == 11
 
 
 class RefusingVault:

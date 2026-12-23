@@ -822,6 +822,26 @@ async def finish_job(session: AsyncSession, job_id: UUID, key: str | None) -> No
     await end_refinement_routes(session, PluginRunGatewayRoute.run_id == job_id)
 
 
+async def admitted_run(
+    session: AsyncSession, job_id: UUID, key: str | None
+) -> tuple[str, UUID]:
+    """Whose the job *job_id* is and the run it was admitted for, while the job runs,
+    the owner's account is active and the workflow is there."""
+    known = await job_for(session, job_id, key)
+    check_running(known.job)
+    await check_owner(session, known)
+    if known.round.workflow_id is None:
+        raise _workflow_deleted()
+    if known.job.trace_run_id is None:
+        raise RefinementRefused("no_run", "this job was admitted without a run")
+    return known.round.user_id, known.job.trace_run_id
+
+
+def _workflow_deleted() -> RefinementRefused:
+    """The refusal once the job's workflow is gone."""
+    return RefinementRefused("workflow_deleted", "this job's workflow was deleted")
+
+
 async def job_run(
     session: AsyncSession, store: LendingObjectStore, job_id: UUID, key: str | None
 ) -> JobRun:
@@ -830,18 +850,11 @@ async def job_run(
 
     async def look() -> StoredRun:
         """The run as stored now, or raise why the job may not read it."""
-        known = await job_for(session, job_id, key)
-        check_running(known.job)
-        await check_owner(session, known)
-        run_id = known.job.trace_run_id
-        # A run is deleted only with its workflow, so here the job never had one.
-        if known.round.workflow_id is not None and run_id is None:
-            raise RefinementRefused("no_run", "this job was admitted without a run")
-        run = None if run_id is None else await stored_run(session, run_id)
+        _, run_id = await admitted_run(session, job_id, key)
+        run = await stored_run(session, run_id)
+        # A run is deleted only with its workflow.
         if run is None:
-            raise RefinementRefused(
-                "workflow_deleted", "this job's workflow was deleted"
-            )
+            raise _workflow_deleted()
         return run
 
     steps = (await look()).steps

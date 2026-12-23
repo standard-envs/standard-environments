@@ -1480,6 +1480,7 @@ source = { editable = "services/api" }
 dependencies = [
     { name = "alembic" },
     { name = "asyncpg" },
+    { name = "certifi" },
     { name = "cloud-sql-python-connector" },
     { name = "duckdb" },
     { name = "fastapi" },
@@ -1514,6 +1515,7 @@ dev = [
 requires-dist = [
     { name = "alembic", specifier = "==1.19.1" },
     { name = "asyncpg", specifier = "==0.31.0" },
+    { name = "certifi", specifier = "==2026.10.19" },
     { name = "cloud-sql-python-connector", specifier = "==1.22.0" },
     { name = "duckdb", specifier = "==1.5.5" },
     { name = "fastapi", specifier = "==0.163.2" },
