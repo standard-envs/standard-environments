@@ -59,11 +59,9 @@ covers:
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/src/ge_api/db/tables/stripe_billing.py"
   - "services/api/src/ge_api/services/compute_accounting.py"
-  - "services/api/src/ge_api/services/compute_usage.py"
   - "services/api/src/ge_api/services/transfer_accounting.py"
   - "services/api/src/ge_api/services/transfer_metering.py"
   - "services/api/tests/test_compute_usage_active_migration.py"
-  - "services/api/tests/test_compute_usage_api.py"
   - "services/api/tests/test_transfer_accounting.py"
   - "services/api/tests/test_transfer_metering.py"
   - "services/api/tests/test_transfer_metering_migration.py"
@@ -268,12 +266,13 @@ A deployment may bind a `ComputeAccounting` policy through
 STA-1049). With one bound, `_launch_rates` asks it for the cost and marked-up charge
 rates at the pricing instant (`rates_at` or `started_at`), `record_close` stores its payer decision and rule version
 and asks `record_close_accounting` for the winning close's estimate and ledger/Stripe
-writes, `current_markup` asks it for the compute markup row, and run-group retries
-read its payer. The compute policy returns `(None, None)` for an unpriced shape.
+writes, and run-group retries read its payer. Its `current_markup` gives the compute markup
+row to that build's own pages; nothing in this repository calls it since STA-1061 slice 1.9.
+The compute policy returns `(None, None)` for an unpriced shape.
 With no compute policy bound (STA-1061 slice 1.6), `_launch_rates` returns `(None, None)`,
 so the attempt is stored with no rates, and `record_close` stores the close, its payer and its
-measurement but no estimate, ledger entry or Stripe delivery. `current_markup` still reads the
-stored `compute_markups` row and the payer still comes from the public rule.
+measurement but no estimate, ledger entry or Stripe delivery. The payer still comes from the
+public rule.
 Public reconciliation and backfill (`write_estimates`, the billing job) stay outside
 this seam until STA-1061 removes them, so a build that runs them can still price such an
 attempt later.
@@ -480,9 +479,9 @@ against averages of $0.50 and $0.31, in the pass of 2026-11-13 00:30 UTC. Nothin
 
 ## The month close and the owner's page
 
-This repository serves no `/admin/compute-usage` route since STA-1061 slice 1.7. The reads and the
-close below are in `services/compute_usage.py`, and a build that registers the Compute usage panel
-brings the routes that call them; the routes named here are that build's.
+This repository serves no `/admin/compute-usage` route since STA-1061 slice 1.7, and since slice 1.9
+it has no month close and none of the sums below either. A build that registers the Compute usage
+panel brings the routes, the close and the functions named in this section.
 
 `POST /admin/compute-usage/months/{month}/close` (owner only, `deps.FreshOwner`: requires fresh OIDC `auth_time` within `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS`, 900 s default, else 403 `reauthentication_required`) refuses a month that has
 not ended on the bill day's calendar (principal, Q13,

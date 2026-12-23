@@ -297,25 +297,22 @@ async def test_worker_accounting_reaches_child_tasks_and_unwinds(monkeypatch):
     from decimal import Decimal
     from uuid import UUID
 
-    from ge_api.services.compute_accounting import Markup
-    from ge_api.services.compute_usage import current_markup
+    from ge_api.services.compute_accounting import (
+        Markup,
+        current_compute_accounting,
+    )
     from ge_core.metering.payer import AttemptOutcome, Payer
 
     class _Policy:
         """Minimal accounting policy for one worker scope."""
-
-        def __init__(self) -> None:
-            """Set the fixed markup returned to the child task."""
-            self.markup = Markup(UUID(int=9), Decimal("1.5"), date(2026, 12, 18))
-            self.lookup = AsyncMock(return_value=self.markup)
 
         async def launch_rates(self, session, shape, started_at):
             """Return fixed rates; unused here."""
             return Decimal(100), Decimal(150)
 
         async def current_markup(self, session, today):
-            """Return the fixed markup through the counted stub."""
-            return await self.lookup(session, today)
+            """Return a fixed markup; unused here."""
+            return Markup(UUID(int=9), Decimal("1.5"), date(2026, 12, 18))
 
         def payer_for(self, outcome: AttemptOutcome, failure_reason: str | None = None):
             """Return the fixed payer decision."""
@@ -326,21 +323,22 @@ async def test_worker_accounting_reaches_child_tasks_and_unwinds(monkeypatch):
         async def record_close_accounting(self, *args, **kwargs) -> None:
             """Record nothing for the binding test."""
 
-    session = AsyncMock()
     policy = _Policy()
+    seen = []
+
+    async def look() -> None:
+        """Note the policy this task runs under."""
+        seen.append(current_compute_accounting())
 
     async def serve_scores(*args):
-        """Read the markup from a task started while serving this scope."""
-        found = await asyncio.create_task(current_markup(session, date(2026, 12, 18)))
-        assert found is policy.markup
+        """Look from a task started while serving this scope."""
+        await asyncio.create_task(look())
 
     monkeypatch.setattr(main, "served_queues", lambda *args: {"scores": "scores"})
     monkeypatch.setattr(main, "serve_scores", serve_scores)
     await main.serve(WorkerSettings(), compute_accounting=policy)
-    policy.lookup.assert_awaited_once_with(session, date(2026, 12, 18))
-    default_session = AsyncMock()
-    default_session.scalar.return_value = None
-    assert await current_markup(default_session, date(2026, 12, 18)) is None
+    assert seen == [policy]
+    assert current_compute_accounting() is None
 
 
 async def test_worker_passes_vm_transfer_evidence_to_child_tasks(monkeypatch):
