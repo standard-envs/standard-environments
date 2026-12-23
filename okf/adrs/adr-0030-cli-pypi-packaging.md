@@ -96,6 +96,8 @@ lists the four environments and both approvals for
 On 2026-12-22 both distributions were set to version 0.2.0 in source, and `cli/pyproject.toml`
 pins `standardenvs-core==0.2.0`. The public and in-app install commands name 0.2.0 now that it is on PyPI
 and the smoke check has passed.
+On 2026-12-23 both distributions were set to 0.2.1 in source, `cli/pyproject.toml` pins `standardenvs-core==0.2.1`,
+and the install commands stay on 0.2.0 until 0.2.1 is on PyPI and the smoke check passes.
 
 ## Status
 

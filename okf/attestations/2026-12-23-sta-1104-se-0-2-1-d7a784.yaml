@@ -1,0 +1,70 @@
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-1104-se-0-2-1"
+  at: "2026-12-23T11:15:13.215483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.0 to 0.2.1. Not re-read. Searched each note for standardenvs and 0.2.0: no hits."
+  details: "No content change; the stamp records that the impact check named the note."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/sta-1104-se-0-2-1"
+  at: "2026-12-23T11:15:13.215483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.0 to 0.2.1. Not re-read. Searched each note for standardenvs and 0.2.0: no hits."
+  details: "No content change; the stamp records that the impact check named the note."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-1104-se-0-2-1"
+  at: "2026-12-23T11:15:13.215483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.0 to 0.2.1. Not re-read. Searched each note for standardenvs and 0.2.0: no hits."
+  details: "No content change; the stamp records that the impact check named the note."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sta-1104-se-0-2-1"
+  at: "2026-12-23T11:15:13.215483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.0 to 0.2.1. Not re-read. Searched each note for standardenvs and 0.2.0: no hits."
+  details: "No content change; the stamp records that the impact check named the note."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/sta-1104-se-0-2-1"
+  at: "2026-12-23T11:15:13.215483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.0 to 0.2.1. Not re-read. Searched each note for standardenvs and 0.2.0: no hits."
+  details: "No content change; the stamp records that the impact check named the note."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/sta-1104-se-0-2-1"
+  at: "2026-12-23T11:15:13.215483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.0 to 0.2.1. Not re-read. Searched each note for standardenvs and 0.2.0: no hits."
+  details: "No content change; the stamp records that the impact check named the note."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-1104-se-0-2-1"
+  at: "2026-12-23T11:15:13.215483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.0 to 0.2.1. Not re-read. Searched each note for standardenvs and 0.2.0: no hits."
+  details: "No content change; the stamp records that the impact check named the note."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/sta-1104-se-0-2-1"
+  at: "2026-12-23T11:15:15.910277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved (standardenvs and standardenvs-core 0.2.0 to 0.2.1). Not re-read. Searched for standardenvs and 0.2.0: dependabot-2026-12-22.md line 162 gives the published 0.4.7 to 0.4.8 manifest difference, history this change does not alter; local-workos-setup.md line 61 is the domain dev.standardenvs.com. Other lines not read."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-1104-se-0-2-1"
+  at: "2026-12-23T11:15:15.910277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved (standardenvs and standardenvs-core 0.2.0 to 0.2.1). Not re-read. Searched for standardenvs and 0.2.0: dependabot-2026-12-22.md line 162 gives the published 0.4.7 to 0.4.8 manifest difference, history this change does not alter; local-workos-setup.md line 61 is the domain dev.standardenvs.com. Other lines not read."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1104-se-0-2-1"
+  at: "2026-12-23T11:15:18.688376Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 76-100 against the code at this head: cli/pyproject.toml lines 3 and 24, cli/src/ge_cli/__init__.py line 3, packages/ge-cli-core/pyproject.toml line 3 and uv.lock lines 4971 and 4996 read 0.2.1 (pin 0.2.1), matching the 2026-12-23 sentence. Install commands still read 0.2.0 at README.md line 26 and cli.astro lines 20 and 22. Lines 1-75 and 101-350 not re-read."
+  details: "Added the 2026-12-23 sentence after line 98: both distributions 0.2.1 in source, the CLI pins standardenvs-core==0.2.1, install commands stay on 0.2.0 until 0.2.1 is on PyPI and the smoke check passes."
