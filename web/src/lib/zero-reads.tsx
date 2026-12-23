@@ -720,7 +720,16 @@ export function useZeroReceivedInvitations(enabled: boolean): ZeroReceivedInvita
   return useZeroRows<ZeroReceivedInvitation>("billing-organizations-received", openReceivedInvitations, pickReceivedInvitation, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "billingOrganizations.received" });
 }
 
-/** One billing organization's members and pending invitations, live; REST answers when the replica cannot. */
+/** One organization's pending invitations, live. */
+const openOrganizationInvitations = (zero: Zero<Schema>, organizationId: string) => zero.materialize(queries.billingOrganizations.invitations({ organizationId }), { ttl: ZERO_QUERY_TTL }) as FileView;
+/** An invitation row unchanged; the page maps it to its shape. */
+const pickBillingInvitation = (row: ZeroBillingInvitation) => row;
+/** One billing organization's pending invitations; an empty list is an answer. */
+export function useZeroOrganizationInvitations(organizationId: string | undefined, enabled: boolean): ZeroBillingInvitation[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows<ZeroBillingInvitation>(organizationId, openOrganizationInvitations, pickBillingInvitation, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "billingOrganizations.invitations" });
+}
+
+/** One billing organization with its members, live; REST answers when the replica cannot. */
 export function useZeroOrganizationDetail(organizationId: string | undefined, enabled: boolean): ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.detail({ organizationId: organizationId as string }), { ttl: ZERO_QUERY_TTL }), [organizationId]);
   return useZeroDisplay(organizationId, materialize, enabled, "billingOrganizations.detail", true) as ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;

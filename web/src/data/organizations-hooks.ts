@@ -24,9 +24,11 @@ import { zeroQueryStatus } from "@/lib/zero-query";
 import {
   isZeroRevoked,
   useZeroOrganizationDetail,
+  useZeroOrganizationInvitations,
   useZeroReceivedInvitations,
   useZeroUsableOrganizations,
   type ZeroBillingDetail,
+  type ZeroBillingInvitation,
   type ZeroBillingOrganization,
   type ZeroReceivedInvitation,
 } from "@/lib/zero-reads";
@@ -75,12 +77,12 @@ export function billingFromZero(
 }
 
 /** One organization's members, by name, and its pending invitations, with their email, from the replica. */
-export function membersFromZero(detail: ZeroBillingDetail): BillingMembers {
+export function membersFromZero(detail: ZeroBillingDetail, invitations: readonly ZeroBillingInvitation[]): BillingMembers {
   return {
     members: (detail.members ?? []).map(/** One member by name. */ (member) => ({
       userId: member.userId, displayName: member.user?.displayName ?? null, role: roleOf(member.role) ?? "member",
     })),
-    invitations: (detail.invitations ?? []).map(/** One pending invitation. */ (each) => ({
+    invitations: invitations.map(/** One pending invitation. */ (each) => ({
       invitationId: each.invitationId, email: each.email, role: roleOf(each.role) ?? "member",
     })),
   };
@@ -116,11 +118,15 @@ export function useBillingOrganizations(userId: string, email?: string | null) {
 /** One organization's members and pending invitations; *enabled* is false for the ones whose list the API refuses. */
 export function useBillingMembers(organizationId: string, enabled: boolean) {
   const detail = useZeroOrganizationDetail(organizationId, enabled);
-  const fromZero = isRow(detail);
-  const zeroPending = enabled && detail === ZERO_PENDING;
-  const revokedAt = enabled && isZeroRevoked(detail) ? detail.zeroReadRevokedAt : undefined;
+  const invitations = useZeroOrganizationInvitations(organizationId, enabled);
+  const reads = [detail, invitations];
+  const replica = isRow(detail) && Array.isArray(invitations) ? membersFromZero(detail, invitations) : undefined;
+  const fromZero = replica !== undefined;
+  const withdrawn = reads.filter(isZeroRevoked).map(/** When the read was withdrawn. */ (read) => read.zeroReadRevokedAt);
+  const revokedAt = enabled && withdrawn.length > 0 ? Math.max(...withdrawn) : undefined;
+  // REST answers both lists, so once either read needs it the other's wait is not waited out.
+  const zeroPending = enabled && revokedAt === undefined && reads.includes(ZERO_PENDING) && !reads.includes(undefined);
   const queryKey = billingOrganizationKeys.members(organizationId);
-  const replica = isRow(detail) ? membersFromZero(detail) : undefined;
   const held = useExpiredWrites<BillingMembers | undefined>(membersKey(organizationId), replica);
   const expired = held.length > 0;
   const writes = usePendingWrites<BillingMembers | undefined>(membersKey(organizationId), replica);

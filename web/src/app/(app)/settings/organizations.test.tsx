@@ -25,7 +25,7 @@ const replica = vi.hoisted(/** The replica answers this test holds. */ () => ({
   detailReads: [] as { id: string | undefined; enabled: boolean }[],
 }));
 
-vi.mock("@/lib/zero-reads", /** Mock the three organization reads beside the real module. */ async (importOriginal) => ({
+vi.mock("@/lib/zero-reads", /** Mock the four organization reads beside the real module. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
   useZeroUsableOrganizations: /** The organizations this test holds. */ (enabled: boolean) => {
     replica.usableReads.push(enabled);
@@ -36,6 +36,8 @@ vi.mock("@/lib/zero-reads", /** Mock the three organization reads beside the rea
     replica.detailReads.push({ id, enabled });
     return id && enabled ? replica.detail[id] : undefined;
   },
+  useZeroOrganizationInvitations: /** The invitations of the detail this test holds. */ (id: string | undefined, enabled: boolean) =>
+    (id && enabled ? replica.detail[id]?.invitations : undefined),
 }));
 
 const IDENTITY = { ...identityStore.PRESETS.contributor, email: "me@example.test" };

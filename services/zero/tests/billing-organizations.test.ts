@@ -13,6 +13,7 @@ const BETA = '00000000-0000-4000-8000-00000000000b';
 const ANNS = '00000000-0000-4000-8000-0000000000a1';
 const TO_ZED = '00000000-0000-4000-8000-0000000000e1';
 const TO_ANN = '00000000-0000-4000-8000-0000000000e2';
+const TO_INTERNAL = '00000000-0000-4000-8000-0000000000e3';
 /** When these tests' invitations were sent, unless a test says how long ago. */
 const SENT = Date.now();
 
@@ -33,7 +34,7 @@ function replica(sent: number): QueryDelegate {
   db.exec(`INSERT INTO "scrubOwners" VALUES ('ann', 'Ann', 'contributor', 1, 1), ('bob', 'Bob', 'contributor', 1, 1), ('cat', 'Cat', 'contributor', 1, 1), ('dora', 'Dora', 'contributor', 1, 1)`);
   db.exec(`INSERT INTO "billingOrganizations" VALUES ('${INTERNAL}', 'Standard Environments', 'internal', 1), ('${ANNS}', 'Personal', 'personal', 2), ('${ACME}', 'Acme', 'shared', 3), ('${BETA}', 'Beta', 'shared', 4)`);
   db.exec(`INSERT INTO "billingOrganizationMembers" VALUES ('${ACME}', 'bob', 'member', 4), ('${ACME}', 'ann', 'owner', 3), ('${BETA}', 'cat', 'owner', 4), ('${ANNS}', 'ann', 'owner', 2), ('${INTERNAL}', 'dora', 'owner', 1)`);
-  db.exec(`INSERT INTO "billingOrganizationInvitations" VALUES ('${TO_ZED}', '${ACME}', 'zed@example.com', 'member', 'ann', ${sent}), ('${TO_ANN}', '${BETA}', 'ann@example.com', 'owner', 'cat', ${sent})`);
+  db.exec(`INSERT INTO "billingOrganizationInvitations" VALUES ('${TO_ZED}', '${ACME}', 'zed@example.com', 'member', 'ann', ${sent}), ('${TO_ANN}', '${BETA}', 'ann@example.com', 'owner', 'cat', ${sent}), ('${TO_INTERNAL}', '${INTERNAL}', 'nobody@example.com', 'member', 'dora', ${sent})`);
   return new QueryDelegate(silent, db, schema);
 }
 
@@ -58,12 +59,19 @@ test('a plain member reads who is in their organization by name, and who is invi
   });
 });
 
+test('a plain member reads their organization’s open invitations apart from its members', /** The whole answer, so another organization's row or a column too many fails. */ async () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(await answer('invitations', viewer('bob'), {organizationId: ACME}))), [
+    {invitationId: TO_ZED, organizationId: ACME, email: 'zed@example.com', role: 'member', invitedBy: 'ann', createdAt: SENT},
+  ]);
+});
+
 test('nobody opens an organization they are not in, and nobody opens the internal one', /** An outsider, an invited account, a demoted dev and the platform owner. */ async () => {
   for (const [who, organizationId] of [
     [viewer('cat'), ACME], [viewer('zed'), ACME], [viewer('root', 'admin'), ACME],
     [viewer('dora'), INTERNAL], [viewer('dora', 'dev'), INTERNAL], [viewer('root', 'admin'), INTERNAL],
   ] as const) {
     assert.equal(await answer('detail', who, {organizationId}), undefined, `${who.userId} ${who.role} ${organizationId}`);
+    assert.deepEqual(await answer('invitations', who, {organizationId}), [], `invitations, ${who.userId} ${who.role} ${organizationId}`);
   }
 });
 
@@ -100,6 +108,7 @@ test('an invitation shows for 7 days, to the person invited and to the organizat
       assert.equal((await answer('received', ctx, {}, sent)).length, shown, `received, ${left} ms left`);
     }
     assert.equal((await answer('detail', viewer('bob'), {organizationId: ACME}, sent)).invitations.length, shown, `detail, ${left} ms left`);
+    assert.equal((await answer('invitations', viewer('bob'), {organizationId: ACME}, sent)).length, shown, `invitations, ${left} ms left`);
   }
 });
 

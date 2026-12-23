@@ -619,20 +619,25 @@ Withdrawing the organization's invitation leaves any WorkOS invitation open. Peo
 ## Live reads (step 3, STA-65)
 
 Zero publishes named columns of `organizations`, `organization_members` and
-`organization_invitations`. Three queries (`services/zero/src/queries.ts`) give the same
+`organization_invitations`. Four queries (`services/zero/src/queries.ts`) give the same
 rows as the two REST reads above:
 
 | Query | Who gets rows | What it returns |
 | --- | --- | --- |
 | `billingOrganizations.usable` | any account | Their organizations, each with their own member row; `internal` for an admin or dev only |
 | `billingOrganizations.detail` | a member, but not of `internal` | One organization, its members by name, and its pending invitations with their email |
+| `billingOrganizations.invitations` | a member, but not of `internal` | One organization's pending invitations with their email |
 | `billingOrganizations.received` | the invited account | The pending invitations sent to their stored email, each with its organization and its sender's name (`inviter`, from `invited_by`) |
 
 `internal` goes by the viewer's stored role. A demotion also changes their permission
 list, so an open tab asks for a new token and Zero runs its queries again
 (`okf/architectures/zero-display-sync.md`).
 
-`detail` and `received` leave out expired invitations by `ORGANIZATION_INVITATION_MS`, which
+The page takes members from `detail` and pending invitations from `invitations`, and shows them once both answer. If
+either cannot answer or is withdrawn, REST gives both. `detail` still returns invitations for tabs opened before
+`invitations` shipped (STA-1061).
+
+`detail`, `invitations` and `received` leave out expired invitations by `ORGANIZATION_INVITATION_MS`, which
 `services/zero/tests/billing-organizations.test.ts` checks against the API's lifetime.
 
 For `received`, the query server reads the viewer's own `users.email`, which is in no

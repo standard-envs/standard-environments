@@ -4,18 +4,20 @@ import { createElement, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { clearPendingWrites, PENDING_WRITE_MS } from "@/lib/pending-writes";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { acceptInvitation, createBillingOrganization, fetchBillingMembers, fetchBillingOrganizations, inviteToOrganization, setMemberRole } from "./organizations-client";
-import { billingFromZero, membersFromZero, useBillingChanges, useBillingMembers, useBillingOrganizations } from "./organizations-hooks";
+import { billingFromZero, billingOrganizationKeys, membersFromZero, useBillingChanges, useBillingMembers, useBillingOrganizations } from "./organizations-hooks";
 
 /** The replica answers each case holds. */
-const replica = vi.hoisted(/** The replica answers each case holds. */ () => ({ detail: undefined as unknown, usable: undefined as unknown, received: undefined as unknown }));
+const replica = vi.hoisted(/** The replica answers each case holds. */ () => ({ detail: undefined as unknown, invitations: [] as unknown, usable: undefined as unknown, received: undefined as unknown }));
 
-vi.mock("@/lib/zero-reads", /** Mock the three organization reads beside the real module. */ async (importOriginal) => ({
+vi.mock("@/lib/zero-reads", /** Mock the four organization reads beside the real module. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
   useZeroUsableOrganizations: /** The organizations this case holds. */ () => replica.usable,
   useZeroReceivedInvitations: /** The invitations this case holds. */ () => replica.received,
   useZeroOrganizationDetail: /** The organization detail this case holds. */ () => replica.detail,
+  useZeroOrganizationInvitations: /** The organization's invitations this case holds. */ () => replica.invitations,
 }));
 vi.mock("./organizations-client", /** Replace the REST calls these cases drive. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("./organizations-client")>()),
@@ -29,6 +31,7 @@ vi.mock("./organizations-client", /** Replace the REST calls these cases drive. 
 
 afterEach(/** Drop writes and timers a case left. */ () => {
   clearPendingWrites();
+  replica.invitations = [];
   vi.useRealTimers();
   vi.resetAllMocks();
 });
@@ -69,30 +72,84 @@ it("lists members by name only and keeps each invitation's email", /** The repli
   const detail = {
     organizationId: "acme", name: "Acme", kind: "shared", createdAt: T0,
     members: [{ ...member("acme", ME, "owner"), user: { displayName: "Me" } }, { ...member("acme", "ghost", "member"), user: null }],
-    invitations: [{ invitationId: "i1", organizationId: "acme", email: "carol@example.test", role: "member", invitedBy: "ann", createdAt: T0 }],
   };
+  const invitations = [{ invitationId: "i1", organizationId: "acme", email: "carol@example.test", role: "member", invitedBy: "ann", createdAt: T0 }];
 
-  const mapped = membersFromZero(detail);
+  const mapped = membersFromZero(detail, invitations);
 
   expect(mapped.members).toEqual([{ userId: ME, displayName: "Me", role: "owner" }, { userId: "ghost", displayName: null, role: "member" }]);
   expect(mapped.invitations).toEqual([{ invitationId: "i1", email: "carol@example.test", role: "member" }]);
 });
 
-/** Acme's replica detail: the viewer as owner and Bob as a member, no invitations. */
+/** Acme's replica detail: the viewer as owner and Bob as a member. */
 const ACME_DETAIL = {
   organizationId: ACME, name: "Acme", kind: "shared", createdAt: T0,
   members: [{ ...member(ACME, ME, "owner"), user: { displayName: "Me" } }, { ...member(ACME, "bob", "member"), user: { displayName: "Bob" } }],
-  invitations: [],
 };
 const CAROL = { invitationId: "inv-2", email: "carol@example.test", role: "member" as const };
 
-/** One fresh query client's provider for a rendered hook. */
-function provider() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+/** One query client's provider for a rendered hook, a fresh one unless *client* is given. */
+function provider(client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
   /** Wrap the hook in the client. */
   function Wrapper({ children }: { children: ReactNode }) { return createElement(QueryClientProvider, { client }, children); }
   return Wrapper;
 }
+
+it("waits for the invitations, then takes members and invitations both from REST when the replica cannot list them", /** One card never mixes the two sources. */ async () => {
+  const fromRest = { members: [{ userId: "cat", displayName: "Cat", role: "owner" as const }], invitations: [CAROL] };
+  vi.mocked(fetchBillingMembers).mockResolvedValue(fromRest);
+  replica.detail = ACME_DETAIL;
+  replica.invitations = ZERO_PENDING;
+  const { result, rerender } = renderHook(/** The members read alone. */ () => useBillingMembers(ACME, true), { wrapper: provider() });
+  expect([result.current.data, result.current.isPending]).toEqual([undefined, true]);
+  expect(fetchBillingMembers).not.toHaveBeenCalled();
+
+  replica.invitations = undefined;
+  rerender();
+
+  await waitFor(() => expect(result.current.data).toEqual(fromRest));
+});
+
+it("reads REST at once when the replica cannot list the members, though the invitations still wait", /** REST gives both, so waiting would only delay the card. */ async () => {
+  const fromRest = { members: [{ userId: "cat", displayName: "Cat", role: "owner" as const }], invitations: [CAROL] };
+  vi.mocked(fetchBillingMembers).mockResolvedValue(fromRest);
+  replica.detail = undefined;
+  replica.invitations = ZERO_PENDING;
+
+  const { result } = renderHook(/** The members read alone. */ () => useBillingMembers(ACME, true), { wrapper: provider() });
+
+  await waitFor(() => expect(result.current.data).toEqual(fromRest));
+});
+
+it.each([
+  ["the members are withdrawn while the invitations wait", { zeroReadRevokedAt: T0 }, ZERO_PENDING],
+  ["the invitations are withdrawn after the members came back", ACME_DETAIL, { zeroReadRevokedAt: T0 }],
+])("hides cached members and asks REST once when %s", /** Either read's withdrawal masks what REST answered before it. */ async (_case, detail, invitations) => {
+  vi.mocked(fetchBillingMembers).mockReturnValue(new Promise(() => {}));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(billingOrganizationKeys.members(ACME), { members: [{ userId: "old", displayName: "Old", role: "owner" }], invitations: [] });
+  replica.detail = detail;
+  replica.invitations = invitations;
+
+  const { result } = renderHook(/** The members read alone. */ () => useBillingMembers(ACME, true), { wrapper: provider(client) });
+
+  await waitFor(() => expect(fetchBillingMembers).toHaveBeenCalledTimes(1));
+  expect(result.current.data).toBeUndefined();
+});
+
+it("asks REST again when the invitations are withdrawn after REST answered for the members", /** The later withdrawal is the boundary, as for plugin cards. */ async () => {
+  const first = { members: [{ userId: "old", displayName: "Old", role: "owner" as const }], invitations: [] };
+  vi.mocked(fetchBillingMembers).mockResolvedValueOnce(first).mockReturnValue(new Promise(() => {}));
+  replica.detail = { zeroReadRevokedAt: Date.now() };
+  const { result, rerender } = renderHook(/** The members read alone. */ () => useBillingMembers(ACME, true), { wrapper: provider() });
+  await waitFor(() => expect(result.current.data).toEqual(first));
+
+  replica.invitations = { zeroReadRevokedAt: Date.now() + 1 };
+  rerender();
+
+  await waitFor(() => expect(fetchBillingMembers).toHaveBeenCalledTimes(2));
+  expect(result.current.data).toBeUndefined();
+});
 
 /** Render Acme's members beside the changes, then invite Carol and let the write's one shot end. */
 async function inviteCarolAndExpire() {
@@ -133,7 +190,7 @@ it("keeps a created organization on screen while REST rereads after its write's 
 });
 
 it("keeps an expired invitation through a replica change to another member", /** Only a change to its own row ends the REST fallback. */ async () => {
-  vi.mocked(fetchBillingMembers).mockResolvedValue({ members: membersFromZero(ACME_DETAIL).members, invitations: [CAROL] });
+  vi.mocked(fetchBillingMembers).mockResolvedValue({ members: membersFromZero(ACME_DETAIL, []).members, invitations: [CAROL] });
   const hook = await inviteCarolAndExpire();
   await waitFor(() => expect(hook.result.current.read.isSuccess).toBe(true));
 

@@ -980,6 +980,13 @@ export const coreQueryDefinitions = {
       .related('invitations', /** Every open invitation, oldest first. */ invitations =>
         invitations.where('createdAt', '>', Date.now() - ORGANIZATION_INVITATION_MS).orderBy('createdAt', 'asc').orderBy('invitationId', 'asc'))
       .one()),
+    // `detail` lists these too, for tabs opened before this query shipped.
+    invitations: defineQuery(billingOrganizationArgs, /** One organization's open invitations, oldest first, for its members alone. */ ({args, ctx}) =>
+      zql.billingOrganizationInvitations.where('organizationId', args.organizationId)
+        .where('createdAt', '>', Date.now() - ORGANIZATION_INVITATION_MS)
+        .whereExists('organization', /** Never the internal one. */ organization => organization.where('kind', '!=', 'internal')
+          .whereExists('members', /** The viewer's own row. */ member => member.where('userId', ctx.userId)))
+        .orderBy('createdAt', 'asc').orderBy('invitationId', 'asc')),
     // Open invitations to the viewer's own email; a viewer with none matches no row, as no invitation's email is empty.
     received: defineQuery(viewerArgs, /** The viewer's invitations, oldest first, each with its organization and sender's name. */ ({ctx}) =>
       zql.billingOrganizationInvitations.where('email', ctx.email ?? '')
