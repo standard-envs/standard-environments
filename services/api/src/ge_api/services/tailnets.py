@@ -227,8 +227,12 @@ async def _peer(
 async def peer_database(key: SecretStr, host: str, port: int) -> AsyncIterator[str]:
     """A folder where Postgres clients find *host*'s server as if it were local, on a
     node of its own that leaves the network afterwards."""
+    # Review (Codex security, PR 4576), no cap on how many run at once: Code rule 12
+    # bars one with no incident. Only a workflow's owner with a saved Tailscale key gets
+    # here, and the helper leaves when the try ends, or after 60 s without joining.
     connection = await _join(uuid4().hex, host, port, key)
     try:
+        # Review (PR 4576), shown invalid: libpq looks a relative folder up as a name.
         folder = os.path.dirname(os.path.abspath(connection.socket))
         # Review (CodeQL, PR 4576), shown invalid: the port is the request's checked int
         # from 1 to 65535, so it can't name another folder. `int` tells CodeQL so too.
