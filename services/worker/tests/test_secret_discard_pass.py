@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from test_plugin_run_activities import FakeGateway, _route_row
 
 from ge_api.db.tables import UserCredential
+from ge_api.services import gateway_activation
 from ge_api.services.api_proxy import SystemResolver
 from ge_api.services.credentials import CredentialForbidden
 from ge_api.services.gateway_cleanup import DISCARD_KEY
@@ -272,7 +273,7 @@ async def test_a_route_moved_to_a_new_gateway_gives_up_its_old_key(
     session.sync_session = Session()
     session.get.return_value = credential
     for step in ("ensure_login_model", "resolve_gateway_api_key"):
-        monkeypatch.setattr(plugin_runs, step, AsyncMock())
+        monkeypatch.setattr(gateway_activation, step, AsyncMock())
     deps: Any = SimpleNamespace(
         gateway=FakeGateway(), byok_enabled=True, store=None, catalogs=None
     )
