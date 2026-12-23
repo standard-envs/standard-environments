@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from typing import Any, Literal
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import HTTPException, status
-from pydantic import BaseModel, ValidationError
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import TraceRun, WorkflowRunEvent
@@ -44,6 +44,25 @@ EventOutcome = Literal[
     "workflow_off",
     "failed",
 ]
+
+
+def _in_utc(when: datetime) -> datetime:
+    """*when* in UTC; Postgres can't be asked for a time that UTC has no date for."""
+    try:
+        return when.astimezone(UTC)
+    except OverflowError:
+        raise ValueError("this time has no date in UTC") from None
+
+
+def _no_nul(text: str) -> str:
+    """Refuse NUL, which Postgres can't compare a name with."""
+    if "\x00" in text:
+        raise ValueError("a run's name can't hold NUL")
+    return text
+
+
+EventTime = Annotated[AwareDatetime, AfterValidator(_in_utc)]
+RunText = Annotated[str, AfterValidator(_no_nul)]
 
 
 class WorkflowEventRun(BaseModel):

@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from pydantic import AwareDatetime, BaseModel, ConfigDict, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
 from ge_api.deps import (
     CurrentUser,
@@ -37,6 +37,8 @@ from ge_api.services.traces import (
 from ge_api.services.workflow_events import (
     EventOutcome,
     EventSearch,
+    EventTime,
+    RunText,
     WorkflowEventsRead,
     read_events,
 )
@@ -136,10 +138,10 @@ async def list_refinement_events(
     session: DbSession,
     refinement: Refinement,
     before: UUID | None = None,
-    run: str = "",
+    run: RunText = "",
     outcome: EventOutcome | None = None,
-    since: Annotated[AwareDatetime | None, Query(alias="from")] = None,
-    until: Annotated[AwareDatetime | None, Query(alias="to")] = None,
+    since: Annotated[EventTime | None, Query(alias="from")] = None,
+    until: Annotated[EventTime | None, Query(alias="to")] = None,
 ) -> WorkflowEventsRead:
     """Up to 50 events older than the event *before*: those of runs with *run* in their
     lane or name, with that *outcome*, `from` one time on and before another."""

@@ -450,13 +450,25 @@ async def test_a_page_after_an_event_that_is_not_here_is_refused(log: Log) -> No
         {"outcome": "made up"},
         {"from": "yesterday"},
         {"to": "2026-12-22T00:00:00"},
+        {"from": "0001-01-01T00:00:00+14:00"},
+        {"to": "9999-12-31T23:59:59-12:00"},
+        {"run": "a\0b"},
     ],
-    ids=["no id", "no outcome", "no time", "no offset"],
+    ids=[
+        "no id",
+        "no outcome",
+        "no time",
+        "no offset",
+        "before any date",
+        "after any date",
+        "no text",
+    ],
 )
 async def test_a_search_that_makes_no_sense_is_refused_without_a_call(
     log: Log, asked: dict[str, str]
 ) -> None:
-    """Break: the values taken as any text, and passed on."""
+    """Break: the values taken as any text and passed on, or one that Postgres can't be
+    given (a NUL, a time UTC has no date for) read as a failure of ours."""
     answer = await log.get(OWNER, LOG, params=asked)
     assert (answer.status_code, log.calls) == (422, [])
 
