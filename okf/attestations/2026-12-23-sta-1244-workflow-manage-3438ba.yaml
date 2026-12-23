@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-1244-workflow-manage"
+  at: "2026-12-23T22:02:51.800611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note body for trace-folder shares, workflow share routes, benchmark sharing, OpenAPI and datasetJson. The branch adds workflow share read/list/email-share UI and routes, keeps benchmark sharing answers, and only widens datasetJson's method type; no relevant claim changed. Full notes not re-read."
+  details: "The changed sources named by impact are services/api/openapi.json, web/rest-inventory.json, services/api/src/ge_api/services/benchmark_sharing.py and web/src/data/dataset-client.ts; the new workflow share behavior is recorded in okf/architectures/trace-data.md."
+- note: "okf/architectures/run-submission.md"
+  by: "agent10/sta-1244-workflow-manage"
+  at: "2026-12-23T22:02:51.800611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note body for trace-folder shares, workflow share routes, benchmark sharing, OpenAPI and datasetJson. The branch adds workflow share read/list/email-share UI and routes, keeps benchmark sharing answers, and only widens datasetJson's method type; no relevant claim changed. Full notes not re-read."
+  details: "The changed sources named by impact are services/api/openapi.json, web/rest-inventory.json, services/api/src/ge_api/services/benchmark_sharing.py and web/src/data/dataset-client.ts; the new workflow share behavior is recorded in okf/architectures/trace-data.md."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent10/sta-1244-workflow-manage"
+  at: "2026-12-23T22:02:51.800611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note body for trace-folder shares, workflow share routes, benchmark sharing, OpenAPI and datasetJson. The branch adds workflow share read/list/email-share UI and routes, keeps benchmark sharing answers, and only widens datasetJson's method type; no relevant claim changed. Full notes not re-read."
+  details: "The changed sources named by impact are services/api/openapi.json, web/rest-inventory.json, services/api/src/ge_api/services/benchmark_sharing.py and web/src/data/dataset-client.ts; the new workflow share behavior is recorded in okf/architectures/trace-data.md."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent10/sta-1244-workflow-manage"
+  at: "2026-12-23T22:02:51.800611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note body for trace-folder shares, workflow share routes, benchmark sharing, OpenAPI and datasetJson. The branch adds workflow share read/list/email-share UI and routes, keeps benchmark sharing answers, and only widens datasetJson's method type; no relevant claim changed. Full notes not re-read."
+  details: "The changed sources named by impact are services/api/openapi.json, web/rest-inventory.json, services/api/src/ge_api/services/benchmark_sharing.py and web/src/data/dataset-client.ts; the new workflow share behavior is recorded in okf/architectures/trace-data.md."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent10/sta-1244-workflow-manage"
+  at: "2026-12-23T22:02:51.800611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note body for trace-folder shares, workflow share routes, benchmark sharing, OpenAPI and datasetJson. The branch adds workflow share read/list/email-share UI and routes, keeps benchmark sharing answers, and only widens datasetJson's method type; no relevant claim changed. Full notes not re-read."
+  details: "The changed sources named by impact are services/api/openapi.json, web/rest-inventory.json, services/api/src/ge_api/services/benchmark_sharing.py and web/src/data/dataset-client.ts; the new workflow share behavior is recorded in okf/architectures/trace-data.md."
+- note: "okf/architectures/live-events.md"
+  by: "agent10/sta-1244-workflow-manage"
+  at: "2026-12-23T22:02:51.800611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note body for trace-folder shares, workflow share routes, benchmark sharing, OpenAPI and datasetJson. The branch adds workflow share read/list/email-share UI and routes, keeps benchmark sharing answers, and only widens datasetJson's method type; no relevant claim changed. Full notes not re-read."
+  details: "The changed sources named by impact are services/api/openapi.json, web/rest-inventory.json, services/api/src/ge_api/services/benchmark_sharing.py and web/src/data/dataset-client.ts; the new workflow share behavior is recorded in okf/architectures/trace-data.md."
+- note: "okf/architectures/task-qa.md"
+  by: "agent10/sta-1244-workflow-manage"
+  at: "2026-12-23T22:02:51.800611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note body for trace-folder shares, workflow share routes, benchmark sharing, OpenAPI and datasetJson. The branch adds workflow share read/list/email-share UI and routes, keeps benchmark sharing answers, and only widens datasetJson's method type; no relevant claim changed. Full notes not re-read."
+  details: "The changed sources named by impact are services/api/openapi.json, web/rest-inventory.json, services/api/src/ge_api/services/benchmark_sharing.py and web/src/data/dataset-client.ts; the new workflow share behavior is recorded in okf/architectures/trace-data.md."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent10/sta-1244-workflow-manage"
+  at: "2026-12-23T22:02:54.439034Z"
+  kind: reread
+  status: pass
+  method: "Read rest-inventory lines 23 and 105-112 against the generated openapi/rest-inventory check; read ADR-0038 decision items 43-55 and custom-benchmarks lines 332-334 against share_accounts.resolve_share_account and benchmark_sharing.grant_benchmark. The generator check passes; exact-email 422 and grant answers and share dialog behavior are unchanged; unrelated sections not re-read."
+  details: "The new workflow share GET/POST routes appear in the inventory generated by pnpm rest-inventory; benchmark sharing by email still uses the same answers after the helper extraction."
+- note: "okf/adrs/adr-0038-share-suggestions-from-organization.md"
+  by: "agent10/sta-1244-workflow-manage"
+  at: "2026-12-23T22:02:54.439034Z"
+  kind: reread
+  status: pass
+  method: "Read rest-inventory lines 23 and 105-112 against the generated openapi/rest-inventory check; read ADR-0038 decision items 43-55 and custom-benchmarks lines 332-334 against share_accounts.resolve_share_account and benchmark_sharing.grant_benchmark. The generator check passes; exact-email 422 and grant answers and share dialog behavior are unchanged; unrelated sections not re-read."
+  details: "The new workflow share GET/POST routes appear in the inventory generated by pnpm rest-inventory; benchmark sharing by email still uses the same answers after the helper extraction."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent10/sta-1244-workflow-manage"
+  at: "2026-12-23T22:02:54.439034Z"
+  kind: reread
+  status: pass
+  method: "Read rest-inventory lines 23 and 105-112 against the generated openapi/rest-inventory check; read ADR-0038 decision items 43-55 and custom-benchmarks lines 332-334 against share_accounts.resolve_share_account and benchmark_sharing.grant_benchmark. The generator check passes; exact-email 422 and grant answers and share dialog behavior are unchanged; unrelated sections not re-read."
+  details: "The new workflow share GET/POST routes appear in the inventory generated by pnpm rest-inventory; benchmark sharing by email still uses the same answers after the helper extraction."
