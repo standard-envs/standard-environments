@@ -72,8 +72,8 @@ NOT_PUBLIC = (
     "be looked up. Check the name. For a private machine, use its Tailscale name and a "
     "Tailscale key."
 )
-#: The same for a closed port, silence and a server that is no Postgres, so that saving
-#: a connection tells nobody which ports a machine has open.
+#: The same for a closed port, silence and a server that is no Postgres, so the words
+#: don't tell these three apart. The time an answer takes still can.
 NO_ANSWER = (
     "Couldn't connect to a Postgres server at this address and port. Check both, that "
     "the server is on, accepts connections and takes a password for this login, and "

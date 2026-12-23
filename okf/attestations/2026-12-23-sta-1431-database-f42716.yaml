@@ -257,3 +257,24 @@
   status: pass
   method: "Read the TM-40 row after the edit, against job_database in services/workflow_databases.py and the text of STA-1384, which asks for what the new sentence requires. The rest of the note was not read again."
   details: "STA-1431: TM-40 names one more condition before the routes are switched on: the database's password and the Tailscale key stay out of the agents' containers."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1431-connection"
+  at: "2026-12-23T22:56:15.102947Z"
+  kind: reread
+  status: pass
+  method: "Read decision 17 whole after the edit, against job_database, _refusal and _sentence in services/workflow_databases.py. The other decisions were not read again."
+  details: "STA-1431: a job may ask again, and the shared sentence hides only which of three causes it was; the time an answer takes can still tell."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1431-connection"
+  at: "2026-12-23T22:56:16.914572Z"
+  kind: reread
+  status: pass
+  method: "Read the ge-tailnet paragraph after the edit, against scripts/tailnet/main.go and the key's check in routers/settings.py. The rest of the note was not read again."
+  details: "STA-1431: the helper prints a word for a key that opens no network and for an unknown machine, and none for one that is known and does not answer."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1431-connection"
+  at: "2026-12-23T22:56:18.729441Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-40 row's sentence on what is sent out after the edit, against job_database in services/workflow_databases.py and Tailscale's page on auth keys. The rest of the note was not read again after the move onto main."
+  details: "STA-1431: a Tailscale key sent out works until it is revoked or expires, not until it is changed in Settings."

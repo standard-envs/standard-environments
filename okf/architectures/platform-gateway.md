@@ -213,8 +213,8 @@ Each request keeps its own headers and cookies. The last lease closes the pool.
 The last stream releases its lease and an idle node disconnects after a minute.
 The same helper tries a workflow's team database before it is saved (STA-1431,
 `peer_database` in `services/api/src/ge_api/services/tailnets.py`), on a node of its own
-that leaves as soon as the try is over. When it cannot reach the peer it prints one word:
-`join` if the key opened no network, `peer` if the network shows no such machine.
+that leaves as soon as the try is over. It prints `join` if the key opened no network and
+`peer` if the network shows no such machine.
 [ADR-0040](../adrs/adr-0040-cli-api-proxy.md) covers the boundary.
 
 The worker prepares a separate `kind="team"` grant for each proxy seat

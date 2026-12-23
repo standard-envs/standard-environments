@@ -344,7 +344,7 @@ another: every job's machine runs as the same Google account.
     maps each to the app's name, and draws nothing for one it can't name.
 
 17. **A job opens the team database itself.** A workflow's owner may save one Postgres
-    connection for the workflow, and another for any of its lanes. A job asks once and gets
+    connection for the workflow, and another for any of its lanes. A job asks for it and gets
     the one for the run it was admitted for: the run's own lane decides, and the workflow's
     connection serves every lane without one. The round's lane says which settings apply
     and has no part in this, because the rows belong to the run. A job names neither a run
@@ -368,12 +368,13 @@ another: every job's machine runs as the same Google account.
 
     The app logs in once before it keeps a connection. It looks a public name up once,
     refuses it unless every address is a public one, and connects to those addresses. A
-    closed port, silence and a server that isn't Postgres get the same sentence, so that
-    saving a connection tells nobody which ports a machine has open. A server whose TLS is
-    older than 1.2, or that wants Kerberos or OAuth and no password, shares it. No TLS, a
-    certificate that does not fit and a refused login have a sentence each. The one for a
-    login names every cause, since the driver does not say which it was and the server
-    writes in its own language. None holds the server's words, the address or the login.
+    closed port, silence and a server that isn't Postgres get the same sentence, so the
+    words don't tell these three apart. The time an answer takes still can. A server whose
+    TLS is older than 1.2, or that wants Kerberos or OAuth and no password, gets the same
+    sentence. No TLS, a certificate that does not fit and a refused login have a sentence
+    each. The one for a login names every cause, since the driver does not say which it was
+    and the server writes in its own language. None holds the server's words, the address
+    or the login.
 
     The password goes to the vault and never comes back to a page. It has to be typed again
     for every change, since one kept from before would go to whatever server the new address
