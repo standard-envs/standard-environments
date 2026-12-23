@@ -5,7 +5,7 @@ import { useCallback, useContext, useEffect, useMemo, useSyncExternalStore } fro
 import { qaRequest, type QaAnalyzeSelection, type QaContext } from "./task-qa-client";
 import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary, type BenchmarkLeaderboardPage } from "./custom-benchmark-leaderboard";
-import { EVERY_MODEL_GROUP, fetchModelGroupPage, modelGroupKey, modelGroupScopes, type ModelGroupPage } from "./leaderboard-model-groups";
+import { fetchEveryModelGroup, modelGroupKey, modelGroupScopes, type ModelGroupPage } from "./leaderboard-model-groups";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { ViewShown } from "@/lib/page-reads";
@@ -183,7 +183,7 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, open
     ...(draft ? {staleTime: 0} : {}),
     enabled: enabled && Boolean(benchmarkId && needsPage) && !resolvingGroup,
     queryFn: /** Resolve the current partition and any rows left pending by Metrics. */ ({ signal }): Promise<BenchmarkLeaderboardPage | ModelGroupPage> => models
-      ? fetchModelGroupPage("custom", benchmarkId!, "custom", 0, [], signal, EVERY_MODEL_GROUP) : fetchBenchmarkLeaderboard(benchmarkId!, { groupId: effectiveGroupId, partitionId: navigation.partitionId, revision: null, offset, signal }),
+      ? fetchEveryModelGroup("custom", benchmarkId!, "custom", signal) : fetchBenchmarkLeaderboard(benchmarkId!, { groupId: effectiveGroupId, partitionId: navigation.partitionId, revision: null, offset, signal }),
     retry: false,
     refetchOnWindowFocus: false,
   });

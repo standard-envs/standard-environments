@@ -2057,9 +2057,11 @@ names and default lineup. It carries no trials, so Task QA previews, SE Analyze 
 wait for a REST answer, which replaces it. A viewer Zero holds no page for waits for REST,
 and a REST failure or refusal hides the board until REST answers. On a custom
 benchmark, [Task QA](task-qa.md) finishes a lineup left before the REST rows arrive, as it
-does under Standard. Analyze reads up to 500 model groups at once, from Zero and from REST,
-while the Leaderboard tab pages them 50 at a time. If a custom benchmark's saved lineup names a
-group the stored page lacks, "Load the remaining pages" shows until REST answers. In both groupings, custom
+does under Standard. Analyze reads every saved model group: whole from Zero's stored page, and
+from REST in pages of 500 until it has `total` (`fetchEveryModelGroup`). If a rebuild replaces
+the page between two reads, the read starts over. The Leaderboard tab pages them 50 at a time.
+If a custom benchmark's saved lineup names a group the stored page lacks, "Load the remaining
+pages" shows until REST answers. In both groupings, custom
 SE Analyze shows a launch control to an operator or to the submitter of every run the row
 pools, including the runs behind graded attempts from incomplete rounds. Mixed or unknown
 submitters withhold the launch control. Authorized report controls use the report's own

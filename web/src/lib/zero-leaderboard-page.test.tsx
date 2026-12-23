@@ -663,7 +663,7 @@ const SETUP = "22222222-2222-4222-8222-222222222222";
 it.each([
   ["a table's read to its 50-row page", {}, 50, 50, 0],
   ["a later offset to the rows left", { offset: 50 }, 50, 1, 50],
-  ["a read naming a limit to that many rows", { limit: 500 }, 500, 51, 0],
+  ["nothing off a read that asks for every row", { limit: Infinity }, Infinity, 51, 0],
 ])("cuts %s", (_name, cut, limit, shown, first) => {
   const row = { page: { items: Array.from({ length: 51 }, (_, i) => i), limit: 51 }, pageOrders: {}, scoresUpdating: false, scoresStale: false, computedAt: 1000 };
   const page = pageForRead(row, cut)!;

@@ -100,9 +100,6 @@ export async function saveModelGroupSettings(ownerKind: GroupOwnerKind, ownerId:
   return modelGroupSettingsSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "/settings"), { method: "PUT", body: JSON.stringify(settings) }));
 }
 
-/** Analyze and Task QA read every saved group at once, up to the API's largest page (`max_page_size`). */
-export const EVERY_MODEL_GROUP = 500;
-
 // These pages stay in memory with every benchmark read.
 // The shared query client holds them, and the API admits one read per user and four per process.
 /** Read every saved group with completed rounds, partial coverage and original evidence. */
@@ -110,6 +107,20 @@ export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: st
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (sort.length) params.set("sort", sort.join(","));
   return modelGroupPageSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "", params), { signal }));
+}
+
+/** Read every saved group for Analyze and Task QA, following `total` in the API's largest pages (`max_page_size`).
+ *  Pages of two calculations never mix: a page replaced between reads starts the read over. */
+export async function fetchEveryModelGroup(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, signal?: AbortSignal): Promise<ModelGroupPage> {
+  const page = await fetchModelGroupPage(ownerKind, ownerId, audience, 0, [], signal, 500);
+  const items = [...page.items];
+  while (items.length < page.total) {
+    const next = await fetchModelGroupPage(ownerKind, ownerId, audience, items.length, [], signal, 500);
+    if (next.revision !== page.revision || next.computed_at !== page.computed_at) return fetchEveryModelGroup(ownerKind, ownerId, audience, signal);
+    if (!next.items.length) break;
+    items.push(...next.items);
+  }
+  return { ...page, items, limit: Math.max(page.limit, items.length) };
 }
 
 /** Preview unsaved membership and rules without changing either saved leaderboard. */

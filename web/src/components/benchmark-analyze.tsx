@@ -15,7 +15,7 @@ import { CardChoices } from "@/components/analyze-board/card-choices";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
 import { GroupingControl, ModelGroupControls, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
-import { EVERY_MODEL_GROUP, fetchModelGroupPage, modelGroupKey, modelGroupScopes, type ModelGroupPage } from "@/data/leaderboard-model-groups";
+import { fetchEveryModelGroup, modelGroupKey, modelGroupScopes, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
 import { buildExport } from "@/data/analysis-export";
 import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
@@ -655,7 +655,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     scope: hashKey(modelPageKey), selection: settingsId, enabled: modelRows, eligible: true, hasRow: false });
   const modelPage = maskRefusedQueryResult(client, modelPageKey, useQuery({
     queryKey: modelPageKey,
-    queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal, EVERY_MODEL_GROUP),
+    queryFn: ({ signal }) => fetchEveryModelGroup(ownerKind, source.id, grouping.audience, signal),
     enabled: readModelRows, refetchOnWindowFocus: false,
   }));
   // Metrics opens from the setup's stored page while REST gathers its rows' trials, as Standard's `split` does;
@@ -663,7 +663,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Review finding (`modelPage.data` readers go empty while the board shows) shown invalid: Metrics reads it
   // for the Task QA handoff, which must wait, and the group list's effort names, which waited before too.
   const storedRefused = useQueryScopeAccessRefused(modelGroupScopes.page(modelOwnerKey));
-  const modelSplit: ModelGroupPage | undefined = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: custom ? "benchmark" : "dataset", limit: EVERY_MODEL_GROUP },
+  const modelSplit: ModelGroupPage | undefined = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: custom ? "benchmark" : "dataset", limit: Infinity },
     modelBoardShown && modelPage.isPending && !modelPage.errorUpdateCount && !storedRefused).page;
   // Subscribed with the summary, so the ready that releases the summary already covers this page.
   // Completion can arrive before the definition read's Building response.
@@ -676,8 +676,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     modelSubjects && modelDefinitionSubject(ownerKind, source.id, identity.userId ?? "", grouping.audience),
     (modelSubjects || awaitingSetup) && liveSubject.leaderboard(source.id),
   ], modelPageKey);
-  // Review (PR 1446, groups past the first page): this reads up to `EVERY_MODEL_GROUP` groups; production's
-  // only setup held 5 groups on 2026-11-03, so every saved group is on it.
+  // Review (PR 1446, groups past the first page): both reads hold every saved group, however many pages REST takes.
   // Task QA and GE Analyze name a model group by its id; the stored board names one by a short key, its saved name and `group_id`.
   // Review (PR 1446, duplicate names): a name maps to one id because validate_model_settings refuses
   // case-folded repeats in a setup at every save route; production held 5 groups, 0 repeats, on 2026-11-03.

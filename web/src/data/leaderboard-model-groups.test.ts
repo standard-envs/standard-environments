@@ -3,7 +3,7 @@ import { pageSchema, fetchBenchmarkLeaderboard } from "./custom-benchmark-leader
 import { roundWire } from "./custom-benchmark-rounds.test-support";
 import { leaderboardConfigurationWireSchema } from "./dataset-client";
 import { GROUP_OWNERS } from "./leaderboard-group-owners";
-import { fetchModelGroupPage, fetchModelGroupSettings, modelGroupSettingsSchema, previewModelGroups, saveModelGroupSettings, type ModelGroupSettings, type ModelGroupWrite } from "./leaderboard-model-groups";
+import { fetchEveryModelGroup, fetchModelGroupPage, fetchModelGroupSettings, modelGroupSettingsSchema, previewModelGroups, saveModelGroupSettings, type ModelGroupSettings, type ModelGroupWrite } from "./leaderboard-model-groups";
 import { apiUrl } from "./test-support";
 
 // Captured from the isolated API's preview before this model has any runs.
@@ -228,6 +228,34 @@ it("preserves a populated model row's existing configuration transform", /** Com
     items: [{ ...expected.items[0], model_group_id: placeholder.model_group_id, model_group_name: placeholder.model_group_name }],
   });
   expect(result.items[0].configuration).toMatchObject({ modelParameters: { temperature: 0.7 }, modelLoadSettings: { args: ["--local"] }, judges: [{ backend: "task_default", model: "task_default", effort: "provider_default", modelQuantization: null, trialCount: 3 }] });
+});
+
+/** Serve *total* saved groups, cut to 500 rows a page as the API cuts them; *stamp* dates each read's calculation. */
+function serveGroups(total: number, stamp: (read: number) => string = () => "2026-12-23T18:00:00Z") {
+  const rows = Array.from({ length: total }, (_, i) => ({ ...placeholder, model_group_id: `11111111-0000-4000-8000-${String(i).padStart(12, "0")}`, model_group_name: `Group ${i}` }));
+  const offsets: number[] = [];
+  vi.stubGlobal("fetch", vi.fn(/** Answer the asked page. */ async (url: string) => {
+    const asked = new URL(url, "http://localhost").searchParams, offset = Number(asked.get("offset")), limit = Math.min(Number(asked.get("limit")), 500);
+    offsets.push(offset);
+    return Response.json({ ...pageFields, total, offset, limit, computed_at: stamp(offsets.length), items: rows.slice(offset, offset + limit), incomplete: [] });
+  }));
+  return { offsets, names: rows.map((row) => row.model_group_name) };
+}
+
+it.each([[50, [0]], [500, [0]], [501, [0, 500]]])("reads all %i saved groups in as few pages as the API allows", async (total, reads) => {
+  const { offsets, names } = serveGroups(total);
+  const page = await fetchEveryModelGroup("custom", "many", "custom");
+  expect(page.items.map((row) => row.model_group_name)).toEqual(names);
+  expect(offsets).toEqual(reads);
+  expect(page.limit).toBeGreaterThanOrEqual(total);
+});
+
+it("starts over when a new calculation replaces the page between two reads", async () => {
+  const { offsets, names } = serveGroups(501, (read) => read === 1 ? "2026-12-23T18:00:00Z" : "2026-12-23T18:05:00Z");
+  const page = await fetchEveryModelGroup("custom", "many", "custom");
+  expect(offsets).toEqual([0, 500, 0, 500]);
+  expect(page.computed_at).toBe("2026-12-23T18:05:00Z");
+  expect(page.items.map((row) => row.model_group_name)).toEqual(names);
 });
 
 it("rejects model rows missing their stable group id", /** Require identity in both collections across custom, public and personal transports. */ async () => {

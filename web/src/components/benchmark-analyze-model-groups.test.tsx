@@ -600,7 +600,7 @@ it("keeps a ticked model group with no attempts in the handoff Task QA finishes"
 it.each([
   ["another revision", { revision: "sha256:later" }],
   ["a building page", { building: true }],
-  ["a group missing", { items: modelPage().items.slice(1) }],
+  ["a group missing", { items: modelPage().items.slice(1), total: 1 }],
   ["fewer attempts than it counts", { items: modelPage().items.map((row) => ({ ...row, evidence_count: row.evidence.length + 1 })) }],
 ])("leaves an early model handoff unresolved when Task QA reads %s", async (_label, change) => {
   window.history.replaceState(null, "", "/?view=analyze");
