@@ -96,6 +96,8 @@ Known limit: two agents on one saved login each hold a copy. If one CLI renews i
 
 The hub and every agent run in the task's own `main` container, which Harbor starts as for any other task. Sidecars, network rules, the workdir and the grader are therefore those of an ordinary run, and we keep no launcher, image or container layout of our own. Each agent has its own home, temp folder and log folder, so two agents on the same CLI, or on two versions of it, do not mix. The rest is shared: the workdir, the ports, and `/tmp` in the agents' own shells. A member's own container image from the older team form has no effect.
 
+Harbor saves what changed in the container with the trial. The homes, sign-ins, CLIs, the hub program and its secrets are left out; the message board is saved.
+
 ## No protection between agents
 
 All agents of a team run as the same user. An agent can therefore read another agent's files, its login and its token for the message board, and could send a message in its name. Where a task's agents run as root, an agent can also read the hub's own secrets. This is accepted, and nothing guards against it: the agents of one team work for one task and one owner, and a recorded message shows whose token sent it, not who did. A finished trial's files are cleaned of every agent's keys, as they are for a single agent.

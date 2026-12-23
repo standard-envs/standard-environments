@@ -1456,7 +1456,7 @@ async def test_a_native_key_runs_with_or_without_an_upstream(
 
 
 @pytest.mark.parametrize("approved", [True, False], ids=["hub", "plain"])
-@pytest.mark.parametrize("change", ["missing", "script", "binding", "route"])
+@pytest.mark.parametrize("change", ["missing", "script", "binding", "route", "count"])
 async def test_reject_incomplete_or_changed_seat_before_mint(
     monkeypatch: pytest.MonkeyPatch, change: str, approved: bool
 ) -> None:
@@ -1468,6 +1468,8 @@ async def test_reject_incomplete_or_changed_seat_before_mint(
         attempt.grants[0].seat_name = "script"
     elif change == "binding":
         attempt.grants[0].binding = None
+    elif change == "count":
+        attempt.lineup.n_seats += 1
     else:
         binding = attempt.grants[0].binding
         assert binding is not None

@@ -8,6 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from ge_api.routers import team_plans
+from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.task_tree import TaskTreeNotFound
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.config import GcpBatchSettings
@@ -489,6 +490,26 @@ async def test_the_preview_shows_the_machine_an_ordinary_launch_takes(
     assert shown is not None
     assert shown.machine_type == machine
     assert harness.batch.requests[0].machine_type == machine
+
+
+async def test_a_compose_file_too_large_to_read_leaves_the_tasks_own_size(
+    monkeypatch, bundle_storage
+):
+    """The preview neither reads such a file nor refuses the task over it."""
+    entries = []
+    for path, data in (
+        ("environment/docker-compose.yaml", SIDECAR.ljust(MAX_FILE_BYTES + 1, b"#")),
+        ("task.toml", b'[task]\nname="a/b"\n' + SIZED + TEAM),
+    ):
+        blob = await bundle_storage.put_bytes(data)
+        entries.append(LayerEntry(path=path, digest=blob.digest, size=blob.size_bytes))
+    manifest = await bundle_storage.put_bytes(encode_layer_manifest(tuple(entries)))
+    task = uuid4()
+    access = AsyncMock(return_value={task: manifest.digest})
+    monkeypatch.setattr(team_plans, "read_visible_task_digests", access)
+    body = team_plans.TeamPlanRequest(tasks={task: team_plans.SeatChoices()})
+    plan = await plan_tasks_without_prices(body, object(), AsyncMock(), bundle_storage)
+    assert plan.tasks[task].compute.machine_type == "e2-standard-2"
 
 
 async def test_preview_prices_only_identified_gateway_models(
