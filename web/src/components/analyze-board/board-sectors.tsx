@@ -147,6 +147,8 @@ export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; 
 
 /** The axes the marks card offers: each with a strong or weak mark. Marks stored before the shuffle test come from a bootstrap
     that marked chance too, so a board without `shuffled_marks` has none until it is rebuilt. */
+// Review finding (a mark for a run group outside `order` would draw an empty table) does not hold: `analyze_stats` builds
+// the marks from the same keys it writes as `configurations`, and `m.order` is all of them.
 export const markedAxes = (v: View) => (v.m.d.shuffled_marks ? (v.m.d.sectors?.axes ?? []).filter((a) => a.marks.some((m) => m.mark)) : []);
 
 /** Per run group, the sectors where its reward is above or below its own other tasks, past the correction. */

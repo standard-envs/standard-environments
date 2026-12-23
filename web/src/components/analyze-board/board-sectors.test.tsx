@@ -115,6 +115,8 @@ it("keeps the marks card's axis switch when both axes have a mark", () => {
   const buttons = within(screen.getByRole("group", { name: "Axis" })).getAllByRole("button");
   expect(buttons.map((b) => b.textContent)).toEqual(["Domain", "Capability"]);
   fireEvent.click(buttons[1]);
+  // Review finding (a switch that left the table on the first axis would pass) does not hold: `aria-pressed`
+  // reads the axis drawn, not the one clicked, so this fails then.
   expect(buttons[1].getAttribute("aria-pressed")).toBe("true");
 });
 
