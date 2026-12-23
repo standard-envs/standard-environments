@@ -318,8 +318,9 @@ For Grok terminal 2.0.25, `se workflow connect <id> --cli grok` merges nine hook
 modifying other hook files. Installed hooks keep the Python, `se` package and user
 package folder that `connect` ran with (`hook_command("grok")`), and reconnecting
 updates existing entries in place via `is_hook_command(command, "grok")` (stripping a
-trailing `--wait` on `SessionEnd` or `--capture-pos` on `UserPromptSubmit` before
-matching). `UserPromptSubmit` adds `--capture-pos`: `_entry.py` reads the prompt
+trailing `--wait` or `--capture-pos` where installed before matching).
+`UserPromptSubmit`, `Stop`, `StopCancelled` and `StopFailure` add `--capture-pos`.
+For those events `_entry.py` reads the hook
 payload from stdin, measures the confined transcript byte size via `POS_CAPTURE`
 before detaching (0 when the file is absent), and pipes the payload with `--pos <n>`
 to `ge_cli._workflow_upload` (which applies `--pos` to the wake key named by
@@ -345,12 +346,26 @@ cursor and marks save atomically in `_advance`, `pending`, and `reset_position`,
 deleting unjoined results on `SessionEnd` only when no batch is
 pending), and excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]`
 entry per `UserPromptSubmit` (with its `promptId` when Grok sends one), closed by `Stop` on the latest earlier open entry (requiring
-at least one entry per prompt across any run of adjacent user records, holding an
+one entry per adjacent prompt when marks lack exact positions, holding an
 unmarked trailing user record or run until its hook arrives, another turn follows, or session
 end, and rechecking switches after reading the transcript). A session that ends while
 tracing is off, or is killed before confirmation, keeps its masked results on disk
 until resumed with tracing on. Sub-agents were not observed
 and are not tracked.
+
+After an early cancellation or `/rewind`, Grok can replace a suffix before the next
+submit. The reader checks the last saved prompt's digest through its replies and
+walks back on a mismatch. It resumes at the first changed prompt, drops removed
+marks and rebuilds the cursor and adjacent user count together. Uploaded steps stay.
+For a changed pending batch it sends an empty batch to recover server counters and
+keeps the acknowledged prefix. Older rows gain digests on read. A submit behind
+the old cursor can reveal a cut before then, but an earlier rewrite can go unseen.
+A submit fingerprint ties a mark to its user line. After a switch, a new mark at the
+file end waits for another record, a stop or session end. Without matching text
+it cannot release that final prompt. If a switch follows a stop that recorded
+no bytes beyond the user line or no size, an apparent continuation can belong to
+an identical private replacement. The reader withholds that reply unless it already
+included a reply to the saved prompt in a batch before the switch.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook

@@ -34,11 +34,14 @@ from ge_cli_core.grok_session import (
     GrokTurnEntry,
     extract_grok_call_ids,
     format_grok_tool_result,
+    grok_prompts,
+    last_grok_user_run,
     project_grok_session,
     record_turn_event,
 )
 from ge_cli_core.harbor.safe_read import (
     ConfinedReadRefusedError,
+    open_confined_bytes,
     read_confined_text,
     resolve_chosen_root,
 )
@@ -958,9 +961,17 @@ def _grok_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         "files": files,
         "ts": _grok_event_ts(event),
     }
+    if wake_kind == "Stop":
+        wake["pos"] = None
     if wake_kind == "UserPromptSubmit":
         wake["pos"] = _grok_file_size(root, files.get(name))
         wake["prompt"] = event.get("promptId")
+        prompt = event.get("prompt")
+        wake["fingerprint"] = (
+            hashlib.sha256(prompt.encode()).hexdigest()
+            if isinstance(prompt, str)
+            else ""
+        )
     return AcceptedHook(
         root=root,
         file=root / files.get(name, ""),
@@ -1093,6 +1104,144 @@ def _grok_note_wake(lead: Session, event: dict[str, Any]) -> None:
     record_turn_event(lead.row, event)
 
 
+def _grok_checkpoint(session: Session, end: int, step_ends: list[int]) -> None:
+    """Fingerprint each consumed prompt through its replies, including pending steps."""
+    if session.read_window is None:
+        return
+    row = session.row
+    start, data = session.read_window
+    prompts = grok_prompts(data[: end - start], start)
+    prior = row.get("grok_spans", [])
+    visible = {pos for pos, replied, _, _ in prior if replied}
+    spans = [span for span in prior if span[0] < start]
+    for i, (pos, user_end, _) in enumerate(prompts):
+        stop = prompts[i + 1][0] if i + 1 < len(prompts) else end
+        digest = hashlib.sha256(data[pos - start : stop - start]).hexdigest()
+        # A server rewind may replay replies projected before a later switch.
+        replied = pos in visible or any(user_end < s <= stop for s in step_ends)
+        spans.append([pos, replied, stop, digest])
+    for i, mark in enumerate(row.get("grok_marks", [])):
+        if isinstance(mark, list) and mark[0] < end:
+            row["grok_marks"][i] = mark[0]
+    row.update(grok_spans=spans, grok_step_ends=step_ends)
+
+
+def _grok_changed(row: dict[str, Any], start: int, data: bytes) -> int | None:
+    """Find a replaced prompt, including a resubmit with identical text."""
+    spans = row.get("grok_spans", [])
+    offset = row["offset"]
+    pending = row.get("pending") or {}
+    end = offset + pending.get("consumed", 0)
+    shortened = offset + pending.get("length", 0) > start + len(data)
+    turns = row.get("turns", [])
+    marks = row.get("grok_marks", [])
+    pairs = list(zip(turns, marks, strict=False))
+    new = {e[0]: e[1] for e, m in pairs if isinstance(m, str) and e[0] < end}
+    if new and min(new) < start:
+        return min(new)  # Recheck with the earlier prompts in view.
+    if not spans:
+        if new:
+            return min(new)
+        if start + len(data) < end:
+            return min((row.get("carried") or {}).get("last_user_pos", 0), len(data))
+        return end if shortened else None
+    resubmitted = {
+        m for e, m in pairs if isinstance(m, int) and m in new and new[m] > e[1]
+    }
+    cut = None
+    for pos, _, stop, digest in reversed(spans):
+        if pos < start:
+            break
+        if (
+            pos in resubmitted
+            or hashlib.sha256(data[pos - start : stop - start]).hexdigest() != digest
+        ):
+            cut = pos
+        elif cut is None and not resubmitted:
+            break
+    return end if shortened and cut is None else cut
+
+
+def _grok_recover(session: Session, target: Destination, data: bytes, cut: int) -> None:
+    """Restart at surviving bytes with the acknowledged step numbers."""
+    from ge_cli import _workflow_state as state
+
+    row = session.row
+    offset = min(row["offset"], cut)
+    batch, step = row["last_batch"], row["last_step_id"]
+    if row.get("pending"):
+        batch, step, _ = session.recover_receipt(target)
+    reset = state.reset_time(target.periods)
+    if step < row["base_step"]:
+        offset = 0
+    elif row.get("pending") and reset is not None and reset != row.get("reset"):
+        offset = cut
+    elif step > row["base_step"]:
+        ends = row.get("grok_step_ends", [])
+        if ends:
+            offset = min(cut, ends[min(step - row["base_step"], len(ends)) - 1])
+    run = last_grok_user_run(data[:offset], 0)
+    prompts = grok_prompts(data[:offset], 0)
+    carried = dict(last_user_pos=prompts[-1][0], user_run=list(run)) if run else None
+    row.update(
+        offset=offset,
+        carried=carried,
+        base_step=step,
+        last_step_id=step,
+        pending=None,
+        last_batch=batch,
+    )
+    if row.get("stopped", {}).get(row["session"]) is not None:
+        row["stopped"].pop(row["session"])
+    _grok_checkpoint(session, offset, [])
+
+
+def _grok_bind_marks(
+    session: Session, periods: TracingPeriods, cut: int | None
+) -> None:
+    """Bind queued submit fingerprints to user records and retire removed bindings."""
+    assert session.read_window is not None
+    start, data = session.read_window
+    row = session.row
+    prompts = grok_prompts(data, start)
+    turns = row.get("turns", [])
+    marks = row.get("grok_marks", [None] * len(turns))
+    kept, bound = [], []
+    for entry, mark in zip(turns, marks, strict=True):
+        pos = entry[0]
+        # A held record can disappear before it ever reaches the checkpoint.
+        if isinstance(mark, list):
+            mark = mark[1]
+        if isinstance(mark, int):
+            if cut is not None and mark >= cut:
+                continue
+        else:
+            if cut is not None and mark is None and pos >= cut:
+                continue
+            matches = [p for p in prompts if p[0] <= pos <= p[1]]
+            match = next(
+                (p for p in reversed(matches) if not mark or p[2] == mark), None
+            )
+            if (
+                match
+                and periods.boundaries
+                and pos == match[1] == start + len(data)
+                and not (mark and (entry[2] is not None or row.get("ending")))
+            ):
+                match = None
+            if match and mark:
+                mark = match[0] if match[1] <= row["offset"] else [match[0], mark]
+            elif match:
+                mark = None
+            elif (matches and pos < start + len(data)) or (
+                isinstance(mark, str) and pos < row["offset"]
+            ):
+                continue
+        kept.append(entry)
+        bound.append(mark)
+    row.update(turns=kept, grok_marks=bound)
+
+
 def _grok_read_group(
     lead: Session, target: Destination, load_session: SessionLoader
 ) -> list[tuple[Session, bytes]]:
@@ -1103,11 +1252,71 @@ def _grok_read_group(
         return []
     lead.file, lead.earlier = lead.root / logs[-1], ()
     try:
-        data = lead.read()
+        with open_confined_bytes(lead.file, root=lead.root) as stream:
+            row = lead.row
+            spans = row.get("grok_spans")
+            start = min(spans[-1][0], row["offset"]) if spans else 0
+            stream.seek(start)
+            data = stream.read()
+            cut = _grok_changed(row, start, data)
+            if start and cut is not None:
+                start = stream.seek(0)
+                data = stream.read()
+                cut = _grok_changed(row, start, data)
     except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
         return []
     target.check_periods()
-    return [(lead, data)]
+    lead.read_window = (start, data)
+    if cut is not None:
+        with lead.record_refusal():
+            _grok_recover(lead, target, data, cut)
+        if row.get("pending"):
+            return []
+    elif not spans and row["offset"]:
+        _grok_checkpoint(lead, row["offset"], [])
+    _grok_bind_marks(lead, target.periods, cut)
+    if cut is not None:
+        lead.save()
+    return [(lead, data[row["offset"] - start :])]
+
+
+def _grok_matched_turns(
+    session: Session, periods: TracingPeriods
+) -> list[GrokTurnEntry]:
+    """Anchor a matched mark inside its user line, away from a shared endpoint."""
+    row = session.row
+    if "grok_marks" not in row:
+        return _grok_turns(row.get("turns"))
+    continued = {}
+    if periods.boundaries and session.read_window:
+        start, data = session.read_window
+        users = {p: end for p, end, _ in grok_prompts(data, start)}
+        visible = {p for p, replied, _, _ in row.get("grok_spans", []) if replied}
+        continued = {
+            anchor: end
+            for p, end in users.items()
+            if p not in visible and end < start + len(data) and end not in users
+            for anchor in (p, end)
+        }
+    entries = []
+    for entry, mark in zip(row["turns"], row["grok_marks"], strict=True):
+        if isinstance(mark, list):
+            mark = mark[0]
+        if isinstance(mark, str):
+            continue
+        # Legacy submit positions can sit on either edge of the user line.
+        anchor = entry[0] if mark is None else mark
+        stop = entry[2]
+        if (
+            anchor in continued
+            and stop is not None
+            and periods.boundaries[-1] > stop
+            and row.get("grok_stops", {}).get(str(stop), 0) <= continued[anchor]
+        ):
+            # A reply after an empty Stop could belong to an identical private resubmit.
+            entry = [*entry[:2], None, *entry[3:]]
+        entries.append(entry if mark is None else [mark + 1, *entry[1:]])
+    return _grok_turns(entries)
 
 
 def _grok_project_stateful(
@@ -1118,14 +1327,29 @@ def _grok_project_stateful(
     # A batch still awaiting its receipt is rebuilt with the cancels it first had.
     if not row.get("pending"):
         row["cancels"] = _grok_load_cancels(session)
-    return project_grok_session(
+    # A server rewind rereads the file after the request, possibly after a cut.
+    if (
+        not row["offset"]
+        and not row.get("pending")
+        and session.read_window
+        and session.read_window != (0, data)
+    ):
+        session.read_window = (0, data)
+        _grok_bind_marks(session, options["periods"], _grok_changed(row, 0, data))
+    step_ends: list[int] = []
+    piece = project_grok_session(
         data,
         **options,
+        step_ends=step_ends,
+        exact_turns=None not in row.get("grok_marks", [None]),
         results=_grok_load_results(session),
-        turns=_grok_turns(session.row.get("turns")),
-        base_offset=session.row["offset"],
+        turns=_grok_matched_turns(session, options["periods"]),
+        base_offset=row["offset"],
         cancels=row.get("cancels"),
     )
+    if piece.consumed and "next_step_id" in options:
+        _grok_checkpoint(session, row["offset"] + piece.consumed, step_ends)
+    return piece
 
 
 def _grok_confirm_steps(session: Session, consumed_bytes: bytes) -> None:
@@ -1154,13 +1378,17 @@ def _grok_cleanup_results(session: Session) -> None:
 def _grok_add_hooks() -> tuple[Path, str]:
     """Add our handlers to `$GROK_HOME/hooks/standardenvs.json` cleanly."""
     # SessionEnd waits (timeout 10s) before Grok's daemon reaps children;
-    # UserPromptSubmit captures confined transcript pos before detaching.
+    # prompt and stop hooks measure the transcript before detaching.
+    capture = [_GROK_EVENTS[name] for name in POS_CAPTURE["grok"]["events"]]
     return _merge_command_hooks(
         _grok_home() / "hooks" / "standardenvs.json",
         "grok",
         _GROK_HOOKS,
         "Grok",
-        event_flags={"UserPromptSubmit": "--capture-pos", "SessionEnd": "--wait"},
+        event_flags={
+            **dict.fromkeys(capture, "--capture-pos"),
+            "SessionEnd": "--wait",
+        },
     )
 
 

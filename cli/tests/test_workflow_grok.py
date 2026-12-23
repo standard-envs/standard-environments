@@ -77,6 +77,7 @@ class Grok:
         *,
         sid: str = SID,
         ts: float | None = None,
+        pos: int | None = None,
         **extra: Any,
     ) -> None:
         """Deliver one Grok hook payload with both camelCase and snake_case keys."""
@@ -102,7 +103,7 @@ class Grok:
         if path is not None:
             event["transcriptPath"] = str(path)
             event["transcript_path"] = str(path)
-        upload(event, cli="grok")
+        upload(event, cli="grok", pos=pos)
 
 
 def _text(value: str) -> dict[str, Any]:
@@ -997,9 +998,10 @@ def test_connect_writes_standardenvs_hooks_preserving_other_files_and_entries(
 
     ours = {ev: saved["hooks"][ev][-1]["hooks"][0] for ev in expected_events}
     command = _workflow_cli.hook_command("grok")
-    plain_events = expected_events - {"SessionEnd", "UserPromptSubmit"}
+    captured = {"UserPromptSubmit", "Stop", "StopFailure", "StopCancelled"}
+    plain_events = expected_events - {"SessionEnd"} - captured
     assert {ours[ev]["command"] for ev in plain_events} == {command}
-    assert ours["UserPromptSubmit"]["command"] == f"{command} --capture-pos"
+    assert {ours[ev]["command"] for ev in captured} == {f"{command} --capture-pos"}
     assert ours["SessionEnd"]["command"] == f"{command} --wait"
     assert ours["SessionEnd"]["timeout"] == 10
 
@@ -1052,7 +1054,7 @@ def test_hooks_name_the_full_path_of_the_se_that_connected(
     expected = _workflow_cli.hook_command("grok")
     assert str(install) in expected and expected.endswith("workflow hook grok")
     assert saved["hooks"]["Stop"] == [
-        {"hooks": [{"type": "command", "command": expected}]}
+        {"hooks": [{"type": "command", "command": f"{expected} --capture-pos"}]}
     ]
     assert saved["hooks"]["SessionEnd"] == [
         {"hooks": [{"type": "command", "command": f"{expected} --wait", "timeout": 10}]}
@@ -1130,7 +1132,7 @@ def test_connecting_again_replaces_our_own_entry_in_its_place(
     stop_hooks = [hook for group in saved["hooks"]["Stop"] for hook in group["hooks"]]
     assert stop_hooks == [
         {"type": "command", "command": "se workflow hook grok"},
-        {"type": "command", "command": expected},
+        {"type": "command", "command": f"{expected} --capture-pos"},
         {"type": "command", "command": "/old/se workflow hook grok"},
     ]
     end_hooks = [
@@ -1698,6 +1700,7 @@ def test_split_mirror_and_three_unanswered_prompts_across_splits(
     with state.tracing_switch(Path.cwd(), off=True):
         pass
     t_off = time.time()
+    pos1, pos2 = p1.stat().st_size, p2.stat().st_size
     grok.user(p1, "u2")  # Written while off; its prompt hook has not arrived.
     grok.user(p2, "u2")
     with state.tracing_switch(Path.cwd(), off=False):
@@ -1712,7 +1715,14 @@ def test_split_mirror_and_three_unanswered_prompts_across_splits(
     ] == ["u1"]
 
     # U2's private entry arrives -> still nothing of U2 sent.
-    grok.hook("user_prompt_submit", p1, sid="split-mirror-priv", ts=t_off)
+    grok.hook(
+        "user_prompt_submit",
+        p1,
+        sid="split-mirror-priv",
+        ts=t_off,
+        prompt="u2",
+        pos=pos1,
+    )
     assert [
         s["message"]
         for r, b in sent
@@ -1728,7 +1738,14 @@ def test_split_mirror_and_three_unanswered_prompts_across_splits(
         if r == "batches" and b["session"] == "split-mirror-pub"
         for s in b["steps"]
     ] == ["u1"]
-    grok.hook("user_prompt_submit", p2, sid="split-mirror-pub", ts=t_on + 3)
+    grok.hook(
+        "user_prompt_submit",
+        p2,
+        sid="split-mirror-pub",
+        ts=t_on + 3,
+        prompt="u2",
+        pos=pos2,
+    )
     assert [
         s["message"]
         for r, b in sent
@@ -1825,8 +1842,11 @@ def test_split_mirror_and_three_unanswered_prompts_across_splits(
     grok.user(p3, "u1")
     grok.assistant(p3, _text("a1"))
     grok.hook("stop", p3, sid="u1-a1-u2", reason="end_turn", ts=t_on + 10)
+    pos3 = p3.stat().st_size
     grok.user(p3, "u2")
-    grok.hook("user_prompt_submit", p3, sid="u1-a1-u2", ts=t_on + 12)
+    grok.hook(
+        "user_prompt_submit", p3, sid="u1-a1-u2", ts=t_on + 12, pos=pos3, prompt="u2"
+    )
     assert [s["message"] for s in _steps(sent)] == ["u2"]
 
 
@@ -2443,3 +2463,687 @@ def test_saved_turn_entries_decode_with_and_without_a_prompt_id() -> None:
         (2, None, None),
         (3, None, None),
     ]
+
+
+@pytest.mark.parametrize(
+    "old", ["x", "old", "gone " * 60, "new"], ids=["short", "same", "long", "identical"]
+)
+@pytest.mark.parametrize("prefix", [True, False])
+def test_cut_replacement_survives_a_saved_cursor(
+    grok: Grok, sent: list[Any], old: str, prefix: bool
+) -> None:
+    """A submit can see the cut before the reader sees the whole replacement."""
+    from ge_cli._workflow_upload import upload
+
+    path = grok.file()
+    if prefix:
+        grok.user(path, "first")
+        grok.assistant(path, _text("first answer"))
+        grok.hook("stop", path, reason="end_turn")
+    grok.hook(
+        "user_prompt_submit", path if prefix else None, prompt=old, promptId="first-id"
+    )
+    grok.user(path, old)
+    grok.hook("pre_tool_use", path)
+    grok.lines[path].pop()
+    grok._flush_file(path)
+    pos = path.stat().st_size
+    grok.user(path, "new")
+    grok.assistant(path, _text("new answer"))
+    upload(
+        dict(
+            hookEventName="user_prompt_submit",
+            sessionId=SID,
+            transcriptPath=str(path),
+            timestamp="2025-12-22T12:00:00Z",
+            prompt="new",
+            promptId="replacement-id",
+        ),
+        cli="grok",
+        pos=pos,
+    )
+    grok.hook("stop", path, reason="end_turn", ts=1_770_000_000.0)
+    before = ["first", "first answer"] if prefix else []
+    assert [s["message"] for s in _steps(sent)] == [*before, old, "new", "new answer"]
+
+
+def _switch_grok(grok: Grok, monkeypatch: pytest.MonkeyPatch, *, off: bool) -> None:
+    """Place a tracing switch strictly between the fixture's hooks."""
+    grok.now += 1
+    monkeypatch.setattr(time, "time", lambda: grok.now)
+    with state.tracing_switch(Path.cwd(), off=off):
+        pass
+
+
+@pytest.mark.parametrize("replacement", ["new", "old"])
+def test_cut_unmarked_replacement_cannot_borrow_a_closed_turn(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch, replacement: str
+) -> None:
+    """Even a byte-identical user line cannot authorize a later private answer."""
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="old")
+    grok.user(path, "old")
+    grok.hook("stop_cancelled", path, reason="user_interrupt")
+    _switch_grok(grok, monkeypatch, off=True)
+    grok.lines[path].clear()
+    grok.user(path, replacement)
+    grok.assistant(path, _text("private"))
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("session_end", path, reason="shutdown")
+    assert [s["message"] for s in _steps(sent)] == ["old"]
+
+
+@pytest.mark.parametrize("already_read", [False, True])
+def test_cut_private_prompt_does_not_hide_visible_replacement(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch, already_read: bool
+) -> None:
+    """A visible submit at zero survives removal of the old mark at zero."""
+    path = grok.file()
+    _switch_grok(grok, monkeypatch, off=True)
+    grok.hook("user_prompt_submit", None, prompt="private")
+    grok.user(path, "private")
+    grok.hook("stop_cancelled", path, reason="user_interrupt")
+    _switch_grok(grok, monkeypatch, off=False)
+    if already_read:
+        grok.hook("session_start", path, source="load")
+    grok.lines[path].clear()
+    grok._flush_file(path)
+    grok.hook("user_prompt_submit", None, prompt="shown")
+    grok.user(path, "shown")
+    grok.assistant(path, _text("answer"))
+    grok.hook("stop", path, reason="end_turn")
+    assert [s["message"] for s in _steps(sent)] == ["shown", "answer"]
+
+
+def test_cut_before_first_read_cannot_reuse_a_late_old_hook(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An old enabled submit arriving after replacement must not match by position."""
+    path = grok.file()
+    old_time = grok.now
+    _switch_grok(grok, monkeypatch, off=True)
+    grok.user(path, "<user_query>\nprivate\n</user_query>")
+    grok.assistant(path, _text("hidden"))
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("user_prompt_submit", None, prompt="deleted", ts=old_time)
+    grok.hook("stop_cancelled", path, ts=old_time + 0.5, reason="user_interrupt")
+    grok.hook("session_end", path, reason="shutdown")
+    assert not sent
+
+
+def test_cut_at_zero_before_the_next_hook_keeps_no_old_position(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """After a read of an empty file a restart must not restore the cancelled mark."""
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="gone")
+    grok.user(path, "gone")
+    grok.hook("stop_cancelled", path, reason="user_interrupt")
+    grok.lines[path].clear()
+    grok._flush_file(path)
+    grok.hook("session_start", path, source="load")
+    [(_, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert row["offset"] == 0
+    assert not row.get("turns") and not row.get("carried")
+    grok.user(path, "visible")
+    grok.assistant(path, _text("reply"))
+    grok.hook("stop", path, reason="end_turn")
+    assert [s["message"] for s in _steps(sent)] == ["gone", "visible", "reply"]
+
+
+def test_cut_rewind_then_server_rewind_replays_only_surviving_turns(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A two-turn rewind retains the prefix once and a 409 rereads from zero."""
+    accepted: list[str] = []
+    restored = False
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Restore an empty server once after receiving the replacement."""
+        nonlocal restored
+        body = json.loads(request.content)
+        if not restored and any(s["message"] == "after" for s in body["steps"]):
+            restored = True
+            accepted.clear()
+            return httpx.Response(
+                409, json={"detail": {"last_batch": 0, "last_step_id": 0}}
+            )
+        for step in body["steps"]:
+            assert step["step_id"] == len(accepted) + 1
+            accepted.append(step["message"])
+        return httpx.Response(
+            200,
+            json=dict(
+                last_batch=body["batch"], last_step_id=len(accepted), stored=True
+            ),
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    path = grok.file()
+    for prompt in ("keep", "remove one", "remove two"):
+        grok.hook("user_prompt_submit", path, prompt=prompt)
+        grok.user(path, prompt)
+        grok.assistant(path, _text("ok"))
+        grok.hook("stop", path, reason="end_turn")
+    del grok.lines[path][2:]
+    grok._flush_file(path)
+    grok.hook("user_prompt_submit", path, prompt="replace")
+    grok.user(path, "replace")
+    grok.assistant(path, _text("ok"))
+    grok.hook("stop", path, reason="end_turn")
+    assert accepted == [
+        "keep",
+        "ok",
+        "remove one",
+        "ok",
+        "remove two",
+        "ok",
+        "replace",
+        "ok",
+    ]
+    grok.hook("user_prompt_submit", path, prompt="after")
+    grok.user(path, "after")
+    grok.assistant(path, _text("finished"))
+    grok.hook("stop", path, reason="end_turn")
+    assert accepted == ["keep", "ok", "replace", "ok", "after", "finished"]
+
+
+@pytest.mark.parametrize("mode", ["lost", "unsent", "split", "reset", "mutable"])
+def test_cut_pending_batch_does_not_consume_the_replacement(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Recover the old receipt without resending removed bytes or skipping new ones."""
+    stored: list[str] = []
+    last_batch = 0
+    failed = False
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Drop the request or its response, optionally after a 413 split."""
+        nonlocal last_batch, failed
+        body = json.loads(request.content)
+        if not failed and mode == "split" and len(body["steps"]) > 1:
+            return httpx.Response(413)
+        fresh = body["batch"] > last_batch
+        if fresh and (failed or mode in ("lost", "split")):
+            last_batch = body["batch"]
+            for step in body["steps"]:
+                assert step["step_id"] == len(stored) + 1
+                stored.append(step["message"])
+        if not failed:
+            failed = True
+            raise httpx.ReadError("network dropped")
+        return httpx.Response(
+            200,
+            json=dict(last_batch=last_batch, last_step_id=len(stored), stored=fresh),
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    path = grok.file()
+    grok.user(path, "prefix")
+    grok.assistant(path, _text("prefix reply"))
+    if mode == "mutable":
+        grok.rewrite_last(path, _text("mutable" * 40))
+        grok.hook("pre_tool_use", path)
+    else:
+        grok.user(path, "cancelled" * 40)
+        grok.hook("stop_cancelled", path, reason="user_interrupt")
+    assert failed
+    if mode == "reset":
+        state.write_state(
+            state.marker(Path.cwd()), {"boundaries": [state._ALL_PAST, grok.now]}
+        )
+    if mode == "mutable":
+        grok.rewrite_last(path, _text("prefix reply"))
+        grok.hook("stop", path, reason="end_turn")
+    else:
+        grok.lines[path].pop()
+        grok._flush_file(path)
+    grok.hook("user_prompt_submit", path, prompt="next")
+    grok.user(path, "next")
+    grok.assistant(path, _text("reply"))
+    grok.hook("stop", path, reason="end_turn")
+    prefix = [] if mode == "reset" else ["prefix", "prefix reply"]
+    if mode == "lost":
+        prefix.append("cancelled" * 40)
+    assert stored == [*prefix, "next", "reply"]
+
+
+def test_cut_detector_preserves_stream_queue_compact_and_resume_batches(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """Keep ordinary streaming, double Enter, appended compaction and resume intact."""
+    path = grok.file()
+    grok.user(path, "first")
+    grok.assistant(path, _text("partial"))
+    grok.hook("pre_tool_use", path)
+    grok.rewrite_last(path, _text("whole"))
+    grok.hook("stop", path, reason="end_turn")
+    grok.user(path, "wait")
+    grok.user(path, "send now")
+    grok.assistant(path, _text("done"))
+    grok.hook("stop", path, reason="end_turn")
+    grok.user(path, "send now")
+    grok.hook("user_prompt_submit", path, prompt="next")
+    grok.user(path, "next")
+    grok.assistant(path, _text("ok"))
+    grok.hook("stop", path, reason="end_turn")
+    grok.hook("session_end", path, reason="shutdown")
+    grok.hook("session_start", path, source="load")
+    grok.user(path, "resumed")
+    grok.assistant(path, _text("answer"))
+    grok.hook("stop", path, reason="end_turn")
+    assert [
+        (b["batch"], b["reopen"], [s["message"] for s in b["steps"]])
+        for route, b in sent
+        if route == "batches"
+    ] == [
+        (1, False, ["first"]),
+        (2, False, ["whole"]),
+        (3, False, ["wait", "send now", "done"]),
+        (4, False, ["send now"]),
+        (5, False, ["next", "ok"]),
+        (6, True, []),
+        (7, False, ["resumed", "answer"]),
+    ]
+
+
+def test_cut_replacement_after_legacy_cursor(grok: Grok, sent: list[Any]) -> None:
+    """A fresh submit behind a legacy offset can recover even without a digest."""
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="old")
+    grok.user(path, "old")
+    grok.hook("stop_cancelled", path, reason="user_interrupt")
+    [(session, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    legacy = {
+        "project",
+        "workflow_id",
+        "run",
+        "cli",
+        "session",
+        "seat",
+        "last_batch",
+        "last_step_id",
+        "base_step",
+        "base_tokens",
+        "offset",
+        "interval",
+        "carried",
+        "pending",
+        "stopped",
+        "turns",
+        "files",
+        "last_sent_at",
+        "last_error",
+    }
+    state.write_state(session, {k: v for k, v in row.items() if k in legacy})
+    grok.lines[path].clear()
+    grok.user(path, "new")
+    grok.assistant(path, _text("reply"))
+    grok.hook("user_prompt_submit", None, prompt="new")
+    grok.hook("stop", path, reason="end_turn")
+    assert [s["message"] for s in _steps(sent)] == ["old", "new", "reply"]
+
+
+def test_cut_detector_keeps_a_late_reply_without_an_intervening_switch(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Switches before a stopped prompt cannot suppress its late reply."""
+    path = grok.file()
+    _switch_grok(grok, monkeypatch, off=True)
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("user_prompt_submit", None, prompt="ordinary")
+    grok.user(path, "ordinary")
+    grok.hook("stop", path, reason="end_turn")
+    grok.assistant(path, _text("late"))
+    grok.hook("session_end", path, reason="shutdown")
+    assert [s["message"] for s in _steps(sent)] == ["ordinary", "late"]
+
+
+def test_cut_late_first_submit_does_not_replay_an_uploaded_prompt(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """A late original submit at byte zero is not a second submission."""
+    path = grok.file()
+    grok.user(path, "original")
+    grok.hook("pre_tool_use", path)
+    grok.hook("user_prompt_submit", None, prompt="original")
+    grok.assistant(path, _text("answer"))
+    grok.hook("stop", path, reason="end_turn")
+    assert [s["message"] for s in _steps(sent)] == ["original", "answer"]
+
+
+def _submit_after_write(grok: Grok, path: Path, prompt: str) -> None:
+    """Process the detached hook after Grok writes the prompt at the captured size."""
+    from ge_cli._workflow_upload import upload
+
+    pos = path.stat().st_size
+    grok.user(path, prompt)
+    grok.now += 1
+    upload(
+        dict(
+            hookEventName="user_prompt_submit",
+            sessionId=SID,
+            transcriptPath=str(path),
+            timestamp=datetime.fromtimestamp(grok.now, tz=UTC).isoformat(),
+            prompt=prompt,
+        ),
+        cli="grok",
+        pos=pos,
+    )
+
+
+def test_cut_held_prompt_cannot_lend_its_mark_to_a_private_neighbor(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Remove an unseen turn's obsolete binding even if the cursor never advanced."""
+    path = grok.file()
+    _switch_grok(grok, monkeypatch, off=True)
+    grok.user(path, "private")
+    _switch_grok(grok, monkeypatch, off=False)
+    _submit_after_write(grok, path, "removed")
+    grok.hook("stop_cancelled", path, reason="user_interrupt")
+    grok.lines[path].pop()
+    grok._flush_file(path)
+    _submit_after_write(grok, path, "new")
+    grok.assistant(path, _text("reply"))
+    grok.hook("stop", path, reason="end_turn")
+    grok.hook("session_end", path, reason="shutdown")
+    assert "private" not in json.dumps(sent)
+
+
+def test_cut_deleted_prompt_at_shared_boundary_leaves_no_mark(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A removed second submit at the first user's end cannot reveal the first."""
+    path = grok.file()
+    _switch_grok(grok, monkeypatch, off=True)
+    grok.user(path, "private")
+    _switch_grok(grok, monkeypatch, off=False)
+    _submit_after_write(grok, path, "visible")
+    grok.assistant(path, _text("reply"))
+    grok.hook("stop", path, reason="end_turn")
+    del grok.lines[path][1:]
+    grok._flush_file(path)
+    grok.hook("session_end", path, reason="shutdown")
+    assert "private" not in json.dumps(sent)
+
+
+def test_cut_submit_before_adjacent_user_waits_for_its_own_line(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A submit at EOF cannot be discarded on a mismatch with the preceding user."""
+    path = grok.file()
+    _switch_grok(grok, monkeypatch, off=True)
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("user_prompt_submit", None, prompt="first")
+    grok.user(path, "first")
+    grok.hook("stop_cancelled", path, reason="user_interrupt")
+    grok.hook("user_prompt_submit", path, prompt="queued")
+    grok.user(path, "queued")
+    grok.assistant(path, _text("reply"))
+    grok.hook("stop", path, reason="end_turn")
+    assert [s["message"] for s in _steps(sent)] == ["first", "queued", "reply"]
+
+
+def test_cut_detector_keeps_a_reply_seen_before_the_switch(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An already observed assistant record is not an ambiguous new continuation."""
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="visible")
+    grok.user(path, "visible")
+    grok.assistant(path, _text("started"))
+    grok.hook("pre_tool_use", path)
+    grok.rewrite_last(path, _text("complete"))
+    payload = json.dumps(
+        dict(
+            hookEventName="stop",
+            reason="end_turn",
+            sessionId=SID,
+            transcriptPath=str(path),
+            timestamp=datetime.fromtimestamp(grok.now + 0.5, tz=UTC).isoformat(),
+        )
+    ).encode()
+    argv, raw = _run_hook_through_entry(
+        monkeypatch, ["workflow", "hook", "grok", "--capture-pos"], payload
+    )
+    _switch_grok(grok, monkeypatch, off=True)
+    _run_detached_worker(monkeypatch, argv, raw)
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("session_end", path, reason="shutdown")
+    assert [s["message"] for s in _steps(sent)] == ["visible", "complete"]
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_cut_missing_neighbor_cannot_hide_verified_visible_submit(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch, cut: bool
+) -> None:
+    """The new submit matches its own text despite an adjacent missing hook."""
+    path = grok.file()
+    _switch_grok(grok, monkeypatch, off=True)
+    grok.user(path, "private")
+    _switch_grok(grok, monkeypatch, off=False)
+    if cut:
+        _submit_after_write(grok, path, "removed")
+        grok.hook("stop_cancelled", path, reason="user_interrupt")
+        grok.lines[path].pop()
+        grok._flush_file(path)
+    _submit_after_write(grok, path, "visible")
+    grok.assistant(path, _text("reply"))
+    grok.hook("stop", path, reason="end_turn")
+    expected = ["removed", "visible", "reply"] if cut else ["visible", "reply"]
+    assert [s["message"] for s in _steps(sent)] == expected
+
+
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("text", ["next", "private"])
+def test_cut_next_submit_cannot_release_previous_private_line(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch, late: bool, text: str
+) -> None:
+    """Before Grok appends anything, the new submit is at the private user's end."""
+    path = grok.file()
+    _switch_grok(grok, monkeypatch, off=True)
+    private_time = grok.now + 0.5
+    grok.user(path, "private")
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("user_prompt_submit", path, prompt=text)
+    assert not sent
+    if late:
+        grok.hook("user_prompt_submit", None, prompt="private", ts=private_time)
+    grok.user(path, text)
+    grok.assistant(path, _text("reply"))
+    grok.hook("stop", path, reason="end_turn")
+    grok.hook("session_end", path, reason="shutdown")
+    assert [s["message"] for s in _steps(sent)] == [text, "reply"]
+
+
+@pytest.mark.parametrize("event", ["stop", "stop_cancelled", "stop_failure"])
+def test_cut_stop_size_before_worker_decides_what_a_switch_can_send(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    """A replacement reply written after an empty Stop must stay private."""
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="same")
+    grok.user(path, "same")
+    grok.hook("pre_tool_use", path)
+    size = path.stat().st_size
+    payload = json.dumps(
+        dict(
+            hookEventName=event,
+            reason="end_turn",
+            sessionId=SID,
+            transcriptPath=str(path),
+            timestamp=datetime.fromtimestamp(grok.now + 0.5, tz=UTC).isoformat(),
+        )
+    ).encode()
+    argv, raw = _run_hook_through_entry(
+        monkeypatch, ["workflow", "hook", "grok", "--capture-pos"], payload
+    )
+    assert argv[-2:] == ["--pos", str(size)]
+    _switch_grok(grok, monkeypatch, off=True)
+    grok.assistant(path, _text("private"))
+    _switch_grok(grok, monkeypatch, off=False)
+    _run_detached_worker(monkeypatch, argv, raw)
+    grok.hook("session_end", path, reason="shutdown")
+    assert [s["message"] for s in _steps(sent)] == ["same"]
+
+
+@pytest.mark.parametrize("fingerprint", [True, False])
+def test_cut_end_only_submit_at_shutdown_needs_matching_text(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch, fingerprint: bool
+) -> None:
+    """A final user line with no reply needs proof that the end mark belongs to it."""
+    path = grok.file()
+    _switch_grok(grok, monkeypatch, off=True)
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.user(path, "unanswered")
+    payload: dict[str, Any] = {"prompt": "unanswered"} if fingerprint else {}
+    grok.hook("user_prompt_submit", path, **payload)
+    grok.hook("stop_cancelled", path, reason="user_interrupt")
+    grok.hook("session_end", path, reason="shutdown")
+    assert [s["message"] for s in _steps(sent)] == (
+        ["unanswered"] if fingerprint else []
+    )
+
+
+def test_cut_first_read_after_stop_cannot_send_an_identical_private_reply(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The empty Stop predates the switch, even when the first read is delayed."""
+    from ge_cli import _workflow_upload
+
+    path = grok.file()
+    with monkeypatch.context() as m:
+        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        grok.hook("user_prompt_submit", None, prompt="same")
+        grok.user(path, "same")
+        grok.hook(
+            "stop_cancelled", path, reason="user_interrupt", pos=path.stat().st_size
+        )
+    _switch_grok(grok, monkeypatch, off=True)
+    grok.assistant(path, _text("private"))
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("session_end", path, reason="shutdown")
+    assert "private" not in json.dumps(sent)
+
+
+def test_cut_while_waiting_for_rewind_cannot_replay_replaced_prompt(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 409 re-read must check marks against the bytes it will actually send."""
+    path = grok.file()
+    stored: list[str] = []
+    rewound = False
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Replace the newly submitted user line before returning a rewind."""
+        nonlocal rewound
+        body = json.loads(request.content)
+        if not rewound and any(s["message"] == "visible" for s in body["steps"]):
+            rewound = True
+            stored.clear()
+            grok.lines[path].pop()
+            grok.user(path, "private")
+            return httpx.Response(
+                409, json={"detail": {"last_batch": 0, "last_step_id": 0}}
+            )
+        for step in body["steps"]:
+            assert step["step_id"] == len(stored) + 1
+            stored.append(step["message"])
+        return httpx.Response(
+            200,
+            json=dict(last_batch=body["batch"], last_step_id=len(stored), stored=True),
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    _switch_grok(grok, monkeypatch, off=True)
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("user_prompt_submit", None, prompt="first")
+    grok.user(path, "first")
+    grok.assistant(path, _text("answer"))
+    grok.hook("stop", path, reason="end_turn")
+    _submit_after_write(grok, path, "visible")
+    assert rewound and stored == ["first", "answer"]
+
+
+@pytest.mark.parametrize("at_end", [False, True])
+def test_cut_legacy_stop_cannot_authorize_private_continuation(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch, at_end: bool
+) -> None:
+    """An old installation recorded no size at Stop and has no submit fingerprint."""
+    path = grok.file()
+    grok.user(path, "same")
+    grok.hook("user_prompt_submit", path, pos=path.stat().st_size if at_end else 0)
+    grok.hook("stop_cancelled", path, reason="user_interrupt")
+    [(session, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    state.write_state(
+        session, {k: v for k, v in row.items() if not k.startswith("grok_")}
+    )
+    _switch_grok(grok, monkeypatch, off=True)
+    grok.assistant(path, _text("private"))
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("session_end", path, reason="shutdown")
+    assert [s["message"] for s in _steps(sent)] == ["same"]
+
+
+@pytest.mark.parametrize("same_position", [True, False])
+def test_cut_old_submit_arriving_after_replacement_is_retired(
+    grok: Grok, sent: list[Any], same_position: bool
+) -> None:
+    """A delayed removed hook can land on the new user's start or inside its reply."""
+    path = grok.file()
+    grok.user(path, "removed")
+    grok.assistant(path, _text("answer"))
+    pos = 0 if same_position else path.stat().st_size
+    grok.user(path, "also gone")
+    grok.hook("stop", path, reason="end_turn")
+    grok.lines[path].clear()
+    grok._flush_file(path)
+    _submit_after_write(grok, path, "replacement")
+    grok.assistant(path, _text("new answer" * 10))
+    grok.hook("stop", path, reason="end_turn")
+    grok.hook(
+        "user_prompt_submit",
+        path,
+        prompt="removed" if same_position else "also gone",
+        ts=grok.now - 4,
+        pos=pos,
+    )
+    grok.hook("session_end", path, reason="shutdown")
+    assert [s["message"] for s in _steps(sent)] == [
+        "removed",
+        "answer",
+        "also gone",
+        "replacement",
+        "new answer" * 10,
+    ]
+    [(_, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert [turn[0] for turn in row["turns"]] == [0]
+
+
+@pytest.mark.parametrize("cancel_again", [False, True])
+def test_replacement_keeps_its_own_cancel_id(
+    grok: Grok, sent: list[Any], cancel_again: bool
+) -> None:
+    """After a cut at zero, the replacement reply uses the new prompt ID."""
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="old", promptId="p1")
+    grok.user(path, "old")
+    grok.hook("stop_cancelled", path, promptId="p1", cancelledBy="user")
+    grok.lines[path].clear()
+    grok._flush_file(path)
+    grok.hook("user_prompt_submit", None, prompt="new", promptId="p2")
+    grok.user(path, "new")
+    grok.assistant(path, _text("part"))
+    if cancel_again:
+        grok.hook("stop_cancelled", path, promptId="p2", cancelledBy="user")
+    else:
+        grok.hook("stop", path, promptId="p2", reason="end_turn")
+    assert [s["message"] for s in _steps(sent)] == ["old", "new", "part"]
+    assert _marked(_steps(sent)) == (["part"] if cancel_again else [])
