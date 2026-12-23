@@ -30,3 +30,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named for analyze.json and custom-benchmarks.json. Searched docs-authoring.md for the same terms and read lines 94-97: it says the guides describe how the composition ring names and colours its sectors, which stays true. The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1504-sector-ring-colours"
+  at: "2026-12-23T22:43:20.094647Z"
+  kind: reread
+  status: pass
+  method: "Reread the sentence this PR renamed (board-theme.ts stays in place for landing's sector colour test) against public-analysis.test.mjs's read of board-theme.ts and its sector colour test, and the ring passage against chart-primitives.ts sectorSlices and sectorPie, board-theme.ts's three sector constants, the highlight effect in echart.tsx and landing analysis.ts pieOption. The rest of the note was not reread."
+  details: "The ring takes the sixteen sector colours again (three greys before), the slice hovered or picked keeps its own colour and grows, and the landing test board-theme.ts serves is named for colours, not shades."

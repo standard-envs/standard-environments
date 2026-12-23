@@ -3302,7 +3302,7 @@ with an exponent (under 0.000001 as printed) keeps that form in both, so it does
 `harness · reasoning`) via `chart-primitives.uprightBarOption`. Since 2026-12-11 (STA-801), layout (`rowFit`, `ROW_GAP`),
 label forms (`chartFmt`, `uprightFormat`), the upright bar option (`uprightBarOption`), and the sector ring
 (`sectorSlices`, `sectorPie`) live together in `web/src/components/analyze-board/chart-primitives.ts` while `board-theme.ts`
-stays in place for `landing/`'s ring shade test; dead legacy chart exports in `observability-charts.tsx` and `observability-label.tsx`
+stays in place for `landing/`'s sector colour test; dead legacy chart exports in `observability-charts.tsx` and `observability-label.tsx`
 were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. `t-spread`, titled Median wall time per trial since 2026-12-22 (STA-1224), draws that median as an upright
 bar with Highest/Upper quartile/Lower quartile/Lowest spread lines in the hover tooltip. Per round
 still sums each task's mean over counted attempts (`usage.rounds`) with "Tasks summed" on hover,
