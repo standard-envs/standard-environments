@@ -46,7 +46,10 @@ class _Reply(BaseHTTPRequestHandler):
 
 
 class _Server(ThreadingHTTPServer):
-    """A server that says nothing when a client refuses its certificate."""
+    """A server that says nothing when a client refuses its certificate. The default
+    queue of 5 drops some of eight connections made at once, which retry after 1 s."""
+
+    request_queue_size = 32
 
     def handle_error(self, request: object, client_address: object) -> None:
         """Drop the refused handshake."""
