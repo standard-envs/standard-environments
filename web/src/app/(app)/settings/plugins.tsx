@@ -443,6 +443,7 @@ function PickSelector({
           credentials={vault.resources.credentials}
           endpoints={vault.resources.endpoints}
           maxTargets={1}
+          dropdown
           ownRoutesOnly
           onDemandReads
           storedListings={pick.picker.storedListings}

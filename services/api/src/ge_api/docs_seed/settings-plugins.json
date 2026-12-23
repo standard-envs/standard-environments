@@ -528,7 +528,7 @@
         },
         {
           "type": "text",
-          "text": "Harness",
+          "text": "CLI",
           "styles": {
             "bold": true
           }
@@ -658,7 +658,7 @@
       ],
       "children": []
     },
-    {"id": "settings-plugins-external-li-3", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "Code Review and Open Code Review support Codex, Claude Code and Antigravity. Each accepts its own sign-in or a CLI API proxy. Codex and Claude Code also accept supported gateway API keys. Open Code Review also supports OpenCode and Pi, on a supported gateway API key or a CLI API proxy; neither takes a sign-in. OpenCode reviews four files at a time, where the others review eight, because each of its sessions needs more memory. On the reviewer card choose Harness, then the named proxy under Credential / route. Select a model from that credential and its reasoning effort if offered, for example codex, gpt-6-luna and xhigh. Choose Save. Each plugin role has its own selection.", "styles": {}}], "children": []},
+    {"id": "settings-plugins-external-li-3", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "Code Review and Open Code Review support Codex, Claude Code and Antigravity. Each accepts its own sign-in or a CLI API proxy. Codex and Claude Code also accept supported gateway API keys. Open Code Review also supports OpenCode and Pi, on a supported gateway API key or a CLI API proxy; neither takes a sign-in. OpenCode reviews four files at a time, where the others review eight, because each of its sessions needs more memory. On the reviewer card open its drop-down, choose the CLI, then the named proxy under Credential / route, then a model from that credential. Set its reasoning effort beside the drop-down if offered, for example codex, gpt-6-luna and xhigh. Choose Save. Each plugin role has its own selection.", "styles": {}}], "children": []},
     {"id": "settings-plugins-external-li-4", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "The review runner uses the owner’s SE key to retrieve the saved configuration. With a sign-in it receives the login. With a CLI API proxy it receives the endpoint and client key for the CLI. The provider login stays on the proxy. For a private network the runner receives a key for the private connection. Neither proxy path needs a run-scoped LiteLLM key. A regular gateway API key stays on the platform and the runner calls its gateway address with the SE key.", "styles": {}}], "children": []},
     {
       "id": "settings-plugins-external-li-5",
@@ -1102,12 +1102,24 @@
       "content": [
         {
           "type": "text",
-          "text": "On a plugin set to Everyone, choose the ",
+          "text": "On a plugin set to Everyone, open the drop-down under ",
           "styles": {}
         },
         {
           "type": "text",
-          "text": "Harness",
+          "text": "How your runs are made",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " and choose the ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "CLI",
           "styles": {
             "bold": true
           }
@@ -1138,19 +1150,7 @@
         },
         {
           "type": "text",
-          "text": " under ",
-          "styles": {}
-        },
-        {
-          "type": "text",
-          "text": "How your runs are made",
-          "styles": {
-            "bold": true
-          }
-        },
-        {
-          "type": "text",
-          "text": ", then select ",
+          "text": ". Reasoning effort is set beside the drop-down. Then select ",
           "styles": {}
         },
         {
@@ -1180,7 +1180,7 @@
       "content": [
         {
           "type": "text",
-          "text": "The picker opens on the pick you saved and reads only what it needs. The card it opens on holds the whole model list of each key your saved picks name, so those models show with no further read, and a model the key lists but cannot serve now is refused from the start. A key whose card holds only the first page of a longer list, or none, has its models listed on open; another key's models are listed when you choose its route, and until they load that key says its model list has not loaded and Save waits. The Model box shows the models already held, and searches the full OpenRouter catalog only when you type, tick ",
+          "text": "The picker opens on the pick you saved and reads only what it needs. The card it opens on holds the whole model list of each key your saved picks name, so those models show with no further read, and a model the key lists but cannot serve now is refused from the start. A key whose card holds only the first page of a longer list, or none, has its models listed on open; another key's models are listed when you choose its route, and until they load that key says its model list has not loaded and Save waits. The drop-down lists the models already held, and searches the full OpenRouter catalog only when you type, tick ",
           "styles": {}
         },
         {

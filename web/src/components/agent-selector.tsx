@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type {
   AgentCatalogModel,
@@ -56,6 +56,11 @@ import {
   type LoadCredentialModels,
 } from "@/components/openrouter-model-combobox";
 import {
+  AgentDropdown,
+  DropdownGroup,
+  DropdownRow,
+} from "@/components/agent-dropdown";
+import {
   ApiRequestError,
   fetchCredentialModels,
   nextPickerReadSequence,
@@ -66,6 +71,7 @@ import { StudioLoadForm } from "@/components/studio-load-form";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, readUntil, useLiveEvents } from "@/lib/live-events";
 import { useStudioModelBindings } from "@/lib/use-studio-model-bindings";
+import { cn } from "@/lib/utils";
 import type { StudioSettingsModel } from "@/lib/use-model-settings";
 import { ModelSettingsForm } from "@/components/model-settings-form";
 import type { SettingsSave } from "@/components/model-sampling-form";
@@ -634,7 +640,10 @@ export function AgentSelector({
   rowErrors = NO_ROW_ERRORS,
   versionFallbackRows,
   unreadable = NO_UNREADABLE,
+  dropdown = false,
 }: {
+  /** One searchable drop-down for the harness, route and model; for a single pick only. */
+  dropdown?: boolean;
   /** Every agent's verdict: the options. */
   agents: readonly AgentVerdict[];
   /** Full rows of the picked agents (`usePickerRoster`): cards and model checks. */
@@ -740,6 +749,8 @@ export function AgentSelector({
     {},
   );
   const atCap = maxTargets !== undefined && targets.length >= maxTargets;
+  // `dropdown` is for a single pick: its one caller, `plugins.tsx`, passes `maxTargets={1}`.
+  const picksInDropdown = dropdown && !targetLocked;
   // At the cap a pick replaces the last target, so that target is not a peer.
   const peers = atCap ? targets.slice(0, -1) : targets;
   // Every BYOK credential the selected targets can route through, fetched
@@ -1027,6 +1038,8 @@ export function AgentSelector({
       inFlightRosterRef.current.delete(route.credentialId);
     }
     if (newer.size === 0) return row;
+    // Reached only from a pick's click handler, never from render, which the rule cannot see.
+    // eslint-disable-next-line react-hooks/purity
     const settledAt = Date.now();
     setListingRecords((current) => {
       const next = new Map(current);
@@ -1256,94 +1269,59 @@ export function AgentSelector({
     </p>
   ) : null;
 
-  return (
-    <fieldset
-      className="grid min-w-0 justify-items-start gap-2"
-      aria-label="Ordered run targets"
-      disabled={isLoading}
-    >
-      <legend className="sr-only">Ordered run targets</legend>
-      {targetLocked ? refusalAlert : (
-        <div data-launch-step="harness" className="grid gap-1">
-          <label
-            htmlFor="add-harness"
-            className="font-mono text-[10.5px] text-faint"
-          >
-            Harness
-          </label>
-          <select
-            id="add-harness"
-            aria-label="Harness"
-            className="h-7 max-w-[280px] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted disabled:opacity-50"
-            value={atCap ? (targets[targets.length - 1]?.harness ?? "") : pendingHarness}
-            onChange={(event) => {
-              if (event.target.value) void pickHarness(event.target.value);
-            }}
-            disabled={isLoading || (agents.length === 0 && unreadable.length === 0)}
-          >
-            <option value="">
-              {isLoading
-                ? "loading harnesses…"
-                : loadingHarnesses.length > 0
-                  ? `loading ${loadingHarnesses.join(", ")} models…`
-                  : targets.length > 0 && !atCap
-                  ? "add another harness…"
-                  : "add harness…"}
-            </option>
-            {addable.map(({ agent, reason }) => (
-              <option
-                key={agent.name}
-                value={agent.name}
-                disabled={Boolean(reason)}
-                title={reason}
-              >
-                {agent.name}
-                {reason ? ` — ${agent.state === "unavailable" ? "unavailable" : reason}` : ""}
-              </option>
-            ))}
-            {unreadable.map((row) => (
-              <option
-                key={`unreadable:${row.name}`}
-                value={`unreadable:${row.name}`}
-                disabled
-                title={row.error}
-              >
-                {row.name} — roster row unreadable: {row.error}
-              </option>
-            ))}
-          </select>
-          {loadingHarnesses.length > 0 ? (
-            <p role="status" className="font-mono text-[10.5px] text-faint">
-              loading {loadingHarnesses.join(", ")} models…
-            </p>
-          ) : null}
-          {refusalAlert}
-        </div>
-      )}
-      {!atCap && !targetLocked && addable.length > 0 ? (
-        <details className="max-w-full font-mono text-[10px] text-faint">
-          <summary className="cursor-pointer">Harness compatibility</summary>
-          <ul className="mt-1 grid gap-1">
-            {addable.map(({ agent, reason }) => (
-              <li key={agent.name}>{harnessOptionLabel(agent, reason)}</li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
-      <ol aria-label="Selected run targets" className="grid min-w-0 gap-2">
+  const harnessRows = (
+    <DropdownGroup title="CLI">
+      {addable.map(({ agent, reason }) => (
+        <DropdownRow
+          key={agent.name}
+          label={agent.name}
+          detail={reason}
+          selected={agent.name === targets[0]?.harness}
+          disabled={Boolean(reason)}
+          // Picking the current one again changes nothing, as with a select.
+          onPick={() => {
+            if (agent.name !== targets[0]?.harness) void pickHarness(agent.name);
+          }}
+        />
+      ))}
+      {unreadable.map((row) => (
+        <DropdownRow
+          key={`unreadable:${row.name}`}
+          label={row.name}
+          detail={`roster row unreadable: ${row.error}`}
+          selected={false}
+          disabled
+        />
+      ))}
+    </DropdownGroup>
+  );
+  /** The harness rows alone, for a pick with no route or model to show yet. */
+  const harnessList = (
+    <div role="listbox" aria-label="Harness results" className="grid max-h-[50vh] min-w-0 gap-0.5 overflow-y-auto">
+      {harnessRows}
+    </div>
+  );
+
+  // What each card hands the drop-down above it; a drop-down pick has at most one card.
+  const cardPicks: { summary: string; list: ReactNode; beside?: ReactNode }[] = [];
+  const cardList = (
+      <ol aria-label="Selected run targets" className={cn("grid min-w-0 gap-2", picksInDropdown && "w-full")}>
         {targets.map((target, index) => {
           const key = cardRowKey(target);
           const versionFallback = versionFallbackRows?.get(key);
           const rosterAgent = rows.get(key) ?? versionFallback;
           const rowError = rowErrors.get(key);
           if (!rosterAgent) {
+            if (picksInDropdown) {
+              cardPicks.push({ summary: `${target.harness} · ${target.providerModelId ?? "choose a model"}`, list: harnessList });
+            }
             return (
               <li
                 key={`${target.harness}-${index}`}
                 className="grid min-w-0 justify-items-start gap-1.5 rounded-sm border border-border-soft p-2"
               >
                 <span className="sr-only">Target {index + 1}</span>
-                <span className="font-mono text-[11px] text-muted">{target.harness}</span>
+                {picksInDropdown ? null : <span className="font-mono text-[11px] text-muted">{target.harness}</span>}
                 <span
                   role={rowError ? "alert" : "status"}
                   className={`font-mono text-[10px] ${rowError ? "text-warn" : "text-faint"}`}
@@ -1658,15 +1636,232 @@ export function AgentSelector({
             agent.modelCatalog.freshness !== "fresh" &&
             agent.gatewayModels?.freshness !== "fresh" &&
             !firstSelfHostedModel(agent);
+          // Every route the card can take; `name` is the short form the drop-down's button shows.
+          type RouteOption = { value: string; label: string; name: string; refusal?: string };
+          let credentialOptions: RouteOption[] = [];
+          if (routeChoices.length > 0) {
+            credentialOptions = routeChoices.map((credential) => ({
+              value: credential.id,
+              label: credentialRouteLabel(credential),
+              name: credential.label,
+              refusal: routeRefusals.get(credential.id),
+            }));
+          } else if (offersNativeRoute) {
+            credentialOptions = [{ value: "credential", label: nativeRouteLabel(agent), name: nativeRouteLabel(agent) }];
+          }
+          const routeOptions: RouteOption[] = [
+            ...credentialOptions,
+            ...byokRoutes.map((route) => {
+              const refusal = byokRouteRefusal(
+                route,
+                route.credentialId
+                  ? credentialListings.get(route.credentialId)
+                  : undefined,
+              );
+              // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
+              const twin = byokRoutes.some(
+                (other) => other !== route && byokRouteLabel(other) === byokRouteLabel(route),
+              );
+              const name = `${byokRouteLabel(route)}${twin ? ` · ${route.credentialId?.slice(0, 8)}` : ""}`;
+              return {
+                value: `byok:${route.credentialId}`,
+                label: name,
+                name,
+                refusal: refusal && (catalogUnavailableReasonLabel(refusal, route.provider) ?? refusal),
+              };
+            }),
+            ...(ownRoutesOnly ? [] : ownerKeysProviders).flatMap((provider) => {
+              const refusal = ownerKeysRefusalFor(provider);
+              if (!offered(`owner_keys:${provider}`, refusal)) return [];
+              const name = ownerKeysProviderLabel(provider);
+              return [{ value: `owner_keys:${provider}`, label: name, name, refusal }];
+            }),
+            ...(ownRoutesOnly ? [] : selfHostedSources).flatMap((sourceEntry) => {
+              const refusal = selfHostedRefusalFor(sourceEntry.key);
+              if (!offered(`self-hosted:${sourceEntry.key}`, refusal)) return [];
+              return [{ value: `self-hosted:${sourceEntry.key}`, label: sourceEntry.label, name: sourceEntry.label, refusal }];
+            }),
+          ];
+          // A plugin pick takes only the caller's own key or sign-in, and this route is neither.
+          const needsOwnRoute = ownRoutesOnly && !routeValue.startsWith("byok:") &&
+            routeValue !== target.credentialId && routeValue !== "credential";
+          /** Moves the card, or every gateway card, onto the route `value` names. */
+          const pickRoute = (value: string) => {
+            if (value.startsWith("byok:")) {
+              const byok = byokRoutes.find(
+                (r) => `byok:${r.credentialId}` === value,
+              );
+              if (!byok) return;
+              void pickByokRoute(index, byok);
+              return;
+            }
+            if (value.startsWith("self-hosted:")) {
+              const key = value.slice("self-hosted:".length);
+              if (selfHostedRefusalFor(key)) return;
+              const next = selfHostedPickFor(key);
+              // One exact model across gateway targets (runTargetRefusal).
+              onTargetsChange(
+                targets.map((item) => ({
+                  harness: item.harness,
+                  ...(next ? { providerModelId: next } : {}),
+                  gateway: "litellm" as const,
+                })),
+              );
+              return;
+            }
+            const ownerKeysPick = value.startsWith("owner_keys:")
+              ? value.slice("owner_keys:".length)
+              : undefined;
+            const chosen = routeChoices.find(
+              (c) => c.id === value,
+            );
+            if (ownerKeysPick && ownerKeysRefusalFor(ownerKeysPick)) {
+              return;
+            }
+            const ownerKeysNext = ownerKeysPick
+              ? ownerKeysPickFor(ownerKeysPick)
+              : undefined;
+            if (
+              chosen &&
+              credentialRouteRefusal(chosen, targets, targetRows)
+            ) {
+              return;
+            }
+            if (chosen) {
+              void switchCredential(chosen);
+              return;
+            }
+            onTargetsChange(
+              targets.map((item, itemIndex) => {
+                if (ownerKeysPick) {
+                  // One exact model across platform-gateway targets
+                  // (runTargetRefusal), so every target takes the pick.
+                  return {
+                    harness: item.harness,
+                    ...(ownerKeysNext
+                      ? { providerModelId: ownerKeysNext }
+                      : {}),
+                    gateway: "litellm" as const,
+                  };
+                }
+                if (itemIndex !== index) return item;
+                return targetFor(
+                  agent,
+                  undefined,
+                  undefined,
+                ) ?? item;
+              }),
+            );
+          };
+          /** Puts `next` in this card's place. */
+          const changeTarget = (next: RunTargetSelection) =>
+            onTargetsChange(targets.map((item, itemIndex) => (itemIndex === index ? next : item)));
+          const searchable = searchesOpenRouter &&
+            Boolean(models || gatewayModels || agent.modelCatalog.choices.length > 0 ||
+              gatewayChoices?.length || gatewayModel || hasOwnKeyRoute || agent.selfHostedModels);
+          const listsModels = searchable || Boolean(models || gatewayModels ||
+            agent.modelCatalog.choices.length > 0 || gatewayChoices?.length || gatewayModel || agent.selfHostedModels);
+          const notOfferedPick =
+            ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
+            gatewayPickNotOffered(agent, target.providerModelId, target.gateway, target.credentialId) ||
+            (!searchesOpenRouter && !pickIsAnOption && provenAbsent);
+          /** The route part of the drop-down's button: the picked route, or what it lacks. */
+          const routeSummary = () => {
+            if (needsOwnRoute) return "choose your API key or sign-in";
+            if (routeValue === "credential" && (choiceMissing || currentCredentialGone)) return "choose a credential";
+            const route = routeOptions.find((option) => option.value === routeValue);
+            if (route) return `${route.name}${route.refusal ? ` (${route.refusal})` : ""}`;
+            return routeChoices.length > 0 ? "choose a credential" : "no credential";
+          };
+          /** What the drop-down's button says about the card: its picks, or what it lacks. */
+          const pickSummary = () => {
+            const mark = notOfferedPick ? " — not offered" : "";
+            const model = target.providerModelId
+              ? `${selectedModel?.displayName ?? target.providerModelId}${mark}`
+              : "choose a model";
+            return `${target.harness} · ${routeSummary()} · ${model}`;
+          };
+          if (picksInDropdown) {
+            const lead = (
+              <>
+                {harnessRows}
+                <DropdownGroup title="Credential / route">
+                  {routeOptions.map((option) => (
+                    <DropdownRow
+                      key={option.value}
+                      label={option.label}
+                      detail={option.refusal}
+                      selected={option.value === routeValue}
+                      disabled={Boolean(option.refusal) || switchingCredential}
+                      onPick={() => {
+                        if (option.value !== routeValue) pickRoute(option.value);
+                      }}
+                    />
+                  ))}
+                </DropdownGroup>
+              </>
+            );
+            const list = listsModels ? (
+              <OpenRouterModelCombobox
+                // A harness pick starts its list over, as it re-makes a card.
+                key={`${target.harness}-${index}`}
+                id={`target-${index}-model`}
+                label={`${target.harness} model`}
+                agent={agent}
+                value={target.providerModelId ?? ""}
+                // Only an own-key route stamps its rows with a credential. A gateway pick keeps naming
+                // its key once that route is gone, so no other route's row reads as the pick.
+                credentialId={target.gateway === "litellm" || byokRoutes.some((route) => route.credentialId === target.credentialId) ? target.credentialId : undefined}
+                disabled={(searchable || Boolean(models || gatewayModels)) && nothingSelectable}
+                endpoints={endpoints}
+                source={pickerSource}
+                devUserId={searchable ? devUserId : undefined}
+                credentialListings={credentialListings}
+                searchOnDemand={onDemandReads}
+                notOffered={notOfferedPick}
+                lead={lead}
+                onSelect={(option: OpenRouterModelOption) => {
+                  if (searchable && !option.credentialId) {
+                    setLiveModels((current) => ({
+                      ...current,
+                      [option.providerModelId]: liveModelFromOption(option),
+                    }));
+                  }
+                  changeTarget(searchable
+                    ? targetForSelectedOption(agent, target, option)
+                    : targetForModel(agent, target, option.providerModelId));
+                }}
+              />
+            ) : (
+              <div role="listbox" aria-label={`${target.harness} model results`} className="grid max-h-[50vh] min-w-0 gap-0.5 overflow-y-auto">
+                {lead}
+              </div>
+            );
+            cardPicks.push({
+              summary: pickSummary(),
+              list,
+              beside: (
+                <LaunchOptionControls
+                  part="effort"
+                  agent={agent}
+                  target={target}
+                  model={selectedModel}
+                  onChange={changeTarget}
+                />
+              ),
+            });
+          }
           return (
             <li
               key={`${target.harness}-${index}`}
-              className="grid min-w-0 justify-items-start gap-1.5 rounded-sm border border-border-soft p-2"
+              className={cn("grid min-w-0 justify-items-start gap-1.5", !picksInDropdown && "rounded-sm border border-border-soft p-2")}
             >
               <span className="sr-only">Target {index + 1}</span>
-              <span className="font-mono text-[11px] text-muted">
-                {target.harness}
-              </span>
+              {picksInDropdown ? null : (
+                <span className="font-mono text-[11px] text-muted">
+                  {target.harness}
+                </span>
+              )}
               {pickHarnessVersions && agent.harnessVersions ? (
                 <HarnessVersionPicker
                   harness={target.harness}
@@ -1690,9 +1885,11 @@ export function AgentSelector({
                 />
               ) : null}
               <div data-launch-step="credential" className="grid min-w-0 gap-1">
-                <span className="font-mono text-[10.5px] text-faint">
-                  Credential / route
-                </span>
+                {picksInDropdown ? null : (
+                  <span className="font-mono text-[10.5px] text-faint">
+                    Credential / route
+                  </span>
+                )}
                 {sourceCount > 1 ||
                 ((offersNativeRoute || byokRoutes.length > 0) &&
                   (gatewayModel ||
@@ -1702,169 +1899,43 @@ export function AgentSelector({
                     choiceMissing ||
                     currentCredentialGone)) ? (
                   <>
-                    <label
-                      htmlFor={`target-${index}-route`}
-                      className="sr-only"
-                    >
-                      {target.harness} route
-                    </label>
-                    <select
-                      id={`target-${index}-route`}
-                      aria-label={`${target.harness} route`}
-                      className="h-7 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
-                      // A switch disables every card's route select until its reads land; card and
-                      // model edits stay enabled, and the switch applies to the cards as they are then.
-                      disabled={switchingCredential}
-                      value={routeValue}
-                      onChange={(event) => {
-                        if (event.target.value.startsWith("byok:")) {
-                          const byok = byokRoutes.find(
-                            (r) => `byok:${r.credentialId}` === event.target.value,
-                          );
-                          if (!byok) return;
-                          void pickByokRoute(index, byok);
-                          return;
-                        }
-                        if (event.target.value.startsWith("self-hosted:")) {
-                          const key = event.target.value.slice("self-hosted:".length);
-                          if (selfHostedRefusalFor(key)) return;
-                          const next = selfHostedPickFor(key);
-                          // One exact model across gateway targets (runTargetRefusal).
-                          onTargetsChange(
-                            targets.map((item) => ({
-                              harness: item.harness,
-                              ...(next ? { providerModelId: next } : {}),
-                              gateway: "litellm" as const,
-                            })),
-                          );
-                          return;
-                        }
-                        const ownerKeysPick = event.target.value.startsWith("owner_keys:")
-                          ? event.target.value.slice("owner_keys:".length)
-                          : undefined;
-                        const chosen = routeChoices.find(
-                          (c) => c.id === event.target.value,
-                        );
-                        if (ownerKeysPick && ownerKeysRefusalFor(ownerKeysPick)) {
-                          return;
-                        }
-                        const ownerKeysNext = ownerKeysPick
-                          ? ownerKeysPickFor(ownerKeysPick)
-                          : undefined;
-                        if (
-                          chosen &&
-                          credentialRouteRefusal(chosen, targets, targetRows)
-                        ) {
-                          return;
-                        }
-                        if (chosen) {
-                          void switchCredential(chosen);
-                          return;
-                        }
-                        onTargetsChange(
-                          targets.map((item, itemIndex) => {
-                            if (ownerKeysPick) {
-                              // One exact model across platform-gateway targets
-                              // (runTargetRefusal), so every target takes the pick.
-                              return {
-                                harness: item.harness,
-                                ...(ownerKeysNext
-                                  ? { providerModelId: ownerKeysNext }
-                                  : {}),
-                                gateway: "litellm" as const,
-                              };
-                            }
-                            if (itemIndex !== index) return item;
-                            return targetFor(
-                              agent,
-                              undefined,
-                              undefined,
-                            ) ?? item;
-                          }),
-                        );
-                      }}
-                    >
-                      {ownRoutesOnly && !routeValue.startsWith("byok:") && routeValue !== target.credentialId && routeValue !== "credential" ? (
-                        <option value={routeValue} disabled>
-                          choose your API key or sign-in…
-                        </option>
-                      ) : null}
-                      {routeChoices.length > 0 ? (
-                        <>
-                          {currentCredentialGone || choiceMissing ? (
+                    {picksInDropdown ? null : (
+                    <>
+                        <label
+                          htmlFor={`target-${index}-route`}
+                          className="sr-only"
+                        >
+                          {target.harness} route
+                        </label>
+                        <select
+                          id={`target-${index}-route`}
+                          aria-label={`${target.harness} route`}
+                          className="h-7 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
+                          // A switch disables every card's route select until its reads land; card and
+                          // model edits stay enabled, and the switch applies to the cards as they are then.
+                          disabled={switchingCredential}
+                          value={routeValue}
+                          onChange={(event) => pickRoute(event.target.value)}
+                        >
+                          {needsOwnRoute ? (
+                            <option value={routeValue} disabled>
+                              choose your API key or sign-in…
+                            </option>
+                          ) : null}
+                          {routeChoices.length > 0 && (currentCredentialGone || choiceMissing) ? (
                             <option value="credential" disabled>
                               choose a credential…
                             </option>
                           ) : null}
-                          {routeChoices.map((credential) => {
-                            const refusal = routeRefusals.get(credential.id);
-                            return (
-                              <option
-                                key={credential.id}
-                                value={credential.id}
-                                disabled={Boolean(refusal)}
-                              >
-                                {credentialRouteLabel(credential)}
-                                {refusal ? ` (${refusal})` : ""}
-                              </option>
-                            );
-                          })}
-                        </>
-                      ) : offersNativeRoute ? (
-                        <option value="credential">{nativeRouteLabel(agent)}</option>
-                      ) : null}
-                      {byokRoutes.map((route) => {
-                        const refusal = byokRouteRefusal(
-                          route,
-                          route.credentialId
-                            ? credentialListings.get(route.credentialId)
-                            : undefined,
-                        );
-                        // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
-                        const twin = byokRoutes.some(
-                          (other) => other !== route && byokRouteLabel(other) === byokRouteLabel(route),
-                        );
-                        return (
-                          <option
-                            key={`byok:${route.credentialId}`}
-                            value={`byok:${route.credentialId}`}
-                            disabled={Boolean(refusal)}
-                          >
-                            {byokRouteLabel(route)}
-                            {twin ? ` · ${route.credentialId?.slice(0, 8)}` : ""}
-                            {refusal ? ` (${catalogUnavailableReasonLabel(refusal, route.provider) ?? refusal})` : ""}
-                          </option>
-                        );
-                      })}
-                      {(ownRoutesOnly ? [] : ownerKeysProviders).map((provider) => {
-                        const refusal = ownerKeysRefusalFor(provider);
-                        if (!offered(`owner_keys:${provider}`, refusal)) return null;
-                        return (
-                          <option
-                            key={`owner_keys:${provider}`}
-                            value={`owner_keys:${provider}`}
-                            disabled={Boolean(refusal)}
-                          >
-                            {ownerKeysProviderLabel(provider)}
-                            {refusal ? ` (${refusal})` : ""}
-                          </option>
-                        );
-                      })}
-                      {(ownRoutesOnly ? [] : selfHostedSources).map((sourceEntry) => {
-                        const refusal = selfHostedRefusalFor(sourceEntry.key);
-                        if (!offered(`self-hosted:${sourceEntry.key}`, refusal)) return null;
-                        return (
-                          <option
-                            key={`self-hosted:${sourceEntry.key}`}
-                            value={`self-hosted:${sourceEntry.key}`}
-                            disabled={Boolean(refusal)}
-                          >
-                            {sourceEntry.label}
-                            {refusal ? ` (${refusal})` : ""}
-                          </option>
-                        );
-                      })}
-                    </select>
+                          {routeOptions.map((option) => (
+                            <option key={option.value} value={option.value} disabled={Boolean(option.refusal)}>
+                              {option.label}
+                              {option.refusal ? ` (${option.refusal})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                    </>
+                    )}
                     {byokRoutes.filter((route) => route.catalog.reason || (route.catalog.freshness && route.catalog.freshness !== "fresh")).map((route) => (
                       <span key={`unavailable:${route.credentialId}`} role="status" className="font-mono text-[10px] text-err">
                         {byokRouteLabel(route)}: {catalogUnavailableReasonLabel(route.catalog.reason, route.provider) ?? "The catalog is unavailable."}
@@ -1890,10 +1961,24 @@ export function AgentSelector({
                 ) : null}
               </div>
               <fieldset data-launch-step="model" className="grid min-w-0 gap-1" disabled={targetLocked}>
-                <span className="font-mono text-[10.5px] text-faint">
-                  Model
-                </span>
-                {targetLocked ? (
+                {picksInDropdown ? null : (
+                  <span className="font-mono text-[10.5px] text-faint">
+                    Model
+                  </span>
+                )}
+                {picksInDropdown ? (
+                  <>
+                    {selectedModel ? <ModelCapabilities model={selectedModel} /> : null}
+                    <LaunchOptionControls
+                      part="rest"
+                      agent={agent}
+                      target={target}
+                      model={selectedModel}
+                      onChange={changeTarget}
+                    />
+                  </>
+                ) : null}
+                {!picksInDropdown && (targetLocked ? (
                   <>
                     <p className="font-mono text-[12px] text-text">{target.providerModelId}</p>
                     <LaunchOptionControls agent={agent} target={target} model={selectedModel} onChange={onLockedOption} />
@@ -2107,7 +2192,7 @@ export function AgentSelector({
                       }
                     />
                   </>
-                ) : null}
+                ) : null)}
               </fieldset>
               {offerCompaction && !ownRoutesOnly && offersCompaction(agent, target) ? (
                 <label
@@ -2243,6 +2328,95 @@ export function AgentSelector({
           );
         })}
       </ol>
+  );
+
+  const cardPick = cardPicks[0];
+  const loadingModels = loadingHarnesses.length > 0 ? `loading ${loadingHarnesses.join(", ")} models…` : null;
+  const loadingAgents = isLoading ? "loading harnesses…" : loadingModels;
+
+  return (
+    <fieldset
+      className="grid min-w-0 justify-items-start gap-2"
+      aria-label="Ordered run targets"
+      disabled={isLoading}
+    >
+      <legend className="sr-only">Ordered run targets</legend>
+      {targetLocked ? refusalAlert : null}
+      {!targetLocked && picksInDropdown ? (
+        // One instance for every state, so a harness pick keeps the list open and the keyboard in it.
+        <div data-launch-step="harness" className="grid w-full min-w-0 gap-1">
+          <AgentDropdown
+            summary={loadingModels ?? cardPick?.summary ?? (isLoading ? "loading harnesses…" : "Choose a CLI, credential and model")}
+            disabled={isLoading || (agents.length === 0 && unreadable.length === 0)}
+            beside={cardPick?.beside}
+            note={refusalAlert}
+          >
+            {cardPick?.list ?? harnessList}
+          </AgentDropdown>
+        </div>
+      ) : null}
+      {!targetLocked && !picksInDropdown ? (
+        <div data-launch-step="harness" className="grid gap-1">
+          <label
+            htmlFor="add-harness"
+            className="font-mono text-[10.5px] text-faint"
+          >
+            Harness
+          </label>
+          <select
+            id="add-harness"
+            aria-label="Harness"
+            className="h-7 max-w-[280px] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted disabled:opacity-50"
+            value={atCap ? (targets[targets.length - 1]?.harness ?? "") : pendingHarness}
+            onChange={(event) => {
+              if (event.target.value) void pickHarness(event.target.value);
+            }}
+            disabled={isLoading || (agents.length === 0 && unreadable.length === 0)}
+          >
+            <option value="">
+              {loadingAgents ?? (targets.length > 0 && !atCap ? "add another harness…" : "add harness…")}
+            </option>
+            {addable.map(({ agent, reason }) => (
+              <option
+                key={agent.name}
+                value={agent.name}
+                disabled={Boolean(reason)}
+                title={reason}
+              >
+                {agent.name}
+                {reason && ` — ${agent.state === "unavailable" ? "unavailable" : reason}`}
+              </option>
+            ))}
+            {unreadable.map((row) => (
+              <option
+                key={`unreadable:${row.name}`}
+                value={`unreadable:${row.name}`}
+                disabled
+                title={row.error}
+              >
+                {row.name} — roster row unreadable: {row.error}
+              </option>
+            ))}
+          </select>
+          {loadingModels ? (
+            <p role="status" className="font-mono text-[10.5px] text-faint">
+              {loadingModels}
+            </p>
+          ) : null}
+          {refusalAlert}
+        </div>
+      ) : null}
+      {!atCap && !targetLocked && !picksInDropdown && addable.length > 0 ? (
+        <details className="max-w-full font-mono text-[10px] text-faint">
+          <summary className="cursor-pointer">Harness compatibility</summary>
+          <ul className="mt-1 grid gap-1">
+            {addable.map(({ agent, reason }) => (
+              <li key={agent.name}>{harnessOptionLabel(agent, reason)}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {cardList}
     </fieldset>
   );
 }

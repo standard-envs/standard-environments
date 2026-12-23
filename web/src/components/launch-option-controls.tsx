@@ -9,6 +9,7 @@ import type {
 } from "@/contracts";
 import {
   CATALOG_CONTEXT_WINDOWS,
+  EFFORT_OPTION,
   formatContextWindow,
   launchOptionChoices,
   launchOptionDefault,
@@ -36,18 +37,24 @@ export function LaunchOptionControls({
   target,
   model,
   variant = "inline",
+  part,
   onChange,
 }: {
   agent: AgentRosterEntry;
   target: RunTargetSelection;
   model?: AgentCatalogModel;
   variant?: keyof typeof STYLES;
+  /** Only the reasoning effort, or everything but it; omitted, every option. */
+  part?: "effort" | "rest";
   onChange: (target: RunTargetSelection) => void;
 }) {
-  const options = offeredLaunchOptions(agent, target, model);
-  if (options.length === 0) return target.gateway && model?.efforts.length ? (
+  const offered = offeredLaunchOptions(agent, target, model);
+  if (offered.length === 0) return part !== "rest" && target.gateway && model?.efforts.length ? (
     <p className="font-mono text-xs text-faint">This harness cannot set reasoning effort on the selected route.</p>
   ) : null;
+  const options = part
+    ? offered.filter((option) => (option.name === EFFORT_OPTION) === (part === "effort"))
+    : offered;
   return (
     <>
       {options.map((option) => (
