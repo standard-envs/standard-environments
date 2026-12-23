@@ -1361,3 +1361,41 @@ def test_antigravity_delayed_stop_across_settings_edit_loses_stale_generation(
     )
     assert len(captured) == 1
     assert captured[0]["generation"] == 0
+
+
+def test_done_printed_pull_command_includes_cli_when_passed(
+    settings: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`done` appends `--cli <cli>` to the printed pull command only when given."""
+    returned = "12345678-1234-4234-8234-123456789abd"
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Return a valid UUID `run_id` from `/end`."""
+        return httpx.Response(200, json={"run_id": returned, "ended_at": "now"})
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(respond))
+    )
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "run")
+    runner = CliRunner()
+
+    plain = runner.invoke(app, ["workflow", "done"])
+    assert plain.exit_code == 0, plain.output
+    assert f"download it with: se workflow pull {returned}\n" in plain.output
+
+    codex = Path.home() / "codex" / "standardenvs.json"
+    state.write_state(
+        codex,
+        dict(
+            enabled=True,
+            workflow_id=OTHER,
+            api_key=SAVED,
+            api_url=URL + "/other",
+        ),
+    )
+    with_cli = runner.invoke(app, ["workflow", "done", "--cli", "codex"])
+    assert with_cli.exit_code == 0, with_cli.output
+    assert (
+        f"download it with: se workflow pull {returned} --cli codex\n"
+        in with_cli.output
+    )

@@ -494,10 +494,10 @@ def done(cli: str | None = None) -> None:
         raise typer.Exit(1) from exc
     typer.echo(auth.redact(f"Ended run {run}"))
     if returned_run_id is not None:
-        typer.echo(
-            "Once the site has saved it, download it with: "
-            f"se workflow pull {returned_run_id}"
-        )
+        pull_cmd = f"se workflow pull {returned_run_id}"
+        if cli is not None:
+            pull_cmd = f"{pull_cmd} --cli {cli}"
+        typer.echo(f"Once the site has saved it, download it with: {pull_cmd}")
 
 
 @app.command()
