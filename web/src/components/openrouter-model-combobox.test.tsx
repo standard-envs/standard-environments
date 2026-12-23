@@ -2688,3 +2688,110 @@ describe("search on demand (STA-866)", () => {
     expect(searchModels).toHaveBeenCalledWith({ q: undefined, freeOnly: false, limit: 20, offset: 0 }, expect.anything());
   });
 });
+
+describe("the model list by keyboard", () => {
+  const ids = ["acme/one", "acme/two", "acme/three"];
+
+  /** The picker holding the pick it reports, as a card does, with a button to Tab on to. */
+  function Card({ onSelect = () => undefined, stale = false }: { onSelect?: (id: string) => void; stale?: boolean }) {
+    const [value, setValue] = useState("");
+    return (
+      <>
+        <OpenRouterModelCombobox
+          id="target-0-model"
+          label="aider model"
+          agent={agent(stale
+            // A stale gateway list still offers its rows, while `AgentSelector` disables the search box for it.
+            ? {
+                modelCatalog: { state: "credential_derived", choices: [], freshness: "stale", models: [] },
+                gatewayModels: { state: "gateway_proven", choices: ids, freshness: "stale", models: ids.map((id) => model(id)) },
+              }
+            : { modelCatalog: { state: "credential_derived", choices: ids, freshness: "fresh", models: ids.map((id) => model(id)) } })}
+          value={value}
+          disabled={stale}
+          onSelect={(option) => {
+            setValue(option.providerModelId);
+            onSelect(option.providerModelId);
+          }}
+        />
+        <button type="button">after the list</button>
+      </>
+    );
+  }
+
+  /** The list's search box. */
+  const box = () => screen.getByRole("combobox", { name: "aider model" });
+  /** The row of model `id`. */
+  const row = (id: string) => screen.getByRole("option", { name: new RegExp(id) });
+  /** The row a screen reader announces while the focus stays in the search box. */
+  const announced = () => document.getElementById(box().getAttribute("aria-activedescendant") ?? "");
+
+  afterEach(() => {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
+  it("holds no tab stop on a model row", async () => {
+    const user = userEvent.setup();
+    render(<Card />);
+    const after = screen.getByRole("button", { name: "after the list" });
+    await user.click(box());
+    const stops: (Element | null)[] = [];
+    while (document.activeElement !== after && stops.length < 8) {
+      await user.tab();
+      stops.push(document.activeElement);
+    }
+    expect(stops.at(-1)).toBe(after);
+    expect(stops.filter((stop) => stop?.getAttribute("role") === "option")).toEqual([]);
+  });
+
+  it("leaves the rows of a list with a disabled search box within reach of Tab", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(<Card stale onSelect={onSelect} />);
+    expect(box()).toBeDisabled();
+    await user.tab();
+    expect(row("acme/one")).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("acme/one");
+  });
+
+  it("moves with the arrows, scrolls to and announces the row, and takes it with Enter", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    // jsdom has no layout, so it has no scrollIntoView of its own.
+    Element.prototype.scrollIntoView = vi.fn();
+    render(<Card onSelect={onSelect} />);
+    await user.click(box());
+
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(announced()).toBe(row("acme/three"));
+    await user.keyboard("{ArrowUp}");
+    expect(announced()).toBe(row("acme/two"));
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toEqual([row("acme/two"), row("acme/three"), row("acme/two")]);
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("acme/two");
+    expect(box()).toHaveFocus();
+  });
+
+  it("clears a typed search with Escape and keeps the focus in the search box", async () => {
+    const user = userEvent.setup();
+    render(<Card />);
+    await user.type(box(), "two");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    await user.keyboard("{Escape}");
+    expect(box()).toHaveValue("");
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+    expect(box()).toHaveFocus();
+  });
+
+  it("puts the focus back in the search box after a row is clicked", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(<Card onSelect={onSelect} />);
+    await user.click(row("acme/three"));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("acme/three");
+    expect(box()).toHaveFocus();
+  });
+});

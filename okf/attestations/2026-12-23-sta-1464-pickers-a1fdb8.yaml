@@ -1,0 +1,51 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1464-pickers"
+  at: "2026-12-23T04:25:50.177362Z"
+  kind: reread
+  status: pass
+  method: "Read only the two edited passages (the model list's row behaviour and the Plugins drop-down paragraph) after the last edit, against openrouter-model-combobox.tsx's key handling and tabIndex, useRemovedCredential in hooks.ts and routeSummary in agent-selector.tsx. The rest of the note was not re-read."
+  details: "Rows are not tab stops; the Plugins button names a removed sign-in."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-1464-pickers"
+  at: "2026-12-23T04:25:52.591784Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/client.ts or hooks.ts changed (one optional include-revoked query on the credential read and one new hook). Searched each body with rg for fetchCredentials, useVault, useRemovedCredential, include_revoked, settings/credentials, client.ts, hooks.ts, choose a credential, removed sign-in/credential/key, combobox, tab stop, keyboard, arrow key, vault and saved pick and read the matching lines. None says anything about that read or hook that the change makes untrue. The rest of each note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1464-pickers"
+  at: "2026-12-23T04:25:52.591784Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/client.ts or hooks.ts changed (one optional include-revoked query on the credential read and one new hook). Searched each body with rg for fetchCredentials, useVault, useRemovedCredential, include_revoked, settings/credentials, client.ts, hooks.ts, choose a credential, removed sign-in/credential/key, combobox, tab stop, keyboard, arrow key, vault and saved pick and read the matching lines. None says anything about that read or hook that the change makes untrue. The rest of each note was not read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1464-pickers"
+  at: "2026-12-23T04:25:52.591784Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/client.ts or hooks.ts changed (one optional include-revoked query on the credential read and one new hook). Searched each body with rg for fetchCredentials, useVault, useRemovedCredential, include_revoked, settings/credentials, client.ts, hooks.ts, choose a credential, removed sign-in/credential/key, combobox, tab stop, keyboard, arrow key, vault and saved pick and read the matching lines. None says anything about that read or hook that the change makes untrue. The rest of each note was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1464-pickers"
+  at: "2026-12-23T04:25:52.591784Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/client.ts or hooks.ts changed (one optional include-revoked query on the credential read and one new hook). Searched each body with rg for fetchCredentials, useVault, useRemovedCredential, include_revoked, settings/credentials, client.ts, hooks.ts, choose a credential, removed sign-in/credential/key, combobox, tab stop, keyboard, arrow key, vault and saved pick and read the matching lines. None says anything about that read or hook that the change makes untrue. The rest of each note was not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1464-pickers"
+  at: "2026-12-23T04:25:52.591784Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/client.ts or hooks.ts changed (one optional include-revoked query on the credential read and one new hook). Searched each body with rg for fetchCredentials, useVault, useRemovedCredential, include_revoked, settings/credentials, client.ts, hooks.ts, choose a credential, removed sign-in/credential/key, combobox, tab stop, keyboard, arrow key, vault and saved pick and read the matching lines. None says anything about that read or hook that the change makes untrue. The rest of each note was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1464-pickers"
+  at: "2026-12-23T04:28:15.575250Z"
+  kind: reread
+  status: pass
+  method: "Read only the added sentence after the edit, against the changed paragraph settings-plugins-plugins-p of docs_seed/settings-plugins.json. The rest of the note was not re-read."
+  details: "The Plugins guide says the button names a removed sign-in."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1464-pickers"
+  at: "2026-12-23T04:37:00.026424Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentence about model rows after the last edit, against the row's tabIndex and the search box's disabled in openrouter-model-combobox.tsx. The rest of the note was not re-read."
+  details: "Rows stay tab stops where the search box is disabled."

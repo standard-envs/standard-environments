@@ -759,6 +759,66 @@ it.each([
   expect(button).toHaveAccessibleName(name);
 });
 
+const REMOVED_CREDENTIAL_ID = "5d2b8a40-6c3e-4f19-9b0a-2e7c1d4f8a90";
+
+/** A `GET /settings/credentials` row, as the API sends it. */
+const wireCredential = (id: string, label: string, revokedAt: string | null = null) => ({
+  credential_id: id,
+  provider: "antigravity",
+  kind: "oauth_subscription",
+  label,
+  fingerprint: `fingerprint-${label}`,
+  hint: "auth.json",
+  credential_source: "byo_oauth",
+  health: revokedAt ? "revoked" : "valid",
+  usable: !revokedAt,
+  is_default: false,
+  unusable_reason: null,
+  created_at: "2026-10-01T00:00:00Z",
+  last_used_at: null,
+  expires_at: null,
+  revoked_at: revokedAt,
+});
+
+const REMOVED_ROW = wireCredential(REMOVED_CREDENTIAL_ID, "AGY old sign-in", "2026-12-01T00:00:00Z");
+/** Another removed sign-in of the viewer's: never the name of the one the pick holds. */
+const OTHER_REMOVED_ROW = wireCredential("7c4e1f02-8a5b-4d6c-a3f9-0b1e2d3c4a5f", "AGY retired sign-in", "2026-12-02T00:00:00Z");
+
+/** STA-1464: a saved sign-in that is gone is named from the viewer's own rows, which the API
+ *  alone decides: a person who may not see that sign-in gets no row for it. */
+it.each([
+  ["their own removed sign-in by its name", REMOVED_CREDENTIAL_ID, [OTHER_REMOVED_ROW, REMOVED_ROW], "· AGY old sign-in — removed ·", 1],
+  ["no name for a sign-in their rows do not hold", REMOVED_CREDENTIAL_ID, [OTHER_REMOVED_ROW], "· choose a credential ·", 1],
+  ["a live sign-in, with no second read", CREDENTIAL_ID, [REMOVED_ROW], "· AGY sign-in ·", 0],
+])("shows %s on the picker button", async (_case, credentialId, removed, shown, reads) => {
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{
+    ...UNSET, clis: ["antigravity-cli"], agent: "antigravity-cli", model: AGY_MODEL.harborModelName,
+    credentialId, agentOptions: { reasoning_effort: "medium" }, pickedModel: AGY_MODEL.providerModelId,
+  }]);
+  stubAgentRoster({ items: [agyListing(listedModels([AGY_MODEL]))] });
+  const live = [wireCredential(CREDENTIAL_ID, "AGY sign-in"), wireCredential(AGY_SECOND_CREDENTIAL_ID, "AGY work sign-in")];
+  const urls: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    urls.push(String(url));
+    if (String(url).endsWith("/settings/credentials")) return Response.json(live);
+    if (String(url).endsWith("/settings/credentials?include_revoked=true")) return Response.json([...live, ...removed]);
+    throw new Error(`Unexpected request: ${String(url)}`);
+  });
+  /** How often the removed sign-ins were read. */
+  const removedReads = () => urls.filter((url) => url.endsWith("/settings/credentials?include_revoked=true")).length;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Plugins /></QueryClientProvider>);
+
+  const button = await screen.findByRole("button", { name: /^Agent: antigravity-cli · / });
+  await waitFor(() => expect(button).toHaveAccessibleName(naming(shown)));
+  await waitFor(() => expect(removedReads()).toBe(reads));
+  // Again once every read has answered: a late row must not change what the button says.
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(button).toHaveAccessibleName(naming(shown));
+  expect(removedReads()).toBe(reads);
+  expect(screen.queryByText(/AGY retired sign-in/)).not.toBeInTheDocument();
+});
+
 /** A plugin that declares roles shows one picker per role and saves each role's pick. */
 it("saves a separate pick for each role a plugin declares", async () => {
   const user = userEvent.setup();

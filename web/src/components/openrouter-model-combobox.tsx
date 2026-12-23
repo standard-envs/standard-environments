@@ -668,6 +668,12 @@ export function OpenRouterModelCombobox({
     setFocusNonce((nonce) => nonce + 1);
   }
 
+  /** Moves the highlight with the arrow keys; rows are not tab stops, so the row is scrolled to. */
+  function moveActive(next: number) {
+    setActive(next);
+    document.getElementById(`${id}-option-${next}`)?.scrollIntoView?.({ block: "nearest" });
+  }
+
   function selectableAt(index: number): boolean {
     const option = rows[index];
     if (!option) return false;
@@ -799,10 +805,10 @@ export function OpenRouterModelCombobox({
           onKeyDown={(event) => {
             if (event.key === "ArrowDown") {
               event.preventDefault();
-              setActive(Math.min(activeIndex + 1, rows.length - 1));
+              moveActive(Math.min(activeIndex + 1, rows.length - 1));
             } else if (event.key === "ArrowUp") {
               event.preventDefault();
-              setActive(Math.max(activeIndex - 1, 0));
+              moveActive(Math.max(activeIndex - 1, 0));
             } else if (event.key === "Enter") {
               event.preventDefault();
               if (selectableAt(activeIndex)) select(rows[activeIndex]);
@@ -892,7 +898,9 @@ export function OpenRouterModelCombobox({
                     type="button"
                     id={hosted ? undefined : `${id}-option-${index}`}
                     role="option"
-                    tabIndex={hosted ? -1 : undefined}
+                    // The search box is the one tab stop and moves through the rows with the arrows. Where
+                    // it is disabled the rows stay tab stops, or no key could reach them.
+                    tabIndex={hosted || !disabled ? -1 : undefined}
                     aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reasonLabel }, agent, endpoints)}
                     aria-selected={isCurrent}
                     disabled={!enabled}

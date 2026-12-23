@@ -51,7 +51,7 @@
       "content": [
         {
           "type": "text",
-          "text": "Each plugin needs a harness, model and credential before it can launch. Changing harness keeps the saved credential if the new harness supports it; otherwise the new harness uses its default selection. Check Credential / route before saving. A plugin with several roles has one pick per role.",
+          "text": "Each plugin needs a harness, model and credential before it can launch. Changing harness keeps the saved credential if the new harness supports it; otherwise the new harness uses its default selection. Check Credential / route before saving. When a sign-in or key of yours that a pick names has been removed, the pick's button says which, followed by removed. A plugin with several roles has one pick per role.",
           "styles": {}
         }
       ],

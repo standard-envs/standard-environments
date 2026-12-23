@@ -616,6 +616,7 @@ export function AgentSelector({
   isLoading = false,
   devUserId,
   credentials,
+  removedCredential,
   endpoints,
   maxTargets,
   loadCredentialModels,
@@ -664,6 +665,8 @@ export function AgentSelector({
   maxTargets?: number;
   /** The vault's credentials: a native route with several usable ones is a choice. */
   credentials?: readonly Credential[];
+  /** A removed sign-in a saved pick still names, so the drop-down's button can say which. */
+  removedCredential?: Credential;
   /** The vault's self-hosted servers; only present model rows carrying a
    *  non-null `loadOptions` render the inline Studio load form. */
   endpoints?: readonly ModelEndpoint[];
@@ -1767,6 +1770,7 @@ export function AgentSelector({
             (!searchesOpenRouter && !pickIsAnOption && provenAbsent);
           /** The route part of the drop-down's button: the picked route, or what it lacks. */
           const routeSummary = () => {
+            if (removedCredential && removedCredential.id === target.credentialId) return `${removedCredential.label} — removed`;
             if (needsOwnRoute) return "choose your API key or sign-in";
             if (routeValue === "credential" && (choiceMissing || currentCredentialGone)) return "choose a credential";
             const route = routeOptions.find((option) => option.value === routeValue);
@@ -1910,7 +1914,7 @@ export function AgentSelector({
                         <select
                           id={`target-${index}-route`}
                           aria-label={`${target.harness} route`}
-                          className="h-7 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
+                          className="h-7 min-w-0 max-w-full rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
                           // A switch disables every card's route select until its reads land; card and
                           // model edits stay enabled, and the switch applies to the cards as they are then.
                           disabled={switchingCredential}
@@ -2051,7 +2055,7 @@ export function AgentSelector({
                     <select
                       id={`target-${index}-model`}
                       aria-label={`${target.harness} model`}
-                      className="h-7 max-w-[430px] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted disabled:opacity-50"
+                      className="h-7 min-w-0 max-w-[min(430px,100%)] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted disabled:opacity-50"
                       value={target.providerModelId ?? ""}
                       disabled={nothingSelectable}
                       onChange={(event) =>
@@ -2139,7 +2143,7 @@ export function AgentSelector({
                     <select
                       id={`target-${index}-model`}
                       aria-label={`${target.harness} model`}
-                      className="h-7 max-w-[330px] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
+                      className="h-7 min-w-0 max-w-[min(330px,100%)] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
                       value={target.providerModelId ?? ""}
                       onChange={(event) =>
                         onTargetsChange(
