@@ -688,7 +688,7 @@ def test_a_setup_list_without_a_github_companion_is_the_same_run(companion):
 
 
 def test_a_run_recorded_before_iojs_joined_matches_one_recorded_now():
-    """The list the runner writes now and a stored one without iojs.org are one run."""
+    """A list stored without iojs.org and the runner's current one give one result."""
     from ge_core.harbor.harness_hosts import harness_hosts
 
     stored = _payload("claude_code_byo_oauth")

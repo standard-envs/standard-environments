@@ -100,7 +100,7 @@ def test_nodejs_carries_the_io_js_index_host():
     """`nvm install` reads iojs.org's version list beside nodejs.org's (2026-12-23)."""
     assert with_companions(["nodejs.org"]) == ("nodejs.org", "iojs.org")
     assert "iojs.org" not in with_companions(["github.com"])
-    # NodeSource's row stops at nodejs.org, so a build listing no Node host gains none.
+    # NodeSource's row stops at nodejs.org: a build naming no Node host gets no iojs.org
     assert "iojs.org" not in with_platform_hosts(["pypi.org"])
 
 

@@ -1134,8 +1134,8 @@ so a list recorded before a companion row existed is the same list. A nested par
 remains when its complete row adds hosts not covered by other kept parents; an incomplete
 nested row leaves its independent hosts in the list. A standalone
 companion remains an independent host, and the runner's own hosts must appear in the
-recorded list, so a host the runner needs independently (claude-code's `nodejs.org`,
-which brings `iojs.org` and so counts beside `deb.nodesource.com` too) still counts. Every offered harness's
+recorded list, so a host the runner needs independently (claude-code's `nodejs.org`, whose
+own row adds `iojs.org`, even beside `deb.nodesource.com`) still counts. Every offered harness's
 setup list includes `github.com` with `codeload.github.com`, `release-assets.githubusercontent.com`
 and `raw.githubusercontent.com`. It also includes `dl-cdn.alpinelinux.org` with Alpine 3.25's
 `cdn.alpinelinux.org`, regardless of the task's build policy. The comparison drops these

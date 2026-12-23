@@ -62,8 +62,8 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "go.dev": ("proxy.golang.org", "sum.golang.org"),
         # node-gyp headers when a native module has no prebuilt: 403 in job 422cf04d.
         "deb.nodesource.com": ("nodejs.org",),
-        # `nvm install` also reads iojs.org's version list; dropped, it waits: one
-        # install took 352 s of Harbor's 360 s setup limit (2026-12-23).
+        # `nvm install` also reads iojs.org; behind an allowlist without it that read
+        # hung, and one install took 352 s of Harbor's 360 s setup limit (2026-12-23).
         "nodejs.org": ("iojs.org",),
         # Registry token and layer hosts: a ghcr.io base was 403 in job fe298acf. Some
         # route by caller, so rows hold what all nine gcpbatch regions and Macs got.
