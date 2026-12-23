@@ -387,6 +387,51 @@ def test_cached_and_written_tokens_above_the_input_total_price_nothing() -> None
     assert live_cost.estimate_live_cost("claude-sonnet-5-6", usage) is None
 
 
+def test_bare_name_priced_from_its_rows_provider() -> None:
+    """A bare name takes its row's provider and matches the prefixed name."""
+    usage = {
+        "input_tokens": 12385,
+        "output_tokens": 17,
+        "cached_input_tokens": 12160,
+        "cache_write_input_tokens": 0,
+    }
+    bare = live_cost.estimate_live_cost("deepseek-flash", usage)
+    assert bare is not None
+    assert bare == live_cost.estimate_live_cost("deepseek/deepseek-flash", usage)
+    # gemini-pro-latest's row names gemini, and gemini/gemini-pro-latest is in the list.
+    gemini = live_cost.estimate_live_cost("gemini-pro-latest", usage)
+    assert gemini is not None
+    assert gemini == live_cost.estimate_live_cost("gemini/gemini-pro-latest", usage)
+
+
+def test_pricing_a_sign_in_provider_never_starts_one(monkeypatch) -> None:
+    """A github_copilot or chatgpt name stays unpriced and starts no sign-in."""
+    calls: list[str] = []
+
+    def refuse(self, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        calls.append(type(self).__name__)
+        raise AssertionError("sign-in reached")
+
+    litellm = live_cost.litellm_module()
+    assert litellm is not None
+    monkeypatch.setattr(
+        litellm.GithubCopilotConfig,
+        "get_openai_compatible_provider_info",
+        refuse,
+    )
+    monkeypatch.setattr(
+        litellm.ChatGPTConfig,
+        "get_openai_compatible_provider_info",
+        refuse,
+    )
+    usage = {"input_tokens": 1000, "output_tokens": 100}
+    assert (
+        live_cost.estimate_live_cost("github_copilot/claude-haiku-5.5", usage) is None
+    )
+    assert live_cost.estimate_live_cost("chatgpt/gpt-6-sol", usage) is None
+    assert calls == []
+
+
 def test_unknown_model_is_unpriced() -> None:
     assert (
         live_cost.estimate_live_cost(

@@ -108,6 +108,17 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def _row_provider(model_cost: Any, pricing_name: str | None) -> str | None:
+    """The provider of a bare name whose `provider/name` row is also in the list."""
+    if not isinstance(pricing_name, str) or "/" in pricing_name:
+        return None
+    entry = model_cost.get(pricing_name)
+    listed: Any = entry.get("litellm_provider") if isinstance(entry, dict) else None
+    if isinstance(listed, str) and model_cost.get(f"{listed}/{pricing_name}"):
+        return listed
+    return None
+
+
 def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float | None:
     """Return a model-priced estimate, or ``None`` when it cannot be trusted."""
     if not isinstance(model_name, str) or not model_name.strip():
@@ -183,6 +194,14 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
         hour = tokens["cache_write_1h_input_tokens"]
         if hour > tokens["cache_write_input_tokens"]:
             return None
+        # Pricing a github_copilot or chatgpt name makes LiteLLM start a sign-in.
+        from litellm.litellm_core_utils.get_llm_provider_logic import (
+            declared_authenticating_provider,
+        )
+
+        if declared_authenticating_provider(pricing_name):
+            return None
+        row_provider = _row_provider(litellm.model_cost, pricing_name)
         if hour:
             # Hand LiteLLM the whole prompt, so a prompt over 100,000 tokens keeps its
             # higher rate; pricing the hour by hand makes the prompt look short.
@@ -217,11 +236,14 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
                 cache_read_input_tokens=tokens["cached_input_tokens"],
             )
             input_cost, output_cost = litellm.cost_per_token(
-                model=pricing_name, usage_object=usage_object
+                model=pricing_name,
+                usage_object=usage_object,
+                custom_llm_provider=row_provider,
             )
         else:
             input_cost, output_cost = litellm.cost_per_token(
                 model=pricing_name,
+                custom_llm_provider=row_provider,
                 prompt_tokens=tokens["input_tokens"],
                 completion_tokens=tokens["output_tokens"],
                 cache_creation_input_tokens=tokens["cache_write_input_tokens"],
