@@ -69,8 +69,6 @@ def _services() -> SimpleNamespace:
             public_gateway_url=None,
         ),
         gateway_route_lifecycle=None,
-        runner=None,
-        runners={},
     )
 
 
@@ -82,7 +80,6 @@ def _app(
 ) -> FastAPI:
     """Mount the settings router with overridden auth and mocked session."""
     app = FastAPI()
-    app.state.services = _services()
     app.include_router(settings_router.router)
     app.dependency_overrides[deps.get_current_user] = lambda: principal
     app.dependency_overrides[deps.get_session] = lambda: session
