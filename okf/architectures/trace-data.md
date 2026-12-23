@@ -496,7 +496,8 @@ The parent's turns stay out whether or not `se` ever sent the parent session.
 
 A resume is not a fork and sends what it did before. State is kept per run and lane, so
 a Claude Code fork resumed under another run name or lane sends its whole log there.
-Codex and Pi logs mark their own copies, as above.
+Pi's reader skips its fork's copy, as above. A Codex or Antigravity fork copies nothing
+into its log.
 Blank run and lane values count as unset. `SE_WORKFLOW_LANE` selects
 the lane for both writes and ends, and `SE_WORKFLOW_SEAT` labels the session.
 
