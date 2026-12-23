@@ -186,8 +186,10 @@ it("sends the picked VM provisioning only on a lane that takes one", async () =>
     <TeamSetup tasks={[task]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
   </QueryClientProvider>);
   await screen.findByText("1 trial");
+  /** Choose one option of a named select. */
   const pick = (name: string, value: string) =>
     fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
+  /** Submit once and return the run body of that launch. */
   const launch = async (calls: number) => {
     fireEvent.click(await screen.findByRole("button", { name: /^submit team/i }));
     await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(calls));
