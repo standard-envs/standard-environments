@@ -29,8 +29,8 @@ links:
 ## Status
 
 Accepted on 2026-12-22 for [STA-1392](https://linear.app/standard-environments/issue/STA-1392),
-in three changes. The first stores the new parts and the second adds the Zero queries that
-read them; neither shows a reader anything new. The third has the page open from them.
+in three changes. The first stores the new parts, the second adds the Zero queries that
+read them, and the third has the page open from them.
 
 ## Context
 
@@ -61,9 +61,12 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
    REST board does not change. The Zero queries that return the whole board leave out the
    values parts, so an open tab receives the parts it received before; `first_view` arrives
    inside the board-wide part, and the page's schema drops it.
-5. **A values part is drawn only when its digest is the one `first_view` names.** This is the
-   rule for the page change. The page will read the two through separate queries, and the
-   digest keeps it from drawing the values of one build beside the board of another.
+5. **The later parts are drawn only when their digest is the one `first_view` names.** The page
+   reads the two through separate queries, and the digest keeps it from drawing the values of
+   one build beside the board of another. The page checks `later`, not each values part's own
+   digest: a commit can move a field median or a tool name and no values part. It hashes the
+   `task_values`, `task_field` and `tool_names` parts it received exactly as Python wrote
+   them, so a part it does not know changes nothing.
 6. **Boards stored before this are rebuilt once,** by the start-up pass that does so for
    every such key (`BOARD_SECTIONS`).
 7. **Each Zero query that returns a board's parts gains two that split it.**
@@ -76,6 +79,12 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
    queries exclude instead: every other part but the cells and the page evidence, so a section
    stored later reaches a page without a change to Zero. `publicView` carries the judge
    pairing whole, as `publicSelection` does.
+8. **The page asks for the later parts when a card that needs them comes within 400 px of the
+   screen.** Those are the two By task cards, Tools called and the tasks under Where to look;
+   until then each shows one loading line. A page that has drawn a board's values asks for the
+   next build's at once, and keeps the old board on screen until they match. Later parts that
+   are missing or do not match for 3 seconds send the page to the REST board, reported as a
+   fallback with the reason `mismatch` when the digest was the cause.
 
 No migration and no publication change: the parts table takes any part name, and its
 published columns are the same.
@@ -86,8 +95,8 @@ published columns are the same.
 | -- | -- |
 | A release goes forward | Zero is released before the workers, so it hides the values parts before one is written |
 | A worker from before this rebuilds a board | It deletes the values parts with every other part its document lacks, and writes the board-wide part without `first_view` |
-| Zero is rolled back while the parts are stored | An open tab receives the values parts too, and drops them when it checks the board |
-| A page from the third change opens a board without `first_view` | It reads every part, as pages do now |
+| Zero is rolled back while the parts are stored | An open tab receives the values parts too, and leaves them out of the board it reads whole |
+| The page opens a board without `first_view` | It reads every part, as it did before the third change |
 
 ## Alternatives considered
 

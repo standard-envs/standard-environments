@@ -18,9 +18,14 @@ vi.mock("../../../../services/zero/src/queries", /** The real module with the qu
   ...await importOriginal<object>(), queries: (await import("@/lib/zero-reads.test-support")).queriesModule.queries }));
 vi.mock("@rocicorp/zero", /** The real package with a replica whose answers the test hands out. */ async (importOriginal) => ({
   ...await importOriginal<object>(), ...(await import("@/lib/zero-reads.test-support")).zeroModule }));
+/** The options each chart has been given to draw, in order. */
+const { given } = vi.hoisted(() => ({ given: [] as unknown[] }));
 vi.mock("./echart", () => ({
   /** Print what a chart was given to draw, so two pages can be compared by their text. */
-  EChart: ({ label, built }: { label: string; built: { h: number; opt?: unknown } }) => <div role="img" aria-label={label}>{JSON.stringify(built.opt)}</div>,
+  EChart: ({ label, built }: { label: string; built: { h: number; opt?: unknown } }) => {
+    if (!given.includes(built)) given.push(built);
+    return <div role="img" aria-label={label}>{JSON.stringify(built.opt)}</div>;
+  },
 }));
 
 const BOARD = "11111111-1111-4111-8111-111111111111", BENCHMARK = "c01beb85-f6c3-41d8-969c-cd36a344ef8e", GROUP = "00000000-0000-0000-0000-000000000000";
@@ -75,7 +80,7 @@ beforeEach(() => {
   visitFresh(`/benchmarks/custom/${BENCHMARK}`);
   localStorage.clear();
 });
-afterEach(() => { cleanup(); resetSync(); watched.clear(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); given.length = 0; resetSync(); watched.clear(); vi.useRealTimers(); });
 
 /** The page for *source*, its lineup every run group; with *worth*, the "Worth analyzing" block over it. */
 function page(client: QueryClient, source: Parameters<typeof AnalyzeBoard>[0]["source"] = SOURCE, worth = false) {
@@ -171,6 +176,17 @@ it.each([
   await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
   expect(paths.filter((path) => path === "board")).toHaveLength(1);
   expect(fallbacks()).toEqual(["analyzeBoards.values: mismatch"]);
+});
+
+it("gives no chart already drawn new options when the values arrive, so none is drawn again", async () => {
+  await openView();
+  const charts = () => document.querySelectorAll("[role=img]").length, drawn = charts(), before = given.length;
+  expect(drawn).toBeGreaterThan(5);
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  expect(given.length - before).toBe(charts() - drawn);
 });
 
 it("ignores a part it does not know among the later ones", async () => {

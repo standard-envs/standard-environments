@@ -127,7 +127,9 @@ keys with both boards' document parts and no evidence parts. Since STA-1392 (202
 leaves out the compact `["task_values", …]` parts too, which repeat the cells it already
 carries ([ADR-0089](adr-0089-analyze-first-view-parts.md)). `analyzeBoards.publicView` and
 `analyzeBoards.publicValues` open by the same selection, grant row and key, and return those
-parts in two reads, with the compact parts in place of the cells; no page opens them yet.
+parts in two reads, with the compact parts in place of the cells. The page opens the first, and
+the second when a card needs it; it opens `publicSelection` only for a board stored without
+`first_view`.
 `analyzeBoards.publicState` returns the same selection's non-grant row, whose only
 outcome is `waiting`. The custom benchmark page marks its boards `shared` while the
 benchmark is public and unarchived, and only a custom source opens either query. The
@@ -136,7 +138,7 @@ source's answer:
 
 - a grant whose status parses draws its own parts with no status or board GET, and
   reads its board over REST only when its main or named judge parts hold no built
-  document;
+  document, or its later parts have not matched the board within 3 seconds;
 - a `waiting` outcome asks nothing and shows the building view, unless the page keeps
   the board it drew for the same viewer and selection;
 - before either query's deadline the page shows Loading;
