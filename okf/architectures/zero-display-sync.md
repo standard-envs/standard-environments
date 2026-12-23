@@ -529,6 +529,9 @@ The reader checks the group and partition against the current Zero row and
 applies the page refusal to the actual group ID, even before the summary
 names the first group. Withdrawal removes that page immediately, even if
 the replica still holds the board's parts.
+Model groups Metrics does the same on custom benchmarks and datasets (2026-12-23,
+STA-1034): it reads `leaderboards.modelPage` or `leaderboards.datasetModelPage` only
+while its REST rows have neither answered nor failed.
 
 On Standard Analyze, a stored page with no list or page refusal clears the
 record of previous REST answers (STA-1433). This holds for custom benchmarks

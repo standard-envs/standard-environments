@@ -12,6 +12,7 @@ import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
 import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { pageReplica } from "@/lib/zero-leaderboard-page.test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
@@ -132,6 +133,12 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     const settle = await holdSummary();
     settle();
     await screen.findByText(/when this setup's scores last changed/);
+  },
+  "REST rows pending, stored page shown": async () => { holdModelRows(); mount("custom"); await expectBothLineup(); },
+  "REST rows pending, no stored page": async () => {
+    const { reads } = holdModelRows("custom", false);
+    mount("custom");
+    await waitFor(() => expect(reads).toHaveLength(1));
   },
 };
 
@@ -483,6 +490,79 @@ it("opens a dataset's model board on every group, while its SE Analyze still pic
   expect(screen.getAllByRole("radio", { name: /^Baseline /, checked: true })).toHaveLength(1);
   await user.click(run);
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(1));
+});
+
+/** Serve the setup's page from Zero, its trials kept apart as the replica holds them, while each REST rows read waits. */
+function holdModelRows(kind: "custom" | "dataset" = "custom", stored = true) {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  serveModelBoard();
+  remember(kind, "models");
+  const page = modelPage(), reads: PromiseWithResolvers<object>[] = [];
+  withSetup({ audience: kind === "custom" ? "custom" : "public" });
+  const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => {
+    if (!/\/leaderboard\/model-groups\?/.test(path)) return answered(path, init);
+    reads.push(Promise.withResolvers<object>());
+    return reads.at(-1)!.promise;
+  });
+  const items = page.items.map(/** Leave the row its trials' count and reference. */ ({ evidence, ...row }) => ({ ...row, evidence_count: evidence.length, evidence_part: "part" }));
+  const row = { settingsId: SETUP, page: { ...page, items, evidence_board_id: FIRST }, pageId: SETUP, pageOrders: {}, scoresUpdating: false, scoresStale: false, computedAt: 1000 };
+  const table = kind === "custom" ? "analyze_model_stats" : "analyze_dataset_model_stats";
+  synced.zero = pageReplica(/** Answer only this owner's table. */ (args) => stored && "table" in args && args.table === table ? row : undefined);
+  return { page, reads };
+}
+
+it.each(["custom", "dataset"] as const)("draws a %s's model board from its stored page while the REST rows are pending", async (kind) => {
+  window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? "&leaderboard_models_audience=public" : ""}`);
+  const { page, reads } = holdModelRows(kind);
+  mount(kind);
+  await expectBothLineup();
+  expect(screen.queryByText("Loading stored statistics…")).not.toBeInTheDocument();
+  expect(reads).toHaveLength(1);
+  expect(handoff()).toBeNull();
+  await act(async () => reads[0]!.resolve(page));
+  if (kind === "custom") await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`], evidence_digest: digestOf([groupPage.items[0]]) }));
+  await expectBothLineup();
+  expect(reads).toHaveLength(1);
+});
+
+it("keeps a saved lineup over the stored page, and hands Task QA its trials once REST answers", /** The lineup was saved with the board's key, which the stored page's names resolve. */ async () => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:c${LATE.slice(0, 8)}`);
+  const { page, reads } = holdModelRows();
+  mount("custom");
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  expect(await within(lineup).findByRole("button", { name: /Remove .*Late window/ })).toBeInTheDocument();
+  expect(within(lineup).queryByRole("button", { name: /Remove .*Early window/ })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Load the remaining pages/)).not.toBeInTheDocument();
+  expect(handoff()).toBeNull();
+  await act(async () => reads[0]!.resolve(page));
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${LATE}`], evidence_digest: digestOf([groupPage.items[1]]) }));
+});
+
+it("waits for the REST rows when the reader has no stored model page", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const { page, reads } = holdModelRows("custom", false);
+  mount("custom");
+  await waitFor(() => expect(reads).toHaveLength(1));
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
+  await act(async () => reads[0]!.resolve(page));
+  await expectBothLineup();
+});
+
+it("hides the stored model page once REST refuses the rows, also while they are asked for again", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const { page, reads } = holdModelRows();
+  mount("custom");
+  await expectBothLineup();
+  await act(async () => reads[0]!.reject(new CustomBenchmarkRequestError("Rows refused", 409)));
+  expect(await screen.findByText("Rows refused")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
+  await act(async () => reads[1]!.resolve(page));
+  await expectBothLineup();
 });
 
 it("lists the model groups on the SE Analyze tab under Model groups, with the grouping switch", async () => {

@@ -2050,7 +2050,13 @@ The SE Analyze tab of a custom benchmark follows the same grouping and lists the
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
 refresh it on a matching definition notice or a leaderboard rebuild. They subscribe to both
 notices with the model summary, and a cold first read of either waits for that stream's ready
-([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)). In both groupings, custom
+([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)). Since 2026-12-23 (STA-1034)
+Model groups Metrics, on custom benchmarks and datasets, opens the board from the setup's
+stored page in Zero while that read is pending. The stored page supplies the group ids,
+names and default lineup. It carries no trials, so Task QA, SE Analyze and launches still
+wait for the REST rows, which replace it. A viewer Zero holds no page for waits for REST,
+and a REST failure or refusal hides the board until REST answers. A lineup changed before
+the REST rows arrive reaches Task QA only once they do. In both groupings, custom
 SE Analyze shows a launch control to an operator or to the submitter of every run the row
 pools, including the runs behind graded attempts from incomplete rounds. Mixed or unknown
 submitters withhold the launch control. Authorized report controls use the report's own

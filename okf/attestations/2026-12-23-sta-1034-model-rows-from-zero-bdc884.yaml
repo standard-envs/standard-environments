@@ -1,0 +1,47 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:11.320703Z"
+  kind: reread
+  status: pass
+  method: "Read the 'viewer's stored leaderboard page' and 'SE Analyze tab of a custom benchmark' passages (about lines 2030-2085) against BenchmarkAnalyze in web/src/components/benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Model groups Metrics opens the board from the setup's stored Zero page while its REST rows are pending."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:14.379363Z"
+  kind: reread
+  status: pass
+  method: "Read the stored leaderboard page, split page and hidden-scope passages (about lines 522-545) against useZeroLeaderboardPage and its new call in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Model groups Metrics reads leaderboards.modelPage or datasetModelPage while its REST rows are pending."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:17.448305Z"
+  kind: reread
+  status: pass
+  method: "Read the frontmatter, 'Summaries and Analyze model rows', 'Standard Metrics on a custom benchmark' and the new 'Model groups Metrics' section against benchmark-analyze.tsx, useLeaderboardRestEnabled and useQaAnalyzeSelection. The measurements and other sections were not re-read."
+  details: "Adds the Model groups Metrics section."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:20.111899Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1332-1344 against the model page read in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Model groups Metrics draws from Zero's stored page until the REST rows arrive."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:22.914135Z"
+  kind: reread
+  status: pass
+  method: "Read the added line against docs_seed/analyze.json paragraph analyze-standard-lineup. The rest of the note was not re-read."
+  details: "The Analyze guide says how charts open under Model groups while trial details load."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:26.338730Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md and zero-display-sync.md changed for STA-1034. Searched both files with grep -i for modelPage, analyze-rows, useZeroLeaderboardPage, lineup, Analyze Metrics and Model groups: one match, campaigns.md's Convert to Campaign passage, which does not describe how Analyze reads rows. Neither note was read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:25:26.338730Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md and zero-display-sync.md changed for STA-1034. Searched both files with grep -i for modelPage, analyze-rows, useZeroLeaderboardPage, lineup, Analyze Metrics and Model groups: one match, campaigns.md's Convert to Campaign passage, which does not describe how Analyze reads rows. Neither note was read."
