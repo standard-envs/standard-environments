@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/flake-workers"
+  at: "2026-12-23T22:11:27.899716Z"
+  kind: reread
+  status: pass
+  method: "Reread the two vitest worker paragraphs and the GE_TEST_MAX_LANES lines against web/vitest.config.mts and web/scripts/vitest-workers.test.mjs. Did not reread the rest of the note."
+  details: "GE_TEST_MAX_LANES now also lowers the web suite's vitest workers, one a lane."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/flake-workers"
+  at: "2026-12-23T22:11:30.759740Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because web/vitest.config.mts changed. Searched the note for vitest, maxWorkers, availableParallelism, GE_TEST_MAX_LANES, VITEST_MAX_WORKERS and worker: the only hits are its source entry and lines about Temporal workers and worker checkouts. Did not reread the note."
+  details: "No WorkOS setup step depends on the vitest worker count."

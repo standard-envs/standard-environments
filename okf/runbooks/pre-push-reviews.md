@@ -450,6 +450,13 @@ with the 5 s default limit in 4 of 4 full runs; 16 passed 4 of 4 and ran no slow
 (~1.8 effective cores) while 1 worker passed. Machines between 5 and 31 threads keep vitest's
 default, and `VITEST_MAX_WORKERS`, which vitest applies itself, still sets the count.
 
+Since 2026-12-23 the config also reads `GE_TEST_MAX_LANES`, for the hook and `pnpm test` alike: it
+lowers the `vitest run` count above to one worker a lane and never raises it, and
+`VITEST_MAX_WORKERS` still wins. A value of 0, or one that starts with no number, leaves the count as
+it is. The limit is compared with `vitest run`'s default, so `pnpm test:watch` on 5 to 31 threads
+with the variable exported can run more than watch's own default of half the threads; the hook runs
+no watch.
+
 Since 2026-11-28 a push that changes `web/` runs one `vitest related --run` in place of the full web
 suite. It is given the changed modules (every changed file under `web/src`, Markdown included, that
 is not a test, and changed script, JSON and CSS files outside `web/`, because web code imports
@@ -770,7 +777,7 @@ This preserves the caller's `SIGCHLD` handler, including Temporal's child reaper
 when the suite lock is exercised inside pytest.
 
 An optional positive `GE_TEST_MAX_LANES` lowers a run's lanes and cannot raise them above what its test files ask for or the pool above ten.
-`GE_TEST_MAX_LANES=1` holds a gate to one lane, 1.5 GB and one core.
+`GE_TEST_MAX_LANES=1` holds a gate to one lane, 1.5 GB and one core, and its web tests to one vitest worker.
 
 Before its lanes start, the hook installs the parser once when a selected test file reaches `scripts/polling_guard/javascript.py` through the import graph (`install_polling_parser` in `scripts/run_touched_tests.py`). It calls `ensure_parser_installed` in `scripts/polling_parser_install.py`, which runs the pushed tree's `scripts/polling_guard/parser/setup.sh` only when a declared dependency is missing, has a manifest that cannot be read or names no version, or is not at its pinned version, or `pnpm-lock.yaml` differs from the lockfile pnpm last installed (`node_modules/.pnpm/lock.yaml`), and holds a lock on `setup.sh` while it checks and installs. A pushed tree that is not the clean checked-out HEAD is a temporary worktree with no parser `node_modules`, and on 2026-11-16 a lane that parsed JavaScript while another lane's test was installing the package failed with "Missing @typescript-eslint/parser". The test files that read the parser take one session fixture, `parser_setup` in `cli/tests/parser_install.py`, which calls the same function, so a run outside the gate still sets the package up, and a standalone run and a gate in the same checkout do not install over each other. Reader files mark the whole module, except `test_polling_policy.py`, which marks only the tests that start Node, so its Python-only tests install nothing. That file also takes `parser_launch_guard` from `cli/tests/parser_install.py`, an autouse fixture that fails a test which starts the Node worker without `parser_setup`, so an unmarked parsing test fails on any tree, and the reader check accepts per-test marks only in a module that imports it. Measured 2026-11-16: 15 reinstalls of a complete package beside a parse loop broke no parse, and the first install into a bare tree failed 19 of 20 parses.
 Invalid caps fail before execution.
