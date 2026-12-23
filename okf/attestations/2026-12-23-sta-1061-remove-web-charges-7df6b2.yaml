@@ -86,3 +86,24 @@
   status: pass
   method: "Re-read lines 65-69 after rewriting them, against the /charges and /organizations rows of web/rest-inventory.json and the one organizationsRequest call in web/src/data/organizations-client.ts. The rest of the note was not re-read."
   details: "STA-1061 slice 1.1: the charge and Checkout routes have no web caller; each fact is stated once."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T09:13:37.118138Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 312-323 after adding where the /api/stripe/webhook endpoint comes from; rg found the route named in this note, infra/main-vm/env.example:17, the workos-auth-foundation runbook and ADR-0045. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.1: this repository's web no longer serves the Stripe webhook relay."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T09:14:58.014780Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The only change in web/src/lib/docs-targets.ts is one added comment line. rg over this note for docs-targets, DOCS_TARGETS, settings-charges, settings-organizations and Charges matched lines 19 (the source path) and 60 (DOCS_TARGETS view binding), neither of which a comment changes. The note was not re-read."
+  details: "STA-1061 slice 1.1: review note beside the Settings rows in docs-targets.ts."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T09:15:00.728240Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The only change in web/src/lib/docs-targets.ts is one added comment line. rg over this note for docs-targets, DOCS_TARGETS, settings-charges, settings-organizations and Charges matched lines 25 (the source path), 125 and 127 (targets of absent sections are omitted; charges targets apply when the build includes Charges) and 136 (DOCS_TARGETS keys), none of which a comment changes. The note was not re-read."
+  details: "STA-1061 slice 1.1: review note beside the Settings rows in docs-targets.ts."

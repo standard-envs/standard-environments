@@ -314,7 +314,8 @@ re-mints every client.
   Stripe secrets with empty values in the workers. Use a restricted Stripe key
   with Customers and Checkout Sessions write access (including Session reads)
   and read access to list Refunds. Verify those permissions in Stripe test mode.
-  Register the public `/api/stripe/webhook` endpoint for `checkout.session.completed`,
+  Register the public `/api/stripe/webhook` endpoint (served by a web build that takes payments;
+  this repository's web has no relay since STA-1061 slice 1.1) for `checkout.session.completed`,
   `checkout.session.async_payment_succeeded`, `checkout.session.expired`,
   `charge.refunded`, `refund.updated`, `refund.failed` and
   `charge.dispute.funds_withdrawn`. Checkout answers
