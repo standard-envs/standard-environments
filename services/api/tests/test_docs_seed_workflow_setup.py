@@ -76,8 +76,7 @@ def _pasted(example: str) -> str:
     found = [
         _text(block["content"])
         for block_id, block in _blocks().items()
-        if block["type"] == "codeBlock"
-        and block_id.startswith(f"{_SLUG}-{example}-")
+        if block["type"] == "codeBlock" and block_id.startswith(f"{_SLUG}-{example}-")
     ]
     assert found, example
     return "\n".join(found)
