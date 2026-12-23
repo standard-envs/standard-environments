@@ -20,6 +20,7 @@ run "spend_crossings_open_one_incident_per_key_and_email_the_operator" {
   }
 
   assert {
+    # The quote right before `]` fails a filter that names a logger, as the first one did.
     condition = (
       toset(keys(google_logging_metric.org_spend_threshold["ge-dev-main"].label_extractors)) == toset(["month", "organization", "threshold"])
       && strcontains(google_logging_metric.org_spend_threshold["ge-dev-main"].filter, "WARNING")
