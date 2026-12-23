@@ -1,0 +1,74 @@
+- note: "okf/adrs/adr-0045-stripe-prepaid-checkout.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T08:18:40.089546Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 54-55 after the edit. rg found no stripe entry in web/src/proxy.ts or lib/proxy-matcher.ts and web/src/app/api/stripe no longer exists. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.1: this repository no longer has the Charges page, its browser data files or the Stripe webhook relay and proxy exemption."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T08:18:43.700976Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 625-627, 686 and 692 in full after the edit; checked PAGE_SIZE = 50 and the user_id and feature filters in routers/charges.py and computeFeatureLabel in settings/compute-usage.tsx. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.1: this repository no longer has the Charges page, its browser data files or the Stripe webhook relay and proxy exemption."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T08:18:47.576818Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 388-390, 402-408, 477 and 704 after the edit; checked the success and cancel links in services/stripe_billing.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.1: this repository no longer has the Charges page, its browser data files or the Stripe webhook relay and proxy exemption."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T08:18:51.844327Z"
+  kind: reread
+  status: pass
+  method: "Re-read line 69 after the edit against the regenerated web/rest-inventory.json diff. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.1: this repository no longer has the Charges page, its browser data files or the Stripe webhook relay and proxy exemption."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T08:18:55.419304Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 832-838 after the edit; web has no api/stripe route and no stripe matcher entry. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.1: this repository no longer has the Charges page, its browser data files or the Stripe webhook relay and proxy exemption."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T08:18:59.844315Z"
+  kind: reread
+  status: pass
+  method: "Re-read line 944 after the edit; the charges queries are still in services/zero/src/queries-extensions.ts and services/zero/tests/charges.test.ts exists. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.1: this repository no longer has the Charges page, its browser data files or the Stripe webhook relay and proxy exemption."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T08:19:03.277792Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 608-613 after the edit; web/src/proxy.ts exempts no stripe path. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.1: this repository no longer has the Charges page, its browser data files or the Stripe webhook relay and proxy exemption."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T08:19:27.457295Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 18-23 and 42-44 after the edit; routers/charges.py still declares GET /charges/in-flight. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.1: this repository no longer has the Charges page, its browser data files or the Stripe webhook relay and proxy exemption."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T08:19:31.342205Z"
+  kind: reread
+  status: pass
+  method: "Read lines 140-160 and web/src/proxy.test.ts lines 40-60. `rg -n -i 'proxy|matcher|stripe|webhook'` on the note gave one hit, line 32: '- \"web/src/proxy.test.ts\"'. The change to that test drops the Stripe cases only; the docs upload cases are unchanged. The rest of the note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T08:19:35.180284Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. `rg -n -i 'charges|balance|billing|stripe|webhook|useZeroCharge'` gave one hit, line 90: 'jobs keep the source group's billing organization if the owner may still use it;'. Unaffected: that is which billing organization the server gives a rejoined run's jobs, and this change removes web pages, web data files and a web proxy entry. The note was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T08:19:38.282346Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. `rg -n -i 'charges|balance|billing|stripe|webhook|useZeroCharge'` gave no hits. The note was not re-read."
