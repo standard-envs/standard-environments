@@ -509,6 +509,7 @@ def _open_groups_query(viewer: QueryViewer) -> sa.Select[tuple[RunGroup]]:
     trials, jobs = _group_evidence(group_ids, "open")
     trial_readable = trial_evidence_allowed(viewer)
     job_readable = job_evidence_allowed(viewer)
+    rules = [RunGroup.group_id == sa.any_(group_ids)]
     if not viewer.is_admin:
         named = sa.union(*_evidence_jobs(trials, jobs)).cte("open_group_jobs")
         candidates = sa.select(named.c.job_id)
@@ -535,21 +536,23 @@ def _open_groups_query(viewer: QueryViewer) -> sa.Select[tuple[RunGroup]]:
                 candidate_job_ids=candidates,
             ),
         )
-    # A group with no run, or whose run's job is gone, has nothing to find hidden: this
-    # is NULL or false for it, so it stays closed to everyone but its submitter.
-    every_job_held = (
-        sa.select(sa.func.bool_and(JobSubmission.job_id.is_not(None)))
-        .select_from(RunGroupAttemptExecution)
-        .outerjoin(
-            JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id
+        # A run whose job row is gone would never show up as hidden, so it closes its
+        # group. A deleted run keeps its row, and a group with no run stays open.
+        job_gone = (
+            sa.select(RunGroupAttemptExecution.job_id)
+            .outerjoin(
+                JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id
+            )
+            .where(
+                RunGroupAttemptExecution.group_id == RunGroup.group_id,
+                JobSubmission.job_id.is_(None),
+            )
+            .correlate(RunGroup)
+            .exists()
         )
-        .where(RunGroupAttemptExecution.group_id == RunGroup.group_id)
-        .correlate(RunGroup)
-        .scalar_subquery()
-    )
+        rules.append(sa.or_(RunGroup.submitted_by == viewer.user_id, ~job_gone))
     return sa.select(RunGroup).where(
-        RunGroup.group_id == sa.any_(group_ids),
-        sa.or_(RunGroup.submitted_by == viewer.user_id, every_job_held),
+        *rules,
         _evidence_open(viewer, trials, jobs, trial_readable, job_readable),
     )
 
@@ -557,8 +560,8 @@ def _open_groups_query(viewer: QueryViewer) -> sa.Select[tuple[RunGroup]]:
 async def open_groups(
     session: AsyncSession, group_ids: Collection[UUID], principal: Principal
 ) -> list[RunGroup]:
-    """The named groups whose stored values *principal* may read: the one check behind a
-    group's history, its detail and its verdicts. An id it leaves out is refused."""
+    """The named groups whose every run *principal* may open, asked by history, detail
+    and verdicts. Each caller also asks whether the reader may see the group at all."""
     found = await session.scalars(
         viewer_statement(_open_groups_query, BoundViewer(is_admin=principal.is_admin)),
         {"viewer_id": principal.user_id, "group_ids": sorted(set(group_ids))},

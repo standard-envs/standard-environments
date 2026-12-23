@@ -54,3 +54,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T22:52:44.327291Z"
+  kind: reread
+  status: pass
+  method: "Read the stored run-group passage (from 'Before storing a shared row' to 'CALCULATION_VERSION 6 refills') after its last edit against run_group_visibility.py, run_group_summaries.py, run_group_retries.py, comparison_verdict_reads.py, run_groups.py and both delete services. The rest of the note was not read."
+  details: "A run whose job row is gone closes its group to all but its submitter and operators, and the app leaves no such row; a group with no execution is open to whoever the run list shows it to."

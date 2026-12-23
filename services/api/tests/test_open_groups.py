@@ -147,34 +147,25 @@ def test_a_workbench_link_passes_its_task_rule_and_a_run_its_own_too() -> None:
     assert ") AND (job_submissions.submitted_by = %(viewer_id)s OR " in runs
 
 
-@pytest.mark.parametrize("admin", [True, False])
-def test_a_group_with_no_runs_is_open_to_its_submitter_alone(admin: bool) -> None:
-    """Nothing hidden is not everything readable: every group must also pass a term of
-    its own, NULL for a group with no run, and no default turns that into a yes."""
-    sql = _flat(_open_groups_query(BoundViewer(is_admin=admin)))
+def test_a_run_whose_job_is_gone_closes_its_group_to_all_but_operators() -> None:
+    """A run with no job row is a no, since nothing behind it can be found hidden. A
+    group with no run has no such row, and an operator may open every run anyway."""
+    operator, reader = (
+        _flat(_open_groups_query(BoundViewer(is_admin=admin)))
+        for admin in (True, False)
+    )
+    asked = "WHERE run_groups.group_id = ANY (%(group_ids)s::UUID[]) AND "
+    own = "(run_groups.submitted_by = %(viewer_id)s OR NOT (EXISTS ("
 
     assert (
-        "WHERE run_groups.group_id = ANY (%(group_ids)s::UUID[]) "
-        "AND (run_groups.submitted_by = %(viewer_id)s OR (SELECT bool_and("
-    ) in sql
-    assert (
-        "WHERE run_group_attempt_executions.group_id = run_groups.group_id)) "
-        "AND (run_groups.submitted_by = %(viewer_id)s OR NOT (EXISTS ("
-    ) in sql
-
-
-@pytest.mark.parametrize("admin", [True, False])
-def test_a_run_whose_job_is_gone_closes_its_group(admin: bool) -> None:
-    """The runs are read before their jobs, so a run with no job row is a no instead of
-    a row the check never sees."""
-    sql = _flat(_open_groups_query(BoundViewer(is_admin=admin)))
-
-    assert (
-        "bool_and(job_submissions.job_id IS NOT NULL) AS bool_and_1 "
+        f"{asked}{own}SELECT run_group_attempt_executions.job_id "
         "FROM run_group_attempt_executions LEFT OUTER JOIN job_submissions "
         "ON job_submissions.job_id = run_group_attempt_executions.job_id "
-        "WHERE run_group_attempt_executions.group_id = run_groups.group_id)"
-    ) in sql
+        "WHERE run_group_attempt_executions.group_id = run_groups.group_id "
+        f"AND job_submissions.job_id IS NULL))) AND {own}"
+    ) in reader
+    assert f"{asked}{own}" in operator
+    assert "LEFT OUTER JOIN job_submissions" not in operator
 
 
 async def test_no_ids_asked_opens_nothing() -> None:
