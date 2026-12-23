@@ -3063,6 +3063,28 @@ def test_cut_waiting_submit_lifetime(
     assert bool(row["turns"]) == (state_at_read in {"open", "late"})
 
 
+def test_cut_late_hook_for_different_text_does_not_replay_the_user(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A late hook can reuse a removed prompt's position without another rewind."""
+    from ge_cli import _workflow_upload
+
+    path = grok.file()
+    with monkeypatch.context() as m:
+        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        grok.hook("user_prompt_submit", path, prompt="old", pos=0)
+        grok.user(path, "old")
+        grok.hook("stop", path, reason="end_turn", pos=path.stat().st_size)
+    grok.lines[path].clear()
+    grok._flush_file(path)
+    grok.hook("pre_tool_use", path)
+    grok.user(path, "new")
+    grok.hook("pre_tool_use", path)
+    grok.hook("user_prompt_submit", path, prompt="new", pos=0)
+    grok.hook("stop", path, reason="end_turn", pos=path.stat().st_size)
+    assert [s["message"] for s in _steps(sent)] == ["new"]
+
+
 def test_cut_twice_keeps_the_second_identical_resubmit(
     grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:

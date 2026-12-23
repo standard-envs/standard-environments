@@ -1136,7 +1136,7 @@ def _grok_changed(row: dict[str, Any], start: int, data: bytes) -> int | None:
     turns = row.get("turns", [])
     marks = row.get("grok_marks", [])
     pairs = list(zip(turns, marks, strict=False))
-    new = {e[0]: e[1] for e, m in pairs if isinstance(m, str) and e[0] < end}
+    new = {e[0]: (e[1], m) for e, m in pairs if isinstance(m, str) and e[0] < end}
     if new and min(new) < start:
         return min(new)  # Recheck with the earlier prompts in view.
     if not spans:
@@ -1146,9 +1146,10 @@ def _grok_changed(row: dict[str, Any], start: int, data: bytes) -> int | None:
             return min((row.get("carried") or {}).get("last_user_pos", 0), len(data))
         return end if shortened else None
     resubmitted = {
-        m for e, m in pairs if isinstance(m, int) and m in new and new[m] > e[1]
+        m for e, m in pairs if isinstance(m, int) and m in new and new[m][0] > e[1]
     }
-    resubmitted.update(new.keys() & {row.get("grok_cut_pos")})
+    removed = row.get("grok_cut")
+    resubmitted.update(pos for pos, (_, mark) in new.items() if [pos, mark] == removed)
     cut = None
     for pos, _, stop, digest in reversed(spans):
         if pos < start:
@@ -1196,7 +1197,7 @@ def _grok_recover(session: Session, target: Destination, data: bytes, cut: int) 
     )
     if row.get("stopped", {}).get(row["session"]) is not None:
         row["stopped"].pop(row["session"])
-    row.pop("grok_cut_pos", None)
+    row.pop("grok_cut", None)
     _grok_checkpoint(session, offset, [])
 
 
@@ -1241,7 +1242,7 @@ def _grok_bind_marks(
                 pos = match[0]
                 mark = pos if match[1] <= row["offset"] else [pos, mark]
             elif size > pos >= start + len(data):
-                row["grok_cut_pos"] = pos
+                row["grok_cut"] = [pos, mark]
                 continue
             elif (
                 held

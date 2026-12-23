@@ -360,9 +360,8 @@ adjacent user count at the first changed prompt. An empty batch recovers the
 acknowledged prefix of a changed pending batch. Older rows gain digests on read.
 Submit fingerprints cover the whole user text or, for a single ordered pair of
 `<user_query>` tags, the enclosed text minus one framing newline at each end.
-The reader drops a mark if its held line disappears or the file shrinks from
-beyond its submit position to that position or earlier with no matching line.
-It keeps the cut position only to detect a later resubmit behind the cursor.
+If a held line disappears or the file shrinks back to or before an unmatched
+submit, its mark expires. A cut position and fingerprint only detect a resubmit.
 After a switch, shell commands (`!`) lack a submit hook and stay private. A mark
 at the file end waits for another record, Stop or session end. The reader drops
 unmatched marks stopped before a switch. It also drops a stopped mark if its
