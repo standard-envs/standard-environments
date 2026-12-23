@@ -8,6 +8,7 @@ import pytest
 
 import ge_core.gcp_batch.testing  # noqa: F401  # once for this file, not per case
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+from ge_core.gcp_batch.machine_types import MachineShape, machine_shape, machine_vcpus
 from ge_core.gcp_batch.placement import PlacementCandidate
 from ge_core.gcp_batch.shape import (
     BATCH_MAX_RUN_SECONDS,
@@ -2085,3 +2086,28 @@ def test_each_trial_gets_the_type_s_memory_less_the_host_reserve(
 ) -> None:
     """A trial's memory is the type's own less the 2 GiB host reserve, split evenly."""
     assert room_mib(machine_type, at_once) == room
+
+
+@pytest.mark.parametrize("size", ["micro", "small", "medium"])
+def test_a_shared_core_custom_type_is_read(size: str) -> None:
+    """Google writes a shared-core custom type's size where others write vCPUs."""
+    name = f"e2-custom-{size}-2048"
+    assert machine_vcpus(name) == 2
+    assert machine_shape(name) == MachineShape(2, 2048)
+
+
+@pytest.mark.parametrize(
+    ("name", "shape"),
+    [
+        ("e2-custom-2-4096", MachineShape(2, 4096)),
+        ("e2-custom-medium", None),
+        ("e2-custom-medium-0", None),
+        ("e2-custom-medium-2048-ext", None),
+        ("n2-custom-medium-2048", None),
+    ],
+)
+def test_only_googles_shared_core_names_read_as_shared_core(
+    name: str, shape: MachineShape | None
+) -> None:
+    """A numbered custom type reads as before; a name Google does not sell reads not."""
+    assert machine_shape(name) == shape
