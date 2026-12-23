@@ -17,7 +17,7 @@ import {
 import { counted, refusalOf } from "./workflow-refinement";
 
 /** A lane's status in its own color; an off lane has none, the switch says it. */
-const LANE_CHIPS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
+export const LANE_CHIPS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
   no_runs: ["No runs yet", "neutral"],
   skipped: ["Skipped", "neutral"],
   saving: ["Being saved", "neutral"],

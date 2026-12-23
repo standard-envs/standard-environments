@@ -1,28 +1,29 @@
-import { Chip, type ChipProps } from "@/components/ui/chip";
-import type { RefinementRound, RefinementStage } from "@/data/refinement-client";
+import { Chip } from "@/components/ui/chip";
+import { isWorking, type RefinementRound, type RefinementStage } from "@/data/refinement-client";
 import { formatRelative } from "@/lib/utils";
 
-/** Each round status in its words and color: working blue, done green, failed red. */
-const ROUND_CHIPS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
-  starting: ["Round starting", "accent"],
-  plan_queued: ["Plan queued", "accent"],
-  planning: ["Planning", "accent"],
-  plan_ready: ["Plan ready for review", "ok"],
-  plan_in_master: ["Plan done · in the master plan", "ok"],
-  build_queued: ["Build queued", "accent"],
-  building: ["Building", "accent"],
-  pr_opening: ["Opening the PR", "accent"],
-  pr_opened: ["PR opened", "ok"],
-  built: ["Built", "ok"],
-  plan_failed: ["Plan failed", "err"],
-  build_failed: ["Build failed", "err"],
-  pr_failed: ["PR failed", "err"],
+/** Each round status in the words its chip says. */
+const ROUND_WORDS: Readonly<Record<string, string>> = {
+  starting: "Round starting",
+  plan_queued: "Plan queued",
+  planning: "Planning",
+  plan_ready: "Plan ready for review",
+  plan_in_master: "Plan done · in the master plan",
+  build_queued: "Build queued",
+  building: "Building",
+  pr_opening: "Opening the PR",
+  pr_opened: "PR opened",
+  built: "Built",
+  plan_failed: "Plan failed",
+  build_failed: "Build failed",
+  pr_failed: "PR failed",
 };
 
-/** A round's status as a chip; one this page doesn't know shows as its word. */
+/** A round's status as a chip: working blue, failed red, else done green; an unknown one is its plain word. */
 export function RoundChip({ status }: { status: string }) {
-  const [label, tone] = ROUND_CHIPS[status] ?? [status, "neutral"];
-  return <Chip tone={tone}>{label}</Chip>;
+  const words = ROUND_WORDS[status];
+  if (words === undefined) return <Chip>{status}</Chip>;
+  return <Chip tone={isWorking(status) ? "accent" : status.endsWith("_failed") ? "err" : "ok"}>{words}</Chip>;
 }
 
 const STAGE_NAMES: Readonly<Record<string, string>> = { plan: "Plan", build: "Build", pull_request: "Pull request" };
@@ -35,7 +36,7 @@ function stageWords({ label, status, startedAt, endedAt }: RefinementStage): str
   return endedAt ? `${words} ${formatRelative(endedAt)}` : words;
 }
 
-/** One round: its agent and age, its three steps and why it failed. The master plan's card uses it too. */
+/** One round: its agent and age, its three steps and why it failed. */
 export function WorkflowRound({ round, withStatus = false }: { round: RefinementRound; withStatus?: boolean }) {
   const { cli, model, effort } = round.agent;
   return (

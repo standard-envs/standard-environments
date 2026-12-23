@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { Chip } from "@/components/ui/chip";
+import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
 import { RoundChip, WorkflowRound } from "@/components/workflow-round";
 import { runFigures } from "@/components/workflow-runs";
@@ -71,6 +72,7 @@ function RunStatus({ record, round, laneOff }: { record: RefinementRun; round?: 
       </>
     );
   }
+  // A run and its rounds come in one document, so this is never a round still to be read.
   if (record.round) return round ? <RoundChip status={round.status} /> : null;
   if (record.refinedBy === "start") return <Chip>Skipped: from before the lane was set up</Chip>;
   if (record.refinedBy === "user") {
@@ -83,8 +85,8 @@ function RunStatus({ record, round, laneOff }: { record: RefinementRun; round?: 
       </>
     );
   }
-  if (!record.finished) return <Chip>Being saved</Chip>;
-  return <Chip>{laneOff ? "Lane off" : "Waiting"}</Chip>;
+  if (!record.finished) return <Chip>{LANE_CHIPS.saving[0]}</Chip>;
+  return <Chip>{laneOff ? "Lane off" : LANE_CHIPS.waiting[0]}</Chip>;
 }
 
 /** A run's graded events in one line, opening to a table by seat; nothing where there is none. */

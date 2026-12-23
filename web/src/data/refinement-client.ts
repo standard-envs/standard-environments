@@ -237,6 +237,7 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
           createdAt: round.created_at,
           retryOf: round.retry_of,
           agent: round.agent,
+          // The service lists a round's steps in their own order, so their `position` is not read.
           stages: round.stages.map((stage) => ({
             label: stage.label,
             status: stage.status,
