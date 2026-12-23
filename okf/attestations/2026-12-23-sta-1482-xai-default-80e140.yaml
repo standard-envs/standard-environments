@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
   details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T17:03:48.325931Z"
+  kind: reread
+  status: pass
+  method: "Read line 423 in full and every body sentence naming Grok, the primary route, a preferred sign-in or a Run setup credential (12 sentences); this change makes none of them wrong. The rest of the note was not re-read."
+  details: "STA-1482: the run-setup guide gained one paragraph (run-setup-agent-grok-sign-in) on which credential Run setup picks for Grok Build; no sentence in this note changes."
