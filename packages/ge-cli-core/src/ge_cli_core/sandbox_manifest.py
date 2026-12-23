@@ -116,6 +116,8 @@ class SandboxAccess(_Table):
 class SandboxSection(_Table):
     """A build and launch declaration independent of the eval manifest schema."""
 
+    # Review #4452: ADR-0090's on_timeout waits for stop support (STA-1186).
+    # Accepting "stop" now would promise retention when expiry saves and deletes.
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     dockerfile: _RepoPath = "Dockerfile"
     repo: Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")] | None = (
@@ -216,8 +218,10 @@ def render_start(
     }
     command = _REFERENCE.sub(lambda m: f'"${_VARIABLES[m[1]]}"', section.start.command)
     env = {_VARIABLES[k]: v for k, v in values.items() if k != "prompt"}
-    # Only {prompt}, $SE_PROMPT and ${SE_PROMPT} request the prompt. Matching
-    # ${SE_PROMPT:-x} would disclose it to a command that can use its own fallback.
+    # Review #4452: {prompt}, $SE_PROMPT and ${SE_PROMPT} opt in by text, even
+    # in comments. Quoted and escaped variable references also count. The
+    # prompt travels in the environment and never becomes command text.
+    # ${SE_PROMPT:-x} alone keeps its fallback without receiving the prompt.
     if re.search(r"\$(?:SE_PROMPT\b|\{SE_PROMPT\})", command):
         env["SE_PROMPT"] = _REFERENCE.sub(lambda m: values[m[1]], section.start.prompt)
     return command, env

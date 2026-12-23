@@ -24,7 +24,7 @@
   method: "Dependency-only: Searched for main.py, sandbox, se push, se.toml and import-from-github. Checked base CLI registration, fork identity, benchmark destination and guide seed references against the diff. Did not reread these notes in full or verify unrelated flows."
 - note: "okf/architectures/docs-authoring.md"
   by: "codex/sta-1156-sandbox-check"
-  at: "2026-12-22T23:35:44.932890Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for main.py, sandbox, se push, se.toml and import-from-github. Checked base CLI registration, fork identity, benchmark destination and guide seed references against the diff. Did not reread these notes in full or verify unrelated flows."
+  at: "2026-12-23T00:18:04.792047Z"
+  kind: reread
+  status: pass
+  method: "Checked the CLI guide section and command table against cli.json, the local check, sandbox models and path validators. Unrelated guide sections were not reviewed."
