@@ -3138,6 +3138,8 @@ its trials when each has a total. Otherwise it keeps what it would have stored, 
 when that is more, under `_ge_partial_trial_cost`: `run_group_retries._retained_group_spend` still
 counts it against the retry limit while pages read it as partial. When Harbor reported nothing or
 `$0.00` for the job and one of its trials recorded nothing, the job stores no cost and the limit
-counts a retry's launch estimate.
+counts a retry's launch estimate. A job cost the gateway already metered in full stays the total when
+Harbor reports no more than that, lost trials included, and a gateway reading no lower than the
+recorded amount becomes the total when every trial was read.
 Two limits: a replay that carries only `result.json` cannot tell that an older stored hub total was
 partial, and it marks a whole hub total equal to Harbor's sum as partial.

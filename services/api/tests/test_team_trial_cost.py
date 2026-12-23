@@ -28,6 +28,7 @@ from ge_api.services.retained_job_metrics import (
 )
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.trial import CostMeasurementSource
+from ge_core.ports.gateway_route import GatewayUsage
 
 _HARBOR = CostMeasurementSource.HARBOR_CONTEXT
 #: The recorded Roll Call trial's shape (kQaQZJn, 2026-12-16): Harbor adds up native
@@ -35,6 +36,7 @@ _HARBOR = CostMeasurementSource.HARBOR_CONTEXT
 _CLAUDE, _PI = 0.33294919999999995, 0.00070272
 _PRICED = {"orchestrator": _CLAUDE, "agent10": _PI, "agent8": None}
 _CLIS = {"orchestrator": "claude", "agent10": "pi", "agent8": "cursor-agent"}
+_ONE_PRICED = {"orchestrator": _CLAUDE}
 
 
 @pytest.fixture(autouse=True)
@@ -275,9 +277,12 @@ async def _job_update(
     expected_trials: int = 1,
     previous: float | None = None,
     partial: bool = False,
+    source: CostMeasurementSource = _HARBOR,
+    gateway: float | None = None,
     session: _MockIngestSession | None = None,
 ) -> dict[str, Any]:
-    """Ingest one team trial and return what its job row gets, every read mocked."""
+    """Ingest one team trial and return what its job row gets, every read mocked; an
+    empty mapping when the row is left as the job's own upsert wrote it."""
     if split:
         record = cast(dict[str, Any], candidate.result)
         evidence = replace(candidate.evidence, agent_record=record)
@@ -314,12 +319,14 @@ async def _job_update(
         previous_cost=previous,
         previous_reported_cost=None,
         previous_gateway_cost=None,
-        previous_source=_HARBOR if previous else None,
-        gateway_usage=None,
+        previous_source=source if previous else None,
+        gateway_usage=GatewayUsage(5, 10, 10, gateway) if gateway else None,
         harbor_replay_costs={},
         previous_partial_trial_cost=partial,
         team_costs=context.team_costs,
     )
+    if not updates:
+        return {}
     [statement] = updates
     params = statement.compile(dialect=postgresql.dialect()).params
     payload = next((v for v in params.values() if isinstance(v, dict)), {})
@@ -406,6 +413,35 @@ async def test_a_result_only_replay_keeps_a_whole_run_total(tmp_path: Path) -> N
     )
     assert job["cost_usd"] == pytest.approx(_CLAUDE + _PI + 0.1)
     assert PARTIAL_TRIAL_COST_KEY not in job
+
+
+@pytest.mark.parametrize(
+    "reported", [_CLAUDE, _CLAUDE * (1 + 1e-15), None], ids=["equal", "rounded", "none"]
+)
+async def test_a_lost_trial_leaves_a_metered_run_cost_whole(
+    tmp_path: Path, reported: float | None
+) -> None:
+    """The gateway metered every seat, so Harbor's equal sum changes nothing."""
+    candidate = _candidate(tmp_path, traces={**dict.fromkeys(_CLIS), **_ONE_PRICED})
+    job = await _job_update(
+        candidate,
+        reported=reported,
+        expected_trials=2,
+        previous=_CLAUDE,
+        source=CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+    )
+    assert job == {}
+
+
+@pytest.mark.parametrize(("gateway", "whole"), [(_CLAUDE, True), (_CLAUDE / 2, False)])
+async def test_a_gateway_reading_no_lower_than_harbors_sum_is_the_run_total(
+    tmp_path: Path, gateway: float, whole: bool
+) -> None:
+    """An equal reading covers every seat; a lower one missed what Harbor counted."""
+    candidate = _candidate(tmp_path, traces={**dict.fromkeys(_CLIS), **_ONE_PRICED})
+    job = await _job_update(candidate, reported=_CLAUDE, gateway=gateway)
+    assert job["cost_usd"] == _CLAUDE
+    assert (PARTIAL_TRIAL_COST_KEY not in job) is whole
 
 
 @pytest.mark.parametrize("team", [True, False], ids=["team", "single-agent"])

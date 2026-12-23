@@ -1080,6 +1080,14 @@ def _is_team_payload(payload: Mapping[str, Any] | None) -> bool:
     return isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS
 
 
+def _any_team_trial(candidates: Sequence[_TrialCandidate]) -> bool:
+    """Whether a readable trial is a team's, whose Harbor sum may miss seats."""
+    return any(
+        isinstance(candidate.result, dict) and _is_team_payload(candidate.result)
+        for candidate in candidates
+    )
+
+
 def _clean_rubric_revision(value: object) -> str | None:
     """Return a stripped non-empty rubric revision string, else None."""
     if not isinstance(value, str):
@@ -1435,11 +1443,7 @@ async def _backfill_replayed_usage(
         # A team's stored sum may miss seats, so its trials' coverage decides.
         and (
             job.cost_measurement_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
-            or not any(
-                isinstance(candidate.result, dict)
-                and _is_team_payload(candidate.result)
-                for candidate in candidates
-            )
+            or not _any_team_trial(candidates)
         )
     ):
         summary = with_recorded_job_cost(summary, job.cost_usd)
@@ -1684,8 +1688,11 @@ async def ingest_job_result(
         and previous_cost > 0
         and reported_cost is not None
         and math.isclose(previous_cost, reported_cost, rel_tol=1e-12, abs_tol=1e-12)
-        and copied_harness_estimate_cost(
-            reported_cost, trial_candidates, values["n_total_trials"]
+        and (
+            _any_team_trial(trial_candidates)
+            or copied_harness_estimate_cost(
+                reported_cost, trial_candidates, values["n_total_trials"]
+            )
         )
     )
     if keep_gateway_source or (

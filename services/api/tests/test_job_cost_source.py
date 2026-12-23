@@ -365,3 +365,28 @@ async def test_upsert_keeps_gateway_source_when_candidates_prove_a_copied_cost(
         "cost_usd": 1.5 if source is _GATEWAY else reported,
         "cost_measurement_source": source,
     }
+
+
+@pytest.mark.parametrize("reported", [1.5, 1.5000000000000002, 2.0])
+async def test_upsert_keeps_a_teams_gateway_source_on_an_equal_cost(
+    monkeypatch: pytest.MonkeyPatch, reported: float
+) -> None:
+    """The gateway metered every seat; Harbor's sum may not hold them all, so only a
+    higher one replaces it."""
+    team = {
+        "id": str(uuid4()),
+        "agent_info": {"name": "team-harness"},
+        "agent_result": {"cost_usd": reported},
+    }
+    written = await _upserted(
+        monkeypatch,
+        previous_source=_GATEWAY,
+        reported=reported,
+        candidates=[results._TrialCandidate(team, results._TrialEvidence())],
+    )
+
+    assert written == (
+        {"cost_usd": 2.0, "cost_measurement_source": _HARNESS}
+        if reported == 2.0
+        else {"cost_usd": 1.5, "cost_measurement_source": _GATEWAY}
+    )

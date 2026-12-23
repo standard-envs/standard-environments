@@ -429,7 +429,8 @@ async def project_retained_job_metrics(
                     recorded_cost = None
                 if (
                     gateway_cost is not None
-                    and gateway_cost > at_least
+                    and gateway_cost > 0
+                    and gateway_cost >= at_least
                     and (
                         recorded_cost is None
                         or recorded_cost == 0
@@ -499,8 +500,10 @@ async def project_retained_job_metrics(
                     ) = _no_lower(
                         total, aggregate_values["cost_measurement_source"], at_least
                     )
-                # A team run with a trial that recorded nothing stores no cost, so the
-                # retry limit still counts its estimate, not a smaller known amount.
+                # Review finding shown invalid: a team run with a trial that recorded
+                # nothing stores no cost. Pages show the known part from the summary
+                # above, and the retry limit counts the retry's estimate, which a
+                # smaller known part would replace.
                 elif (
                     reconcile_metered_zero
                     or at_least
@@ -567,11 +570,15 @@ async def project_retained_job_metrics(
                 sa.update(Job).where(Job.job_id == job_id).values(**values)
             )
             return
+    # The upsert keeps a whole gateway cost over an equal amount, rounding aside.
     metered = (
         previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
         and not previous_partial_trial_cost
-        and (previous_cost or 0) > (reported_cost or 0)
+        and previous_cost != 0
+        and (previous_cost or 0) * (1 + 1e-12) >= (reported_cost or 0)
     )
+    # Review finding shown invalid: with no cost on the job, pages add up the trials'
+    # own summaries, and the retry limit counts a retry's estimate, as said above.
     recorded_team = (
         bool(team_costs)
         and not metered
