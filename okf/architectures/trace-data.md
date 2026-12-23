@@ -680,7 +680,7 @@ per 1M promotional rate rather than Vertex AI's $4/$20/$0.20 rate starting 2026-
 `us.`, `eu.`, `apac.`, `au.`, `jp.`, `ca.` and `in.` Bedrock forms are 1.1x and `global.`
 and the plain `anthropic.` and `anthropic/` forms are 1x, as the bundled list prices Sonnet 5.5 and Haiku
 5.5. AWS's Bedrock offer file of that day lists no Claude 5 model, so the Bedrock rows
-rest on those two sources. A user step costs nothing. One step whose model or usage has
+rest on those two sources. A user step costs nothing. An agent step whose built token counts are all zero costs nothing, whatever the model. One step whose model or usage has
 no price, or a total that is not finite, clears the session's figure, and a session that stored a batch while it had no
 figure stays empty. A run has no total while any session has stored a batch and has no
 figure; a session with no batch yet does not blank it. A cost the client sends is stored
