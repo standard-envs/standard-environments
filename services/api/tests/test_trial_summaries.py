@@ -136,7 +136,8 @@ async def test_contributor_fast_path_sql_shape_aliases_and_guards(
     # Real canonical privacy, purge, kind, authority, and task-mismatch guards.
     assert "kind = 'harbor_run'" in sql
     assert "purged_at IS NULL" in sql
-    assert "trials.owner_only IS false" in sql
+    # Twice in the public-task grant, once over every direct grant.
+    assert sql.count("trials.owner_only IS false") == 3
     assert "harbor_job_config ->> 'owner_only'" in sql
     assert "skill_overlay" in sql
     assert "grading_purpose" in sql
@@ -246,7 +247,7 @@ async def test_partial_with_null_discards_first_read_entirely_on_withdrawal() ->
     assert "candidate_summary_jobs" in stage2_sql
     assert "WITH RECURSIVE" in stage2_sql
     assert "group_runs" in stage2_sql
-    assert "grading_purpose" in stage2_sql
+    assert "retry_of_trial_id = trials.trial_id" in stage2_sql
     assert "harbor_job_config ->> 'owner_only'" in stage2_sql
     # Both requested IDs stay in the whole-batch fallback (no partial fallback).
     assert str(tid_withdrawn) in stage2_sql or tid_withdrawn.hex in stage2_sql

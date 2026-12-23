@@ -412,6 +412,8 @@ def test_only_shared_job_limits_its_sets_to_the_candidates() -> None:
         return " ".join(_literal_sql(sa.select(Trial.trial_id).where(clause)).split())
 
     limited = sql(shared_job(viewer, Trial.job_id, candidate_job_ids=(wanted,)))
+    slot_version = "job_version.task_id = run_group_attempt_executions.task_id"
+    assert limited.count(slot_version) == 2
     for table in ("run_group_jobs", "run_group_attempt_executions"):
         only = f"{table}.job_id IN ('{wanted}')"
         assert limited.count(only) == 1

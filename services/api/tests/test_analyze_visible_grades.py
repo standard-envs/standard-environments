@@ -361,6 +361,7 @@ async def test_visible_grades_scopes_candidates_with_both_job_ids_using_in() -> 
     )
     assert "candidate_grade_trial.job_id IS NOT NULL" in flat
     assert "candidate_grade.grading_job_id AS job_id" in flat
+    assert "SELECT candidate_grade_trial.job_id AS job_id" in flat
     assert "JOIN LATERAL (" in flat
     assert ") AS visible_trial ON true" in flat
     assert ") AS visible_job ON true" in flat
