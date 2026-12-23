@@ -22,6 +22,7 @@ sources:
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_predecessor.py"
+  - resource: "services/api/src/ge_api/services/dataset_source_metadata.py"
   - resource: "packages/ge-core/src/ge_core/publish_progress.py"
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "services/api/src/ge_api/services/dataset_catalog.py"
@@ -376,6 +377,8 @@ validate even when very little needs uploading.
 | `verify` | `dataset_verify` | Finds the publication by the run's curated manifest digest, or, after a licence-only update that left the row's first digest in place, by the dataset id the publish stage recorded on the run. Confirms the canonical membership count and the legacy `datasets.task_count` both equal the curated total | `publication_missing`, `publication_count_mismatch` |
 | `replay` | `dataset_replay` | Re-runs publish and requires `duplicate` with the same dataset id, proving idempotency | `publication_replay_mismatch` |
 | `cleanup` | `dataset_cleanup` | Marks `stage = complete`, `status = succeeded`; envelopes are retained as evidence | — |
+
+`curate` records the manifest's `provenance.upstream`, stored on the publication as `source_upstream`, from the first word of the catalog's `source.id`; words after it are notes, and `prepare`'s publication-date lookup asks under that same first word. `github:owner/repo` links to that repository, `adapter:<name>` to `adapters/<name>` in the Harbor repository at `main`, and every other id to `huggingface.co/datasets/<id>`, so a GitHub project's `portfolio.toml` `source` has to carry `github:`. A publication already stored keeps its link. The next release of that name records the link built this way, and where the two differ it takes no predecessor, since selection matches on upstream.
 
 For a task with a `team/` folder, the curator stages the root `task.toml` last.
 It binds declared plugin files to the stored version before computing the layer

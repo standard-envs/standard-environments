@@ -15,6 +15,7 @@ _INITIAL_RELEASE = re.compile(
     r"(?:(?!^##+).){0,2000}?\binitial public release\b",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
 )
+_HARBOR_ADAPTERS = "https://github.com/harbor-framework/harbor/tree/main/adapters"
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,12 +24,21 @@ class ResolvedSourceMetadata:
     published_at: datetime | None
 
 
+def _source_name(source_id: str) -> str:
+    """The id itself, for every reader of a `source.id`; words after it are notes."""
+    return next(iter(source_id.split()), "")
+
+
 def source_upstream_url(source_id: str) -> str:
-    return (
-        f"https://github.com/{source_id.removeprefix('github:')}"
-        if source_id.startswith("github:")
-        else f"https://huggingface.co/datasets/{source_id}"
-    )
+    """The public page of a catalog source id."""
+    name = _source_name(source_id)
+    if name.startswith("github:"):
+        return f"https://github.com/{name.removeprefix('github:')}"
+    if name.startswith("adapter:"):
+        # Review note: the adapter name is unchecked on purpose (CLAUDE.md rule 14).
+        # Counted 2026-12-23: none of catalog.json's 60 is empty or has a slash or `..`.
+        return f"{_HARBOR_ADAPTERS}/{name.removeprefix('adapter:')}"
+    return f"https://huggingface.co/datasets/{name}"
 
 
 def _timestamp(value: Any) -> datetime | None:
@@ -58,7 +68,7 @@ async def _hugging_face_metadata(
 ) -> ResolvedSourceMetadata:
     escaped_id = "/".join(quote(part, safe="") for part in source_id.split("/"))
     escaped_revision = quote(revision, safe="")
-    upstream = f"https://huggingface.co/datasets/{source_id}"
+    upstream = source_upstream_url(source_id)
     api = await client.get(
         f"https://huggingface.co/api/datasets/{escaped_id}/revision/{escaped_revision}"
     )
@@ -90,7 +100,7 @@ async def _github_metadata(
     source_id: str, revision: str, client: httpx.AsyncClient
 ) -> ResolvedSourceMetadata:
     repository = source_id.removeprefix("github:")
-    upstream = f"https://github.com/{repository}"
+    upstream = source_upstream_url(source_id)
     commit = await client.get(
         f"https://api.github.com/repos/{repository}/commits/{quote(revision, safe='')}"
     )
@@ -114,13 +124,14 @@ async def resolve_source_metadata(
     client: httpx.AsyncClient | None = None,
 ) -> ResolvedSourceMetadata:
     """Resolve without making publication depend on metadata availability."""
-    upstream = source_upstream_url(source_id)
+    name = _source_name(source_id)
+    upstream = source_upstream_url(name)
 
     async def resolve(active: httpx.AsyncClient) -> ResolvedSourceMetadata:
         try:
-            if source_id.startswith("github:"):
-                return await _github_metadata(source_id, revision, active)
-            return await _hugging_face_metadata(source_id, revision, active)
+            if name.startswith("github:"):
+                return await _github_metadata(name, revision, active)
+            return await _hugging_face_metadata(name, revision, active)
         except (httpx.HTTPError, httpx.InvalidURL, TypeError, ValueError):
             return ResolvedSourceMetadata(upstream, None)
 

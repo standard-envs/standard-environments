@@ -3,8 +3,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 
-from ge_api.services.dataset_source_metadata import resolve_source_metadata
+from ge_api.services.dataset_source_metadata import (
+    resolve_source_metadata,
+    source_upstream_url,
+)
 
 
 async def test_hugging_face_initial_release_in_changelog_beats_repo_creation() -> None:
@@ -248,3 +252,72 @@ async def test_github_repo_creation_is_used_for_a_valid_pinned_revision() -> Non
         )
 
     assert result.published_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("source_id", "url"),
+    [
+        ("example/dataset", "https://huggingface.co/datasets/example/dataset"),
+        ("example/dataset (splits)", "https://huggingface.co/datasets/example/dataset"),
+        ("github:example/repo", "https://github.com/example/repo"),
+        ("github:example/repo @ main", "https://github.com/example/repo"),
+        (
+            "adapter:example",
+            "https://github.com/harbor-framework/harbor/tree/main/adapters/example",
+        ),
+    ],
+)
+def test_upstream_url_follows_the_first_word(source_id: str, url: str) -> None:
+    """The stored link names the source's own host and drops the words after the id."""
+    assert source_upstream_url(source_id) == url
+
+
+@pytest.mark.parametrize(
+    ("source_id", "path", "upstream"),
+    [
+        (
+            "example/dataset (splits)",
+            f"/api/datasets/example/dataset/revision/{'a' * 40}",
+            "https://huggingface.co/datasets/example/dataset",
+        ),
+        (
+            "github:example/repo @ main",
+            f"/repos/example/repo/commits/{'a' * 40}",
+            "https://github.com/example/repo",
+        ),
+    ],
+)
+async def test_date_lookup_drops_the_words_after_the_id(
+    source_id: str, path: str, upstream: str
+) -> None:
+    """The date is asked for under the id alone, so a noted id keeps its date."""
+    asked: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        created = "2026-01-02T03:04:05Z"
+        return httpx.Response(
+            200, json={"sha": "a" * 40, "createdAt": created, "created_at": created}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(source_id, "a" * 40, client=client)
+
+    assert asked[0] == path
+    assert result.upstream == upstream
+    assert result.published_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+
+async def test_adapter_id_reports_its_folder_and_claims_no_date() -> None:
+    """An adapter has no dataset to date, and its link is still the adapter folder."""
+    transport = httpx.MockTransport(lambda request: httpx.Response(404))
+
+    async with httpx.AsyncClient(transport=transport) as client:
+        result = await resolve_source_metadata(
+            "adapter:example", "a" * 40, client=client
+        )
+
+    assert result.upstream == (
+        "https://github.com/harbor-framework/harbor/tree/main/adapters/example"
+    )
+    assert result.published_at is None
