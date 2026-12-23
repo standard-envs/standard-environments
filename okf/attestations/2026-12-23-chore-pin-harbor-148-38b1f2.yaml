@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the 2026-12-23 section after its last edit against _upload_tree and check_links in the installed Harbor at a97c9a32. The earlier sections were not re-read."
   details: "Says that any failed upload with links is repeated without them, not only a folder clash."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T04:02:39.244210Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-12-23 section after its last edit; read the trailers of a97c9a32 with git interpret-trailers and the diff from 49fab1e1 to a97c9a32 in a clone of the fork. The earlier sections were not re-read."
+  details: "Says #148 needs no trailer row and that the two references were not rerun on the pinned commit."

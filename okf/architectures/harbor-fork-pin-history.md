@@ -8,7 +8,7 @@ tags:
   - harbor
   - pin
   - history
-timestamp: "2026-12-23T03:57:00Z"
+timestamp: "2026-12-23T04:02:00Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -1182,4 +1182,7 @@ changes only the `harbor` and `harbor-rewardkit` revisions.
   the cleanup after a disk fault.
 - Still without links: the agent's mounted `/logs/artifacts` on a Docker run, uncounted, and any
   trial recorded on an older pin, whose regrade logs `links unknown`.
-- Not verified: a Batch trial, and any provider other than local Docker.
+- The squash merge kept its `Patch`, `Why` and `Proof` trailers, so
+  `scripts/harbor_patch_trailers.toml` needs no row for it.
+- Not verified: the two benchmark references on the pinned commit itself, a Batch trial, and any
+  provider other than local Docker.
