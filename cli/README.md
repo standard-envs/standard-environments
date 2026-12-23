@@ -376,8 +376,15 @@ checks their hashes, retries one changed save, and reports when a run has not en
 not saved or is being saved again. New directories and files are private to your user.
 Existing directories keep their permissions.
 
+To send a finished run recorded elsewhere, run `se workflow push <folder> --run <name>`
+in a connected project. It takes folders or log files laid out as each CLI writes them
+(`--cli` names the agent of a file copied elsewhere), keeps the date of the first step,
+sends files whole, also what was said while tracing was off, and ends the run. It sends
+the run-ended event only with `--run-ended`; running it again stores nothing twice.
+
 `se workflow off` stops tracing for this project for your user, even
-if a CLI settings file is broken. Work done while it is off is never sent.
+if a CLI settings file is broken. Tracing never sends work done while it is off;
+`se workflow push` sends the files you name whole.
 Connect again without `--all-projects` to resume. Once tracing is off at any point of a Claude Code or
 Codex turn, nothing more of that turn is sent, sub-agents included, and sending
 resumes with your next prompt. If a Claude Code session that only hooks wake is

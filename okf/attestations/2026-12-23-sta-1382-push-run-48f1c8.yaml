@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1382-push-run"
+  at: "2026-12-23T16:53:07.996474Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1382: named because llms.txt changed in one line, the Workflow run entry, which now says a run can also be sent afterwards with se workflow push. Read ADR-0033 in full against it (no steps or limits added) and the one llms.txt line of main-vm.md (searched for llms); the rest of the runbook was not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1382-push-run"
+  at: "2026-12-23T16:53:07.996474Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1382: named because llms.txt changed in one line, the Workflow run entry, which now says a run can also be sent afterwards with se workflow push. Read ADR-0033 in full against it (no steps or limits added) and the one llms.txt line of main-vm.md (searched for llms); the rest of the runbook was not read."

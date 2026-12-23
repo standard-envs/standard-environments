@@ -21,6 +21,7 @@ sources:
   - resource: "cli/src/ge_cli/_workflow_cli.py"
   - resource: "cli/src/ge_cli/_workflow_upload.py"
   - resource: "cli/src/ge_cli/_workflow_batches.py"
+  - resource: "cli/src/ge_cli/_workflow_push.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/codex_session.py"
@@ -69,6 +70,7 @@ covers:
   - "cli/tests/test_traces_cli.py"
   - "cli/tests/test_workflow_cli_rows.py"
   - "cli/tests/test_workflow_upload.py"
+  - "cli/tests/test_workflow_push.py"
   - "cli/tests/test_workflow_codex.py"
   - "cli/tests/test_workflow_pi.py"
   - "cli/tests/test_workflow_grok.py"
@@ -1300,6 +1302,15 @@ the folder when it makes the run and never renames it: the UTC start, then the f
 characters of the lead session's id. The lead is the first batch's `parent_session`, or its
 `session` when it has none. The run's own id stands in when the lead's id has characters
 other than letters, digits and `-`, or when another run in the lane already has that folder.
+
+`se workflow push` (`_workflow_push`, STA-1382) sends a run recorded elsewhere. It finds each
+CLI's logs by their own folders, sends each session whole through the live uploader's
+`Session.send` with no saved state, so the server's counters decide what is still missing, and
+ends the run, with the run-ended event only under `--run-ended`. No tracing-off period applies
+to the files named. Its batches carry `started_at`, the first step time in them: only the batch
+that makes the run uses it, for the run's start and folder, and a time before 1970 or after the
+server's clock counts as the server's clock. The receipt's `new_run` marks that batch, and the
+command says so when the lane already had the run.
 
 Batches are in that folder at `live/<session_id>/batches/NNNNNNNN.jsonl`, one
 `LiveStepBatch` each, readable by `LiveRelayReader` with the run's prefix plus `live/` and a
