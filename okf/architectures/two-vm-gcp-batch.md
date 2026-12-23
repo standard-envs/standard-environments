@@ -1415,7 +1415,7 @@ or LiteLLM key. The worker checks names against the stored roster before
 activation. The descriptor alone carries only a count.
 
 In `seats.json`, read the seat name from the map key and the optional
-`binding` from its entry. Older grants and CLI sign-ins omit this field.
+`binding` from its entry. Older grants, CLI sign-ins and Cursor or Meta keys omit this field.
 The [worker](../adrs/adr-0082-team-credentials.md#private-seat-transport)
 sets `protocol` to `messages`, `responses`, `chat_completions`, `openai`
 or `gemini`. The client requests `allowed_model`. The upstream receives
@@ -1423,7 +1423,7 @@ or `gemini`. The client requests `allowed_model`. The upstream receives
 
 | `channel_kind` | HTTPS `upstream_base` | Where the operator reads the key |
 | --- | --- | --- |
-| `direct` | Provider origin | The provider key in `credential.env` |
+| `direct` | Provider origin, with any path before the API version (`https://openrouter.ai/api`) | The provider key in `credential.env` |
 | `proxy` | Platform origin followed by `/api/cli-proxy/{credential_id}` | `credential.env[credential.proxy_key_env]` |
 | `byok` | Gateway origin from the seat runtime | `gateway_runtime.key` |
 

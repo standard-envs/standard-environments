@@ -264,6 +264,7 @@ def test_seat_binding_survives_only_the_private_agent_round_trip() -> None:
         {"upstream_base": "https://marker-secret@api.openai.com"},
         {"upstream_base": "https://api.openai.com?key=marker-secret"},
         {"upstream_base": "https://api.openai.com/v1"},
+        {"upstream_base": "https://api.openai.com/"},
         {"served_model": "other"},
         {"protocol": "unknown"},
         {"auth_mode": "provider"},

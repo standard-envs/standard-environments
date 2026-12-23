@@ -798,8 +798,8 @@ def test_a_harness_offers_the_kinds_its_provider_row_lists(
     from dataclasses import replace
     from types import MappingProxyType
 
-    from ge_api.adapters import harbor_roster
     from ge_cli_core.models import model_providers
+    from ge_core.harbor.provider_support import harness_credential_kinds
 
     rows = dict(model_providers.MODEL_PROVIDERS)
     # A row lists only with kinds it launches, so dropping one drops its listing too.
@@ -813,7 +813,7 @@ def test_a_harness_offers_the_kinds_its_provider_row_lists(
 
     provider = rows[row_id].credential_provider
     expected = (*kinds, CredentialKind.API_PROXY) if harness == "grok-build" else kinds
-    assert harbor_roster._credential_kinds(harness, provider) == expected
+    assert harness_credential_kinds(harness, provider) == expected
 
 
 def test_grok_build_takes_an_xai_session_or_cli_proxy() -> None:
@@ -1574,10 +1574,11 @@ def test_own_key_choices_keep_openrouters_bare_ids() -> None:
 def test_harbors_gemini_provider_is_our_google_credential_provider() -> None:
     """Harbor 0.25 names Google's API `gemini`; the roster still finds our provider."""
     from ge_api.adapters import harbor_roster
+    from ge_core.harbor.provider_support import credential_provider_named
 
-    assert harbor_roster._provider("gemini") is CredentialProvider.GOOGLE
-    assert harbor_roster._provider("google") is CredentialProvider.GOOGLE
-    assert harbor_roster._provider("no-such-provider") is None
+    assert credential_provider_named("gemini") is CredentialProvider.GOOGLE
+    assert credential_provider_named("google") is CredentialProvider.GOOGLE
+    assert credential_provider_named("no-such-provider") is None
     by_name = {d.name: d for d in harbor_roster.load_native_agent_definitions()}
     assert by_name["gemini-cli"].credential_provider is CredentialProvider.GOOGLE
 

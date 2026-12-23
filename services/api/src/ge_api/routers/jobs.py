@@ -429,6 +429,7 @@ async def create_job(
                     catalogs,
                     harness_registry,
                     admission,
+                    frozen_versions,
                 ),
                 body,
                 cast(Task, subject),

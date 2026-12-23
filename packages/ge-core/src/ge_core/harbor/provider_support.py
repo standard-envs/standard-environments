@@ -22,14 +22,15 @@ from ge_cli_core.models.job_env import (
 )
 from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
-    TEAM_CLI_CAPABILITIES,
+    PROXY_PROVIDERS,
     ModelProvider,
     ModelSurface,
-    TeamCliCapability,
-    TeamCliRoute,
+    litellm_byok_provider,
     own_key_judge_model,
     own_key_judge_row,
+    provider_for_harness,
 )
+from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_cli_core.team import (
     SeatCredential,
     SeatTarget,
@@ -60,8 +61,16 @@ __all__ = [
     "GateKind",
     "HarnessProviderSupport",
     "KeyResolution",
+    "TeamCliRoute",
     "TeamCredential",
     "TeamModelChoice",
+    "annotated_provider",
+    "credential_provider_named",
+    "harness_credential_kinds",
+    "native_credential_provider",
+    "offers_proxy",
+    "proxy_protocol",
+    "supports_proxy",
     "resolve_team_judge",
     "resolve_team_seat",
     "team_cli_route",
@@ -190,6 +199,14 @@ class HarnessProviderSupport:
     #: How this agent is told to compact at a run's context window; None sends
     #: nothing. Its own values, never part of the job's shared channel.
     compaction: CompactionSetting | None = None
+    #: What a team member may call this harness beside its own name: the program its
+    #: installer puts on PATH, held to Harbor's version command by a test.
+    programs: tuple[str, ...] = ()
+    #: The model API it calls through its gateway channel, when that is not the
+    #: channel's usual one (`_team_wire`).
+    wire: str | None = None
+    #: It takes a Google API key for Gemini's own API, whatever its native sign-in.
+    takes_gemini_key: bool = False
     #: SHA-256 of the installed agent source; provenance, never compared.
     source_sha256: str = ""
 
@@ -206,6 +223,183 @@ def gateway_channel_for(harness: str) -> GatewayChannel:
     return row.gateway_channel or gateway_protocol_definition(row.gateway_protocol)
 
 
+#: Not read off `MODEL_CONNECTION`: Harbor 0.25 says `gemini` for `antigravity-cli`,
+#: but `agy` signs in only with an OAuth token file, so no Google API key is offered.
+_ANNOTATED_PROVIDERS: dict[str, CredentialProvider] = {
+    "antigravity-cli": CredentialProvider.ANTIGRAVITY,
+    # grok-build declares no MODEL_CONNECTION: a native xAI slug signs in with a
+    # `grok login` session (harbor-patches #39); routed prefixes ride the gateway.
+    "grok-build": CredentialProvider.XAI,
+    # cursor-cli declares no MODEL_CONNECTION: a key or a login file, never a
+    # provider prefix Harbor could read a credential off.
+    "cursor-cli": CredentialProvider.CURSOR,
+}
+
+
+def annotated_provider(harness: str) -> CredentialProvider | None:
+    """The provider we state for a harness ourselves, which outranks Harbor's own."""
+    if custom_agent_binding(harness) is not None:
+        return CredentialProvider.OPENROUTER
+    return _ANNOTATED_PROVIDERS.get(harness)
+
+
+def credential_provider_named(value: object) -> CredentialProvider | None:
+    """Our provider for a name Harbor uses, under any of Harbor's aliases for it."""
+    name = str(value)
+    for candidate in (name, *sorted(harbor_provider_names(name) - {name})):
+        try:
+            return CredentialProvider(candidate)
+        except ValueError:
+            continue
+    return None
+
+
+def native_credential_provider(harness: str) -> CredentialProvider | None:
+    """The provider whose own sign-in or key this harness takes, by its pinned row."""
+    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    if (
+        row
+        and row.gate_kind is GateKind.CONNECTION_DEFAULT_PROVIDER
+        and len(row.accepted_providers) == 1
+    ):
+        return credential_provider_named(next(iter(row.accepted_providers)))
+    return annotated_provider(harness)
+
+
+def harness_credential_kinds(
+    harness: str, provider: CredentialProvider | None
+) -> tuple[CredentialKind, ...]:
+    """Which credential kinds may drive *harness*, given its provider: its provider
+    row's kinds when that row's credential provider is *provider*, else an API key."""
+    if provider is None:
+        return ()
+    row = provider_for_harness(harness)
+    if row is not None and row.credential_provider is provider:
+        return row.cli_kinds
+    return (CredentialKind.API_KEY,)
+
+
+def proxy_protocol(provider: CredentialProvider) -> GatewayProtocol:
+    """Use the provider's wire protocol, defaulting to the proxy's OpenAI surface."""
+    upstream = provider_upstream(provider)
+    return upstream.client_protocol if upstream else GatewayProtocol.OPENAI_COMPATIBLE
+
+
+def offers_proxy(harness: str, provider: CredentialProvider) -> bool:
+    """Pair native CLIs with their own proxies and keep generic clients available."""
+    cli = provider_for_harness(harness)
+    if cli is None or cli.credential_provider not in PROXY_PROVIDERS:
+        return True
+    if cli.credential_provider == provider:
+        return True
+    if proxy_protocol(cli.credential_provider) != proxy_protocol(provider):
+        return False
+    return not any(
+        row.harness and row.credential_provider == provider
+        for row in MODEL_PROVIDERS.values()
+    )
+
+
+def supports_proxy(harness: str) -> bool:
+    """Only offer clients with verified key and URL delivery."""
+    try:
+        channel = gateway_channel_for(harness)
+    except ValueError:
+        return False
+    return (
+        channel.harbor_provider in {"openai", "anthropic"}
+        and channel.agent_kwargs.get("llm_type") != "litellm"
+    )
+
+
+@dataclass(frozen=True)
+class TeamCliRoute:
+    """How one team member's harness runs on one kind of saved credential."""
+
+    harness: str
+    mode: str
+    #: The row whose model list and names this credential uses.
+    catalog_provider: ModelProvider
+    protocol: str
+
+
+def _team_harnesses(cli: str) -> tuple[str, ...]:
+    """The harnesses a member's `cli` names: itself, else those running that program."""
+    if cli in PINNED_HARNESS_PROVIDER_SUPPORT:
+        return (cli,)
+    return tuple(
+        row.harness
+        for row in PINNED_HARNESS_PROVIDER_SUPPORT.values()
+        if cli in row.programs
+    )
+
+
+def _team_wire(harness: str) -> str | None:
+    """The model API *harness* calls through a key and base URL, or None without one."""
+    try:
+        channel = gateway_channel_for(harness)
+    except ValueError:
+        return None
+    wire = PINNED_HARNESS_PROVIDER_SUPPORT[harness].wire
+    anthropic = channel.harbor_provider == "anthropic"
+    return wire or ("messages" if anthropic else "chat_completions")
+
+
+def _harness_route(
+    harness: str, provider: CredentialProvider, kind: CredentialKind
+) -> TeamCliRoute | None:
+    """The route an ordinary run of *harness* gives this credential, or None."""
+    wire = _team_wire(harness)
+    if kind is CredentialKind.API_PROXY:
+        if (
+            wire is None
+            or provider not in PROXY_PROVIDERS
+            or not supports_proxy(harness)
+            or not offers_proxy(harness, provider)
+        ):
+            return None
+        row = MODEL_PROVIDERS[PROXY_PROVIDERS[provider][0]]
+        return TeamCliRoute(harness, "proxy", row, wire)
+    key_row = litellm_byok_provider(provider)
+    native = native_credential_provider(harness)
+    if kind is CredentialKind.API_KEY and provider is CredentialProvider.GOOGLE:
+        takes = PINNED_HARNESS_PROVIDER_SUPPORT[harness].takes_gemini_key
+        if takes or native is provider:
+            google = MODEL_PROVIDERS[provider.value]
+            return TeamCliRoute(harness, "gemini", google, "gemini")
+    if native is provider:
+        own = provider_for_harness(harness) or key_row
+        if own is None or kind not in harness_credential_kinds(harness, provider):
+            return None
+        if kind is CredentialKind.OAUTH_SUBSCRIPTION:
+            return TeamCliRoute(harness, "login", own, own.login_protocol)
+        return TeamCliRoute(harness, "native", own, wire or own.login_protocol)
+    if kind is CredentialKind.API_KEY and key_row is not None and wire is not None:
+        return TeamCliRoute(harness, "byok", key_row, wire)
+    return None
+
+
+def team_cli_route(
+    cli: str, provider: CredentialProvider, kind: CredentialKind
+) -> TeamCliRoute:
+    """The one way *cli* runs on a credential of this provider and kind. A program
+    several harnesses install means the one whose own provider the credential is of."""
+    harnesses = _team_harnesses(cli)
+    if not harnesses:
+        raise ValueError(f"{cli} is not a harness or a program one installs")
+    if len(harnesses) > 1:
+        named = ", ".join(harnesses)
+        harnesses = tuple(
+            name for name in harnesses if native_credential_provider(name) is provider
+        )
+        if len(harnesses) != 1:
+            raise ValueError(f"{cli} is the program of {named}; name one of them")
+    route = _harness_route(harnesses[0], provider, kind)
+    if route is None:
+        raise ValueError(f"{cli} has no team route for {provider} {kind}")
+    return route
+
+
 @dataclass(frozen=True)
 class TeamCredential:
     """Role-specific evidence supplied by the caller, without credential material."""
@@ -216,7 +410,6 @@ class TeamCredential:
     kind: CredentialKind
     route: str
     catalog: ModelCatalog = field(repr=False)
-    protocol: str | None = None
 
 
 @dataclass(frozen=True)
@@ -234,7 +427,6 @@ class TeamModelChoice:
     requested_model: str
     model: str
     effort: str | None
-    effort_args: tuple[str, ...]
     channel: GatewayChannel | None
 
 
@@ -262,82 +454,40 @@ def _team_funding(
     return credential
 
 
-def _team_route(
-    cli: str, version: str | None, funding: TeamCredential
-) -> tuple[TeamCliCapability, TeamCliRoute]:
-    """Match the requested executable and mode without substituting a key or login."""
-    capabilities = [
-        c
-        for c in TEAM_CLI_CAPABILITIES
-        if cli in (c.harness, *c.aliases) and c.version == version
-    ]
-    if len(capabilities) != 1:
-        raise ValueError("unsupported team executable or version")
-    (capability,) = capabilities
-    routes = [
-        r
-        for r in capability.routes
-        if r.mode == funding.route
-        and r.kind is funding.kind
-        and MODEL_PROVIDERS[r.provider_id].credential_provider is funding.provider
-    ]
-    if len(routes) != 1:
-        raise ValueError("unsupported team provider, credential kind or route")
-    (route,) = routes
-    if funding.protocol != route.protocol and (
-        funding.protocol is not None or route.mode == "proxy"
-    ):
-        raise ValueError("missing or incompatible team protocol")
-    return capability, route
-
-
-def team_cli_route(
-    cli: str, provider: CredentialProvider, kind: CredentialKind
-) -> tuple[TeamCliCapability, TeamCliRoute]:
-    """The reviewed row *cli* belongs to and the one route a key of this kind takes."""
-    capability = next(
-        (c for c in TEAM_CLI_CAPABILITIES if cli in (c.harness, *c.aliases)), None
-    )
-    if capability is None:
-        raise ValueError(f"{cli} is not a reviewed team executable")
-    routes = [
-        r
-        for r in capability.routes
-        if r.kind is kind
-        and MODEL_PROVIDERS[r.provider_id].credential_provider is provider
-    ]
-    if len(routes) != 1:
-        raise ValueError(f"{cli} has no reviewed team route for {provider} {kind}")
-    return capability, routes[0]
-
-
 def _team_catalog_model(
     funding: TeamCredential,
     provider: ModelProvider,
     version: str | None,
     model: str,
     effort: str | None,
-    *,
-    fold_effort: bool = False,
 ) -> tuple[CatalogModel, str | None]:
-    """Match the complete catalog ID or a reviewed tier alias."""
-    from ge_core.cli_listing import listing_provider_id, listing_row
+    """Match the complete catalog ID, else a listed model with one of its tiers."""
+    from ge_core.cli_listing import ListingKind, listing_provider_id, listing_row
 
     listing = listing_row(listing_provider_id(provider))
-    versioned = funding.route != "proxy" and listing is not None and listing.per_version
-    if funding.catalog.listed_release != (version if versioned else None):
+    own_list = listing if funding.route != "proxy" else None
+    release = funding.catalog.listed_release
+    if own_list is not None and own_list.per_version:
+        mismatched = release is None or version not in (None, release)
+    else:
+        mismatched = release is not None
+    if mismatched:
         raise ValueError("catalog does not match the selected executable version")
     if team_model_is_self_hosted(model):
         raise ValueError("self-hosted team models are unsupported")
-    matches: list[tuple[CatalogModel, str | None]] = []
-    for item in funding.catalog.models:
-        slug = item.provider_model_id
-        if model in (slug, item.harbor_model_name):
-            matches.append((item, None))
-        if fold_effort:
-            for level in item.efforts:
-                if model in (f"{slug}-{level}", f"{item.harbor_model_name}-{level}"):
-                    matches.append((item, level))
+    names = [
+        (item, name)
+        for item in funding.catalog.models
+        for name in {item.provider_model_id, item.harbor_model_name}
+    ]
+    matches: list[tuple[CatalogModel, str | None]] = [
+        (item, None) for item, name in names if name == model
+    ] or [
+        (item, level)
+        for item, name in names
+        for level in item.efforts
+        if model == f"{name}-{level}"
+    ]
     if len(matches) != 1:
         raise ValueError("expected one exact team model in the credential catalog")
     ((item, tier),) = matches
@@ -346,7 +496,12 @@ def _team_catalog_model(
         or not item.provider_model_id
         or (
             item.provider != funding.provider.value
-            and not (versioned and item.provider is None)
+            # A CLI's own list names no provider; the sign-in it ran on does.
+            and not (
+                item.provider is None
+                and own_list is not None
+                and own_list.kind is ListingKind.CLI
+            )
         )
         or item.harbor_model_name != provider.harbor_model_name(item.provider_model_id)
         or team_model_is_self_hosted(item.provider_model_id)
@@ -367,55 +522,46 @@ def _team_cli_choice(
     effort: str | None,
     funding: TeamCredential,
 ) -> TeamModelChoice:
-    """Map a selected model and effort to this executable's reviewed arguments."""
+    """Check a selected model and effort against this credential's own list."""
     from ge_core.harbor.launch_options import (
         EFFORT_OPTION,
         admit_launch_options,
         catalog_choices_for,
     )
 
-    capability, route = _team_route(cli, version, funding)
+    route = team_cli_route(cli, funding.provider, funding.kind)
+    if route.mode != funding.route:
+        raise ValueError("unsupported team provider, credential kind or route")
     provider = route.catalog_provider
     if not isinstance(requested, str) or not requested:
         raise ValueError("team CLI requires an explicit model")
     if effort is not None and (not isinstance(effort, str) or not effort):
         raise ValueError("expected a named reasoning effort")
-    if route.mode == "gemini" and not requested.startswith("gemini-api://gemini-"):
+    if (
+        route.mode == "gemini"
+        and native_credential_provider(route.harness) is not CredentialProvider.GOOGLE
+        and not requested.startswith("gemini-api://gemini-")
+    ):
         raise ValueError("native Gemini requires a Gemini API model")
     if route.mode != "gemini" and requested.startswith("gemini-api://"):
         raise ValueError("native Gemini requires a Google key")
     model = requested.removeprefix("gemini-api://")
     if "{reasoning}" in model:
-        if (
-            not route.fold_effort
-            or effort is None
-            or not model.endswith("-{reasoning}")
-        ):
+        if effort is None or not model.endswith("-{reasoning}"):
             raise ValueError("unsupported team model effort template")
         model = model.replace("{reasoning}", effort)
-    item, effort = _team_catalog_model(
-        funding,
-        provider,
-        version,
-        model,
-        effort,
-        fold_effort=route.fold_effort,
-    )
+    item, effort = _team_catalog_model(funding, provider, version, model, effort)
     mediated = route.mode in ("proxy", "byok")
-    channel = gateway_channel_for(capability.harness) if mediated else None
+    channel = gateway_channel_for(route.harness) if mediated else None
     if route.mode != "proxy" and not provider.admits_model(item.provider_model_id):
         raise ValueError("model does not match the selected provider")
-    if route.mode == "byok" and provider.upstream is None:
-        raise ValueError("team key requires a gateway upstream")
-    args: tuple[str, ...] = ()
     if effort is not None:
         admit_launch_options(
-            capability.harness,
+            route.harness,
             {EFFORT_OPTION: effort},
             catalog_choices=catalog_choices_for([item]),
             gateway_provider=funding.provider.value if mediated else None,
         )
-        args = tuple(arg.format(effort=effort) for arg in capability.effort_args)
     return TeamModelChoice(
         funding.role,
         funding.credential_id,
@@ -423,12 +569,11 @@ def _team_cli_choice(
         funding.kind,
         route.mode,
         route.protocol,
-        capability.harness,
-        version,
+        route.harness,
+        version or funding.catalog.listed_release,
         requested,
         item.harbor_model_name if route.mode == "byok" else item.provider_model_id,
         effort,
-        args,
         channel,
     )
 
@@ -500,9 +645,8 @@ def resolve_team_judge(
         or funding.kind is not CredentialKind.API_KEY
         or funding.route != "byok"
         or own_key_judge_row(selector) is None
-        or funding.protocol not in (None, "chat_completions")
     ):
-        raise ValueError("unsupported keyed team judge route or protocol")
+        raise ValueError("unsupported keyed team judge route")
     model = own_key_judge_model(selector)
     item, effort = _team_catalog_model(funding, provider, None, model, effort)
     if item.provider_model_id != model or (effort and effort not in item.efforts):
@@ -519,7 +663,6 @@ def resolve_team_judge(
         selector,
         model,
         effort,
-        (),
         None,
     )
 
@@ -744,6 +887,7 @@ def _custom_provider_support(
         gateway_protocol=binding.gateway_protocol,
         gateway_channel=binding.gateway_channel,
         gateway_blocker=binding.admission_blocker,
+        wire=binding.model_api_operation,
     )
 
 
@@ -1198,6 +1342,9 @@ def _row(
     gateway_channel: GatewayChannel | None = None,
     earlier_gateway_channels: tuple[GatewayChannel, ...] = (),
     compaction: CompactionSetting | None = None,
+    programs: tuple[str, ...] = (),
+    wire: str | None = None,
+    takes_gemini_key: bool = False,
 ) -> HarnessProviderSupport:
     """One harness's support row."""
     return HarnessProviderSupport(
@@ -1220,6 +1367,9 @@ def _row(
         gateway_channel=gateway_channel,
         earlier_gateway_channels=earlier_gateway_channels,
         compaction=compaction,
+        programs=programs,
+        wire=wire,
+        takes_gemini_key=takes_gemini_key,
     )
 
 
@@ -1347,6 +1497,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 least_context=74_445,
                 most_context=185_555,
             ),
+            programs=("claude",),
         ),
         _row(
             "copilot-cli",
@@ -1387,6 +1538,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 assumed_window=128_000,
                 most_context=135_111,
             ),
+            programs=("copilot",),
         ),
         _row(
             "aider",
@@ -1460,6 +1612,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 '--baseurl "$CLINE_BASE_URL"',
             ),
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+            programs=("cline",),
         ),
         _row(
             "codex",
@@ -1495,6 +1648,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 kwargs={"config": {"model_auto_compact_token_limit": "{compact_at}"}},
                 most_context=272_000,
             ),
+            wire="responses",
         ),
         _row(
             "cortex-code",
@@ -1511,6 +1665,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "SNOWFLAKE_HOST and keeps only the final model segment; there is no "
                 "LLM endpoint seam."
             ),
+            programs=("cortex",),
         ),
         _row(
             "cursor-cli",
@@ -1532,6 +1687,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "and exposes no base-URL seam; the gateway cannot replace Cursor's "
                 "control plane."
             ),
+            programs=("cursor-agent",),
         ),
         _row(
             "gemini-cli",
@@ -1556,6 +1712,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "GOOGLE_GEMINI_BASE_URL and keeps only the final model segment; the "
                 "platform gateway exposes OpenAI and Anthropic surfaces only."
             ),
+            programs=("gemini",),
         ),
         _row(
             "antigravity-cli",
@@ -1581,6 +1738,9 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'env["AGY_LLM_GATEWAY_URL"] = base_url',
                 'env["AGY_LLM_GATEWAY_API_KEY"] = self._resolve_api_key()',
             ),
+            programs=("agy",),
+            wire="openai",
+            takes_gemini_key=True,
         ),
         _row(
             "antigravity-sdk",
@@ -1616,6 +1776,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "from the scoped agent environment and ignores the model name; "
                 "there is no endpoint seam."
             ),
+            programs=("acli",),
         ),
         _row(
             "goose",
@@ -1698,6 +1859,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 assumed_window=200_000,
                 most_context=222_222,
             ),
+            # A task may still name grok-build by the older `cursor-agent`.
+            programs=("grok", "cursor-agent"),
         ),
         _row(
             "hermes",
@@ -1818,6 +1981,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 assumed_window=262_144,
                 most_context=288_358,
             ),
+            programs=("kimi",),
         ),
         _row(
             "kimi-cli",
@@ -1870,6 +2034,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 assumed_window=131_072,
                 most_context=144_179,
             ),
+            programs=("kimi",),
         ),
         _row(
             "langgraph",
@@ -1989,6 +2154,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                     agent_kwargs={"llm_type": "litellm"},
                 ),
             ),
+            programs=("nat",),
         ),
         _row(
             "swe-agent",
@@ -2061,6 +2227,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "providers = build_opencode_provider_config(",
                 "base_url=self._execution_base_url,",
             ),
+            # Its `openai` provider id is bound to the Responses API.
+            wire="responses",
             # Its own compaction variable: a share of the 1,000,000 it assumes for
             # a model it does not know.
             compaction=CompactionSetting(
@@ -2240,6 +2408,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 assumed_window=200_000,
                 most_context=185_555,
             ),
+            programs=("qwen",),
         ),
         _row(
             "devin",
@@ -2288,6 +2457,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 '**({"base_url": base_url} if base_url else {})',
                 "access.execution_base_url,",
             ),
+            programs=("trae-cli",),
+            wire="responses",
         ),
         _row(
             "computer-1",
@@ -2366,6 +2537,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 '"@opencode/ai/providers/openai-compatible",',
                 'config["providers"] = converted',
             ),
+            # Its `openai` provider id is bound to the Responses API.
+            wire="responses",
         ),
         _row(
             "kiro-cli",
@@ -2447,6 +2620,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "muse-code speaks Meta's API through MUSE_CODE_BASE_URL; no "
                 "retained smoke run proves the platform gateway yet."
             ),
+            programs=("muse",),
         ),
         _row(
             "strands",

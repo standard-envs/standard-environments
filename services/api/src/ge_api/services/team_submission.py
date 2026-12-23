@@ -28,7 +28,6 @@ from ge_api.schemas import (
     JobSubmitRequest,
     RunGroupLaunchRequest,
 )
-from ge_api.services.api_proxy import proxy_protocol
 from ge_api.services.continuation import plan_continuation
 from ge_api.services.credentials import (
     CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
@@ -87,9 +86,7 @@ from ge_api.services.task_storage import task_storage_reachable
 from ge_api.settings import ApiSettings
 from ge_cli_core.models.job_env import judge_provider_for_selector
 from ge_cli_core.models.model_providers import (
-    TEAM_CLI_CAPABILITIES,
     CatalogSource,
-    TeamCliRoute,
 )
 from ge_cli_core.models.model_shapes import is_self_hosted_alias
 from ge_cli_core.repo_manifest import authored_package_task
@@ -110,6 +107,7 @@ from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.provider_support import (
+    TeamCliRoute,
     TeamCredential,
     resolve_team_judge,
     resolve_team_seat,
@@ -118,7 +116,7 @@ from ge_core.harbor.provider_support import (
 from ge_core.harbor.team_contract import authored_workflow, effective_contract
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialRole
 from ge_core.models.review import ReviewState
-from ge_core.ports.gateway_route import GatewayProtocol, GatewayRouteLifecycle
+from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.runner import RunStatus
@@ -346,14 +344,6 @@ async def plan_group(
     return TeamPlan(shared, teams, fingerprints)
 
 
-def _seat_versions(launch: RunGroupLaunchRequest | JobSubmitRequest) -> dict[str, str]:
-    """The release each catalog seat runs: the launch's pick, else the reviewed one."""
-    # Review finding (the job config may pin a newer release) shown invalid: a team
-    # job's config names no release, so the routes' `frozen_versions` never reach it.
-    reviewed = {row.harness: row.version for row in TEAM_CLI_CAPABILITIES}
-    return reviewed | dict(launch.harness_versions)
-
-
 async def _team_credential(
     session: AsyncSession,
     catalogs: ModelCatalogService | None,
@@ -370,13 +360,6 @@ async def _team_credential(
         raise JobSubmissionRefused("its credential's models cannot be read")
     else:
         catalog = await credential_models_catalog(session, catalogs, key)
-    # A saved proxy records only its family, so Responses support stays unproven here.
-    anthropic = proxy_protocol(key.provider) is GatewayProtocol.ANTHROPIC_COMPATIBLE
-    spoken = (
-        route is not None
-        and route.mode == "proxy"
-        and (route.protocol == "messages") is anthropic
-    )
     return TeamCredential(
         credential_id=key.credential_id,
         role=role,
@@ -384,7 +367,6 @@ async def _team_credential(
         kind=key.kind,
         route=route.mode if route else "byok",
         catalog=catalog,
-        protocol=route.protocol if route and spoken else None,
     )
 
 
@@ -395,18 +377,19 @@ async def _seat_binding(
     key: UserCredential | None,
     *,
     versions: Mapping[str, str],
+    newest: Mapping[str, str] | None = None,
     selection: SeatCredential | SeatTarget | None = None,
 ) -> dict[str, Any] | None:
-    """What *seat* runs on *key*, at its harness's release in *versions* or the reviewed
-    one; none for a script. The binding holds no credential material."""
+    """What *seat* runs on *key*, or none for a script, with no credential material. Its
+    release is the one in *versions*, else its model list's, else *newest*'s, if any."""
     member = {"cli": seat.cli, "model": seat.model, "reasoning": seat.reasoning}
     credential = version = None
     try:
         if not seat.is_scripted:
             if key is None:
                 raise JobSubmissionRefused("a model seat needs a saved credential")
-            row, route = team_cli_route(seat.cli, key.provider, key.kind)
-            version = versions.get(row.harness, row.version)
+            route = team_cli_route(seat.cli, key.provider, key.kind)
+            version = versions.get(route.harness)
             credential = await _team_credential(
                 session, catalogs, key, CredentialRole.AGENT, route, version
             )
@@ -424,7 +407,7 @@ async def _seat_binding(
         "route": choice.route,
         "protocol": choice.protocol,
         "harness": choice.harness,
-        "version": choice.version,
+        "version": choice.version or (newest or {}).get(choice.harness or ""),
         "model": choice.model,
         "effort": choice.effort,
     }
@@ -445,17 +428,16 @@ async def require_team_judge(
         raise JobSubmissionRefused(
             "a team's judge needs both REWARDKIT_JUDGE and a judge credential"
         )
-    version = route = None
+    route = None
     row = judge_provider_for_selector(selector)
     try:
         if row is not None and row.harness:
-            capability, route = team_cli_route(row.harness, key.provider, key.kind)
-            version = capability.version
+            route = team_cli_route(row.harness, key.provider, key.kind)
         resolve_team_judge(
             JudgeSelection(env=dict(env or {}), credential_id=key.credential_id),
-            version=version,
+            version=None,
             credential=await _team_credential(
-                session, catalogs, key, CredentialRole.JUDGE, route, version
+                session, catalogs, key, CredentialRole.JUDGE, route, None
             ),
         )
     except ValueError as exc:
@@ -473,6 +455,8 @@ class TeamLaunch:
     catalogs: ModelCatalogService
     registry: HarnessRegistryView
     admission: ModelAdmission
+    #: Each catalog seat's release: the launch's pick, else the newest one.
+    versions: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def seat_gateway(self) -> SeatGateway:
@@ -635,11 +619,14 @@ class TeamLaunch:
                     seat,
                     selected.get(CredentialRole.AGENT),
                     versions=launch.harness_versions,
+                    newest=self.versions if isinstance(choice, SeatTarget) else None,
                     selection=choice,
                 )
             except (JobSubmissionRefused, CredentialUnusable) as exc:
                 raise RunGroupRefused(f"seat {seat.seat_name!r}: {exc}") from exc
             admitted[key] = {"options": options, "binding": binding}
+            if isinstance(choice, SeatTarget) and binding is not None:
+                admitted[key]["harness_version"] = binding["version"]
         return tuple(
             replace(
                 target,
@@ -949,7 +936,7 @@ async def submit_team_jobs(
 ) -> tuple[list[JobSubmission], tuple[TeamTarget, ...]]:
     """Check one launch's lineups, keys and judge, then write a job per slot."""
     plan = await plan_group(
-        context.services.storage, prepared, launch, _seat_versions(launch)
+        context.services.storage, prepared, launch, context.versions
     )
     plan = replace(plan, targets=await context.admit(launch, plan.targets))
     judge = await _team_judge(context, launch, [s.ran for s in prepared.tasks])
@@ -1043,7 +1030,7 @@ async def submit_team_job(
         f"{task.org}/{task.name}",
         task.archive_digest,
         launch,
-        _seat_versions(launch),
+        context.versions,
     )
     [target] = await context.admit(launch, targets)
     judge = await _team_judge(context, launch, [task])

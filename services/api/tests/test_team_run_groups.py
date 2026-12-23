@@ -238,8 +238,14 @@ def listing(
     )
 
 
+#: The codex release the stored list was read at, when a launch picks none.
+LISTED_RELEASE = "0.178.0"
+#: Every codex release with a stored list; a pick of another reads the newest one.
+LISTED_RELEASES = (LISTED_RELEASE, "0.179.0")
+
+
 def stored_lists(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, newest: str = LISTED_RELEASE
 ) -> dict[str, dict[str, tuple[str, ...]]]:
     """Each provider's stored list, which a test may change between two launches."""
     models = {provider: dict(rows) for provider, rows in LISTED.items()}
@@ -249,7 +255,8 @@ def stored_lists(
     ) -> ModelCatalog:
         """Only codex lists per release here, as in production."""
         provider = credential.provider.value
-        release = version if provider == "openai" else None
+        release = version if version in LISTED_RELEASES else newest
+        release = release if provider == "openai" else None
         return listing(credential, models[provider], release)
 
     monkeypatch.setattr(team_submission, "user_listed_catalog", read)

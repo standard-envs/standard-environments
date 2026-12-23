@@ -1,10 +1,13 @@
 """Offline hosted team choices using account, key and proxy listings."""
 
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
+from harbor.agents.factory import AgentFactory
+from harbor.models.agent.name import AgentName
 
 from ge_cli_core.team import SeatCredential, SeatTarget, TeamJudge
 from ge_core.harbor import provider_support as support
@@ -54,15 +57,6 @@ def _funding(provider, kind, route, model, tiers=(), *, release=None, judge=Fals
         kind,
         route,
         catalog,
-        {
-            "openai": "responses",
-            "anthropic": "messages",
-            "antigravity": "openai",
-            "xai": "chat_completions",
-            "deepseek": "chat_completions",
-        }.get(provider)
-        if kind is PROXY
-        else None,
     )
 
 
@@ -77,7 +71,7 @@ def _seat(cli, model, version, funding, effort=None):
 
 
 @pytest.mark.parametrize(
-    "cli,version,provider,kind,route,model,tiers,effort,harness,wire,args",
+    "cli,version,provider,kind,route,model,tiers,effort,harness,wire",
     [
         (
             "claude",
@@ -90,7 +84,6 @@ def _seat(cli, model, version, funding, effort=None):
             "high",
             "claude-code",
             "messages",
-            ("--effort", "high"),
         ),
         (
             "claude",
@@ -103,7 +96,6 @@ def _seat(cli, model, version, funding, effort=None):
             "high",
             "claude-code",
             "messages",
-            ("--effort", "high"),
         ),
         (
             "claude-code",
@@ -116,7 +108,6 @@ def _seat(cli, model, version, funding, effort=None):
             None,
             "claude-code",
             "messages",
-            (),
         ),
         (
             "codex",
@@ -129,7 +120,6 @@ def _seat(cli, model, version, funding, effort=None):
             "high",
             "codex",
             "responses",
-            ("-c", "model_reasoning_effort=high"),
         ),
         (
             "agy",
@@ -142,7 +132,6 @@ def _seat(cli, model, version, funding, effort=None):
             "high",
             "antigravity-cli",
             "antigravity",
-            ("--effort", "high"),
         ),
         (
             "cursor-agent",
@@ -155,7 +144,6 @@ def _seat(cli, model, version, funding, effort=None):
             "max",
             "grok-build",
             "responses",
-            ("--reasoning-effort", "max"),
         ),
         (
             "grok-build",
@@ -168,7 +156,6 @@ def _seat(cli, model, version, funding, effort=None):
             "high",
             "grok-build",
             "chat_completions",
-            ("--reasoning-effort", "high"),
         ),
         (
             "pi",
@@ -181,19 +168,18 @@ def _seat(cli, model, version, funding, effort=None):
             "max",
             "pi",
             "chat_completions",
-            ("--thinking", "max"),
         ),
     ],
 )
 def test_explicit_cli_options(
-    cli, version, provider, kind, route, model, tiers, effort, harness, wire, args
+    cli, version, provider, kind, route, model, tiers, effort, harness, wire
 ):
-    """Choose the correct executable, transport and flag for the selected account."""
+    """Choose the correct harness, transport and level for the selected account."""
     release = version if cli in ("codex", "agy") else None
     funding = _funding(provider, kind, route, model, tiers, release=release)
     choice = _seat(cli, model, version, funding, effort)
     assert (choice.harness, choice.version, choice.protocol) == (harness, version, wire)
-    assert (choice.model, choice.effort, choice.effort_args) == (model, effort, args)
+    assert (choice.model, choice.effort) == (model, effort)
     assert choice.credential_id == SEAT and choice.route == route
 
 
@@ -202,7 +188,7 @@ def test_distinguish_native_gemini_from_aggregated_agy_tiers():
     slug = "gemini-3.8-flash-high"
     google = _funding("google", KEY, "gemini", slug)
     native = _seat("agy", "gemini-api://" + slug, "1.4.2", google)
-    assert (native.protocol, native.model, native.effort_args) == ("gemini", slug, ())
+    assert (native.protocol, native.model, native.effort) == ("gemini", slug, None)
     versioned = replace(google.catalog, listed_release="1.4.2")
     with pytest.raises(ValueError, match="version"):
         _seat(
@@ -232,7 +218,7 @@ def test_grok_alias_selects_the_exact_tier():
     login = _funding("xai", LOGIN, "login", "grok-4.7", ("high", "max"))
     choice = _seat("cursor-agent", "grok-4.7-{reasoning}", "2.0.21", login, "max")
     assert choice.model == "grok-4.7"
-    assert choice.effort_args == ("--reasoning-effort", "max")
+    assert choice.effort == "max"
 
 
 def test_gateway_replacement_keeps_the_exact_model_and_effort():
@@ -253,13 +239,13 @@ def test_gateway_replacement_keeps_the_exact_model_and_effort():
     )
     assert choice is not None and choice.channel is not None
     assert choice.model == "deepseek/deepseek-flash"
-    assert choice.effort_args == ("--thinking", "max")
+    assert choice.effort == "max"
     assert choice.channel.agent_kwargs == {"model_api": "openai-completions"}
 
 
-@pytest.mark.parametrize("version", [None, "", "latest", "*", "0.178.1", "0.178"])
-def test_unknown_executable_release(version):
-    """Even a valid model cannot authorize an unreviewed binary."""
+@pytest.mark.parametrize("version", ["", "latest", "*", "0.178.1", "0.178"])
+def test_a_picked_release_must_be_the_listed_one(version):
+    """A list read at one release does not say what another release can run."""
     key = _funding("openai", KEY, "native", "gpt-5.6-sol", release="0.178.0")
     with pytest.raises(ValueError, match="version"):
         _seat("codex", "gpt-5.6-sol", version, key)
@@ -403,14 +389,6 @@ def test_keyed_judge_keeps_its_routed_model_and_tier():
     assert (choice.model, choice.effort) == ("deepseek-flash", "high")
 
 
-@pytest.mark.parametrize("protocol", [None, "messages", "chat_completions"])
-def test_proxy_requires_the_reviewed_protocol(protocol):
-    """Listing a Codex model does not prove Responses support."""
-    proxy = _funding("openai", PROXY, "proxy", "gpt-5.6-sol")
-    with pytest.raises(ValueError, match="protocol"):
-        _seat("codex", "gpt-5.6-sol", "0.178.0", replace(proxy, protocol=protocol))
-
-
 @pytest.mark.parametrize(
     "options",
     [
@@ -447,14 +425,14 @@ def test_reserved_model_is_not_a_proxy_selection(model):
         _seat("codex", model, "0.178.0", proxy)
 
 
-def test_reject_wrong_executable_even_with_its_own_fresh_catalog():
-    """The provider in the listing must also fit the selected harness."""
-    cursor = _funding("cursor", LOGIN, "login", "grok-4.7")
-    with pytest.raises(ValueError, match="provider"):
-        _seat("cursor-agent", "grok-4.7", "2.0.21", cursor)
+def test_a_credential_the_harness_cannot_use_has_no_route():
+    """A fresh list of its own does not make a credential fit another harness."""
     deepseek = _funding("deepseek", LOGIN, "login", "deepseek-flash")
-    with pytest.raises(ValueError, match="provider"):
+    with pytest.raises(ValueError, match="no team route"):
         _seat("pi", "deepseek-flash", "1.10.0", deepseek)
+    openai = _funding("openai", PROXY, "proxy", "gpt-5.6-sol")
+    with pytest.raises(ValueError, match="no team route"):
+        _seat("claude", "gpt-5.6-sol", None, openai)
 
 
 def test_agy_proxy_is_not_a_gemini_key():
@@ -537,7 +515,7 @@ def test_explicit_agy_gateway_uses_the_openai_channel():
     assert choice is not None and choice.channel is not None
     assert choice.model == "openai/gpt-5.6-sol"
     assert choice.channel.extra_env == {"AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai"}
-    assert choice.effort_args == ()
+    assert choice.effort is None
     with pytest.raises(ValueError, match="gateway"):
         support.resolve_team_seat(
             {"cli": "agy"},
@@ -545,3 +523,161 @@ def test_explicit_agy_gateway_uses_the_openai_channel():
             version="1.4.2",
             credential=key,
         )
+
+
+ANTHROPIC, OPENAI, XAI = (
+    CredentialProvider.ANTHROPIC,
+    CredentialProvider.OPENAI,
+    CredentialProvider.XAI,
+)
+ANTIGRAVITY, DEEPSEEK = CredentialProvider.ANTIGRAVITY, CredentialProvider.DEEPSEEK
+
+
+@pytest.mark.parametrize(
+    "names,provider,kind,route",
+    [
+        (("claude", "claude-code"), ANTHROPIC, KEY, "native messages claude-code"),
+        (("claude", "claude-code"), ANTHROPIC, LOGIN, "login messages claude-code"),
+        (("claude", "claude-code"), ANTHROPIC, PROXY, "proxy messages anthropic"),
+        (("codex",), OPENAI, KEY, "native responses codex"),
+        (("codex",), OPENAI, LOGIN, "login responses codex"),
+        (("codex",), OPENAI, PROXY, "proxy responses openai"),
+        (
+            ("agy", "antigravity-cli"),
+            CredentialProvider.GOOGLE,
+            KEY,
+            "gemini gemini google",
+        ),
+        (("agy", "antigravity-cli"), ANTIGRAVITY, LOGIN, "login antigravity agy"),
+        (("agy", "antigravity-cli"), ANTIGRAVITY, PROXY, "proxy openai agy"),
+        (("agy", "antigravity-cli"), OPENAI, KEY, "byok openai openai"),
+        (("grok", "cursor-agent", "grok-build"), XAI, LOGIN, "login responses grok"),
+        (
+            ("grok", "cursor-agent", "grok-build"),
+            XAI,
+            PROXY,
+            "proxy chat_completions grok",
+        ),
+        (("pi",), DEEPSEEK, KEY, "byok chat_completions deepseek"),
+        (("pi",), DEEPSEEK, PROXY, "proxy chat_completions deepseek"),
+    ],
+)
+def test_the_first_five_harnesses_keep_their_routes(names, provider, kind, route):
+    """The 14 routes of the table this registry replaced, under every name it took."""
+    for name in names:
+        found = support.team_cli_route(name, provider, kind)
+        assert found.harness == names[-1]
+        assert f"{found.mode} {found.protocol} {found.catalog_provider.id}" == route
+
+
+@pytest.mark.parametrize(
+    "cli,provider,kind,route",
+    [
+        ("cursor-agent", "cursor", LOGIN, "cursor-cli login cursor"),
+        ("cursor-agent", "cursor", KEY, "cursor-cli native cursor"),
+        ("muse", "meta", LOGIN, "muse-code login meta"),
+        ("gemini", "google", KEY, "gemini-cli gemini gemini"),
+        ("qwen", "openai", KEY, "qwen-coder native chat_completions"),
+        ("aider", "openai", KEY, "aider byok chat_completions"),
+        ("aider", "anthropic", PROXY, "aider proxy chat_completions"),
+        ("claude", "openai", KEY, "claude-code byok messages"),
+        ("trae-cli", "openai", KEY, "trae-agent byok responses"),
+        ("opencode", "openai", KEY, "opencode byok chat_completions"),
+        (
+            "archipelago-loop",
+            "openrouter",
+            KEY,
+            "archipelago-loop native chat_completions",
+        ),
+        (
+            "archipelago-responses",
+            "openrouter",
+            KEY,
+            "archipelago-responses native responses",
+        ),
+    ],
+)
+def test_a_seat_takes_what_an_ordinary_run_takes(cli, provider, kind, route):
+    """One case of each sign-in, key and proxy the old table had no row for."""
+    found = support.team_cli_route(cli, CredentialProvider(provider), kind)
+    assert f"{found.harness} {found.mode} {found.protocol}" == route
+
+
+@pytest.mark.parametrize(
+    "cli,provider",
+    [("grok", "xai"), ("agy", "antigravity"), ("cursor-agent", "openai")],
+)
+def test_a_key_no_ordinary_run_takes_has_no_route(cli, provider):
+    """Grok and agy take no key of their own provider; Cursor takes only its own."""
+    with pytest.raises(ValueError):
+        support.team_cli_route(cli, CredentialProvider(provider), KEY)
+
+
+def test_a_program_two_harnesses_install_must_be_named():
+    """Both Kimi harnesses run `kimi`, and no credential says which one is meant."""
+    with pytest.raises(ValueError, match="kimi-code, kimi-cli"):
+        support.team_cli_route("kimi", OPENAI, KEY)
+    assert support.team_cli_route("kimi-cli", OPENAI, KEY).mode == "byok"
+
+
+def test_the_harnesses_no_saved_credential_runs():
+    """Every other pinned harness has a route, so a new one must be placed here."""
+    without = {
+        harness
+        for harness in support.PINNED_HARNESS_PROVIDER_SUPPORT
+        if not any(
+            support._harness_route(harness, provider, kind)
+            for provider in CredentialProvider
+            for kind in (KEY, LOGIN, PROXY)
+        )
+    }
+    assert without == {
+        *("oracle", "nop", "acp", "cortex-code", "rovodev-cli", "junie", "langgraph"),
+        *("devin", "eve", "fabric", "kiro-cli", "code-puppy", "fx-dev", "strands"),
+        "fx",
+    }
+
+
+def test_a_harness_goes_by_the_program_harbor_installs(tmp_path):
+    """Harbor's version command names the program a member's `cli` may be."""
+    for row in support.PINNED_HARNESS_PROVIDER_SUPPORT.values():
+        if row.programs:
+            agent = AgentFactory.get_agent_class(AgentName(row.harness))
+            command = agent(logs_dir=tmp_path).get_version_command()
+            assert re.search(rf"(^|[\s/]){row.programs[0]}\"? ", command), row.harness
+
+
+def test_a_cursor_login_reads_the_clis_own_list():
+    """`agent models` names no provider and no release, as Cursor's stored list does."""
+    login = _funding("cursor", LOGIN, "login", "grok-4.7", release=None)
+    (item,) = login.catalog.models
+    stored = replace(login.catalog, models=(replace(item, provider=None),))
+    choice = _seat("cursor-agent", "grok-4.7", None, replace(login, catalog=stored))
+    assert (choice.harness, choice.route, choice.model, choice.version) == (
+        "cursor-cli",
+        "login",
+        "grok-4.7",
+        None,
+    )
+
+
+def test_an_unpicked_seat_runs_the_release_its_list_was_read_at():
+    """The model was admitted on that release, so the seat records the same one."""
+    key = _funding("openai", KEY, "native", "gpt-5.6-sol", release="0.180.0")
+    assert _seat("codex", "gpt-5.6-sol", None, key).version == "0.180.0"
+
+
+def test_an_exact_model_wins_over_a_tier_suffix():
+    """A listed `x-high` is that model, not `x` at its high tier."""
+    login = _funding("xai", LOGIN, "login", "grok-4.7", ("high",))
+    (base,) = login.catalog.models
+    named = replace(
+        base,
+        provider_model_id="grok-4.7-high",
+        harbor_model_name="xai/grok-4.7-high",
+        efforts=(),
+        default_effort=None,
+    )
+    catalog = replace(login.catalog, models=(base, named))
+    choice = _seat("grok", "grok-4.7-high", None, replace(login, catalog=catalog))
+    assert (choice.model, choice.effort) == ("grok-4.7-high", None)

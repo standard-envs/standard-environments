@@ -700,7 +700,7 @@ async def test_benchmark_child_binds_both_cli_proxies_without_litellm(
         api_proxy.MODEL_PROVIDERS.get(name)
     )
     lifecycle = MagicMock()
-    from ge_api.adapters.harbor_roster import _credential_kinds
+    from ge_core.harbor.provider_support import harness_credential_kinds
 
     monkeypatch.setattr(
         credentials,
@@ -709,7 +709,7 @@ async def test_benchmark_child_binds_both_cli_proxies_without_litellm(
             SimpleNamespace(
                 name="codex",
                 credential_provider=agent.provider,
-                credential_kinds=_credential_kinds("codex", agent.provider),
+                credential_kinds=harness_credential_kinds("codex", agent.provider),
                 discovery_fallback=False,
                 error=None,
             )
@@ -817,8 +817,10 @@ def test_proxy_launch_uses_client_protocol(agent, model, expected, kwargs):
 
 def test_proxy_skips_gateway_only_clients():
     """A LiteLLM-only adapter cannot carry a direct CLI session."""
-    assert not api_proxy.supports_proxy("nemo-agent")
-    assert not api_proxy.supports_proxy("kimi-code")
+    from ge_core.harbor.provider_support import supports_proxy
+
+    assert not supports_proxy("nemo-agent")
+    assert not supports_proxy("kimi-code")
 
 
 async def test_analysis_lists_a_compatible_proxy(monkeypatch):
@@ -1098,8 +1100,9 @@ def test_legacy_mixed_proxy_catalog():
 async def test_proxy_harness_choices(monkeypatch, harness, allowed):
     """Native proxy routes follow the harness while generic clients retain choices."""
     from ge_api.services import credentials
+    from ge_cli_core.models.model_providers import provider_for_harness
 
-    native = api_proxy.provider_for_harness(harness)
+    native = provider_for_harness(harness)
     monkeypatch.setattr(
         credentials,
         "credential_requirements_for_agents",
@@ -1119,8 +1122,10 @@ async def test_proxy_harness_choices(monkeypatch, harness, allowed):
 
 def test_generic_proxy_client_keeps_explicit_provider_choices():
     """Pi has no fixed upstream and can still use different proxy providers."""
-    assert api_proxy.offers_proxy("pi", CredentialProvider.ANTHROPIC)
-    assert api_proxy.offers_proxy("pi", CredentialProvider.DEEPSEEK)
+    from ge_core.harbor.provider_support import offers_proxy
+
+    assert offers_proxy("pi", CredentialProvider.ANTHROPIC)
+    assert offers_proxy("pi", CredentialProvider.DEEPSEEK)
 
 
 @pytest.mark.parametrize(

@@ -1411,9 +1411,9 @@ def seat_gateway_model(
     binding: Mapping[str, Any], key: UserCredential
 ) -> tuple[ModelProvider, str, GatewayProtocol]:
     """Match a frozen team binding to the key's provider and the harness's wire."""
-    capability, route = team_cli_route(binding["harness"], key.provider, key.kind)
+    route = team_cli_route(binding["harness"], key.provider, key.kind)
     row = route.catalog_provider
-    protocol = PINNED_HARNESS_PROVIDER_SUPPORT[capability.harness].gateway_protocol
+    protocol = PINNED_HARNESS_PROVIDER_SUPPORT[route.harness].gateway_protocol
     # Review #4381: resolve_team_seat turns bare BYOK picks into Harbor names.
     # The persisted binding must match that same name on admission and adoption.
     model = binding["model"]
@@ -1422,7 +1422,6 @@ def seat_gateway_model(
         or route.mode != "byok"
         or binding["provider"] != key.provider.value
         or binding["kind"] != key.kind.value
-        or binding["version"] != capability.version
         or binding["protocol"] != route.protocol
         or protocol not in GATEWAY_PROTOCOL_DEFINITIONS
         or row.upstream is None

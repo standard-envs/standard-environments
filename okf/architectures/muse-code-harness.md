@@ -47,7 +47,7 @@ the `muse` provider row (`meta/` model prefix, credential provider `meta`, kinds
 `api_key`: `build_model_catalog_service` skips a `USER_LISTED` row before it reads the
 mode, `credential_scope` holds the row's preferred runnable credential of either kind,
 and `_is_own_key_row` needs a row with no harness. The roster offers both
-kinds by reading them off this row: `_credential_kinds` in `harbor_roster.py` takes
+kinds by reading them off this row: `harness_credential_kinds` in `provider_support.py` takes
 every harness's kinds from its provider row, and a harness with no row gets an API key
 only. A key reaches the run as
 `META_API_KEY`, a sign-in as the `MUSE_AUTH_JSON` file the runner names in

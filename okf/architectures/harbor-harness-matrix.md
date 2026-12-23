@@ -183,10 +183,10 @@ travels on the launch; with no list it falls back to the server's preferred
 credential (PR 346).
 
 **Hosted team credentials.** [ADR-0082](../adrs/adr-0082-team-credentials.md)
-lists the executable versions, routes and effort arguments for hosted teams.
+lists the routes a hosted team's seat may take. They are the ones an ordinary run takes.
 `resolve_team_seat` and `resolve_team_judge` check role-specific selections
 against the supplied catalogs. Compatibility alone grants no launch access.
-`team_cli_route` picks the route from the key's provider and kind, and a hosted launch
+`team_cli_route` derives the route from this registry and the key's provider and kind, and a hosted launch
 freezes the result ([run submission](run-submission.md#seat-and-judge-credentials-2026-12-22-sta-1073)).
 
 **460:** DeepSeek is the second `LITELLM_BYOK` row (`ModelProvider` in
@@ -624,7 +624,7 @@ was `9aa40e3f`, then `526f8804`, `64be9814`, `27daba73`, `6eec8148`, `3ed8058c`,
 - **Harbor's name for Google's API is `gemini`; ours is `google`.** 0.24 aliased `gemini` to
   `google`; 0.25 aliases `google` to `gemini`. `provider_support.harbor_provider_names()`
   returns a name with Harbor's aliases for it, `harness_accepts_provider` compares through it,
-  and the roster's `_provider` uses it to find our `CredentialProvider`. It reads
+  and `credential_provider_named` uses it to find our `CredentialProvider`. It reads
   `PINNED_PROVIDER_ALIASES`, a pinned copy of Harbor's `provider_aliases()`, so the roster's
   no-Harbor fallback still translates; a registry test fails a pin move that changes the map. Rows for gemini-cli,
   antigravity-sdk and code-puppy now list `gemini`, which is what the source says.

@@ -215,7 +215,7 @@ class TeamSeatBinding(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     protocol: Literal["messages", "responses", "chat_completions", "openai", "gemini"]
-    allowed_model: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:-]*$")
+    allowed_model: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$")
     served_model: str
     channel_kind: Literal["direct", "proxy", "byok"]
     upstream_base: str
@@ -234,6 +234,7 @@ class TeamSeatBinding(BaseModel):
         url = urlsplit(base)
         direct = self.channel_kind == "direct"
         byok = self.channel_kind == "byok"
+        proxy = self.channel_kind == "proxy"
         if (
             base != f"https://{url.netloc}{url.path}"
             or not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", url.netloc)
@@ -245,14 +246,15 @@ class TeamSeatBinding(BaseModel):
             or ".." in self.allowed_model
             or self.allowed_model.startswith("ge-seat-")
             or (self.protocol == "gemini" and (byok or ":" in self.allowed_model))
+            or ("/" in self.allowed_model and (proxy or self.protocol == "gemini"))
             or (not byok and self.served_model != self.allowed_model)
         ):
             raise ValueError("invalid seat transport")
-        if self.channel_kind == "proxy":
+        if proxy:
             prefix, _, identifier = url.path.rpartition("/")
             if prefix != "/api/cli-proxy" or str(UUID(identifier)) != identifier:
                 raise ValueError("invalid seat relay")
-        elif url.path:
+        elif url.path and (byok or re.search(r"/(v\d[^/]*)?$", url.path)):
             raise ValueError("expected a seat upstream origin")
         return self
 

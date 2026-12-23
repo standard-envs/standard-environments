@@ -26,13 +26,10 @@ from ge_cli_core.models.model_providers import (
     CODEX_EFFORT_ORDER,
     MODEL_PROVIDERS,
     PROXY_PROVIDERS,
-    TEAM_CLI_CAPABILITIES,
     ModelProvider,
     ModelSurface,
     litellm_byok_provider,
-    provider_for_harness,
 )
-from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.adapters.direct_openrouter_gateway import SystemResolver
 from ge_core.adapters.litellm_proxy import BYOK_MODEL_NAME_LENGTH
@@ -45,7 +42,11 @@ from ge_core.adapters.self_hosted_probe import (
     _Failure as EndpointFailure,
 )
 from ge_core.cli_listing import codex_reasoning, model_from_json, model_to_json
-from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.harbor.provider_support import (
+    gateway_channel_for,
+    proxy_protocol,
+    team_cli_route,
+)
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.models.credential import (
     CredentialMaterial,
@@ -57,7 +58,6 @@ from ge_core.models.self_hosted import address_is_public, validate_public_base_u
 from ge_core.pinned_clis import pinned_cli
 from ge_core.ports.gateway_route import (
     GatewayChannel,
-    GatewayProtocol,
     gateway_protocol_definition,
 )
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
@@ -75,12 +75,6 @@ def gateway_provider(credential: UserCredential) -> ModelProvider | None:
 def proxy_provider(credential: UserCredential) -> ModelProvider:
     """Look up the catalog family even when no vendor key is supported."""
     return MODEL_PROVIDERS[PROXY_PROVIDERS[credential.provider][0]]
-
-
-def proxy_protocol(provider: CredentialProvider) -> GatewayProtocol:
-    """Use the provider's wire protocol, defaulting to the proxy's OpenAI surface."""
-    upstream = provider_upstream(provider)
-    return upstream.client_protocol if upstream else GatewayProtocol.OPENAI_COMPATIBLE
 
 
 def proxy_channel(provider: CredentialProvider) -> GatewayChannel:
@@ -374,33 +368,6 @@ async def discover_proxy(
     )
 
 
-def offers_proxy(harness: str, provider: CredentialProvider) -> bool:
-    """Pair native CLIs with their own proxies and keep generic clients available."""
-    cli = provider_for_harness(harness)
-    if cli is None or cli.credential_provider not in PROXY_PROVIDERS:
-        return True
-    if cli.credential_provider == provider:
-        return True
-    if proxy_protocol(cli.credential_provider) != proxy_protocol(provider):
-        return False
-    return not any(
-        row.harness and row.credential_provider == provider
-        for row in MODEL_PROVIDERS.values()
-    )
-
-
-def supports_proxy(harness: str) -> bool:
-    """Only offer clients with verified key and URL delivery."""
-    try:
-        channel = gateway_channel_for(harness)
-    except ValueError:
-        return False
-    return (
-        channel.harbor_provider in {"openai", "anthropic"}
-        and channel.agent_kwargs.get("llm_type") != "litellm"
-    )
-
-
 PROXY_MODEL_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]*$")
 GEMINI_MODEL_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 GEMINI_NATIVE_CHANNEL_NAME = "gemini-native"
@@ -440,19 +407,13 @@ def _valid_proxy_model(model: object, *, protocol: str) -> str:
 def _team_proxy_route_exists(
     harness: str, protocol: str, provider: CredentialProvider | None = None
 ) -> bool:
-    """Check TEAM_CLI_CAPABILITIES for one reviewed proxy route."""
-    for capability in TEAM_CLI_CAPABILITIES:
-        if capability.harness != harness:
+    """Whether a team seat on *harness* speaks *protocol* to a proxy of *provider*."""
+    for family in PROXY_PROVIDERS if provider is None else (provider,):
+        try:
+            route = team_cli_route(harness, family, CredentialKind.API_PROXY)
+        except ValueError:
             continue
-        for route in capability.routes:
-            if route.mode != "proxy" or route.protocol != protocol:
-                continue
-            if (
-                provider is not None
-                and MODEL_PROVIDERS[route.provider_id].credential_provider
-                is not provider
-            ):
-                continue
+        if (route.harness, route.protocol) == (harness, protocol):
             return True
     return False
 

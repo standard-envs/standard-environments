@@ -11,7 +11,6 @@ from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from time import monotonic as _monotonic
 
-from ge_cli_core.models.model_providers import provider_for_harness
 from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
     load_custom_agent_class,
@@ -20,11 +19,12 @@ from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,
-    PINNED_HARNESS_PROVIDER_SUPPORT,
-    GateKind,
-    harbor_provider_names,
+    annotated_provider,
+    credential_provider_named,
     harness_accepts_provider,
+    harness_credential_kinds,
     harness_key_path_is_reachable,
+    native_credential_provider,
 )
 from ge_core.models.agent_roster import (
     HARBOR_PINNED_NATIVE_AGENT_NAMES,
@@ -44,49 +44,6 @@ __all__ = [
     "resolves_openrouter_model",
     "routes_openrouter_model",
 ]
-
-
-#: Not read off `MODEL_CONNECTION`: Harbor 0.25 says `gemini` for `antigravity-cli`,
-#: but `agy` signs in only with an OAuth token file, so no Google API key is offered.
-_ANNOTATED_PROVIDERS: dict[str, CredentialProvider] = {
-    "antigravity-cli": CredentialProvider.ANTIGRAVITY,
-    # grok-build declares no MODEL_CONNECTION: a native xAI slug signs in with a
-    # `grok login` session (harbor-patches #39); routed prefixes ride the gateway.
-    "grok-build": CredentialProvider.XAI,
-    # cursor-cli declares no MODEL_CONNECTION: a key or a login file, never a
-    # provider prefix Harbor could read a credential off.
-    "cursor-cli": CredentialProvider.CURSOR,
-}
-
-
-def _annotated_provider(name: str) -> CredentialProvider | None:
-    if custom_agent_binding(name) is not None:
-        return CredentialProvider.OPENROUTER
-    return _ANNOTATED_PROVIDERS.get(name)
-
-
-def _pinned_provider(name: str) -> CredentialProvider | None:
-    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(name)
-    if (
-        row
-        and row.gate_kind is GateKind.CONNECTION_DEFAULT_PROVIDER
-        and len(row.accepted_providers) == 1
-    ):
-        return _provider(next(iter(row.accepted_providers)))
-    return _annotated_provider(name)
-
-
-def _credential_kinds(
-    name: str, provider: CredentialProvider | None
-) -> tuple[CredentialKind, ...]:
-    """Which credential kinds may drive *name*, given its provider: its provider row's
-    kinds when that row's credential provider is *provider*, else an API key only."""
-    if provider is None:
-        return ()
-    row = provider_for_harness(name)
-    if row is not None and row.credential_provider is provider:
-        return row.cli_kinds
-    return (CredentialKind.API_KEY,)
 
 
 _DEGRADED_RETRY_SECONDS = 30.0
@@ -109,8 +66,8 @@ def _pinned_fallback_definitions() -> tuple[NativeAgentDefinition, ...]:
         *HARBOR_PINNED_NATIVE_AGENT_NAMES,
         *(binding.name for binding in CUSTOM_AGENT_BINDINGS),
     ):
-        provider = _pinned_provider(name)
-        kinds = _credential_kinds(name, provider)
+        provider = native_credential_provider(name)
+        kinds = harness_credential_kinds(name, provider)
         definitions.append(
             NativeAgentDefinition(
                 name=name,
@@ -125,17 +82,6 @@ def _pinned_fallback_definitions() -> tuple[NativeAgentDefinition, ...]:
             )
         )
     return tuple(definitions)
-
-
-def _provider(value: object) -> CredentialProvider | None:
-    """Our provider for a name Harbor uses, under any of Harbor's aliases for it."""
-    name = str(value)
-    for candidate in (name, *sorted(harbor_provider_names(name) - {name})):
-        try:
-            return CredentialProvider(candidate)
-        except ValueError:
-            continue
-    return None
 
 
 def class_load_failure(exc: Exception) -> str:
@@ -190,10 +136,10 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
         # declares `gemini` for agy, which signs in as its own provider here. A review
         # asked to scope this to agy; all 58 definitions were compared across the 0.24
         # and 0.25 pins, and no other agent's provider moves.
-        provider = _annotated_provider(value) or _provider(
+        provider = annotated_provider(value) or credential_provider_named(
             getattr(connection, "default_provider", None)
         )
-        kinds = _credential_kinds(value, provider)
+        kinds = harness_credential_kinds(value, provider)
 
         definitions.append(
             NativeAgentDefinition(

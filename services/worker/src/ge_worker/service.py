@@ -1781,12 +1781,9 @@ class JobService:
             binding = seat.binding
             if not key or not binding or key.user_id != owner:
                 raise CredentialUnusable("team seat credential unavailable")
-            cli, route = team_cli_route(
-                roster[seat.seat_name].cli, key.provider, key.kind
-            )
+            route = team_cli_route(roster[seat.seat_name].cli, key.provider, key.kind)
             if (
-                binding.get("harness") != cli.harness
-                or binding.get("version") != cli.version
+                binding.get("harness") != route.harness
                 or binding.get("provider") != key.provider.value
                 or binding.get("kind") != key.kind.value
                 or binding.get("route") != route.mode
@@ -1805,7 +1802,7 @@ class JobService:
                     self._services.secrets,
                     credential_id=key.credential_id,
                     user_id=owner,
-                    harness=cli.harness,
+                    harness=route.harness,
                     proxy_use=(
                         ProxyUse.team_seat(job, seat.seat_name, binding)
                         if route.mode == "proxy"
@@ -1815,7 +1812,12 @@ class JobService:
                 if route.mode == "login":
                     logins[key.credential_id] = material
             transport = None
-            if route.mode != "login":
+            upstream = route.catalog_provider.upstream
+            # A provider with no upstream row (Cursor, Meta) has nothing to relay to, so
+            # its CLI gets the key itself, as in an ordinary run.
+            if route.mode in ("proxy", "gemini") or (
+                route.mode == "native" and upstream is not None
+            ):
                 model = binding["model"]
                 protocol = binding["protocol"]
                 if route.mode == "proxy":
@@ -1825,7 +1827,6 @@ class JobService:
                 elif route.mode == "gemini":
                     base = GoogleModelsCatalog.ENDPOINT.removesuffix("/v1beta/models")
                 else:
-                    upstream = route.catalog_provider.upstream
                     assert upstream is not None
                     base = upstream.api_base.removesuffix("/v1")
                 transport = TeamSeatBinding(
@@ -1856,7 +1857,7 @@ class JobService:
             raise CredentialUnusable(
                 "team judge credential no longer matches its selector"
             )
-        cli, route = team_cli_route(provider.harness, judge.provider, judge.kind)
+        route = team_cli_route(provider.harness, judge.provider, judge.kind)
         use = None
         if judge.kind is CredentialKind.API_PROXY:
             env = {row.name: row.value for row in job.env}
@@ -1868,7 +1869,7 @@ class JobService:
                 {
                     "kind": judge.kind.value,
                     "provider": judge.provider.value,
-                    "harness": cli.harness,
+                    "harness": route.harness,
                     "route": route.mode,
                     "protocol": route.protocol,
                     "model": model,
@@ -1879,7 +1880,7 @@ class JobService:
             self._services.secrets,
             credential_id=judge_id,
             user_id=owner,
-            harness=cli.harness,
+            harness=route.harness,
             proxy_use=use,
         )
         return seats, materials, judge_material

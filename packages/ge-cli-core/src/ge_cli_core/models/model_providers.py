@@ -73,9 +73,6 @@ __all__ = [
     "ModelSurface",
     "ProviderModel",
     "ProviderPrice",
-    "TEAM_CLI_CAPABILITIES",
-    "TeamCliCapability",
-    "TeamCliRoute",
     "gateway_only_credential_providers",
     "litellm_byok_provider",
     "litellm_byok_provider_for_model",
@@ -268,6 +265,9 @@ class ModelProvider:
     #: Where the CLI's own session log states the level it ran, best source first, as
     #: "<entry type>:<dotted path>" under `agent/sessions/**/*.jsonl`; empty when none.
     effort_log_fields: tuple[str, ...] = ()
+    #: The model API this CLI calls on its own sign-in, when that has a common name;
+    #: `login_protocol` names the provider otherwise.
+    login_wire: str | None = None
     #: Launch options whose choices come from a catalog field, as (option, field).
     catalog_option_bindings: tuple[tuple[str, str], ...] = ()
     #: A CLI that lists one slug per tier (`<base>-<tier>`): the listing folds them
@@ -361,6 +361,11 @@ class ModelProvider:
     def upstream(self) -> ProviderUpstream | None:
         """How the gateway calls this row's provider, or ``None`` when it cannot."""
         return provider_upstream(self.credential_provider)
+
+    @property
+    def login_protocol(self) -> str:
+        """What a team seat on this CLI's own sign-in speaks."""
+        return self.login_wire or self.credential_provider.value
 
     @property
     def model_values(self) -> frozenset[str]:
@@ -554,6 +559,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix=CredentialProvider.OPENAI.value,
                 harness="codex",
+                login_wire="responses",
                 admits=is_codex_judge_model,
                 effort_env="CODEX_MODEL_EFFORT",
                 effort_values=CODEX_MODEL_EFFORTS,
@@ -581,6 +587,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix=CredentialProvider.ANTHROPIC.value,
                 harness="claude-code",
+                login_wire="messages",
                 admits=is_claude_judge_model,
                 #: The judge's `--effort`; Anthropic's catalog
                 #: lists no levels, so the judge offers all of these, as codex does.
@@ -643,6 +650,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix="xai",
                 harness="grok-build",
+                login_wire="responses",
                 admits=is_grok_model_id,
                 effort_env="GROK_BUILD_REASONING_EFFORT",
                 effort_values=GROK_EFFORT_VALUES,
@@ -850,105 +858,6 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
             ),
         )
     }
-)
-
-
-@dataclass(frozen=True)
-class TeamCliRoute:
-    """One reviewed funding mode and its executable's model protocol."""
-
-    mode: str
-    provider_id: str
-    protocol: str
-    fold_effort: bool = False
-
-    @property
-    def catalog_provider(self) -> ModelProvider:
-        """Proxy listings use the proxy registry's prefix even for a native CLI."""
-        provider = MODEL_PROVIDERS[self.provider_id]
-        if self.mode == "proxy":
-            return MODEL_PROVIDERS[PROXY_PROVIDERS[provider.credential_provider][0]]
-        return provider
-
-    @property
-    def kind(self) -> CredentialKind:
-        """Return the one credential kind this route consumes."""
-        return {
-            "login": CredentialKind.OAUTH_SUBSCRIPTION,
-            "native": CredentialKind.API_KEY,
-            "gemini": CredentialKind.API_KEY,
-            "byok": CredentialKind.API_KEY,
-            "proxy": CredentialKind.API_PROXY,
-        }[self.mode]
-
-
-@dataclass(frozen=True)
-class TeamCliCapability:
-    """A version's executable aliases, explicit reasoning arguments and routes."""
-
-    harness: str
-    version: str
-    aliases: tuple[str, ...]
-    effort_args: tuple[str, ...]
-    routes: tuple[TeamCliRoute, ...]
-
-
-# These are compatibility records. An operator must separately approve the binary.
-TEAM_CLI_CAPABILITIES = (
-    TeamCliCapability(
-        "claude-code",
-        "2.1.348",
-        ("claude",),
-        ("--effort", "{effort}"),
-        (
-            TeamCliRoute("native", "claude-code", "messages"),
-            TeamCliRoute("login", "claude-code", "messages"),
-            TeamCliRoute("proxy", "claude-code", "messages"),
-        ),
-    ),
-    TeamCliCapability(
-        "codex",
-        "0.178.0",
-        (),
-        ("-c", "model_reasoning_effort={effort}"),
-        (
-            TeamCliRoute("native", "codex", "responses"),
-            TeamCliRoute("login", "codex", "responses"),
-            TeamCliRoute("proxy", "codex", "responses"),
-        ),
-    ),
-    TeamCliCapability(
-        "antigravity-cli",
-        "1.4.2",
-        ("agy",),
-        ("--effort", "{effort}"),
-        (
-            TeamCliRoute("gemini", "google", "gemini"),
-            TeamCliRoute("login", "agy", "antigravity", fold_effort=True),
-            TeamCliRoute("proxy", "agy", "openai"),
-            TeamCliRoute("byok", "openai", "openai"),
-        ),
-    ),
-    TeamCliCapability(
-        "grok-build",
-        "2.0.21",
-        ("cursor-agent", "grok"),
-        ("--reasoning-effort", "{effort}"),
-        (
-            TeamCliRoute("login", "grok", "responses", fold_effort=True),
-            TeamCliRoute("proxy", "grok", "chat_completions", fold_effort=True),
-        ),
-    ),
-    TeamCliCapability(
-        "pi",
-        "1.10.0",
-        (),
-        ("--thinking", "{effort}"),
-        (
-            TeamCliRoute("byok", "deepseek", "chat_completions"),
-            TeamCliRoute("proxy", "deepseek", "chat_completions"),
-        ),
-    ),
 )
 
 
