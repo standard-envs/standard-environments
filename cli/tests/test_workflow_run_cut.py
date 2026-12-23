@@ -2894,8 +2894,138 @@ def _legacy_session(
     return path, record
 
 
-def test_plain_done_after_upgrade(env: tuple[Path, _FakePlatform]) -> None:
+@pytest.mark.parametrize("caller", [False, True])
+def test_legacy_cut_follows_same_session(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch, caller: bool
+) -> None:
+    """A legacy cut keeps closing bytes and starts fresh on the next prompt."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root, "old")
+    path.write_text(_line("user", "first", timestamp=_iso_at(90)))
+    legacy, record = _legacy_session(env)
+    state.write_state(legacy, dict(record, offset=path.stat().st_size))
+    platform.sessions["builder", "old", "claude-code", "old"] = (1, 1)
+    now = [100.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    if caller:
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "old")
+    runner = CliRunner()
+    result = runner.invoke(app, ["workflow", "done"])
+    assert result.exit_code == 0, result.output
+    assert platform.ends == [{"run": "old", "lane": "builder"}]
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "builder")
+    with path.open("a") as stream:
+        stream.write(_assistant("answer", [{"type": "text", "text": "closing"}]))
+    upload(_event(path, "SessionStart", source="resume"))
+    upload(_event(path, "Stop"))
+    assert platform.runs["builder", "old"]["ended"]
+    for index in (2, 3):
+        now[0] += 10
+        with path.open("a") as stream:
+            stream.write(_line("user", f"job {index}", timestamp=_iso_at(now[0])))
+        upload(_event(path, "UserPromptSubmit", prompt=f"job {index}"))
+        upload(_event(path, "Stop"))
+        batch = platform.batches[-1]
+        assert (batch["run"], batch["batch"], batch["steps"][0]["step_id"]) == (
+            f"old-{index}",
+            1,
+            1,
+        )
+        assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    assert [
+        (b["run"], step["message"]) for b in platform.batches for step in b["steps"]
+    ] == [("old", "closing"), ("old-2", "job 2"), ("old-3", "job 3")]
+    assert not any(b["reopen"] for b in platform.batches)
+
+
+def test_legacy_ordinary_close_reopens(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older SessionEnd alone never implies an explicit cut."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root, "old")
+    path.write_text(_line("user", "first"))
+    legacy, record = _legacy_session(env)
+    state.write_state(legacy, dict(record, offset=path.stat().st_size, ended=True))
+    platform.sessions["builder", "old", "claude-code", "old"] = (1, 1)
+    platform.runs["builder", "old"]["ended"] = True
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "builder")
+    upload(_event(path, "SessionStart", source="resume"))
+    assert platform.batches[-1]["reopen"]
+    assert not platform.runs["builder", "old"]["ended"]
+
+
+@pytest.mark.parametrize("selection", ["named", "caller", "sole"])
+@pytest.mark.parametrize("resume", [True, False])
+def test_shared_end_marks_other_cli(
+    env: tuple[Path, _FakePlatform],
+    monkeypatch: pytest.MonkeyPatch,
+    selection: str,
+    resume: bool,
+) -> None:
+    """CLI choice selects the run, and its whole local team observes the same end."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    claude = _claude_log(root, "alpha")
+    codex, sid = _codex_log(root, "beta")
+    claude.write_text(_line("user", "start"))
+    codex.write_text(_codex_user("peer"))
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "team")
+    with monkeypatch.context() as other:
+        other.setenv("SE_WORKFLOW_LANE", "other")
+        upload(_codex_event(codex, sid, "Stop"), cli="codex")
+    upload(_event(claude, "Stop"))
+    upload(_codex_event(codex, sid, "Stop"), cli="codex")
+    if not resume:
+        upload(_codex_event(codex, sid, "SessionEnd"), cli="codex")
+    runner = CliRunner()
+    args = ["workflow", "done", "--cli", "claude-code"]
+    if selection != "named":
+        monkeypatch.delenv("SE_WORKFLOW_RUN")
+    if selection == "caller":
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "alpha")
+    platform.next_end_status.append(403)
+    assert runner.invoke(app, args).exit_code == 1
+    assert not any(row.get("done") for _, row in state.leads(root, WORKFLOW))
+    assert runner.invoke(app, args).exit_code == 0
+    assert platform.ends[-1] == {"run": "team"}
+    assert platform.runs["default", "team"]["ended"]
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "team")
+    before = len(platform.batches)
+    if resume:
+        upload(_codex_event(codex, sid, "SessionStart", source="resume"), cli="codex")
+    with codex.open("a") as stream:
+        stream.write(_codex_user("late"))
+    upload(_codex_event(codex, sid, "UserPromptSubmit", prompt="late"), cli="codex")
+    upload(_codex_event(codex, sid, "Stop"), cli="codex")
+    assert not any(b["reopen"] for b in platform.batches[before:])
+    assert platform.runs["default", "team"]["ended"]
+    assert [s["message"] for b in platform.batches[before:] for s in b["steps"]] == [
+        "late"
+    ]
+    assert {
+        (row["lane"], row["cli"]): bool(row.get("done"))
+        for _, row in state.leads(root, WORKFLOW)
+    } == {
+        ("default", "claude-code"): True,
+        ("default", "codex"): True,
+        ("other", "codex"): False,
+    }
+    ends = len(platform.ends)
+    assert runner.invoke(app, args).exit_code == 0
+    assert len(platform.ends) == ends
+
+
+def test_plain_done_after_upgrade(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Ending the only old run leaves the next job as the sole open run."""
+    monkeypatch.setattr(time, "time", lambda: 100.0)
     from ge_cli._workflow_upload import upload
 
     root, platform = env
@@ -2909,7 +3039,7 @@ def test_plain_done_after_upgrade(env: tuple[Path, _FakePlatform]) -> None:
     result = runner.invoke(app, ["workflow", "done"])
     assert result.exit_code == 0, result.output
     assert platform.ends == [{"run": "old", "lane": "builder"}, {"run": "new"}]
-    assert json.loads(legacy.read_text()) == dict(record, ended=True)
+    assert json.loads(legacy.read_text()) == dict(record, ended=True, done_at=100.0)
 
 
 @pytest.mark.parametrize("status", [200, 403, 404, 500, None])
@@ -2917,6 +3047,7 @@ def test_legacy_end_holds_send_lock(
     env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch, status: int | None
 ) -> None:
     """Hold the old sender lock through the request and change the row on 200 only."""
+    monkeypatch.setattr(time, "time", lambda: 100.0)
     import fcntl
 
     _, platform = env
@@ -2936,6 +3067,7 @@ def test_legacy_end_holds_send_lock(
         if status is None:
             raise httpx.ReadError("lost response")
         platform.next_end_status.append(status)
+        monkeypatch.setattr(time, "time", lambda: 105.0)
         return serve(request)
 
     monkeypatch.setattr(platform, "handle", during_end)
@@ -2943,14 +3075,17 @@ def test_legacy_end_holds_send_lock(
     assert result.exit_code == (0 if status in (200, 404) else 1), result.output
     assert observed == [record]
     assert json.loads(path.read_text()) == (
-        dict(record, ended=True) if status == 200 else record
+        dict(record, ended=True, done_at=100.0) if status == 200 else record
     )
     with (folder / "send").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def test_before_lead_files(env: tuple[Path, _FakePlatform]) -> None:
+def test_before_lead_files(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Ignore closed, child and unsent rows when listing old open sessions."""
+    monkeypatch.setattr(time, "time", lambda: 100.0)
     root, platform = env
     path, record = _legacy_session(env)
     sid = record["session"]
@@ -2969,7 +3104,7 @@ def test_before_lead_files(env: tuple[Path, _FakePlatform]) -> None:
     assert res.exit_code == 0, res.output
     assert platform.ends == [{"run": sid, "lane": "builder"}]
     assert not state.leads(root, WORKFLOW)
-    assert json.loads(path.read_text()) == dict(record, ended=True)
+    assert json.loads(path.read_text()) == dict(record, ended=True, done_at=100.0)
     for name in ("another", "third"):
         other = state.digest(WORKFLOW, "builder", name, "claude-code", name)
         state.write_state(
@@ -3232,6 +3367,7 @@ def test_mixed_upgrade_candidates(
     env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An old open session participates in ambiguity even beside a new lead."""
+    monkeypatch.setattr(time, "time", lambda: 100.0)
     from ge_cli._workflow_upload import upload
 
     root, platform = env
@@ -3246,7 +3382,7 @@ def test_mixed_upgrade_candidates(
     monkeypatch.setenv("SE_WORKFLOW_LANE", "builder")
     assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
     assert platform.ends == [{"run": "old", "lane": "builder"}]
-    assert json.loads(legacy.read_text()) == dict(record, ended=True)
+    assert json.loads(legacy.read_text()) == dict(record, ended=True, done_at=100.0)
     monkeypatch.delenv("SE_WORKFLOW_LANE")
     peer = legacy.with_name(
         state.digest(WORKFLOW, "default", "new", "claude-code", "peer") + ".json"
@@ -3255,7 +3391,7 @@ def test_mixed_upgrade_candidates(
     state.write_state(peer, shared)
     assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
     assert platform.ends[-1] == {"run": "new"}
-    assert json.loads(peer.read_text()) == dict(shared, ended=True)
+    assert json.loads(peer.read_text()) == dict(shared, ended=True, done_at=100.0)
     with path.open("a") as f:
         f.write(_line("user", "second"))
     upload(_event(path, "UserPromptSubmit"))

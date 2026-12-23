@@ -516,8 +516,8 @@ def _pick_group(
     wanted_lane: str,
     *,
     unknown: bool = False,
-) -> EndTarget:
-    """Require a single run group, returning its EndTarget or refusing with a list."""
+) -> tuple[str, str | None]:
+    """Require a single run group and return its name and lane."""
     from ge_cli import _push
 
     if not groups:
@@ -529,12 +529,8 @@ def _pick_group(
             clis = sorted({str(r.get("cli") or "unknown") for _, r in items})
             lines.append(f"  - {run} ({', '.join(clis)}, lane {lane})")
         raise _push.PushRefused("\n".join(lines))
-    (lane_k, run), items = next(iter(groups.items()))
-    return EndTarget(
-        run=run,
-        lane=wanted_lane or (None if lane_k == "default" else lane_k),
-        leads=items,
-    )
+    lane, run = next(iter(groups))
+    return run, wanted_lane or (None if lane == "default" else lane)
 
 
 def select_run_to_end(
@@ -547,24 +543,37 @@ def select_run_to_end(
     """Pick the run to end by name, calling session, or sole open run."""
     wanted_lane = lane_name()
     routes = leads(project, workflow_id)
+    routed = {path.name for path, _ in routes}
+    routes.extend(
+        (path, r)
+        for path, r in sessions(project, workflow_id)
+        if path.name not in routed
+        and "start_offset" not in r
+        and r.get("last_sent_at")
+        and not r.get("parent_session")
+        and isinstance(r.get("run"), str)
+        and r["run"]
+    )
+
+    def target(run: str, lane: str | None) -> EndTarget:
+        """A whole-run end covers every local participant, across CLIs."""
+        matched = [
+            item
+            for item in routes
+            if item[1].get("run") == run
+            and _lane_key(item[1].get("lane")) == _lane_key(lane)
+        ]
+        return EndTarget(run, lane, matched)
+
+    if named_run := run_name():
+        return target(named_run, wanted_lane or None)
+
     lead_rows = [
         item
         for item in routes
         if (cli is None or item[1].get("cli") == cli)
         and (not wanted_lane or _lane_key(item[1].get("lane")) == wanted_lane)
     ]
-    if named_run := run_name():
-        # Named uploads and /end both default to the same lane. Inferring one
-        # from local leads could close a different run with the same name.
-        target_lane = _lane_key(wanted_lane)
-        matched = [
-            item
-            for item in lead_rows
-            if item[1].get("run") == named_run
-            and _lane_key(item[1].get("lane")) == target_lane
-        ]
-        return EndTarget(named_run, wanted_lane or None, matched)
-
     rows = [clis[cli]] if cli and cli in clis else list(clis.values())
     unknown = False
     env_matches = []
@@ -596,23 +605,12 @@ def select_run_to_end(
                 if any(not r.get("done") and not r.get("ended") for _, r in v)
             } or by_run
         if by_run:
-            return _pick_group(by_run, wanted_lane)
+            return target(*_pick_group(by_run, wanted_lane))
         if len(env_matches) == 1 and not unknown:
-            return EndTarget(env_matches[0][1], wanted_lane or None, [])
+            return target(env_matches[0][1], wanted_lane or None)
 
     open_groups: dict[tuple[str, str], _EndRows] = {}
-    routed = {path.name for path, _ in routes}
-    legacy = [
-        (path, r)
-        for path, r in sessions(project, workflow_id)
-        if path.name not in routed
-        and "start_offset" not in r
-        and r.get("last_sent_at")
-        and not r.get("parent_session")
-        and (cli is None or r.get("cli") == cli)
-        and (not wanted_lane or _lane_key(r.get("lane")) == wanted_lane)
-    ]
-    for path, meta in lead_rows + legacy:
+    for path, meta in lead_rows:
         run = meta.get("run")
         if (
             isinstance(run, str)
@@ -623,7 +621,7 @@ def select_run_to_end(
             open_groups.setdefault((_lane_key(meta.get("lane")), run), []).append(
                 (path, meta)
             )
-    return _pick_group(open_groups, wanted_lane, unknown=unknown)
+    return target(*_pick_group(open_groups, wanted_lane, unknown=unknown))
 
 
 @contextmanager

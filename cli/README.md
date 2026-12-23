@@ -408,7 +408,11 @@ than one run is open, it ends none and lists them).
 Antigravity uses the root ID first. With just a conversation ID, the command
 looks up its run and lists open choices if the ID is unknown. After an
 upgrade, a plain terminal counts open runs from earlier uploads alongside
-newer runs. If the command says it saved the end, the uploader retries once
+newer runs. If you resume the same unnamed session after a successful
+`done`, the next prompt starts a new run even after an upgrade.
+Choosing a connection with `--cli` ends the shared run for every CLI in
+the project on this machine.
+If the command says it saved the end, the uploader retries once
 the platform has a batch from the lead or a subagent, even if the next run
 has started.
 

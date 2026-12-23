@@ -219,13 +219,17 @@ and a run selected from local leads uses its recorded lane. Antigravity prefers
 the root ID. A conversation ID can match a lead or a child in its recorded files.
 After a cut, the child must have a checkpoint in the current run. An unknown
 conversation ID alone selects nothing and the command lists open choices.
-Open-run selection groups leads and earlier uploads by lane and run, subject to
-the CLI and lane filters. An earlier checkpoint counts if it has `last_sent_at`,
-no parent, no `start_offset` and no lead with the same filename. Both sources
-must have a run name and neither `done` nor `ended`. The command locks the
-selected leads and earlier checkpoints together. It marks earlier checkpoints
-`ended` only when the direct `POST /end` returns 200. Deferred retries leave
-those checkpoints unchanged.
+Caller and open-run selection use leads and earlier uploads in the project
+and workflow. An earlier checkpoint needs a run name and `last_sent_at`,
+with no parent, `start_offset` or lead of the same filename. Open-run selection
+excludes rows marked `done` or `ended`. The CLI and lane filters narrow the
+candidates. Once the run and lane are known, the command locks matching
+participants across CLIs, even when `--cli` selected the connection.
+On a direct 200 from `POST /end`, earlier checkpoints get `ended` and the
+time of the explicit cut, captured before the request. Their next hook
+carries that time into lead routing before checking for a resume. An ordinary
+session close has no such time and still reopens. Deferred retries leave
+earlier checkpoints unchanged.
 
 For an open unnamed lead, `done` locks the sender, saves the boundary and adds
 the run to `end_pending`, then holds the lock through `POST /end`. Success or

@@ -471,7 +471,7 @@ def done(cli: str | None = None) -> None:
         with state.locked_leads(target) as (rows, legacy):
             if (
                 target.leads
-                and not legacy
+                and all(r.get("done_at") is not None for _, r in legacy)
                 and all(
                     r.get("done") and target.run not in r.get("end_pending", [])
                     for _, r in rows
@@ -479,6 +479,7 @@ def done(cli: str | None = None) -> None:
             ):
                 typer.echo(auth.redact(f"Ended run {target.run}"))
                 return
+            cut_at = time.time()
             pending = {}
             for path, meta in rows:
                 if not meta.get("named") and not meta.get("ended"):
@@ -486,7 +487,7 @@ def done(cli: str | None = None) -> None:
                     if not meta.get("done"):
                         meta.update(
                             done=True,
-                            done_at=time.time(),
+                            done_at=cut_at,
                             done_pos=state.lead_position(meta),
                             end_pending=[*meta.get("end_pending", []), target.run],
                         )
@@ -527,6 +528,7 @@ def done(cli: str | None = None) -> None:
                 )
             if status == 200:
                 for path, meta in legacy:
+                    meta.setdefault("done_at", cut_at)
                     state.write_state(path, dict(meta, ended=True))
             for path, meta in rows:
                 if meta.get("done_at") is None:

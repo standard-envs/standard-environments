@@ -131,3 +131,24 @@
   status: pass
   method: "Compared trace-data 198\u2013224 and 378\u2013411, ADR 142\u2013176 and guide inventory 132\u2013142 to done, locked_leads, prompt detectors, child routing and cli.json 42. Other sections not rechecked."
   details: "The lead retains child timing after session end. Claude Code, Codex and Pi accept image-only prompts. Direct end success marks locked older checkpoints ended."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-23T23:00:03.225071Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 222\u2013232 and 514\u2013530, guide inventory 145\u2013147 and ADR 154\u2013165 with cli.json 55, select_run_to_end, done and _enqueue. Other sections not rechecked."
+  details: "Local participants share the end across CLIs. An older checkpoint keeps the explicit cut time on direct success and passes it to lead routing on its next hook."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-23T23:00:03.225071Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 222\u2013232 and 514\u2013530, guide inventory 145\u2013147 and ADR 154\u2013165 with cli.json 55, select_run_to_end, done and _enqueue. Other sections not rechecked."
+  details: "Local participants share the end across CLIs. An older checkpoint keeps the explicit cut time on direct success and passes it to lead routing on its next hook."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-23T23:00:03.225071Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 222\u2013232 and 514\u2013530, guide inventory 145\u2013147 and ADR 154\u2013165 with cli.json 55, select_run_to_end, done and _enqueue. Other sections not rechecked."
+  details: "Local participants share the end across CLIs. An older checkpoint keeps the explicit cut time on direct success and passes it to lead routing on its next hook."

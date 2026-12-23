@@ -561,6 +561,8 @@ def _enqueue(
             settings.seat,
             folder=folder,
         )
+        if (cut_at := lead.row.get("done_at")) is not None:
+            meta.update(done=True, done_at=cut_at)
         batches = _take_wakes(folder, meta_path, meta, lead, adapter)
         if batches is None:
             return
