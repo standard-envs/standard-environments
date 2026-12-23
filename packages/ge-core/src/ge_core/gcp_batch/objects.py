@@ -471,6 +471,10 @@ class GcsNamedObjectStore:
     async def lend(self, folder: str) -> FolderToken | None:
         """A token that reads the objects under *folder*, for as long as this store's
         own token has left; it lists nothing, and nothing can end it sooner."""
+        # Review, shown invalid: "limit or reuse a job's tokens". Only a running job
+        # with its own key gets here. `read` has no bound on this pool either, and a cap
+        # needs a dated incident (Code rule 12). A kept token is data held between
+        # requests (rule 13), and would outlast the check of the job's rows before it.
         return await run_blocking(lambda: self._lend(folder))
 
     def _lend(self, folder: str) -> FolderToken:
