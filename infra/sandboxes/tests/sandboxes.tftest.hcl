@@ -209,7 +209,7 @@ run "each_grant_has_its_role_member_and_target" {
         "${g.member} ${g.role} on ${g.project}, ${try(g.condition[0].title, "no condition")}"
       ],
       [for g in [google_compute_subnetwork_iam_member.launcher_network] : "${g.member} ${g.role} on ${g.region} ${g.subnetwork}"],
-      [for g in [google_storage_bucket_iam_member.launcher_outputs] : "${g.member} ${g.role} on ${g.bucket}"],
+      [for g in [google_storage_bucket_iam_member.launcher_outputs, google_storage_bucket_iam_member.api_sandbox_secrets] : "${g.member} ${g.role} on ${g.bucket}"],
       [for g in [google_artifact_registry_repository_iam_member.gateway_pull] : "${g.member} ${g.role} on ${g.project} ${g.location} ${g.repository}"],
       [for g in [google_kms_crypto_key_iam_member.api_signs] : "${g.member} ${g.role} on ${g.crypto_key_id}"],
       [for g in [google_pubsub_topic_iam_member.sink_publishes_sandbox_events] : "${g.member} ${g.role} on ${g.topic}"],
@@ -221,6 +221,7 @@ run "each_grant_has_its_role_member_and_target" {
       "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com projects/sandboxes-test/roles/write on sandboxes-test, se-sbx-names-only",
       "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com projects/sandboxes-test/roles/network on us-east1 se-sandboxes-vms",
       "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com roles/storage.objectAdmin on app-test-sandbox-outputs",
+      "serviceAccount:api@app-test.iam.gserviceaccount.com roles/storage.objectAdmin on app-test-sandbox-secrets",
       "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/logging.logWriter on sandboxes-test, no condition",
       "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/monitoring.metricWriter on sandboxes-test, no condition",
       "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/artifactregistry.reader on app-test us-east1 sandbox-gateway",
@@ -264,6 +265,28 @@ run "saved_outputs_are_private_and_never_expire" {
   }
 }
 
+run "sandbox_secrets_are_private_never_expire_and_leave_no_copy" {
+  command = plan
+
+  assert {
+    condition = (
+      google_storage_bucket.sandbox_secrets.uniform_bucket_level_access == true
+      && google_storage_bucket.sandbox_secrets.public_access_prevention == "enforced"
+      && length(google_storage_bucket.sandbox_secrets.lifecycle_rule) == 0
+      && google_storage_bucket.sandbox_secrets.name == "app-test-sandbox-secrets"
+    )
+    error_message = "A customer's sandbox secrets are never public and never deleted by age."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket.sandbox_secrets.versioning[0].enabled == false
+      && google_storage_bucket.sandbox_secrets.soft_delete_policy[0].retention_duration_seconds == 0
+    )
+    error_message = "A revoked or replaced secret leaves no old version and no soft-deleted copy."
+  }
+}
+
 run "what_must_outlive_the_sandbox_project_is_in_the_apps" {
   command = plan
 
@@ -272,9 +295,12 @@ run "what_must_outlive_the_sandbox_project_is_in_the_apps" {
       google_kms_key_ring.sandboxes.project == "app-test"
       && google_storage_bucket.outputs.project == "app-test"
       && google_storage_bucket.outputs.name == "app-test-sandbox-outputs"
+      && google_storage_bucket.sandbox_secrets.project == "app-test"
+      && google_storage_bucket.sandbox_secrets.name == "app-test-sandbox-secrets"
+      && output.sandbox_secrets_bucket == "app-test-sandbox-secrets"
       && google_artifact_registry_repository.gateway.project == "app-test"
     )
-    error_message = "The key, the saved outputs and the gateway's images stay when the sandbox project is suspended."
+    error_message = "The key, the buckets and the gateway's images stay when the sandbox project is suspended."
   }
 }
 
