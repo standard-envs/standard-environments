@@ -111,6 +111,17 @@ left or adds time without shortening it. Stop and resume come with STA-1186, and
 after it. Commands that need a server print "This server does not
 run sandboxes." when the server has no `/sandboxes` route.
 
+### SSH
+
+`se sandbox setup ssh` writes `ssh/config` in the `se` configuration folder and puts one
+`Include` of it at the top of `~/.ssh/config`, so `ssh`, `scp` and SSH apps reach
+`NAME.sandbox`. It goes at the top because `ssh` takes the first value it reads. The rest
+of the person's file, its permissions and a symlink to it are kept. That configuration
+checks the host key strictly, turns agent and X11 forwarding off, and connects through
+`se sandbox ssh-connect`. `se sandbox ssh NAME [-- command]` runs the system `ssh` with
+that configuration alone, so it works before setup. When several sandboxes carry the name,
+it prints their ids and connects to none.
+
 ### Sidebar
 
 A server may add sections below the four Evaluations sections in
