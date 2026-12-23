@@ -363,7 +363,7 @@ resource "google_monitoring_alert_policy" "warning_flood" {
   depends_on = [google_project_service.required]
 }
 
-# The one line a `ge-billing` pass logs when bill lines jumped in it (ge_worker.cost_jumps).
+# The one line a `ge-billing` pass logs when bill lines jumped in it.
 # One line a pass: a matched-log policy notifies at most once in its rate-limit period.
 resource "google_monitoring_alert_policy" "cost_line_jump" {
   for_each              = local.main_vm

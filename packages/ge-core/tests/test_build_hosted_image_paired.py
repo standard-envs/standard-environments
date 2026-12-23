@@ -88,11 +88,9 @@ def _sample_entrypoint_files() -> tuple[dict[str, str], dict[str, str]]:
             "    main()\n"
         ),
         "ge_worker/billing_job.py": (
-            "import asyncio\nimport logging\n\n"
-            "async def _main():\n    print('PUBLIC_BILLING')\n\n\n"
+            "def main():\n    print('PUBLIC_BILLING')\n\n\n"
             'if __name__ == "__main__":\n'
-            "    logging.basicConfig(level=logging.INFO)\n"
-            "    asyncio.run(_main())\n"
+            "    main()\n"
         ),
     }
     return api_files, worker_files

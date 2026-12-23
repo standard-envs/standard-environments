@@ -108,9 +108,7 @@ _HOSTED_LAUNCHERS: dict[str, tuple[str, str, str]] = {
     ),
     "ge_worker/billing_job.py": (
         "ge_worker-",
-        'if __name__ == "__main__":\n'
-        "    logging.basicConfig(level=logging.INFO)\n"
-        "    asyncio.run(_main())",
+        'if __name__ == "__main__":\n    main()',
         'if __name__ == "__main__":\n'
         "    from ge_hosted.billing_job import main as _hosted_main\n\n"
         "    _hosted_main()",

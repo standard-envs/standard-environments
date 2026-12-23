@@ -23,7 +23,6 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/google_rest.py"
   - "packages/ge-core/src/ge_core/adapters/price_catalog.py"
   - "services/api/src/ge_api/services/launch_records.py"
-  - "services/worker/src/ge_worker/cost_jumps.py"
   - "services/worker/src/ge_worker/refinement_ends.py"
   - "packages/ge-core/src/ge_core/adapters/cloud_run_jobs.py"
   - "packages/ge-core/tests/fixtures/billing_export/query-first-page.json"
@@ -70,9 +69,9 @@ covers:
   - "services/worker/src/ge_worker/billing_sync.py"
   - "services/worker/src/ge_worker/lost_launches.py"
   - "services/worker/src/ge_worker/metering.py"
-  - "services/worker/src/ge_worker/price_catalog.py"
   - "services/worker/src/ge_worker/usage_allocate.py"
   - "services/worker/src/ge_worker/usage_backfill.py"
+  - "services/worker/tests/test_billing_job.py"
   - "services/worker/tests/test_billing_sync.py"
   - "services/worker/tests/test_compute_metering_batch.py"
   - "services/worker/tests/test_metering_shadow_charges.py"
@@ -390,11 +389,18 @@ CSV export (`board_inputs.class_of_failure`, listed in [Analyze board](analyze-b
 
 ## The bill
 
+Since STA-1061 slice 1.9 this repository's `ge_worker.billing_job` is only the job's entrypoint.
+Run as built here it exits 1 with `this build has no billing pass`, so the execution fails and
+the "GE billing pass failed" alert emails. A build that has a pass replaces the module's last two
+lines when its image is built (`_HOSTED_LAUNCHERS` in `scripts/build_hosted_image.py`), and
+brings the catalog price sync, the statement limit and the cost-jump report described below.
+
 The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs daily at
-00:30 UTC from Cloud Scheduler with its own CPU and connections: it syncs public list prices
-from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`, `ge_worker.price_catalog`,
+00:30 UTC from Cloud Scheduler with its own CPU and connections. The rest of this section
+describes the pass a build brings: it syncs public list prices
+from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`,
 Compute Engine `6F81-5844-456A`, Cloud Run `152E-C115-5142`, Cloud Storage `95FF-2EF5-5EA1`, Artifact Registry `149C-F9EC-3994`, and Networking `E505-1604-58F8`, using ADC with no API key and
-expanding multi-region SKUs per region — normalizing global addresses and global transfer SKUs via `price_region_for` — and keeping SKUs the catalog's optional `accept_sku` predicate accepts, which defaults to `prices_sku`; stored rows pass both that predicate and the worker sync's own `prices_sku` filter), imports the bill, then
+expanding multi-region SKUs per region — normalizing global addresses and global transfer SKUs via `price_region_for` — and keeping SKUs the catalog's optional `accept_sku` predicate accepts, which defaults to `prices_sku`; stored rows pass both that predicate and the sync's own `prices_sku` filter), imports the bill, then
 prices the books. A failed Catalog API read is logged and does not stop the bill import or
 allocation. The worker's folded `usage_close` step still runs on the worker because
 only the worker reads a lane's phase report (attempts closed there wait up to a day for the
@@ -415,7 +421,7 @@ waiting line's attempts in one query, so neither costs a round trip per row.
 Postgres hash-joins all three reads. Written with `NOT IN`, the list of 212,000 matched
 lines outgrew the 4 MB `work_mem` on 2026-11-14 and Postgres scanned it again for each
 bill line, so two passes ran to the job's six-hour timeout with the database at 100% CPU.
-Since then `billing_sessions` (`billing_job.py`) gives every connection the job opens a
+Since then the pass gives every connection the job opens a
 5-minute `statement_timeout`, set when the connection opens, so no pass statement can hold
 the database longer: Postgres cancels it, the pass raises, the execution fails, and the
 next pass resumes from the import's watermark. The limit is the job's own: the API and the
@@ -451,8 +457,8 @@ without showing up anywhere. To catch that, `cloud_run_days` lists each day's Cl
 Run jobs pool beside the summed estimates of the executions started that day. It moves
 no money and sets no threshold.
 
-Each pass ends by naming the bill lines that jumped in it (`ge_worker.cost_jumps`, since
-2026-11-12). A line is one service and SKU. Its usage day is a jump when the day's net
+Each pass ends by naming the bill lines that jumped in it (since 2026-11-12).
+A line is one service and SKU. Its usage day is a jump when the day's net
 cost is at or above `GE_WORKER_COST_JUMP_FLOOR_USD` (default 1) and at least
 `GE_WORKER_COST_JUMP_MULTIPLE` (default 3) times the line's own average over the seven
 days before, with a missing day counted as zero. Every usage day the pass imported a

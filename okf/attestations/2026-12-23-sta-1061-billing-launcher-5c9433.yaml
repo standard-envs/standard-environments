@@ -1,0 +1,49 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-billing-launcher"
+  at: "2026-12-23T17:08:24.112603Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the bill section's entrypoint, catalog sync, statement limit and cost-jump paragraphs against the new billing_job.py, the version it replaces, and the deleted cost_jumps.py and price_catalog.py; the allocation paragraphs between them were not re-read."
+- note: "okf/adrs/adr-0042-monthly-organization-spend-alerts.md"
+  by: "claude/sta-1061-billing-launcher"
+  at: "2026-12-23T17:08:25.750943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the four notes for cost_jump, COST_JUMP and jump: no match. The notes were not re-read."
+  details: "One comment in ge_worker/settings.py, on cost_jump_multiple, no longer names the deleted cost_jumps module; no setting changed."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1061-billing-launcher"
+  at: "2026-12-23T17:08:25.750943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the four notes for cost_jump, COST_JUMP and jump: no match. The notes were not re-read."
+  details: "One comment in ge_worker/settings.py, on cost_jump_multiple, no longer names the deleted cost_jumps module; no setting changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1061-billing-launcher"
+  at: "2026-12-23T17:08:25.750943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the four notes for cost_jump, COST_JUMP and jump: no match. The notes were not re-read."
+  details: "One comment in ge_worker/settings.py, on cost_jump_multiple, no longer names the deleted cost_jumps module; no setting changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1061-billing-launcher"
+  at: "2026-12-23T17:08:25.750943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the four notes for cost_jump, COST_JUMP and jump: no match. The notes were not re-read."
+  details: "One comment in ge_worker/settings.py, on cost_jump_multiple, no longer names the deleted cost_jumps module; no setting changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-billing-launcher"
+  at: "2026-12-23T18:28:50.341630Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Reworded the bill section's second paragraph so the pass it describes is one a build brings; read that section's opening paragraphs against billing_job.py and _HOSTED_LAUNCHERS. The allocation paragraphs were not re-read."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "claude/sta-1061-billing-launcher"
+  at: "2026-12-23T18:28:52.125939Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for billing_job, cost_jumps, price_catalog and Catalog sync, and read its body; pricing.py was not re-read against it."
+  details: "One comment in ge_core/metering/pricing.py no longer names billing_job.run_pass; no price rule changed."
