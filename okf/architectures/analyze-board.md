@@ -1096,8 +1096,8 @@ Since 2026-12-23 (STA-1513) a score that misses a line by float rounding, up to 
 mean (0.9 and 0.1) and spread (0.05). Two scores that close are a tie: `pair` counts neither a win
 nor a loss, and the Friedman test, the rank intervals, the ranks and tier order, two graders' Spearman
 and Kendall, and a sector's `tau` rank them as one level (`levels`). A task whose repeats spread that little stores no `snr`.
-On the 14 boards with data, recomputed from rewards read that day, five Coverage figures rose by one task and no
-pass rate, tier or saturated task changed.
+On the 14 boards with data that day, five stored Coverage figures were one task too low, and recomputing from
+the saved rewards changed no pass rate, tier or saturated task.
 `_correlation_p` counts every ordering of the groups exactly up to seven groups (5,040 orderings); with
 more it takes the t test on r, raised to the share of orderings that leave a tied
 row unchanged, doubled for a symmetric row that one ordering mirrors (r = -1), as the test is two-sided.

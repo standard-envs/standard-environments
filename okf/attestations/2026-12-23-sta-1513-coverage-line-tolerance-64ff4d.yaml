@@ -40,3 +40,10 @@
   status: pass
   method: "Reread only the pass rule bullet STA-1513 edits against passed and its callers perRound, summarize and judgeConsistency in web/src/data/analysis-stats.ts. The rest of the note was not reread."
   details: "STA-1513: a moved pass line in the export takes the board's rounding tolerance."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1513-coverage-line-tolerance"
+  at: "2026-12-23T22:26:54.437708Z"
+  kind: reread
+  status: pass
+  method: "Reread only the sentence on the 14 boards against the output of the old and new statistics over their saved rewards, which also compares each board's stored Coverage with the old code's. The rest of the note was not reread."
+  details: "STA-1513: says that five stored figures were one task too low, where it said a recomputation moved five; the recomputation moves six, one of which the board already stores right."

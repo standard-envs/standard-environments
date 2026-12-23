@@ -16,7 +16,7 @@ export function parsePassLine(text: string): number {
   return Number.isFinite(value) ? value : DEFAULT_PASS_LINE;
 }
 
-/** How far under a moved line float rounding may leave a mean that is on it: the API's `FLAT` (`analyze_statistics.py`). */
+/** A mean up to this far under a moved line passes, because of float rounding: the API's `FLAT` (`analyze_statistics.py`). */
 const FLAT = 1e-9;
 
 /** Whether a counted attempt passes: at the default line its task's pass verdict when one was recorded,
