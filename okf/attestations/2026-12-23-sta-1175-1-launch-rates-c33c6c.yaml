@@ -1,7 +1,7 @@
 - note: "okf/architectures/compute-usage-metering.md"
   by: "pi/agent10-sta-1175-1"
-  at: "2026-12-23T06:45:05.000000Z"
+  at: "2026-12-23T06:47:59.000000Z"
   kind: reread
   status: pass
-  method: "Read the Recording launches and The bill sections before editing, then after the last edit re-read the two edited passages and metering.py Launch/_launch_rates/record_launch and price_catalog.py PriceCatalog/_parse_sku; other sections were not re-read."
+  method: "Read the Recording launches and The bill sections before editing, then after the last edit re-read the two edited passages, metering.py Launch/_launch_rates/record_launch, and price_catalog.py's PriceCatalog class; other sections and the rest of those files were not re-read."
   details: "Records optional Launch.rates_at pricing at that instant while the window starts at started_at, and PriceCatalog accept_sku defaulting to prices_sku."
