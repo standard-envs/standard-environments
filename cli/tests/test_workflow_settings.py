@@ -1484,3 +1484,37 @@ def test_settings_edit_during_wait_to_other_workflow_or_disabled_sends_nothing(
         patch.setattr(time, "sleep", edit)
         upload({**event, "hook_event_name": "SessionEnd"})
     assert calls == []
+
+
+def test_status_cli_filters_sessions_on_project_fallback(settings: Path) -> None:
+    """`status --cli codex` hides Claude's batch/error on project fallback."""
+    settings.unlink()
+    state.write_state(Path(".se/workflow.json"), {"workflow_id": WORKFLOW})
+    _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+    saved = state.key_path(WORKFLOW)
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(SAVED)
+    state.write_state(
+        state.home() / "sessions" / "claude-only.json",
+        {
+            "project": str(Path.cwd().resolve()),
+            "workflow_id": WORKFLOW,
+            "cli": "claude-code",
+            "run": "claude-run",
+            "last_batch": 7,
+            "last_sent_at": "2026-12-23T10:00:00Z",
+            "last_error": {"at": "2026-12-23T10:01:00Z", "message": "claude failure"},
+        },
+    )
+    runner = CliRunner()
+
+    codex = runner.invoke(app, ["workflow", "status", "--cli", "codex"])
+    assert codex.exit_code == 0, codex.output
+    assert "Last batch: none" in codex.output
+    assert "Last error: none" in codex.output
+    assert "claude failure" not in codex.output
+
+    shared = runner.invoke(app, ["workflow", "status"])
+    assert shared.exit_code == 0, shared.output
+    assert "Last batch: 7 at 2026-12-23T10:00:00Z" in shared.output
+    assert "Last error: claude failure" in shared.output

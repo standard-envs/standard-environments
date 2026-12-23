@@ -263,6 +263,9 @@ def connect(
             for name in chosen:
                 _checked_settings(name, key, workflow_id, base_url)
             _private_write(key_path, key)
+            # Review #4417 (5039259660), not built: every file is checked before the
+            # first write; a write error exits 1 naming the failed path and rerunning
+            # writes the same values, so no rollback is needed.
             for name in chosen:
                 file = _checked_settings(name, key, workflow_id, base_url)
                 data = file.data.copy()
@@ -312,7 +315,7 @@ def status(cli: str | None = None) -> None:
     try:
         for connection in _connections(cli, errors=errors):
             try:
-                _status(connection)
+                _status(connection, cli=cli)
             except _push.PushRefused as exc:
                 if not connection.settings:
                     raise
@@ -326,7 +329,7 @@ def status(cli: str | None = None) -> None:
         raise typer.Exit(1) from exc
 
 
-def _status(connection: state.Connection) -> None:
+def _status(connection: state.Connection, *, cli: str | None = None) -> None:
     """Report the resolved settings without printing any key."""
     project, workflow_id, source, file = connection
     auth = connection.credentials()
@@ -371,8 +374,9 @@ def _status(connection: state.Connection) -> None:
     if periods.damaged:
         typer.echo(state.HISTORY_REPAIR)
     rows = state.sessions(project, workflow_id)
-    if file:
-        rows = [row for row in rows if row[1].get("cli") == file.cli]
+    selected_cli = file.cli if file else cli
+    if selected_cli:
+        rows = [row for row in rows if row[1].get("cli") == selected_cli]
     sent = max(
         rows, key=lambda row: str(row[1].get("last_sent_at") or ""), default=None
     )
