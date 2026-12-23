@@ -1,0 +1,21 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1496-early-report"
+  at: "2026-12-23T16:36:44.160881Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for trial-stream, grading-details, fetchTrialVerifier, verifier panel, Grades panel, rewards read and regrade's grading; read lines 60-92, whose claim about the declared grading method's rewards read stays true. The rest of the body was not read."
+  details: "fetchTrialVerifier asks for the report, and reads a regrade the detail names, without waiting for rewards; no text change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1496-early-report"
+  at: "2026-12-23T16:36:47.489689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for trial-stream, grading-details, fetchTrialVerifier, verifier panel, Grades panel, rewards read and regrade's grading; read lines 860-878 (followed regrade) and 2647-2656 (report read), which stay true. Other matching lines were seen only as search hits; the rest was not read."
+  details: "fetchTrialVerifier asks for the report, and reads a regrade the detail names, without waiting for rewards; no text change."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1496-early-report"
+  at: "2026-12-23T16:36:52.926623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body outside stamps for traceJson, trial-stream, retryTrialGrading, trial traces and /trials/; the only hit is the source list. The body was not read."
+  details: "fetchTrialVerifier asks for the report, and reads a regrade the detail names, without waiting for rewards; no text change."

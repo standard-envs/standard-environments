@@ -683,6 +683,10 @@ even when masking removes every row on an intermediate page.
 
 Trial artifact discovery uses the verifier-format registry for root and step reports. `GET /trials/{trial_id}/grading-details` reads those reports under the existing artifact visibility rules, joins wording from the trial's immutable task, and returns read errors separately from absent reports. A companion read failure affects only the report format selected for its verifier directory. Multi-step companion reads share one authorized task-manifest fetch and retain bounded, verified reads for each file. Registered grading reports use the same 8 MiB limit as ingestion for local and stored artifacts; larger reports retain a truncated raw artifact preview and return an explicit incomplete grading state. Nonfinite report values also return an incomplete state. A disappearing local step directory leaves root artifact discovery available. This read does not change scores or evidence authority; an invalid evidence authority remains visible beside the retained report. The verifier panel preserves recorded dimension scores even when a criterion ID has the same spelling; criterion IDs do not identify reward dimensions. It merges valid indexed criteria with report details, renders judge reasoning as Markdown without remote images, and keeps scores visible when a report read fails.
 
+The trial page and the task workbench ask for that report together with the trial's rewards, on
+every lane (STA-1496): no rewards answer says whose grading is shown, only the trial detail does.
+A regrade the detail in hand names is read without waiting for the original's rewards.
+
 The retained grading reader applies to local, shipped Batch and imported trial artifacts
 under their existing access rules. It permits inspection of invalid or absent-authority
 reports with a warning, without admitting their scores. Task judge defaults do not establish

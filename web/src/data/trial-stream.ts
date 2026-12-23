@@ -1446,16 +1446,21 @@ export async function fetchTrialVerifier(
   // lookup would read rewards twice for every trial without a regrade (STA-943 approval, D3).
   const named = detail && trialExceptionSchema.safeParse(detail).data?.grading_retry_trial_id;
   const declared = !(followRegrade && named && named !== trialId);
-  const [rewardPayload, detailPayload] = await Promise.all([
+  const reads = Promise.all([
     traceJson(rewardsPath(trialId, declared)),
     detail ?? traceJson(`/trials/${encodeURIComponent(trialId)}`),
   ]);
+  // No rewards answer says whose grading is shown, so neither read started here waits for one.
+  // Neither can reject unheard: the regrade's has a `catch`, and the report read catches its own.
+  const followed = !declared && named ? fetchTrialVerifier(named, false).catch(() => null) : null;
+  const report = declared && (detail || !followRegrade) ? fetchRecordedGrading(trialId) : null;
+  const [rewardPayload, detailPayload] = await reads;
   const retry = trialExceptionSchema.safeParse(detailPayload).data;
   const regradeTrialId = retry?.grading_retry_trial_id ?? null;
   // A regrade's own detail names itself, so only another trial is followed, once.
   if (followRegrade && regradeTrialId !== null && regradeTrialId !== trialId) {
     // An unreadable regrade leaves the original's grading in place, not an error.
-    const regraded = await fetchTrialVerifier(regradeTrialId, false).catch(() => null);
+    const regraded = await (followed ?? fetchTrialVerifier(regradeTrialId, false).catch(() => null));
     // A regrade job joins no run group, so its role is the regraded trial's launch's.
     if (regraded !== null) {
       return {
@@ -1473,7 +1478,7 @@ export async function fetchTrialVerifier(
   );
   const taskId = trialExceptionSchema.safeParse(detailPayload).data?.task_id;
   const [details, gradingType] = await Promise.all([
-    fetchRecordedGrading(trialId),
+    report ?? fetchRecordedGrading(trialId),
     // Only a replacement that left no grading asks again, and only for a task's label.
     // Review finding shown invalid: the rows shown stay the first read's, so a row changed by
     // the second read is never shown; D3 approves this one extra read and its failure as no label.
