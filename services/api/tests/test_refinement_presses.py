@@ -193,6 +193,24 @@ async def test_every_route_that_writes_refuses_an_api_key(world: Presses) -> Non
         assert (path, answer.status_code) == (path, 403)
 
 
+@pytest.mark.parametrize("value", [True, 1.5, 1.0])
+async def test_a_value_of_another_kind_is_not_sent_on_as_a_number(
+    world: Presses, value: object
+) -> None:
+    """Break: a yes or a fraction turned into a number the owner never typed."""
+    answer = await world.press(OWNER, f"{ONE}/settings/a_number", {"value": value})
+    assert answer.status_code == 422
+    assert world.calls == []
+
+
+async def test_a_whole_number_is_sent_as_one(world: Presses) -> None:
+    """Break: the narrowed value refusing a number, or sending it as text."""
+    await world.press(OWNER, f"{ONE}/settings/a_number", {"value": 3})
+
+    (call,) = world.calls
+    assert json.loads(call.content) == {"value": 3}
+
+
 @pytest.mark.parametrize("name", ["..%2Fmaster", "Group", "group%3Fx"])
 async def test_a_name_that_is_no_setting_builds_no_address(
     world: Presses, name: str

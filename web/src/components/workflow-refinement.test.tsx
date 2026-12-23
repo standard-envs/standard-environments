@@ -59,7 +59,8 @@ type Answer = { status?: number; body: unknown } | "no answer";
 /** What the app's routes under /refinement answer, and each call made to them. */
 interface Service {
   list: Answer;
-  one: Record<string, Answer>;
+  /** A promise holds a read back until the test answers it. */
+  one: Record<string, Answer | Promise<Answer>>;
   post: (path: string, body: unknown) => Answer;
   calls: { method: string; path: string; body?: unknown }[];
 }
@@ -80,9 +81,9 @@ function service(over: Partial<Service> = {}): Service {
     const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined;
     made.calls.push({ method, path, body });
     const id = path.split("/")[3];
-    const answer: Answer = method === "POST" ? made.post(path, body)
+    const answer: Answer = await (method === "POST" ? made.post(path, body)
       : id ? (made.one[id] ?? { body: { format: 1, workflows: [], lanes: [], runs: [], rounds: [] } })
-      : made.list;
+      : made.list);
     if (answer === "no answer") throw new TypeError("Failed to fetch");
     return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
   }));
@@ -262,11 +263,49 @@ it("hides the lanes that are off, but not one with a run going, a round working 
   renderSection();
 
   const row = within(await screen.findByRole("listitem", { name: "Refactors" }));
-  expect(await row.findByRole("checkbox", { name: "Hide the 1 lane that is off" })).toBeChecked();
+  expect(await row.findByRole("checkbox", { name: "Hide the lanes that are off" })).toBeChecked();
   await waitFor(() => expect(row.queryByRole("region", { name: "idle lane" })).not.toBeInTheDocument());
   for (const name of ["running", "building", "review", "on"]) {
     expect(row.getByRole("region", { name: `${name} lane` })).toBeInTheDocument();
   }
+});
+
+it("hides nothing until the rounds are read, then keeps a lane with a plan to review", async () => {
+  folders([FIRST], { runs: [run("mac", "nightly"), run("web", "drafted")] });
+  const workflows = [workflow({ hide_off: true })];
+  const lanes = [lane("mac"), lane("web")];
+  let read!: (answer: Answer) => void;
+  // The list answers no rounds; the read that has them is held back, as right after a reload.
+  const held = new Promise<Answer>((resolve) => { read = resolve; });
+  answering({ workflows, lanes }, { one: { [FIRST]: held } });
+
+  renderSection();
+  const row = within(await screen.findByRole("listitem", { name: "Refactors" }));
+  expect(await row.findByRole("checkbox", { name: "Hide the lanes that are off" })).toBeChecked();
+  expect(row.getByRole("region", { name: "mac lane" })).toBeInTheDocument();
+  expect(row.getByRole("region", { name: "web lane" })).toBeInTheDocument();
+  act(() => read({
+    body: { format: 1, workflows, lanes, runs: [], rounds: [round("run-2", { lane: "web", status: "plan_ready" })] },
+  }));
+
+  await waitFor(() => expect(row.queryByRole("region", { name: "mac lane" })).not.toBeInTheDocument());
+  expect(row.getByRole("region", { name: "web lane" })).toBeInTheDocument();
+});
+
+it("offers Hide while a lane is off, one it would keep listed too, and not where every lane is on", async () => {
+  folders([FIRST, SECOND], { runs: [run("mac", "nightly", { ended_at: null })] });
+  answering({
+    workflows: [workflow(), workflow({ id: SECOND, name: "Tests", lanes_on: 1 })],
+    lanes: [lane("mac"), lane("web", { workflow: SECOND, on: true, status: "done" })],
+  });
+
+  renderSection();
+
+  const first = within(await screen.findByRole("listitem", { name: "Refactors" }));
+  expect(await first.findByRole("checkbox", { name: "Hide the lanes that are off" })).not.toBeChecked();
+  const second = within(screen.getByRole("listitem", { name: "Tests" }));
+  await second.findByRole("region", { name: "web lane" });
+  expect(second.queryByRole("checkbox", { name: "Hide the lanes that are off" })).not.toBeInTheDocument();
 });
 
 it("saves the hide tick for the workflow and hides once the workflow is read again", async () => {
@@ -280,10 +319,10 @@ it("saves the hide tick for the workflow and hides once the workflow is read aga
 
   renderSection();
   const row = within(await screen.findByRole("listitem", { name: "Refactors" }));
-  await userEvent.click(await row.findByRole("checkbox", { name: "Hide the 1 lane that is off" }));
+  await userEvent.click(await row.findByRole("checkbox", { name: "Hide the lanes that are off" }));
 
-  expect(await row.findByText("Every lane is off: untick Hide to see them.")).toBeInTheDocument();
-  expect(row.queryByRole("region", { name: "mac lane" })).not.toBeInTheDocument();
+  await waitFor(() => expect(row.queryByRole("region", { name: "mac lane" })).not.toBeInTheDocument());
+  expect(row.getByRole("checkbox", { name: "Hide the lanes that are off" })).toBeChecked();
   expect(made.calls.filter((call) => call.method === "POST")).toEqual([
     { method: "POST", path: `/refinement/workflows/${FIRST}/settings/hide_off`, body: { value: "on" } },
   ]);
@@ -347,6 +386,40 @@ it.each([
   expect(await within(mac).findByText(line)).toBeInTheDocument();
 });
 
+it("keeps the line after a press only while the records still say it", async () => {
+  folders([FIRST], { runs: [run("mac", "nightly")] });
+  const records = {
+    format: 1, workflows: [workflow()], lanes: [lane("mac", { on: true, status: "done" })], runs: [record("nightly")],
+    rounds: [],
+  };
+  const made = answering({ lanes: [lane("mac")] }, { post: () => ({ body: records }) });
+  const line = "Nothing starts now. The next run that ends will.";
+
+  renderSection();
+  const mac = await laneSection("mac");
+  await userEvent.click(await within(mac).findByRole("checkbox", { name: "On" }));
+  expect(await within(mac).findByText(line)).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${FIRST}`));
+
+  // A change that leaves it true leaves it there.
+  made.one[FIRST] = { body: { ...records, lanes: [lane("mac", { on: true, status: "done", runs: 13 })] } };
+  act(() => emitChange([`refinement:${FIRST}`]));
+  await within(mac).findByText("13 runs · 3 not refined yet");
+  expect(within(mac).getByText(line)).toBeInTheDocument();
+
+  made.one[FIRST] = {
+    body: {
+      ...records, lanes: [lane("mac", { on: true, status: "working" })],
+      runs: [record("nightly"), record("later", { round: "run-2" })], rounds: [round("run-2")],
+    },
+  };
+  act(() => emitChange([`refinement:${FIRST}`]));
+  await within(mac).findByText("Working");
+  expect(within(mac).queryByText(line)).not.toBeInTheDocument();
+  // The line answers the press: what started later is not said as if the press had started it.
+  expect(within(mac).queryByText("Starting on later.")).not.toBeInTheDocument();
+});
+
 it("lists a lane the service has a record of and no loaded run", async () => {
   folders([FIRST], { runs: [] });
   answering({ workflows: [workflow({ lanes_on: 1, runs: 0 })], lanes: [lane("cloud", { on: true, status: "no_runs", runs: 0, open: 0 })] });
@@ -356,19 +429,19 @@ it("lists a lane the service has a record of and no loaded run", async () => {
   const cloud = await laneSection("cloud");
   expect(within(cloud).getByText("No runs yet")).toBeInTheDocument();
   expect(within(cloud).getByRole("checkbox", { name: "On" })).toBeChecked();
-  expect(screen.getByText("1 lane on · 0 runs · 0 not refined yet in lanes that are on")).toBeInTheDocument();
+  expect(screen.getByText("1 lane on · 0 runs")).toBeInTheDocument();
 });
 
-it("gives no not-refined figure for a workflow with no lane on, whose lanes keep their own", async () => {
+it("counts runs not refined yet on each lane only", async () => {
   folders([FIRST], { runs: [run("mac", "nightly")] });
-  // The service counts a workflow's runs not refined in the lanes that are on only.
-  answering({ workflows: [workflow({ lanes_on: 0, runs: 12, open: 0 })], lanes: [lane("mac", { open: 3 })] });
+  // The service's figure for the workflow covers the lanes that are on only, so the workflow's line has none.
+  answering({ workflows: [workflow({ lanes_on: 1, runs: 12, open: 2 })], lanes: [lane("mac", { open: 3 })] });
 
   renderSection();
 
   const mac = await laneSection("mac");
   expect(await within(mac).findByText("12 runs · 3 not refined yet")).toBeInTheDocument();
-  expect(screen.getByText("0 lanes on · 12 runs")).toBeInTheDocument();
+  expect(screen.getByText("1 lane on · 12 runs")).toBeInTheDocument();
 });
 
 it("drops an earlier refusal when another change to the lane is pressed", async () => {

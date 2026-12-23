@@ -100,8 +100,6 @@ export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRef
           <WorkflowStatus workflow={workflow} />
           <span className="font-mono text-[10.5px] text-faint">
             {counted(workflow.lanesOn, "lane")} on · {counted(workflow.runs, "run")}
-            {/* The service counts these in the lanes that are on only. */}
-            {workflow.lanesOn > 0 ? ` · ${workflow.open} not refined yet in lanes that are on` : null}
           </span>
         </p>
       ) : lanes.length === 0 ? (

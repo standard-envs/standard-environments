@@ -18,7 +18,6 @@ const workflowSchema = z.object({
   problem: noteSchema,
   lanes_on: z.number(),
   runs: z.number(),
-  open: z.number(),
   hide_off: z.boolean().optional(),
 });
 const laneSchema = z.object({
@@ -63,7 +62,6 @@ export interface RefinementWorkflow {
   readonly problem: string | null;
   readonly lanesOn: number;
   readonly runs: number;
-  readonly open: number;
   readonly hideOff: boolean;
 }
 
@@ -133,7 +131,6 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
           problem: workflow.problem?.summary ?? null,
           lanesOn: workflow.lanes_on,
           runs: workflow.runs,
-          open: workflow.open,
           hideOff: workflow.hide_off ?? false,
         }
       : null,

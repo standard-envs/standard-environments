@@ -30,13 +30,18 @@ const LANE_CHIPS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>>
 /** The words of the local dashboard for how a lane's plan is grouped. */
 const GROUPING: Readonly<Record<string, string>> = { on: "Group", review: "Group after review", off: "Separate" };
 
+/** Whether the lane reads on; one the service has no record of is off. */
+export function isOn(records: WorkflowRecords, lane: string): boolean {
+  return records.lanes.find((each) => each.name === lane)?.on ?? false;
+}
+
 /** Whether "Hide the lanes that are off" leaves a lane out: it is off, and nothing of it runs or waits for its owner. */
 // Only the runs loaded so far are seen: a lane with an older one still going comes back once that page is loaded.
 export function hideable(
   lane: { readonly name: string; readonly runs: readonly { readonly ended_at: string | null }[] },
   records: WorkflowRecords,
 ): boolean {
-  if (records.lanes.find((each) => each.name === lane.name)?.on) return false;
+  if (isOn(records, lane.name)) return false;
   if (lane.runs.some((run) => run.ended_at === null)) return false;
   return !(records.rounds ?? []).some(
     (round) => round.lane === lane.name && (isWorking(round.status) || round.status === "plan_ready"),
@@ -77,7 +82,9 @@ export function LaneHeading({ workflowId, userId, name, records, owned }: {
     /** Stays "Saving…" until the workflow is read again. */
     onSuccess: () => client.invalidateQueries({ queryKey: key }),
   });
-  const on = record?.on ?? false;
+  const on = isOn(records, name);
+  // The press's answer, shown below only while the records held now still give the same sentence.
+  const said = flip.isSuccess && flip.variables && on ? started(recordsOf([flip.data], workflowId), name) : null;
   const [label, tone] = record && record.status !== "off" ? (LANE_CHIPS[record.status] ?? [record.status, "neutral"]) : [];
   // A lane the service has no record of has no buttons to offer, and its owner may still turn it on.
   const switchable = owned && (!record || record.switchAction !== null);
@@ -132,9 +139,7 @@ export function LaneHeading({ workflowId, userId, name, records, owned }: {
           )}
         </span>
       </div>
-      {flip.isSuccess && flip.variables && on ? (
-        <p className="text-[11px] text-muted">{started(recordsOf([flip.data], workflowId), name)}</p>
-      ) : null}
+      {said !== null && said === started(records, name) ? <p className="text-[11px] text-muted">{said}</p> : null}
       {owned && record?.switchAction?.whyNot ? <p className="text-[11px] text-faint">{record.switchAction.whyNot}</p> : null}
       {owned && grouping?.whyNot ? <p className="text-[11px] text-faint">{grouping.whyNot}</p> : null}
       {flip.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(flip.error)}</p> : null}
@@ -143,26 +148,19 @@ export function LaneHeading({ workflowId, userId, name, records, owned }: {
   );
 }
 
-/** The owner's "Hide the lanes that are off", saved for the workflow, with how many it hides. */
-export function HideOffLanes({ workflowId, userId, hideOff, count }: {
-  workflowId: string;
-  userId: string;
-  hideOff: boolean;
-  count: number;
-}) {
+/** The owner's "Hide the lanes that are off", saved for the workflow. */
+export function HideOffLanes({ workflowId, userId, hideOff }: { workflowId: string; userId: string; hideOff: boolean }) {
   const client = useQueryClient();
   const save = useMutation({
     mutationFn: (hide: boolean) => saveRefinementSetting(workflowId, "hide_off", hide ? "on" : "off"),
     /** Stays "Saving…" until the workflow is read again. */
     onSuccess: () => client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) }),
   });
-  const label = count === 0 ? "Hide the lanes that are off"
-    : count === 1 ? "Hide the 1 lane that is off" : `Hide the ${count} lanes that are off`;
   return (
     <div className="space-y-1">
       <label className="flex items-center gap-1.5 text-[12px]">
         <input type="checkbox" checked={hideOff} disabled={save.isPending} onChange={(event) => save.mutate(event.target.checked)} />
-        {save.isPending ? "Saving…" : label}
+        {save.isPending ? "Saving…" : "Hide the lanes that are off"}
       </label>
       {save.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(save.error)}</p> : null}
     </div>

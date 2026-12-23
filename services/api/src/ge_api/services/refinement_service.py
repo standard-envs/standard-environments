@@ -91,7 +91,9 @@ class RefinementService:
         try:
             reply = await self._call("POST", path, headers, json=body)
         except _NoAnswer as exc:
-            await changed([])  # It may have been done.
+            # It may have been done. If this notice fails too, the 503 turns 500, which
+            # the pages say the same of.
+            await changed([])
             raise _unavailable(workflows, exc) from None
         named = reply.headers.get(_CHANGED)
         if named is not None:

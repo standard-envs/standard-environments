@@ -16,7 +16,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatWorkflowRunCostParts } from "@/lib/retained-metrics";
 import { formatRelative } from "@/lib/utils";
 
-import { hideable, HideOffLanes, LaneHeading } from "./workflow-lane-controls";
+import { hideable, HideOffLanes, isOn, LaneHeading } from "./workflow-lane-controls";
 import type { WorkflowRefinement } from "./workflow-refinement";
 
 /** How many runs one page asks for, matching the route's own default. */
@@ -84,10 +84,10 @@ export function WorkflowRuns({
     ...grouped,
     ...(records?.lanes ?? []).filter((lane) => !ran.has(lane.name)).map((lane) => ({ name: lane.name, runs: [] })),
   ];
-  const off = records && owned ? lanes.filter((lane) => hideable(lane, records)) : [];
+  const anyOff = owned && records !== undefined && lanes.some((lane) => !isOn(records, lane.name));
   const hideOff = owned && (records?.workflow?.hideOff ?? false);
   // Nothing is hidden before the rounds are read: a plan waiting for review must stay in sight.
-  const shown = hideOff && records?.rounds ? lanes.filter((lane) => !off.includes(lane)) : lanes;
+  const shown = hideOff && records?.rounds ? lanes.filter((lane) => !hideable(lane, records)) : lanes;
   if (lanes.length === 0 && !list.isError) {
     return <p className="font-mono text-[11px] text-faint">No runs yet.</p>;
   }
@@ -101,12 +101,7 @@ export function WorkflowRuns({
           </button>
         </p>
       ) : null}
-      {hideOff || off.length > 0 ? (
-        <HideOffLanes workflowId={workflowId} userId={userId} hideOff={hideOff} count={off.length} />
-      ) : null}
-      {shown.length === 0 && off.length > 0 ? (
-        <p className="font-mono text-[11px] text-faint">Every lane is off: untick Hide to see them.</p>
-      ) : null}
+      {hideOff || anyOff ? <HideOffLanes workflowId={workflowId} userId={userId} hideOff={hideOff} /> : null}
       {shown.map((lane) => (
         <section key={lane.name} aria-label={`${lane.name} lane`}>
           {records ? (

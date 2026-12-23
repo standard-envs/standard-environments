@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
 from ge_api.deps import (
     CurrentUser,
@@ -176,7 +176,7 @@ class SettingValue(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    value: int | str | dict[str, str] | None
+    value: StrictInt | StrictStr | dict[str, str] | None
     lane: str | None = None
 
 
@@ -248,6 +248,7 @@ async def switch_refinement_lane(sent: LaneSwitch, press: OwnerPress) -> dict[st
 )
 async def save_refinement_setting(
     # A name the app need not know, and nothing that could name another address.
+    # No setting of the service has a digit in its name, so the pattern turns none away.
     name: Annotated[str, Path(pattern=r"^[a-z_]+$")],
     sent: SettingValue,
     press: OwnerPress,
