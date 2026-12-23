@@ -134,7 +134,8 @@ authority list once and shares it across its connections (`google_http.GoogleHTT
 stock requests parses it again for every new connection. A list replaced on disk therefore
 reaches these sessions only when they are rebuilt. Certificate and host name checks
 are the same, and `REQUESTS_CA_BUNDLE`, a chosen `verify` or a client certificate takes
-stock requests' path. See [vault credential refresh](oidc-byok-vaulting.md#implemented-boundary)
+stock requests' path. An `https://` proxy's own certificate is checked against the same
+list, parsed again for each connection. See [vault credential refresh](oidc-byok-vaulting.md#implemented-boundary)
 for how these sessions prepare Google credentials. The named store's other calls
 still use asyncio's default executor. Local disk work (hashing, staging, materialisation) stays on asyncio's default executor.
 `GE_STORAGE__HTTP_POOL_SIZE` changes the connection pool and the adapter's call

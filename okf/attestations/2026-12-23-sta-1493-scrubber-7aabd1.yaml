@@ -26,3 +26,10 @@
   status: pass
   method: "Read the connection and blocking-pool paragraph again after adding the sentence on a replaced list, against google_http.py, which parses the list on first use and keeps it for the adapter's life. The client certificate path now has a test in test_gcs_http_tls.py. The rest of the note was not re-read."
   details: "Says a list replaced on disk reaches these sessions only when they are rebuilt."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-1493-scrubber"
+  at: "2026-12-23T17:47:45.309020Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence on an https proxy against cert_verify in google_http.py, urllib3 2.8.0's _connect_tls_proxy and the two proxy cases in test_gcs_http_tls.py. The rest of the note was not re-read."
+  details: "An https proxy's certificate is checked against the same list, parsed for each connection."

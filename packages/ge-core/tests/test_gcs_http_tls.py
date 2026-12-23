@@ -209,8 +209,10 @@ def test_a_gcs_client_parses_the_list_once_for_many_connections(
 
 
 def test_an_unknown_authority_is_refused(site, monkeypatch):
-    """A server signed by an authority off the list gets no request."""
+    """A server signed by an authority off the list gets no request, even when the
+    system's own list has it."""
     _trust(monkeypatch, site.other_authority)
+    monkeypatch.setenv("SSL_CERT_FILE", site.authority)
     with (
         _session() as session,
         pytest.raises(requests.exceptions.SSLError, match="CERTIFICATE_VERIFY_FAILED"),
@@ -260,6 +262,26 @@ def test_the_handshake_settings_match_the_stock_adapter(site, monkeypatch):
     stock, ours = settings
     assert ours == stock
     assert ours[:2] == (ssl.CERT_REQUIRED, True)
+
+
+@pytest.mark.parametrize(
+    ("ours", "system", "outcome"),
+    [
+        ("authority", "other_authority", "Tunnel connection failed: 501"),
+        ("other_authority", "authority", "CERTIFICATE_VERIFY_FAILED"),
+    ],
+)
+def test_an_https_proxy_is_checked_against_the_same_list(
+    site, monkeypatch, ours, system, outcome
+):
+    """A proxy on requests' list is asked to CONNECT, which this server answers 501; one
+    only on the system's list is refused before that."""
+    _trust(monkeypatch, getattr(site, ours))
+    monkeypatch.setenv("SSL_CERT_FILE", getattr(site, system))
+    with _session() as session:
+        session.proxies = {"https": site.url}
+        with pytest.raises(requests.exceptions.RequestException, match=outcome):
+            session.get("https://storage.invalid/")
 
 
 @pytest.mark.parametrize("source", ["environment", "session", "request"])

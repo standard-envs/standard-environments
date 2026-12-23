@@ -44,5 +44,8 @@ class GoogleHTTPAdapter(adapters.HTTPAdapter):
         threads share the pool, and a connection opened then would parse it again."""
         if verify is True and cert is None:
             conn.cert_reqs = "CERT_REQUIRED"
+            # An HTTPS proxy's handshake never gets the shared context, only this path.
+            if conn.proxy is not None and conn.proxy.scheme == "https":
+                conn.ca_certs = adapters.DEFAULT_CA_BUNDLE_PATH
         else:
             super().cert_verify(conn, url, verify, cert)
