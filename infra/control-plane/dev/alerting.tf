@@ -134,7 +134,8 @@ resource "google_logging_metric" "missed_events" {
 resource "google_logging_metric" "org_spend_threshold" {
   for_each = local.main_vm
   name     = "ge/org_spend_threshold"
-  filter   = "${local.control_plane_logs} AND ${local.level_match.WARNING} AND jsonPayload.message:\"[ge_api.services.compute_usage_stored] org spend threshold crossed month=\""
+  # Any logger: the module that rebuilds the totals depends on the build.
+  filter = "${local.control_plane_logs} AND ${local.level_match.WARNING} AND jsonPayload.message:\"] org spend threshold crossed month=\""
   metric_descriptor {
     metric_kind = "DELTA"
     value_type  = "INT64"

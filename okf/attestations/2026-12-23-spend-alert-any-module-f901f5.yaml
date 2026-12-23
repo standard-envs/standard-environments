@@ -1,0 +1,21 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/spend-alert-any-module"
+  at: "2026-12-23T16:06:12.138552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for spend, org_spend, alerting.tf and logger. The metering note says the crossing's warning becomes one Cloud Monitoring email, which stays true; the other two do not mention this alert. Not otherwise re-read."
+  details: "The organization spend alert's log filter matches the warning's text, whichever module logs it."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/spend-alert-any-module"
+  at: "2026-12-23T16:06:12.138552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for spend, org_spend, alerting.tf and logger. The metering note says the crossing's warning becomes one Cloud Monitoring email, which stays true; the other two do not mention this alert. Not otherwise re-read."
+  details: "The organization spend alert's log filter matches the warning's text, whichever module logs it."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/spend-alert-any-module"
+  at: "2026-12-23T16:06:12.138552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for spend, org_spend, alerting.tf and logger. The metering note says the crossing's warning becomes one Cloud Monitoring email, which stays true; the other two do not mention this alert. Not otherwise re-read."
+  details: "The organization spend alert's log filter matches the warning's text, whichever module logs it."
