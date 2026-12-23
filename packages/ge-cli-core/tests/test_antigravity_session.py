@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from ge_cli_core.antigravity_session import project_antigravity_session
-from ge_cli_core.claude_code_projection import TracingPeriods
+from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY, TracingPeriods
 
 
 def record(kind: str, text: str, **fields: Any) -> bytes:
@@ -67,7 +67,10 @@ def test_tools_and_results_remain_independent_complete_steps() -> None:
         "system",
     ]
     assert len(result.steps[1]["tool_calls"]) == 2
-    assert "observation" not in result.steps[1]
+    assert [r["extra"] for r in result.steps[1]["observation"]["results"]] == [
+        {MISSING_RESULT_KEY: True},
+        {MISSING_RESULT_KEY: True},
+    ]
     assert result.steps[2]["extra"]["status"] == "RUNNING"
     assert result.steps[1]["metrics"]["prompt_tokens"] == 15
     assert result.steps[1]["metrics"]["completion_tokens"] == 7
@@ -187,12 +190,17 @@ def replay_sequence(
             piece = project_antigravity_session(
                 pending,
                 next_step_id=next_step,
+                force=index == len(sequence) - 1,
                 periods=TracingPeriods(tuple(switches)),
                 privacy=privacy,
                 idle_stops=stops,
                 start_offset=absolute,
             )
-            output.extend(step["message"] for step in piece.steps)
+            for step in piece.steps:
+                output.append(step["message"])
+                for res in (step.get("observation") or {}).get("results", []):
+                    if not (res.get("extra") or {}).get(MISSING_RESULT_KEY):
+                        output.append(res["content"])
             privacy, stops = piece.saved["privacy"], piece.saved["idle_stops"]
             absolute += piece.consumed
             pending = pending[piece.consumed :]
@@ -584,3 +592,368 @@ def test_a_canceled_record_is_marked_aborted() -> None:
         {"status": "CANCELED", "stop_reason": "aborted"},
         None,
     ]
+
+
+def test_parallel_and_failing_calls_attach_results_by_step_index() -> None:
+    """Real-shape parallel and failing GENERIC results attach by step_index."""
+    user = record("USER_INPUT", "SCENARIO_ONE", source="USER_EXPLICIT", step_index=0)
+    parallel_call = record(
+        "PLANNER_RESPONSE",
+        "",
+        source="MODEL",
+        step_index=1,
+        model="gemini-api://gemini-helium-high",
+        input_tokens=100,
+        cache_read_tokens=0,
+        output_tokens=20,
+        tool_calls=[
+            {"name": "run_command", "args": {"CommandLine": "sleep 2 && echo SLOW"}},
+            {"name": "run_command", "args": {"CommandLine": "echo FAST"}},
+        ],
+    )
+    slow_res = record(
+        "GENERIC",
+        "Created At: 2026-12-23T14:39:42Z\nCompleted At: 2026-12-23T14:39:44Z\n"
+        "Command exited with code 0.\n\nCommand output:\nSLOW\r\n",
+        source="MODEL",
+        step_index=2,
+        exit_code=0,
+    )
+    fast_res = record(
+        "GENERIC",
+        "Created At: 2026-12-23T14:39:42Z\nCompleted At: 2026-12-23T14:39:42Z\n"
+        "Command exited with code 0.\n\nCommand output:\nFAST\r\n",
+        source="MODEL",
+        step_index=3,
+        exit_code=0,
+    )
+    fail_call = record(
+        "PLANNER_RESPONSE",
+        "",
+        source="MODEL",
+        step_index=4,
+        model="gemini-api://gemini-helium-high",
+        input_tokens=100,
+        cache_read_tokens=0,
+        output_tokens=20,
+        tool_calls=[
+            {"name": "read_file", "args": {"Path": "/missing.txt"}},
+            {"name": "run_command", "args": {"CommandLine": "exit 2"}},
+        ],
+    )
+    err_res = record(
+        "GENERIC",
+        "Encountered error in step execution: file does not exist",
+        source="MODEL",
+        step_index=5,
+        status="ERROR",
+        error="file does not exist",
+    )
+    exit2_res = record(
+        "GENERIC",
+        "Command exited with code 2.\n\nCommand output:\nBAD_STDERR\r\n",
+        source="MODEL",
+        step_index=6,
+        status="DONE",
+        exit_code=2,
+    )
+
+    # PostToolUse read sees PLANNER_RESPONSE before its GENERIC results exist.
+    held = project_antigravity_session(user + parallel_call)
+    assert [step["source"] for step in held.steps] == ["user"]
+    assert held.consumed == len(user)
+
+    # PostInvocation read receives PLANNER_RESPONSE plus all GENERIC results.
+    rest = project_antigravity_session(
+        parallel_call + slow_res + fast_res + fail_call + err_res + exit2_res,
+        next_step_id=held.next_step_id,
+        privacy=held.saved["privacy"],
+        idle_stops=held.saved["idle_stops"],
+        idle_history=held.saved["idle_history"],
+        start_offset=held.consumed,
+    )
+    assert [step["source"] for step in rest.steps] == ["agent", "agent"]
+    assert rest.steps[0]["observation"]["results"] == [
+        {
+            "source_call_id": "1-0",
+            "content": "Created At: 2026-12-23T14:39:42Z\n"
+            "Completed At: 2026-12-23T14:39:44Z\n"
+            "Command exited with code 0.\n\nCommand output:\nSLOW\r\n",
+            "extra": {"status": "DONE", "exit_code": 0},
+        },
+        {
+            "source_call_id": "1-1",
+            "content": "Created At: 2026-12-23T14:39:42Z\n"
+            "Completed At: 2026-12-23T14:39:42Z\n"
+            "Command exited with code 0.\n\nCommand output:\nFAST\r\n",
+            "extra": {"status": "DONE", "exit_code": 0},
+        },
+    ]
+    fail_results = rest.steps[1]["observation"]["results"]
+    assert fail_results[0]["source_call_id"] == "4-0"
+    assert fail_results[0]["content"].endswith("\n\n[error] tool reported failure")
+    assert fail_results[0]["extra"] == {
+        "status": "ERROR",
+        "error": "file does not exist",
+        "tool_result_is_error": True,
+    }
+    assert fail_results[1]["source_call_id"] == "4-1"
+    assert fail_results[1]["content"].endswith("\n\n[error] tool reported failure")
+    assert fail_results[1]["extra"] == {
+        "status": "DONE",
+        "exit_code": 2,
+        "tool_result_is_error": True,
+    }
+    assert rest.total_tokens == 240
+
+
+def test_canceled_and_partial_parallel_cancel_attach_and_mark_aborted() -> None:
+    """Real-shape single and partial-parallel CANCELED results attach and abort."""
+    log = b"".join(
+        [
+            record(
+                "PLANNER_RESPONSE",
+                "",
+                source="MODEL",
+                step_index=8,
+                tool_calls=[
+                    {"name": "run_command", "args": {"CommandLine": "echo QUICK"}},
+                    {"name": "run_command", "args": {"CommandLine": "sleep 30"}},
+                ],
+            ),
+            record(
+                "GENERIC",
+                "Command exited with code 0.\n\nCommand output:\nQUICK\r\n",
+                source="MODEL",
+                step_index=9,
+                status="DONE",
+                exit_code=0,
+            ),
+            record(
+                "GENERIC",
+                "Step was canceled",
+                source="MODEL",
+                step_index=10,
+                status="CANCELED",
+            ),
+            record(
+                "USER_INPUT", "AFTER_PCANCEL", source="USER_EXPLICIT", step_index=11
+            ),
+            record("PLANNER_RESPONSE", "PCANCEL_DONE", source="MODEL", step_index=12),
+        ]
+    )
+    piece = project_antigravity_session(log)
+    assert [step["source"] for step in piece.steps] == ["agent", "user", "agent"]
+    assert piece.steps[0]["extra"] == {"stop_reason": "aborted"}
+    assert piece.steps[0]["observation"]["results"] == [
+        {
+            "source_call_id": "8-0",
+            "content": "Command exited with code 0.\n\nCommand output:\nQUICK\r\n",
+            "extra": {"status": "DONE", "exit_code": 0},
+        },
+        {
+            "source_call_id": "8-1",
+            "content": "Step was canceled",
+            "extra": {"status": "CANCELED"},
+        },
+    ]
+
+
+def test_unreturned_call_flushes_missing_on_next_turn_idle_stop_or_force() -> None:
+    """A killed or unreturned call stays held until next record, exact idle or force."""
+    user = record("USER_INPUT", "SCENARIO_KILL", source="USER_EXPLICIT", step_index=0)
+    call = record(
+        "PLANNER_RESPONSE",
+        "",
+        source="MODEL",
+        step_index=1,
+        tool_calls=[{"name": "run_command", "args": {"CommandLine": "sleep 30"}}],
+    )
+    data = user + call
+
+    # Without final/force/idle at exact boundary, the call remains held.
+    still_running = project_antigravity_session(
+        data, idle_stops=[{"boundary": len(data) + 50, "generation": 0}]
+    )
+    assert [step["source"] for step in still_running.steps] == ["user"]
+    assert still_running.consumed == len(user)
+
+    # Exact-boundary idle Stop, force, or a following USER_INPUT closes with missing.
+    for variant in (
+        project_antigravity_session(
+            data, idle_stops=[{"boundary": len(data), "generation": 0}]
+        ),
+        project_antigravity_session(data, force=True),
+        project_antigravity_session(data, final=True, final_before=len(data)),
+        project_antigravity_session(
+            data, final=True, final_before=len(data), start_offset=5000
+        ),
+    ):
+        assert [step["source"] for step in variant.steps] == ["user", "agent"]
+        assert variant.steps[1]["observation"]["results"] == [
+            {
+                "source_call_id": "1-0",
+                "content": "[no output recorded]",
+                "extra": {MISSING_RESULT_KEY: True},
+            }
+        ]
+        assert variant.consumed == len(data)
+
+    follow_up = record("USER_INPUT", "next", source="USER_EXPLICIT", step_index=2)
+    resumed = project_antigravity_session(data + follow_up)
+    assert [step["source"] for step in resumed.steps] == ["user", "agent", "user"]
+    assert resumed.steps[1]["observation"]["results"][0]["extra"] == {
+        MISSING_RESULT_KEY: True
+    }
+
+
+def test_subagent_call_and_background_system_message_keep_turns_intact() -> None:
+    """Background RUNNING result, trailing SYSTEM_MESSAGE and invoke_subagent pair."""
+    log = b"".join(
+        [
+            record(
+                "PLANNER_RESPONSE",
+                "",
+                source="MODEL",
+                step_index=7,
+                tool_calls=[
+                    {"name": "run_command", "args": {"CommandLine": "sleep 2"}}
+                ],
+            ),
+            record(
+                "GENERIC",
+                "Tool is running as a background task",
+                source="MODEL",
+                step_index=8,
+                status="RUNNING",
+            ),
+            record(
+                "PLANNER_RESPONSE",
+                "",
+                source="MODEL",
+                step_index=9,
+                tool_calls=[
+                    {"name": "run_command", "args": {"CommandLine": "sleep 3"}}
+                ],
+            ),
+            record(
+                "GENERIC",
+                "Command exited with code 0.\n\nCommand output:\nFG\r\n",
+                source="MODEL",
+                step_index=10,
+                status="DONE",
+                exit_code=0,
+            ),
+            record(
+                "SYSTEM_MESSAGE",
+                "background task finished",
+                source="SYSTEM",
+                step_index=11,
+            ),
+            record(
+                "PLANNER_RESPONSE",
+                "",
+                source="MODEL",
+                step_index=12,
+                tool_calls=[{"name": "invoke_subagent", "args": {"Role": "Helper"}}],
+            ),
+            record(
+                "GENERIC",
+                'Created the following subagent:\n{"conversationId": "child"}',
+                source="MODEL",
+                step_index=13,
+                status="DONE",
+            ),
+        ]
+    )
+    piece = project_antigravity_session(log)
+    assert [step["source"] for step in piece.steps] == [
+        "agent",
+        "agent",
+        "system",
+        "agent",
+    ]
+    assert piece.steps[0]["observation"]["results"][0]["extra"] == {"status": "RUNNING"}
+    assert piece.steps[1]["observation"]["results"][0]["source_call_id"] == "9-0"
+    assert piece.steps[2]["message"] == "background task finished"
+    assert "conversationId" in piece.steps[3]["observation"]["results"][0]["content"]
+
+
+def test_intervening_system_message_and_duplicate_step_index_stay_separate() -> None:
+    """Uncertain links close the call missing and keep unmatched GENERIC separate."""
+    intervening = b"".join(
+        [
+            record(
+                "PLANNER_RESPONSE",
+                "calling",
+                source="MODEL",
+                step_index=1,
+                tool_calls=[{"name": "read_file", "args": {"Path": "a"}}],
+            ),
+            record("SYSTEM_MESSAGE", "system note", source="SYSTEM", step_index=2),
+            record("GENERIC", "late output", source="MODEL", step_index=3),
+        ]
+    )
+    piece = project_antigravity_session(intervening)
+    assert [step["source"] for step in piece.steps] == ["agent", "system", "system"]
+    assert piece.steps[0]["observation"]["results"][0]["extra"] == {
+        MISSING_RESULT_KEY: True
+    }
+    assert piece.steps[2]["message"] == "late output"
+
+    duplicate = b"".join(
+        [
+            record(
+                "PLANNER_RESPONSE",
+                "two calls",
+                source="MODEL",
+                step_index=1,
+                tool_calls=[
+                    {"name": "read_file", "args": {"Path": "a"}},
+                    {"name": "read_file", "args": {"Path": "b"}},
+                ],
+            ),
+            record("GENERIC", "first", source="MODEL", step_index=2),
+            record("GENERIC", "dup", source="MODEL", step_index=2),
+        ]
+    )
+    dup_piece = project_antigravity_session(duplicate)
+    assert [step["source"] for step in dup_piece.steps] == ["agent", "system"]
+    assert dup_piece.steps[0]["observation"]["results"][0]["content"] == "first"
+    assert dup_piece.steps[0]["observation"]["results"][1]["extra"] == {
+        MISSING_RESULT_KEY: True
+    }
+    assert dup_piece.steps[1]["message"] == "dup"
+
+
+def test_private_result_never_attaches_to_visible_call() -> None:
+    """An off-period GENERIC is dropped and never attaches to a visible call."""
+    call = record(
+        "PLANNER_RESPONSE",
+        "visible call",
+        source="MODEL",
+        step_index=1,
+        created_at="1970-01-01T00:01:30Z",
+        tool_calls=[{"name": "run_command", "args": {"CommandLine": "echo secret"}}],
+    )
+    private_res = record(
+        "GENERIC",
+        "SECRET_RESULT",
+        source="MODEL",
+        step_index=2,
+        created_at="1970-01-01T00:02:30Z",
+    )
+    piece = project_antigravity_session(
+        call + private_res, periods=TracingPeriods((100.0,))
+    )
+    assert len(piece.steps) == 1
+    assert piece.steps[0]["message"] == "visible call"
+    assert piece.steps[0]["observation"]["results"] == [
+        {
+            "source_call_id": "1-0",
+            "content": "[no output recorded]",
+            "extra": {MISSING_RESULT_KEY: True},
+        }
+    ]
+    assert "SECRET_RESULT" not in json.dumps(piece.steps)
+    assert piece.held is True
