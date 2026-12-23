@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, BinaryIO
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import sqlalchemy as sa
@@ -33,7 +34,6 @@ from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES
 from ge_cli_core.job_history import job_trials
 from ge_cli_core.scrubber import scrub
-from ge_cli_core.team import SEAT_PATH
 from ge_core.bundle import task_reference
 from ge_core.harbor.team_evidence import (
     TeamEvidence,
@@ -50,13 +50,7 @@ from ge_core.layer_manifest import (
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
-from ge_core.storage_stream import read_entry
-from ge_core.task_tree import ManifestTree
-
-#: The hub files `parse_team_evidence` reads beside each seat's trace.
-_HUB_FILES = frozenset(
-    f"agent/hub/{name}.json" for name in ("lifecycle", "usage", "messages")
-)
+from ge_core.task_tree import LazyFiles, ManifestTree, StoredTreeCorrupt
 
 
 def _tree(entries: Sequence[LayerEntry], prefix: str) -> list[LayerEntry]:
@@ -113,27 +107,40 @@ async def _document(storage: ObjectStorage, entry: LayerEntry | None) -> Any:
     return json.loads(raw)
 
 
+class _TrialFiles(LazyFiles):
+    """A trial's stored files, each read when the parser opens it and then let go."""
+
+    failed: OSError | None = None
+
+    def stream(self, path: str) -> BinaryIO:
+        """One file's verified bytes; a failed read is kept for the caller to raise."""
+        try:
+            return io.BytesIO(self[path])
+        except OSError as exc:
+            self.failed = exc
+            raise
+
+
 async def _team_evidence(
     storage: ObjectStorage, trial: list[LayerEntry], result: dict[str, Any]
 ) -> TeamEvidence:
     """Parse a team trial's uploaded hub files and seat traces, as run ingest does."""
-    wanted = [
-        e
-        for e in trial
-        if e.digest
-        and (e.path in _HUB_FILES or SEAT_PATH.fullmatch(e.path))
-        # The parser skips a file over its own read bound, so none is fetched.
-        and (e.size or 0) <= MAX_INGEST_JSON_BYTES
-    ]
+    # One file at a time: the API and worker share an 8 GB VM with no memory limit.
+    files = _TrialFiles(
+        {e.path: (storage, e) for e in trial if not e.directory},
+        max_read=MAX_INGEST_JSON_BYTES,
+        budget=0,
+    )
+    root = ManifestTree(tuple(trial), files).root
     # Review finding shown invalid: an unreadable file fails here as in `_document`
     # (corrupt: trial incomplete; storage error: import fails), so no gap is stored.
-    # Read together: the import holds its task lock while it waits.
-    read = await asyncio.gather(
-        *(read_entry(storage, e, cap=MAX_INGEST_JSON_BYTES) for e in wanted)
-    )
-    files = {e.path: data for e, data in zip(wanted, read, strict=True)}
-    root = ManifestTree(tuple(trial), files).root
-    return await asyncio.to_thread(parse_team_evidence, root, result)
+    try:
+        team = await asyncio.to_thread(parse_team_evidence, root, result)
+    except StoredTreeCorrupt as exc:
+        raise ValueError(str(exc)) from exc
+    if files.failed:
+        raise files.failed  # the parser read it as a missing file
+    return team
 
 
 async def read_attempt(

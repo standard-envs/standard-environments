@@ -4,6 +4,7 @@ import pytest
 
 from ge_api.services.history_score import history_score
 from ge_cli_core.job_history import job_trials
+from ge_core.storage_stream import CorruptObject
 
 
 def test_history_is_limited_to_direct_job_children():
@@ -479,8 +480,9 @@ async def test_run_list_rebuild_refreshes_imported_member_counts_once():
 
 def _stored(documents: dict[str, object]):
     """One uploaded trial's manifest entries over a store that serves them by digest."""
+    import io
     import json
-    from unittest.mock import AsyncMock
+    from unittest.mock import AsyncMock, Mock
 
     from ge_core.layer_manifest import LayerEntry, digest_bytes
 
@@ -491,7 +493,11 @@ def _stored(documents: dict[str, object]):
         blobs[digest] = raw
         entries.append(LayerEntry(f"jobs/j/t/{path}", digest, len(raw), mode=0o644))
     storage = AsyncMock()
-    storage.get_prefix.side_effect = lambda key, _size: blobs[key]
+    # A fresh copy per read, as a real store returns.
+    storage.get_prefix.side_effect = lambda key, _size: bytes(bytearray(blobs[key]))
+    storage.open_reader = Mock(
+        side_effect=lambda key, **_: io.BytesIO(bytes(bytearray(blobs[key])))
+    )
     return storage, entries
 
 
@@ -612,8 +618,52 @@ async def test_regrade_and_single_agent_imports_open_no_seat_file(documents):
     attempt = await read_attempt(storage, entries, "j", "t", ("t",))
     unread = {e.digest for e in entries if e.path.removeprefix("jobs/j/t/") in traces}
     assert not unread & {c.args[0] for c in storage.get_prefix.call_args_list}
+    storage.open_reader.assert_not_called()
     assert attempt.evidence.team_members == ()
     assert attempt.evidence.team_usage is None
+
+
+async def test_a_team_import_holds_one_seat_file_at_a_time():
+    """The importing process shares its VM, so memory must not grow with the seats."""
+    import tracemalloc
+
+    from ge_api.services.task_history import read_attempt
+
+    large = {"final_metrics": {"total_steps": 1}, "pad": "x" * 1_000_000}
+    storage, entries = _stored(
+        {f"agent/seat{n}/trajectory.json": large for n in range(12)}
+    )
+    tracemalloc.start()
+    try:
+        attempt = await read_attempt(storage, entries, "j", "t", ("t",))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert [m.n_steps for m in attempt.evidence.team_members] == [1] * 12
+    assert peak < 8_000_000
+
+
+@pytest.mark.parametrize(
+    "error, raised",
+    [
+        (FileNotFoundError("gone"), FileNotFoundError),
+        (CorruptObject("bad"), ValueError),
+    ],
+    ids=["missing-object", "corrupt-object"],
+)
+async def test_a_seat_file_that_cannot_be_read_is_not_taken_as_absent(error, raised):
+    """The parser skips a missing file, so a failed read has to fail the trial."""
+    from unittest.mock import MagicMock
+
+    from ge_api.services.task_history import read_attempt
+
+    storage, entries = _stored({"result.json": _team_result(), **_TEAM_FILES})
+    reader = MagicMock()
+    reader.__enter__.return_value = reader
+    reader.read.side_effect = error
+    storage.open_reader.side_effect = lambda *_, **__: reader
+    with pytest.raises(raised):
+        await read_attempt(storage, entries, "j", "t", ("t",))
 
 
 def _reimport(purged_at, *, authoritative=True):
