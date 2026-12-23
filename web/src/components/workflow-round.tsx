@@ -40,13 +40,13 @@ export function WorkflowRound({ round, withStatus = false }: { round: Refinement
   const { cli, model, effort } = round.agent;
   return (
     <div className="space-y-0.5">
-      <p className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-faint">
+      <p className="flex flex-wrap items-center gap-2 text-[10.5px] text-faint">
         {withStatus ? <RoundChip status={round.status} /> : null}
-        <span className="min-w-0 break-words">
+        <span className="min-w-0 break-words font-mono">
           Round · {cli} · {model} · {effort}
           {round.createdAt ? ` · ${formatRelative(round.createdAt)}` : ""}
         </span>
-        {round.retryOf ? <span>tried again after a failed round</span> : null}
+        {round.retryOf ? <span className="font-mono">tried again after a failed round</span> : null}
       </p>
       <ol aria-label="Steps" className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
         {round.stages.map((stage) => (
