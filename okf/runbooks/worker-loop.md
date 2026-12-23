@@ -2047,13 +2047,13 @@ reads the line once, and text it does not know keeps the call a run: a substitut
 heredoc, a lone `&`, `$'…'` or an open quote. So does a flag in `_WRITING_FLAGS`
 (`find -delete`, `fd -x`, `less -o`), a word that starts with `-` between a launcher and its
 program (`env -S rm cat`, `time -o FILE cat`), and a word after `done`, `fi`, `esac` or `}`.
-A line with an unquoted parenthesis is a run.
+A line with an unquoted parenthesis, or with a `$` outside single quotes that is not escaped, is
+a run.
 
 A `sed` is a read in one shape: `-n`, `--quiet` or `--silent` first, then the script, then only
 words that do not start with `-`. The script needs a `p`, `P` or `l` at line or `/regex/` addresses, and
 `q` may stand beside it. Any other spelling (`-e`, `-ne`, `-E`, `--`) or command (`=`, `s/a/b/p`,
-`{p}`, `\cREc`, an address holding a `;` or a variable) stays a run. A variable's value is not in
-the line, so a write flag held in one is not seen.
+`{p}`, `\cREc`, an address holding a `;` or a variable) stays a run.
 
 Since 2026-10-21 (`EXTRACTOR_VERSION` 6) the trace projection also keeps facts it used
 to drop. Each one's source is a data row, so the next harness is a row:
@@ -2065,7 +2065,7 @@ to drop. Each one's source is a data row, so the next harness is a row:
   from a harness's MCP tool names (`MCP_TOOL_NAMES`: Claude Code, Hermes and Codex
   `mcp__server__tool`, Goose, Grok Build and Cline `server__tool`), or from a shell line that prints
   `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or one
-  lone `sed` with a `-n`, no `-i` and no `;`, `|` or newline, whatever its script; listing, searching, writing, staging or moving the file is not a load; since version 10 neither is a read behind a launcher's option, `env -u PAGER cat`, or in parentheses). Skill metrics stay unknown for a harness that is
+  lone `sed` with a `-n`, no `-i` and no `;`, `|`, `&`, newline, backtick, `$(` or `>` even inside quotes, a redirect to /dev/null or another descriptor aside, whatever its script; listing, searching, writing, staging or moving the file is not a load; since version 10 neither is a read behind a launcher's option, `env -u PAGER cat`, in parentheses, or with a `$` as above, `cat $HOME/…`). Skill metrics stay unknown for a harness that is
   neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
   name longer than the key limit is shortened (`label_key`) and never refuses the
   projection.

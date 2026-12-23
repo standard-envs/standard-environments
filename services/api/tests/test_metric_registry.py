@@ -596,6 +596,23 @@ def test_a_long_digit_run_classifies_in_linear_time():
     assert time.perf_counter() - started < 0.5
 
 
+@pytest.mark.parametrize("piece", [r"\a", "''", "'a'"])
+def test_a_word_of_many_pieces_is_kept_as_one_text(piece):
+    """32 MB of escapes took 160 MiB when each piece was kept until the word ended."""
+    import tracemalloc
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = "cat " + piece * 100_000
+    shell_class("cat a.py")
+    tracemalloc.start()
+    try:
+        assert shell_class(line) == "read"
+        assert tracemalloc.get_traced_memory()[1] < 2 * len(line)
+    finally:
+        tracemalloc.stop()
+
+
 def test_a_word_of_many_pieces_is_joined_once():
     """1.28 MB of escapes took 3.6 s when each piece copied the word so far."""
     import time
@@ -805,7 +822,12 @@ def test_a_backslash_that_hides_a_command_stays_a_run(hidden):
         "cat a.py\r#; rm x",
         "find . ';' cat -delete",
         "sed -n 1p ';' cat -i",
-        'for f; do cat "$f"; done junk',
+        "for f; do cat a.py; done junk",
+        # The line does not say what `$p` or `$x` holds.
+        "p='w out'; sed -n \"$p\" a.py",
+        "find . -delete$x",
+        'for f in a b; do cat "$f"; done',
+        'cat < "$HOME/a.py"',
         "fd -xrm foo",
         "fd -Hx rm",
         "cat a.py | less -olog",
@@ -857,9 +879,9 @@ def test_a_sed_outside_the_one_shape_read_stays_a_run(command):
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
-        ('for f in a b; do cat "$f"; done', "read"),
-        ('for f; do cat "$f"; done', "read"),
-        ('select f; do cat "$f"; done', "read"),
+        ("for f in a b; do cat a.py; done", "read"),
+        ("for f; do cat a.py; done", "read"),
+        ("select f; do cat a.py; done", "read"),
         ("FOO=1; cat a.py", "read"),
         ("cat a.py # don't rm it", "read"),
         ("cat a.py \\\n  b.py", "read"),
@@ -912,7 +934,13 @@ def test_a_line_that_only_reads_is_not_mistaken_for_a_write(command, expected):
         ("sed -n '1!p' {}", True),
         ("sed -n '1, 20p' {}", True),
         ("sed --posix -n '/needle/Ip' {}", True),
-        ('cat < "$HOME/{}"', True),
+        ('cat < "$HOME/{}"', False),
+        ("sed -n 'w {}&&q' a.py", False),
+        ("sed -n 'w {}||q' a.py", False),
+        ("sed -n 'w {}&q' a.py", False),
+        ("sed -n 'w {}>q' a.py", False),
+        ("sed -n 'w {}`q' a.py", False),
+        ("sed -n -e 1p {} 2>&1", True),
         ("env PAGER= cat {}", True),
         ("time cat {}", True),
         ("env -u PAGER cat {}", False),

@@ -82,3 +82,17 @@
   status: pass
   method: "Read the analyze-behaviour-p line against that paragraph in docs_seed/analyze.json after its parenthesis clause was added. The rest was not read."
   details: "The guide names a parenthesis outside quotes as a run; the note's line needed no change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T17:17:36.132314Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraphs and the skills bullet after editing them, against _SHELL_PIECE, command_words, _HARMLESS_REDIRECT and reads_skill_file in trace_tool_metrics.py. The rest was not read again."
+  details: "A dollar sign the shell expands makes the line a run; the lone sed rule is main's whole test again."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T17:17:41.182752Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-behaviour-p line against that paragraph in docs_seed/analyze.json after its variable clause was added. The rest was not read."
+  details: "The guide names a variable as a run; the note's line needed no change."

@@ -3,6 +3,7 @@
 import re
 from collections import Counter
 from collections.abc import Iterator, Mapping
+from io import StringIO
 from itertools import islice
 from typing import Any
 
@@ -350,14 +351,14 @@ _SHELL_PIECE = re.compile(
         # Output sent to /dev/null or another descriptor, which writes no file.
         |(?:\d*+|&)>>?[ \t]*+(?:/dev/null|&[ \t]*+\d++)(?![^ \t\n;&|)])
         # Input read from a file.
-        |\d*+<[ \t]*+(?:[^ \t\n'"\\`$;&|<>()\#]++|\$(?![('"])|'[^']*+'
-            |"(?:[^"\\`$]++|\\[^\n]|\$(?!\())*+")++(?![^ \t\n;&|)]))
+        |\d*+<[ \t]*+(?:[^ \t\n'"\\`$;&|<>()\#]++|'[^']*+'
+            |"(?:[^"\\`$]++|\\[^\n])*+")++(?![^ \t\n;&|)]))
     |(?P<end>&&|\|\|?|[;\n]++)
     |(?P<joined_line>\\\n)
     |'(?P<single>[^']*+)'
-    |"(?P<double>(?:[^"\\`$]++|\\[^\n]|\$(?!\())*+)"
+    |"(?P<double>(?:[^"\\`$]++|\\[^\n])*+)"
     |\\(?P<escaped>[^\n])
-    |(?P<plain>[^ \t\n'"\\`$;&|<>()]++|\$(?![('"]))
+    |(?P<plain>[^ \t\n'"\\`$;&|<>()]++)
     """,
     re.X,
 )
@@ -374,11 +375,11 @@ def command_words(line: str) -> Iterator[list[str] | None]:
     """Each command's words with their quotes removed, one command at a time, then
     None and no more at text `_SHELL_PIECE` does not know."""
     words: list[str] = []
-    # The open word's pieces, joined once at its end; `''` opens an empty word.
-    word: list[str] = []
+    # The open word as one growing text; `''` opens an empty word.
+    word: StringIO | None = None
     i = 0
     while i < len(line):
-        if not word and line[i] == "#":
+        if word is None and line[i] == "#":
             newline = line.find("\n", i)
             i = len(line) if newline < 0 else newline
             continue
@@ -388,18 +389,20 @@ def command_words(line: str) -> Iterator[list[str] | None]:
             return
         i, kind = piece.end(), piece.lastgroup
         if kind in ("gap", "end"):
-            if word:
-                words.append("".join(word))
-                word = []
+            if word is not None:
+                words.append(word.getvalue())
+                word = None
             if kind == "end" and words:
                 yield words
                 words = []
-        elif kind == "double":
-            word.append(re.sub(r'\\([$`"\\])', r"\1", piece["double"]))
         elif kind is not None and kind != "joined_line":
-            word.append(piece[kind])
-    if word:
-        words.append("".join(word))
+            text = piece[kind]
+            if kind == "double":
+                text = re.sub(r'\\([$`"\\])', r"\1", text)
+            word = word or StringIO()
+            word.write(text)
+    if word is not None:
+        words.append(word.getvalue())
     if words:
         yield words
 
@@ -491,6 +494,8 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
 CODE_MODE_MCP = {"codex": "exec"}
 #: A skill loaded by reading its file through the shell, as Codex does.
 SKILL_FILE = re.compile(r"(?<![\w.-])skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
+#: Output sent to /dev/null or to another descriptor, which writes no file.
+_HARMLESS_REDIRECT = re.compile(r"(?<!\d)\d*>>?\s*(?:/dev/null(?![^\s;&|)])|&\s*\d+)")
 #: Standard output sent to /dev/null (`>`, `1>`, `&>`), so nothing reaches the agent.
 _DISCARDED_STDOUT = re.compile(r"(?:^|[\s;&|])(?:1?>|&>)\s*/dev/null")
 #: Harnesses that load a skill by reading its SKILL.md through the shell.
@@ -531,9 +536,10 @@ def reads_skill_file(line: str) -> bool:
         return False
     if shell_class(line) == "read":
         return True
-    # Any other lone `sed -n` counts as before STA-1239: no `-i`, and no `;`, `|` or
-    # newline even inside quotes, so `sed -n 'w out; q'` loads nothing.
-    if re.search(r"[;|\n]", line) or shell_program(line) != "sed":
+    # Any other lone `sed -n` counts as before STA-1239: no `-i`, and none of these even
+    # inside quotes, so `sed -n 'w out; q'` loads nothing.
+    bare = _HARMLESS_REDIRECT.sub("", line)
+    if re.search(r"[;&|\n>`]|\$\(|<\(", bare) or shell_program(line) != "sed":
         return False
     words, *more = [*islice(command_words(line), 2)] or [None]
     return (
