@@ -269,7 +269,7 @@ export function WorkflowSetupPanel({
 
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-mono text-[11px] text-muted">
+          <span className="min-w-0 flex-1 basis-64 font-mono text-[11px] text-muted">
             2. Run these in your own terminal, inside your project. se auth asks for an API key (from Settings → API keys, or this workflow&apos;s key); se workflow connect asks for this workflow&apos;s key:
           </span>
           <CopyButton text={terminalCommands} label="Copy commands" />
