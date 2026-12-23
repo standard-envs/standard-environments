@@ -436,6 +436,7 @@ async def test_regrade_stages_the_verifier_and_pins_its_judge(
         task_archive_digests=[team.task_digest],
         source_job_id=source,
         source_output_digest=retained,
+        extra_env={"REWARDKIT_JUDGE": "codex"},
         harbor_job_config={
             "tasks": [{"path": f"cas:{team.task_digest}"}],
             "source_jobs": [
@@ -510,7 +511,10 @@ async def test_regrade_stages_the_verifier_and_pins_its_judge(
     assert not any(c.args[:2] == ("buildx", "build") for c in builds.await_args_list)
     [request] = written
     assert request["team_regrade"] == data["team_regrade"]
-    assert request["judge_cli_env"]["DISABLE_AUTOUPDATER"] == "1"
+    env, row = request["judge_cli_env"], pinned_cli("codex")
+    assert row is not None and env["REWARDKIT_JUDGE_MIN_VERSION"] == row.version
+    assert "x86_64" in json.loads(env["REWARDKIT_JUDGE_MIN_ARTIFACTS"])
+    assert env["DISABLE_AUTOUPDATER"] == "1"
     assert "image_id" not in request and "team_execution" not in request
 
 

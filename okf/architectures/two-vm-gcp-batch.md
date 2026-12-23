@@ -1495,10 +1495,11 @@ digest cannot appear in the manifest's image map as a pin on either side.
 
 The VM stages the egress sidecar and pulls the operator separately.
 Once the task image is built, `run_phase` also stages the approved
-`verifier_images`. A regrade builds no task image and stages them too. It pulls each one by digest and tags it with the name
-the verifier's Dockerfile uses, such as `ge-verifier:0.4.7`. A failed pull
-or tag ends the phase before the operator container exists. A name that
-already contains a digest is pulled but gets no tag.
+`verifier_images`. A regrade builds no task image and stages them too.
+It pulls each one by digest and tags it with the name the verifier's
+Dockerfile uses, such as `ge-verifier:0.4.7`. A failed pull or tag ends
+the phase before the operator container exists. A name that already
+contains a digest is pulled but gets no tag.
 The source builder keeps any registry token on the VM. The operator
 receives the local task image ID, verifier pins and selectors in
 `request.json` alongside the resolved contract. Its `judge_cli_env` holds the
@@ -1530,7 +1531,8 @@ For [ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md),
 `JobSpec.team_execution` supplies a frozen roster count and optional operator
 requests. Batch can calculate the shape for one matching task and trial.
 With no installed operator, a fresh submission stops before manifest and
-secret writes. An existing handle can still be adopted. The Bespoke runner below keeps its own formula.
+secret writes. An existing handle can still be adopted. The Bespoke
+runner below keeps its own formula.
 
 An absent environment Compose file adds no services. For a hosted team,
 a failed bundle read, an unparseable Compose file or an unreadable declared
