@@ -37464,6 +37464,210 @@
         "title": "WorkflowCredentialsRead",
         "type": "object"
       },
+      "WorkflowEventDelivery": {
+        "description": "How far the app has come with telling the refinement service of an event.",
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "next_attempt_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Attempt At"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "retrying",
+              "delivered",
+              "refused"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "attempts",
+          "next_attempt_at",
+          "delivered_at",
+          "problem"
+        ],
+        "title": "WorkflowEventDelivery",
+        "type": "object"
+      },
+      "WorkflowEventRead": {
+        "description": "One event; no result means that the service has no record of it, unless the\npage's `results` is `unavailable`.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/WorkflowEventDelivery"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "event",
+            "title": "Kind",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowEventResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run": {
+            "$ref": "#/components/schemas/WorkflowEventRun"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "at",
+          "run",
+          "delivery",
+          "result"
+        ],
+        "title": "WorkflowEventRead",
+        "type": "object"
+      },
+      "WorkflowEventResult": {
+        "description": "What the refinement service says came of an event by now.",
+        "properties": {
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "round": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "summary",
+          "round"
+        ],
+        "title": "WorkflowEventResult",
+        "type": "object"
+      },
+      "WorkflowEventRun": {
+        "description": "The run an event ended.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "lane",
+          "name"
+        ],
+        "title": "WorkflowEventRun",
+        "type": "object"
+      },
+      "WorkflowEventsRead": {
+        "description": "A page of a workflow's events, newest first, and the event to ask on after.",
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEventRead"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "results": {
+            "enum": [
+              "ok",
+              "unavailable"
+            ],
+            "title": "Results",
+            "type": "string"
+          }
+        },
+        "required": [
+          "events",
+          "next",
+          "results"
+        ],
+        "title": "WorkflowEventsRead",
+        "type": "object"
+      },
       "WorkflowGatewayCost": {
         "description": "Recorded spend on the opening key and the number of calls with a price.",
         "properties": {
@@ -53559,7 +53763,7 @@
     },
     "/refinement/workflows/{workflow_id}/events": {
       "get": {
-        "description": "A page of the service's events: those older than the event *before*, as many as\nthe service chooses when *limit* is absent.",
+        "description": "Up to 50 events older than the event *before*: those of runs with *run* in their\nlane or name, with that *outcome*, `from` one time on and before another.",
         "operationId": "listRefinementEvents",
         "parameters": [
           {
@@ -53591,20 +53795,71 @@
           },
           {
             "in": "query",
-            "name": "limit",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Run",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "maximum": 9223372036854775807,
-                  "minimum": 1,
-                  "type": "integer"
+                  "enum": [
+                    "not_delivered",
+                    "refused",
+                    "started",
+                    "waiting",
+                    "waiting_for_group",
+                    "workflow_off",
+                    "failed"
+                  ],
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "title": "Limit"
+              "title": "Outcome"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
             }
           }
         ],
@@ -53613,9 +53868,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Listrefinementevents",
-                  "type": "object"
+                  "$ref": "#/components/schemas/WorkflowEventsRead"
                 }
               }
             },
@@ -53638,7 +53891,7 @@
             "description": "Refinement is unavailable"
           }
         },
-        "summary": "One workflow's refinement events, newest first",
+        "summary": "One workflow's run-ended events and what came of each, newest first",
         "tags": [
           "refinement"
         ]

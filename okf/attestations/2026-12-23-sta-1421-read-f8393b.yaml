@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "claude/sta-1421-read"
+  at: "2026-12-23T20:21:26.475477Z"
+  kind: reread
+  status: pass
+  method: "Read the whole body, then decision 12 and the last two consequences again after the last edit, against workflow_events.py and test_workflow_events.py. Decisions 1 to 11 were read and not checked against the worker's or the end route's code."
+  details: "Decision 12: a workflow's event log is the app's rows in the app's order, and the service adds what came of each; the log of calls is named as such."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1421-read"
+  at: "2026-12-23T20:21:29.494767Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs on GET /refinement/workflows, its {id} and its events against routers/refinement.py, refinement_service.py and workflow_events.py, and ran the event route on a scratch Postgres against the service's code. The rest was not read again."
+  details: "Two routes pass on the service's documents; the events route is the app's own list with the service's results."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1421-read"
+  at: "2026-12-23T20:21:32.648233Z"
+  kind: reread
+  status: pass
+  method: "Read the refinement sentences against a fresh pnpm rest-inventory:check and a search of web/src for the events path. The rest was not read again."
+  details: "The events operation is the app's own event log and stays api-read; no page calls it."
