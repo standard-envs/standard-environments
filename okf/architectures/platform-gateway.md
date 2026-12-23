@@ -572,8 +572,8 @@ and reads `api_base`, `catalog_path` and `litellm_provider` from its provider's
 such row: `https://api.deepseek.com`, `/models`, litellm's native `deepseek`
 provider, and two models recorded live on 2026-09-22 (`deepseek-flash`,
 `deepseek-v4-pro`) priced at DeepSeek's published peak rates, since its
-`/models` lists no prices. Both rows were re-read on 2026-11-17 against DeepSeek's
-pricing page: all six figures match, and `verified_on` is 2026-11-17.
+`/models` lists no prices. Both rows were re-read on 2026-12-23 against DeepSeek's
+pricing page: all six figures match, and `verified_on` is 2026-12-23.
 Gradiated is the third (STA-1082, 2026-12-18): `https://api.gradiated.com/v1`,
 `/models`, litellm's `openai` provider, so a saved key rides the existing
 `ge-sk-openai` entry with no gateway config change. Its row carries no static

@@ -1,0 +1,7 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/deepseek-price-expired"
+  at: "2026-12-23T19:28:39.597149Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph '460: the user-funded route belongs to a LITELLM_BYOK provider row' against the deepseek row in model_providers.py and provider_upstreams.py, and DeepSeek's pricing page fetched 2026-12-23 (six peak figures and two model names match the row). The rest of the note was not re-read."
+  details: "The DeepSeek rows' re-read date moved from 2026-11-17 to 2026-12-23; no figure changed."
