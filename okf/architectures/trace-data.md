@@ -203,9 +203,9 @@ Without another hook, the owner can end the run on the page.
 `status` reports the sources of the workflow ID, API address, seat, key and
 sending state without printing keys or contacting the server. It warns about
 group or other read permission on a file with a key. Use `--cli` on `status`
-to select one CLI or on `done` to disambiguate connections.
-It shows sending off during an open interval or if the user's workflow
-key is absent. It reads the connected workflow and its saved session
+to select one CLI or on `done` and `pull` to disambiguate connections.
+It shows sending off during an open interval or when the endpoint cannot be
+used (no key, signed out, invalid address or address mismatch). It reads the connected workflow and its saved session
 batch and error state, and notes when the active `SE_WORKFLOW_RUN` is ended.
 `done` selects the run by
 `SE_WORKFLOW_RUN`, the calling CLI session's env var (`WorkflowCli.session_env_vars`:

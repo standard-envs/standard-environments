@@ -1331,6 +1331,7 @@ def _grok_turns(raw: Any) -> list[GrokTurnEntry]:
         if (
             isinstance(item, list)
             and len(item) in (3, 4)
+            and item[0] is not None
             and (
                 item[2] is None
                 or (isinstance(item[2], (int, float)) and not isinstance(item[2], bool))
@@ -1596,7 +1597,8 @@ def _grok_read_group(
     if cut is not None:
         lead.save()
         _grok_confirm_steps(lead, data[previous : row["offset"]])
-    return [(lead, data[row["offset"] - start :])]
+    stop = lead.read_through - start if lead.read_through is not None else None
+    return [(lead, data[row["offset"] - start : stop])]
 
 
 def _grok_matched_turns(

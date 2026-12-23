@@ -518,6 +518,8 @@ def _pick_group(
     unknown: bool = False,
 ) -> EndTarget:
     """Require a single run group, returning its EndTarget or refusing with a list."""
+    from ge_cli import _push
+
     if not groups:
         raise _push.PushRefused("no run to end")
     if len(groups) > 1 or unknown:

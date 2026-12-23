@@ -66,6 +66,7 @@ def _session(
             last_step_id=0,
             **Session.INITIAL_CURSOR,
         )
+        row.update(offset=start_offset, start_offset=start_offset)
     return Session(path, file, root, row, folder=folder)
 
 
@@ -111,31 +112,6 @@ def _load_meta(
         meta["file"] = str(accepted.file)
     meta["root"] = str(accepted.root)
     return meta
-
-
-def _send_one(
-    active: Session,
-    target: Destination,
-    data: bytes,
-    *,
-    boundary: int | None,
-    force: bool,
-    batches: list[list[str]],
-    end_child: bool,
-    end_on_force: bool = True,
-) -> tuple[bool, bool]:
-    """Send one session's unread bytes and optionally end it."""
-    finished = False
-    with active.record_refusal():
-        active.send(target, data, final_at=boundary, force=force, batches=batches)
-        finished = boundary is not None and active.row["offset"] >= boundary
-    ended = False
-    if end_child and active.started and (finished or (force and end_on_force)):
-        with active.record_refusal():
-            active.end(target)
-            active.save(ended=True)
-            ended = True
-    return finished, ended
 
 
 def _flush_end_pending(
@@ -277,6 +253,8 @@ def _flush(
                 child.path = checkpoint(child.root, child.file, name, run).path
             group.append((child, data))
 
+    group = _parents_first(group)
+    rows = {active.row["session"]: active.row for active, _ in group}
     stopped = dict(row.get("stopped", {}))
     for active, data in group:
         name = active.row["session"]
@@ -288,18 +266,37 @@ def _flush(
     try:
         for active, data in group:
             name = active.row["session"]
-            if target.cli.prepare_read is not None:
-                data = target.cli.prepare_read(lead, active, target, data)
-            finished, _ = _send_one(
-                active,
-                replace(target, run=_run_dict(active.row)),
-                data,
-                boundary=None if active.cutting else stopped.get(name),
-                force=active.cutting or ending,
-                batches=batches,
-                end_child=active is not lead,
-                end_on_force=named or active.row["run"] != row["run"],
-            )
+            boundary = None if active.cutting else stopped.get(name)
+            destination = replace(target, run=_run_dict(active.row))
+            finished = False
+            with active.record_refusal():
+                data = active.reset_history(destination, data)
+                parent = active.row.get("parent_session")
+                turns = (rows.get(parent, {}).get("carried") or {}).get("turns")
+                if turns is None and parent and target.periods.boundaries:
+                    # No hook named its log, or its first batch was refused.
+                    turns = []
+                active.parent_turns = turns
+                if target.cli.prepare_read is not None:
+                    data = target.cli.prepare_read(lead, active, target, data)
+                active.send(
+                    destination,
+                    data,
+                    final_at=boundary,
+                    force=active.cutting or ending,
+                    batches=batches,
+                )
+                finished = boundary is not None and active.row["offset"] >= boundary
+            if (
+                active is not lead
+                and active.started
+                and (
+                    finished or (ending and (named or active.row["run"] != row["run"]))
+                )
+            ):
+                with active.record_refusal():
+                    active.end(destination)
+                    active.save(ended=True)
             if finished:
                 stopped.pop(name, None)
     except UploadFailed:
@@ -330,7 +327,11 @@ def _flush(
 
 
 def _cut_and_flush(
-    meta_path: Path, meta: dict[str, Any], lead: Session, target: Destination, batches: list[list[str]]
+    meta_path: Path,
+    meta: dict[str, Any],
+    lead: Session,
+    target: Destination,
+    batches: list[list[str]],
 ) -> None:
     """Cut at the next prompt after `done` and flush the group."""
     from ge_cli import _workflow_state as state
@@ -387,14 +388,17 @@ def _cut_and_flush(
                 folder=lead.folder,
             )
             new_lead.earlier = lead.earlier
-            keys = ("saved", "antigravity_idle", "reset", "interval", "fork_cutoff")
+            keys = (
+                "saved",
+                "antigravity_idle",
+                "reset",
+                "interval",
+                "fork_cutoff",
+                "turns",
+                "grok_marks",
+                "grok_stops",
+            )
             carry = {k: lead.row[k] for k in keys if k in lead.row}
-            if isinstance(turns := lead.row.get("turns"), list):
-                carry["turns"] = [
-                    e
-                    for e in turns
-                    if isinstance(e, list) and len(e) == 3 and e[0] >= split_at
-                ]
             new_lead.save(
                 carried=lead.row.get("carried"),
                 files=lead.row.get("files", {}),
@@ -476,12 +480,12 @@ def _take_wakes(
         elif kind == "SubagentStop" and isinstance(event["agent"], str):
             stopped[event["agent"]] = None
     if adapter.peek_wake is not None:
-         seen = set(wakes)
-         for wake, event in zip(after, after_events, strict=True):
-             if wake not in seen:
-                 adapter.peek_wake(lead, event)
-     lead.save(stopped=stopped)
-     state.write_state(meta_path, meta)
+        seen = set(wakes)
+        for wake, event in zip(after, after_events, strict=True):
+            if wake not in seen:
+                adapter.peek_wake(lead, event)
+    lead.save(stopped=stopped)
+    state.write_state(meta_path, meta)
     for wake in wakes:
         wake.unlink()
     return batches if send else None

@@ -535,7 +535,9 @@ def done(cli: str | None = None) -> None:
                     meta["end_pending"].remove(target.run)
                 state.write_state(path, dict(meta, done=True))
         try:
-            returned_run_id = UUID(response.json().get("run_id")) if status == 200 else None
+            returned_run_id = (
+                UUID(response.json().get("run_id")) if status == 200 else None
+            )
         except (AttributeError, TypeError, ValueError):
             returned_run_id = None
     except (_push.PushRefused, OSError) as exc:
