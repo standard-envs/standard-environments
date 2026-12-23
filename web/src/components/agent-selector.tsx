@@ -1612,6 +1612,8 @@ export function AgentSelector({
           const listingStalled =
             listedCatalog?.reason === "listing" && Boolean(rosterAgent.listingWait?.stalled);
           // A rejected read of the picked key's list leaves a card list that cannot judge: say so (STA-872).
+          // Review (this hides the stale list's own reason), shown intended: STA-872 asks for the failed
+          // read to be said, and the key's partial card list holds no models whose reasons this could hide.
           const listRead = activeByokRoute?.credentialId ? listingRecords.get(activeByokRoute.credentialId) : undefined;
           const unreadList = listRead && !listRead.listing && !listRead.rosterRecovered && activeByokRoute &&
             (ownKeyListPartial(activeByokRoute) || ownKeyRouteUnread(activeByokRoute))
