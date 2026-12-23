@@ -104,6 +104,7 @@ from ge_core.credentials.oauth_refresh import (
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     team_cli_route,
+    team_owner_route,
 )
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -1432,6 +1433,32 @@ def seat_gateway_model(
     return row, model_id, protocol
 
 
+def owner_seat_route(binding: Mapping[str, Any]) -> dict[str, Any]:
+    """The route columns a seat with no saved key takes from its frozen *binding*: the
+    gateway serves its model from the entry an ordinary run's key names."""
+    route = team_owner_route(binding["harness"], binding["model"])
+    provider = route.catalog_provider.credential_provider
+    protocol = PINNED_HARNESS_PROVIDER_SUPPORT[route.harness].gateway_protocol
+    if (
+        binding["route"] != route.mode
+        or binding["kind"] is not None
+        or provider is None
+        or binding["provider"] != provider.value
+        or binding["protocol"] != route.protocol
+        or protocol not in GATEWAY_PROTOCOL_DEFINITIONS
+        or not binding.get("entry")
+    ):
+        raise ValueError("the seat has no matching gateway route")
+    return {
+        "credential_id": None,
+        "provider": provider,
+        "model": binding["model"],
+        "protocol": protocol.value,
+        "upstream_model": binding["model"],
+        "deployment_alias": binding["entry"],
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class SeatGateway:
     """Gateway and catalog reads shared by one team submission or agent retry."""
@@ -1439,15 +1466,33 @@ class SeatGateway:
     lifecycle: GatewayRouteLifecycle | None
     catalogs: ModelCatalogService | None
     admission: ModelAdmission | None
+    #: Whether saved keys may go through the gateway; a seat with none needs no switch.
+    own_keys: bool = True
 
     async def freeze(
         self, session: AsyncSession, seat: JobSeatCredential
     ) -> PluginRunGatewayRoute | None:
-        """Price a BYOK seat under its own role, leaving other transports alone."""
+        """Freeze a gateway seat under its own role, leaving other transports alone;
+        only a saved key's route is priced here."""
         binding = seat.binding
         if not binding or binding.get("route") != "byok":
             return None
-        if self.lifecycle is None or self.catalogs is None:
+        role = seat_role(seat.seat_name)
+        route_id = role_route_id(seat.job_id, role)
+        if seat.credential_id is None:
+            if self.lifecycle is None:
+                raise JobSubmissionRefused("LiteLLM gateway is not configured")
+            return PluginRunGatewayRoute(
+                run_id=seat.job_id,
+                role=role,
+                route_id=route_id,
+                gateway_id=self.lifecycle.gateway_id,
+                key_alias=f"ge-job-{route_id}",
+                cli_model=seat_model_alias(route_id),
+                secret_ref=self.lifecycle.secret_ref(route_id),
+                **owner_seat_route(binding),
+            )
+        if self.lifecycle is None or self.catalogs is None or not self.own_keys:
             raise JobSubmissionRefused(_NO_GATEWAY)
         key = await session.get(UserCredential, seat.credential_id)
         if key is None:
@@ -1461,7 +1506,6 @@ class SeatGateway:
             model_id=model_id,
             admission=self.admission,
         )
-        role = seat_role(seat.seat_name)
         return _own_key_route(
             self.lifecycle,
             row,
@@ -1470,7 +1514,7 @@ class SeatGateway:
             run_id=seat.job_id,
             role=role,
             model_id=model_id,
-            served_model=seat_model_alias(role_route_id(seat.job_id, role)),
+            served_model=seat_model_alias(route_id),
             protocol=protocol,
         )
 

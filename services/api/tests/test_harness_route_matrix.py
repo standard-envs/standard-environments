@@ -17,8 +17,10 @@ from ge_api.adapters.harbor_roster import (
     credential_requirement_for_agent,
     routes_openrouter_model,
 )
+from ge_api.services.plugin_runs import owner_seat_route
 from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.models.model_providers import PROXY_PROVIDERS, litellm_byok_provider
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_cli_core.team import SeatCredential
 from ge_core.cli_listing import listing_provider_id, listing_row
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
@@ -33,6 +35,7 @@ from ge_core.harbor.provider_support import (
     resolve_team_seat,
     supports_proxy,
     team_cli_route,
+    team_owner_route,
 )
 from ge_core.models.agent_roster import (
     HarnessRoutingClass,
@@ -443,3 +446,38 @@ def test_a_team_seat_refuses_nothing_an_ordinary_run_takes(
         if (why := _team_refusal(harness, provider, kind))
     }
     assert refused == set()
+
+
+@pytest.mark.usefixtures("_litellm_loaded")
+@pytest.mark.parametrize("harness", PINNED_HARNESS_PROVIDER_SUPPORT)
+def test_an_owner_paid_seat_takes_every_route_an_ordinary_run_does(
+    harness: str, registry_view: HarnessRegistryView
+) -> None:
+    """Every platform provider's model and a self-hosted one that an ordinary gateway
+    run of *harness* takes runs a seat of it, on the same protocol."""
+    # OpenRouter's own names carry their maker, and the other rows' need none.
+    models = ["openrouter/maker/m", "cheaperinference/m", "deepseek/m"]
+    assert {model.partition("/")[0] for model in models} == {
+        *PLATFORM_GATEWAY_PROVIDERS
+    }
+    for model in (*models, "self-hosted/m"):
+        try:
+            plan = registry_view.gateway_smoke_plan(harness, model)
+        except ValueError:
+            continue
+        route = team_owner_route(harness, model)
+        provider = route.catalog_provider.credential_provider
+        assert provider is not None
+        columns = owner_seat_route(
+            {
+                "provider": provider.value,
+                "kind": None,
+                "route": route.mode,
+                "protocol": route.protocol,
+                "harness": route.harness,
+                "model": model,
+                "entry": model,
+            }
+        )
+        assert columns["protocol"] == plan.protocol.value
+        assert provider.value == model.partition("/")[0].replace("-", "_")

@@ -1,0 +1,81 @@
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:08.364096Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked the new section, the admission bullet and the label sentence against _owner_binding, _gateway_intent, admit and require_seat_bindings in team_submission.py, owner_seat_route and freeze in plugin_runs.py, team_owner_route in provider_support.py, activate_gateway, JobSpec.credential_source and _team_gateway_activation in the worker. The proxy, regrade and hub sections were read but not checked again."
+  details: "Seats with no saved credential, the owner_keys label and its mixed-team limit."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:25.505457Z"
+  kind: reread
+  status: pass
+  method: "Read the team launch passage from 'A launch is also refused when' to the end of 'One team job outside a run group' against admit, _owner_binding, require_seat_bindings and require_retry_seats in team_submission.py, freeze in plugin_runs.py and the worker's credential source. The rest of the note was not re-read."
+  details: "Gateway seats with no saved key: admission, retry and the owner_keys label."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:28.216148Z"
+  kind: reread
+  status: pass
+  method: "Read 'Owner-only platform spend' and 'Hosted team seat keys' against owner_key_spend.py, gateway_activation.py, plugin_runs.py freeze and owner_seat_route, and _team_gateway_activation in the worker. The cleanup and settlement paragraphs were read but not checked again. The rest of the note was not re-read."
+  details: "Hosted team seat keys: seats with no saved key; how the owner rule counts a team seat."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:30.938860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, gateway seat, job_seat_cred, seat's credential, owner_keys and owner-paid; no hits. Not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:30.938860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, gateway seat, job_seat_cred, seat's credential, owner_keys and owner-paid; no hits. Not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:30.938860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, gateway seat, job_seat_cred, seat's credential, owner_keys and owner-paid; no hits. Not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:30.938860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, gateway seat, job_seat_cred, seat's credential, owner_keys and owner-paid; no hits. Not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:30.938860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, gateway seat, job_seat_cred, seat's credential, owner_keys and owner-paid; no hits. Not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:33.598256Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the custom-benchmarks guide changed. Searched the body for custom-benchmarks and team; no hit names the team-launch paragraph this diff changes. Not re-read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:36.317475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because owner_key_spend.py changed. Searched the body for spend, self-hosted, team seat and owner's key; read lines 221-225, whose rule for gateway team seats this diff keeps and makes true of a self-hosted model's own name. Not otherwise re-read."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:39.189378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because owner_key_spend.py changed. Searched each body for spend, self-hosted, team seat and owner's key; the hits state who may spend the owner's keys, which this diff does not change. Not re-read."
+- note: "okf/adrs/adr-0051-open-self-signup.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:39.189378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because owner_key_spend.py changed. Searched each body for spend, self-hosted, team seat and owner's key; the hits state who may spend the owner's keys, which this diff does not change. Not re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:39:39.189378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because owner_key_spend.py changed. Searched each body for spend, self-hosted, team seat and owner's key; the hits state who may spend the owner's keys, which this diff does not change. Not re-read."

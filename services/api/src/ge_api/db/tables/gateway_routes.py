@@ -414,12 +414,13 @@ class PluginRunGatewayRoute(Base):
     protocol: Mapped[str] = mapped_column(sa.Text, nullable=False)
     token_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
-    credential_id: Mapped[UUID] = mapped_column(
+    #: NULL only on a team seat the platform's gateway serves with no saved key, whose
+    #: `credential_secret_ref` and `catalog_observed_at` are NULL with it.
+    credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("user_credentials.credential_id", ondelete="RESTRICT"),
-        nullable=False,
     )
-    credential_secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    credential_secret_ref: Mapped[str | None] = mapped_column(sa.Text)
     provider: Mapped[CredentialProvider] = mapped_column(
         pg_enum(CredentialProvider, "credential_provider"), nullable=False
     )
@@ -435,7 +436,7 @@ class PluginRunGatewayRoute(Base):
         sa.Boolean, nullable=False, default=False, server_default=sa.false()
     )
     catalog_endpoint: Mapped[str | None] = mapped_column(sa.Text)
-    catalog_observed_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    catalog_observed_at: Mapped[datetime | None] = mapped_column(Timestamp)
     created_at: Mapped[datetime] = created_at()
     released_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: When the run holding the key ended; ended but not released is a revoke the

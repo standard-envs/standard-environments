@@ -236,7 +236,7 @@ class JobTeamSeat(Base):
 
 
 class JobSeatCredential(Base):
-    """One credential bound to one named seat of a team-harness job."""
+    """What one model seat of a team-harness job runs on: its key and binding."""
 
     __tablename__ = "job_seat_credentials"
     __table_args__ = (
@@ -260,10 +260,10 @@ class JobSeatCredential(Base):
     seat_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     #: What the seat was admitted to run on this key (STA-1073); never a secret.
     binding: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
-    credential_id: Mapped[UUID] = mapped_column(
+    #: NULL when the platform's gateway serves the seat with no saved key.
+    credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("user_credentials.credential_id", ondelete="CASCADE"),
-        nullable=False,
         index=True,
     )
     created_at: Mapped[datetime] = created_at()

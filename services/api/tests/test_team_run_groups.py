@@ -42,9 +42,9 @@ from ge_api.schemas import (
     RunGroupLaunchRequest,
     RunGroupSubmitRequest,
 )
+from ge_api.services import endpoints, run_groups, team_submission
 from ge_api.services import jobs as jobs_service
 from ge_api.services import run_group_retries as retries
-from ge_api.services import run_groups, team_submission
 from ge_api.services.credentials import CredentialNotFound, CredentialUnusable
 from ge_api.services.owner_key_spend import group_spends_owner_keys
 from ge_api.services.run_group_lanes import EXECUTION_LANES, team_lane_refusal
@@ -787,11 +787,12 @@ class RetrySession(Recorder):
             for clause in statement.whereclause.get_children()
             if hasattr(getattr(clause, "right", None), "value")
         } or {statement.whereclause.left.name: statement.whereclause.right.value}
+        keyed = "credential_id IS NOT NULL" in str(statement.whereclause)
         return [
             row
             for row in self.launch.of(kind)
             if all(getattr(row, name) == value for name, value in wanted.items())
-            and getattr(row, "credential_id", True) is not None
+            and not (keyed and row.credential_id is None)
         ]
 
 
@@ -946,6 +947,72 @@ async def test_a_retry_refuses_a_seat_whose_model_its_key_dropped(
     del listed["openai"]["sol"]
     with pytest.raises(retries.RunGroupCredentialRefused, match="seat 'worker-1': "):
         await _retry(monkeypatch, grid, slot, operator=False)
+
+
+@pytest.mark.parametrize("trace", ["target only", "grant only", "both"])
+async def test_a_group_retry_never_gives_a_deleted_keys_seat_to_the_owner(
+    monkeypatch: pytest.MonkeyPatch, grid: Any, trace: str
+) -> None:
+    """The operator's own retry is refused too when a seat's saved key is gone from its
+    target, its grant or both: the frozen binding says a key paid."""
+    launch, _, _ = grid
+    slot = launch.of(RunGroupAttemptSlot)[0]
+    for kind, kept in (
+        (RunGroupTeamTargetSeat, "grant only"),
+        (JobSeatCredential, "target only"),
+    ):
+        for row in launch.of(kind):
+            if row.seat_name == "lead" and trace != kept:
+                row.credential_id = None
+    for seat in launch.of(JobTeamSeat):
+        if seat.seat_name == "lead":
+            seat.gateway = "litellm"
+    with pytest.raises(
+        retries.RunGroupCredentialRefused, match="seat 'lead': .*credential is gone"
+    ):
+        await _retry(monkeypatch, grid, slot, operator=True)
+
+
+async def test_a_group_retry_keeps_an_owner_paid_seat_on_its_entry(
+    monkeypatch: pytest.MonkeyPatch, grid: Any
+) -> None:
+    """A seat launched with no saved key freezes a new route on the same entry, once
+    the submitter's endpoint is asked whether it still serves the model."""
+    launch, _, _ = grid
+    slot = launch.of(RunGroupAttemptSlot)[0]
+    entry = "sh-0a1b2c3d-qwen2.5-7b-instruct"
+    binding = {
+        "provider": "self_hosted",
+        "kind": None,
+        "route": "byok",
+        "protocol": "responses",
+        "harness": "codex",
+        "version": "9.9.9",
+        "model": "self-hosted/qwen2.5-7b-instruct",
+        "effort": None,
+        "entry": entry,
+    }
+    for kind in (RunGroupTeamTargetSeat, JobSeatCredential):
+        for row in launch.of(kind):
+            if row.seat_name == "lead":
+                row.credential_id = None
+                row.binding = binding
+    asked = AsyncMock(
+        return_value={
+            entry: MagicMock(requires_quantization=False, copied_over_budget=False)
+        }
+    )
+    monkeypatch.setattr(endpoints, "owned_alias_facts", asked)
+    context = _keyed(monkeypatch)
+    context.services.gateway_route_lifecycle = SimpleNamespace(
+        gateway_id="gateway", secret_ref=lambda route_id: f"vault/{route_id}"
+    )
+    session = await _retry(monkeypatch, grid, slot, operator=False, context=context)
+    [route] = session.of(PluginRunGatewayRoute)
+    assert (route.credential_id, route.deployment_alias) == (None, entry)
+    assert asked.await_args is not None
+    assert asked.await_args.kwargs["user_id"] == "alice"
+    assert asked.await_args.kwargs["aliases"] == {entry}
 
 
 async def test_a_group_retry_checks_its_judge_again(

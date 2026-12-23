@@ -431,15 +431,15 @@ class JobSpec(BaseModel):
         direction to be wrong in.
         """
         if self.team_roles is not None and self.team_roles.seats:
-            # One tier per job. R24 puts sign-ins first, and every other hosted
-            # model seat spends a saved API key or proxy, including gateway seats.
+            # One tier per job. R24 puts sign-ins first, then a saved API key or proxy;
+            # the caller names the owner's keys only when they pay for every model seat.
             if any(
                 seat.credential is not None
                 and seat.credential.source is CredentialSource.BYO_OAUTH
                 for seat in self.team_roles.seats.values()
             ):
                 return CredentialSource.BYO_OAUTH
-            return CredentialSource.BYO_API_KEY
+            return self.gateway_credential_source or CredentialSource.BYO_API_KEY
         if self.credential is not None:
             return self.credential.source
         if self.gateway_credential_source is not None:

@@ -366,6 +366,7 @@ from ge_core.harbor.local_image_staging import LocalImageUnavailable
 from ge_core.harbor.provider_support import (
     proxy_launch,
     team_cli_route,
+    team_owner_route,
     team_seat_run,
 )
 from ge_core.harbor.regrade_policy import (
@@ -1134,6 +1135,11 @@ def _team_route_pricing(
     return None
 
 
+def _saved_keys(seats: Sequence[JobSeatCredential]) -> set[UUID]:
+    """The saved keys these seats spend; a seat on the platform's gateway has none."""
+    return {seat.credential_id for seat in seats if seat.credential_id is not None}
+
+
 class JobService:
     """Owns the lifecycle of every job this worker is responsible for."""
 
@@ -1543,7 +1549,7 @@ class JobService:
         )
 
     async def _resolve_team_route_pricing(
-        self, row: JobGatewayRoute
+        self, row: JobGatewayRoute | PluginRunGatewayRoute
     ) -> dict[str, float] | None:
         """Return USD-per-1M-token rates for a team route from row or catalog."""
         direct = _team_route_pricing(row)
@@ -1698,7 +1704,10 @@ class JobService:
                     replace(
                         runtime,
                         protocol=GatewayProtocol(route.protocol),
-                        model_pricing=_team_route_pricing(route),
+                        # A saved key's price was frozen; the platform's is read now.
+                        model_pricing=_team_route_pricing(route)
+                        if route.credential_id is not None
+                        else await self._resolve_team_route_pricing(route),
                     ),
                 )
             yield runtimes
@@ -1780,13 +1789,18 @@ class JobService:
                 raise CredentialUnusable("team grants do not match the frozen lineup")
 
         await self._refresh_bound_sign_ins(
-            session, job, bindings, owner, {s.credential_id for s in seats}
+            session, job, bindings, owner, _saved_keys(seats)
         )
         materials: dict[str, TeamSeatPayload] = {}
         logins: dict[UUID, CredentialMaterial] = {}
         for seat in seats:
-            key = await session.get(UserCredential, seat.credential_id)
             binding = seat.binding
+            if seat.credential_id is None:
+                # The platform pays: activation checks this binding before any key.
+                if not binding or binding.get("route") != "byok" or binding.get("kind"):
+                    raise CredentialUnusable("team seat credential unavailable")
+                continue
+            key = await session.get(UserCredential, seat.credential_id)
             if not key or not binding or key.user_id != owner:
                 raise CredentialUnusable("team seat credential unavailable")
             route = team_cli_route(roster[seat.seat_name].cli, key.provider, key.kind)
@@ -1905,10 +1919,14 @@ class JobService:
         row = await session.get(JobTeamSeat, (seat.job_id, seat.seat_name))
         binding = seat.binding
         assert row is not None and binding is not None
-        route = team_cli_route(
-            binding["harness"],
-            CredentialProvider(binding["provider"]),
-            CredentialKind(binding["kind"]),
+        route = (
+            team_cli_route(
+                binding["harness"],
+                CredentialProvider(binding["provider"]),
+                CredentialKind(binding["kind"]),
+            )
+            if seat.credential_id is not None
+            else team_owner_route(binding["harness"], binding["model"])
         )
         version = row.harness_version
         digests: dict[str, str] = {}
@@ -3637,6 +3655,8 @@ class JobService:
             gateway_credential_source=(
                 CredentialSource.BYO_API_KEY
                 if job.gateway_route is not None and job.gateway_route.is_byok
+                else CredentialSource.OWNER_KEYS
+                if seat_grants and not _saved_keys(seat_grants)
                 else None
             ),
             # Non-secret selectors like `REWARDKIT_JUDGE`. Submission validates
@@ -3683,7 +3703,7 @@ class JobService:
                 return job
             # Finish the registry check before activation takes credential row locks.
             injection_ids = set(task_secret_ids)
-            injection_ids.update(s.credential_id for s in seat_grants)
+            injection_ids.update(_saved_keys(seat_grants))
             if team_job and gateway_judge_credential is not None:
                 injection_ids.add(gateway_judge_credential)
             await self._capture_log_redaction_context(session, job, spec, injection_ids)

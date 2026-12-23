@@ -9,6 +9,7 @@ from typing import Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSeatCredential, PluginRunGatewayRoute, UserCredential
@@ -17,7 +18,11 @@ from ge_api.services.credentials import resolve_gateway_api_key
 from ge_api.services.gateway_cleanup import discard_secret, request_gateway_cleanup
 from ge_api.services.gateway_login_models import ensure_login_model
 from ge_api.services.jobs import JobSubmissionRefused, admit_own_key_price
-from ge_api.services.plugin_runs import route_price, seat_gateway_model
+from ge_api.services.plugin_runs import (
+    owner_seat_route,
+    route_price,
+    seat_gateway_model,
+)
 from ge_cli_core.models.model_shapes import login_deployment_alias
 from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -70,18 +75,31 @@ def _check_seat_route(
     lifecycle: GatewayRouteLifecycle,
     seat: JobSeatCredential,
     route: PluginRunGatewayRoute,
-    credential: UserCredential,
+    credential: UserCredential | None,
 ) -> None:
-    """Check the immutable seat, model and gateway identities before touching a key."""
+    """Check the immutable seat, model, payer and gateway before touching a key."""
     role = seat_role(seat.seat_name)
     route_id = role_route_id(seat.job_id, role)
     binding = seat.binding
     assert binding is not None
     try:
-        row, model_id, protocol = seat_gateway_model(binding, credential)
+        if credential is None:
+            frozen = owner_seat_route(binding)
+        else:
+            row, model_id, protocol = seat_gateway_model(binding, credential)
+            upstream = upstream_name(row, model_id)
+            frozen = {
+                "credential_id": credential.credential_id,
+                "provider": credential.provider,
+                "model": binding["model"],
+                "protocol": protocol.value,
+                "upstream_model": upstream,
+                "deployment_alias": login_deployment_alias(
+                    credential.credential_id, upstream
+                ),
+            }
     except ValueError as exc:
         raise PluginRunUnavailable(str(exc)) from exc
-    upstream = upstream_name(row, model_id)
     if (
         route.run_id != seat.job_id
         or route.role != role
@@ -89,13 +107,8 @@ def _check_seat_route(
         or route.key_alias != f"ge-job-{route_id}"
         or route.secret_ref != lifecycle.secret_ref(route_id)
         or route.credential_id != seat.credential_id
-        or route.provider != credential.provider
-        or route.model != binding["model"]
         or route.cli_model != seat_model_alias(route_id)
-        or route.protocol != protocol.value
-        or route.upstream_model != upstream
-        or route.deployment_alias
-        != login_deployment_alias(seat.credential_id, upstream)
+        or any(getattr(route, name) != value for name, value in frozen.items())
         or route.ended_at is not None
         or route.released_at is not None
     ):
@@ -162,6 +175,40 @@ async def undo_seat_activation(
     await session.commit()
 
 
+async def _saved_key(
+    deps: ActivationDeps,
+    lifecycle: GatewayRouteLifecycle,
+    session: AsyncSession,
+    route: PluginRunGatewayRoute,
+    *,
+    payer: str,
+    seat: SeatActivation | None,
+) -> tuple[UserCredential, SecretStr]:
+    """The credential and key *route* spends, repriced when the key was replaced."""
+    if not deps.byok_enabled:
+        raise PluginRunUnavailable("user-funded gateway routing is not enabled")
+    credential_id = route.credential_id
+    if credential_id is None:
+        raise PluginRunUnavailable("the run's route names no saved credential")
+    credential = await session.get(UserCredential, credential_id)
+    if credential is None:
+        raise PluginRunUnavailable("The saved credential is unavailable")
+    if seat is not None:
+        _check_seat_route(lifecycle, seat.grant, route, credential)
+    elif credential.secret_ref != route.credential_secret_ref:
+        await _reprice(deps, session, route)
+    # Review (PR 1614), edge case: this locks the credential after the run's row, the
+    # order jobs' `_gateway_runtime` uses; a revoke racing it is one deadlock Postgres
+    # aborts cleanly, failing that launch or that revoke for a retry.
+    return credential, await resolve_gateway_api_key(
+        session,
+        deps.store,
+        credential_id=credential_id,
+        user_id=payer,
+        admitted_secret_ref=route.credential_secret_ref,
+    )
+
+
 async def activate_gateway(
     deps: ActivationDeps,
     session: AsyncSession,
@@ -186,37 +233,25 @@ async def activate_gateway(
         discard_secret(session, route.secret_ref)
         route.gateway_id = lifecycle.gateway_id
         route.secret_ref = lifecycle.secret_ref(route.route_id)
-    if not deps.byok_enabled:
-        raise PluginRunUnavailable("user-funded gateway routing is not enabled")
-    credential = await session.get(UserCredential, route.credential_id)
-    replaced = credential is not None and (
-        credential.secret_ref != route.credential_secret_ref
-    )
-    if credential is None:
-        raise PluginRunUnavailable("The saved credential is unavailable")
-    if seat is not None:
-        _check_seat_route(lifecycle, seat.grant, route, credential)
-    elif replaced:
-        await _reprice(deps, session, route)
-    # Review (PR 1614), edge case: this locks the credential after the run's row, the
-    # order jobs' `_gateway_runtime` uses; a revoke racing it is one deadlock Postgres
-    # aborts cleanly, failing that launch or that revoke for a retry.
-    api_key = await resolve_gateway_api_key(
-        session,
-        deps.store,
-        credential_id=route.credential_id,
-        user_id=payer,
-        admitted_secret_ref=route.credential_secret_ref,
-    )
+    saved = None
+    if seat is not None and seat.grant.credential_id is None:
+        # The platform's key: no saved key to load, and its entry already exists.
+        _check_seat_route(lifecycle, seat.grant, route, None)
+    else:
+        saved = await _saved_key(
+            deps, lifecycle, session, route, payer=payer, seat=seat
+        )
     if seat is not None and route.token_id is not None:
         return await lifecycle.runtime(plugin_gateway_route(route))
-    await ensure_login_model(
-        session,
-        lifecycle,
-        route=route,
-        api_base=gateway_base(credential),
-        api_key=api_key,
-    )
+    if saved is not None:
+        credential, api_key = saved
+        await ensure_login_model(
+            session,
+            lifecycle,
+            route=route,
+            api_base=gateway_base(credential),
+            api_key=api_key,
+        )
     activated = await lifecycle.prepare(
         GatewayRouteRequest(
             job_id=route.route_id,

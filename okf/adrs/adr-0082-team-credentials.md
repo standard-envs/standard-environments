@@ -120,8 +120,8 @@ must equal it. Other listings have no release, so any pick passes. HTTP and
 proxy listings must name the provider on the model. A CLI's own listing need not.
 
 Require one available match by full ID or canonical Harbor name.
-Keep the original request alongside the resolved ID. Reject self-hosted
-aliases even inside provider and judge routes.
+Keep the original request alongside the resolved ID. On a saved credential, reject
+self-hosted aliases even inside provider and judge routes.
 
 A listed set of tiers requires an explicit selection, unless the harness can take
 none of them on that route: Kimi CLI has no effort setting, so its seat names no
@@ -158,8 +158,10 @@ Hosted launches call the helpers for every seat and the judge, on the
 credential and list the API reads itself. Agreed at the plan stop on
 2026-12-22 for STA-1073:
 
-- A model seat needs a saved credential. There is no owner-funded gateway
-  seat and no self-hosted seat in a hosted team.
+- A model seat needs a saved credential or an explicit gateway pick with none
+  ([seats with no saved credential](#seats-with-no-saved-credential)). STA-1072
+  replaced the first rule, which allowed neither the owner's keys nor a
+  self-hosted model.
 - The binding freezes the picked release, else for a catalog seat the
   harness's newest release, else the one the model list was read at. A seat
   that keeps its own command may freeze none. This does not prove what the
@@ -193,6 +195,9 @@ and credential. A regrade needs no participant grants or descriptor.
 Store the job's single `credential_source` with the participant grants.
 Following the OAuth-first rule (R24), record `byo_oauth` if any model seat
 uses a sign-in, otherwise `byo_api_key` for native, proxy and gateway keys.
+Record `owner_keys` when no model seat has a saved credential. A team that mixes
+the two carries the user's label, so the label does not show that the owner paid
+for some of its seats. Those seats' rows do: their credential is NULL.
 Each seat keeps its own binding. With no model seats, use the independent
 judge's tier when present. A regrade keeps the judge's tier.
 
@@ -252,6 +257,29 @@ and needs no table of its own.
 When a seat's own command has a `{model}` and no `{reasoning}`, the CLI asks for
 the name with its tier. The hub must accept that name, send the bare model
 and set the effort.
+
+## Seats with no saved credential
+
+Decided for [STA-1072](https://linear.app/standard-environments/issue/STA-1072)
+on 2026-12-23. A catalog seat that names the `litellm` gateway and no credential
+runs as an ordinary platform gateway run does. `_platform_gateway_intent`, which
+an ordinary launch calls, admits its harness and model and names the gateway
+entry that serves it. `team_owner_route` reads the provider from the model's name.
+
+- **Who may launch or retry one.** The owner (`may_spend_owner_keys`). A model
+  served by the launcher's own endpoint spends none of the owner's keys, so
+  anyone may run theirs.
+- **What is stored.** `job_seat_credentials` and the seat's gateway route hold no
+  credential. The binding has a null `kind` and the `entry` its key will name.
+- **Self-hosted models.** The seat runs under the model's own name. An ordinary
+  run also records the context window, sampling, quantization and load settings the
+  server had. A seat's route has no columns for them, so a team trial does not
+  record them.
+- **Retry.** The submitter's endpoint is asked again whether it serves the model. A
+  seat whose saved key is gone is refused. It never moves to the owner's keys: a
+  binding with a `kind` was paid for by a key, and a retry needs that same key.
+- **Price.** The worker reads it at launch, as it does for the platform's own team
+  route. A saved key's price is frozen at admission.
 
 ## Gateway keys for hosted seats
 

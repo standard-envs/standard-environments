@@ -31,6 +31,8 @@ from ge_cli_core.models.model_providers import (
     own_key_judge_row,
     provider_for_harness,
 )
+from ge_cli_core.models.model_shapes import is_self_hosted_model
+from ge_cli_core.models.platform_gateway_providers import gateway_provider_for_model
 from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_cli_core.team import (
     SeatCredential,
@@ -77,6 +79,7 @@ __all__ = [
     "resolve_team_seat",
     "seat_harness",
     "team_cli_route",
+    "team_owner_route",
     "team_seat_run",
     "harness_accepts_provider",
     "credentialless_harnesses",
@@ -416,6 +419,18 @@ def team_cli_route(
     if route is None:
         raise ValueError(f"{cli} has no team route for {provider} {kind}")
     return route
+
+
+def team_owner_route(cli: str, model: str) -> TeamCliRoute:
+    """How *cli* runs *model* on the platform's gateway, with no saved credential: the
+    model's name gives the provider, and the harness's own provider changes nothing."""
+    harness = seat_harness(cli)
+    wire = _team_wire(harness) if harness else None
+    if harness is None or wire is None:
+        raise ValueError(f"{cli} has no team route on the platform gateway")
+    self_hosted = is_self_hosted_model(model)
+    row = "self-hosted" if self_hosted else gateway_provider_for_model(model).id
+    return TeamCliRoute(harness, "byok", MODEL_PROVIDERS[row], wire)
 
 
 @dataclass(frozen=True)

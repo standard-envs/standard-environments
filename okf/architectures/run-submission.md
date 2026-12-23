@@ -5780,8 +5780,7 @@ runs and stays outside the lineup digest. A launch that compares lineups (`axes`
 names with the same runtime as one, so they must share a key; in any other launch each seat keeps its own. A
 `seats` choice may name its own `credential_id`, which is in the digest. A key must be the caller's and
 runnable; when Harbor knows the CLI and no gateway is used, its provider and kind must fit too. A gateway seat
-with no key whose model is not self-hosted is refused to anyone but the owner as the owner's spend. The seat
-check below then refuses every gateway seat with no key, the owner's too. Any other seat that names no key gets
+with no key whose model is not self-hosted is refused to anyone but the owner as the owner's spend. Any other seat that names no key gets
 the one an ordinary run would, stored on the seat and refreshed before any row is written, as a named one is.
 
 `run_group_targets.lineup_digest` and `run_group_team_target_seats` hold the group's lineups;
@@ -5804,7 +5803,7 @@ Round completion skips team jobs, and a campaign refuses a team launch.
 that starts on a message is checked like the others. `_seat_binding` picks the one route the CLI has for the
 key's provider and kind, reads that key's own model list, and refuses with 409 and the seat's name when:
 
-- the seat has a model, names no saved key and none can be chosen for it: the launcher has no live key of the
+- the seat has a model, names neither a saved key nor the gateway, and no key can be chosen for it: the launcher has no live key of the
   harness's own provider besides the judge's, or several and no default, or several harnesses install the seat's
   program ([ADR-0082](../adrs/adr-0082-team-credentials.md)). There is no host login to fall back to;
 - the CLI is not a harness or a program one installs, or an ordinary run of it could not use that provider and
@@ -5825,12 +5824,17 @@ the team the VM runs. A tier in the model's name (`gpt-x-high`) moves to the eff
 own command has a `{model}` and no `{reasoning}`, as `agy` and `cursor-agent` commands do: there the name is the
 only place the effort is passed.
 
+A catalog seat that picks the gateway and names no saved key runs as an ordinary platform gateway run does
+([ADR-0082](../adrs/adr-0082-team-credentials.md#seats-with-no-saved-credential)). `_owner_binding` calls the same
+`_platform_gateway_intent`, so it refuses what that refuses, and compaction. Its binding has a null `kind` and an
+`entry`, the gateway entry that serves the model, and its route is frozen with no price or credential.
+
 A script seat gets no key. The result is stored beside the key in `job_seat_credentials.binding`: provider, kind,
 route, protocol, harness, version, model and effort, never a secret or a vault reference. It is not in
 `job_team_seats.options`, which feeds the public evaluation digest and takes plain values only.
 
 For a `byok` binding, `add_team_rows` freezes a [gateway route](platform-gateway.md#hosted-team-seat-keys)
-in the same transaction. This applies to single jobs and each run group slot. It requires enabled own-key
+in the same transaction. This applies to single jobs and each run group slot. A seat with a saved key requires enabled own-key
 routing, a gateway, a catalog and a matching saved key. The API checks the provider, key kind,
 protocol and canonical model against the harness's route and prices the model on that key.
 A failed check names the seat. A launch or agent retry first takes each own-key seat's credential admission
@@ -5843,7 +5847,8 @@ own list, after the ADR-0066 rule on whose task may see a raw key. A launch that
 own grading. An agent retry checks the judge again.
 
 An agent retry resolves each seat again from its stored CLI, model, effort, release and key, and refuses unless
-the result equals the binding. So it never moves a seat to another model, route, release or way of paying. A Codex
+the result equals the binding. A seat with no saved key is not resolved again: only a self-hosted model is
+checked, against the submitter's endpoints (`require_seat_bindings`). So a retry never moves a seat to another model, route, release or way of paying. A Codex
 or Antigravity seat whose release has no list is checked on the key's newest list and keeps its release. A regrade reads no seat key: `retry_grading_job`
 and the run group's grader retry carry only the judge's, so a dead seat key does not block one.
 
@@ -5858,7 +5863,8 @@ against the source job's keys.
 
 The worker commits the team's `credential_source` with its seat grants before
 submission. Any sign-in seat gives the job `byo_oauth`. Other model seats
-give it `byo_api_key` when no seat uses a sign-in. Without model seats the
+give it `byo_api_key` when no seat uses a sign-in, and `owner_keys` when none has a saved key. A team that mixes
+saved keys and the owner's carries the user's label. Without model seats the
 judge supplies the tier, or it stays `unknown` when there is no judge.
 Ingest uses the recorded tier for the trial. An unknown tier cannot establish
 evaluation configuration or delivery eligibility.
@@ -5891,9 +5897,9 @@ too. A key that has died since refuses a replay, for a team as for a single agen
 
 `POST /jobs/{job_id}/retry-agent` gives the failed job's replacement the same lineup, seats, seat keys, bindings,
 judge selectors and config, after the checks above. The caller may name another judge key, which gets the same check. A seat key that is revoked, expired or no longer the submitter's refuses the retry and names the
-seat. Deleting a saved key only revokes it, so `job_seat_credentials` still names it. A stored seat with a model
-and no key is refused too: as the owner's spend for a gateway seat whose model is not self-hosted, unless the
-caller may spend those keys, and otherwise for having no key.
+seat. Deleting a saved key only revokes it, so `job_seat_credentials` still names it. A gateway seat launched with
+no saved key retries the same way, for a caller who may spend the owner's keys or when its model is self-hosted.
+A seat whose binding says a saved key paid never does: without that key the retry is refused.
 
 ## Multi-agent team submission (2026-12-08, STA-571)
 
