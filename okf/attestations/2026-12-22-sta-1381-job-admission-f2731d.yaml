@@ -215,3 +215,10 @@
   status: pass
   method: "Read only the refinement service's control row against google_callers.py and refinement_jobs.py. The rest was not re-read."
   details: "Google's keys are kept as its answer allows, and a second look compares what a GitHub token was made from."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T01:26:33.358382Z"
+  kind: reread
+  status: pass
+  method: "Read whole; decisions 6 and 8 against OneCallApp in github_app.py, _look_ask_look in refinement_jobs.py and _caller_left in internal_refinement.py."
+  details: "Every GitHub token made for a call ends with it, but the one handed out; three cases are left to GitHub. Up to nine asks in one call."
