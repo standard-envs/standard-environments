@@ -1,6 +1,7 @@
 """Read a private team's launch choices and count trials without creating jobs."""
 
 import asyncio
+import tomllib
 from collections.abc import Callable, Coroutine
 from datetime import datetime
 from decimal import Decimal
@@ -22,6 +23,7 @@ from ge_api.services.jobs import _byok_launch_row, _judge_key_through_gateway
 from ge_api.services.model_catalogs import stored_key_models
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import admission_snapshot, stored_gateway_models
+from ge_api.services.regrade import config_regrade_reasons
 from ge_api.services.task_tree import (
     MAX_CONCURRENT_MANIFEST_READS,
     ManifestReadBudget,
@@ -56,11 +58,16 @@ from ge_cli_core.team import (
 )
 from ge_core.adapters.cheaperinference_catalog import current_price
 from ge_core.adapters.model_catalogs import OpenRouterPriceIndex
-from ge_core.gcp_batch.machine_types import machine_shape
+from ge_core.config import GcpBatchSettings
+from ge_core.gcp_batch.gpus import task_gpu_requests
+from ge_core.gcp_batch.machine_types import launch_type, machine_shape
+from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.gcp_batch.placement import phase_shapes
 from ge_core.gcp_batch.shape import (
-    InvalidHostKernelMin,
+    ENVIRONMENT_COMPOSE,
+    agent_phase_need,
     declared_task,
-    hosted_team_resources,
+    with_compose,
 )
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -198,6 +205,25 @@ class TeamPreview(BaseModel):
     next_offset: PositiveInt | None = None
 
 
+def _agent_machine(
+    raw: bytes, compose: bytes | None, batch: GcpBatchSettings
+) -> str | None:
+    """The machine a launch that names none starts this task's agents on, by the
+    launch's own rule; None when the task's sizes do not parse or nothing holds it."""
+    try:
+        task = declared_task(raw)
+        gpus = task_gpu_requests(raw.decode())
+        requested = {name: gpu.model_dump(mode="json") for name, gpu in gpus.items()}
+        if shapes := phase_shapes(batch, {"gpus": requested}, BatchPhase.AGENT.value):
+            return shapes[0]
+    except ValueError:
+        return None
+    files = {} if compose is None else {ENVIRONMENT_COMPOSE: compose}
+    in_place = bool(config_regrade_reasons(tomllib.loads(raw.decode())))
+    need = agent_phase_need(with_compose(task, files), in_place=in_place)
+    return launch_type(need, batch.machine_type)
+
+
 def plan_version(
     raw: bytes,
     choices: SeatChoices,
@@ -205,7 +231,8 @@ def plan_version(
     concurrency: int,
     judge: TeamJudge | None = None,
     *,
-    machine_type: str | None = None,
+    compose: bytes | None = None,
+    batch: GcpBatchSettings | None = None,
 ) -> PlannedTask | None:
     """Count unique runtimes with the CLI planner without expanding the grid."""
     team = workflow(raw)
@@ -216,16 +243,8 @@ def plan_version(
     )
     grid = LineupPlan(team, plan)
     compute = None
-    if machine_type and team["members"]:
-        try:
-            demand = hosted_team_resources(
-                declared_task(raw),
-                seat_count=len(team["members"]),
-                machine_type=machine_type,
-            )
-        except InvalidHostKernelMin:
-            demand = None
-        selected = demand[0].sized(machine_type) if demand else None
+    if batch is not None and team["members"]:
+        selected = _agent_machine(raw, compose, batch)
         shape = machine_shape(selected) if selected else None
         if selected and shape:
             peak = min(grid.count * rounds, concurrency)
@@ -544,6 +563,7 @@ async def plan_tasks(
             with budget.working_set():
                 manifests = await budget.read(storage, [digests[k] for k in batch])
                 entries = {}
+                composes = {}
                 for task_id in batch:
                     entry = next(
                         (
@@ -561,8 +581,19 @@ async def plan_tasks(
                     ):
                         raise TaskTreeUnavailable(f"Missing task.toml for {task_id}")
                     entries[task_id] = entry
+                    for other in manifests[digests[task_id]]:
+                        # One too large to read here leaves the size task.toml gives.
+                        if (
+                            other.path == ENVIRONMENT_COMPOSE
+                            and other.digest
+                            and other.link is None
+                            and (other.size or 0) <= MAX_FILE_BYTES
+                        ):
+                            composes[task_id] = other
                 await budget.read_files(
-                    storage, list(entries.values()), max_bytes=MAX_FILE_BYTES
+                    storage,
+                    [*entries.values(), *composes.values()],
+                    max_bytes=MAX_FILE_BYTES,
                 )
                 for task_id, entry in entries.items():
                     raw = await budget.read_file(
@@ -571,6 +602,11 @@ async def plan_tasks(
                     used_bytes += len(raw)
                     if output and used_bytes > MAX_FILE_BYTES:
                         return await finish(len(output))
+                    compose = None
+                    if found := composes.get(task_id):
+                        compose = await budget.read_file(
+                            storage, found, max_bytes=MAX_FILE_BYTES
+                        )
                     try:
                         task = await asyncio.to_thread(
                             plan_version,
@@ -579,7 +615,8 @@ async def plan_tasks(
                             body.rounds,
                             body.concurrency,
                             body.judge,
-                            machine_type=services.settings.gcpbatch.machine_type,
+                            compose=compose,
+                            batch=services.settings.gcpbatch,
                         )
                     except (ValueError, TypeError) as exc:
                         raise HTTPException(

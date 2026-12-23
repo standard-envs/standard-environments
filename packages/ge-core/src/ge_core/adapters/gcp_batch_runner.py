@@ -118,9 +118,11 @@ from ge_core.gcp_batch.registry import (
     ImageResolver,
 )
 from ge_core.gcp_batch.shape import (
+    ENVIRONMENT_COMPOSE,
     DeclaredTask,
     InvalidHostKernelMin,
     LaunchNeed,
+    agent_phase_need,
     at_once_of,
     declared_task,
     grader_boot_disk_gb,
@@ -128,6 +130,7 @@ from ge_core.gcp_batch.shape import (
     measured_boot_disk_gb,
     parse_host_kernel_min,
     parse_kernel_version,
+    phase_need,
     run_seconds,
     sized_from_peak,
     sizes,
@@ -135,6 +138,7 @@ from ge_core.gcp_batch.shape import (
     trial_count,
     trial_waves,
     type_memory_mib,
+    with_compose,
 )
 from ge_core.gcp_batch.shape import (
     boot_disk_gb as derive_boot_disk_gb,
@@ -142,10 +146,8 @@ from ge_core.gcp_batch.shape import (
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.attempt_outcome import ARTIFACT_COLLECTION_FAILED
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
-from ge_core.harbor.compose_networks import resolved_bounded_compose
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
-from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.harbor.team_contract import is_team_harness_contract
 from ge_core.harbor.team_environment import is_team_job_config, team_sizing_inputs
@@ -187,7 +189,6 @@ from ge_core.runner_images import (
     repository_of,
 )
 from ge_core.runner_publications import RunnerPublicationConfigurationError
-from ge_core.task_resources import compose_demand
 from ge_core.task_tree import ManifestPath
 from ge_core.thread_work import joined
 
@@ -3398,7 +3399,7 @@ class GcpBatchRunner:
                     # Parsing a worst-case admitted Compose takes about a second, so it
                     # runs off the loop the worker dispatches on.
                     task = await asyncio.to_thread(
-                        _with_compose, task, files, strict=team is not None
+                        with_compose, task, files, strict=team is not None
                     )
             except InvalidHostKernelMin as exc:
                 raise GcpBatchRefused(str(exc)) from exc
@@ -3486,24 +3487,7 @@ class GcpBatchRunner:
             else self.at_once(trials, spec.harbor_job_config.get(LANE_RESERVATION_KEY))
         )
 
-        def phase_need(
-            phase: str, cpus: int, memory_mib: int, compose: tuple[int, int] = (0, 0)
-        ) -> LaunchNeed:
-            """What one phase sizes *base*'s family to; an empty need on a GPU phase."""
-            # A GPU phase runs on its GPU shape, never on the family sized here.
-            if phase in gpu_phases:
-                return LaunchNeed()
-            # Compose only raises the need: task.toml alone says whether both sizes are
-            # declared, so a sidecar cannot turn an unsized `main` into a smaller VM.
-            return LaunchNeed(
-                cpus=max(cpus, compose[0]),
-                memory_mib=max(memory_mib, compose[1]),
-                at_once=at_once,
-                trials=trials,
-                declared=bool(cpus and memory_mib),
-                reserve=compose[1] > memory_mib,
-                floor=floor,
-            )
+        sizing: dict[str, Any] = {"at_once": at_once, "trials": trials, "floor": floor}
 
         def phase_type(need: LaunchNeed) -> str:
             """*base*'s family type for one phase's need; *base* when none declared."""
@@ -3522,7 +3506,6 @@ class GcpBatchRunner:
             known = "is smaller" if machine_shape(base) else "has no known size"
             raise GcpBatchRefused(f"{asked}; the named {floor} {known}")
 
-        compose = (declared.compose_cpus, declared.compose_memory_mib)
         if team_job:
             n_agents, hub_cpus, hub_memory_mb = team_sizing_inputs(
                 spec.harbor_job_config
@@ -3547,17 +3530,17 @@ class GcpBatchRunner:
                 )
             )
         else:
-            # Graded in place: one VM holds the task and verifier in turn.
+            # A GPU phase runs on its GPU shape, never on the family sized here.
             agent_need = (
-                phase_need("agent", declared.cpus, declared.memory_mib, compose)
-                if in_place
-                else phase_need(
-                    "agent", declared.task_cpus, declared.task_memory_mib, compose
-                )
+                LaunchNeed()
+                if "agent" in gpu_phases
+                else agent_phase_need(declared, in_place=in_place, **sizing)
             )
         agent = phase_type(agent_need)
         grader = phase_type(
-            phase_need("grader", declared.grader_cpus, declared.grader_memory_mib)
+            LaunchNeed()
+            if "grader" in gpu_phases
+            else phase_need(declared.grader_cpus, declared.grader_memory_mib, **sizing)
         )
         limits = None
         # Only the grader drops to what it measured: an agent's run is what scores
@@ -5025,10 +5008,6 @@ class _SizedSiblingObserver:
         return self._fitted(await self._inner.current_placement())
 
 
-#: The Compose file Harbor starts beside `main`; a `.yml` beside it is never run.
-_ENVIRONMENT_COMPOSE = f"environment/{EXECUTED_COMPOSE_FILE}"
-
-
 async def _image_sizes(
     clients: GcpBatchClients, images: Mapping[str, str], *, require_reader: bool = False
 ) -> tuple[int, bool]:
@@ -5060,43 +5039,13 @@ async def _read_task_files(
         return await read_bundle_files(storage, digest, ["task.toml"])
     try:
         return await read_bundle_files(
-            storage, digest, ["task.toml", _ENVIRONMENT_COMPOSE]
+            storage, digest, ["task.toml", ENVIRONMENT_COMPOSE]
         )
     except (FileNotFoundError, ValueError):
         if strict:
             raise
         logger.warning("task %s Compose unreadable; task.toml only", digest)
         return await read_bundle_files(storage, digest, ["task.toml"])
-
-
-def _skipped_limit(service: str, field: str) -> None:
-    """Warn that a Compose service's *field* limit cannot be read and is not counted."""
-    logger.warning(
-        "Compose limit %s of service %s unreadable; not counted", field, service
-    )
-
-
-def _with_compose(
-    task: DeclaredTask, files: Mapping[str, bytes], *, strict: bool = False
-) -> DeclaredTask:
-    """Sum declared Compose limits, requiring a complete count in strict mode."""
-    if (data := files.get(_ENVIRONMENT_COMPOSE)) is None:
-        return task
-    try:
-        document = resolved_bounded_compose(data.decode(), name=_ENVIRONMENT_COMPOSE)
-        cpus, memory = compose_demand(
-            document,
-            task.task_cpus,
-            task.task_memory_mib,
-            unlimited=(0.0, 0),
-            unreadable=None if strict else _skipped_limit,
-        )
-    except (ValueError, OverflowError) as exc:
-        if strict:
-            raise ValueError("environment Compose sizes unreadable") from exc
-        logger.warning("environment Compose sizes unreadable; task.toml sizes kept")
-        return task
-    return replace(task, compose_cpus=cpus, compose_memory_mib=memory)
 
 
 def _holds_less(machine_type: str, than: str) -> bool:

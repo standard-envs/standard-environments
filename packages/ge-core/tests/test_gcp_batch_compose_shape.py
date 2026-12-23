@@ -99,9 +99,9 @@ async def test_the_vm_has_at_least_a_services_cpu_limit(tmp_path, monkeypatch, l
 
 def test_the_runner_counts_every_services_limit():
     """tau-indian-banking: `main`'s 2 CPUs and 6 GiB plus the 8-CPU, 16 GiB sidecar."""
-    from ge_core.adapters.gcp_batch_runner import _with_compose
+    from ge_core.gcp_batch.shape import with_compose
 
-    need = _with_compose(declared_task(TAU), {COMPOSE: TAU_COMPOSE})
+    need = with_compose(declared_task(TAU), {COMPOSE: TAU_COMPOSE})
     assert (need.compose_cpus, need.compose_memory_mib) == (10, 6144 + 16384)
 
 
@@ -324,9 +324,9 @@ async def test_a_main_limit_that_is_not_a_size_is_skipped_with_a_warning(
 
 def _need(toml: bytes, compose: bytes):
     """What the runner counts for *toml* and its environment *compose*."""
-    from ge_core.adapters.gcp_batch_runner import _with_compose
+    from ge_core.gcp_batch.shape import with_compose
 
-    return _with_compose(declared_task(toml), {COMPOSE: compose})
+    return with_compose(declared_task(toml), {COMPOSE: compose})
 
 
 async def test_the_compose_is_parsed_off_the_event_loop(tmp_path, monkeypatch):
@@ -336,14 +336,14 @@ async def test_the_compose_is_parsed_off_the_event_loop(tmp_path, monkeypatch):
 
     from ge_core.adapters import gcp_batch_runner
 
-    real, threads = gcp_batch_runner._with_compose, []
+    real, threads = gcp_batch_runner.with_compose, []
 
     def spy(task, files, *, strict):
         """The real count, noting the thread it ran on."""
         threads.append(threading.get_ident())
         return real(task, files, strict=strict)
 
-    monkeypatch.setattr(gcp_batch_runner, "_with_compose", spy)
+    monkeypatch.setattr(gcp_batch_runner, "with_compose", spy)
     await _launched(tmp_path, monkeypatch, TAU, files={COMPOSE: TAU_COMPOSE})
     assert threads
     assert threading.get_ident() not in threads
