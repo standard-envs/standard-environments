@@ -245,8 +245,8 @@ async def test_a_listing_reads_what_replaced_the_sign_in_it_loaded(store) -> Non
 
 
 def _sessions(steps: list[str], *, claimed: bool, live: tuple[UUID, ...] = ()):
-    """Sessions that note the refresh lock and the look for a claim in *steps*, and find
-    one if *claimed*."""
+    """Sessions that note each connection taken, the refresh lock and the look for a
+    claim in *steps*, and find one if *claimed*."""
     now = datetime.now(UTC)
 
     async def execute(statement, _values=None):
@@ -268,6 +268,7 @@ def _sessions(steps: list[str], *, claimed: bool, live: tuple[UUID, ...] = ()):
     @asynccontextmanager
     async def sessions():  # noqa: ANN202
         """The one session."""
+        steps.append("connection")
         yield session
 
     return sessions
@@ -278,7 +279,8 @@ async def test_a_list_does_not_run_on_a_sign_in_a_job_is_sending_back(
     monkeypatch, claimed
 ):
     """The job's CLI spent the saved token, and its next one is not saved yet. The claim
-    is looked for under the refresh lock, or one made just before it would be missed."""
+    is looked for under the refresh lock, or one made just before it would be missed,
+    and over the lock's connection, so that it takes no other."""
     steps: list[str] = []
 
     async def read(*_):
@@ -303,12 +305,13 @@ async def test_a_list_does_not_run_on_a_sign_in_a_job_is_sending_back(
         uuid4(),
     )
     assert tried is not None
+    locked = steps[steps.index("advisory_lock") :]
     looked = ["advisory_lock", "credential_renewals"]
     if claimed:
-        assert steps == [*looked, "advisory_unlock"]
+        assert locked == [*looked, "advisory_unlock"]
         assert tried.result.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
     else:
-        assert steps == [*looked, "read", "advisory_unlock"]
+        assert locked == [*looked, "read", "advisory_unlock"]
 
 
 async def test_a_list_put_off_by_a_job_keeps_the_models_and_is_asked_for_again(

@@ -514,8 +514,8 @@ async def _attempt(
         if refreshable
         else contextlib.nullcontext()
     )
-    async with lock:
-        if refreshable and await _being_renewed(sessions, credential_id):
+    async with lock as held:
+        if held and await renewal_left(held, credential_id) is not None:
             # A refinement job's request spent the saved sign-in and saves the next one.
             return _Attempt(
                 credential_id,
@@ -617,15 +617,6 @@ async def _list_gateway_account(
         and ref.health in RUNNABLE_HEALTH
         else None,
     )
-
-
-async def _being_renewed(
-    sessions: async_sessionmaker[AsyncSession], credential_id: UUID
-) -> bool:
-    """Whether a claim on this sign-in's renewal stands. Asked under the refresh lock,
-    which a claim is made under too, so none is missed."""
-    async with sessions() as session:
-        return await renewal_left(session, credential_id) is not None
 
 
 async def _read_sign_in(
@@ -819,9 +810,10 @@ async def _write(
 @contextlib.asynccontextmanager
 async def _refresh_lock(
     sessions: async_sessionmaker[AsyncSession], credential_id: UUID
-) -> AsyncIterator[None]:
+) -> AsyncIterator[AsyncSession]:
     """Hold this credential's refresh lock on an autocommit connection for the run,
-    so no platform refresh spends the token the CLI uses; no transaction stays open."""
+    so no platform refresh spends the token the CLI uses; no transaction stays open.
+    Gives the session on that connection."""
     key = refresh_lock_key(credential_id)
     async with sessions() as session:
         connection = await session.connection(
@@ -831,7 +823,7 @@ async def _refresh_lock(
             sa.text("SELECT pg_advisory_lock(hashtextextended(:k, 0))"), {"k": key}
         )
         try:
-            yield
+            yield session
         finally:
             await connection.execute(
                 sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"),

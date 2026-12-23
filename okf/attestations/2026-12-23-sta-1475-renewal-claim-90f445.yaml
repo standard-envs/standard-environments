@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: searched the body for listing, refresh lock, credential_renewals, provider_unavailable and OAuthRefresh, and read the passage on the listing consumer. It says nothing this change makes untrue. The note was not read otherwise."
   details: "STA-1475: a model listing does not run with a sign-in whose renewal is claimed."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T17:55:45.324186Z"
+  kind: reread
+  status: pass
+  method: "Read decision 11's paragraph on the claim again against RENEWAL_CLAIM and claim_renewal. The other decisions were not re-read."
+  details: "STA-1475: a claim's time has a reserve: OpenAI's limit once more."

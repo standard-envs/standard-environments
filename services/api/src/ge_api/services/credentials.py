@@ -679,8 +679,11 @@ async def lock_credential_refresh(session: AsyncSession, credential_id: UUID) ->
 
 
 #: How long a claim stands when its process died: the provider's own limit, then the
-#: longest a request waits for a connection to save the answer with.
-RENEWAL_CLAIM = timedelta(seconds=REQUEST_TIMEOUT_SECONDS + POOL_WAIT_SECONDS)
+#: longest a request waits for a connection to save the answer with, and the provider's
+#: limit once more in reserve. The claim's own commit, the connection's first use and
+#: the save's lock come on top of the two, and an answer that comes to them late is
+#: thrown away, with the only token that still works.
+RENEWAL_CLAIM = timedelta(seconds=2 * REQUEST_TIMEOUT_SECONDS + POOL_WAIT_SECONDS)
 
 
 class RenewalBusy(Exception):

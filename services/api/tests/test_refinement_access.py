@@ -1033,7 +1033,8 @@ async def test_two_that_send_a_sign_in_back_at_once_spend_its_token_once(
     app: App,
 ) -> None:
     """A token spent twice can end every copy. The second hears how long the first may
-    take: the provider's 20 seconds, then 30 to get a connection for the answer."""
+    take: the provider's 20 seconds, 30 to get a connection for the answer, and 20 more
+    for what comes around them."""
     saved = await app.codex()
     await app.admit()
     await app.access()
@@ -1047,7 +1048,7 @@ async def test_two_that_send_a_sign_in_back_at_once_spend_its_token_once(
 
     app.openai.during = also
     assert (await app.send_back(_login("rt-2"))).status_code == 204
-    assert second == [(BUSY, "50")] * 2
+    assert second == [(BUSY, "70")] * 2
     assert app.openai.spent == ["rt-2"]
     kept = json.loads(await app.secrets.get(saved.secret_ref))
     assert kept["tokens"]["refresh_token"] == "rt-2-next"
@@ -1055,6 +1056,27 @@ async def test_two_that_send_a_sign_in_back_at_once_spend_its_token_once(
     assert _code(await app.send_back(_login("rt-2"))) == (404, "no_sign_in")
     again = await app.send_back(_login("rt-2"), "critic")
     assert _code(again) == (409, "sign_in_replaced")
+
+
+async def test_an_answer_that_took_all_the_time_it_may_is_still_saved(app: App) -> None:
+    """The provider took its 20 seconds and the connection its 30, and another ask comes
+    before the save has the lock. An answer lost here ends the sign-in for good."""
+    saved = await app.codex()
+    await app.admit()
+    await app.access()
+    asked: list[Any] = []
+
+    async def just_before_the_save() -> None:
+        """The other ask, at the end of both limits."""
+        app.store.now = NOW + timedelta(seconds=50)
+        asked.append(await app.send_back(_login("rt-2")))
+
+    app.openai.during = just_before_the_save
+    first = await app.send_back(_login("rt-2"))
+    assert (app.openai.spent, first.status_code) == (["rt-2"], 204)
+    assert _told_to_wait(asked[0]) == (BUSY, "20")
+    kept = json.loads(await app.secrets.get(saved.secret_ref))
+    assert kept["tokens"]["refresh_token"] == "rt-2-next"
 
 
 async def test_a_renewal_whose_process_died_holds_the_next_one_off_for_its_time_only(
@@ -1068,9 +1090,9 @@ async def test_a_renewal_whose_process_died_holds_the_next_one_off_for_its_time_
     with pytest.raises(asyncio.CancelledError):
         await app.send_back(_login("rt-2"))
     app.openai.fails = None
-    app.store.now = NOW + timedelta(seconds=48.5)
+    app.store.now = NOW + timedelta(seconds=68.5)
     assert _told_to_wait(await app.send_back(_login("rt-2"))) == (BUSY, "2")
-    app.store.now = NOW + timedelta(seconds=50)
+    app.store.now = NOW + timedelta(seconds=70)
     assert (await app.send_back(_login("rt-2"))).status_code == 204
 
 
@@ -1085,11 +1107,11 @@ async def test_an_answer_that_comes_after_its_claim_was_replaced_is_not_saved(
 
     async def takes_over() -> None:
         """Another ask, after the first one's time, still under way."""
-        app.store.now = NOW + timedelta(seconds=50)
+        app.store.now = NOW + timedelta(seconds=70)
         app.store.lands(
             lambda: setattr(app.store.of(CredentialRenewal)[0], "claim_id", uuid4())
         )
-        app.store.of(CredentialRenewal)[0].ends_at = NOW + timedelta(seconds=100)
+        app.store.of(CredentialRenewal)[0].ends_at = NOW + timedelta(seconds=120)
         await app.store.commit()
 
     app.openai.during = takes_over
@@ -1126,7 +1148,7 @@ async def test_a_slow_read_of_the_saved_sign_in_takes_no_time_from_the_claim(
     app.secrets.get = slow
     answer = await app.send_back(_login("rt-2"))
     if claimed:
-        assert (answer.status_code, left) == (204, [timedelta(seconds=50)])
+        assert (answer.status_code, left) == (204, [timedelta(seconds=70)])
     else:
         assert (_code(answer), app.openai.spent) == ((409, "sign_in_replaced"), [])
 
@@ -1190,7 +1212,7 @@ async def test_a_sign_in_that_a_launch_is_renewing_is_not_renewed_again(
     await app.admit()
     await app.access()
     app.store.launch_renews = True
-    assert _told_to_wait(await app.send_back(_login("rt-2"))) == (BUSY, "50")
+    assert _told_to_wait(await app.send_back(_login("rt-2"))) == (BUSY, "70")
     assert app.openai.spent == []
     assert app.store.tried == [f"ge:credential-refresh:{saved.credential_id}"]
 
