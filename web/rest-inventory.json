@@ -1,12 +1,6 @@
 {
   "rows": [
     {"method":"GET","path":"/admin/activity","tag":"admin","summary":"Get Activity","kind":"page-read","files":["src/data/activity-client.ts"]},
-    {"method":"GET","path":"/admin/people","tag":"admin","summary":"Read People","kind":"api-read","files":[]},
-    {"method":"GET","path":"/admin/people/invitations","tag":"admin","summary":"Read Invitations","kind":"api-read","files":[]},
-    {"method":"POST","path":"/admin/people/invitations","tag":"admin","summary":"Send Invitation","kind":"write","files":[]},
-    {"method":"POST","path":"/admin/people/invitations/{invitation_id}/resend","tag":"admin","summary":"Resend Invitation","kind":"write","files":[]},
-    {"method":"POST","path":"/admin/people/invitations/{invitation_id}/revoke","tag":"admin","summary":"Revoke Invitation","kind":"write","files":[]},
-    {"method":"PUT","path":"/admin/people/{user_id}/role","tag":"admin","summary":"Update Person Role","kind":"write","files":[]},
     {"method":"POST","path":"/admin/runs/purge","tag":"admin","summary":"Run Purge Route","kind":"write","files":["src/data/run-purge-client.ts"]},
     {"method":"POST","path":"/admin/runs/purge/preview","tag":"admin","summary":"Preview Run Purge","kind":"page-read","files":["src/data/run-purge-client.ts"]},
     {"method":"GET","path":"/agents","tag":"agents","summary":"List native Harbor agents and caller-specific availability","kind":"page-read","files":["src/data/client.ts"]},

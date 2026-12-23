@@ -54,7 +54,6 @@ from ge_api.services.platform_catalogs import stored_platform_catalogs
 from ge_api.services.refinement_service import RefinementService
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
-from ge_api.services.workos_invitations import WorkOSInvitations
 from ge_api.services.workos_users import WorkOSUsers
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import Services, build_object_storage, build_services
@@ -660,29 +659,6 @@ async def get_blog_reviewer(request: Request, session: DbSession) -> BlogReviewe
 
 
 BlogReviewerToken = Annotated[BlogReviewer, Depends(get_blog_reviewer)]
-
-
-def _workos_api_key(request: Request) -> str | None:
-    """`WORKOS_API_KEY` as configured, or None when it is unset or empty."""
-    key = get_api_config(request).workos_api_key
-    return (key.get_secret_value() or None) if key is not None else None
-
-
-def get_workos_invitations(request: Request) -> WorkOSInvitations:
-    """People's WorkOS client, built from `WORKOS_API_KEY`; 503 when it is unset."""
-    injected = getattr(request.app.state, "workos_invitations", None)
-    if injected is not None:
-        return cast(WorkOSInvitations, injected)
-    key = _workos_api_key(request)
-    if key is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="WorkOS invitations are not configured on this deployment",
-        )
-    return WorkOSInvitations(key)
-
-
-Invitations = Annotated[WorkOSInvitations, Depends(get_workos_invitations)]
 
 
 def get_workos_users(request: Request) -> WorkOSUsers:

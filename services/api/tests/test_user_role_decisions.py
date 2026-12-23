@@ -13,7 +13,6 @@ from ge_api.services.user_roles import (
     NoSuchUser,
     RoleChangeRefused,
     provision_contributor,
-    set_people_role,
     set_role,
 )
 from ge_core.models.user import ContributorStatus
@@ -128,11 +127,10 @@ async def _present(session: object, user_id: str) -> SimpleNamespace:
     return SimpleNamespace(user_id=user_id)
 
 
-@pytest.mark.parametrize("target", [Role.DEV, Role.CONTRIBUTOR])
 async def test_promotion_while_waiting_for_board_lock(
-    monkeypatch: pytest.MonkeyPatch, target: Role
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A promotion changes People eligibility and the operator's prior role."""
+    """A promotion that commits first is the role the operator's change replaces."""
     _quiet(monkeypatch)
     user = _user(Role.CONTRIBUTOR)
     session = _Session(user)
@@ -147,17 +145,10 @@ async def test_promotion_while_waiting_for_board_lock(
         "ge_api.services.canonical_task_counts.refresh_user_canonical_task_counts",
         refresh,
     )
-    if target is Role.DEV:
-        with pytest.raises(RoleChangeRefused, match="admin"):
-            await set_people_role(session, user.user_id, target)
-        assert user.role is Role.ADMIN
-        assert not session.inserted
-        refresh.assert_not_awaited()
-    else:
-        before = await set_role(session, user.user_id, target)
-        assert before is Role.ADMIN
-        assert user.role is Role.CONTRIBUTOR
-        refresh.assert_awaited_once_with(session, user.user_id)
+    before = await set_role(session, user.user_id, Role.CONTRIBUTOR)
+    assert before is Role.ADMIN
+    assert user.role is Role.CONTRIBUTOR
+    refresh.assert_awaited_once_with(session, user.user_id)
 
 
 async def test_a_missing_account_cannot_take_a_role(
@@ -280,36 +271,14 @@ async def test_a_non_unique_insert_error_is_not_retried() -> None:
     assert len(session.inserted) == 1
 
 
-async def test_people_cannot_move_a_lab_account(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """People only moves contributor and dev, and the refusal names the current role."""
-    _quiet(monkeypatch)
-    user = _user(Role.LAB)
-    with pytest.raises(RoleChangeRefused, match="lab"):
-        await set_people_role(_Session(user), user.user_id, Role.CONTRIBUTOR)
-    assert user.role is Role.LAB
-
-
-async def test_people_cannot_give_a_contributor_admin(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A contributor asked for admin is refused, and stays a contributor."""
-    _quiet(monkeypatch)
-    user = _user(Role.CONTRIBUTOR)
-    with pytest.raises(RoleChangeRefused, match="contributor"):
-        await set_people_role(_Session(user), user.user_id, Role.ADMIN)
-    assert user.role is Role.CONTRIBUTOR
-
-
-async def test_people_can_move_a_contributor_to_dev(
+async def test_a_contributor_can_become_a_dev(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A contributor becoming a dev is the previous role, and the account is a dev."""
     _quiet(monkeypatch)
     user = _user(Role.CONTRIBUTOR)
     session = _Session(user, reject_plain_handle=True)
-    before = await set_people_role(session, user.user_id, Role.DEV)
+    before = await set_role(session, user.user_id, Role.DEV)
     assert before is Role.CONTRIBUTOR
     assert user.role is Role.DEV
 

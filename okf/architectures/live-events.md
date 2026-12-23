@@ -1645,9 +1645,10 @@ authorization and durable evidence rules.
   reconcile. Private recovery writes add no Zero event or timer.
   Control workers also run one
   full `reconcile_campaigns`, `sync_workos_identities` and harness release sync passes asynchronously
-  at startup (with failure-only backoff), and supervise `invitation_expiries` (replaced
-  by a registration's `invitation_expiries`, STA-1057) to delete expired
-  `people_invitations` at their stored `expires_at` via `pg_notify('ge_worker_queues', 'queue:invitation-expiry')`.
+  at startup (with failure-only backoff), and supervise a registration's
+  `invitation_expiries` (STA-1057), which a build sets to delete expired
+  `people_invitations` at their stored `expires_at`; this repository registers none since
+  STA-1061 slice 1.12.
   `plugin-trigger-renew` moved to `ge_worker.plugin_triggers.trigger_renewals`, which runs one loop
   per plugin: it wakes at that plugin's stored `renew-at` deadline (`RENEW_AT_KEY`) or on its own
   `QUEUE_CHANNEL` subject (`trigger_renew_subject`). The 10 s
@@ -1693,7 +1694,8 @@ authorization and durable evidence rules.
   `WorkOSInvitations.pending`). Missed deletion and revocation webhooks are recovered by
   `remote-lane-reconcile`'s `workos_deletions` and `workos_revocations` steps; profiles and
   pending invitations also sync once at control-worker startup (`sync_workos_identities`), and
-  `invitation_expiries` deletes expired invitations at their stored `expires_at`.
+  a build that registers `invitation_expiries` deletes expired invitations at their stored
+  `expires_at`.
   The CLI follow-up service runs `scripts/cli-run-followup.sh` when started explicitly
   to find publication candidates and retained runs; it has no timer.
   On the dataset build host, before updating the checkout that held the old timer,

@@ -2,7 +2,6 @@
 
 import hashlib
 import hmac
-import inspect
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,12 +16,7 @@ from ge_api.routers.workos_webhook import _drain_deletions, _Hint, workos_webhoo
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import IdentityLifecycle
 from ge_api.services.identity_sync import sync_identities
-from ge_api.services.people import (
-    invitation_epoch,
-    store_directory_state,
-    store_invitation,
-    store_pending_list,
-)
+from ge_api.services.people import store_directory_state
 from ge_api.services.workos_invitations import (
     Invitation,
     InvitationRefused,
@@ -143,27 +137,9 @@ async def test_a_current_fetch_replaces_the_stored_list() -> None:
     assert [row.email for row in session.invitations] == [INVITE.email]
 
 
-async def test_an_invitation_list_stores_without_an_oidc_issuer() -> None:
-    """Listing invitations does not require the OIDC client the cursor uses."""
-    session = Session(epoch=None)
-    await store_pending_list(
-        session, SimpleNamespace(workos_client_id="", oidc_issuer=""), 300, [INVITE]
-    )
-    assert _replaced(session)
-
-
-async def test_a_stored_invitation_advances_the_epoch() -> None:
-    """A send or revoke moves the count a fetch in flight has to match."""
-    session = Session(epoch=1)
-    await store_invitation(session, INVITE, identity=IDENTITY, interval_seconds=300)
-    assert session.state is not None
-    assert session.state.invitation_epoch == 2
-
-
 async def test_a_fetch_sees_an_epoch_committed_on_the_cached_row() -> None:
     """The list store reads the committed count, not the row it loaded earlier."""
     session = Session(epoch=1)
-    assert await invitation_epoch(session) == 1
     session.committed = PeopleDirectoryState(
         state_id="directory",
         owner_key="audience:owner",
@@ -178,25 +154,6 @@ async def test_a_fetch_sees_an_epoch_committed_on_the_cached_row() -> None:
         interval_seconds=300,
         pending=[INVITE],
         replace_epoch=1,
-    )
-    assert not _replaced(session)
-
-
-async def test_a_first_invitation_is_kept_when_the_list_arrives() -> None:
-    """A send before any directory row exists still blocks that fetch's replace."""
-    session = Session(epoch=None)
-    await store_invitation(session, INVITE, identity=IDENTITY, interval_seconds=300)
-    assert session.state is not None
-    assert session.state.invitation_epoch == 1
-    assert session.state.configured is True
-    session.statements.clear()
-    await store_directory_state(
-        session,
-        provider=None,
-        configured=True,
-        interval_seconds=300,
-        pending=[],
-        replace_epoch=0,
     )
     assert not _replaced(session)
 
@@ -318,26 +275,6 @@ async def test_an_unversioned_read_does_not_replace_a_stored_snapshot() -> None:
     assert not _replaced(session)
 
 
-async def test_a_page_read_after_a_send_keeps_the_stored_invitation() -> None:
-    """A send's row stays when a later page read has no snapshot token."""
-    session = Session(epoch=1)
-    session.state.snapshot_stored = 1
-    await store_invitation(session, INVITE, identity=IDENTITY, interval_seconds=300)
-    written = len(session.statements)
-    await store_directory_state(
-        session,
-        provider=None,
-        configured=True,
-        interval_seconds=300,
-        pending=[],
-        replace_epoch=session.state.invitation_epoch,
-    )
-    assert not any(
-        getattr(getattr(statement, "table", None), "name", None) == "people_invitations"
-        for statement in session.statements[written:]
-    )
-
-
 async def test_an_older_snapshot_does_not_replace_a_newer_list() -> None:
     """A fetch that started first cannot put its list back after a later one stored."""
     session = Session(epoch=1)
@@ -440,31 +377,6 @@ def test_a_downgrade_does_not_mark_an_unchecked_directory_configured() -> None:
     )
     downgrade = path.read_text().split("def downgrade", 1)[1]
     assert "SET configured = true" not in downgrade
-
-
-async def test_a_page_read_does_not_issue_a_snapshot_token(monkeypatch) -> None:
-    """Opening the invitation list does not advance the sync's snapshot token."""
-    issued: list[object] = []
-
-    async def begin(session: object) -> tuple[int, int]:
-        """Record a token the page read must not ask for."""
-        issued.append(session)
-        return 1, 1
-
-    monkeypatch.setattr("ge_api.services.people.begin_invitation_snapshot", begin)
-    import ge_api.routers.people as people_router
-
-    if hasattr(people_router, "begin_invitation_snapshot"):
-        monkeypatch.setattr(people_router, "begin_invitation_snapshot", begin)
-    session = Session(epoch=1)
-    invitations = SimpleNamespace(pending=AsyncMock(return_value=[]))
-    services = SimpleNamespace(settings=SimpleNamespace(identity=IDENTITY))
-    api = SimpleNamespace(identity_sync_interval_seconds=300)
-    await people_router.read_invitations(None, invitations, session, services, api)
-    assert issued == []
-    assert "snapshot_token" not in inspect.signature(store_pending_list).parameters
-    assert session.state is not None
-    assert (session.state.snapshot_issued or 0) == 0
 
 
 async def test_a_sync_that_calls_workos_issues_a_snapshot_token(monkeypatch) -> None:

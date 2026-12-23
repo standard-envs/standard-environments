@@ -761,7 +761,6 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
         credential_display_deadlines,
     )
     from ge_api.services.display_preparation import run_display_preparation
-    from ge_api.services.invitation_expiry import invitation_expiries
     from ge_api.services.reader_changes import reader_change_asks
     from ge_api.services.relay_lapses import relay_lapses
     from ge_api.services.run_group_summaries import run_group_summaries
@@ -876,11 +875,6 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                 if "control" in queues
                 else None
             )
-            expiry_consumers = control.invitation_expiries
-            if expiry_consumers is None:
-                expiry_consumers = (
-                    ("invitation expiries", partial(invitation_expiries, sessionmaker)),
-                )
             agent_verdicts = (
                 asyncio.create_task(
                     agent_verdict_rows(
@@ -1140,7 +1134,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
             extra_consumers = [
                 (name, asyncio.create_task(_consume(consume, stop)))
                 for name, consume in (
-                    *(expiry_consumers if "control" in queues else ()),
+                    *(control.invitation_expiries or ()),
                     *(control.usage_delivery_consumers or ()),
                     *(control.compute_usage_stored or ()),
                     *control.consumers,

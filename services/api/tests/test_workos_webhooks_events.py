@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import importlib.util
@@ -30,12 +29,6 @@ from ge_api.services import identity_sync
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import IdentityLifecycle
 from ge_api.services.identity_sync import InvitationSnapshotStale, sync_identities
-from ge_api.services.invitation_expiry import (
-    expire_due_invitations,
-    invitation_expiries,
-)
-from ge_api.services.people import store_invitation
-from ge_api.services.worker_wakes import worker_wakes
 from ge_api.services.workos_http import WorkOSUnavailable
 from ge_api.services.workos_invitations import Invitation
 from ge_api.services.workos_users import WorkOSUsers
@@ -703,77 +696,6 @@ async def test_sync_identities_raises_when_invitation_epoch_moves(
             API_KEY,
             invitations=SimpleNamespace(pending=pending_while_write_lands),
         )
-
-
-async def test_store_invitation_notifies_expiry_and_expiry_keeps_epoch() -> None:
-    """Pending writes notify `queue:invitation-expiry`; expiry leaves epoch intact."""
-    state = PeopleDirectoryState(
-        state_id="directory",
-        owner_key="audience:owner",
-        invitation_epoch=4,
-        snapshot_issued=1,
-        snapshot_stored=1,
-        interval_seconds=300,
-        configured=True,
-    )
-    statements: list[str] = []
-    session = MagicMock()
-    session.get = AsyncMock(return_value=state)
-
-    async def execute(stmt):
-        """Record compiled SQL and return a delete rowcount."""
-        statements.append(str(stmt.compile(dialect=postgresql.dialect())))
-        return SimpleNamespace(rowcount=1)
-
-    session.execute = AsyncMock(side_effect=execute)
-    session.add = MagicMock()
-
-    await store_invitation(session, INVITE, identity=IDENTITY, interval_seconds=300)
-    assert any("pg_notify" in sql for sql in statements)
-    assert state.invitation_epoch == 5
-
-    statements.clear()
-    removed = await expire_due_invitations(
-        session, now=datetime(2026, 12, 11, tzinfo=UTC)
-    )
-    assert removed == 1
-    assert state.invitation_epoch == 5
-    assert any("DELETE FROM people_invitations" in sql for sql in statements)
-
-
-async def test_invitation_expiries_sleeps_until_earliest_deadline(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The consumer waits on the exact stored deadline and sleeps idle when empty."""
-    stop = asyncio.Event()
-    waits: list[float | None] = []
-    delays = iter([42.5, None])
-    now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
-
-    session = MagicMock()
-    session.get = AsyncMock(return_value=None)
-    session.execute = AsyncMock(return_value=SimpleNamespace(rowcount=0))
-    session.commit = AsyncMock()
-    session.scalar = AsyncMock(side_effect=lambda _s: next(delays))
-    holder = MagicMock()
-    holder.__aenter__ = AsyncMock(return_value=session)
-    holder.__aexit__ = AsyncMock(return_value=None)
-    factory = MagicMock(return_value=holder)
-
-    async def fake_wait(_changed, _stop, delay: float | None) -> None:
-        """Record each requested wait delay and stop once idle."""
-        waits.append(delay)
-        if delay is None:
-            stop.set()
-
-    monkeypatch.setattr(
-        "ge_api.services.invitation_expiry.database_now", AsyncMock(return_value=now)
-    )
-    monkeypatch.setattr("ge_api.services.invitation_expiry.wait_for_change", fake_wait)
-    worker_wakes.resync()
-    await invitation_expiries(factory, stop)
-
-    assert waits == [42.5, None]
 
 
 async def test_reconcile_workos_identities_script_passes_api_interval(

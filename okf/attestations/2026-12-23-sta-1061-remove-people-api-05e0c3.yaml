@@ -1,0 +1,140 @@
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:03.529754Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read decision 2's sentences on People against the removed routers/people.py and what stays in deps.py and services/user_roles.py; users set-role is still in cli.py. The other decisions were not read again."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:05.804789Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the worker registration paragraph against registration.py and _serve in main.py. It also said an unset usage delivery field keeps a built-in drain, which slice 1.5 removed; corrected. The rest of the note was not read again."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:07.952886Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read only the sentences on invitation expiry against registration.py and the consumer list in ge_worker/main.py, which starts what a registration brings and nothing of its own. The rest of each note was not read again."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:07.952886Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read only the sentences on invitation expiry against registration.py and the consumer list in ge_worker/main.py, which starts what a registration brings and nothing of its own. The rest of each note was not read again."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:07.952886Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read only the sentences on invitation expiry against registration.py and the consumer list in ge_worker/main.py, which starts what a registration brings and nothing of its own. The rest of each note was not read again."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:10.053077Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read TM-31's list of fresh-sign-in routes against deps.py's FreshAdmin and FreshOwner users and TM-32's registration sentence against registration.py. The rest of the note was not read again."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:11.959516Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the Person names paragraph's People sentence and the People directory section against services/people.py, identity_sync.py and routers/workos_webhook.py. The rest of the note was not read again."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:13.732975Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the passages on People, its invitations, the key's readers, fresh sign-in and the scheduled reconcile against deps.py, services/people.py, workos_invitations.py's callers and the worker's consumer list. The rest of each note was not read again."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:13.732975Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the passages on People, its invitations, the key's readers, fresh sign-in and the scheduled reconcile against deps.py, services/people.py, workos_invitations.py's callers and the worker's consumer list. The rest of each note was not read again."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:15.540758Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the paragraphs on removed operations against the regenerated openapi.json and web/rest-inventory.json, which hold no /admin/people path. The rest of the note was not read again."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:19.263581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the four notes for admin/people, People, invitation_expir and people.invitations: no match. The notes were not re-read."
+  details: "A note each depends on (live events, Temporal orchestration or Zero display sync) now says which build has the People routes and the expiry consumer."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:19.263581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the four notes for admin/people, People, invitation_expir and people.invitations: no match. The notes were not re-read."
+  details: "A note each depends on (live events, Temporal orchestration or Zero display sync) now says which build has the People routes and the expiry consumer."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:19.263581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the four notes for admin/people, People, invitation_expir and people.invitations: no match. The notes were not re-read."
+  details: "A note each depends on (live events, Temporal orchestration or Zero display sync) now says which build has the People routes and the expiry consumer."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:19.263581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the four notes for admin/people, People, invitation_expir and people.invitations: no match. The notes were not re-read."
+  details: "A note each depends on (live events, Temporal orchestration or Zero display sync) now says which build has the People routes and the expiry consumer."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:21.197546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for admin/people and the six removed schema names (PersonRead, PeopleRead, DeletionSyncRead, PersonRoleUpdate, InvitationRead, InvitationCreate): no match. The notes were not re-read."
+  details: "schemas.py lost the six People schemas; no schema these notes describe changed."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:21.197546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for admin/people and the six removed schema names (PersonRead, PeopleRead, DeletionSyncRead, PersonRoleUpdate, InvitationRead, InvitationCreate): no match. The notes were not re-read."
+  details: "schemas.py lost the six People schemas; no schema these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:21.197546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for admin/people and the six removed schema names (PersonRead, PeopleRead, DeletionSyncRead, PersonRoleUpdate, InvitationRead, InvitationCreate): no match. The notes were not re-read."
+  details: "schemas.py lost the six People schemas; no schema these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:21.197546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for admin/people and the six removed schema names (PersonRead, PeopleRead, DeletionSyncRead, PersonRoleUpdate, InvitationRead, InvitationCreate): no match. The notes were not re-read."
+  details: "schemas.py lost the six People schemas; no schema these notes describe changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:21.197546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for admin/people and the six removed schema names (PersonRead, PeopleRead, DeletionSyncRead, PersonRoleUpdate, InvitationRead, InvitationCreate): no match. The notes were not re-read."
+  details: "schemas.py lost the six People schemas; no schema these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T18:32:21.197546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for admin/people and the six removed schema names (PersonRead, PeopleRead, DeletionSyncRead, PersonRoleUpdate, InvitationRead, InvitationCreate): no match. The notes were not re-read."
+  details: "schemas.py lost the six People schemas; no schema these notes describe changed."

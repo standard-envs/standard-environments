@@ -56,7 +56,7 @@ class WorkerRegistration:
     )
     #: None keeps the built-in identity recovery; a tuple, including (), replaces it.
     identity_recovery: tuple[RecoveryStep, ...] | None = None
-    #: None keeps the built-in expiry consumer; a tuple, including (), replaces it.
+    #: Invitation expiry loops a build registers; this repository has none.
     invitation_expiries: (
         tuple[tuple[str, Callable[[asyncio.Event], Awaitable[None]]], ...] | None
     ) = None

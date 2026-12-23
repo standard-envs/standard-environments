@@ -516,8 +516,8 @@ registered consumers. Put ordered recovery callbacks in `recovery` to share the
 [deployment reconcile](../architectures/temporal-orchestration.md#task-queues).
 Set `identity_startup` or `identity_recovery` to replace the built-in identity
 startup pass and its two recovery steps; leave either unset and that one runs.
-Set `invitation_expiries` to replace the built-in invitation expiry consumer;
-leave it unset and that one runs, on the control queue only (STA-1057).
+Set `invitation_expiries` to run an invitation expiry consumer on `control` (STA-1057);
+there is no built-in one since STA-1061 slice 1.12, so leaving it unset runs none.
 Set `usage_delivery_consumers` and `usage_delivery_recovery` to run a usage delivery
 consumer and its reconcile wake on `control`; there is no built-in one since STA-1061
 slice 1.5, so leaving them unset runs neither.

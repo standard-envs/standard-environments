@@ -1,4 +1,4 @@
-"""Changing an account's role: one set of checks for the operator CLI and People."""
+"""Changing an account's role: the checks the operator CLI runs."""
 
 from __future__ import annotations
 
@@ -19,8 +19,6 @@ from ge_core.ports.identity import ADMIN_ROLES, Role
 
 #: Roles that author tasks, so a promotion gives them contributor standing.
 _AUTHORING_ROLES = frozenset({Role.CONTRIBUTOR, Role.DEV})
-#: The roles People moves accounts between; the owner and lab accounts keep theirs.
-PEOPLE_ROLES = frozenset({Role.CONTRIBUTOR, Role.DEV})
 
 
 class RoleChangeRefused(Exception):
@@ -55,9 +53,7 @@ async def provision_contributor(session: AsyncSession, user_id: str) -> None:
     raise RuntimeError(f"could not allocate a contributor handle for {user_id!r}")
 
 
-async def set_role(
-    session: AsyncSession, user_id: str, role: Role, *, via_people: bool = False
-) -> Role:
+async def set_role(session: AsyncSession, user_id: str, role: Role) -> Role:
     """Give an active, undeleted account `role` and return the role it had."""
     await lock_user_identities(session, user_id)
     await lock_board_keys(session)
@@ -66,11 +62,6 @@ async def set_role(
     if user is None:
         raise NoSuchUser(f"no user {user_id!r}")
     before = user.role
-    if via_people and (before not in PEOPLE_ROLES or role not in PEOPLE_ROLES):
-        raise RoleChangeRefused(
-            f"People moves accounts only between contributor and dev; "
-            f"{user_id!r} is {before.value}"
-        )
     if not user.is_active:
         raise RoleChangeRefused(f"user {user_id!r} is inactive")
     # Reconciliation leaves is_active untouched when it records a tombstone.
@@ -95,8 +86,3 @@ async def set_role(
 
         await refresh_user_canonical_task_counts(session, user_id)
     return before
-
-
-async def set_people_role(session: AsyncSession, user_id: str, role: Role) -> Role:
-    """People's role change: only between contributor and dev."""
-    return await set_role(session, user_id, role, via_people=True)
