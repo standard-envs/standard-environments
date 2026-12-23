@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services.analyses import analysis_facts
+from ge_api.services.benchmark_access import shared_group
 from ge_api.services.run_group_summaries import (
     list_run_groups,
     read_stored_run_group,
@@ -827,3 +828,71 @@ async def test_analysis_facts_legacy_group_and_jobs_and_owner_only_recheck():
     facts = await analysis_facts(session, [by_group, by_jobs, closed_in_db], viewer)
 
     assert facts.readable == frozenset({by_group.analysis_id, by_jobs.analysis_id})
+
+
+def _normalize_aliases(sql: str) -> str:
+    """Collapse numbered SQLAlchemy aliases to compare standalone and embedded SQL."""
+    return re.sub(r"\b([a-z][a-z0-9_]*)_\d+\b", r"\1_N", " ".join(sql.split()))
+
+
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+def test_group_arm_includes_canonical_shared_group_predicate(role: Role) -> None:
+    """Group arm enforces `shared_group(principal)` for contributors and admins."""
+    principal = Principal(user_id="viewer", role=role)
+    stmt = shared_analysis_grants_query(
+        principal, analysis_ids=[uuid4()], group_ids=[uuid4()], job_ids=[]
+    )
+    sql, lint_warnings = _compile_linted(stmt)
+
+    assert lint_warnings == []
+    group_arm = sql.split("SELECT 'group' AS kind", 1)[1]
+    expected_stmt = _sql(sa.select(RunGroup.group_id).where(shared_group(principal)))
+    expected = _normalize_aliases(expected_stmt.split("WHERE ", 1)[1])
+    assert expected in _normalize_aliases(group_arm)
+
+
+async def test_named_jobs_report_requires_every_named_job_shared() -> None:
+    """A jobs report with one shared and one unshared job stays unreadable."""
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    report = _analysis("jobs")
+    j_shared, j_unshared = uuid4(), uuid4()
+    shared_jobs = {j_shared}
+    session, _lookups, _order = _session(
+        open_ids={report.analysis_id},
+        shared_jobs=shared_jobs,
+        jobs=[(report.analysis_id, j_shared), (report.analysis_id, j_unshared)],
+    )
+
+    partial = await analysis_facts(session, [report], viewer)
+    assert partial.readable == frozenset()
+
+    shared_jobs.add(j_unshared)
+    complete = await analysis_facts(session, [report], viewer)
+    assert complete.readable == frozenset({report.analysis_id})
+
+
+def test_shared_job_candidates_include_contributing_trials_and_trialless_jobs() -> None:
+    """Shared-job lineage seeds include named jobs, contributing trials and
+    trial-less jobs, and deduplicate repeated group and job ids."""
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    aid, gid, jid = uuid4(), uuid4(), uuid4()
+    stmt = shared_analysis_grants_query(
+        viewer, analysis_ids=[aid], group_ids=[gid, gid], job_ids=[jid, jid]
+    )
+    sql, lint_warnings = _compile_linted(stmt)
+
+    assert lint_warnings == []
+    assert f"ARRAY['{gid}', '{gid}']" not in sql
+    assert f"ARRAY['{jid}', '{jid}']" not in sql
+    shared_cte = sql.split("shared_report_jobs AS MATERIALIZED", 1)[1].split(
+        "AS shared_source_trial", 1
+    )[0]
+    assert (
+        "SELECT trials.job_id FROM analysis_group_trials "
+        "JOIN trials ON trials.trial_id = analysis_group_trials.trial_id "
+        "WHERE trials.job_id IS NOT NULL"
+    ) in shared_cte
+    assert (
+        "SELECT analysis_trialless_jobs.job_id FROM analysis_trialless_jobs"
+        in shared_cte
+    )
