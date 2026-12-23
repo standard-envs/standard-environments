@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { leaderboardRetainedCostLabel, retainedCostLabel, retainedMetricsSchema, retainedRunTokenCounts, retainedTokenLabel, retainedRunCostsLabel } from "./retained-metrics";
+import {
+  formatMeasuredUsage,
+  formatWorkflowGatewayCost,
+  formatWorkflowRunCostParts,
+  leaderboardRetainedCostLabel,
+  retainedCostLabel,
+  retainedMetricsSchema,
+  retainedRunCostsLabel,
+  retainedRunTokenCounts,
+  retainedTokenLabel,
+} from "./retained-metrics";
 
 const partial = retainedMetricsSchema.parse({ total_trajectories: 8, observed_trajectories: 8, estimated_cost_usd: 0.498696, estimated_trajectories: 6, known_prompt_tokens: 4747516, prompt_tokens_covered_trajectories: 6 });
 
@@ -136,4 +146,66 @@ it("uses retained evidence instead of an unproven job amount", () => {
 it("preserves authoritative recorded zero ahead of estimates", () => {
   expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: { ...partial, cost_usd_covered_trajectories: 8 } }])).toBe("$0.00");
   expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: { ...partial, recorded_cost_scope: "job", missing_trajectory_inventory: true } }])).toBe("$0.00");
+});
+
+describe("workflow gateway cost formatting", () => {
+  it("formats full, sub-cent, free, and partial gateway costs and returns null when unpriced", () => {
+    expect(formatWorkflowGatewayCost({ cost_usd: 2.4, cost_usd_known: 3, call_count: 3 })).toBe("$2.40");
+    expect(formatWorkflowGatewayCost({ cost_usd: 0.0026, cost_usd_known: 1, call_count: 1 })).toBe("$0.0026");
+    expect(formatWorkflowGatewayCost({ cost_usd: 0, cost_usd_known: 3, call_count: 3 })).toBe("$0.00");
+    expect(formatWorkflowGatewayCost({ cost_usd: 0.3, cost_usd_known: 2, call_count: 3 })).toBe("$0.30 known (2/3 calls)");
+    expect(formatWorkflowGatewayCost({ cost_usd: null, cost_usd_known: 0, call_count: 3 })).toBeNull();
+    expect(formatWorkflowGatewayCost({ cost_usd: null, cost_usd_known: 2, call_count: 3 })).toBeNull();
+    expect(formatWorkflowGatewayCost(null)).toBeNull();
+  });
+
+  it("keeps measured usage wording shared while letting Settings pass its zero formatter", () => {
+    expect(formatMeasuredUsage(0, 0, 2, true)).toBe("Unknown");
+    expect(formatMeasuredUsage(0, 2, 2, true)).toBe("$0.00");
+    expect(formatMeasuredUsage(0, 2, 2, true, (n) => `$${n.toFixed(4)}`)).toBe("$0.0000");
+    expect(formatMeasuredUsage(0.0012, 1, 2, true)).toBe("$0.0012 known (1/2 calls)");
+  });
+
+  it("builds separate gateway and estimate parts and falls back when gateway cost is null", () => {
+    expect(
+      formatWorkflowRunCostParts({
+        estimated_cost_usd: 3.5,
+        gateway_cost: {
+          cost_usd: 2.4,
+          cost_usd_known: 3,
+          call_count: 3,
+          unmatched_estimated_cost_usd: 0.5,
+        },
+      }),
+    ).toEqual(["$2.40", "estimated $0.50"]);
+    expect(
+      formatWorkflowRunCostParts({
+        estimated_cost_usd: 3.5,
+        gateway_cost: {
+          cost_usd: 0.3,
+          cost_usd_known: 2,
+          call_count: 3,
+          unmatched_estimated_cost_usd: null,
+        },
+      }),
+    ).toEqual(["$0.30 known (2/3 calls)"]);
+    expect(
+      formatWorkflowRunCostParts({
+        estimated_cost_usd: 3.5,
+        gateway_cost: {
+          cost_usd: null,
+          cost_usd_known: 0,
+          call_count: 3,
+          unmatched_estimated_cost_usd: 3.5,
+        },
+      }),
+    ).toEqual(["estimated $3.50"]);
+    expect(
+      formatWorkflowRunCostParts({
+        estimated_cost_usd: 0,
+        gateway_cost: null,
+      }),
+    ).toEqual(["estimated $0.00"]);
+    expect(formatWorkflowRunCostParts({ estimated_cost_usd: null })).toEqual([]);
+  });
 });

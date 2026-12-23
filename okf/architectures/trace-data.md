@@ -969,12 +969,13 @@ reopens it also calls `notify_trace_folder`, so a runs list need not re-read on 
 
 **The runs list (STA-1143).** Each workflow's row on Evaluations › Workflows lists its runs,
 grouped by lane and newest start first inside a lane, from `GET /workflows/{id}/runs`. A run
-shows its name, running or ended, its session count, its tokens, its estimated cost and
+shows its name, running or ended, its session count, its tokens, its cost and
 its last event time, and
 links to `/tasks/workflows/<workflow_id>/runs/<run_id>`. The list is one `useInfiniteQuery`
-under `workflowKeys.runs`, subscribed only to `trace_folder:<workflow_id>`; Show more asks for
+under `workflowKeys.runs`, subscribed to `trace_folder:<workflow_id>` and, when `owned`, to
+`gateway_calls:<user_id>` (including after runs end); Show more asks for
 the next page with `before` set to the last run of the previous full page, and a
-`trace_folder` notice re-reads every page shown. Each row has its own `useQuery` under root key
+`trace_folder` or `gateway_calls` notice re-reads every page shown. Each row has its own `useQuery` under root key
 `workflow-run-row` (outside `workflowKeys.runs`), seeded from the list row with
 `initialDataUpdatedAt` and `staleTime: Infinity`, and displays whichever of the list row or
 single-run read has the later `dataUpdatedAt`. While the displayed run has `ended_at === null`,
@@ -982,11 +983,27 @@ the row subscribes to `trace_run:<run_id>` and re-reads only that run with `fetc
 once it ends, the row keeps its place and drops that subscription, and a `trace_folder` notice
 that reopens it restores the subscription. Nothing refetches on a timer.
 
-**The run page header (STA-1308).** `/tasks/workflows/<workflow_id>/runs/<run_id>` shows the
-run's estimated cost after its tokens, and leaves it out when `estimated_cost_usd` is null,
-which is while any session that stored a batch has no figure. The same rule holds on the
-runs list. A response that omits the field reads as no cost, so a page newer than its API
-shows the run instead of failing the read.
+**The run page header (STA-1308, STA-1147).** `/tasks/workflows/<workflow_id>/runs/<run_id>`
+shows the run's cost after its tokens, and the same rule holds on the runs list and session pane.
+For the owner, a run or session with a matched `gateway_cost` whose `cost_usd` is non-null
+renders that spend bare via `formatMeasuredUsage` and `formatRecordedCost` (`$0.00` for zero,
+four decimals below `$0.01`, two decimals at or above `$0.01`), or
+`<amount> known (<known>/<calls> calls)` when `cost_usd_known < call_count`, reusing the same
+wording as Settings > API keys (which keeps `$0.0000` for zero). On the list and header, a
+non-null `unmatched_estimated_cost_usd` renders separately beside it as `estimated <amount>`
+and is never added into one number. On the session pane, a Claude Code or Codex helper marked
+`gateway_cost_included_in_parent` hides its own estimate with no note or caption while the run
+has a known `gateway_cost.cost_usd`. When `gateway_cost` is absent or its `cost_usd` is null
+(no priced call or overflow), and for shared readers, all three surfaces show the labelled
+estimate as before (omitted when null). Stream `state` frames carry no gateway fields, so the
+run page overlays REST session cost props onto `stream.transcript` so a stream frame never
+wipes gateway cost or unhides a covered helper. For the owner only, the run page subscribes to
+`gateway_calls:<user_id>` alongside `trace_run:<run_id>`, including after `ended_at` is set.
+Because `gateway_calls:<user_id>` fires on any `gateway_call_records` statement for that user,
+unrelated gateway calls also cause one event and one read per owned list or open owned run page,
+throttled by `BATCH_SECONDS` (1 s) to at most about one read a second while the tab is visible
+and held while hidden. A response that omits `estimated_cost_usd` or `gateway_cost` parses as
+absent, so a page newer than its API shows the run instead of failing the read.
 
 **End run** is on each open row for the owner, and on the run page for the owner. It posts
 `{ "lane", "run" }` to `POST /workflows/{id}/end`. A sharee sees the runs and no button. The

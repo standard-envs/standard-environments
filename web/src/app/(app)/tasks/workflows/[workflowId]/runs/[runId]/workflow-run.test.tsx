@@ -37,6 +37,8 @@ vi.mock("@/modules/host", () => ({
       <output
         aria-label={`${slot} viewer`}
         data-cost-source={transcript?.costMeasurementSource ?? ""}
+        data-cost-usd={transcript?.costUsd ?? ""}
+        data-gateway-cost={transcript?.gatewayCost ? JSON.stringify(transcript.gatewayCost) : ""}
         data-hide-missing-cost={String(transcript?.hideMissingCost ?? false)}
       >
         {transcript
@@ -661,4 +663,143 @@ it("does not pick an orphan subagent as the default lane when all sessions have 
   });
 
   expect(pickDefaultSessionId([orphan, lead])).toBe(LEAD_SESSION_ID);
+});
+
+/** Build a trace folder detail stub matching the owner check query. */
+function makeFolder(ownerId: string) {
+  return {
+    folder_id: WORKFLOW_ID,
+    owner_id: ownerId,
+    name: "wf",
+    created_at: "2026-12-22T00:00:00Z",
+    lane_count: 1,
+    group_count: 0,
+    groups: [],
+  };
+}
+
+it("updates an ended owned run on gateway_calls and keeps gateway cost across stream state frames", async () => {
+  const ownerId = identityStore.PRESETS.contributor.userId;
+  const lead = makeSession({
+    step_count: 1,
+    estimated_cost_usd: 2.0,
+    ended_at: "2026-12-22T00:05:00Z",
+    gateway_cost: { cost_usd: 2.4, cost_usd_known: 3, call_count: 3 },
+  });
+  let read = 0;
+  const sse = openableSse();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.includes("/trace-folders/")) return Response.json(makeFolder(ownerId));
+      if (url.endsWith("/stream")) {
+        const bare = { ...lead };
+        delete bare.gateway_cost;
+        sse.push(sseFrame("state", bare));
+        sse.push(sseFrame("step", makeStep(1, "after end", "agent"), 1));
+        return sse.response;
+      }
+      read += 1;
+      const amount = read === 1 ? 2.4 : 2.65;
+      return Response.json(
+        makeRun({
+          ended_at: "2026-12-22T00:05:00Z",
+          estimated_cost_usd: 2.5,
+          gateway_cost: {
+            cost_usd: amount,
+            cost_usd_known: 3,
+            call_count: 3,
+            unmatched_session_count: 1,
+            unmatched_estimated_cost_usd: 0.5,
+          },
+          sessions: [{ ...lead, gateway_cost: { cost_usd: amount, cost_usd_known: 3, call_count: 3 } }],
+        }),
+      );
+    }),
+  );
+
+  renderRun();
+  const header = await screen.findByText(/^2026-12-2[12] · 1 session/);
+  expect(header).toHaveTextContent(/\$2\.40 · estimated \$0\.50/);
+  await waitFor(() => expect(streamSubjects()).toContain(`gateway_calls:${ownerId}`));
+
+  const viewer = await screen.findByRole("status", { name: "transcript viewer" });
+  expect(viewer).toHaveAttribute(
+    "data-gateway-cost",
+    JSON.stringify({ cost_usd: 2.4, cost_usd_known: 3, call_count: 3 }),
+  );
+  expect(viewer).toHaveAttribute("data-cost-source", "");
+
+  act(() => emitChange([`gateway_calls:${ownerId}`]));
+  await waitFor(() => expect(header).toHaveTextContent(/\$2\.65 · estimated \$0\.50/));
+  expect(viewer).toHaveAttribute(
+    "data-gateway-cost",
+    JSON.stringify({ cost_usd: 2.65, cost_usd_known: 3, call_count: 3 }),
+  );
+});
+
+it("hides a covered helper's estimate only while the run has a known gateway cost", async () => {
+  const ownerId = identityStore.PRESETS.contributor.userId;
+  const lead = makeSession({ step_count: 1, estimated_cost_usd: 2.0 });
+  const helper = makeSession({
+    session_id: SUB_SESSION_ID,
+    parent_session_id: LEAD_SESSION_ID,
+    seat: "helper",
+    step_count: 1,
+    estimated_cost_usd: 0.75,
+    gateway_cost_included_in_parent: true,
+  });
+  let read = 0;
+  const sse = openableSse();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.includes("/trace-folders/")) return Response.json(makeFolder(ownerId));
+      if (url.endsWith("/stream")) {
+        sse.push(sseFrame("state", helper));
+        sse.push(sseFrame("step", makeStep(1, "helper step", "agent"), 1));
+        return sse.response;
+      }
+      read += 1;
+      return Response.json(
+        makeRun({
+          estimated_cost_usd: 2.75,
+          gateway_cost: {
+            cost_usd: read === 1 ? 2.4 : null,
+            cost_usd_known: read === 1 ? 2 : 0,
+            call_count: 2,
+            unmatched_session_count: 0,
+            unmatched_estimated_cost_usd: null,
+          },
+          sessions: [lead, helper],
+        }),
+      );
+    }),
+  );
+
+  renderRun(SUB_SESSION_ID);
+  const viewer = await screen.findByRole("status", { name: "transcript viewer" });
+  expect(viewer).toHaveAttribute("data-cost-usd", "");
+  expect(viewer).toHaveAttribute("data-cost-source", "");
+  expect(viewer).toHaveAttribute("data-hide-missing-cost", "true");
+
+  await waitFor(() => expect(streamSubjects()).toContain(`gateway_calls:${ownerId}`));
+  act(() => emitChange([`gateway_calls:${ownerId}`]));
+  await waitFor(() => expect(viewer).toHaveAttribute("data-cost-usd", "0.75"));
+  expect(viewer).toHaveAttribute("data-cost-source", "uploader_estimate");
+});
+
+it("does not subscribe a shared reader to gateway_calls", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.includes("/trace-folders/")) return Response.json(makeFolder("someone-else"));
+      return Response.json(makeRun({ estimated_cost_usd: 0.04 }));
+    }),
+  );
+
+  renderRun();
+  await screen.findByText(/estimated \$0\.04/);
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_run:${RUN_ID}`));
+  expect(streamSubjects().some((subject) => subject.startsWith("gateway_calls:"))).toBe(false);
 });

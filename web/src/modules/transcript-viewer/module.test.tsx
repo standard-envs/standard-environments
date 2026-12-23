@@ -141,6 +141,41 @@ describe("header", () => {
     expect(screen.getByText("estimated")).toBeInTheDocument();
   });
 
+  it("shows gateway cost bare or with partial coverage, and falls back to the estimate when null", () => {
+    const { unmount } = renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        costUsd: 0.04,
+        costMeasurementSource: "uploader_estimate",
+        gatewayCost: { cost_usd: 2.4, cost_usd_known: 3, call_count: 3 },
+      }),
+    );
+    expect(screen.getByText("$2.40")).toBeInTheDocument();
+    expect(screen.queryByText("estimated")).not.toBeInTheDocument();
+    unmount();
+
+    const partial = renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        costUsd: null,
+        costMeasurementSource: null,
+        gatewayCost: { cost_usd: 0.3, cost_usd_known: 2, call_count: 3 },
+      }),
+    );
+    expect(screen.getByText("$0.30 known (2/3 calls)")).toBeInTheDocument();
+    expect(screen.queryByText("estimated")).not.toBeInTheDocument();
+    partial.unmount();
+
+    renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        costUsd: 0.04,
+        costMeasurementSource: "uploader_estimate",
+        gatewayCost: { cost_usd: null, cost_usd_known: 0, call_count: 3 },
+      }),
+    );
+    expect(screen.getByText("$0.04")).toBeInTheDocument();
+    expect(screen.getByText("estimated")).toBeInTheDocument();
+    expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
+  });
+
   it("hides the run duration when timings are off", () => {
     const { unmount } = renderViewer(fixtures.transcript, { showTimings: true });
     expect(screen.getByText("6.5s")).toBeInTheDocument();

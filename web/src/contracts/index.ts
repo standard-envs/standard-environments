@@ -7,6 +7,13 @@
  * may never import the data layer itself. See src/modules/README.md.
  */
 
+/** Recorded gateway spend on the opening key and priced call counts. */
+export interface GatewayCostSummary {
+  readonly cost_usd: number | null;
+  readonly cost_usd_known: number;
+  readonly call_count: number;
+}
+
 /** Retained agent usage with separate recorded cost, estimates and coverage. */
 export interface RetainedMetrics {
   readonly total_trajectories: number;
@@ -1206,6 +1213,8 @@ export interface Transcript {
   readonly startedAt: string;
   readonly durationMs: number;
   readonly retainedMetrics?: RetainedMetrics | null;
+  /** Owner-only gateway cost for a live workflow session, when matched. */
+  readonly gatewayCost?: GatewayCostSummary | null;
   /** Recorded agent model cost; null when unreported. */
   readonly costUsd: number | null;
   /** 166: set when the platform classified the attempt as failed before

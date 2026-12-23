@@ -4,7 +4,11 @@ import { useTranscriptReadState } from "@/lib/transcript-read";
 import { TranscriptReadStatus } from "@/components/transcript-read-status";
 
 import { displayModelName } from "@/lib/self-hosted";
-import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
+import {
+  formatWorkflowGatewayCost,
+  retainedCostLabel,
+  retainedTokenLabel,
+} from "@/lib/retained-metrics";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
@@ -257,6 +261,12 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   }, []);
 
   const tier = transcript.liveTier ? TIER_LABEL[transcript.liveTier] : null;
+  const gatewayCostLabel = formatWorkflowGatewayCost(transcript.gatewayCost);
+  const showFallbackCost =
+    gatewayCostLabel === null &&
+    (transcript.costUsd !== null ||
+      Boolean(transcript.retainedMetrics) ||
+      !transcript.hideMissingCost);
   const failure = transcript.attemptFailure ?? null;
   const terminalError = transcript.terminalError ?? null;
 
@@ -370,9 +380,13 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             </span>
           ) : null;
         })}
-        {transcript.costUsd !== null ||
-        transcript.retainedMetrics ||
-        !transcript.hideMissingCost ? (
+        {gatewayCostLabel !== null ? (
+          <>
+            <Sep />
+            <span>{gatewayCostLabel}</span>
+          </>
+        ) : null}
+        {showFallbackCost ? (
           <>
             <Sep />
             <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}</span>
