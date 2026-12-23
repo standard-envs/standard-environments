@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/12-22-26-mac-adr90-hold"
+  at: "2026-12-23T04:45:47.510047Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0046 in full; checked 'The read takes no lock' against services/api/src/ge_api/services/launch_gate.py (the organization read in require_prepaid_launch_balance has no lock clause) and launch_admission.py (grep FOR UPDATE and with_for_update in both files: 0 matches); checked the new 'For sandboxes' bullet against ADR-0090's new part; not checked against code: the other options, the decision list, the consequences and the fifteen entry points"
+  details: "added one bullet to Options not taken: sandboxes lock the balance row and hold their time, see ADR-0090; no decision changed"
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "claude/12-22-26-mac-adr90-hold"
+  at: "2026-12-23T04:45:48.916821Z"
+  kind: reread
+  status: pass
+  method: "re-read ADR-0090 in full; checked the new 'Paid time and the balance' part against ADR-0046 (its Options not taken and Decision 1 read the balance with no lock) and the spec ADR90-HOLD; checked the public code: launch_gate.py and launch_admission.py have no sandbox hold and no row lock (grep sandbox, FOR UPDATE, with_for_update: 0 matches), so the new part is the target design the ADR says it records and was not checked against running code; the other sections were read but not re-verified"
+  details: "added the Paid time and the balance part after Charge so far, and ADR-0046 to related; the target design (per-organization hold and row lock for sandboxes) is recorded, not built"
