@@ -768,7 +768,7 @@ def test_connect_requires_login_before_prompt(tmp_path, monkeypatch):
         ("wrong-id", "server is too old"),
         ("empty-name", "server is too old"),
         (401, "key was not accepted"),
-        (403, "create a new key for it"),
+        (403, "create a new key for that workflow"),
         (503, "HTTP 503"),
     ],
     ids=str,
