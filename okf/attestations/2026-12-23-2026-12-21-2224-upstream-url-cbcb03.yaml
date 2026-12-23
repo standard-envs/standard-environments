@@ -1,0 +1,14 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/2026-12-21-2224-upstream-url"
+  at: "2026-12-23T06:47:11.041972Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note; checked only the new paragraph, against dataset_source_metadata.source_upstream_url, the curate call in dataset_activities and dataset_predecessor._publications. The rest was not read against code."
+  details: "One paragraph says how curate builds provenance.upstream from source.id; dataset_source_metadata.py joins the sources."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2026-12-21-2224-upstream-url"
+  at: "2026-12-23T06:47:13.461282Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for upstream, source_upstream, provenance, curate and source.id, with no hit. The note was not otherwise read."
+  details: "dataset-loading-pipeline.md, which this note depends on, gained a paragraph on the upstream link; no workflow or activity order changes."

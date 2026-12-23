@@ -3,8 +3,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 
-from ge_api.services.dataset_source_metadata import resolve_source_metadata
+from ge_api.services.dataset_source_metadata import (
+    resolve_source_metadata,
+    source_upstream_url,
+)
 
 
 async def test_hugging_face_initial_release_in_changelog_beats_repo_creation() -> None:
@@ -248,3 +252,21 @@ async def test_github_repo_creation_is_used_for_a_valid_pinned_revision() -> Non
         )
 
     assert result.published_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("source_id", "url"),
+    [
+        ("example/dataset", "https://huggingface.co/datasets/example/dataset"),
+        ("example/dataset (splits)", "https://huggingface.co/datasets/example/dataset"),
+        ("github:example/repo", "https://github.com/example/repo"),
+        ("github:example/repo @ main", "https://github.com/example/repo"),
+        (
+            "adapter:example",
+            "https://github.com/harbor-framework/harbor/tree/main/adapters/example",
+        ),
+    ],
+)
+def test_upstream_url_follows_the_first_word(source_id: str, url: str) -> None:
+    """The stored link names the source's own host and drops the words after the id."""
+    assert source_upstream_url(source_id) == url

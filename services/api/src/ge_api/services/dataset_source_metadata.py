@@ -15,6 +15,7 @@ _INITIAL_RELEASE = re.compile(
     r"(?:(?!^##+).){0,2000}?\binitial public release\b",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
 )
+_HARBOR_ADAPTERS = "https://github.com/harbor-framework/harbor/tree/main/adapters"
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,11 +25,13 @@ class ResolvedSourceMetadata:
 
 
 def source_upstream_url(source_id: str) -> str:
-    return (
-        f"https://github.com/{source_id.removeprefix('github:')}"
-        if source_id.startswith("github:")
-        else f"https://huggingface.co/datasets/{source_id}"
-    )
+    """The public page of a catalog source id; words after the id are notes."""
+    first = next(iter(source_id.split()), "")
+    if first.startswith("github:"):
+        return f"https://github.com/{first.removeprefix('github:')}"
+    if first.startswith("adapter:"):
+        return f"{_HARBOR_ADAPTERS}/{first.removeprefix('adapter:')}"
+    return f"https://huggingface.co/datasets/{first}"
 
 
 def _timestamp(value: Any) -> datetime | None:
