@@ -56,6 +56,7 @@ class RefinementJob(Base):
         sa.CheckConstraint("key_sha256 ~ '^[0-9a-f]{64}$'", name="key_sha256_shape"),
         sa.Index("ix_refinement_jobs_round_id", "round_id"),
         sa.Index("ix_refinement_jobs_organization_id", "organization_id"),
+        sa.Index("ix_refinement_jobs_trace_run_id", "trace_run_id"),
     )
 
     #: The service's own id for the job; admitting it again changes nothing.
@@ -74,6 +75,11 @@ class RefinementJob(Base):
     may_write: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     #: The SHA-256 of the key the service gave this job alone, never the key.
     key_sha256: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The ended run the job may read; null when it reads none, and once the workflow
+    #: is deleted, which deletes its runs.
+    trace_run_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trace_runs.run_id", ondelete="SET NULL")
+    )
     admitted_at: Mapped[datetime] = created_at()
     ended_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 

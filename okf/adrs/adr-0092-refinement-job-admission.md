@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0092: The app admits refinement jobs and gives each one its GitHub token and model access"
-description: "The refinement service asks the app before each job. The app checks the workflow, the balance and GitHub, fixes the commit, and gives a running job short-lived tokens for that one repository and one model key or sign-in for each role."
+description: "The refinement service asks the app before each job. The app checks the workflow, the balance and GitHub, fixes the commit, and gives a running job short-lived tokens for that one repository and for the steps of the one run it reads, and one model key or sign-in for each role."
 resource: "services/api/src/ge_api/services/refinement_jobs.py"
 tags:
   - adr
@@ -14,10 +14,12 @@ sources:
   - "services/api/src/ge_api/services/refinement_jobs.py"
   - "services/api/src/ge_api/services/refinement_roles.py"
   - "services/api/src/ge_api/services/refinement_access.py"
+  - "services/api/src/ge_api/services/refinement_runs.py"
   - "services/api/src/ge_api/services/google_callers.py"
   - "services/api/src/ge_api/routers/internal_refinement.py"
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/db/tables/refinement.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/objects.py"
   - "web/src/app/api/internal/refinement/[...path]/route.ts"
 related:
   - "okf/adrs/adr-0046-prepaid-launch-gate.md"
@@ -27,10 +29,12 @@ related:
   - "okf/architectures/live-events.md"
   - "okf/architectures/repo-sources.md"
   - "okf/architectures/security-threat-model.md"
+  - "okf/architectures/trace-data.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1381"
   - "https://linear.app/standard-environments/issue/STA-1435"
   - "https://linear.app/standard-environments/issue/STA-1390"
+  - "https://linear.app/standard-environments/issue/STA-1420"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
@@ -43,6 +47,8 @@ and [STA-1435](https://linear.app/standard-environments/issue/STA-1435), which a
 decisions 10 to 12 and the end date in decision 7. Decision 13, the two notice routes,
 was added the same day for
 [STA-1390](https://linear.app/standard-environments/issue/STA-1390); no page listens yet.
+Decision 14, the run a job reads, was added the same day for
+[STA-1420](https://linear.app/standard-environments/issue/STA-1420).
 The routes are built and off: both account settings are empty by default, and nothing
 calls them yet.
 
@@ -83,6 +89,7 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs`: admit a job | yes | no |
    | `POST /jobs/{id}/github-token`: read or write token | yes | its own |
    | `POST /jobs/{id}/finish`: end a job | yes | its own |
+   | `POST /jobs/{id}/run`: the run it reads, and a token for that run's steps | no | its own |
    | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
    | `POST /jobs/{id}/roles/{role}/sign-in`: send a renewed sign-in back | no | its own |
    | `POST /workflows/{id}/github-token`: read token that lists pull requests, no job | yes | no |
@@ -140,7 +147,7 @@ another: every job's machine runs as the same Google account.
    key works (`VIRTUAL_KEY_DAYS`). A GitHub token already given still works until GitHub
    ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
-   web app passes on these eight routes and no other. It stops waiting when its caller
+   web app passes on these nine routes and no other. It stops waiting when its caller
    leaves, and sets no deadline of its own, since the API may ask GitHub up to nine times
    in one call. No session guards the routes. The check of the Google identity is the only
    door: Google's signature, its expiry, the app's own address as the audience, and one of
@@ -197,6 +204,38 @@ another: every job's machine runs as the same Google account.
     the caller's to send again. These two routes ignore a field they do not know, where the
     others refuse it: a job keeps the version it started with for hours, and either side
     may be the newer one.
+14. **A job reads one ended run, straight from the bucket.** When the service asks for a
+    job, it may name a run of that workflow by its lane and folder. The app refuses the
+    job if the workflow has no such run (`run_missing`) or the run has not ended
+    (`run_not_ended`). A job that reads no run names none. The run is part of what the job
+    was admitted for, so the same job with another run is refused. If the run goes on
+    again later, it is still the job's, and `ended_at` in the answer is null.
+
+    The answer lists the run's sessions, how many batches each has stored, and a Google
+    token for [those batches](../architectures/trace-data.md#live-workflow-runs-sta-1139):
+
+    | Token | What it opens | For how long | Called back sooner |
+    | -- | -- | -- | -- |
+    | A GitHub token (decision 6) | one repository, to read or to write | an hour | no; the app ends only those it keeps for itself |
+    | The run's storage token | the objects in that run's `live/` folder, read by name; no listing, no writing, no other run | what the app's own token has left, an hour at most | no: nothing can end it |
+
+    The storage token is the app's own token, which Google
+    [narrows](https://cloud.google.com/iam/docs/downscoping-short-lived-credentials) to
+    that folder. A job whose token ended hears 401 from the bucket and asks again. Since
+    nothing ends the token, the app looks at its rows before it asks Google and again
+    after the answer, as in decision 6: the job runs, its key fits, the account is active and
+    the workflow is there. When a workflow is deleted, the control worker deletes its files
+    soon after, and from then on a token given earlier finds nothing.
+
+    The rule Google gets holds the run's lane, a name a person chose. It is written there
+    as quoted text. Without that, a lane with a quote mark in it, such as
+    `x') || true || resource.name.startsWith('` or
+    `x") || true || resource.name.startsWith("`, could add to the rule, and the app's own
+    token opens every person's runs.
+
+    The service may not ask for a run, even with a job's key: it reaches every owner, and
+    it needs no steps itself. An app that keeps runs on its own disk answers 503
+    (`no_bucket`).
 
 ## Alternatives considered
 
@@ -206,6 +245,12 @@ another: every job's machine runs as the same Google account.
   taken over could ask for a token to any other person's repository.
 - **Let only the service ask for tokens, and pass them on.** A job can outlast an hour, so
   the service would need a way into a running machine.
+- **Pass a run's steps through the app, or sign a link for each batch.** A run is
+  stored as many small files. Through the app, each would cross the web server on its way
+  to a job that is already in Google's network. The links together open as much as the one
+  token, and all have to be made again when they end.
+- **Let the jobs' Google account read the bucket.** All jobs share it, so each job could
+  read every person's runs.
 - **One token at admission.** It would end during a long job, and every job would hold the
   right to push, also while it only reads.
 
@@ -230,7 +275,10 @@ another: every job's machine runs as the same Google account.
   renewal the other role's refresh token no longer works.
 - Nothing limits what a job may spend on the owner's own provider account while it has
   access.
-- `web/src/proxy.ts` lists the same eight routes, since they carry no session. A route added
+- A job that ends may still read its run with a token it already has, for an hour at most.
+- Google does not check the app's own token when it narrows it. If that token were no
+  longer good, the job would hear so from the bucket, not from the app.
+- `web/src/proxy.ts` lists the same nine routes, since they carry no session. A route added
   later needs a line there, in the relay and in the table above.
 - GitHub is asked during the request, so a job cannot start while GitHub is down. The
   service gets a 502 and may ask again.

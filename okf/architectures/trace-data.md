@@ -868,6 +868,12 @@ Batches are in that folder at `live/<session_id>/batches/NNNNNNNN.jsonl`, one
 session id. Its `trials()` is not for these: a run's sessions are its `trace_sessions` rows. An
 app that stores files locally keeps them under `<data_dir>/workflow-traces`.
 
+A refinement job admitted for an ended run reads that run's batches from the bucket itself,
+with a Google token the app has narrowed to the run's `live/` folder
+([ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 14). The job reads `live/` and
+not the saved copy below, which may not be there yet and leaves out a session it could not
+build. `refinement_jobs.trace_run_id` names the run and is emptied when the run is deleted.
+
 **Saving an ended run (STA-1144).** Ending a run (`end_run` with no `cli_session_id` when
 `ended_at` was null) and any late batch accepted after `ended_at` is set (without `reopen: true`)
 queue a 3-element `workflow` row `[owner_id, workflow_id, run_id]` in `gateway_call_work` in the
