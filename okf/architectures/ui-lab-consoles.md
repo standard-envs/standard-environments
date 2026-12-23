@@ -153,8 +153,12 @@ The API sends `startup_error` only to a viewer who passes `viewer_owns`. `assign
 headed "Messages received", because team-harness reports no count of assignments and ingest counts
 the direct messages addressed to the seat. `seatCostLabel` marks a cost with unpriced calls
 `recorded · partial`, and shows a dash when the priced part is zero or unknown. Any other null
-value also shows a dash. A seat of an import has no messages, tokens or cost, because ingest reads
-it from `result.json` alone.
+value also shows a dash. An original import's seats come from `result.json` and from the trial's
+`agent/hub/{lifecycle,usage,messages}.json` and seat trajectories, read by hosted ingest's parser
+(`task_history._team_evidence`). A file over `MAX_INGEST_JSON_BYTES` is skipped, and `result.json`
+alone names the seats when those files hold no team evidence. Importing the same files again fills
+the stored seat rows without emptying a value (`task_history._fill_team_seats`), unless the run
+was deleted.
 When a workbench source job becomes terminal, its existing refresh also invalidates
 that viewer's detail so cached partial grading metadata cannot survive the refresh.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately

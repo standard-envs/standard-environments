@@ -378,7 +378,8 @@ a purged run, an unreadable trial and server errors answer as before (`prepared-
 `test_docs_seed_content.py` checks the option, the step path and those unchanged answers.
 Since STA-1077 the trial guide's section table has a Team row. Two paragraphs explain that table:
 `read-a-trial-team-seats` says when it shows and what each seat state means, and
-`read-a-trial-team-seat-figures` says how each column is filled. `test_docs_seed_content.py` holds
+`read-a-trial-team-seat-figures` says how each column is filled, which files an imported trial's
+seats are read from and how an older import gains them. `test_docs_seed_content.py` holds
 the states to those of `TrialTeamMemberRead`.
 Since 2026-12-18 the Runs guide's `runs-not-on-leaderboard` section is titled What reaches the leaderboard: it lists
 the check behind each reason a trial can be left off, says pages show no notice and models show by their own name,

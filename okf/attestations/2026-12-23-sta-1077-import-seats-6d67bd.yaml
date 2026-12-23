@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1077-import-seats"
+  at: "2026-12-23T16:30:35.210945Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR, and the new paragraph against task_history.read_attempt, _team_evidence, _fill_team_seats and _project, team_evidence.parse_team_evidence and the team member write in results.py. No other decision was checked against code."
+  details: "A team run import reads hub files and seat traces; the same files again fill stored seat rows."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1077-import-seats"
+  at: "2026-12-23T16:30:38.090236Z"
+  kind: reread
+  status: pass
+  method: "Read the Team table passage against task_history._team_evidence, _fill_team_seats and _project and team_evidence.parse_team_evidence. No web file changed and the rest of the note was not re-read."
+  details: "An import now has per-seat messages, tokens and cost from its team files."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1077-import-seats"
+  at: "2026-12-23T16:30:40.784156Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the trial guide Team table against docs_seed/read-a-trial.json. The rest of the note was not re-read."
+  details: "Names what the column paragraph now says about imports."

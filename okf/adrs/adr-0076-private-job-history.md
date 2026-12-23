@@ -5,7 +5,7 @@ description: "Attach private Harbor output to the owner's task family through or
 resource: "services/api/src/ge_api/services/task_history.py"
 tags: [adr, harbor, evaluations, storage]
 status: stable
-timestamp: "2026-12-22"
+timestamp: "2026-12-23"
 sources:
   - "services/api/src/ge_api/services/task_history.py"
   - "services/api/src/ge_api/services/history_score.py"
@@ -37,6 +37,13 @@ and project private external submissions through Harbor ingestion. Scope
 source IDs to the owner and family. Preserve the execution and grader digests
 independently of the commit that supplied the files. Attach a regrade to
 the source execution and omit copied agent usage from its grade.
+
+A team run's import also reads the trial's `agent/hub` lifecycle, usage and message files and its
+seat trajectories, with hosted ingest's parser and read bound, for its seat rows and hub usage
+(2026-12-23, [STA-1077](https://linear.app/standard-environments/issue/STA-1077)). `result.json`
+alone names the seats when those files hold no team evidence. Importing the same files again fills
+the stored seat rows from them without emptying a value and changes no total, grade or status. A
+deleted run's seats are left alone, and a regrade reads none of these files.
 
 List an import beside the owner's hosted runs (2026-12-22,
 [STA-1077](https://linear.app/standard-environments/issue/STA-1077)). Two rules decide what is graded.
