@@ -863,13 +863,13 @@ def test_an_interrupted_reply_is_marked_aborted(cancelled: bytes, final: bool) -
     ids=["no-reply-held", "quoted-in-a-prompt"],
 )
 def test_a_reply_nobody_cancelled_is_not_marked(rest: bytes) -> None:
-    """The line marks only a reply still held, and only when it starts with it."""
+    """Only a held reply is marked, and only by a line that starts with the text."""
     steps = _whole(PROMPT + ANSWER + rest).steps
     assert [step.get("extra") for step in steps] == [None] * len(steps)
 
 
 def test_a_cancel_while_tracing_is_off_marks_nothing() -> None:
-    """Nothing written while off is told, so the earlier reply goes as it was."""
+    """A line written while tracing is off marks nothing."""
     data = _at(0, PROMPT) + _at(1, CUT) + _at(3, _interrupt())
     periods = TracingPeriods((2, 4))
     piece = project_claude_session(data, force=True, periods=periods)
@@ -880,7 +880,7 @@ def test_a_cancel_while_tracing_is_off_marks_nothing() -> None:
 
 
 def test_a_cancel_after_a_finished_tool_marks_nothing() -> None:
-    """The line names the next, textless reply, so when the first was sent is moot."""
+    """The line names the next reply, so the first stays unmarked however it was sent."""
     sent, line = PROMPT + CALL + RESULT, _interrupt(interruptedMessageId="msg-2")
     held = _whole(sent + line).steps
     early = project_claude_session(sent, batches=[["toolu-1"]])

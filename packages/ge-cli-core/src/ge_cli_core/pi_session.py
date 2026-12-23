@@ -504,8 +504,8 @@ def project_pi_session(
                 continue
             pending = item
             continue
-        # An empty cancelled reply stays, to show the cancel; with no usage it would
-        # leave the run without a cost.
+        # Keep an empty cancelled reply to show the cancel. One with no usage is still
+        # dropped: a step that cannot be priced leaves the run without a cost.
         if (
             not text
             and not reasoning
