@@ -158,7 +158,9 @@ def _send(
     counts: dict[str, int] = {}
     made: list[bool] = []
     mask = _build_scrubber(login_key, key)
-    with tempfile.TemporaryDirectory() as folder:
+    cache = Path.home() / ".cache" / "general-environments" / "tmp"
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(prefix="se-workflow-", dir=cache) as folder:
         # A state folder of its own: `done` never takes a pushed session as this
         # project's last, and no tracing-off period applies to files named by hand.
         staging = Path(folder)

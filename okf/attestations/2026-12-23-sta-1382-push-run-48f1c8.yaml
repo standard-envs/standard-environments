@@ -10,3 +10,46 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: STA-1382: named because llms.txt changed in one line, the Workflow run entry, which now says a run can also be sent afterwards with se workflow push. Read ADR-0033 in full against it (no steps or limits added) and the one llms.txt line of main-vm.md (searched for llms); the rest of the runbook was not read."
+- note: "okf/adrs/adr-0094-push-a-recorded-run.md"
+  by: "claude/sta-1382-push-run"
+  at: "2026-12-23T17:36:14.816306Z"
+  kind: reread
+  status: pass
+  method: "Read whole against _session_id, _found, _send and push in _workflow_push.py, the session id each accept hook takes in _workflow_cli.py, off_periods, SessionBatch and the started_at/new_run diff of trace_ingest.py. Hook-then-push ran for Claude Code only. What Grok and Antigravity logs lack comes from saved runs, not from code."
+  details: "New: the push command and the sent start."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1382-push-run"
+  at: "2026-12-23T17:41:36.021197Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1382: openapi.json gains two optional fields on POST /workflows/{workflow_id}/batches (request started_at, reply new_run); no operation is added or removed. Searched the six notes for the field and model names, /batches, trace_ingest and live or workflow batch, and read the lines found; nothing else in them was read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1382-push-run"
+  at: "2026-12-23T17:41:36.021197Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1382: openapi.json gains two optional fields on POST /workflows/{workflow_id}/batches (request started_at, reply new_run); no operation is added or removed. Searched the six notes for the field and model names, /batches, trace_ingest and live or workflow batch, and read the lines found; nothing else in them was read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1382-push-run"
+  at: "2026-12-23T17:41:36.021197Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1382: openapi.json gains two optional fields on POST /workflows/{workflow_id}/batches (request started_at, reply new_run); no operation is added or removed. Searched the six notes for the field and model names, /batches, trace_ingest and live or workflow batch, and read the lines found; nothing else in them was read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1382-push-run"
+  at: "2026-12-23T17:41:36.021197Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1382: openapi.json gains two optional fields on POST /workflows/{workflow_id}/batches (request started_at, reply new_run); no operation is added or removed. Searched the six notes for the field and model names, /batches, trace_ingest and live or workflow batch, and read the lines found; nothing else in them was read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1382-push-run"
+  at: "2026-12-23T17:41:36.021197Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1382: openapi.json gains two optional fields on POST /workflows/{workflow_id}/batches (request started_at, reply new_run); no operation is added or removed. Searched the six notes for the field and model names, /batches, trace_ingest and live or workflow batch, and read the lines found; nothing else in them was read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1382-push-run"
+  at: "2026-12-23T17:41:36.021197Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1382: openapi.json gains two optional fields on POST /workflows/{workflow_id}/batches (request started_at, reply new_run); no operation is added or removed. Searched the six notes for the field and model names, /batches, trace_ingest and live or workflow batch, and read the lines found; nothing else in them was read."

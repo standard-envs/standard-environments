@@ -2980,6 +2980,11 @@
             "title": "Last Step Id",
             "type": "integer"
           },
+          "new_run": {
+            "default": false,
+            "title": "New Run",
+            "type": "boolean"
+          },
           "run_id": {
             "format": "uuid",
             "title": "Run Id",
@@ -66841,6 +66846,18 @@
                   "session": {
                     "title": "Session",
                     "type": "string"
+                  },
+                  "started_at": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Started At"
                   },
                   "steps": {
                     "items": {
