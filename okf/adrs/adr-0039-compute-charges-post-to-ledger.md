@@ -11,7 +11,6 @@ sources:
   - "services/api/migrations/versions/20261212_ledger_compute_charge.py"
   - "services/api/src/ge_api/db/tables/identity.py"
   - "services/api/src/ge_api/db/tables/ledger.py"
-  - "packages/ge-core/src/ge_core/metering/charges.py"
 related:
   - "okf/architectures/compute-usage-metering.md"
   - "okf/architectures/organizations.md"
@@ -55,7 +54,8 @@ each organization owes, written once per close.
    `transaction_id`, so a later reversal can share the transaction.
 2. The `ComputeAccounting` policy writes it when `record_close` calls it, in the
    close's transaction, only when that call inserted the close. With no policy
-   registered a close posts nothing (STA-1061 slice 1.6). Every close and recovery path goes through it: the live
+   registered a close posts nothing (STA-1061 slice 1.6), and `charge_cents` is that
+   build's code (slice 1.11). Every close and recovery path goes through it: the live
    meter, the terminal ack, the reconcile sweep, the Cloud Run jobs (plugin
    runs, Task QA, trace conversions), the refinement jobs
    ([ADR-0092](adr-0092-refinement-job-admission.md)) and the usage backfill.

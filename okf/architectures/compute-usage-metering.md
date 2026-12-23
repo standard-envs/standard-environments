@@ -12,31 +12,21 @@ depends_on: []
 covers:
   - "infra/control-plane/dev/tests/org_spend_threshold.tftest.hcl"
   - "packages/ge-core/src/ge_core/metering/__init__.py"
-  - "packages/ge-core/src/ge_core/metering/charges.py"
   - "packages/ge-core/src/ge_core/metering/cost_classes.py"
   - "packages/ge-core/src/ge_core/metering/payer.py"
   - "packages/ge-core/src/ge_core/metering/pricing.py"
   - "packages/ge-core/src/ge_core/metering/shapes.py"
   - "packages/ge-core/src/ge_core/metering/transfer.py"
   - "packages/ge-core/src/ge_core/metering/usage.py"
-  - "packages/ge-core/src/ge_core/adapters/billing_export.py"
   - "packages/ge-core/src/ge_core/adapters/google_rest.py"
-  - "packages/ge-core/src/ge_core/adapters/price_catalog.py"
   - "services/api/src/ge_api/services/launch_records.py"
   - "services/worker/src/ge_worker/refinement_ends.py"
   - "packages/ge-core/src/ge_core/adapters/cloud_run_jobs.py"
-  - "packages/ge-core/tests/fixtures/billing_export/query-first-page.json"
-  - "packages/ge-core/tests/fixtures/billing_export/query-last-page.json"
   - "packages/ge-core/tests/fixtures/cloud_run_jobs/get-plugin-run-final.json"
   - "packages/ge-core/tests/fixtures/cloud_run_jobs/job-get.json"
-  - "packages/ge-core/tests/test_billing_export_adapter.py"
   - "packages/ge-core/tests/test_cloud_run_jobs.py"
   - "packages/ge-core/tests/test_gcp_batch_metering.py"
-  - "packages/ge-core/tests/test_metering_charges.py"
-  - "packages/ge-core/tests/test_metering_pricing.py"
   - "packages/ge-core/tests/test_metering_registries.py"
-  - "packages/ge-core/tests/test_price_catalog.py"
-  - "packages/ge-core/tests/test_transfer_pricing.py"
   - "services/api/migrations/versions/20261018_compute_usage_books.py"
   - "services/api/migrations/versions/20261114_compute_usage_stored_reads.py"
   - "services/api/migrations/versions/20261201_compute_usage_launch_rates.py"
@@ -154,6 +144,11 @@ reader's credit through the registered `launch_admission` policy before storage 
 bytes sent to the reader under `artifact_download` for the organization returned by that
 check. The `upload_session` subject holds the workflow run ID.
 
+Since STA-1061 slice 1.11 the prices, the estimate, the charge rule and the cost-class rows are
+code of a build that prices usage. The SKU, price and rate names below are that build's; the
+launch and machine names are this repository's. `ge_core/metering/pricing.py` keeps `AttemptShape`, the shape a build's policy is given, and
+`cost_classes.py` keeps the `CostClass` values `compute_bill_lines` stores.
+
 `TRANSFER_SKU` classifies the documented Cloud Storage within-zone and cross-zone
 transfer SKUs, Artifact Registry inter-region SKUs and Cloud NAT processing SKUs by
 route. Cloud NAT processing matches the verified global `Networking Cloud Nat Data
@@ -164,7 +159,7 @@ for each matched prefix and region, Catalog prices take precedence over bill-exp
 prices. This registry does not assign
 routes to VM measurements; that wiring is separate.
 
-An estimate (`pricing.py`) prices each billable part of an attempt's shape (cores,
+An estimate prices each billable part of an attempt's shape (cores,
 RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` row in
 effect when it started (`rate_micros`), choosing by `PRICE_SOURCE_PRECEDENCE`
 (`catalog` before `bill_export` since 2026-12-04, STA-66: a `catalog` row (Google's list price) prices its
@@ -179,9 +174,9 @@ Batch trial's job request and `BatchPluginShape.external_ip` sets it on a plugin
 on one VM (`task_count=1`), so each attempt is charged one address for its whole run.
 
 The Catalog lists both SKUs for the region `global` (read 2026-12-08), so the address part carries
-`GLOBAL_REGION` and every other part keeps its shape's region. `_launch_rates`
-(`services/api/src/ge_api/services/launch_records.py`) loads the `global`
-rows only for a launch with an address, and then keeps the newest row per SKU, source and region.
+`GLOBAL_REGION` and every other part keeps its shape's region. The registered policy's
+`launch_rates` loads the `global` rows only for a launch with an address, and then keeps the
+newest row per SKU, source and region.
 `part_of` names the two SKUs `address`, so the daily sync and the bill export learn their prices.
 The export's `location.region` is a VM region or null, so the billing pass a build brings
 (`_refresh_prices`, see "The bill") stores an `address`
@@ -195,7 +190,7 @@ its reason: Cloud Run lanes (no VM), review runners (platform cost class, not at
 rebuilt history (no record of an address), and attempts a billing pass prices late
 (the attempt row has no address column).
 
-`SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
+In that build `SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
 for the estimate and for deciding which SKUs' prices are worth learning.
 `FAMILY_SKU["a2"]` is `A2`, so an `a2-ultragpu-Ng` attempt prices `A2 Instance Core`, `A2 Instance Ram` and, through `GPU_SKU`, `Nvidia Tesla A100 80GB GPU`, and an `a2-highgpu-Ng` attempt prices the same core and RAM SKUs with `Nvidia Tesla A100 GPU`. `machine_shape` reads both from `gpus._NAMED_SIZES`: 12 vCPUs per GPU, with 170 GiB (`a2-ultragpu`) or 85 GiB (`a2-highgpu`) per GPU. A prefix the bill does not use leaves the attempt unpriced. The 2026-10-18 probe names n1 and g2 only.
 A shared-core custom VM (`e2-custom-micro-<MB>`, `-small-` or `-medium-`) shows its guest 2 vCPUs, which `machine_shape` reads with the named memory, but Google bills 0.25, 0.5 or 1: `SHARED_CORE_CUSTOM_BILLED` (`gcp_batch/machine_types.py`) gives `_parts` and `part_uses` that core quantity at the `E2 Custom` SKUs, whatever count the attempt's row holds (a row with none stays unpriced) (Google's general-purpose VM pricing page, read 2026-12-22).
@@ -361,7 +356,7 @@ the reason existed. That override came with `PAYER_RULE_VERSION` 2026-12-02.1, a
 trial (`void_trial`) or of a trial a group cancel stopped (`cancelled_trial`, added
 2026-11-03 with `PAYER_RULE_VERSION` 2026-11-03.1) is the user's own spend. Reservation
 holds, Cloud Build and review runners are platform lines. A review runner is a Batch VM named
-`review-runner-*` that serves GitHub review jobs. Since `COST_CLASS_VERSION` 2026-12-04.1 the
+`review-runner-*` that serves GitHub review jobs. In a build that imports the bill, since `COST_CLASS_VERSION` 2026-12-04.1 the
 `review-runners` row claims a review runner's lines by resource name before `batch-vm` does,
 and since `2026-12-12.1` (STA-842) a second `review-runners` row also claims Compute Engine
 lines whose `batch_job_id` starts with `review-runner-` (such as External IP lines, which omit
@@ -389,14 +384,13 @@ lines when its image is built (`_HOSTED_LAUNCHERS` in `scripts/build_hosted_imag
 brings the catalog price sync, the statement limit and the cost-jump report described below.
 Since slice 1.10 the bill import, the estimates, the split and the history rebuild are that
 build's too: `_refresh_prices`, `write_billed`, `write_estimates` and `allocate_day` below are
-its functions.
+its functions, and since slice 1.11 the catalog and export clients and the cost-class rows are its own.
 
 The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs daily at
 00:30 UTC from Cloud Scheduler with its own CPU and connections. The rest of this section
 describes the pass a build brings: it syncs public list prices
-from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`,
-Compute Engine `6F81-5844-456A`, Cloud Run `152E-C115-5142`, Cloud Storage `95FF-2EF5-5EA1`, Artifact Registry `149C-F9EC-3994`, and Networking `E505-1604-58F8`, using ADC with no API key and
-expanding multi-region SKUs per region — normalizing global addresses and global transfer SKUs via `price_region_for` — and keeping SKUs the catalog's optional `accept_sku` predicate accepts, which defaults to `prices_sku`; stored rows pass both that predicate and the sync's own `prices_sku` filter), imports the bill, then
+from the Cloud Billing Catalog API (Compute Engine `6F81-5844-456A`, Cloud Run `152E-C115-5142`, Cloud Storage `95FF-2EF5-5EA1`, Artifact Registry `149C-F9EC-3994`, and Networking `E505-1604-58F8`, using ADC with no API key and
+expanding multi-region SKUs per region — normalizing global addresses and global transfer SKUs via `price_region_for` — and keeping the SKUs `prices_sku` accepts), imports the bill, then
 prices the books. A failed Catalog API read is logged and does not stop the bill import or
 allocation. The worker's folded `usage_close` step still runs on the worker because
 only the worker reads a lane's phase report (attempts closed there wait up to a day for the
@@ -427,8 +421,8 @@ The import reads the detailed export through BigQuery REST,
 a day of export time per window, partition-filtered on export day (the partitions
 follow export day: the 2026-10-01 partition holds usage back to 2026-09-01). Money is
 summed as `NUMERIC`, since the `FLOAT64` cost column summed to 344.36599999999908
-for September's $344.366. Each line is classified by `COST_CLASS_ROWS`
-(`cost_classes.py`): run compute, platform, always-on or unattributed. A later line for
+for September's $344.366. Each line is classified by that
+build's `COST_CLASS_ROWS`: run compute, platform, always-on or unattributed. A later line for
 a held key is a restatement, booked into the next open month when its own is closed.
 Each window also learns unit prices for the SKUs an estimate prices, adding a row
 only when the price moves by more than the measured rounding jitter.
@@ -437,7 +431,7 @@ The pass then backfills estimates for any closed attempt that still has none (pr
 shapes priced late, `write_estimates`; append-only estimate rows written before the 60-second
 Compute Engine minimum landed are kept as written), bills run-compute lines to
 their exact `batch-job-id` attempt (or splits a label-only line by tracked seconds),
-and splits each day's run-compute pool per service, part by part. `pricing.part_of` names
+and splits each day's run-compute pool per service, part by part. `part_of` names
 each bill line's part from its SKU: `gpu:<model>`, `cpu`, `memory`, `disk`, `address` (page label
 "Public address") or `other`. `gcpbatch.external_ip` is one switch for every VM, so `part_uses`
 gives each VM attempt one address and an address line splits by seconds alone, whatever the
@@ -640,7 +634,7 @@ what that organization is charged. Neither is sent our cost or the markup
 ([ADR-0020](../adrs/adr-0020-accounts-see-charges-not-cost.md)). No payment is taken. This repository has no page
 for them since STA-1061 slice 1.1, no route since slice 1.7 and nothing that writes them since slice 1.8.
 
-`charge_cents` (`ge_core/metering/charges.py`) is the one rule for an attempt: the charge rate
+In a build that charges, `charge_cents` is the one rule for an attempt: the charge rate
 fixed at its launch, times the seconds it ran, in whole cents. It gives no charge to an attempt
 that:
 
@@ -703,7 +697,7 @@ routes of a build that serves charges.
 | a month's runs, of either | `charges.runs` | `GET /charges/runs` |
 | live in-flight cents for active runs | — (server-only, ADR-0020) | `GET /charges/in-flight` |
 
-Since STA-931 ([ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), migration `f3a8c6d21e94` also maintains a server-only `compute_usage_active` table (never replicated to Zero) holding currently open attempts, updated by `AFTER INSERT` triggers on `compute_usage_attempts`, `compute_usage_starts` (filling `running_at` while open), and `compute_usage_closes` (deleting closed attempts). `running_charge_cents` (`ge_core/metering/charges.py`) evaluates each active attempt's fixed `charge_micros_per_second` against elapsed running time using `estimate_from_rate` (returning `0` while queued with `running_at IS NULL`, unpriced, or before `CHARGES_FROM`, and applying Compute Engine's 60-second minimum once running). The prepaid launch gate calls `in_flight_charges` with `launched_from`, which reads only attempts with `started_at` at or after it. `GET /charges/in-flight` (optional `organization_id`, answered only to its owners, optional Pacific `BILL_DAY` `month`) returns integer cents only (`as_of`, `total_in_flight_cents`, `by_feature_cents`, `by_person_cents` for org owners, and `by_run`), and the three REST charge routes include `in_flight_cents: int = 0` whenever charge rows are present.
+Since STA-931 ([ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), migration `f3a8c6d21e94` also maintains a server-only `compute_usage_active` table (never replicated to Zero) holding currently open attempts, updated by `AFTER INSERT` triggers on `compute_usage_attempts`, `compute_usage_starts` (filling `running_at` while open), and `compute_usage_closes` (deleting closed attempts). In a build that charges, `running_charge_cents` evaluates each active attempt's fixed `charge_micros_per_second` against elapsed running time using `estimate_from_rate` (returning `0` while queued with `running_at IS NULL`, unpriced, or before `CHARGES_FROM`, and applying Compute Engine's 60-second minimum once running). The prepaid launch gate calls `in_flight_charges` with `launched_from`, which reads only attempts with `started_at` at or after it. `GET /charges/in-flight` (optional `organization_id`, answered only to its owners, optional Pacific `BILL_DAY` `month`) returns integer cents only (`as_of`, `total_in_flight_cents`, `by_feature_cents`, `by_person_cents` for org owners, and `by_run`), and the three REST charge routes include `in_flight_cents: int = 0` whenever charge rows are present.
 
 The organization reads are for its current owners. REST answers 404 to someone not in it, and 403
 to a plain member and for a personal or the internal organization. Zero sends those viewers no
@@ -751,8 +745,7 @@ rows for that VM carry them within about a day.
 To read it, open Cloud Billing → Reports, filter Labels to `ge-user` or `ge-organization` and group by that
 label. For a month's totals per user, query the resource-level export the `ge-billing` job
 imports (`GE_WORKER_BILLING_EXPORT_TABLE`), then match each id to its email in the `users`
-table (or swap `l.key = 'ge-organization'` to group by billing organization). The query nets credits and prunes partitions as the import's `INVOICE_QUERY` does
-(`billing_export.py`), so its totals match Reports' net cost:
+table (or swap `l.key = 'ge-organization'` to group by billing organization). The query nets credits and prunes partitions as the import's `INVOICE_QUERY` does, so its totals match Reports' net cost:
 
 ```sql
 SELECT
