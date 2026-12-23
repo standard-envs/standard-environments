@@ -23,6 +23,8 @@ from ge_core.harbor.attempt_outcome import (
     classify_step_failures,
     collect_agent_final_message,
     collect_agent_model_calls,
+    exception_detail,
+    recorded_exception,
     trajectory_final_message,
     trajectory_model_calls,
 )
@@ -3050,3 +3052,29 @@ def test_team_checkout_failure_streams_ledger_past_64_mib(tmp_path: Path) -> Non
         assert collect_team_checkout_failure(tmp_path) == expected_error
     finally:
         ledger.unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("prefix", ["", "step build: "])
+@pytest.mark.parametrize(
+    ("kind", "text", "exit_code"),
+    [
+        ("ApiRateLimitError", "Command failed (exit 3): agy\nstdout: exit 1", 3),
+        ("NonZeroAgentExitCodeError", f"Command failed (exit 127): {'x' * 900}", 127),
+        ("OSError", "[Errno 7] Argument list too long: 'docker'", None),
+        ("OSError", "wrapped: Command failed (exit 1): x", None),
+        ("AgentTimeoutError", None, None),
+    ],
+)
+def test_a_stored_failure_message_reads_back_its_kind_and_exit(
+    prefix: str, kind: str, text: str | None, exit_code: int | None
+) -> None:
+    """The kind and exit code `exception_detail` wrote come back from the stored text,
+    cut or not, on a step too; only the failed command's own exit counts."""
+    stored = prefix + exception_detail(kind, {"exception_message": text})
+    assert recorded_exception(stored) == (kind, exit_code)
+
+
+@pytest.mark.parametrize("message", [None, "", "Network error", ": x", 7])
+def test_a_message_that_names_no_exception_reads_as_none(message: object) -> None:
+    """Free text, an empty or a malformed message names no kind."""
+    assert recorded_exception(message) == (None, None)

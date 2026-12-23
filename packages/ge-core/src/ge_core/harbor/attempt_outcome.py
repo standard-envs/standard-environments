@@ -164,6 +164,22 @@ def exception_detail(kind: str, info: object, prefix: str = "") -> str:
     return bounded_message(prefix + (f"{kind}: {message}" if message else kind))
 
 
+#: What `exception_detail` wrote, after a step's prefix: the kind, then for a failed
+#: agent command the exit code Harbor puts first.
+_RECORDED_EXCEPTION = re.compile(
+    r"(?:step .*?: )?(\w+)(?:: (?:Command failed \(exit (\d+)\))?|$)"
+)
+
+
+def recorded_exception(message: object) -> tuple[str | None, int | None]:
+    """The exception kind and the failed command's exit code in a stored failure
+    *message*, as `exception_detail` wrote it; None for each it does not name."""
+    found = _RECORDED_EXCEPTION.match(message) if isinstance(message, str) else None
+    if found is None:
+        return None, None
+    return found[1], int(found[2]) if found[2] else None
+
+
 def grading_exception_reason(kind: str | None) -> str:
     """The failure reason for a Harbor exception recorded at the grader stage: refused
     regrade evidence, a verifier that did not score, else the exception itself."""
