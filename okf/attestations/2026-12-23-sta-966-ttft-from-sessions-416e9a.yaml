@@ -96,3 +96,10 @@
   status: pass
   method: "Read the antigravity-cli table row after editing it, against _database and SESSION_READERS in session_ttft.py and the copy command in Harbor's antigravity_cli.py. The rest was not read again."
   details: "Says the write-ahead log is read with the database."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:26:02.719784Z"
+  kind: reread
+  status: pass
+  method: "Read the Claude Code sentence after editing it, against the complete filter in analyze_queries.py (lines 32 and 343) and _ttft in metric_registry.py. The rest was not read again."
+  details: "Says why a partly timed value counts as complete."

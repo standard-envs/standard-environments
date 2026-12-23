@@ -80,8 +80,8 @@ else the projection's, and never one percentile from each. A trial with neither 
 | `antigravity-cli` | `antigravity-conversation.db`, with its `-wal` file when the CLI was stopped mid-turn | the duration the CLI stores (`gen_metadata`, field 1.11) |
 
 Claude Code saves how long a call's thinking took and no first-token time for any other call, so only
-calls that open with thinking are timed. As agreed at plan review on 2026-12-23, such a value counts as
-complete, and the metric's help says what was timed.
+calls that open with thinking are timed. Such a value counts as complete, because a board drops an
+incomplete one, and the metric's help says what was timed.
 
 Calls to another model are left out, as they are for the gateway. The trial's model is the one its
 trace names, else the one most of its calls name, because a CLI can write an alias (`sonnet`) or a
