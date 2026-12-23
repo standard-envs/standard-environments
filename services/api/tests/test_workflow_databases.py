@@ -125,6 +125,14 @@ REFUSED = {
         'user "reader", database "evals", SSL encryption',
         "pg_hba.conf",
     ),
+    "no database of a name libpq uses": (
+        'FATAL:  database "server certificate" does not exist',
+        "the name of the database",
+    ),
+    "a pooler's own trouble with TLS": (
+        "FATAL:  server login failed: server does not support SSL",
+        "may not let this login in",
+    ),
     "in Russian": (
         'ВАЖНО:  база данных "evals" не существует',
         "the name of the database",
@@ -680,7 +688,9 @@ async def test_a_name_that_leads_inside_is_refused_untried(world, addresses):
 
     answer = await world.save()
 
-    assert answer.json()["detail"] == workflow_databases.NOT_PUBLIC
+    said = answer.json()["detail"]
+    assert "lead to public addresses only" in said
+    assert "could not be looked up. Check the name." in said
     assert (world.tries, world.saved()) == ([], [])
 
 
@@ -715,9 +725,15 @@ async def test_a_servers_own_ca_replaces_the_public_ones(world, tmp_path):
     assert list((tmp_path / "data").iterdir()) == []
 
 
-@pytest.mark.parametrize("change", ["workflow deleted", "key replaced"])
+@pytest.mark.parametrize(
+    ("change", "status", "words"),
+    [
+        ("workflow deleted", 404, "Workflow not found"),
+        ("key replaced", 422, "key was changed or removed meanwhile"),
+    ],
+)
 async def test_what_changed_while_the_server_answered_is_not_saved(
-    world, helper, change
+    world, helper, change, status, words
 ):
     """The workflow and the key are looked at again before the password is kept."""
     ref = await world.network()
@@ -735,7 +751,8 @@ async def test_what_changed_while_the_server_answered_is_not_saved(
 
     answer = await world.save(**PRIVATE)
 
-    assert answer.status_code == (404 if change == "workflow deleted" else 422)
+    assert answer.status_code == status
+    assert words in answer.json()["detail"]
     assert world.saved() == []
     assert [held async for held in world.vault.iter_refs()] == [ref]
 
@@ -798,16 +815,18 @@ async def test_a_private_server_is_reached_over_the_owners_network(
 
 
 async def test_each_way_a_private_server_is_missed_is_told_apart(world, helper):
-    """An expired key and a machine that is off need different fixes; a helper that says
-    neither, and a machine that doesn't answer, read like any other silence."""
+    """A key that opens no network and a machine it doesn't show need different fixes; a
+    helper that says neither, and a machine that is silent, read like any silence."""
     await world.network()
     said = {}
     for word in ("join", "peer", "''"):
         helper(word)
         said[word] = (await world.save(**PRIVATE)).json()["detail"]
     assert world.tries == []
-    assert "expired" in said["join"]
-    assert "no such machine" in said["peer"]
+    for cause in ("expired", "revoked", "one use only", "approval", "try again later"):
+        assert cause in said["join"]
+    for cause in ("Check the name", "has joined the network", "may reach it"):
+        assert cause in said["peer"]
     assert said["''"] == workflow_databases.NO_ANSWER
 
     helper("ready")

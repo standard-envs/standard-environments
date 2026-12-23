@@ -68,8 +68,9 @@ _CERTIFICATE = re.compile(
 _REFUSED = re.compile(r" failed: [^\n:]+:  ")
 
 NOT_PUBLIC = (
-    "This name does not lead to a public address. For a private machine, use its "
-    "Tailscale name and a Tailscale key."
+    "This name has to lead to public addresses only, and it doesn't, or it could not "
+    "be looked up. Check the name. For a private machine, use its Tailscale name and a "
+    "Tailscale key."
 )
 #: The same for a closed port, silence and a server that is no Postgres, so that saving
 #: a connection tells nobody which ports a machine has open.
@@ -102,12 +103,13 @@ KEY_MISSING = "Choose one of your saved Tailscale keys."
 #: Why a Tailscale name was not reached, by the helper's word for it.
 _UNREACHED = {
     "join": (
-        "Couldn't join the Tailscale network. The saved key has most likely expired: "
-        "keys last 90 days at most."
+        "Couldn't join the Tailscale network with the saved key. It may have expired "
+        "(keys last 90 days at most), been revoked, been good for one use only, or "
+        "wait for the new machine's approval. If the key is right, try again later."
     ),
     "peer": (
-        "The Tailscale network has no such machine for this key. Check that it is on "
-        "and that the key may reach it."
+        "The Tailscale network shows this key no machine of this name. Check the name, "
+        "that the machine has joined the network, and that the key may reach it."
     ),
 }
 
@@ -466,12 +468,14 @@ async def _refusal(body: WorkflowDatabaseWrite, **way: str) -> str | None:
 
 def _sentence(exc: psycopg.Error) -> str:
     """Our own words for what the driver reports, with every cause that can lead there.
-    Only libpq's words are read, which the pinned build has in English."""
+    A server's refusal is known first, so the words read after it are libpq's own."""
     said = str(exc)
+    if _REFUSED.search(said):
+        return LOGIN_REFUSED
     if "server does not support SSL" in said:
         return NO_TLS
     if "certificate verify failed" in said or "server certificate" in said:
         return WRONG_CERTIFICATE
     if "Unix-domain socket path" in said:
         return FOLDER_TOO_LONG
-    return LOGIN_REFUSED if _REFUSED.search(said) else NO_ANSWER
+    return NO_ANSWER

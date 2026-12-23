@@ -58,7 +58,7 @@ async def check_tailnet(
     )
     if not current or current != ref:
         raise CredentialShapeRejected(
-            "The selected Tailscale key changed during discovery"
+            "The selected Tailscale key was changed or removed meanwhile. Try again."
         )
 
 
