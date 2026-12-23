@@ -12,7 +12,8 @@ from ge_api.services.launch_gate import require_prepaid_launch_balance
 
 
 class LaunchAdmission(Protocol):
-    """Return the named organization or resolve one, raising SpendRefused on denial."""
+    """Return the named or resolved payer, or raise SpendRefused. It only decides: one
+    launch may ask it more than once, so it must not count or reserve."""
 
     async def __call__(
         self,

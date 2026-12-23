@@ -469,7 +469,7 @@ owner must add some; it names no amount, because a plain member may not read the
 | Plugin runs: Analyze, refinements, triggers, Slack | `launch_plugin_run`, after its replay | `balance_exhausted`, 402 on the routes |
 | Task QA and Benchmark Builder | creating a session, opening one, or a message to an idle or failed one | 402 |
 | Trace upload | finalizing a trace group, on the folder owner | 402 |
-| Refinement service jobs ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)) | `admit_job`, once per job, on the workflow's owner; the job row stores the organization | `balance_exhausted`, 402 |
+| Refinement service jobs ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)) | `admit_job`, for each new job, before GitHub is asked and again after its answer, on the workflow's owner; the job row stores the organization | `balance_exhausted`, 402 |
 | Paid downloads | once per authorized attachment GET, on the caller's launch organization | 402 |
 
 Not gated, as work already accepted: an oracle rung chained behind its nop, the quality

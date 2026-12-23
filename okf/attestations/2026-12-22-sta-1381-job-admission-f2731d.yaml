@@ -229,3 +229,45 @@
   status: pass
   method: "Re-read decisions 2 and 6 against admit_job, _admission, _check_admission, _check_unchanged, job_token and workflow_read_token in refinement_jobs.py. The rest was not re-read."
   details: "A job is admitted only when the second look finds what GitHub was asked about; decision 6's table has the rows for it."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:20.246220Z"
+  kind: reread
+  status: pass
+  method: "Read only decision 2's launch and fork points, against launch_admission.py and admit_job in refinement_jobs.py. The rest was not re-read."
+  details: "The launch policy is a decision that one launch may ask more than once."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:22.033086Z"
+  kind: reread
+  status: pass
+  method: "Read whole; compared only decision 1's first sentence with launch_admission.py. The callers decision 2 lists were not re-read."
+  details: "launch_admission.py changed only a docstring. The refinement jobs' own two asks are in organizations.md."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:23.808760Z"
+  kind: reread
+  status: pass
+  method: "Read only decision 6's first paragraph, against write_token in github_app.py and job_token in refinement_jobs.py. The rest was not re-read."
+  details: "A token that can push reaches any branch GitHub's rules leave open to the App."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:25.391115Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement service row, against write_token in github_app.py and job_token in refinement_jobs.py. The rest was not re-read."
+  details: "The reach of a push token within its repository, and that it is decided on before the routes are switched on."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:27.084557Z"
+  kind: reread
+  status: pass
+  method: "Read only the gate's table and the two paragraphs after it, against admit_job in refinement_jobs.py. The rest was not re-read."
+  details: "A new refinement job asks the gate before GitHub answers and again after."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:28.905560Z"
+  kind: reread
+  status: pass
+  method: "Read the write token paragraph and the set discovery section around it after the rebase; only the first was compared with job_token in refinement_jobs.py."
+  details: "Both sides' text stands after the rebase."

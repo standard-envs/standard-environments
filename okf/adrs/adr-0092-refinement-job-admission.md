@@ -79,7 +79,9 @@ another: every job's machine runs as the same Google account.
 6. **Tokens are for one repository and never stored.** A job says whether it will read or
    write, and gets no more than that. A job admitted only to read never gets a token that
    can push, and no job does once the workflow is deleted; reading goes on until the job
-   ends. Wherever the app waits for GitHub, for a job or a token, it reads its own rows
+   ends. GitHub can't limit a token to a branch: one that can push reaches any branch that
+   GitHub's own rules leave open to the App, so an owner should protect the main branch.
+   Wherever the app waits for GitHub, for a job or a token, it reads its own rows
    before and again after the answer, and the second look decides. A token goes out, and a
    job is admitted, only when that look finds everything the answer rests on unchanged:
 

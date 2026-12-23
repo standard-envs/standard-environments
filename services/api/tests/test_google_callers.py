@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import gc
 import json
 from typing import Any
 
@@ -197,6 +198,28 @@ async def test_callers_who_arrive_together_share_one_call(google, answer, heard)
     google.let_through.set()
     assert set(await asyncio.gather(*others)) == {heard}
     assert google.asked == 1
+
+
+async def test_a_failure_nobody_waits_for_leaves_no_stray_error(google):
+    """The one caller left before Google failed; the next one simply asks again."""
+    strays: list[str] = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda _loop, context: strays.append(context["message"])
+    )
+    google.answer = _unreachable
+    google.let_through.clear()
+    caller = asyncio.create_task(refusal(f"Bearer {token()}", settings()))
+    while not google.asked:
+        await asyncio.sleep(0)
+    caller.cancel()
+    await asyncio.gather(caller, return_exceptions=True)
+    google.let_through.set()
+    while not google_callers._KEYS._fetching.done():
+        await asyncio.sleep(0)
+    assert await refusal(f"Bearer {token()}", settings()) == 503
+    assert google.asked == 2
+    gc.collect()
+    assert strays == []
 
 
 @pytest.mark.parametrize(

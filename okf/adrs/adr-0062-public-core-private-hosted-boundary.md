@@ -80,7 +80,8 @@ running product or its data.
      `ge_api.services.launch_admission` (STA-1051). The policy receives the caller's
      session, user ID and optional organization ID. It returns the named payer or
      resolves one when omitted. A refusal raises `SpendRefused` without exposing
-     a balance. Resource access checks stay with the caller.
+     a balance. It is a decision, may be asked more than once for one launch, and must
+     not count or reserve. Resource access checks stay with the caller.
    - Fork creation calls `admit_fork` in `ge_api.services.fork_admission`. This is a
      separate policy because a launch call names no operation and a hosted fork rule
      may allow a billing-enabled user to fork without parent permission while

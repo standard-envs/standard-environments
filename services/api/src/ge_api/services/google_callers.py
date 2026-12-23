@@ -56,6 +56,8 @@ class GoogleKeys:
             return self._keys
         if self._fetching is None or self._fetching.done():
             self._fetching = asyncio.create_task(self._fetch())
+            # Its failure counts as read, also when every caller has left by then.
+            self._fetching.add_done_callback(lambda t: t.cancelled() or t.exception())
         # A caller who leaves must not end the fetch the others wait for.
         return await asyncio.shield(self._fetching)
 
