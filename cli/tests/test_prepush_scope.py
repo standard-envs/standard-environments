@@ -738,6 +738,30 @@ def test_a_deleted_module_outside_any_package_stays_refused(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize(
+    "file,unread",
+    [
+        ("okf/diagrams/graph.html", True),
+        ("okf/diagrams/system-design.html", False),
+        ("infra/run.sh", False),
+    ],
+)
+def test_the_generated_graph_page_does_not_hold_a_deleted_module(
+    tmp_path: Path, file: str, unread: bool
+) -> None:
+    """The graph page lists cited source files; another page or a script counts."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _write(
+        tmp_path,
+        {"services/api/src/ge_api/__init__.py": "", file: "tables/legacy.py\n"},
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
+    old = "services/api/src/ge_api/routers/legacy.py"
+    assert gate._gone_unread(str(tmp_path), old) is unread
+    named = gate._named_by(str(tmp_path), ["legacy.py"], ".")
+    assert named == ([] if unread else [file])
+
+
+@pytest.mark.parametrize(
     "survivor,text",
     [
         ("services/api/src/ge_api/user.py", "from ge_api import legacy_ü\n"),

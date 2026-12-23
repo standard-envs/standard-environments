@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/push-hook-shared-file-name"
+  at: "2026-12-23T15:49:25.061234Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deletion rule's paragraph after the edit against WITHOUT_RECORDS, _gone_unread and _named_by in scripts/run_touched_tests.py. The rest of the runbook was not re-read."
+  details: "The pre-push hook's search for a deleted Python file's name leaves out the generated okf/diagrams/graph.html, as it does Markdown and attestations."
