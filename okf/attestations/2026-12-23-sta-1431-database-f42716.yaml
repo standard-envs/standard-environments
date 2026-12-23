@@ -250,3 +250,10 @@
   status: pass
   method: "Read the paragraph on the socket directory after the edit, against tailnets._join, _reap and peer_database. The rest of the note was not read again."
   details: "STA-1431: a workflow's private database is tried through the same kind of socket directory."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1431-connection"
+  at: "2026-12-23T22:00:27.500327Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-40 row after the edit, against job_database in services/workflow_databases.py and the text of STA-1384, which asks for what the new sentence requires. The rest of the note was not read again."
+  details: "STA-1431: TM-40 names one more condition before the routes are switched on: the database's password and the Tailscale key stay out of the agents' containers."

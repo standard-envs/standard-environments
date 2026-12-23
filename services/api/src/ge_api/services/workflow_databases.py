@@ -377,6 +377,9 @@ async def job_database(
     # What a person removed or replaced meanwhile is not given out.
     if await look() != kept:
         raise _changed()
+    # Review (Codex security, PR 4576), no defect: the job's own program logs in with
+    # these. TM-40 in the threat model has the risk, and what must hold before the
+    # routes are switched on.
     return JobDatabase(
         host=kept.host,
         port=kept.port,
