@@ -296,6 +296,53 @@ def last_grok_user_start(data: bytes) -> int | None:
     return None
 
 
+def trailing_grok_user_run(
+    data: bytes, base_offset: int, prior: tuple[int, int, int] | None = None
+) -> tuple[int, int, int] | None:
+    """Track a trailing run `(start, end, count)` of user records; bad lines stay."""
+    records, _, _ = _parse_records(data, force=True)
+    end = base_offset + len(data)
+    if not records:
+        return (prior[0], end, prior[2]) if prior and prior[1] == base_offset else None
+    if records[-1].role != "user":
+        return None
+    idx = len(records) - 1
+    while idx > 0 and records[idx - 1].role == "user":
+        idx -= 1
+    if idx == 0 and prior and prior[1] == base_offset:
+        return (prior[0], end, prior[2] + len(records))
+    return (base_offset + records[idx].start, end, len(records) - idx)
+
+
+def _user_runs(
+    groups: Sequence[_Turn],
+    *,
+    turns: Sequence[GrokTurnEntry],
+    base_offset: int,
+    user_run: tuple[int, int, int] | None,
+) -> dict[int, tuple[int, bool]]:
+    """Map each user group index to `(run_end_idx, has_enough_entries)`."""
+    runs: dict[int, tuple[int, bool]] = {}
+    i = 0
+    while i < len(groups):
+        if not groups[i].starts_with_user:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(groups) and len(groups[j].records) == 1:
+            j += 1
+        start = base_offset + groups[i].records[0].start
+        end = base_offset + groups[j].records[0].stop
+        needed = j - i + 1
+        if i == 0 and user_run and base_offset > 0 and user_run[1] == base_offset:
+            start, needed = user_run[0], needed + user_run[2]
+        enough = sum(1 for e in turns if start <= e.pos <= end) >= needed
+        for k in range(i, j + 1):
+            runs[k] = (j, enough)
+        i = j + 1
+    return runs
+
+
 def project_grok_session(
     data: bytes,
     *,
@@ -311,6 +358,7 @@ def project_grok_session(
     turns: Sequence[GrokTurnEntry] = (),
     base_offset: int = 0,
     last_user_pos: int | None = None,
+    user_run: tuple[int, int, int] | None = None,
 ) -> SessionPiece:
     """Hold mutable records and unanswered calls until a later record and results
     arrive or a stop or forced flush covers them."""
@@ -331,19 +379,25 @@ def project_grok_session(
     step_id, consumed = next_step_id, 0
     whole, all_ready = not has_partial, True
 
+    runs = _user_runs(groups, turns=turns, base_offset=base_offset, user_run=user_run)
     for t_idx, turn in enumerate(groups):
         is_last = t_idx == len(groups) - 1
-        matched = _matching_entries(
-            turn, turns=turns, base_offset=base_offset, last_user_pos=last_user_pos
+        run_end_idx, run_known = runs.get(t_idx, (t_idx, True))
+        matched = (
+            _matching_entries(
+                turn, turns=turns, base_offset=base_offset, last_user_pos=last_user_pos
+            )
+            if run_known
+            else []
         )
         if (
-            is_last
-            and not force
+            not force
             and turn.starts_with_user
             and periods.boundaries
             and not matched
+            and (is_last or (not run_known and run_end_idx == len(groups) - 1))
         ):
-            # Hold an unmarked trailing user record until its hook or a later turn.
+            # Hold an unmarked trailing user record or run until its hook or next turn.
             all_ready = False
             break
         visible = (

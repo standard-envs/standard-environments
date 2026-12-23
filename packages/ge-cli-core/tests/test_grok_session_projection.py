@@ -14,6 +14,7 @@ from ge_cli_core.grok_session import (
     last_grok_user_start,
     project_grok_session,
     record_turn_event,
+    trailing_grok_user_run,
 )
 
 
@@ -546,3 +547,335 @@ def test_every_order_up_to_length_six_with_real_record_turn_event_and_swaps() ->
                 seq[i] == "stop" and seq[i + 1] == "prompt" for i in range(len(seq) - 1)
             ):
                 run_and_check(seq, swap_stop_prompt=True)
+
+
+def test_adjacent_unmarked_user_1f_and_mirror_do_not_borrow_mark() -> None:
+    """One entry speaks for one prompt across adjacent user records (1f, mirror,
+    back-to-back marked start/end combos, U0/U1/U2 whole, and U1+A1+U2)."""
+    periods = TracingPeriods((5.0, 10.0))
+
+    # 1f: unmarked bare U1 followed by dated U2/A2 whose mark sits at len(U1).
+    log_1f = GrokLog().user("u1").user("u2").assistant(_text("a2"))
+    u1_end = len(log_1f.lines[0])
+    u2_end = u1_end + len(log_1f.lines[1])
+    t2 = [GrokTurnEntry(u1_end, 12.0, 13.0)]
+    held_1f = project_grok_session(log_1f.data, final=True, periods=periods, turns=t2)
+    assert (held_1f.steps, held_1f.consumed) == ([], 0)
+    forced_1f = project_grok_session(
+        log_1f.data, final=True, force=True, periods=periods, turns=t2
+    )
+    assert (forced_1f.steps, forced_1f.consumed) == ([], len(log_1f.data))
+    # Without switch history, everything is sent.
+    no_sw = project_grok_session(log_1f.data, final=True, turns=t2)
+    assert _texts(no_sw.steps) == ["u1", "u2", "a2"]
+    # Followed by a later marked U3/A3: U1/U2/A2 skipped, U3/A3 sent.
+    t3_pos = len(log_1f.data)
+    log_1f.user("u3").assistant(_text("a3"))
+    after_1f = project_grok_session(
+        log_1f.data,
+        final=True,
+        periods=periods,
+        turns=[*t2, GrokTurnEntry(t3_pos, 14.0, 15.0)],
+    )
+    assert _texts(after_1f.steps) == ["u3", "a3"]
+
+    # Mirror (single read): U1 marked at its end and public, off, U2 hook not here yet.
+    mirror = GrokLog().user("u1").user("u2")
+    e1_pub = GrokTurnEntry(u1_end, 1.0, 2.0)
+    held_m = project_grok_session(mirror.data, periods=periods, turns=[e1_pub])
+    assert (held_m.steps, held_m.consumed) == ([], 0)
+    # Private U2 entry arrives (at start or end): nothing of U2 is sent.
+    for pos2 in (u1_end, u2_end):
+        priv_m = project_grok_session(
+            mirror.data,
+            periods=periods,
+            turns=[e1_pub, GrokTurnEntry(pos2, 6.0, None)],
+        )
+        assert "u2" not in _texts(priv_m.steps)
+    # Public U2 entry arrives (at start or end): both U1 and U2 are sent.
+    for pos2 in (u1_end, u2_end):
+        pub_m = project_grok_session(
+            mirror.data,
+            periods=periods,
+            turns=[e1_pub, GrokTurnEntry(pos2, 12.0, None)],
+        )
+        assert _texts(pub_m.steps) == ["u1", "u2"]
+
+    # Two prompts back to back, both marked, at all four (start/end) pairs: both sent.
+    for p1, p2 in (
+        (0, u1_end),
+        (0, u2_end),
+        (u1_end, u1_end),
+        (u1_end, u2_end),
+    ):
+        both = project_grok_session(
+            mirror.data,
+            periods=periods,
+            turns=[GrokTurnEntry(p1, 11.0, 12.0), GrokTurnEntry(p2, 13.0, 14.0)],
+        )
+        assert _texts(both.steps) == ["u1", "u2"]
+
+    # U0, U1, U2 whole: U0 & U1 marked at ends; U2 missing -> none, public -> all 3,
+    # private -> U2 never sent.
+    tri = GrokLog().user("u0").user("u1").user("u2")
+    e0_end = len(tri.lines[0])
+    e1_end = e0_end + len(tri.lines[1])
+    e2_end = len(tri.data)
+    base_two = [GrokTurnEntry(e0_end, 1.0, 2.0), GrokTurnEntry(e1_end, 3.0, 4.0)]
+    tri_miss = project_grok_session(tri.data, periods=periods, turns=base_two)
+    assert (tri_miss.steps, tri_miss.consumed) == ([], 0)
+    for pos2 in (e1_end, e2_end):
+        tri_pub = project_grok_session(
+            tri.data,
+            periods=periods,
+            turns=[*base_two, GrokTurnEntry(pos2, 12.0, 13.0)],
+        )
+        assert _texts(tri_pub.steps) == ["u0", "u1", "u2"]
+        tri_priv = project_grok_session(
+            tri.data,
+            periods=periods,
+            turns=[*base_two, GrokTurnEntry(pos2, 6.0, 7.0)],
+        )
+        assert "u2" not in _texts(tri_priv.steps)
+
+    # U1, A1, then dated U2: reply breaks the run, so U2 is sent.
+    sep = GrokLog().user("u1").assistant(_text("a1"))
+    sep_end = len(sep.data)
+    sep.user("u2")
+    got = project_grok_session(
+        sep.data,
+        periods=periods,
+        turns=[GrokTurnEntry(sep_end, 12.0, None)],
+    )
+    assert _texts(got.steps) == ["u2"]
+
+
+def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
+    """Every order of start/end/missing prompts, assistant, stop, off and on up to
+    length 4 (plus key length-5 switch orders): whole and split match the order."""
+    from bisect import bisect_right
+
+    ops_pool = ("p_start", "p_end", "p_miss", "asst", "stop", "off", "on")
+
+    def decode(raw: list[list[Any]]) -> list[GrokTurnEntry]:
+        """Decode row['turns'] entries into GrokTurnEntry objects."""
+        return [GrokTurnEntry(int(e[0]), float(e[1]), e[2]) for e in raw]
+
+    def entry_public(entry: GrokTurnEntry, bounds: tuple[float, ...]) -> bool:
+        """Whether *entry* stays within one even (on) interval of *bounds*."""
+        idx = bisect_right(bounds, entry.prompt_ts)
+        if idx % 2 == 1:
+            return False
+        return not (
+            idx < len(bounds)
+            and (entry.stop_ts is None or bounds[idx] <= entry.stop_ts)
+        )
+
+    def expected_from_order(
+        records: list[tuple[str, str, int, int]],
+        turns: list[GrokTurnEntry],
+        bounds: tuple[float, ...],
+    ) -> list[str]:
+        """Derive expected whole-read messages from record spans and turn entries."""
+        if not bounds:
+            return [msg for _, msg, _, _ in records]
+        out: list[str] = []
+        i = 0
+        while i < len(records):
+            if records[i][0] != "user":
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(records) and records[j + 1][0] == "user":
+                j += 1
+            run_start, run_end = records[i][2], records[j][3]
+            run_count = j - i + 1
+            enough = sum(1 for e in turns if run_start <= e.pos <= run_end) >= run_count
+            # Trailing replies belong to the last user record of the run.
+            k = j + 1
+            while k < len(records) and records[k][0] == "assistant":
+                k += 1
+            if enough:
+                for u_idx in range(i, j + 1):
+                    _, msg, u_s, u_e = records[u_idx]
+                    touched = [e for e in turns if u_s <= e.pos <= u_e]
+                    ok = bool(touched) and all(entry_public(e, bounds) for e in touched)
+                    if ok:
+                        out.append(msg)
+                        if u_idx == j:
+                            out.extend(m for _, m, _, _ in records[j + 1 : k])
+            i = k
+        return out
+
+    def check_seq(seq: tuple[str, ...]) -> None:
+        """Run *seq* live, whole, and split at every record boundary."""
+        log = GrokLog()
+        bounds: list[float] = []
+        off = False
+        row: dict[str, Any] = {}
+        recs: list[tuple[str, str, int, int]] = []
+        turn_missing: dict[str, bool] = {}
+        turn_prompt_ts: dict[str, float | None] = {}
+        turn_stop_ts: dict[str, float | None] = {}
+        cur_turn: str | None = None
+        live_off = 0
+        live_last_user: int | None = None
+        live_run: tuple[int, int, int] | None = None
+        live_step = 1
+        t = 0.0
+        n_turn = 0
+        n_asst = 0
+
+        for op in seq:
+            t += 1.0
+            if op == "off":
+                if not off:
+                    off = True
+                    bounds.append(t)
+            elif op == "on":
+                if off:
+                    off = False
+                    bounds.append(t)
+            elif op in ("p_start", "p_end", "p_miss"):
+                n_turn += 1
+                msg = f"u{n_turn}"
+                cur_turn = msg
+                start_b = len(log.data)
+                if op == "p_start":
+                    record_turn_event(
+                        row, {"kind": "UserPromptSubmit", "ts": t, "pos": start_b}
+                    )
+                log.user(msg)
+                end_b = len(log.data)
+                if op == "p_end":
+                    record_turn_event(
+                        row, {"kind": "UserPromptSubmit", "ts": t, "pos": end_b}
+                    )
+                recs.append(("user", msg, start_b, end_b))
+                turn_missing[msg] = op == "p_miss"
+                turn_prompt_ts[msg] = None if op == "p_miss" else t
+                turn_stop_ts[msg] = None
+            elif op == "asst":
+                if cur_turn is None:
+                    continue
+                n_asst += 1
+                msg = f"a{n_turn}_{n_asst}"
+                start_b = len(log.data)
+                log.assistant(_text(msg))
+                end_b = len(log.data)
+                recs.append(("assistant", msg, start_b, end_b))
+                turn_missing[msg] = turn_missing[cur_turn]
+                turn_prompt_ts[msg] = turn_prompt_ts[cur_turn]
+                turn_stop_ts[msg] = turn_stop_ts[cur_turn]
+            elif op == "stop":
+                record_turn_event(row, {"kind": "Stop", "ts": t})
+                if cur_turn is not None and not turn_missing[cur_turn]:
+                    turn_stop_ts[cur_turn] = t
+
+            if not off and log.data[live_off:]:
+                cur_bounds = tuple(bounds)
+                piece = project_grok_session(
+                    log.data[live_off:],
+                    next_step_id=live_step,
+                    final=op == "stop",
+                    periods=TracingPeriods(cur_bounds),
+                    turns=decode(row.get("turns", [])),
+                    base_offset=live_off,
+                    last_user_pos=live_last_user,
+                    user_run=live_run,
+                )
+                if cur_bounds:
+                    for st in piece.steps:
+                        m = st["message"]
+                        assert not turn_missing[m], (
+                            f"live leaked missing-hook {m} in {seq}"
+                        )
+                if piece.consumed:
+                    sl = log.data[live_off : live_off + piece.consumed]
+                    rel = last_grok_user_start(sl)
+                    if rel is not None:
+                        live_last_user = live_off + rel
+                    live_run = trailing_grok_user_run(sl, live_off, live_run)
+                    live_off += piece.consumed
+                    live_step = piece.next_step_id
+
+        if not recs:
+            return
+        final_bounds = tuple(bounds)
+        final_turns = decode(row.get("turns", []))
+        periods = TracingPeriods(final_bounds)
+        want = expected_from_order(recs, final_turns, final_bounds)
+
+        # Whole read must match order expectation.
+        whole = project_grok_session(
+            log.data, force=True, periods=periods, turns=final_turns
+        )
+        whole_msgs = [s["message"] for s in whole.steps]
+        assert whole_msgs == want, f"whole mismatch for {seq}: {whole_msgs} != {want}"
+
+        # Record-by-record split read with causal turns up to each record.
+        rec_turn_counts: list[int] = []
+        turns_so_far = 0
+        # Map each appended record to how many turn entries existed when it wrote.
+        t_idx = 0
+        for kind, _, _, r_e in recs:
+            if kind == "user":
+                while t_idx < len(final_turns) and final_turns[t_idx].pos <= r_e:
+                    # Entries at r_s or r_e belong to this prompt only if not a later
+                    # prompt's start; match by causal order (one entry per non-missing).
+                    if not turn_missing[recs[len(rec_turn_counts)][1]]:
+                        turns_so_far += 1
+                        t_idx += 1
+                    break
+            rec_turn_counts.append(turns_so_far)
+
+        split_msgs: list[str] = []
+        off_s = 0
+        last_u: int | None = None
+        run_s: tuple[int, int, int] | None = None
+        step_s = 1
+        acc = b""
+        for idx, line in enumerate(log.lines):
+            acc += line
+            turns_now = (
+                final_turns
+                if "p_miss" not in seq
+                else final_turns[: rec_turn_counts[idx]]
+            )
+            piece = project_grok_session(
+                acc[off_s:],
+                next_step_id=step_s,
+                force=(idx == len(log.lines) - 1),
+                periods=periods,
+                turns=turns_now,
+                base_offset=off_s,
+                last_user_pos=last_u,
+                user_run=run_s,
+            )
+            split_msgs.extend(s["message"] for s in piece.steps)
+            if piece.consumed:
+                sl = acc[off_s : off_s + piece.consumed]
+                rel = last_grok_user_start(sl)
+                if rel is not None:
+                    last_u = off_s + rel
+                run_s = trailing_grok_user_run(sl, off_s, run_s)
+                off_s += piece.consumed
+                step_s = piece.next_step_id
+        if "p_miss" not in seq:
+            assert split_msgs == whole_msgs, (
+                f"split!=whole for {seq}: split={split_msgs} whole={whole_msgs}"
+            )
+        elif final_bounds:
+            for m in split_msgs:
+                assert not turn_missing[m], f"split leaked missing-hook {m} in {seq}"
+
+    for length in range(1, 5):
+        for seq in itertools.product(ops_pool, repeat=length):
+            if not any(op in seq for op in ("p_start", "p_end", "p_miss")):
+                continue
+            check_seq(seq)
+    # Key length-5 switch orders: p_end -> stop -> off -> p_miss -> on (and variants).
+    for first in ("p_start", "p_end"):
+        for second in ("p_miss", "p_start", "p_end"):
+            check_seq((first, "stop", "off", second, "on"))
+            check_seq((first, "off", second, "on", "asst"))

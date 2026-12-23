@@ -152,7 +152,7 @@ class Session:
             if target.cli.on_ended is not None:
                 target.cli.on_ended(self)
 
-    def _discard_pending(self, target: Destination, data: bytes) -> bytes:
+    def _discard_pending(self, target: Destination, data: bytes) -> tuple[bytes, bytes]:
         """Recover the server position without resending discarded text."""
         row = self.row
         pending = row["pending"]
@@ -174,7 +174,7 @@ class Session:
             row["base_tokens"] = pending.get("total_tokens", row["base_tokens"])
         row.update(last_batch=batch, last_step_id=step, offset=row["offset"] + consumed)
         row["carried"] = pending.get("carried")
-        return data[consumed:]
+        return data[:consumed], data[consumed:]
 
     def reset_position(
         self,
@@ -207,9 +207,12 @@ class Session:
         row = self.row
         reset = state.reset_time(target.periods)
         if reset is not None and row.get("reset") != reset:
+            discarded = b""
             if row.get("pending"):
-                data = self._discard_pending(target, data)
+                discarded, data = self._discard_pending(target, data)
             self.reset_position(target, rewind=False, reset=reset)
+            if discarded and target.cli.on_confirmed is not None:
+                target.cli.on_confirmed(self, discarded)
         return data
 
     def send(

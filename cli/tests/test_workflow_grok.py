@@ -1662,3 +1662,260 @@ def test_post_tool_use_inherits_stdin_without_reading(
     assert args == [sys.executable, "-PE", "-m", "ge_cli._workflow_upload", "grok"]
     assert kw["stdin"] is None
     assert "--pos" not in args
+
+
+def test_split_mirror_and_three_unanswered_prompts_across_splits(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """Split-read mirror, U0/U1/U2 across every split, bad line in run, and U1+A1+U2."""
+    # 1. Split-read mirror: U1 marked at its end and sent on Read 1, Stop, off,
+    #    unmarked U2 written, on -> Read 2 must not send U2; private entry -> still
+    #    nothing of U2; public entry -> U2 is sent.
+    t = time.time() - 50.0
+    p1 = grok.file("split-mirror-priv")
+    p2 = grok.file("split-mirror-pub")
+    grok.user(p1, "u1")
+    grok.hook("user_prompt_submit", p1, sid="split-mirror-priv", ts=t)
+    grok.hook("stop", p1, sid="split-mirror-priv", reason="end_turn", ts=t + 1.0)
+    grok.user(p2, "u1")
+    grok.hook("user_prompt_submit", p2, sid="split-mirror-pub", ts=t)
+    grok.hook("stop", p2, sid="split-mirror-pub", reason="end_turn", ts=t + 1.0)
+    assert [
+        s["message"]
+        for r, b in sent
+        if r == "batches" and b["session"] == "split-mirror-priv"
+        for s in b["steps"]
+    ] == ["u1"]
+    assert [
+        s["message"]
+        for r, b in sent
+        if r == "batches" and b["session"] == "split-mirror-pub"
+        for s in b["steps"]
+    ] == ["u1"]
+
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+    t_off = time.time()
+    grok.user(p1, "u2")  # Written while off; its prompt hook has not arrived.
+    grok.user(p2, "u2")
+    with state.tracing_switch(Path.cwd(), off=False):
+        pass
+    t_on = time.time()
+    grok.hook("session_start", p1, sid="split-mirror-priv", source="load", ts=t_on + 1)
+    assert [
+        s["message"]
+        for r, b in sent
+        if r == "batches" and b["session"] == "split-mirror-priv"
+        for s in b["steps"]
+    ] == ["u1"]
+
+    # U2's private entry arrives -> still nothing of U2 sent.
+    grok.hook("user_prompt_submit", p1, sid="split-mirror-priv", ts=t_off)
+    assert [
+        s["message"]
+        for r, b in sent
+        if r == "batches" and b["session"] == "split-mirror-priv"
+        for s in b["steps"]
+    ] == ["u1"]
+
+    # Same split mirror on p2, where U2 gets a public entry -> U2 is sent.
+    grok.hook("session_start", p2, sid="split-mirror-pub", source="load", ts=t_on + 2)
+    assert [
+        s["message"]
+        for r, b in sent
+        if r == "batches" and b["session"] == "split-mirror-pub"
+        for s in b["steps"]
+    ] == ["u1"]
+    grok.hook("user_prompt_submit", p2, sid="split-mirror-pub", ts=t_on + 3)
+    assert [
+        s["message"]
+        for r, b in sent
+        if r == "batches" and b["session"] == "split-mirror-pub"
+        for s in b["steps"]
+    ] == ["u1", "u2"]
+
+    # 2. U0, U1, U2 (U0 & U1 marked at their ends, U2 missing / public / private),
+    #    tested whole and at every split: [0,1,2], [0]|[1,2], [0,1]|[2], [0]|[1]|[2].
+    for mode in ("missing", "public", "private"):
+        for chunks in ([[0, 1, 2]], [[0], [1, 2]], [[0, 1], [2]], [[0], [1], [2]]):
+            sent.clear()
+            sid = f"tri-{mode}-{'_'.join(str(len(c)) for c in chunks)}"
+            path = grok.file(sid)
+            u_lines = [
+                json.dumps(
+                    {
+                        "role": "user",
+                        "message": {"content": [{"type": "text", "text": f"u{i}"}]},
+                    }
+                ).encode()
+                + b"\n"
+                for i in range(3)
+            ]
+            # A non-message bad line between u0 and u1 must not break the run.
+            bad = b'{"type":"progress","note":"ignored"}\n'
+            seq_bytes = [u_lines[0] + bad, u_lines[1], u_lines[2]]
+            end0 = len(u_lines[0])
+            end1 = len(seq_bytes[0]) + len(u_lines[1])
+            end2 = len(seq_bytes[0]) + len(u_lines[1]) + len(u_lines[2])
+            turns: list[list[Any]] = [[end0, t, t + 0.5], [end1, t + 1.0, t + 1.5]]
+            if mode == "public":
+                turns.append([end2, t_on + 5.0, t_on + 6.0])
+            elif mode == "private":
+                turns.append([end2, t_off, t_off + 0.1])
+
+            from ge_cli._workflow_batches import Destination, Session
+            from ge_cli._workflow_cli import GROK
+            from ge_cli_core.scrubber import Scrubber
+
+            row: dict[str, Any] = {
+                "cli": "grok",
+                "session": sid,
+                "seat": None,
+                "offset": 0,
+                "last_batch": 0,
+                "last_step_id": 0,
+                "base_step": 0,
+                "base_tokens": 0,
+                "interval": None,
+                "carried": None,
+                "pending": None,
+                "reset": None,
+                "stopped": {},
+                "files": {sid: str(path.relative_to(grok.home))},
+                "started": False,
+                "ended": False,
+                "turns": turns,
+            }
+            spath = state.home() / "sessions" / f"{sid}.json"
+            state.write_state(spath, row)
+            session = Session(spath, path, grok.home, row)
+            with _push.client() as client:
+                dest = Destination(
+                    client,
+                    f"https://example.test/api/workflows/{WORKFLOW}",
+                    KEY,
+                    Scrubber(()),
+                    Path.cwd(),
+                    {"run": f"run-{sid}"},
+                    state.off_periods(Path.cwd()),
+                    GROK,
+                )
+                buf = b""
+                for group in chunks:
+                    for idx in group:
+                        buf += seq_bytes[idx]
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(buf)
+                    session.send(
+                        dest, session.read(), final_at=None, force=False, batches=[]
+                    )
+            msgs = [s["message"] for s in _steps(sent)]
+            if mode == "missing":
+                assert "u2" not in msgs, f"chunks={chunks} leaked u2: {msgs}"
+            elif mode == "public":
+                assert msgs == ["u0", "u1", "u2"], f"chunks={chunks} got {msgs}"
+            else:
+                assert msgs == ["u0", "u1"], f"chunks={chunks} got {msgs}"
+
+    # 3. U1 + A1 (consumed, clearing user_run), then dated U2 -> U2 is sent.
+    sent.clear()
+    p3 = grok.file("u1-a1-u2")
+    grok.user(p3, "u1")
+    grok.assistant(p3, _text("a1"))
+    grok.hook("stop", p3, sid="u1-a1-u2", reason="end_turn", ts=t_on + 10)
+    grok.user(p3, "u2")
+    grok.hook("user_prompt_submit", p3, sid="u1-a1-u2", ts=t_on + 12)
+    assert [s["message"] for s in _steps(sent)] == ["u2"]
+
+
+def test_history_reset_with_pending_batch_ending_in_unanswered_prompt(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """_discard_pending updates user_run so an unmarked prompt after a reset cannot
+    borrow the discarded unanswered prompt's end mark, while keeping unread results."""
+    from ge_cli._workflow_batches import Destination, Session
+    from ge_cli._workflow_cli import GROK, _grok_result_path
+    from ge_cli_core.scrubber import Scrubber
+
+    sid = "reset-pending-u1"
+    path = grok.file(sid)
+    grok.user(path, "u1")
+    u1_len = len(path.read_bytes())
+    grok.user(path, "u2")
+    grok.assistant(path, _text("a2"), _call("c_later", "Bash", command="echo hi"))
+
+    # History reset at t_reset=200.0; U1's mark sits at u1_len with ts>=200 (e.g.
+    # clock skew), so without user_run updated by _discard_pending, unmarked U2
+    # would borrow U1's public mark at u1_len.
+    t_reset = 200.0
+    state.write_state(
+        state.marker(Path.cwd()), {"boundaries": [state._ALL_PAST, t_reset]}
+    )
+    row: dict[str, Any] = {
+        "cli": "grok",
+        "session": sid,
+        "seat": None,
+        "offset": 0,
+        "last_batch": 0,
+        "last_step_id": 0,
+        "base_step": 0,
+        "base_tokens": 0,
+        "interval": None,
+        "carried": None,
+        "pending": {
+            "length": u1_len,
+            "consumed": u1_len,
+            "final": False,
+            "final_before": None,
+            "force": False,
+            "switches": 0,
+        },
+        "reset": None,
+        "stopped": {},
+        "files": {sid: str(path.relative_to(grok.home))},
+        "started": True,
+        "ended": False,
+        "turns": [[u1_len, 210.0, 215.0]],
+    }
+    spath = state.home() / "sessions" / f"{sid}.json"
+    state.write_state(spath, row)
+    session = Session(spath, path, grok.home, row)
+    # Save a pending tool result for unread c_later; _discard_pending must keep it.
+    res_file = _grok_result_path(session, "c_later")
+    state.write_state(res_file, {"id": "c_later", "content": "hi", "is_error": False})
+
+    with _push.client() as client:
+        dest = Destination(
+            client,
+            f"https://example.test/api/workflows/{WORKFLOW}",
+            KEY,
+            Scrubber(()),
+            Path.cwd(),
+            {"run": f"run-{sid}"},
+            state.off_periods(Path.cwd()),
+            GROK,
+        )
+        session.send(
+            dest,
+            session.read(),
+            final_at=len(path.read_bytes()),
+            force=False,
+            batches=[],
+        )
+        assert _steps(sent) == []
+        assert res_file.exists()
+
+        # Once U2's own post-reset prompt entry arrives, U2 + A2 + c_later result send.
+        session.row["turns"].append([u1_len, 220.0, 225.0])
+        session.save()
+        session.send(
+            dest,
+            session.read(),
+            final_at=len(path.read_bytes()),
+            force=False,
+            batches=[],
+        )
+    msgs = [s["message"] for s in _steps(sent)]
+    assert msgs == ["u2", "a2"]
+    assert _steps(sent)[1]["observation"]["results"][0]["content"] == "hi"
+    assert not res_file.exists()
