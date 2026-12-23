@@ -15,6 +15,7 @@ sources:
   - "services/api/migrations/versions/20261214_transfer_metering.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "packages/ge-core/src/ge_core/metering/transfer.py"
+  - "packages/ge-core/src/ge_core/metering/pricing.py"
   - "packages/ge-core/src/ge_core/models/market.py"
   - "services/api/src/ge_api/services/transfer_accounting.py"
   - "services/api/src/ge_api/services/transfer_metering.py"

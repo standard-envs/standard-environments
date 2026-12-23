@@ -1,0 +1,63 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-remove-pricing"
+  at: "2026-12-23T17:31:01.620912Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the pricing, bill, cost-class and charge-rule passages this change edits against the deleted pricing.py, cost_classes.py rows, charges.py and both adapters, against launch_records.py for the policy's launch_rates, and against what pricing.py and cost_classes.py keep. The rest of the note was not re-read."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "claude/sta-1061-remove-pricing"
+  at: "2026-12-23T17:31:03.656615Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read each record's status and the decisions that name the price and charge rules against the deleted charges.py, pricing.py and price_catalog.py; the external_ip sentence against launch_records.py. Migrations, triggers and routes named elsewhere in them were not re-checked."
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "claude/sta-1061-remove-pricing"
+  at: "2026-12-23T17:31:03.656615Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read each record's status and the decisions that name the price and charge rules against the deleted charges.py, pricing.py and price_catalog.py; the external_ip sentence against launch_records.py. Migrations, triggers and routes named elsewhere in them were not re-checked."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "claude/sta-1061-remove-pricing"
+  at: "2026-12-23T17:31:03.656615Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read each record's status and the decisions that name the price and charge rules against the deleted charges.py, pricing.py and price_catalog.py; the external_ip sentence against launch_records.py. Migrations, triggers and routes named elsewhere in them were not re-checked."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "claude/sta-1061-remove-pricing"
+  at: "2026-12-23T17:31:03.656615Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read each record's status and the decisions that name the price and charge rules against the deleted charges.py, pricing.py and price_catalog.py; the external_ip sentence against launch_records.py. Migrations, triggers and routes named elsewhere in them were not re-checked."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-1061-remove-pricing"
+  at: "2026-12-23T17:31:03.656615Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read each record's status and the decisions that name the price and charge rules against the deleted charges.py, pricing.py and price_catalog.py; the external_ip sentence against launch_records.py. Migrations, triggers and routes named elsewhere in them were not re-checked."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1061-remove-pricing"
+  at: "2026-12-23T17:31:05.600139Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read only the removed sentence on repeated BigQuery result requests, whose one source, billing_export.py, is deleted here. The rest of the note was not re-read."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/sta-1061-remove-pricing"
+  at: "2026-12-23T17:34:13.427098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for billing, export and adapter: no match. The note was not re-read."
+  details: "test_billing_export_adapter.py, deleted here, matches this note's test_*port*.py pattern only because export contains port; it was never a harness port test."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1061-remove-pricing"
+  at: "2026-12-23T17:34:15.226953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for billing, BigQuery, jobComplete and poll: no match. The note was not re-read."
+  details: "live-events.md lost one sentence, on the billing export client's repeated BigQuery result requests, and its source row."
