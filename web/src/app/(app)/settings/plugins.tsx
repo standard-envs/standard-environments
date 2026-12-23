@@ -399,6 +399,7 @@ function PickSelector({
     return reopened ? [reopened] : null;
   });
   const [listings, setListings] = useState<ReadonlyMap<string, CredentialModelListing>>(new Map());
+  const [harnessLoading, setHarnessLoading] = useState(false);
   const removed = useRemovedCredential(identity.userId, chosen?.[0]?.credentialId, vault.resources.credentials);
   // Every pick on this page is a plugin's (Harbor checks' too), so it reads the roster
   // a plugin run is judged by.
@@ -421,7 +422,8 @@ function PickSelector({
   const refusal = routeRefused ?? (keyless ? NO_OWN_KEY : null);
   const picked = keyless ? null : routed;
   const agents = pick.picker.agents.filter((agent) => clis.includes(agent.name));
-  const blocked = chosen !== null && !picked;
+  // Until a picked harness is read, `chosen` still holds the one before it, which Save would store.
+  const blocked = harnessLoading || (chosen !== null && !picked);
   const reported = JSON.stringify([picked, blocked]);
   useEffect(() => {
     onReport({ pick: picked, blocked });
@@ -452,6 +454,7 @@ function PickSelector({
           onDemandReads
           storedListings={pick.picker.storedListings}
           onCredentialListingsChange={setListings}
+          onHarnessLoading={setHarnessLoading}
           onLoadAgentModels={pick.agents.loadAgentModels}
         />
         {/* A chosen pick the refusal drops from the resolved targets still names why (PR 2688 r1). */}

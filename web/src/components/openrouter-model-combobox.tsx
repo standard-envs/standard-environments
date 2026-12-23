@@ -860,7 +860,7 @@ export function OpenRouterModelCombobox({
             {effectiveReasonLabel ?? "Catalog unavailable."}
           </p>
         ) : null}
-        {/* Speaks of models only, so it stays true under a CLI or credential row that matches. */}
+        {/* Speaks of models only, so it stays true under a credential row that matches. */}
         {rows.length === 0 && !liveUnavailable ? (
           <p className="px-1 py-1 font-mono text-[10.5px] text-faint">
             No models match{query ? ` "${query}"` : ""}

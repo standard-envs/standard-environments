@@ -493,7 +493,7 @@ describe("OpenRouterModelCombobox", () => {
           onSelect={vi.fn()} searchModels={searchModels} debounceMs={200} searchOnDemand />
       </AgentDropdown>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Agent: none" }));
+    fireEvent.click(screen.getByRole("button", { name: "Credential and model: none" }));
     await vi.advanceTimersByTimeAsync(200);
     expect(searchModels).not.toHaveBeenCalled();
 
@@ -527,7 +527,7 @@ describe("OpenRouterModelCombobox", () => {
       </AgentDropdown>,
     );
     const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    const button = screen.getByRole("button", { name: "Agent: none" });
+    const button = screen.getByRole("button", { name: "Credential and model: none" });
     fireEvent.click(button);
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "one" } });
     await settle();
