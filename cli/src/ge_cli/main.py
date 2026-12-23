@@ -171,6 +171,9 @@ def team_run(
     version: int | None = typer.Option(None, "--version", min=1),
     sandbox: str = typer.Option("docker", "--sandbox"),
     disk_gb: int | None = typer.Option(None, "--disk-gb"),
+    provisioning_model: str | None = typer.Option(
+        None, "--provisioning-model", help="STANDARD or SPOT, on gcpbatch."
+    ),
     dry_run: bool = typer.Option(False, "--dry-run"),
     task_dir: Path | None = typer.Option(None, "--task-dir", file_okay=False),
     idempotency_key: str | None = typer.Option(None, "--idempotency-key"),
@@ -187,6 +190,7 @@ def team_run(
             version,
             sandbox,
             disk_gb,
+            provisioning_model,
             dry_run,
             task_dir,
             idempotency_key,

@@ -299,6 +299,46 @@ def test_conflicting_credentials_reach_the_launch_api(
     assert "seat selection names its own key" in result.output
 
 
+def test_provisioning_model_reaches_the_launch_only_when_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flag is sent only when given, and each choice gets its own request key."""
+    config = tmp_path / "experiment.toml"
+    config.write_text("authored=true\n")
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Capture the launch and return a created group."""
+        requests.append(request)
+        return httpx.Response(
+            202, json={"group_id": GROUP, "targets": [], "attempts": {"total_count": 1}}
+        )
+
+    monkeypatch.setattr(
+        _push, "load_login", lambda: _push.Login("https://ge.test/api/ge", "token")
+    )
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    args = ["task", "team-run", TASK, "--benchmark", BENCHMARK]
+    args += ["--experiment", str(config), "--sandbox", "gcpbatch"]
+    for choice in (
+        [],
+        ["--provisioning-model", "spot"],
+        ["--provisioning-model", "STANDARD"],
+    ):
+        result = CliRunner().invoke(app, args + choice)
+        assert result.exit_code == 0, result.output
+
+    bodies = [json.loads(request.content) for request in requests]
+    assert [body["run"]["sandbox"] for body in bodies] == [
+        {"provider": "gcpbatch"},
+        {"provider": "gcpbatch", "provisioning_model": "SPOT"},
+        {"provider": "gcpbatch", "provisioning_model": "STANDARD"},
+    ]
+    assert len({body["idempotency_key"] for body in bodies}) == 3
+
+
 def test_lane_refusal_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

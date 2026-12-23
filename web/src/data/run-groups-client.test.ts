@@ -20,6 +20,7 @@ import {
   hasAnalyzableSlots,
   rerunRunGroup,
   retryRunGroupFailures,
+  runBody,
   sourceHref,
   storedNewerVersions,
   submitComparison,
@@ -641,6 +642,13 @@ it("names the gcpbatch boot disk on the run sandbox (ticket 415)", async () => {
   expect(group).toMatchObject({ groupId: GROUP_ID, nAttempts: 4 });
 });
 
+it("names the VM provisioning on the run sandbox only when picked", () => {
+  const run = { nAttempts: 1, sandbox: "gcpbatch" };
+  expect(runBody(run).sandbox).toEqual({ provider: "gcpbatch" });
+  expect(runBody({ ...run, sandboxProvisioningModel: "SPOT" }).sandbox)
+    .toEqual({ provider: "gcpbatch", provisioning_model: "SPOT" });
+});
+
 it("sends launch options as agent_options on a run group launch (layer 3)", async () => {
   const fetchMock = vi.fn().mockResolvedValue(
     new Response(
@@ -938,6 +946,7 @@ it("reads the server's execution-lane registry with readiness", async () => {
             description: "GCP Batch (private VM pair)",
             accepts_drafts: true,
             sizes_boot_disk: true,
+            takes_provisioning_model: true,
             supports_team_harness: true,
             ready: true,
             reason: null,
@@ -964,6 +973,7 @@ it("reads the server's execution-lane registry with readiness", async () => {
         canPrepare: false,
         acceptsDrafts: true,
         sizesBootDisk: false,
+        takesProvisioningModel: false,
         supportsTeamHarness: false,
         ready: false,
         reason: "Docker daemon is not running",
@@ -974,6 +984,7 @@ it("reads the server's execution-lane registry with readiness", async () => {
         description: "GCP Batch (private VM pair)",
         acceptsDrafts: true,
         sizesBootDisk: true,
+        takesProvisioningModel: true,
         supportsTeamHarness: true,
         canPrepare: false,
         ready: true,

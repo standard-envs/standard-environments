@@ -15,6 +15,7 @@ import {
   launchRequestError,
   requestErrorDetail,
   sandboxBody,
+  type ProvisioningModel,
 } from "./client";
 
 import {
@@ -291,6 +292,7 @@ const laneWireSchema = z.object({
   description: z.string(),
   accepts_drafts: z.boolean(),
   sizes_boot_disk: z.boolean().default(false),
+  takes_provisioning_model: z.boolean().default(false),
   supports_team_harness: z.boolean().default(false),
   ready: z.boolean(),
   can_prepare: z.boolean().optional().default(false),
@@ -627,6 +629,8 @@ export interface RunGroupLane {
   readonly acceptsDrafts: boolean;
   /** True when the lane boots a VM disk a launch may size (415). */
   readonly sizesBootDisk?: boolean;
+  /** True when a launch may pick the lane's VM provisioning. */
+  readonly takesProvisioningModel?: boolean;
   readonly supportsTeamHarness?: boolean;
   readonly ready: boolean;
   readonly canPrepare?: boolean;
@@ -778,6 +782,8 @@ export interface SubmitRunGroupInput {
     readonly sandbox: string;
     /** GCP Batch boot disk in GB (415); absent takes the worker default. */
     readonly sandboxDiskGb?: number;
+    /** Absent takes the deployment's default. */
+    readonly sandboxProvisioningModel?: ProvisioningModel;
     /** Uploaded skills every child injects in place of the image's own. */
     readonly skillOverlayId?: string;
     readonly useActiveSkill?: boolean;
@@ -1096,6 +1102,7 @@ export async function fetchRunGroupLaneReadiness(
       description: lane.description,
       acceptsDrafts: lane.accepts_drafts,
       sizesBootDisk: lane.sizes_boot_disk,
+      takesProvisioningModel: lane.takes_provisioning_model,
       supportsTeamHarness: lane.supports_team_harness,
       ready: lane.ready,
       canPrepare: lane.can_prepare,
@@ -1291,7 +1298,7 @@ export function runBody(run: SubmitRunGroupInput["run"]) {
           ),
         }
       : {}),
-    sandbox: sandboxBody(run.sandbox, run.sandboxDiskGb),
+    sandbox: sandboxBody(run.sandbox, run.sandboxDiskGb, run.sandboxProvisioningModel),
   };
 }
 

@@ -185,6 +185,8 @@ class ExecutionLane:
     accepts_drafts: bool = True
     #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
     sizes_boot_disk: bool = False
+    #: True when a launch may pick STANDARD or SPOT (`sandbox.provisioning_model`).
+    takes_provisioning_model: bool = False
     #: The deployment supplies the installed operator at request time.
     supports_team_harness: bool = False
     #: Sandbox kwargs admission derives per task, so a group's children may differ.
@@ -207,6 +209,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         readiness=_gcpbatch_reasons,
         images=ImagePullPolicy("environment_images", "gcp_identity", "gcp_identity"),
         sizes_boot_disk=True,
+        takes_provisioning_model=True,
         # Each task's own task.toml decides whether its one phase grades in place
         # and which GPUs its VMs take; every child boots its own VMs.
         per_task_kwargs=frozenset(

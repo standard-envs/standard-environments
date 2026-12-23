@@ -832,14 +832,16 @@ class SandboxSelection(BaseModel):
     @model_validator(mode="after")
     def gcpbatch_names_its_estate(self) -> SandboxSelection:
         if self.provider != "gcpbatch" and (
-            self.project_id
-            or self.region
-            or self.machine_type
-            or self.provisioning_model
+            self.project_id or self.region or self.machine_type
         ):
             raise ValueError(
                 f"sandbox {self.provider} takes no project, region, or machine"
             )
+        if self.provisioning_model is not None:
+            from ge_api.services.run_group_lanes import lane_for
+
+            if not lane_for(self.provider).takes_provisioning_model:
+                raise ValueError(f"sandbox {self.provider} takes no provisioning model")
         if self.disk_gb is not None:
             from ge_api.services.run_group_lanes import lane_for
 
@@ -1890,6 +1892,8 @@ class RunGroupLaneRead(BaseModel):
     description: str
     accepts_drafts: bool
     sizes_boot_disk: bool = False
+    #: True when a launch on the lane may name `sandbox.provisioning_model`.
+    takes_provisioning_model: bool = False
     #: False when the lane refuses a launch with a `team_lineup`.
     supports_team_harness: bool = False
     ready: bool
