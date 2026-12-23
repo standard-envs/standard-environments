@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1421-page"
+  at: "2026-12-23T20:40:47.877076Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for benchmark-sections, BenchmarkSection, sectionClass, 'Library | Community' and 'switch', and read the paragraph with the Library | Community switch (lines 441-447). The rest was not read."
+  details: "benchmark-sections.tsx now exports its box and section class for the Runs and Event log links on a workflow's page; both benchmark switches draw as before."
