@@ -572,7 +572,9 @@ export function ownKeyRouteLacksModel(
 function namedRouteListsModel(route: AgentModelRoute, id: string): boolean {
   return route.catalog.freshness === "fresh" && route.catalog.models
     ? ownKeyCatalogModel(route, id)?.available === true
-    : routeListsModel(route, id);
+    // The list holds selection ids, so a named OpenRouter key also answers to the Harbor name.
+    : routeListsModel(route, id) ||
+        (route.provider === OWNER_KEYS_PROVIDER && routeListsModel(route, gatewaySelectionIdOf(id)));
 }
 
 /** Whether an own-key route's catalog lists this model as available. */
@@ -580,14 +582,11 @@ function routeListsModel(
   route: NonNullable<AgentRosterEntry["modelRoutes"]>[number],
   providerModelId: string,
 ): boolean {
-  if (route.catalog.models) {
-    return route.catalog.models.some(
-      (model) => catalogModelMatchesId(model, providerModelId) && model.available,
-    );
-  }
-  // An id-only list holds selection ids, so an OpenRouter key's also answers to the Harbor name.
-  return route.catalog.choices.includes(providerModelId) ||
-    (route.provider === OWNER_KEYS_PROVIDER && route.catalog.choices.includes(gatewaySelectionIdOf(providerModelId)));
+  return route.catalog.models
+    ? route.catalog.models.some(
+        (model) => catalogModelMatchesId(model, providerModelId) && model.available,
+      )
+    : route.catalog.choices.includes(providerModelId);
 }
 
 /** The provider of the first own-key route offering this model, if any. */

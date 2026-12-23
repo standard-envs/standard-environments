@@ -10,6 +10,7 @@ import {
 
 import {
   agentOffersByokModel,
+  gatewayPickPastPage,
   agentOffersAnyByokModel,
   agentOffersGatewayModel,
   credentialListingRefusal,
@@ -1332,6 +1333,14 @@ describe("an id-only own-key route and a model's two names (STA-1460)", () => {
 
     expect(agentOffersByokModel(row, id, "cred-a")).toBe(true);
     expect(ownKeyRouteLacksModel(row, id, "cred-a")).toBe(false);
+  });
+
+  it("leaves a keyless Harbor-name pick past a cut gateway page to the platform, as before", () => {
+    const row = { ...keyed("openrouter", ["vendor/m"]),
+      gatewayModels: { state: "gateway_proven" as const, freshness: "fresh" as const, truncated: true, choices: [] } };
+
+    expect(gatewayPickPastPage(row, "openrouter/vendor/m", "litellm")).toBe(true);
+    expect(gatewayPickPastPage(row, "vendor/m", "litellm")).toBe(false);
   });
 
   it("strips no prefix on another provider's key, and still misses an absent model", () => {
