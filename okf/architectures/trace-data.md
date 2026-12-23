@@ -499,6 +499,7 @@ a Claude Code fork resumed under another run name or lane sends its whole log th
 Pi's reader skips its fork's copy, and Codex's reader the parent history a sub-agent's
 log can open with, as above. A forked session copied nothing into its log in Codex
 0.179.0 and Antigravity 1.6.3; Codex's older, non-paginated logs were not checked.
+
 Blank run and lane values count as unset. `SE_WORKFLOW_LANE` selects
 the lane for both writes and ends, and `SE_WORKFLOW_SEAT` labels the session.
 
