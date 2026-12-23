@@ -198,6 +198,8 @@ def _unavailable(
 def _refuse_missing(reply: httpx.Response, missing: str | None) -> None:
     """404 with *missing* for the service's own "not_found": another 404 is a service
     that doesn't fit."""
+    # Review note: the word in the body is enough. The service's 404s say "not_found"
+    # or "unknown_format", and a workflow outside the claim says the first on purpose.
     if (
         missing
         and reply.status_code == httpx.codes.NOT_FOUND

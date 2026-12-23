@@ -123,6 +123,8 @@ async def _with_run_names(
 def _round_id(round_id: str) -> str:
     """A round's id as the service shapes one, so nothing that could name another
     address is put into one."""
+    # Review note: 404, not the retry press's 422, on purpose. This id comes from a page
+    # address a person can type, so a bad one reads as no such plan.
     if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", round_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_PLAN)
     return round_id
