@@ -121,8 +121,12 @@ and trace-to-skill without slowing the single-process API.
    settings after their own, and the user approves them in Codex. Antigravity uses
    its own named hooks and transcript reader. Pi also connects through
    `se workflow connect --cli pi`, which writes one extension under Pi's own
-   extensions folder and Pi loads it without a separate approval prompt. Grok is
-   separate work.
+   extensions folder and Pi loads it without a separate approval prompt. Grok terminal
+   connects through `se workflow connect --cli grok`, which adds nine hooks to
+   `~/.grok/hooks/standardenvs.json` (or `$GROK_HOME/hooks/standardenvs.json`), the user
+   trusts the project folder, masked tool results are kept privately on disk until
+   joined by `toolUseId` and confirmed by the server, and `SE_WORKFLOW_` terminal
+   variables apply.
    The client keeps per-project off periods in private user state. It excludes
    lead and subagent messages written while off, including their tool results.
    Once tracing is off at any point of a Claude Code or Codex turn, nothing more

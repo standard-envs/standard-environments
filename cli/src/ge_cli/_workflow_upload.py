@@ -130,6 +130,8 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
             with lead.record_refusal():
                 lead.end(target, whole_run=not named)
                 lead.save(ended=True, ending=False)
+        elif force and target.cli.on_ended is not None:
+            target.cli.on_ended(lead)
     except UploadFailed:
         return
     if force or stopped != row["stopped"]:
@@ -187,27 +189,29 @@ def _enqueue(
     run: dict[str, str],
     *,
     local: bool,
+    wait: bool = False,
 ) -> None:
     """Leave a wake before electing one sender and at most one waiter per lead."""
     import fcntl
 
     from ge_cli import _push
     from ge_cli import _workflow_state as state
-    from ge_cli._traces import credential_materials
     from ge_cli._workflow_batches import Destination, UploadFailed
     from ge_cli_core.harbor.safe_read import read_confined_text
-    from ge_cli_core.scrubber import Scrubber, has_credential_shape
 
     folder = lead.path.with_suffix("")
     wake = folder / f"{time.time_ns()}-{uuid4()}.wake"
     state.write_state(wake, {**wake_payload, "local": local})
     with (folder / "send").open("a") as sender:
-        with (folder / "next").open("a") as waiter:
-            try:
-                fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return
+        if wait:
             fcntl.flock(sender, fcntl.LOCK_EX)
+        else:
+            with (folder / "next").open("a") as waiter:
+                try:
+                    fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return
+                fcntl.flock(sender, fcntl.LOCK_EX)
         # Reload after acquiring the lock: another holder may have just sent a batch.
         project = Path.cwd()
         resolved, workflow = state.connection(project)
@@ -239,13 +243,12 @@ def _enqueue(
         except _push.PushRefused as exc:
             lead.error(UploadFailed(str(exc)))
             return
-        materials = credential_materials(login.key, key)
         with _push.client() as client:
             target = Destination(
                 client,
                 url,
                 key,
-                Scrubber(value for value in materials if has_credential_shape(value)),
+                _build_scrubber(login.key, key),
                 resolved,
                 run,
                 periods,
@@ -254,7 +257,36 @@ def _enqueue(
             _flush(lead, target, batches)
 
 
-def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
+def _build_scrubber(login_key: str, workflow_key: str) -> Any:
+    """Build a scrubber from known shapes, provider env vars, and both keys."""
+    from ge_cli._traces import credential_materials
+    from ge_cli_core.scrubber import Scrubber, has_credential_shape
+
+    materials = credential_materials(login_key, workflow_key)
+    return Scrubber(value for value in materials if has_credential_shape(value))
+
+
+def _hook_scrubber(workflow: str) -> Any:
+    """Load the saved keys lazily and return a scrubber for one tool result."""
+    from ge_cli import _push
+    from ge_cli import _workflow_state as state
+    from ge_cli_core.harbor.safe_read import read_confined_text
+
+    key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
+    try:
+        login_key = _push.load_login().key
+    except _push.PushRefused:
+        login_key = ""
+    return _build_scrubber(login_key, key)
+
+
+def upload(
+    event: dict[str, Any],
+    *,
+    cli: str | None = None,
+    wait: bool = False,
+    pos: int | None = None,
+) -> None:
     """Accept a hook payload for a registered CLI and connected project."""
     from ge_cli import _workflow_cli as registry
     from ge_cli import _workflow_state as state
@@ -271,6 +303,8 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
     accepted = adapter.accept_hook(event)
     if accepted is None:
         return
+    if pos is not None and "pos" in accepted.wake:
+        accepted.wake["pos"] = pos
     periods = state.off_periods(project)
     off = periods.off
     kind = accepted.wake["kind"]
@@ -301,19 +335,47 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
         return
     if off and kind == "SessionStart" and not lead.started:
         return
-    _enqueue(adapter, lead, accepted.wake, run, local=off)
+    # Review #4409 (5027060103), invalid: off racing with record_hook matches
+    # off landing just after it; nothing private is sent, and keeping mode-0600
+    # masked results across an off SessionEnd preserves unsent visible turns
+    # (e.g., missing login with pending=None) until resumed with tracing on.
+    if not off and adapter.record_hook is not None:
+        adapter.record_hook(lead, event, lambda: _hook_scrubber(workflow))
+    _enqueue(adapter, lead, accepted.wake, run, local=off, wait=wait)
 
 
-def main(cli: str | None = None) -> None:
+def main(cli: str | None = None, *, wait: bool = False, pos: int | None = None) -> None:
     """Drain the inherited stdin before loading the CLI and ignore unusable hooks."""
     try:
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
             return
-        upload(event, cli=cli)
+        upload(event, cli=cli, wait=wait, pos=pos)
     except (OSError, ValueError, TypeError, KeyError):
         return
 
 
+def _parse_argv(argv: list[str]) -> tuple[str | None, bool, int | None]:
+    """Parse optional CLI name, `--wait`, and non-negative `--pos` byte offset."""
+    cli: str | None = None
+    wait_flag = False
+    pos: int | None = None
+    idx = 0
+    while idx < len(argv):
+        arg = argv[idx]
+        if arg == "--wait":
+            wait_flag = True
+        elif arg == "--pos" and idx + 1 < len(argv):
+            idx += 1
+            raw = argv[idx]
+            if raw.isascii() and raw.isdigit():
+                pos = int(raw)
+        elif not arg.startswith("-") and cli is None:
+            cli = arg
+        idx += 1
+    return cli, wait_flag, pos
+
+
 if __name__ == "__main__":
-    main(*sys.argv[1:2])
+    cli_arg, wait_flag, pos_arg = _parse_argv(sys.argv[1:])
+    main(cli_arg, wait=wait_flag, pos=pos_arg)

@@ -6,6 +6,10 @@ import os
 import subprocess
 import sys
 from contextlib import suppress
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 #: CLIs that can run every terminal's hooks in one shared server, with the variables of
 #: the terminal that started it, and the first argument that server is started with.
@@ -13,6 +17,147 @@ from contextlib import suppress
 #: terminal has never reaches their output.
 SHARED_SERVERS = {"codex": "app-server", "antigravity": "server"}
 _SHELLS = frozenset({"bash", "dash", "fish", "ksh", "sh", "zsh"})
+
+#: Per-CLI data for measuring confined transcript byte size before detaching.
+#: Adding another CLI needs only a row here; Antigravity is tracked separately.
+POS_CAPTURE: dict[str, dict[str, Any]] = {
+    "grok": {
+        "event_keys": ("hookEventName", "hook_event_name"),
+        "events": frozenset({"userpromptsubmit"}),
+        "id_keys": ("sessionId", "session_id"),
+        "path_keys": ("transcriptPath", "transcript_path"),
+        "home_env": "GROK_HOME",
+        "default_home": (".grok",),
+        "pattern": (
+            "agent-host",
+            "projects",
+            "*",
+            "agent-transcripts",
+            "{id}",
+            "{id}.jsonl",
+        ),
+        "missing_pos": 0,
+    },
+}
+
+
+def cli_home(cli: str) -> Path:
+    """Return *cli*'s configured home folder as the user spells it."""
+    from pathlib import Path
+
+    spec = POS_CAPTURE[cli]
+    env_name = spec.get("home_env")
+    raw = os.environ.get(env_name) if env_name else None
+    return (
+        Path(raw) if raw else Path.home().joinpath(*spec["default_home"])
+    ).absolute()
+
+
+def cli_transcript_rel(
+    cli: str, raw: str, name: str, homes: tuple[Path, Path]
+) -> str | None:
+    """Return *raw* relative to a home in *homes* when it matches *cli*'s layout."""
+    from pathlib import Path
+
+    if Path(name).name != name or name in (".", ".."):
+        return None
+    pattern: tuple[str, ...] = POS_CAPTURE[cli]["pattern"]
+    path = Path(raw)
+    for home in homes:
+        if not path.is_relative_to(home):
+            continue
+        rel = path.relative_to(home)
+        if len(rel.parts) != len(pattern) or ".." in rel.parts:
+            continue
+        if all(
+            (
+                part not in ("", ".", "..")
+                if expected == "*"
+                else part == expected.replace("{id}", name)
+            )
+            for part, expected in zip(rel.parts, pattern, strict=True)
+        ):
+            return rel.as_posix()
+    return None
+
+
+def confined_file_size(
+    root: Path, rel: str | None, *, missing: int | None = None
+) -> int | None:
+    """Return *rel*'s confined byte size under *root*, or *missing* if absent."""
+    if not rel:
+        return None
+    from ge_cli_core.harbor.safe_read import (
+        ConfinedReadRefusedError,
+        open_confined_bytes,
+    )
+
+    try:
+        with open_confined_bytes(root / rel, root=root) as stream:
+            return stream.seek(0, os.SEEK_END)
+    except FileNotFoundError:
+        return missing
+    except (ConfinedReadRefusedError, NotADirectoryError, OSError):
+        return None
+
+
+def _first_str(event: dict[str, Any], keys: tuple[str, ...]) -> str | None:
+    """Return the first non-empty string under *keys* in *event*."""
+    for key in keys:
+        value = event.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _read_stdin_bytes() -> bytes | None:
+    """Read raw bytes from stdin when readable, or None if unavailable or empty."""
+    try:
+        stream = getattr(sys.stdin, "buffer", None)
+        data = stream.read() if stream is not None else sys.stdin.read().encode("utf-8")
+    except (AttributeError, OSError, UnicodeError, ValueError):
+        return None
+    return data if isinstance(data, bytes) and data else None
+
+
+def _capture_pos(cli: str, raw: bytes) -> int | None:
+    """Measure *cli*'s confined transcript size from *raw* before detach."""
+    import json
+
+    from ge_cli_core.harbor.safe_read import (
+        ConfinedReadRefusedError,
+        resolve_chosen_root,
+    )
+
+    spec = POS_CAPTURE.get(cli)
+    if spec is None:
+        return None
+    try:
+        event = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(event, dict):
+        return None
+    kind = _first_str(event, spec["event_keys"])
+    if not kind or kind.replace("_", "").lower() not in spec["events"]:
+        return None
+    name = _first_str(event, spec["id_keys"])
+    if not name:
+        return None
+    raw_path = next((event[key] for key in spec["path_keys"] if key in event), None)
+    if raw_path is None:
+        return spec.get("missing_pos")
+    if not isinstance(raw_path, str):
+        return None
+    chosen = cli_home(cli)
+    try:
+        root = resolve_chosen_root(chosen)
+    except (ConfinedReadRefusedError, OSError):
+        return None
+    rel = cli_transcript_rel(cli, raw_path, name, (chosen, root))
+    if rel is None:
+        return None
+    return confined_file_size(root, rel, missing=spec.get("missing_pos"))
 
 
 def _in_own_terminal(server: str) -> bool:
@@ -40,7 +185,9 @@ def _in_own_terminal(server: str) -> bool:
     return not tty.startswith("?") and arguments[:1] != [server]
 
 
-def launch_hook(cli: str | None = None) -> None:
+def launch_hook(
+    cli: str | None = None, *, wait: bool = False, capture_pos: bool = False
+) -> None:
     """Detach the uploader for *cli* with the original hook input and no output."""
     with suppress(Exception):
         server = SHARED_SERVERS.get(cli or "")
@@ -48,19 +195,30 @@ def launch_hook(cli: str | None = None) -> None:
             for name in list(os.environ):
                 if name.startswith("SE_WORKFLOW_"):
                     del os.environ[name]
-        subprocess.Popen(
+        raw = _read_stdin_bytes() if capture_pos and cli in POS_CAPTURE else None
+        pos = _capture_pos(cli, raw) if raw is not None and cli is not None else None
+        proc = subprocess.Popen(
             [
                 sys.executable,
                 "-PE",
                 "-m",
                 "ge_cli._workflow_upload",
                 *([cli] if cli else []),
+                *(["--wait"] if wait else []),
+                *(["--pos", str(pos)] if pos is not None else []),
             ],
-            stdin=None,
+            stdin=subprocess.PIPE if raw is not None else None,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
+        if raw is not None and (pipe := getattr(proc, "stdin", None)) is not None:
+            try:
+                pipe.write(raw)
+            finally:
+                pipe.close()
+        if wait:
+            proc.wait()
 
 
 def main() -> None:
@@ -70,6 +228,10 @@ def main() -> None:
             return launch_hook()
         case ["workflow", "hook", cli] if not cli.startswith("-"):
             return launch_hook(cli)
+        case ["workflow", "hook", cli, "--wait"] if not cli.startswith("-"):
+            return launch_hook(cli, wait=True)
+        case ["workflow", "hook", cli, "--capture-pos"] if not cli.startswith("-"):
+            return launch_hook(cli, capture_pos=True)
     from ge_cli.main import app
 
     app()

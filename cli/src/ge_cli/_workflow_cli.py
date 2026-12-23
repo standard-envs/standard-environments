@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -9,12 +10,15 @@ import shlex
 import site
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
+from ge_cli._entry import cli_home, cli_transcript_rel, confined_file_size
 from ge_cli_core.antigravity_session import (
     project_antigravity_session,
     reset_antigravity_saved,
@@ -25,6 +29,14 @@ from ge_cli_core.claude_code_projection import (
     project_claude_session,
 )
 from ge_cli_core.codex_session import project_codex_session
+from ge_cli_core.grok_session import (
+    GrokToolResult,
+    GrokTurnEntry,
+    extract_grok_call_ids,
+    format_grok_tool_result,
+    project_grok_session,
+    record_turn_event,
+)
 from ge_cli_core.harbor.safe_read import (
     ConfinedReadRefusedError,
     open_confined_bytes,
@@ -36,6 +48,7 @@ from ge_cli_core.trace_layout import _raw_codex_parent
 
 if TYPE_CHECKING:
     from ge_cli._workflow_batches import Destination, Session
+    from ge_cli_core.scrubber import Scrubber
 
 DEFAULT_CLI = "claude-code"
 
@@ -92,11 +105,19 @@ class WorkflowCli:
     approval: str = ""
     note_wake: Callable[[Session, dict[str, Any]], None] | None = None
     prepare_read: Callable[[Session, Session, Destination, bytes], bytes] | None = None
+    #: Optional per-hook capture while tracing is on, with a lazy scrubber factory.
+    record_hook: (
+        Callable[[Session, dict[str, Any], Callable[[], Scrubber]], None] | None
+    ) = None
     record_off_hook: Callable[[Session, AcceptedHook], None] | None = None
     project_stateful: (
         Callable[[Session, bytes, dict[str, Any]], SessionPiece] | None
     ) = None
     reset_saved: Callable[[dict[str, Any], bool], dict[str, Any]] | None = None
+    #: Optional cleanup after the byte cursor advances past confirmed or dropped bytes.
+    on_confirmed: Callable[[Session, bytes], None] | None = None
+    #: Optional cleanup after a session's end is confirmed.
+    on_ended: Callable[[Session], None] | None = None
 
 
 #: Our own package, without Python settings (`-E`) or the folder a hook runs in (`-P`):
@@ -377,10 +398,29 @@ def _codex_read_group(
     return group
 
 
-def _codex_add_hooks() -> tuple[Path, str]:
-    """Add our handler after the user's own, or update ours in its place: Codex ties
-    approval to list position."""
-    path, command = _codex_home() / "hooks.json", hook_command("codex")
+def _is_our_hook(command: Any, cli: str, *, flag: str | None = None) -> bool:
+    """Whether *command* is our hook entry, with or without trailing *flag*."""
+    if is_hook_command(command, cli):
+        return True
+    return (
+        flag is not None
+        and isinstance(command, str)
+        and command.endswith(f" {flag}")
+        and is_hook_command(command.removesuffix(f" {flag}"), cli)
+    )
+
+
+def _merge_command_hooks(
+    path: Path,
+    cli: str,
+    events: dict[str, int | None],
+    label: str,
+    *,
+    event_flags: Mapping[str, str] | None = None,
+) -> tuple[Path, str]:
+    """Add our handler after existing entries, or update ours in place."""
+    command = hook_command(cli)
+    flags = event_flags or {}
     try:
         settings = json.loads(path.read_text())
     except FileNotFoundError:
@@ -389,28 +429,41 @@ def _codex_add_hooks() -> tuple[Path, str]:
         raise ValueError(f"{path} is not valid JSON") from exc
     hooks = settings.setdefault("hooks", {}) if isinstance(settings, dict) else None
     if not isinstance(hooks, dict):
-        raise ValueError(f"{path} does not hold Codex hooks")
-    for event, timeout in _CODEX_HOOKS.items():
+        raise ValueError(f"{path} does not hold {label} hooks")
+    for event, timeout in events.items():
         groups = hooks.setdefault(event, [])
         if not isinstance(groups, list):
             raise ValueError(f"{path} does not hold a list for {event}")
+        flag = flags.get(event)
+        event_command = f"{command} {flag}" if flag else command
         ours = [
             (group["hooks"], hook)
             for group in groups
             if isinstance(group, dict) and isinstance(group.get("hooks"), list)
             for hook in group["hooks"]
-            if isinstance(hook, dict) and is_hook_command(hook.get("command"), "codex")
+            if isinstance(hook, dict)
+            and _is_our_hook(hook.get("command"), cli, flag=flag)
         ]
         if ours:
-            ours[0][1]["command"] = command
+            ours[0][1]["command"] = event_command
+            if flag == "--wait" and timeout is not None:
+                ours[0][1].setdefault("timeout", timeout)
             for hooks_of_group, extra in ours[1:]:
                 hooks_of_group.remove(extra)
             continue
-        handler: dict[str, Any] = {"type": "command", "command": command}
+        handler: dict[str, Any] = {"type": "command", "command": event_command}
         if timeout is not None:
             handler["timeout"] = timeout
         groups.append({"hooks": [handler]})
     return path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+
+
+def _codex_add_hooks() -> tuple[Path, str]:
+    """Add our handler after the user's own, or update ours in its place: Codex ties
+    approval to list position."""
+    return _merge_command_hooks(
+        _codex_home() / "hooks.json", "codex", _CODEX_HOOKS, "Codex"
+    )
 
 
 CODEX = WorkflowCli(
@@ -825,6 +878,284 @@ PI = WorkflowCli(
     ),
 )
 
+_GROK_HOOKS: dict[str, int | None] = {
+    **dict.fromkeys(
+        (
+            "SessionStart",
+            "UserPromptSubmit",
+            "PreToolUse",
+            "PostToolUse",
+            "PostToolUseFailure",
+            "Stop",
+            "StopCancelled",
+            "StopFailure",
+        )
+    ),
+    "SessionEnd": 10,
+}
+_GROK_EVENTS = {name.lower(): name for name in _GROK_HOOKS}
+
+
+def _grok_event_name(event: dict[str, Any]) -> str:
+    """Normalize snake_case or PascalCase Grok hook event names."""
+    raw = event.get("hookEventName") or event.get("hook_event_name")
+    if not isinstance(raw, str):
+        return ""
+    return _GROK_EVENTS.get(raw.replace("_", "").lower(), "Activity")
+
+
+def _grok_home() -> Path:
+    """The Grok folder as the user spells it."""
+    return cli_home("grok")
+
+
+def _grok_log(raw: str, name: str, homes: tuple[Path, Path]) -> str | None:
+    """The relative path of *name*'s transcript inside either Grok home spelling."""
+    return cli_transcript_rel("grok", raw, name, homes)
+
+
+def _grok_file_size(root: Path, rel: str | None) -> int | None:
+    """Return the confined transcript's byte size, or None when absent or refused."""
+    return confined_file_size(root, rel)
+
+
+def _grok_event_ts(event: dict[str, Any]) -> float:
+    """Parse Grok's ISO hook timestamp to UTC epoch seconds, falling back to now."""
+    raw = event.get("timestamp")
+    if isinstance(raw, str):
+        with suppress(ValueError):
+            instant = datetime.fromisoformat(raw)
+            if instant.tzinfo is not None:
+                return instant.timestamp()
+    return time.time()
+
+
+def _grok_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
+    """Validate a Grok 2.0.25 hook payload and confine its transcript path."""
+    canonical = _grok_event_name(event)
+    name = event.get("sessionId") or event.get("session_id")
+    if not (canonical and isinstance(name, str) and name):
+        return None
+    raw = event.get("transcriptPath", event.get("transcript_path"))
+    chosen = _grok_home()
+    root = resolve_chosen_root(chosen)
+    files: dict[str, str] = {}
+    if raw is not None:
+        log = isinstance(raw, str) and _grok_log(raw, name, (chosen, root))
+        if not log:
+            return None
+        files[name] = log
+    end_turn = canonical == "Stop" and event.get("reason") == "end_turn"
+    if end_turn or canonical in ("StopCancelled", "StopFailure"):
+        wake_kind = "Stop"
+    elif canonical in ("SessionStart", "UserPromptSubmit", "SessionEnd"):
+        wake_kind = canonical
+    else:
+        wake_kind = "Activity"
+    wake: dict[str, Any] = {
+        "kind": wake_kind,
+        "resume": canonical == "SessionStart" and event.get("source") == "load",
+        "agent": None,
+        "files": files,
+        "ts": _grok_event_ts(event),
+    }
+    if wake_kind == "UserPromptSubmit":
+        wake["pos"] = _grok_file_size(root, files.get(name))
+    return AcceptedHook(
+        root=root,
+        file=root / files.get(name, ""),
+        session_id=name,
+        wake=wake,
+    )
+
+
+def _grok_result_path(session: Session, call_id: str) -> Path:
+    """Private disk path for one masked Grok tool result keyed by toolUseId."""
+    digest = hashlib.sha256(call_id.encode("utf-8")).hexdigest()
+    return session.path.with_suffix("") / "results" / f"{digest}.json"
+
+
+def _grok_record_hook(
+    lead: Session, event: dict[str, Any], make_scrubber: Callable[[], Scrubber]
+) -> None:
+    """Mask and privately save a Grok tool result before the wake is queued."""
+    from ge_cli import _workflow_state as state
+
+    canonical = _grok_event_name(event)
+    if canonical not in ("PostToolUse", "PostToolUseFailure"):
+        return
+    call_id = event.get("toolUseId") or event.get("tool_use_id")
+    if not isinstance(call_id, str) or not call_id:
+        return
+    if canonical == "PostToolUseFailure":
+        text, is_error = format_grok_tool_result(None, error=event.get("error"))
+    else:
+        text, is_error = format_grok_tool_result(
+            event.get("toolResult", event.get("tool_response"))
+        )
+    # Review #4409 (5023177283), invalid: masking uses the same credential_materials
+    # and Scrubber boundary as all five CLIs (documented in cli.json/trace-data.md);
+    # omitting arbitrary tool output would break CLI parity (Code rules 8, 14).
+    scrubber = make_scrubber()
+    state.write_state(
+        _grok_result_path(lead, call_id),
+        {"id": call_id, "content": scrubber(text), "is_error": is_error},
+    )
+
+
+def _grok_record_off_hook(lead: Session, accepted: AcceptedHook) -> None:
+    """Record only prompt/Stop turn boundaries while tracing is off (no text/HTTP)."""
+    import fcntl
+
+    folder = lead.path.with_suffix("")
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (folder / "send").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with suppress(FileNotFoundError, ValueError):
+            lead.row = json.loads(lead.path.read_text())
+        changed = False
+        for name, rel in accepted.wake.get("files", {}).items():
+            files = lead.row.setdefault("files", {}).setdefault(name, [])
+            if rel not in files:
+                files.append(rel)
+                changed = True
+        if record_turn_event(lead.row, accepted.wake) or changed:
+            lead.save()
+
+
+def _grok_load_results(session: Session) -> dict[str, GrokToolResult]:
+    """Read every masked pending tool result kept on disk for *session*."""
+    folder = session.path.with_suffix("") / "results"
+    if not folder.is_dir():
+        return {}
+    loaded: dict[str, GrokToolResult] = {}
+    for item in folder.glob("*.json"):
+        with suppress(OSError, ValueError):
+            data = json.loads(item.read_text())
+            if (
+                isinstance(data, dict)
+                and isinstance(data.get("id"), str)
+                and isinstance(data.get("content"), str)
+            ):
+                loaded[data["id"]] = GrokToolResult(
+                    data["content"], bool(data.get("is_error"))
+                )
+    return loaded
+
+
+def _grok_turns(raw: Any) -> list[GrokTurnEntry]:
+    """Decode stored `[pos, prompt_ts, stop_ts]` entries from session state."""
+    if not isinstance(raw, list):
+        return []
+    entries: list[GrokTurnEntry] = []
+    for item in raw:
+        if (
+            isinstance(item, list)
+            and len(item) == 3
+            and (
+                item[2] is None
+                or (isinstance(item[2], (int, float)) and not isinstance(item[2], bool))
+            )
+        ):
+            entries.append(
+                GrokTurnEntry(
+                    int(item[0]),
+                    float(item[1]),
+                    None if item[2] is None else float(item[2]),
+                )
+            )
+    return entries
+
+
+def _grok_note_wake(lead: Session, event: dict[str, Any]) -> None:
+    """Record Grok prompt and Stop turn entries inside `_take_wakes`."""
+    record_turn_event(lead.row, event)
+
+
+def _grok_read_group(
+    lead: Session, target: Destination, load_session: SessionLoader
+) -> list[tuple[Session, bytes]]:
+    """Read the file first, then recheck switches before projecting."""
+    del load_session
+    logs = lead.row.get("files", {}).get(lead.row["session"], [])
+    if not logs:
+        return []
+    lead.file, lead.earlier = lead.root / logs[-1], ()
+    try:
+        data = lead.read()
+    except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
+        return []
+    target.check_periods()
+    return [(lead, data)]
+
+
+def _grok_project_stateful(
+    session: Session, data: bytes, options: dict[str, Any]
+) -> SessionPiece:
+    """Project unread Grok JSONL bytes with pending masked results and turn entries."""
+    return project_grok_session(
+        data,
+        **options,
+        results=_grok_load_results(session),
+        turns=_grok_turns(session.row.get("turns")),
+        base_offset=session.row["offset"],
+    )
+
+
+def _grok_confirm_steps(session: Session, consumed_bytes: bytes) -> None:
+    """Delete confirmed/dropped results; marks advance atomically via `carried`."""
+    if not consumed_bytes:
+        return
+    # Review (SETTINGS-FILE): confirmed results are deleted on confirm rather than
+    # kept on disk for a rare DB restore; a 409 rewind replays visible turns with
+    # [no output recorded] while kept turn entries preserve off-period privacy.
+    for call_id in extract_grok_call_ids(consumed_bytes):
+        _grok_result_path(session, call_id).unlink(missing_ok=True)
+
+
+def _grok_cleanup_results(session: Session) -> None:
+    """Delete any leftover unjoined tool results once the session end is confirmed."""
+    folder = session.path.with_suffix("") / "results"
+    if not folder.is_dir():
+        return
+    for item in folder.glob("*.json"):
+        item.unlink(missing_ok=True)
+    with suppress(OSError):
+        folder.rmdir()
+
+
+def _grok_add_hooks() -> tuple[Path, str]:
+    """Add our handlers to `$GROK_HOME/hooks/standardenvs.json` cleanly."""
+    # SessionEnd waits (timeout 10s) before Grok's daemon reaps children;
+    # UserPromptSubmit captures confined transcript pos before detaching.
+    return _merge_command_hooks(
+        _grok_home() / "hooks" / "standardenvs.json",
+        "grok",
+        _GROK_HOOKS,
+        "Grok",
+        event_flags={"UserPromptSubmit": "--capture-pos", "SessionEnd": "--wait"},
+    )
+
+
+GROK = WorkflowCli(
+    name="grok",
+    accept_hook=_grok_accept_hook,
+    read_group=_grok_read_group,
+    project_session=project_grok_session,
+    add_hooks=_grok_add_hooks,
+    approval=(
+        "Grok sends nothing until you trust the project folder: open Grok in this "
+        "project and accept the folder trust prompt, run /hooks-trust, or start "
+        "Grok with --trust."
+    ),
+    note_wake=_grok_note_wake,
+    record_hook=_grok_record_hook,
+    record_off_hook=_grok_record_off_hook,
+    project_stateful=_grok_project_stateful,
+    on_confirmed=_grok_confirm_steps,
+    on_ended=_grok_cleanup_results,
+)
+
 WORKFLOW_CLIS: dict[str, WorkflowCli] = {
-    row.name: row for row in (CLAUDE_CODE, CODEX, ANTIGRAVITY, PI)
+    row.name: row for row in (CLAUDE_CODE, CODEX, ANTIGRAVITY, PI, GROK)
 }

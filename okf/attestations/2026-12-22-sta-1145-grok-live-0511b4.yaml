@@ -1,0 +1,147 @@
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:39:13.578725Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:85-180 and adr-0079:95-140 against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py and grok_session.py. The rest of each note was not read again."
+  details: "Grok terminal 2.0.25 hook install, terminal_settings=True, masked on-disk tool results joined by toolUseId and deleted on confirmation/end, and off-period mark exclusion."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:39:13.578725Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:85-180 and adr-0079:95-140 against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py and grok_session.py. The rest of each note was not read again."
+  details: "Grok terminal 2.0.25 hook install, terminal_settings=True, masked on-disk tool results joined by toolUseId and deleted on confirmation/end, and off-period mark exclusion."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:53:57.691970Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0030:80-96 and trace-data.md:155-180 against _entry.py, _workflow.py hook and _workflow_cli.py _grok_add_hooks. The rest of each note was not read again."
+  details: "Added --wait to se workflow hook for Grok SessionEnd (timeout: 5) so Grok daemon teardown does not reap the final flush."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:53:57.691970Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0030:80-96 and trace-data.md:155-180 against _entry.py, _workflow.py hook and _workflow_cli.py _grok_add_hooks. The rest of each note was not read again."
+  details: "Added --wait to se workflow hook for Grok SessionEnd (timeout: 5) so Grok daemon teardown does not reap the final flush."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:56:21.621927Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:85-180, adr-0079:95-140 and adr-0030:80-96 with full output shown against _entry.py, _workflow.py hook, _workflow_cli.py, _workflow_upload.py, _workflow_batches.py and grok_session.py. The rest of each note was not read again."
+  details: "Verified edited Grok live tracing and SessionEnd --wait sections visibly against current code."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:56:21.621927Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:85-180, adr-0079:95-140 and adr-0030:80-96 with full output shown against _entry.py, _workflow.py hook, _workflow_cli.py, _workflow_upload.py, _workflow_batches.py and grok_session.py. The rest of each note was not read again."
+  details: "Verified edited Grok live tracing and SessionEnd --wait sections visibly against current code."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:56:21.621927Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:85-180, adr-0079:95-140 and adr-0030:80-96 with full output shown against _entry.py, _workflow.py hook, _workflow_cli.py, _workflow_upload.py, _workflow_batches.py and grok_session.py. The rest of each note was not read again."
+  details: "Verified edited Grok live tracing and SessionEnd --wait sections visibly against current code."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T12:16:41.909522Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:85-144 and 173-191 in full without truncation against _entry.py, _workflow.py, _workflow_cli.py, _workflow_upload.py, _workflow_batches.py and grok_session.py. The rest of the note was not read again."
+  details: "Updated Grok section for one [pos, prompt_ts, private] turn entry per prompt, closed at Stop, and SessionEnd --wait."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T12:16:45.190425Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0079:101-122 and adr-0030:80-96 in full without truncation against _entry.py, _workflow.py and _workflow_cli.py. The rest of each note was not read again."
+  details: "Verified Grok live tracing summary and --wait fast-path entry."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T12:16:45.190425Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0079:101-122 and adr-0030:80-96 in full without truncation against _entry.py, _workflow.py and _workflow_cli.py. The rest of each note was not read again."
+  details: "Verified Grok live tracing summary and --wait fast-path entry."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T13:01:16.260424Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:173-195 in full without truncation against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py and grok_session.py. The rest of the note was not read again."
+  details: "Updated Grok paragraph for [pos, prompt_ts, stop_ts] turn entries, holding unmarked trailing user records, cursor-advance cleanup, and shared note_wake/project_stateful hooks."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T15:00:55.687568Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:120-145 and 240-275, adr-0079:115-135, and adr-0030:82-92 in full without truncation against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py, _entry.py, and _workflow.py after rebasing onto 4abc937db. The rest of each note was not read again."
+  details: "Adapted Grok hooks to hook_command/is_hook_command (with optional --wait), dropped terminal_settings and connection(override=), merged Antigravity/Pi paragraphs cleanly, and documented per-PID Grok agent-host (not in SHARED_SERVERS)."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T15:00:55.687568Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:120-145 and 240-275, adr-0079:115-135, and adr-0030:82-92 in full without truncation against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py, _entry.py, and _workflow.py after rebasing onto 4abc937db. The rest of each note was not read again."
+  details: "Adapted Grok hooks to hook_command/is_hook_command (with optional --wait), dropped terminal_settings and connection(override=), merged Antigravity/Pi paragraphs cleanly, and documented per-PID Grok agent-host (not in SHARED_SERVERS)."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T15:00:55.687568Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:120-145 and 240-275, adr-0079:115-135, and adr-0030:82-92 in full without truncation against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py, _entry.py, and _workflow.py after rebasing onto 4abc937db. The rest of each note was not read again."
+  details: "Adapted Grok hooks to hook_command/is_hook_command (with optional --wait), dropped terminal_settings and connection(override=), merged Antigravity/Pi paragraphs cleanly, and documented per-PID Grok agent-host (not in SHARED_SERVERS)."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T15:03:13.672343Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:240-265 in full without truncation against _workflow_cli.py (_is_our_hook, _merge_command_hooks, _grok_add_hooks) after keeping is_hook_command unchanged. The rest of the note was not read again."
+  details: "Updated Grok hook matching description: _is_our_hook strips trailing --wait on SessionEnd before delegating to is_hook_command."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1145-grok-live"
+  at: "2026-12-22T19:19:18.515478Z"
+  kind: reread
+  status: pass
+  method: "Reread docs-authoring.md lines 132-141 against the cli-workflow-grok paragraph in services/api/src/ge_api/docs_seed/cli.json. Did not reread the rest of the note."
+  details: "Added the Grok paragraph covering hook setup, trust, masked results, resume and missing cost estimates."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-23T01:00:57.965720Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:280-325 in full without truncation against _entry.py (POS_CAPTURE, _capture_pos, launch_hook, main), _workflow.py (hook --capture-pos), _workflow_cli.py (_is_our_hook, _merge_command_hooks, _grok_accept_hook, _grok_add_hooks) and _workflow_upload.py (_parse_argv, upload). The rest of the note was not read again."
+  details: "Updated Grok paragraph for UserPromptSubmit --capture-pos measuring confined transcript byte size via POS_CAPTURE before detaching and piping stdin with --pos to _workflow_upload."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-23T03:07:22.141839Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:285-330 and _workflow_upload.py:295-330 in full without truncation; the rest of trace-data.md was not reread."
+  details: "Added one sentence stating that a Grok session ending while tracing is off or killed before confirmation keeps its masked results on disk until resumed with tracing on, plus Review #4409 (5027060103) code note in _workflow_upload.py."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-23T03:07:24.799923Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md:135-145 and docs_seed/cli.json:48 in full without truncation; the rest of docs-authoring.md was not reread."
+  details: "Added one sentence to cli-workflow-grok stating that a Grok session ending while tracing is off or killed before confirmation keeps its masked results on disk until resumed with tracing on."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-23T05:14:12.285676Z"
+  kind: reread
+  status: unknown
+  method: "Read trace-data.md:305-330 against grok_session.py:360-505, _workflow_cli.py:1090-1125, and _workflow_batches.py:170-220,400-414 without truncation; the rest of trace-data.md was not reread."
+  details: "Updated Grok paragraph: last_user_pos and the last user_run [start, end, count] across its replies are stored inside carried so cursor and marks save atomically in _advance, pending, and reset_position; _grok_confirm_steps only unlinks confirmed results.\nRetraction: Retracted 2026-12-23T05:14:12.285676Z because the earlier sed of grok_session.py:360-475 was truncated before line 450.\nReplaced by uncut reread below."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-23T05:29:02.924762Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:305-330 and grok_session.py:360-455 uncut in this command (and grok_session.py:450-505, _workflow_cli.py:1090-1125, _workflow_batches.py:170-220,400-414 uncut earlier in this session); the rest of trace-data.md was not reread."
+  details: "Updated Grok paragraph: last_user_pos and the last user_run [start, end, count] across its replies are stored inside carried so cursor and marks save atomically in _advance, pending, and reset_position; _grok_confirm_steps only unlinks confirmed results."

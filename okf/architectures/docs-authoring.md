@@ -144,6 +144,7 @@ when a batch is malformed or a step is too large.
 It says what a tracing switch in the middle of a Claude Code or Codex turn keeps back, that a Claude Code prompt queued while tracing is off is not sent, and that a later reply can still mention private work.
 Its Antigravity paragraph covers hook setup, parent display, manual completion, terminal override handling, switch-second exclusion and the idle boundary after a tracing switch.
 Its Pi paragraph covers extension setup, detached hook execution, fork history exclusion, named-run variables, session file confinement and stated Pi limits.
+Its Grok paragraph covers hook installation, folder trust, masked tool results, resumed sessions and why Grok shows no estimated cost.
 The API keys guide's CLI example prints the signed-in user ID. The Credentials
 guide says each role can list its own keys while contributors and admins can
 create them. The Harnesses guide says init updates a supported manifest or

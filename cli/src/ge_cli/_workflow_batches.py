@@ -149,8 +149,10 @@ class Session:
             raise _refused("end", response.status_code)
         if not self.row.get("pending"):
             self.save(last_error=None)
+            if target.cli.on_ended is not None:
+                target.cli.on_ended(self)
 
-    def _discard_pending(self, target: Destination, data: bytes) -> bytes:
+    def _discard_pending(self, target: Destination, data: bytes) -> tuple[bytes, bytes]:
         """Recover the server position without resending discarded text."""
         row = self.row
         pending = row["pending"]
@@ -172,7 +174,7 @@ class Session:
             row["base_tokens"] = pending.get("total_tokens", row["base_tokens"])
         row.update(last_batch=batch, last_step_id=step, offset=row["offset"] + consumed)
         row["carried"] = pending.get("carried")
-        return data[consumed:]
+        return data[:consumed], data[consumed:]
 
     def reset_position(
         self,
@@ -205,9 +207,12 @@ class Session:
         row = self.row
         reset = state.reset_time(target.periods)
         if reset is not None and row.get("reset") != reset:
+            discarded = b""
             if row.get("pending"):
-                data = self._discard_pending(target, data)
+                discarded, data = self._discard_pending(target, data)
             self.reset_position(target, rewind=False, reset=reset)
+            if discarded and target.cli.on_confirmed is not None:
+                target.cli.on_confirmed(self, discarded)
         return data
 
     def send(
@@ -249,7 +254,7 @@ class Session:
             named = pending.get("batches") if pending else batches
             # Only a CLI whose hooks name finished replies has a reader that takes them.
             extra: dict[str, Any] = {"batches": named} if named else {}
-            options = dict(
+            options: dict[str, Any] = dict(
                 next_step_id=row["base_step"] + 1,
                 subagent=bool(row.get("parent_session")),
                 final=pending["final"] if pending else final,
@@ -285,6 +290,8 @@ class Session:
                     piece.consumed or target.cli.project_stateful
                 ):
                     self._advance(piece)
+                    if piece.consumed and target.cli.on_confirmed is not None:
+                        target.cli.on_confirmed(self, data[: piece.consumed])
                 return
 
             # Save the byte boundary and flags without copying transcript text.
@@ -340,7 +347,10 @@ class Session:
                 data = self.read()
                 continue
             if step == piece.next_step_id - 1:
+                consumed_slice = data[: piece.consumed]
                 self._advance(piece)
+                if target.cli.on_confirmed is not None:
+                    target.cli.on_confirmed(self, consumed_slice)
                 data = data[piece.consumed :]
                 if not pending and not row.get("reopen") and batch:
                     return

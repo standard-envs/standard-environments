@@ -26,6 +26,7 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/codex_session.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/antigravity_session.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/pi_session.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/grok_session.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
@@ -63,10 +64,12 @@ covers:
   - "cli/tests/test_workflow_upload.py"
   - "cli/tests/test_workflow_codex.py"
   - "cli/tests/test_workflow_pi.py"
+  - "cli/tests/test_workflow_grok.py"
   - "packages/ge-core/tests/test_trace_layout.py"
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
   - "packages/ge-cli-core/tests/test_codex_session_projection.py"
   - "packages/ge-cli-core/tests/test_pi_session_projection.py"
+  - "packages/ge-cli-core/tests/test_grok_session_projection.py"
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_ingest.py"
   - "services/api/tests/test_workflow_reads.py"
@@ -122,8 +125,9 @@ again to correct the address.
 The command stores the UUID in `.se/workflow.json` at the
 Git root, or the current directory outside Git. It prompts for the workflow key
 and saves that key in the user's `se` config folder with owner-only permissions;
-`--key-stdin` reads it from standard input. `--cli codex` also adds our hooks to
-that CLI's own settings file, after the user's; without it no CLI setting changes.
+`--key-stdin` reads it from standard input. `--cli codex`, `--cli antigravity`,
+`--cli pi` or `--cli grok` also adds our hooks or extension to that CLI's own
+settings, after the user's; without it no CLI setting changes.
 The hooks go last: if only they fail, `connect` says so, exits 1 and leaves the
 project connected.
 Each hook runs the Python and package that ran `connect` (`hook_command`), because a CLI
@@ -173,8 +177,8 @@ its original stdin and inherited environment, with `-PE` as above for every CLI,
 package reached only through `PYTHONPATH` sends nothing; that uploader owns
 session state and dispatches per-CLI hook validation, child discovery and
 session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (the
-`claude-code`, `codex`, `antigravity` and `pi` rows). `se workflow hook <cli>` names
-the row and no name means `claude-code`; the fast entry does not import that registry.
+`claude-code`, `codex`, `antigravity`, `pi` and `grok` rows). `se workflow hook <cli>`
+names the row and no name means `claude-code`; the fast entry does not import that registry.
 
 For Claude Code, each worker records the hook event before trying the lead's
 waiter lock. One waiter can block on the send lock. It releases the waiter
@@ -283,6 +287,45 @@ sent in the metric names the server prices, with reasoning tokens under
 `extra.reasoning_tokens` (already inside `output`), the one-hour cache-write
 subset under `extra.cache_creation`, and positive finite `usage.cost.total`
 under `metrics.cost_usd` (leaving zero or missing costs to server estimation).
+
+For Grok terminal 2.0.25, `se workflow connect <id> --cli grok` merges nine hooks into
+`~/.grok/hooks/standardenvs.json` (or `$GROK_HOME/hooks/standardenvs.json`) without
+modifying other hook files. Installed hooks keep the Python, `se` package and user
+package folder that `connect` ran with (`hook_command("grok")`), and reconnecting
+updates existing entries in place via `is_hook_command(command, "grok")` (stripping a
+trailing `--wait` on `SessionEnd` or `--capture-pos` on `UserPromptSubmit` before
+matching). `UserPromptSubmit` adds `--capture-pos`: `_entry.py` reads the prompt
+payload from stdin, measures the confined transcript byte size via `POS_CAPTURE`
+before detaching (0 when the file is absent), and pipes the payload with `--pos <n>`
+to `ge_cli._workflow_upload` (which applies `--pos` to any wake carrying a `"pos"`
+key). Every other in-turn hook inherits `stdin=None` and detaches at once;
+`SessionEnd` adds `--wait` (bounded by `timeout: 10`; exit can wait up to 10 seconds
+when the server does not answer) because Grok's daemon reaps subreaper descendants as
+soon as `SessionEnd` exits. Each Grok terminal runs its own
+per-PID agent-host process, so Grok is not in `SHARED_SERVERS`, hooks inherit their
+terminal's `SE_WORKFLOW_` variables, and folder trust is required before hooks run.
+Grok's transcript under `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl`
+holds prompts, assistant text and tool calls without tool results, timestamps, model
+names or token counts (so Grok sessions show no estimated cost), and rewrites the
+trailing assistant record in place. The `grok` row masks each `PostToolUse` /
+`PostToolUseFailure` result with `credential_materials` (including env vars ending in
+KEY, SECRET, TOKEN or PASSWORD) before writing it privately (mode `0600`) under the
+session's state folder, joins it by `toolUseId` once a later record follows (with all
+calls answered) or at `Stop` (`end_turn`), `StopCancelled`, `StopFailure` or
+`SessionEnd` (without letting a prior turn's `Stop` finalize a trailing open turn
+whose `stop_ts` is unset), deletes result files once the byte cursor advances past their confirmed or
+dropped bytes (keeping turn entries on the session row and storing `last_user_pos`
+and the last `user_run` `[start, end, count]` across its replies inside `carried` so
+cursor and marks save atomically in `_advance`, `pending`, and `reset_position`, and
+deleting unjoined results on `SessionEnd` only when no batch is
+pending), and excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]`
+entry per `UserPromptSubmit`, closed by `Stop` on the latest earlier open entry (requiring
+at least one entry per prompt across any run of adjacent user records, holding an
+unmarked trailing user record or run until its hook arrives, another turn follows, or session
+end, and rechecking switches after reading the transcript). A session that ends while
+tracing is off, or is killed before confirmation, keeps its masked results on disk
+until resumed with tracing on. Sub-agents were not observed
+and are not tracked.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook
