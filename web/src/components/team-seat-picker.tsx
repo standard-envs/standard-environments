@@ -7,6 +7,7 @@ import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
 import type { Credential } from "@/contracts";
+import type { CredentialModelListing } from "@/data/client";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import { usePickerRoster } from "@/data/hooks";
 import type { SeatPick } from "@/data/team-plans-client";
@@ -14,9 +15,10 @@ import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { selectorVerdictsWithCatalog } from "@/lib/harness-routing";
 
 /** Offer one ordinary harness card or a credential for the authored command. */
-export function TeamSeatPicker({ user, credentials, vaultError, pick, change }: {
+export function TeamSeatPicker({ user, credentials, vaultError, pick, change, onKeyLists }: {
   credentials?: readonly Credential[]; vaultError: boolean;
   user: string; pick?: SeatPick; change: (next?: SeatPick) => void;
+  onKeyLists?: (read: ReadonlyMap<string, CredentialModelListing>) => void;
 }) {
   const [keepingTask, setKeepingTask] = useState(false);
   const authored = pick ? !("harness" in pick) : keepingTask;
@@ -55,7 +57,8 @@ export function TeamSeatPicker({ user, credentials, vaultError, pick, change }: 
         <AgentSelector agents={options} rows={agents.rows} rowErrors={agents.rowErrors}
           unreadable={agents.unreadable} targets={targets} onTargetsChange={(next) => change(next[0])}
           isLoading={agents.isPending} devUserId={user} credentials={credentials}
-          maxTargets={1} offerCompaction={false} onLoadAgentModels={agents.loadAgentModels} />
+          maxTargets={1} offerCompaction={false} onLoadAgentModels={agents.loadAgentModels}
+          onCredentialListingsChange={onKeyLists} />
         {!pick && <Button type="button" size="sm" className="justify-self-start"
           onClick={() => setKeepingTask(true)}>Keep task harness</Button>}
       </>}

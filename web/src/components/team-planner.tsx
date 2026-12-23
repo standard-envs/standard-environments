@@ -1,20 +1,25 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useCallback, useId, useMemo, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import type { RunTargetSelection } from "@/contracts";
+import type { CredentialModelListing } from "@/data/client";
 import { useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
+import { cardRow } from "@/lib/harness-versions";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
-import { JudgeControls, useJudgeSetup } from "./run-setup";
+import { JudgeControls, useJudgeSetup, useTargetPick } from "./run-setup";
+import { ownKeyRoute } from "./target-refusal";
 import { TeamSeatPicker } from "./team-seat-picker";
 import { TeamLaunch } from "./team-launch";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 
 type Version = { id: string; title: string; version: number | string; tags?: readonly string[] };
+type KeyLists = ReadonlyMap<string, CredentialModelListing>;
 const input = "min-w-0 rounded border border-border bg-elev px-2 py-1 text-xs text-text";
 const caption = "font-mono text-[11px] text-muted";
 
@@ -45,6 +50,10 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const [rounds, setRounds] = useState("1");
   const [parallel, setParallel] = useState("1");
   const [launchLocked, setLaunchLocked] = useState(false);
+  const [keyLists, setKeyLists] = useState<KeyLists>(() => new Map());
+  /** Keep each key's list the seat pickers read; a picker that has read none removes nothing. */
+  const keepKeyLists = useCallback((read: KeyLists) => setKeyLists((held) =>
+    [...read].every(([id, list]) => held.get(id) === list) ? held : new Map([...held, ...read])), []);
   const query = (body: TeamRequest) => ({
     queryKey: ["team-plans", user, body],
     queryFn: ({ signal }: { signal: AbortSignal }) => preview(body, signal),
@@ -132,7 +141,8 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
         </div>
         {refusal && <p role="status" className="text-warn">{refusal}</p>}
       </div>
-      <Editor key={id} user={user} members={members} value={choices} change={update} />
+      <Editor key={id} user={user} members={members} value={choices} change={update}
+        keyLists={keyLists} onKeyLists={keepKeyLists} />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
       <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
@@ -186,7 +196,10 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
                 {plan.members.map((member) => {
                   const pick = Object.hasOwn(seats, member.name) ? seats[member.name] : undefined;
                   return <div key={member.name} className="contents">
-                    <dt>{member.name}</dt><dd className="text-muted">{description(member, pick)}</dd>
+                    <dt>{member.name}</dt><dd className="text-muted">
+                      {description(member, pick)}
+                      {pick && "harness" in pick && <SeatRefusal user={user} pick={pick} keyLists={keyLists} />}
+                    </dd>
                   </div>;
                 })}
               </dl>
@@ -220,9 +233,23 @@ function description(member: Seat, pick?: SeatPick) {
   return fields.filter(Boolean).join(" · ");
 }
 
+/** What Run setup says against this seat's harness pick, by its own rule; it blocks nothing here. */
+function SeatRefusal({ user, pick, keyLists, id }: {
+  user: string; pick: RunTargetSelection; keyLists: KeyLists; id?: string;
+}) {
+  const targets = useMemo(() => [pick], [pick]);
+  const vault = useVault(user);
+  const { roster, pickRefusal } = useTargetPick(user, targets, keyLists, vault.resources.credentials);
+  const row = cardRow(roster, pick);
+  // A cut roster page proves no absence, so the key's own list has to be read first.
+  const unread = row && !keyLists.has(pick.credentialId ?? "") && ownKeyRoute(row, pick)?.catalog.truncated;
+  return unread || !pickRefusal ? null : <span id={id} className="mt-1 block break-words text-warn">{pickRefusal}</span>;
+}
+
 /** Keep the whole roster visible while editing just one member. */
-function Editor({ user, members, value, change }: {
+function Editor({ user, members, value, change, keyLists, onKeyLists }: {
   user: string; members: Seat[]; value: Choices; change: (next: Choices) => void;
+  keyLists: KeyLists; onKeyLists: (read: KeyLists) => void;
 }) {
   const [selected, setSelected] = useState<string>();
   const active = members.find((member) => member.name === selected);
@@ -251,17 +278,19 @@ function Editor({ user, members, value, change }: {
           const fixed = member.cli === "script";
           const credential = pick?.credentialId ? saved.get(pick.credentialId) : undefined;
           const labelId = credentialPrefix + index;
+          const refusalId = `${labelId}-refusal`;
           const unavailable = pick?.credentialId && !credential?.usable;
           return <button type="button" key={member.name} disabled={fixed}
             className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-3 text-left enabled:cursor-pointer enabled:hover:bg-elev aria-pressed:bg-accent-dim"
             aria-label={fixed ? member.name : `Configure ${member.name}`}
-            aria-describedby={fixed ? undefined : labelId}
+            aria-describedby={fixed ? undefined : `${labelId} ${refusalId}`}
             aria-pressed={selected === member.name}
             onClick={() => setSelected(selected === member.name ? undefined : member.name)}>
             <span className="min-w-0 flex-1 break-words">
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
               <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick)}</span>
+              {pick && "harness" in pick && <SeatRefusal id={refusalId} user={user} pick={pick} keyLists={keyLists} />}
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
               <span className={caption}>Credential</span>
@@ -283,7 +312,7 @@ function Editor({ user, members, value, change }: {
         <div className="break-all font-mono text-xs text-muted">Task default · {description(active)}</div>
         <TeamSeatPicker key={active.name} user={user} credentials={credentials} vaultError={Boolean(vault.error)}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
-          change={(pick) => edit(active.name, pick)} />
+          change={(pick) => edit(active.name, pick)} onKeyLists={onKeyLists} />
       </div>}
     </div>
   </>;

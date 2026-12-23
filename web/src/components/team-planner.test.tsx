@@ -2,18 +2,24 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { model, openRouterAgent } from "./agent-selector.test-support";
 import { TeamSetup } from "./team-planner";
 import * as runGroups from "@/data/run-groups-client";
 import { SelectionRun } from "@/app/(app)/tasks/selection-run";
 import { ownTask } from "@/app/(app)/tasks/page.test-support";
 import * as customBenchmarks from "@/data/custom-benchmarks-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
+import type { AgentRosterEntry } from "@/contracts";
+import type { CredentialModelListing } from "@/data/client";
 
 const key = "c44d6bba-372d-4645-be3d-1867299e9067";
 const wire = { harness: "other", provider_model_id: "vendor/model", options: { reasoning_effort: "medium" }, credential_id: key, gateway: "litellm" };
 
 const vault = vi.hoisted(() => ({ credentials: [] as { id: string; label: string; usable: boolean; provider: string; kind: string }[] }));
 const lanes = vi.hoisted(() => ({ supported: false }));
+const picker = vi.hoisted(() => ({
+  rows: new Map<string, unknown>(), rowErrors: new Map<string, Error>(), read: [] as [string, unknown][],
+}));
 vi.mock("@/data/run-groups-hooks", () => ({
   useExecutionLanes: () => ({ data: { lanes: [
     { provider: "docker", label: "Docker", ready: true, supportsTeamHarness: lanes.supported },
@@ -31,13 +37,22 @@ vi.mock("@/data/hooks", () => ({
     defaultEffort: "medium", models: [{ slug: "gpt-5.4", efforts: ["medium", "high"] }],
   }] }),
   useVault: () => ({ resources: vault }),
-  usePickerRoster: () => ({ verdicts: [], unreadable: [], isPending: false }),
+  usePickerRoster: () => ({ verdicts: [], unreadable: [], isPending: false, rows: picker.rows, rowErrors: picker.rowErrors }),
 }));
 vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => ({}) }));
-vi.mock("./agent-selector", () => ({
-  AgentSelector: ({ onTargetsChange }: { onTargetsChange: (value: object[]) => void }) =>
-    <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick alternate</button>,
-}));
+vi.mock("./agent-selector", async () => {
+  const { useEffect } = await import("react");
+  return { AgentSelector: ({ onTargetsChange, onCredentialListingsChange }: {
+    onTargetsChange: (value: object[]) => void; onCredentialListingsChange?: (read: Map<string, unknown>) => void;
+  }) => {
+    // As the real selector does, a new one first reports that it has read no key list.
+    useEffect(() => { onCredentialListingsChange?.(new Map()); }, [onCredentialListingsChange]);
+    return <>
+      <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick alternate</button>
+      <button onClick={() => onCredentialListingsChange?.(new Map(picker.read))}>Read key list</button>
+    </>;
+  } };
+});
 
 const member = { name: "lead", cli: "cli-one", model: "one", start: "now", role: "lead", reasoning: "high", model_in_command: true, reasoning_in_command: true };
 const members = [member, { ...member, name: "worker", model: "two", reasoning_in_command: false }, { ...member, name: "fixed", cli: "script", model: null }];
@@ -45,7 +60,7 @@ const task = { id: "first", title: "Alpha", version: 2, tags: ["team-harness"] }
 const second = { ...task, id: "second", title: "Beta" };
 
 /** Capture every request, including any accidental job submission. */
-function setup(tasks = [task]) {
+function setup(tasks = [task], source?: { kind: "custom"; id: string }) {
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   const fetch = vi.fn<(path: string, opts: RequestInit) => Promise<Response>>(async () => {
     const entry = { members, lineups: "1", trials: "1", experiment: "authored = true",
@@ -60,12 +75,63 @@ function setup(tasks = [task]) {
   });
   vi.stubGlobal("fetch", fetch);
   render(<QueryClientProvider client={new QueryClient()}>
-    <TeamSetup tasks={tasks} devUserId="owner"><button>Run ordinary task</button></TeamSetup>
+    <TeamSetup tasks={tasks} devUserId="owner" source={source}><button>Run ordinary task</button></TeamSetup>
   </QueryClientProvider>);
   return fetch;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); picker.rows = new Map(); picker.read = []; });
+
+const lacks = "Lab key does not offer vendor/model; pick a model it lists or another key.";
+
+/** A harness on a saved key as `GET /agents` sends it: the key's route lists bare ids, no model objects. */
+function keyed(choices: string[], truncated = false): AgentRosterEntry {
+  return {
+    ...openRouterAgent("other", []), credentialProvider: undefined, satisfyingCredentialId: undefined,
+    satisfyingCredentialSource: undefined,
+    modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+    modelRoutes: [{ provider: "openrouter", credentialId: key, credentialLabel: "Lab key", gateway: "litellm",
+      catalog: { state: "gateway_proven", choices, freshness: "fresh", truncated } }],
+  };
+}
+
+/** Deliver the key's own list, holding these models, as the open seat picker reports it. */
+function readKeyList(...ids: string[]) {
+  const listing: CredentialModelListing = {
+    items: ids.map((id) => ({ ...model(id), efforts: ["medium"] })), total: ids.length, freshness: "fresh",
+  };
+  picker.read = [[key, listing]];
+  fireEvent.click(screen.getByText("Read key list"));
+}
+
+it("shows why Run setup refuses a seat's pick on its row and in the preview, and still submits", async () => {
+  lanes.supported = true;
+  picker.rows = new Map([["other", keyed(["vendor/other"])]]);
+  setup([task], { kind: "custom", id: "benchmark" });
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  expect(screen.getByLabelText("Configure lead")).toHaveAccessibleDescription(expect.stringContaining(lacks));
+  expect(screen.getByLabelText("Configure worker")).not.toHaveTextContent("does not offer");
+  fireEvent.click(screen.getByText("Preview trials"));
+  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  expect(within(preview).getByText(lacks)).toBeVisible();
+  expect(screen.getByRole("button", { name: /^submit/i })).toBeEnabled();
+});
+
+it("judges a cut roster page only once the key's own list is read, and keeps that list", async () => {
+  picker.rows = new Map([["other", keyed(["vendor/other"], true)]]);
+  setup();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  const row = screen.getByLabelText("Configure lead");
+  expect(row).not.toHaveTextContent("does not offer");
+  readKeyList("vendor/other");
+  expect(row).toHaveTextContent(lacks);
+  fireEvent.click(screen.getByLabelText("Configure worker"));
+  expect(row).toHaveTextContent(lacks);
+  readKeyList("vendor/other", "vendor/model");
+  expect(row).not.toHaveTextContent("does not offer");
+});
 
 it("keeps a team prompt comparison preview-only in a selection run", async () => {
   lanes.supported = true;
