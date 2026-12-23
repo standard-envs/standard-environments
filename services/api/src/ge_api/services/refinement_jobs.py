@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.gateway_cleanup import end_refinement_routes
 from ge_api.services.launch_admission import admit_launch
+from ge_api.services.launch_records import Launch, record_launch
 from ge_api.services.live_changes import notify_refinement
 from ge_api.services.plugin_runs import BALANCE_EXHAUSTED, parties_active
 from ge_api.services.refinement_roles import (
@@ -52,6 +54,7 @@ from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.objects import LendingObjectStore
 from ge_core.github_app import (
     GithubApp,
@@ -63,6 +66,8 @@ from ge_core.github_app import (
     Repository,
 )
 from ge_core.ports.meter import SpendRefused
+
+logger = logging.getLogger(__name__)
 
 
 class RefinementJobMissing(LookupError):
@@ -93,6 +98,9 @@ _GONE = {
     ),
 }
 
+#: A Google Cloud id, which makes part of the Batch job's full name.
+CloudId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
+
 
 class NamedRun(BaseModel):
     """One run of a workflow, by the two names its files are kept under."""
@@ -117,6 +125,12 @@ class JobAdmission(BaseModel):
     #: The lane whose settings the round runs with; empty for one without a lane.
     lane: Annotated[str, Field(pattern=r"^[^\x00]*$")]
     machine_type: Text
+    #: The Google Batch job the service will create, by its own id and region.
+    batch_job: CloudId
+    region: CloudId
+    #: What the machine costs besides its type: its disk and a public address.
+    disk_gib: Annotated[int, Field(gt=0)]
+    external_ip: bool
     #: Whether the job may push to the repository; one that only reads never may.
     may_write: bool
     #: The SHA-256 of a key the service hands to this job alone.
@@ -320,27 +334,19 @@ async def admit_job(
     if new_round is not None:
         await _start_round(session, new_round)
     with _naming_what_is_gone():
-        stored = await session.scalar(
-            insert(RefinementJob)
-            .values(
-                job_id=asked.job_id,
-                round_id=asked.round_id,
-                organization_id=seen.organization_id,
-                machine_type=asked.machine_type,
-                may_write=asked.may_write,
-                key_sha256=asked.key_sha256,
-                trace_run_id=seen.run_id,
-            )
-            .on_conflict_do_nothing(index_elements=["job_id"])
-            .returning(RefinementJob.job_id)
-        )
-    if stored is not None:
+        stored = await _start_job(session, asked, seen)
+    if stored:
         session.add_all(roles)
         await session.flush()
     # Read back, since another request may have stored the round or the job first.
     known = await _known_job(session, asked.job_id)
-    assert known is not None  # written above, or by the ask that got there first
-    return await _repeated(session, known, asked)
+    if known is None:
+        raise RefinementRefused(
+            "job_taken", "another job was admitted with this Batch job"
+        )
+    answer = await _repeated(session, known, asked)
+    await _record_machine_or_log(session, known)
+    return answer
 
 
 async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
@@ -460,6 +466,67 @@ def _naming_what_is_gone() -> Iterator[None]:
         raise
 
 
+async def _start_job(
+    session: AsyncSession, asked: JobAdmission, seen: _Admission
+) -> bool:
+    """Store the job; False when its id or its Batch job is stored already."""
+    # No target: of two equal asks at once, one may meet the other on either of the two.
+    stored = await session.scalar(
+        insert(RefinementJob)
+        .values(
+            job_id=asked.job_id,
+            round_id=asked.round_id,
+            organization_id=seen.organization_id,
+            machine_type=asked.machine_type,
+            batch_job=asked.batch_job,
+            region=asked.region,
+            disk_gib=asked.disk_gib,
+            external_ip=asked.external_ip,
+            may_write=asked.may_write,
+            key_sha256=asked.key_sha256,
+            trace_run_id=seen.run_id,
+        )
+        .on_conflict_do_nothing()
+        .returning(RefinementJob.job_id)
+    )
+    return stored is not None
+
+
+async def record_machine(session: AsyncSession, known: KnownJob) -> None:
+    """Write the job's usage line with today's rates, unless it has one."""
+    job, started = known.job, known.round
+    await record_launch(
+        session,
+        Launch(
+            attempt_key=job.batch_job,
+            user_id=started.user_id,
+            organization_id=str(job.organization_id) if job.organization_id else None,
+            feature="workflow_refinement",
+            lane=RunnerEnvironment.GCPBATCH.value,
+            subject_kind="refinement_round",
+            subject_id=str(started.round_id),
+            machine_type=job.machine_type,
+            region=job.region,
+            provisioning_model="STANDARD",
+            boot_disk_gib=job.disk_gib,
+            external_ip=job.external_ip,
+            started_at=job.admitted_at,
+        ),
+    )
+
+
+async def _record_machine_or_log(session: AsyncSession, known: KnownJob) -> None:
+    """Write the usage line of an admitted job. The books never stop a launch: the
+    worker's check writes a line that failed here."""
+    try:
+        async with session.begin_nested():
+            await record_machine(session, known)
+    except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
+        logger.warning(
+            "usage record failed for refinement job %s", known.job.job_id, exc_info=True
+        )
+
+
 async def _holds(
     github: GithubApp, token: str, full_name: str, commit: str, folder: str
 ) -> bool:
@@ -499,6 +566,10 @@ async def _repeated(
     if (
         job.round_id,
         job.machine_type,
+        job.batch_job,
+        job.region,
+        job.disk_gib,
+        job.external_ip,
         job.may_write,
         job.key_sha256,
         started.user_id,
@@ -507,6 +578,10 @@ async def _repeated(
     ) != (
         asked.round_id,
         asked.machine_type,
+        asked.batch_job,
+        asked.region,
+        asked.disk_gib,
+        asked.external_ip,
         asked.may_write,
         asked.key_sha256,
         asked.user_id,

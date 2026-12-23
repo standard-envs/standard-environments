@@ -828,6 +828,7 @@ class JobActivities:
             ("campaigns", self._service.reconcile_campaigns_residual),
             ("orphans", self.reconcile_orphans),
             ("usage_close", self._service.close_usage_attempts),
+            ("refinement_close", self._service.close_refinement_jobs),
             ("activity_counts", self._service.maintain_activity_counts),
             *usage_delivery,
             ("remote_lanes", remote_lanes),

@@ -134,6 +134,7 @@ async def test_reconcile_places_workos_steps_after_gateway_sync_and_isolates_fai
     service.recover_image_build_progress.return_value = 0
     service.reconcile_campaigns_residual.return_value = 0
     service.close_usage_attempts.return_value = 0
+    service.close_refinement_jobs.return_value = None
     service.maintain_activity_counts.return_value = 0
     service.reconcile_remote_lanes.return_value = 2
     service.relaunch_review_runners.return_value = 0

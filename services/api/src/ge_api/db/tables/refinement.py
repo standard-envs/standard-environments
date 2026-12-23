@@ -71,6 +71,12 @@ class RefinementJob(Base):
         sa.Uuid, sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT")
     )
     machine_type: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The Google Batch job's own id, which its usage line and Google's bill name too.
+    batch_job: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    #: Where the machine runs and what else of it is priced.
+    region: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    disk_gib: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    external_ip: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     #: Whether the service said this job may push; no other job gets a write token.
     may_write: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     #: The SHA-256 of the key the service gave this job alone, never the key.

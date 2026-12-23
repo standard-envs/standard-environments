@@ -207,6 +207,14 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     ),
     DeploymentSwitch(
         "worker",
+        "refinement_events_subscription",
+        "ending refinement jobs and booking their machine time from their messages",
+        SwitchIntent.PROD_ONLY,
+        reason="a laptop pulling production's subscription would take its "
+        "messages; unset, the reconcile finds every refinement job's end",
+    ),
+    DeploymentSwitch(
+        "worker",
         "gateway_calls_subscription",
         "indexing gateway call records from the call-records bucket's object writes",
         SwitchIntent.PROD_ONLY,

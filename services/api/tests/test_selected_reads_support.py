@@ -556,6 +556,19 @@ def test_correlated_exists_and_not_exists_follow_sql_three_valued_logic() -> Non
     ) == [(1,)]
 
 
+def test_exists_over_two_tables_needs_a_row_of_each_that_match() -> None:
+    """A draft whose page is published: the page and its publication are both found."""
+    published = sa.exists().where(
+        DocPage.revision_id == DocRevision.id,
+        DocPublication.revision_id == DocPage.published_revision_id,
+    )
+    ids = sa.select(DocRevision.id).order_by(DocRevision.id)
+    assert selected_rows(ids.where(published), STORED) == [(DRAFT,)]
+    assert selected_rows(ids.where(~published), STORED) == [(LIVE,), (LONE,)]
+    unpublished = [row for row in STORED if not isinstance(row, DocPublication)]
+    assert selected_rows(ids.where(published), unpublished) == []
+
+
 def test_passes_refuses_exists() -> None:
     """`passes` holds no stored table rows, so even a correlated EXISTS raises."""
     statement = sa.select(DocRevision).where(
@@ -609,12 +622,6 @@ def test_passes_refuses_exists() -> None:
                     DocPublication.revision_id == DocPage.published_revision_id,
                 )
                 .where(DocPage.revision_id == DocRevision.id)
-            )
-        ),
-        sa.select(DocRevision).where(
-            sa.exists().where(
-                DocPage.revision_id == DocRevision.id,
-                DocPublication.revision_id == DocPage.published_revision_id,
             )
         ),
         sa.select(DocRevision).where(
@@ -763,7 +770,6 @@ def test_passes_refuses_exists() -> None:
         "exists without correlated where",
         "exists without inner table",
         "exists with join",
-        "exists with two inner tables",
         "exists with count aggregate",
         "exists with max aggregate",
         "exists with literal_column aggregate",

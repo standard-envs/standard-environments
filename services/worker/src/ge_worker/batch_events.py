@@ -52,6 +52,7 @@ from ge_worker.gateway_key_runs import (
     apply_call_changes,
     run_summary_id,
 )
+from ge_worker.refinement_ends import RefinementEnds
 
 logger = logging.getLogger(__name__)
 
@@ -193,6 +194,15 @@ def plugin_batch_job(message: Received) -> str | None:
     name = message.attributes.get("JobName", "")
     tail = name.rsplit("/jobs/", 1)[-1]
     return tail if tail.startswith(PLUGIN_JOB_PREFIX) and "/jobs/" in name else None
+
+
+def refinement_batch_job(message: Received) -> str | None:
+    """The id of the job a refinement job's state notice names, which its usage line has
+    too; None for a task's notice, which names no job."""
+    project, found, batch_job = message.attributes.get("JobName", "").rpartition(
+        "/jobs/"
+    )
+    return batch_job if project and found and batch_job else None
 
 
 def relay_object_name(message: Received) -> tuple[UUID, str] | None:
@@ -457,6 +467,8 @@ class Route:
     columns: tuple[tuple[WakeTable, Any, tuple[Any, ...]], ...]
     announce: Callable[[Any], str] | None = None
     store: Callable[[AsyncSession, set[Any]], Awaitable[None]] | None = None
+    #: Does all of the route's work itself, before the ack.
+    settle: Callable[[set[Any]], Awaitable[None]] | None = None
     skips_are_normal: bool = False
     after_commit: Callable[[AsyncSession, set[Any]], Awaitable[None]] | None = None
 
@@ -511,6 +523,12 @@ GATEWAY_CALL_EVENTS = Route(
     store=store_call_records,
     after_commit=queue_tombstoned_records,
 )
+
+
+def refinement_events(ends: RefinementEnds) -> Route:
+    """The refinement jobs' route: *ends* reads each named job and books it."""
+    return Route("refinement", refinement_batch_job, (), settle=ends.settle_named)
+
 
 Wake = Callable[[list[Any], WakeTable], Awaitable[int]]
 
@@ -588,6 +606,9 @@ class EventConsumer:
         woken: dict[WakeTable, list[Any]] = {}
         if not names:
             return woken
+        if route.settle is not None:
+            await route.settle(names)
+            return woken
         async with self._sessions() as session:
             if route.store is not None:
                 await route.store(session, names)
@@ -621,9 +642,10 @@ async def build_event_consumer(
     core_settings: Any,
     sessionmaker: async_sessionmaker[AsyncSession],
     wake: Wake,
+    ends: RefinementEnds | None = None,
 ) -> EventConsumer | None:
     """The consumer of the subscriptions *worker* names, pulling as the Batch worker
-    account; None when it names none."""
+    account; None when it names none. *ends* books the refinement jobs."""
     paths = (
         (BATCH_EVENTS, worker.batch_events_subscription),
         (RUN_EVENTS, worker.run_events_subscription),
@@ -632,6 +654,10 @@ async def build_event_consumer(
         (GATEWAY_CALL_EVENTS, worker.gateway_calls_subscription),
     )
     configured = [(route, path) for route, path in paths if path]
+    if ends is not None and worker.refinement_events_subscription:
+        configured.append(
+            (refinement_events(ends), worker.refinement_events_subscription)
+        )
     if not configured:
         return None
     from google.pubsub_v1 import SubscriberAsyncClient

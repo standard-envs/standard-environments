@@ -192,6 +192,7 @@ async def test_reconcile_steps_run_campaigns_before_remote_lanes(
     )
     service.reconcile_remote_lanes.side_effect = lambda: ran.append("remote_lanes") or 3
     service.close_usage_attempts.return_value = 0
+    service.close_refinement_jobs.return_value = None
     service.maintain_activity_counts.return_value = 0
     service.relaunch_review_runners.return_value = 0
 

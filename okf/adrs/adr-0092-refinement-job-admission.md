@@ -20,6 +20,7 @@ sources:
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/db/tables/refinement.py"
   - "packages/ge-core/src/ge_core/gcp_batch/objects.py"
+  - "services/worker/src/ge_worker/refinement_ends.py"
   - "web/src/app/api/internal/refinement/[...path]/route.ts"
 related:
   - "okf/adrs/adr-0046-prepaid-launch-gate.md"
@@ -27,6 +28,7 @@ related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0088-workflow-repository-link.md"
   - "okf/architectures/live-events.md"
+  - "okf/architectures/compute-usage-metering.md"
   - "okf/architectures/repo-sources.md"
   - "okf/architectures/security-threat-model.md"
   - "okf/architectures/trace-data.md"
@@ -35,6 +37,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1435"
   - "https://linear.app/standard-environments/issue/STA-1390"
   - "https://linear.app/standard-environments/issue/STA-1420"
+  - "https://linear.app/standard-environments/issue/STA-1415"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
@@ -48,7 +51,9 @@ decisions 10 to 12 and the end date in decision 7. Decision 13, the two notice r
 was added the same day for
 [STA-1390](https://linear.app/standard-environments/issue/STA-1390); no page listens yet.
 Decision 14, the run a job reads, was added the same day for
-[STA-1420](https://linear.app/standard-environments/issue/STA-1420).
+[STA-1420](https://linear.app/standard-environments/issue/STA-1420), and decision 15, a
+job's machine time, on 2026-12-23 for
+[STA-1415](https://linear.app/standard-environments/issue/STA-1415).
 The routes are built and off: both account settings are empty by default, and nothing
 calls them yet.
 
@@ -64,8 +69,10 @@ another: every job's machine runs as the same Google account.
 ## Decision
 
 1. **The app admits each job.** The service names a job, its round, the person, the
-   workflow, the lane whose settings apply (empty for none), the machine type, whether the
-   job may push, the job's roles, and the hash of a new key. The app checks that the
+   workflow, the lane whose settings apply (empty for none), the machine, whether the
+   job may push, the job's roles, and the hash of a new key. The machine is the id and
+   region of the Google Batch job it will create, the machine type, the disk size and
+   whether it has a public address. The app checks that the
    account is active, that it owns the workflow, that its organization may launch
    ([ADR-0046](adr-0046-prepaid-launch-gate.md)), and that every role has a credential it
    can use (decision 10). A refusal records nothing. The lane belongs to the round, so a
@@ -142,9 +149,10 @@ another: every job's machine runs as the same Google account.
    on a plain read token, then makes the one it hands out. An installation that does not
    hold the permission gets no workflow token, also not to ask anything else: the service
    hears `permissions_not_approved`, naming the permission and the installation's page.
-7. **A job that ends gets nothing more.** The service says when a job has ended, also
-   when its machine died. A job may say it itself. The first end stands. If nobody says it,
-   the job's access ends 16 days after its admission, which is how long any job's gateway
+7. **A job that ends gets nothing more.** The app's worker ends a job when Google Batch
+   says it is over (decision 15). The service may say it sooner, and so may the job
+   itself. The first end stands. If nobody says it, the job's access ends 16 days after
+   its admission, which is how long any job's gateway
    key works (`VIRTUAL_KEY_DAYS`). A GitHub token already given still works until GitHub
    ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
@@ -187,8 +195,11 @@ another: every job's machine runs as the same Google account.
     ChatGPT account and person as the saved sign-in, the owner has not replaced or removed
     that one, and the account is active. This renewal ends the job's copy, so a role asks
     for access again before its next run. For the other CLIs nothing is taken back.
-12. **Ending a job, or removing the credential, ends its model keys.** The gateway cleanup
-    revokes them, as it does for other runs. It also ends the keys of a job that
+12. **Ending a job, or removing the credential, ends its model keys, in two steps.** The
+    commit that ends the job marks its keys ended, and from then on the job gets no other.
+    The gateway still takes the old ones until its cleanup revokes them. That commit asks
+    for the cleanup, which runs right after it, as for other runs, and tries again when the
+    gateway doesn't answer. The cleanup also ends the keys of a job that
     nobody finished in its 16 days. A key can't be minted past the end: both take a lock on
     the job's row, and the app checks the job and the account again under it.
 13. **Both callers can say that something changed, and no more than that.** Open pages
@@ -237,6 +248,31 @@ another: every job's machine runs as the same Google account.
     The service may not ask for a run, even with a job's key: it reaches every owner, and
     it needs no steps itself. An app that keeps runs on its own disk answers 503
     (`no_bucket`).
+15. **The app books a job's machine time itself, once.** Admission writes the job's line in
+    the [usage books](../architectures/compute-usage-metering.md) under the id of its Batch
+    job, before the machine starts, and fixes the rates. The books never stop a job: if that
+    write fails, the job is admitted and the worker's check writes the line. The worker
+    learns of an end in two ways: Google's message about the job, and a check at every
+    reconcile (5 minutes by default) of each job whose line is open or missing. The check
+    never goes by the job's own row, which may say that the job ended long ago. Both ask
+    Google Batch for the job and take the times from its own history, since a message may
+    be missing. One commit then closes the line, writes the charge and ends the job. A
+    line closes once, so a second message changes nothing.
+
+    | How the job ends | Who pays | Who closes the line |
+    | -- | -- | -- |
+    | It finishes | the person | the message, or the check |
+    | It fails, runs out of time or is cancelled | the person | the message, or the check |
+    | Google loses its machine: [exit code](https://docs.cloud.google.com/batch/docs/troubleshooting) 50001, 50002, 50003 or 50006 | nobody is charged | the message, or the check |
+    | Its machine never started | nobody is charged | the message, or the check |
+    | Google refused to create it, or somebody deleted it | nobody is charged | the check, when Batch doesn't know the job and at least one interval has passed since its admission |
+    | Somebody called finish first | as above | as above: finish ends the access and writes no charge |
+    | Nobody finished it in 16 days, and its line is still open | as above | the check; the access is over by then, the line is not |
+
+    When the history has no end, the job's last update is taken, so hours in which the worker
+    was down are not charged. When Google doesn't answer, nothing is closed. The message comes
+    again, and so does the check. The rule for who pays is the app's own for every machine
+    (`packages/ge-core/src/ge_core/metering/payer.py`).
 
 ## Alternatives considered
 
@@ -257,12 +293,14 @@ another: every job's machine runs as the same Google account.
 
 ## Consequences
 
-- Until finish is called, or 16 days have passed, the job counts as running, and its key
+- Until the job is ended, or 16 days have passed, it counts as running, and its key
   can get tokens and model access while the account is active and the repository connected.
-- [STA-1371](https://linear.app/standard-environments/issue/STA-1371) makes the service
-  call finish for every job when the cloud reports its end: finished, failed, out of time,
-  machine lost or never started. The cloud sends no report for a job it refused to take,
-  so the service must also call finish when it had admitted a job that was then refused.
+- A job's end does not depend on the service: the worker ends it also while the service is
+  down. The service should still call finish for a job that Google refused to create, or
+  its access stays open until the worker's next check.
+- The worker finds a job in the project of its own Batch settings. If the service creates
+  its jobs in another project, the check takes every one of them for deleted and ends it.
+- A second job on the same Batch job is refused, since one line would stand for both.
 - An empty balance stops the next job, never one that runs.
 - A sign-in in a job's machine is the person's own, and the agent beside it can reach the
   internet. That risk is TM-40 in the

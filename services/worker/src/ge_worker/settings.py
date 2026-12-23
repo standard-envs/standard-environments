@@ -158,6 +158,8 @@ class WorkerSettings(BaseSettings):
     run_events_subscription: str | None = None
     #: State changes of plugin runs on the Batch lane (`ge-plugin-batch-events`).
     plugin_batch_events_subscription: str | None = None
+    #: State changes of refinement jobs (ADR-0092); unset, the reconcile finds them.
+    refinement_events_subscription: str | None = None
     relay_events_subscription: str | None = None
     #: Call-record object writes (`infra/litellm/gcp/call_records.tf`); unset, records
     #: are kept in GCS but not indexed.
@@ -182,6 +184,7 @@ class WorkerSettings(BaseSettings):
         "batch_events_subscription",
         "run_events_subscription",
         "plugin_batch_events_subscription",
+        "refinement_events_subscription",
         "relay_events_subscription",
         "gateway_calls_subscription",
         "gateway_calls_bucket",

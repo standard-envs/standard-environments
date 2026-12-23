@@ -22,7 +22,14 @@ import sqlalchemy as sa
 from credential_vault_support import ROSTER, stored_key
 from fastapi import FastAPI
 from google_identity_support import JOB, SERVICE, settings, token, trust_google_key
-from refinement_store_support import NOW, OWNER, GitHub, Store, connected_source
+from refinement_store_support import (
+    NOW,
+    OWNER,
+    Accounting,
+    GitHub,
+    Store,
+    connected_source,
+)
 from repo_sources_api_support import OLLAMA
 from selected_reads_support import passes
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,6 +53,7 @@ from ge_api.services import (
     refinement_access,
     refinement_jobs,
 )
+from ge_api.services.compute_accounting import compute_accounting_scope
 from ge_api.services.gateway_cleanup import CLEANUP_KEY
 from ge_api.services.gateway_cleanup_predicates import expired_refinement_route
 from ge_api.services.jobs import (
@@ -258,7 +266,7 @@ class App:
         async def balance(_session: Any, **_who: Any) -> None:
             """An account that can pay."""
 
-        with admission_scope(balance):
+        with admission_scope(balance), compute_accounting_scope(Accounting()):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client:
@@ -275,6 +283,10 @@ class App:
             "workflow_id": str(WORKFLOW),
             "lane": "",
             "machine_type": "n2-standard-4",
+            "batch_job": f"refinement-{job}",
+            "region": "us-east1",
+            "disk_gib": 100,
+            "external_ip": True,
             "may_write": False,
             "key_sha256": hashlib.sha256(KEYS[job].encode()).hexdigest(),
             "roles": roles or ROLES,

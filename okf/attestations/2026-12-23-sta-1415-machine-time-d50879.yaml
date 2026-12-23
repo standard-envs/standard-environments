@@ -1,0 +1,56 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1415-machine-time"
+  at: "2026-12-23T04:27:36.108078Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraph on GE_WORKER_REFINEMENT_EVENTS_SUBSCRIPTION against settings.py and infra/main-vm/env.example. The rest of the note was not re-read."
+  details: "Names the new setting, its empty default and when to add it."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "claude/sta-1415-machine-time"
+  at: "2026-12-23T04:41:48.554766Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked decisions 1, 2 and the Stripe part of 4 against record_close and _record_charge in metering.py, and the list of closing paths in decision 2 against a search for record_close( in services and packages without tests. Of the enrollment migration only the lines naming charges_from were read. The transfer part and the Consequences were not checked against the code."
+  details: "STA-1415: decision 2 names the refinement jobs as one more path that closes through record_close; record_launch and _launch_rates left metering.py, the close and the charge did not change."
+- note: "okf/adrs/adr-0041-terminal-compute-usage-recovery.md"
+  by: "claude/sta-1415-machine-time"
+  at: "2026-12-23T04:41:49.949428Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked it against close_job_attempts, _close_job_attempts and close_terminal_attempts in metering.py. Of the three migrations only the lines naming usage_close_pending were read."
+  details: "STA-1415 moved record_launch and _launch_rates out of metering.py; the recovery by mark did not change. Refinement jobs carry no mark and are found by their own check (ADR-0092)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1415-machine-time"
+  at: "2026-12-23T04:41:51.418314Z"
+  kind: reread
+  status: pass
+  method: "Read only the metering section's refinement_close paragraph against refinement_ends.py, service.close_refinement_jobs, activities.py and batch_events.build_event_consumer. The rest of the note was not re-read."
+  details: "Adds the refinement_close step and the subscription that books a job at once."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1415-machine-time"
+  at: "2026-12-23T09:03:52.812420Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited passages (covers, the _launch_rates sentence, the refinement job paragraph) against launch_records.py, refinement_jobs.record_machine and refinement_ends.py, and after the rebase the two passages of STA-1175 on rates_at against launch_records.py. The rest of the note was not re-read."
+  details: "Says where a refinement job's attempt, start and close are written, how a lost machine and a missing end are booked, and that _launch_rates, with STA-1175's rates_at, is in the API package."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/sta-1415-machine-time"
+  at: "2026-12-23T04:50:28.568541Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp_batch/client.py changed. Searched the note for client.py, create_time, update_time, event_times, _view, BatchJobView, status event and Batch's exit codes 50001 to 50006. The rest of the note was not read."
+  details: "BatchJobView also carries the job's last update time; the machine's scripts and options did not change."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1415-machine-time"
+  at: "2026-12-23T09:03:52.812420Z"
+  kind: reread
+  status: pass
+  method: "Read only row TB14 against batch_events.py (refinement_batch_job, refinement_events, the settle branch of EventConsumer) and refinement_ends.py. The rest of the note was searched for client.py, update_time and Batch's exit codes, not read."
+  details: "STA-1415: a message on the refinement topic sets no look_at; it makes the worker read the named job from Batch and book what Batch answers. BatchJobView also carries the job's last update time."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1415-machine-time"
+  at: "2026-12-23T08:19:18.144477Z"
+  kind: reread
+  status: pass
+  method: "Read the Status, all 15 decisions and the Consequences after the rebase onto STA-1420. Checked decisions 1, 7, 12 and 15 against refinement_jobs.py, refinement_ends.py and service.close_refinement_jobs. Decision 15's table was checked before the rebase against payer.py, batch_events.py and Google's Batch troubleshooting page and jobs reference, and not again: its text and that code did not change. Decisions 2 to 6, 8 to 11, 13 and 14 and the Alternatives were not checked against the code."
+  details: "STA-1415: admission takes the job's Batch id, region, disk and address; the worker books its machine time and ends it (decision 15, with every way a job ends, the four exit codes of a lost machine and the last update as a missing end); keys end in two steps."

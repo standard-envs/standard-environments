@@ -56,7 +56,8 @@ each organization owes, written once per close.
 2. `record_close` writes it, in the close's transaction, only when that call
    inserted the close. Every close and recovery path goes through it: the live
    meter, the terminal ack, the reconcile sweep, the Cloud Run jobs (plugin
-   runs, Task QA, trace conversions) and the usage backfill.
+   runs, Task QA, trace conversions), the refinement jobs
+   ([ADR-0092](adr-0092-refinement-job-admission.md)) and the usage backfill.
 3. `organizations.charges_from` (timestamptz) is the enrollment boundary, NULL
    for every organization today and for each new one. Two triggers refuse an
    insert or a change that sets it before the clock at that write
