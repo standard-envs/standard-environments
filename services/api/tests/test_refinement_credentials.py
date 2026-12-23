@@ -340,6 +340,24 @@ async def test_a_cli_the_app_cannot_place_does_not_break_the_page(
     assert _cli(answer, "codex")["default_problem"] == "credential_unusable"
 
 
+async def test_a_lane_is_named_as_a_run_names_it(page: Page) -> None:
+    """The run routes take 255 bytes, so one more is no lane a job can have, and a much
+    longer one fails in the index of the saved choices."""
+    work, longest = page.save("Work"), "é" * 127 + "a"
+    assert _saved(await page.choose(work, lane=longest)) == [
+        (longest, "planner", "Work", None)
+    ]
+    assert _saved(await page.read(longest)) == [(longest, "planner", "Work", None)]
+    for refused in (
+        await page.choose(work, lane=longest + "a"),
+        await page.read(longest + "a"),
+    ):
+        assert refused.status_code == 422
+        (error,) = refused.json()["detail"]
+        assert error["msg"] == "Value error, must be at most 255 bytes"
+    assert len(page.store.choices()) == 1
+
+
 async def test_what_the_routes_do_not_take(page: Page) -> None:
     """A role without a setting, text Postgres cannot store, and a forgotten lane, which
     would change the whole workflow's; and nothing while refinement is off."""

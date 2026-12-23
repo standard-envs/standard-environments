@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,13 +33,19 @@ from ge_api.services.refinement_roles import (
     role_refusals,
     role_refused,
 )
+from ge_api.services.trace_ingest import clean_lane
 from ge_api.services.traces import TraceNotFound, require_owned_folder
 from ge_core.models.credential import CredentialKind
 from ge_core.pinned_clis import plugin_harnesses_for
 from ge_core.ports.identity import Principal
 
-#: A lane's name; empty for the whole workflow.
-Lane = Annotated[str, Field(pattern=r"^[^\x00]*$")]
+
+def _lane(value: str) -> str:
+    """*value* by the rule for a run's own lane, or empty for the whole workflow."""
+    return value and clean_lane(value)
+
+
+Lane = Annotated[str, AfterValidator(_lane)]
 #: The roles a person chooses for on a workflow's settings.
 SettingsRole = Literal["planner", "builder"]
 #: Why a saved choice runs nothing, by its code in the refusals.

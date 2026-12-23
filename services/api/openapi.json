@@ -7507,7 +7507,6 @@
             "title": "Credential Id"
           },
           "lane": {
-            "pattern": "^[^\\x00]*$",
             "title": "Lane",
             "type": "string"
           }
@@ -56428,7 +56427,6 @@
             "required": false,
             "schema": {
               "default": "",
-              "pattern": "^[^\\x00]*$",
               "title": "Lane",
               "type": "string"
             }

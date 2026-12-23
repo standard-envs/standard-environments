@@ -36,7 +36,7 @@ from ge_api.services.launch_admission import admit_launch
 from ge_api.services.launch_records import Launch, record_launch
 from ge_api.services.live_changes import notify_refinement
 from ge_api.services.plugin_runs import BALANCE_EXHAUSTED, parties_active
-from ge_api.services.refinement_credentials import Lane, choose_credentials
+from ge_api.services.refinement_credentials import choose_credentials
 from ge_api.services.refinement_roles import (
     RefinementRefused,
     RoleName,
@@ -133,7 +133,7 @@ class JobAdmission(BaseModel):
     user_id: Text
     workflow_id: UUID
     #: The lane whose settings the round runs with; empty for one without a lane.
-    lane: Lane
+    lane: Annotated[str, Field(pattern=r"^[^\x00]*$")]
     machine_type: Text
     #: The Google Batch job the service will create, by its own id and region.
     batch_job: Annotated[CloudId, AfterValidator(_not_the_apps_own)]
