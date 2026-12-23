@@ -328,7 +328,10 @@ def done() -> None:
         raise typer.Exit(1) from exc
     typer.echo(f"Ended run {run}")
     if returned_run_id is not None:
-        typer.echo(f"Save it with: se workflow pull {returned_run_id}")
+        typer.echo(
+            "Once the site has saved it, download it with: "
+            f"se workflow pull {returned_run_id}"
+        )
 
 
 @app.command()

@@ -176,7 +176,10 @@ def test_done_uses_last_sent_session_and_workflow_key(tmp_path, monkeypatch):
     assert requests[0].headers["Authorization"] == "Bearer workflow-secret"
     assert json.loads(requests[0].content) == {"run": "new"}
     assert "Ended run new" in result.output
-    assert f"Save it with: se workflow pull {PULLED_RUN_ID}" in result.output
+    assert (
+        "Once the site has saved it, download it with: "
+        f"se workflow pull {PULLED_RUN_ID}" in result.output
+    )
 
 
 def test_done_prints_server_run_id_for_named_run(tmp_path, monkeypatch):
@@ -215,7 +218,10 @@ def test_done_prints_server_run_id_for_named_run(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert json.loads(requests[0].content) == {"run": "explicit", "lane": "team-lane"}
     assert "Ended run explicit" in result.output
-    assert f"Save it with: se workflow pull {PULLED_RUN_ID}" in result.output
+    assert (
+        "Once the site has saved it, download it with: "
+        f"se workflow pull {PULLED_RUN_ID}" in result.output
+    )
 
 
 @pytest.mark.parametrize(
@@ -258,7 +264,7 @@ def test_done_succeeds_when_receipt_has_no_parseable_run_id(
     result = runner.invoke(app, ["workflow", "done"])
     assert result.exit_code == 0, result.output
     assert "Ended run explicit" in result.output
-    assert "Save it with:" not in result.output
+    assert "download it with:" not in result.output
 
 
 def test_hook_launches_detached_uploader_with_inherited_stdin(monkeypatch):
