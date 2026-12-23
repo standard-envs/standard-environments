@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1490-guide-auto"
+  at: "2026-12-23T15:10:49.436145Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI-guide coverage note at lines 138-151 against the new cli-workflow-team guide; traced repeated CLI hook setup, run/lane selection, seat capture, end and pull handling in _workflow.py, _workflow_state.py and _workflow_upload.py, and checked the run-page missing-seat label and DocsBlocks list grouping. Checked CLI help for the connection, done, pull and provider startup flags; unrelated guide sections were not reread."
+  details: "The note now describes the team tracing guide and its covered setup, per-agent run and seat settings, provider flags, completion, pull, and missing-setting behavior."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1490-guide-auto"
+  at: "2026-12-23T15:13:52.484194Z"
+  kind: reread
+  status: pass
+  method: "Reread the CLI-guide coverage note at lines 138-151 against the team section on the current branch; traced repeated hook setup, run/lane selection, seat capture, done/pull handling, missing-seat labels and list grouping in current source. Checked codex, agy and pi startup help plus se connect/done/pull help; unrelated guide sections were not reread."
+  details: "Refreshed after rebase: the note matches the current guide's setup, run and seat settings, provider flags, completion, pull and missing-setting behavior."
