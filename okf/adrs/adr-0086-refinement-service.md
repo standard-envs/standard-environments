@@ -30,7 +30,8 @@ This records the target design. `infra/refinement` declares the service's cloud 
 ([control plane](../architectures/gcp-control-plane.md#refinement-service-2026-12-22)), and the
 app's side of decision 3 is built for reads, for run-ended events and for a lane's switch and
 settings ([runbook](../runbooks/refinement-service.md)). Of decision 2's pages, one workflow's
-own (STA-1395) shows its runs and their rounds from those reads.
+own (STA-1395) shows its runs and their rounds from those reads, and its loop settings page
+(STA-1396) shows and saves the workflow's and each lane's.
 
 ## Context
 

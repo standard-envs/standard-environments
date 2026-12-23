@@ -44,6 +44,7 @@ ROUTES = {
     "/refinement/workflows": "/v1/workflows",
     f"/refinement/workflows/{WORKFLOW}": f"/v1/workflows/{WORKFLOW}",
     f"/refinement/workflows/{WORKFLOW}/events": f"/v1/workflows/{WORKFLOW}/events",
+    f"/refinement/workflows/{WORKFLOW}/settings": f"/v1/workflows/{WORKFLOW}/settings",
 }
 ONE = f"/refinement/workflows/{WORKFLOW}"
 
@@ -219,7 +220,11 @@ async def test_nothing_the_browser_sends_goes_over(world: World, path: str) -> N
     assert (call.url.query, call.content) == (b"", b"")
 
 
-@pytest.mark.parametrize("path", [ONE, f"{ONE}/events"], ids=["records", "events"])
+@pytest.mark.parametrize(
+    "path",
+    [ONE, f"{ONE}/events", f"{ONE}/settings"],
+    ids=["records", "events", "settings"],
+)
 @pytest.mark.parametrize("viewer", [STRANGER, ADMIN], ids=["stranger", "admin"])
 async def test_someone_elses_workflow_is_not_found_and_not_asked_for(
     world: World, viewer: Principal, path: str
@@ -227,6 +232,61 @@ async def test_someone_elses_workflow_is_not_found_and_not_asked_for(
     """Break: the access rule dropped, or a claim made for a workflow it refused."""
     answer = await world.get(viewer, path)
     assert (answer.status_code, world.calls) == (404, [])
+
+
+def _settings(*models: str) -> dict[str, Any]:
+    """A settings document with an agent's choices, its CLI listing *models*, and one
+    plain choice."""
+    cli: dict[str, Any] = {"value": "cli-a", "label": "CLI A"}
+    if models:
+        cli["models"] = [{"value": model, "efforts": ["high"]} for model in models]
+    agent = {"cli": "cli-a", "model": "added-by-owner", "effort": "high"}
+    return {
+        "format": 1,
+        "settings": [
+            {"name": "agent", "type": "agent", "value": agent, "choices": [cli]},
+            {
+                "name": "when",
+                "type": "choice",
+                "value": "now",
+                "choices": [{"value": "now", "label": "Now"}],
+            },
+            {"name": "note", "type": "long_text", "value": None, "choices": None},
+        ],
+        "setting_texts": [{"lane": None, "field": "note", "value": "Mind the retry."}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("viewer", "sent"),
+    [(OWNER, ("made-up-model", "added-by-owner")), (SHAREE, ())],
+    ids=["owner", "sharee"],
+)
+async def test_only_the_owner_is_sent_the_models_to_choose_from(
+    world: World, viewer: Principal, sent: tuple[str, ...]
+) -> None:
+    """Break: the service's document passed through, so someone it is shared with reads
+    the models the owner added."""
+    world.answer = lambda request: httpx.Response(
+        200, json=_settings("made-up-model", "added-by-owner")
+    )
+    answer = await world.get(viewer, f"{ONE}/settings")
+    assert (answer.status_code, answer.json()) == (200, _settings(*sent))
+
+
+@pytest.mark.parametrize(
+    ("asked", "sent"),
+    [({"lane": "a&b c#1"}, {"lane": "a&b c#1"}), ({"lane": ""}, {}), ({}, {})],
+    ids=["a lane", "empty", "the workflow"],
+)
+async def test_a_lane_is_asked_for_as_one_query_value(
+    world: World, asked: dict[str, str], sent: dict[str, str]
+) -> None:
+    """Break: the lane written into the address, so its name changes what is asked."""
+    await world.get(OWNER, f"{ONE}/settings", params=asked)
+    (call,) = world.calls
+    assert call.url.path == f"/v1/workflows/{WORKFLOW}/settings"
+    assert dict(call.url.params) == sent
 
 
 async def test_a_person_with_no_workflow_gets_an_empty_list_without_a_call(

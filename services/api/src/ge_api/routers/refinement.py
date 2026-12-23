@@ -94,6 +94,33 @@ async def get_refinement(
 
 
 @router.get(
+    "/workflows/{workflow_id}/settings",
+    response_model=dict[str, Any],
+    summary="The refinement settings of one workflow and one of its lanes",
+)
+async def get_refinement_settings(
+    workflow_id: UUID,
+    workflow: OneWorkflow,
+    principal: CurrentUser,
+    refinement: Refinement,
+    lane: Annotated[Lane, Query()] = "",
+) -> dict[str, Any]:
+    """The service's settings records, *lane*'s after the workflow's. Only the owner is
+    sent the models to choose from."""
+    document = await refinement.read(
+        principal.user_id,
+        workflow,
+        f"/v1/workflows/{workflow_id}/settings",
+        {"lane": lane} if lane else None,
+    )
+    if principal.user_id != workflow.owner_id:
+        for setting in document.get("settings", []):
+            for choice in setting.get("choices") or []:
+                choice.pop("models", None)
+    return document
+
+
+@router.get(
     "/workflows/{workflow_id}/events",
     response_model=dict[str, Any],
     summary="One workflow's refinement events, newest first",

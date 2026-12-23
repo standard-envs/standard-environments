@@ -54202,6 +54202,68 @@
         ]
       }
     },
+    "/refinement/workflows/{workflow_id}/settings": {
+      "get": {
+        "description": "The service's settings records, *lane*'s after the workflow's. Only the owner is\nsent the models to choose from.",
+        "operationId": "getRefinementSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lane",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getrefinementsettings",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "The refinement settings of one workflow and one of its lanes",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/workflows/{workflow_id}/settings/{name}": {
       "post": {
         "description": "The workflow's settings once saved.",

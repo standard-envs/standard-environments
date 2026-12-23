@@ -9,6 +9,8 @@ import type { RefinementOutcomes, RefinementRound, RefinementRun, WorkflowRecord
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import { formatRelative } from "@/lib/utils";
 
+import { workflowRunHref } from "../workflow-addresses";
+
 /** The local dashboard's words for each graded event: one, many, and its column by seat. */
 const GRADES = [
   ["outcome", "PR merged", "PRs merged", "PRs merged"],
@@ -34,7 +36,7 @@ export function WorkflowPageRun({ run, records }: { run: WorkflowRun; records: W
   return (
     <li aria-label={run.name} className="space-y-1 py-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <Link className="min-w-0 break-words text-[12.5px] font-medium" href={`/tasks/workflows/${run.workflow_id}/runs/${run.run_id}`}>
+        <Link className="min-w-0 break-words text-[12.5px] font-medium" href={workflowRunHref(run.workflow_id, run.run_id)}>
           {run.name}
         </Link>
         {record ? <RunStatus record={record} round={newest} laneOff={lane?.on === false} /> : null}

@@ -35,6 +35,7 @@ export function AgentDropdown({
   summary,
   disabled = false,
   beside,
+  searchLabel = "Search credential or model",
   children,
 }: {
   /** The current pick, or what it still lacks. */
@@ -42,6 +43,8 @@ export function AgentDropdown({
   disabled?: boolean;
   /** A control shown on the button's row. */
   beside?: ReactNode;
+  /** What the search box says it searches, where the list holds no credentials. */
+  searchLabel?: string;
   /** The list of `role="option"` rows to choose from. */
   children: ReactNode;
 }) {
@@ -168,10 +171,10 @@ export function AgentDropdown({
           <input
             ref={search}
             type="search"
-            aria-label="Search credential or model"
+            aria-label={searchLabel}
             aria-controls={listId}
             autoComplete="off"
-            placeholder="Search credential or model…"
+            placeholder={`${searchLabel}…`}
             value={query}
             className="h-8 min-w-0 w-full rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
             onChange={(event) => setQuery(event.target.value)}

@@ -1,0 +1,15 @@
+/** Where a workflow's page is. */
+export function workflowHref(workflowId: string): string {
+  return `/tasks/workflows/${workflowId}`;
+}
+
+/** Where one run's page is, under its workflow's. */
+export function workflowRunHref(workflowId: string, runId: string): string {
+  return `${workflowHref(workflowId)}/runs/${runId}`;
+}
+
+/** Where a workflow's settings are, or those of one of its lanes. */
+export function workflowSettingsHref(workflowId: string, lane?: string): string {
+  const path = `${workflowHref(workflowId)}/settings`;
+  return lane === undefined ? path : `${path}?lane=${encodeURIComponent(lane)}`;
+}

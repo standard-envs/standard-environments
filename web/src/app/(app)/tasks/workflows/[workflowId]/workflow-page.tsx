@@ -12,10 +12,11 @@ import { fetchTraceFolder, type TraceFolderDetail, traceKeys } from "@/data/trac
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
+import { workflowSettingsHref } from "../workflow-addresses";
 import { WorkflowPageRun } from "./workflow-page-run";
 
 /** A failure in the error color, with Retry where reading again can help. */
-function Failure({ text, onRetry }: { text: string; onRetry?: () => void }) {
+export function Failure({ text, onRetry }: { text: string; onRetry?: () => void }) {
   return (
     <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
       {text}
@@ -29,7 +30,7 @@ function Failure({ text, onRetry }: { text: string; onRetry?: () => void }) {
 }
 
 /** A page of one workflow: *children* once its folder is read, or why there is no page. */
-function WorkflowFolder({ workflowId, children }: {
+export function WorkflowFolder({ workflowId, children }: {
   workflowId: string;
   /** Given the folder, who reads it, and what to say when a later read of it failed. */
   children: (folder: TraceFolderDetail, userId: string, failed: ReactNode) => ReactNode;
@@ -72,6 +73,11 @@ export function WorkflowPageView({ workflowId }: { workflowId: string }) {
               Workflows
             </Link>
             <h1 className="min-w-0 break-words text-[15px] font-medium">{folder.name}</h1>
+            {folder.owner_id === userId ? (
+              <Link className="button-secondary ml-auto" href={workflowSettingsHref(workflowId)}>
+                Settings
+              </Link>
+            ) : null}
           </header>
           <div className="space-y-3 p-4">
             {failed}
@@ -143,6 +149,11 @@ function Lanes({
                 <span className="font-mono text-[10.5px] text-faint">
                   {counted(record.runs, "run")} · {record.open} not refined yet
                 </span>
+              ) : null}
+              {owned ? (
+                <Link className="button-secondary ml-auto" href={workflowSettingsHref(workflowId, name)} aria-label={`${name} settings`}>
+                  Settings
+                </Link>
               ) : null}
             </div>
             {runs.length > 0 ? (
