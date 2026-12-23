@@ -190,6 +190,26 @@ run "only_the_service_reads_what_job_passwords_are_made_from" {
   }
 }
 
+run "the_release_gets_the_names_the_service_checks_and_starts_jobs_with" {
+  command = plan
+
+  assert {
+    condition = (
+      output.deploy.push_account == google_pubsub_subscription.service.push_config[0].oidc_token[0].service_account_email
+      && output.deploy.push_account == "ge-refinement-push@test.iam.gserviceaccount.com"
+    )
+    error_message = "The service takes job events from this account only, so it must be the one that sends them."
+  }
+
+  assert {
+    condition = (
+      output.deploy.job_network == "projects/general-envs-poc-20260824/global/networks/ge-batch-vpc"
+      && output.deploy.job_subnet == "projects/general-envs-poc-20260824/regions/us-east1/subnetworks/ge-batch-subnet"
+    )
+    error_message = "A job's machine runs on the Batch network, whose us-east1 subnet has no region in its name."
+  }
+}
+
 run "only_the_job_reads_images_and_only_the_deployer_writes_them" {
   command = plan
 
