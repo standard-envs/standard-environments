@@ -86,6 +86,8 @@ export function SettingRow({ setting, inherited, place }: {
     control = <AgentSettingField setting={setting} draft={draft as AgentDraft | null} onDraft={change} onPick={send} />;
   } else if (setting.type === "choice") {
     const saved = lane && !own ? "" : String(setting.value ?? "");
+    // Review (PR 4559, keep a refused choice showing) does not hold: a choice saves as picked, and a select
+    // reports only a change, so left showing it could not be picked again without picking another first.
     const shown = save.isPending ? String(save.variables) : saved;
     control = (
       <select className="input max-w-full text-[12px]" aria-label={setting.label} value={shown} onChange={(event) => send(event.target.value)}>
@@ -126,6 +128,8 @@ export function SettingRow({ setting, inherited, place }: {
           if (!save.isPending) setDraft(null);
           return;
         }
+        // Review (PR 4559, send a number as one) does not hold: the refinement service takes digits as text and
+        // has its own sentence for other text. Number("3x") would be sent as null, which clears the setting.
         send(typed);
       };
       control = (
