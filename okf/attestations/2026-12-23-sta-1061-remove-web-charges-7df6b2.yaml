@@ -72,3 +72,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because zero-display-sync.md changed. `rg -n -i 'charges|balance|billing|stripe|webhook|useZeroCharge'` gave no hits. The note was not re-read."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T09:05:57.600707Z"
+  kind: reread
+  status: pass
+  method: "Re-read the covers lines 48-64 and lines 634-652 after rebasing onto slice 1.4 and correcting who calls useBillingOrganizations; rg found its one call in web/src at tasks/organization-work.tsx. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.1 stacked on 1.4: the Settings Charges page no longer uses the organization list."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1061-remove-web-charges"
+  at: "2026-12-23T09:06:00.273462Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 65-69 after rewriting them, against the /charges and /organizations rows of web/rest-inventory.json and the one organizationsRequest call in web/src/data/organizations-client.ts. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.1: the charge and Checkout routes have no web caller; each fact is stated once."

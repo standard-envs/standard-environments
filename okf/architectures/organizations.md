@@ -638,8 +638,8 @@ differ it shows no invitations.
 Since STA-1061 (slice 1.4), the web app has no Organizations Settings page, member or
 invitation hooks, or `useZeroOrganizationDetail` / `useZeroOrganizationInvitations`
 readers. `useBillingOrganizations` and `fetchBillingOrganizations` (`GET /organizations`)
-remain for Evaluations (`tasks/organization-work.tsx`) and Settings → Charges
-(`settings/charges.tsx`).
+remain for Evaluations (`tasks/organization-work.tsx`), the one page in this repository
+that calls them since STA-1061 slice 1.1.
 
 **Reads.** Zero answers first: `useBillingOrganizations` merges `billingOrganizations.usable`
 (the viewer's role is their own member row) with `useZeroReceivedInvitations`

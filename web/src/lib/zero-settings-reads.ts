@@ -1,13 +1,12 @@
 "use client";
 
-import { useCallback } from "react";
 import type { Zero } from "@rocicorp/zero";
 
 import type { Schema } from "../../../services/zero/src/schema";
 import { queries, type UsageAttemptsArgs } from "../../../services/zero/src/queries";
 import { ZERO_PENDING, ZERO_QUERY_TTL } from "./zero-connection";
 import type { ZeroFileView as FileView } from "./zero-dataset-facets";
-import { useZeroDisplay, useZeroRows, type ZeroBillingOrganization } from "./zero-reads";
+import { useZeroRows, type ZeroBillingOrganization } from "./zero-reads";
 import type { StoredAttemptDocument, StoredMarkup, StoredMonthIndexEntry, StoredUsageMonth } from "@/data/compute-usage-stored";
 
 /** One pending invitation to a billing organization; its email reaches the organization's members and the invited account. */
