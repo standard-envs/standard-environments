@@ -887,24 +887,26 @@ def agent_files(
         homes = [("steps", name, "agent") for name in step_names if is_step_name(name)]
     else:
         homes = [entry.segments for entry in _agent_trajectory_entries(resolved)]
-    for home in homes:
-        base = PurePosixPath(resolved.trial_dir, *home).as_posix() + "/"
-        paths = (
-            (path for path in resolved.tree.entries if path.startswith(base))
-            if resolved.tree is not None
-            else (
-                f"{folder}/{name}"
-                for folder, _, names in os.walk(base)
-                for name in names
-            )
-        )
-        for path in paths:
-            inside = os.path.relpath(path, base)
-            if not pattern.fullmatch(inside):
-                continue
-            *folders, filename = inside.split("/")
+    found: dict[tuple[str, ...], list[str]] = {home: [] for home in homes}
+    base = PurePosixPath(resolved.trial_dir).as_posix() + "/"
+    if resolved.tree is None:
+        for home, files in found.items():
+            top = base + "/".join(home)
+            for folder, _, names in os.walk(top):
+                inside = (os.path.relpath(f"{folder}/{name}", top) for name in names)
+                files.extend(filter(pattern.fullmatch, inside))
+    else:
+        depth = max(map(len, found), default=0)
+        for path in resolved.tree.entries:
+            if path.startswith(base):
+                *folders, file = path[len(base) :].split("/", depth)
+                if tuple(folders) in found and pattern.fullmatch(file):
+                    found[tuple(folders)].append(file)
+    for home, files in found.items():
+        for file in files:
+            *folders, filename = file.split("/")
             entry = _Entry(
-                name="/".join((*home, inside)),
+                name="/".join((*home, file)),
                 kind="agent-session",
                 root=resolved.trial_dir,
                 segments=(*home, *folders),

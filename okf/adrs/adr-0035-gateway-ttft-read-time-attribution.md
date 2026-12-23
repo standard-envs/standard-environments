@@ -84,8 +84,12 @@ calls that open with thinking are timed. Such a value counts as complete, becaus
 incomplete one, and the metric's help says what was timed.
 
 Calls to another model are left out, as they are for the gateway. The trial's model is the one its
-trace names, else the one most of its calls name, because a CLI can write an alias (`sonnet`) or a
-build name (`grok-4.7-build`). Negative delays are left out. A file that cannot be read, or is over
+trace names. When no call names it, the sessions' own name counts if they name just one model, because
+a CLI can write an alias (`sonnet`) or a build name (`grok-4.7-build`); with two or more the trial has
+no session value. A call that names no model counts. Claude Code's `<synthetic>` row, an API error, is
+no call. The parent history copied into a forked Codex session is skipped (`own_events`, which
+workflow tracing uses too), and a Codex call the run was stopped in counts once its first output is
+saved. Negative delays are left out. A file that cannot be read, or is over
 the extractor's 64 MB limit, leaves the trial without a session value and keeps its other trace
 measures. A line cut short ends its file and keeps the calls before it.
 

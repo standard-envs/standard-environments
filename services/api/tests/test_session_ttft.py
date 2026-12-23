@@ -15,9 +15,14 @@ import pytest
 from ge_api.db.tables import TrialMetricProjection
 from ge_api.services import trace_metrics
 from ge_api.services.run_outputs import LaneOutputUnavailable, StoredTree
-from ge_api.services.session_ttft import _checksum, _with_log
+from ge_api.services.session_ttft import (
+    SESSION_READERS,
+    _checksum,
+    _with_log,
+    session_ttft,
+)
 from ge_api.services.trace_metrics import extract_metrics
-from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
+from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, agent_files
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
 
@@ -329,16 +334,26 @@ def test_claude_subagent_sessions_count_with_the_lead(tmp_path):
     assert _ttft(_metrics(tmp_path, "claude-code", files)) == (700.0, 860.0, 3, 3)
 
 
-def test_calls_to_a_second_model_are_left_out(tmp_path):
-    """The trial's model is the one most calls name; a helper model's do not count."""
-    beside = CLAUDE.replace("/a.", "/b.")
-    synthetic = {"id": "s", "model": "<synthetic>", "content": [{"type": "text"}]}
-    row = {"type": "assistant", "timestamp": _at(9_000), "message": synthetic}
-    files = {
-        f"agent/{CLAUDE}": _claude(500, 500) + _lines(row),
-        f"agent/{beside}": _claude(9, model="claude-haiku-4-5"),
-    }
+def _failed(ms: int) -> bytes:
+    """The row Claude Code writes for a request the API refused."""
+    said = {"id": "s", "model": "<synthetic>", "content": [{"type": "text"}]}
+    return _lines({"type": "assistant", "timestamp": _at(ms), "message": said})
+
+
+def test_an_alias_counts_when_the_sessions_name_no_other_model(tmp_path):
+    """A CLI can write another name than the trace; an API error's row names none."""
+    files = {f"agent/{CLAUDE}": _claude(500, 500, model="sonnet") + _failed(9_000)}
     assert _ttft(_metrics(tmp_path, "claude-code", files)) == (500.0, 500.0, 2, 2)
+
+
+def test_two_models_that_are_not_the_traced_one_give_no_value(tmp_path):
+    """The busier of the two may be a helper, so neither is taken for the trial's."""
+    beside = CLAUDE.replace("/a.", "/b.")
+    files = {
+        f"agent/{CLAUDE}": _claude(500, model="sonnet"),
+        f"agent/{beside}": _claude(9, 9, 9, model="claude-haiku-4-5"),
+    }
+    assert "ttft_p50_ms" not in _metrics(tmp_path, "claude-code", files)
 
 
 @pytest.mark.parametrize(
@@ -375,6 +390,85 @@ def test_the_traced_model_wins_over_a_busier_helper(tmp_path):
         f"agent/{beside}": _codex(1, 2, 3),
     }
     assert _ttft(_metrics(tmp_path, "codex", files)) == (400.0, 400.0, 1, 1)
+
+
+def test_a_call_the_run_was_stopped_in_counts(tmp_path):
+    """The usage row that closes a Codex call never came."""
+    whole = _codex(400, 600).splitlines(keepends=True)
+    assert b"token_count" in whole[-1]
+    files = {f"agent/{CODEX}": b"".join(whole[:-1])}
+    assert _ttft(_metrics(tmp_path, "codex", files)) == (520.0, 616.0, 2, 2)
+
+
+def test_a_forked_codex_session_counts_only_its_own_calls(tmp_path):
+    """A forked child's log starts with a copy of its parent's."""
+    parent = [json.loads(line) for line in _codex(100, 100).splitlines()]
+    child = [json.loads(line) for line in _codex(900).splitlines()]
+    meta = {"subagent_history_start_ordinal": 1 + len(parent)}
+    rows = [{"type": "session_meta", "payload": meta}, *parent, *child]
+    log = _lines(*({**row, "ordinal": i} for i, row in enumerate(rows)))
+    files = {
+        f"agent/{CODEX}": _codex(100, 100),
+        f"agent/{CODEX.replace('-a.', '-b.')}": log,
+    }
+    assert _ttft(_metrics(tmp_path, "codex", files)) == (140.0, 748.0, 3, 3)
+
+
+def _traced(folder: Path, **files: bytes) -> ResolvedTrialArtifacts:
+    """A Grok Build trial that saved each of *files* as one session's log."""
+    for name, data in files.items():
+        path = folder / f"agent/sessions/w/{name}/events.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(data)
+    return ResolvedTrialArtifacts(uuid4(), folder, folder, "grok-build")
+
+
+@pytest.mark.parametrize("names", ["one", "a new one in every row"])
+def test_many_sessions_need_memory_for_one_file_and_the_delays(tmp_path, names):
+    """256 MB in 5 files took 259 MiB while every parsed call was kept."""
+    import tracemalloc
+
+    def log(at: int) -> bytes:
+        """One session of 2,000 calls."""
+        rows = _grok(250, model="grok-4.7")
+        if names == "one":
+            return rows * 2_000
+        return b"".join(_grok(250, model=f"m{at}-{i}") for i in range(2_000))
+
+    logs = {f"s{at}": log(at) for at in range(8)}
+    trial = _traced(tmp_path, **logs)
+    largest = max(map(len, logs.values()))
+    session_ttft(trial, None, "grok-4.7", 1 << 26)
+    tracemalloc.start()
+    try:
+        found = session_ttft(trial, None, "grok-4.7", 1 << 26)
+        assert tracemalloc.get_traced_memory()[1] < 5 * largest
+    finally:
+        tracemalloc.stop()
+    assert (found and found[1:]) == ((16_000, 16_000) if names == "one" else None)
+
+
+def test_the_stored_files_are_listed_once_for_all_steps():
+    """4,000 steps of three files took 1.4 s when each step went through all."""
+
+    class Listed(dict[str, Any]):
+        """Stored entries that count how often they are gone through."""
+
+        passes = 0
+
+        def __iter__(self) -> Any:
+            """Count one pass."""
+            self.passes += 1
+            return super().__iter__()
+
+    steps = [f"s{i}" for i in range(50)]
+    entries = Listed({f"trial/steps/{name}/agent/{CODEX}": None for name in steps})
+    trial = PurePosixPath("trial")
+    tree = StoredTree(LocalFileStorage(Path("unused")), entries)
+    resolved = ResolvedTrialArtifacts(uuid4(), trial, trial, "codex", tree)
+    pattern = SESSION_READERS["codex"].pattern
+    assert len([*agent_files(resolved, steps, pattern, ("",), 1)]) == 50
+    assert entries.passes == 1
 
 
 def _altered(folder: Path, script: str) -> bytes:

@@ -131,3 +131,31 @@
   status: pass
   method: "Read the analyze-time-sessions line against that paragraph in docs_seed/analyze.json after its subagent words were added. The rest was not read."
   details: "The guide says subagent sessions count; the note's line needed no change."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T18:24:35.321825Z"
+  kind: reread
+  status: pass
+  method: "Read the section on trials the gateway did not time after editing it, against _codex, _claude, _own_calls and session_ttft in session_ttft.py and own_events in codex_session.py. The rest was not read again."
+  details: "The model rule no longer goes by the most calls; forks, stopped calls and API error rows are stated."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T18:24:37.999365Z"
+  kind: reread
+  status: pass
+  method: "Read lines 205-222 and 636-645 against own_events and _own_records in codex_session.py and SYNTHETIC_MODEL in claude_code_projection.py. The rest was not read."
+  details: "The fork rule moved into own_events with the same result, and <synthetic> got a name; the note's text needed no change."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T18:24:40.667103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for claude_code_projection, codex_session and synthetic. The note was not read."
+  details: "Named only because claude_code_projection.py changed: the <synthetic> model name became a constant."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T18:24:43.367288Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on analyze-time-sessions against that paragraph in docs_seed/analyze.json after its model sentence was added. The rest was not read."
+  details: "The guide says when a session's other model names leave a trial blank; the note's sentence needed no change."

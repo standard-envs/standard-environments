@@ -7,9 +7,10 @@ import json
 import re
 import sqlite3
 import struct
-from collections import Counter
-from collections.abc import Callable, Iterator
+from array import array
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, NamedTuple
 
@@ -20,6 +21,8 @@ from ge_api.services.gateway_ttft import (
 )
 from ge_api.services.trace_outline import mapping
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, agent_files
+from ge_cli_core.claude_code_projection import SYNTHETIC_MODEL
+from ge_cli_core.codex_session import own_events
 
 # Review note: private, as only Antigravity's own readers walk its wire format.
 from ge_core.agy_checkpoint import _varint
@@ -59,9 +62,11 @@ def _delay(start: float | None, first: Any) -> float | None:
 
 def _codex(data: bytes) -> Iterator[Call]:
     """From the last input row to the start of the call's first output item; the
-    call's usage row closes it."""
+    call's usage row, or the end of the file, closes it."""
     model = sent = None
     call: Call | None = None
+    first = next(_rows(data[: data.find(b"\n") + 1], "session_meta"), {})
+    is_own = own_events(first)
     for row in _rows(
         data,
         "turn_context",
@@ -70,6 +75,8 @@ def _codex(data: bytes) -> Iterator[Call]:
         "token_count",
         "token_usage_record",
     ):
+        if is_own is not None and not is_own(row):
+            continue
         payload, kind = mapping(row.get("payload")), row.get("type")
         part = str(payload.get("type"))
         if kind == "turn_context":
@@ -105,6 +112,8 @@ def _codex(data: bytes) -> Iterator[Call]:
                 )
             )
             call = model, _delay(sent, None if made is None else made * 1000)
+    if call is not None:
+        yield call
 
 
 def _claude(data: bytes) -> Iterator[Call]:
@@ -125,7 +134,8 @@ def _claude(data: bytes) -> Iterator[Call]:
             # Only a row that holds thinking carries its duration.
             began = ended - thought if ended and thought is not None else None
             start = sent if requested is None else requested
-            yield message.get("model"), _delay(start, began)
+            if message.get("model") != SYNTHETIC_MODEL:
+                yield message.get("model"), _delay(start, began)
             requested = None
 
 
@@ -269,14 +279,45 @@ SESSION_READERS: dict[str, SessionReader] = {
 }
 
 
-def _own_calls(calls: list[Call], model: Any) -> list[Call]:
-    """The calls to the trial's *model*, else to the model most calls name, since a
-    CLI may write an alias or a build name; a call naming none is kept."""
-    names = Counter(name for name, _ in calls if name)
+@dataclass(slots=True)
+class _Timed:
+    """One model's calls: how many were made, and each delay that was recorded."""
+
+    calls: int = 0
+    delays: array[float] = field(default_factory=lambda: array("d"))
+
+    def add(self, delay: float | None) -> None:
+        """Count one call."""
+        self.calls += 1
+        if delay is not None:
+            self.delays.append(delay)
+
+
+def _own_calls(calls: Iterable[Call], model: Any) -> _Timed:
+    """The calls to the trial's *model*, else to the only model named, since a CLI may
+    write an alias; none when several are. A call naming no model is kept."""
     tail = str(model).rsplit("/", 1)[-1]
-    own = {name for name in names if str(name).rsplit("/", 1)[-1] == tail}
-    own = own or {name for name, _ in names.most_common(1)}
-    return [call for call in calls if not call[0] or call[0] in own]
+    # Two models at most are kept, as a session can name a new one in every row.
+    own, other = _Timed(), _Timed()
+    alias = None
+    matched = several = False
+    for name, delay in calls:
+        if name and not isinstance(name, str):
+            raise ValueError("Unsupported model name")
+        short = (name or "").rsplit("/", 1)[-1]
+        if short in ("", tail):
+            matched = matched or short == tail
+            own.add(delay)
+        elif alias in (None, short):
+            alias = short
+            other.add(delay)
+        else:
+            several = True
+    if matched or alias is None:
+        return own
+    if several:
+        return _Timed()
+    return _Timed(own.calls + other.calls, own.delays + other.delays)
 
 
 def _percentile(ordered: list[float], percent: int) -> float:
@@ -297,17 +338,17 @@ def session_ttft(
     made; None with no timed call or a file that cannot be read. Blocking."""
     if (reader := SESSION_READERS.get(resolved.agent_name)) is None:
         return None
-    calls: list[Call] = []
+    files = agent_files(
+        resolved, step_names, reader.pattern, reader.suffixes, max_bytes
+    )
     try:
-        for parts in agent_files(
-            resolved, step_names, reader.pattern, reader.suffixes, max_bytes
-        ):
-            calls += reader.calls(*parts)
-        calls = _own_calls(calls, model)
+        own = _own_calls(
+            (call for parts in files for call in reader.calls(*parts)), model
+        )
     except (OSError, ValueError, TypeError, sqlite3.Error):
         return None
-    timed = sorted(delay for _, delay in calls if delay is not None)
+    timed = sorted(own.delays)
     if not timed:
         return None
     values = tuple(_percentile(timed, percent) for percent in TTFT_PERCENTILES)
-    return values, len(timed), len(calls)
+    return values, len(timed), own.calls
