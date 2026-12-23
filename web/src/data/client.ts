@@ -381,6 +381,7 @@ export const trialWireSchema = z.object({
         n_input_tokens: z.number().nullable().default(null).transform(tokenCount),
         n_cache_tokens: z.number().nullable().default(null).transform(tokenCount),
         n_output_tokens: z.number().nullable().default(null).transform(tokenCount),
+        // Never negative: ingest drops such a cost and `cost_usd_nonnegative` refuses it.
         cost_usd: z.number().nonnegative().nullable().default(null),
         unpriced_requests: z.number().nullable().default(null),
       }),

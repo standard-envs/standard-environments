@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { fetchApiTrial } from "@/data/client";
 import { effortLabel } from "@/lib/effort-label";
@@ -14,14 +16,17 @@ const STATE_TONES: Readonly<Record<string, ChipProps["tone"]>> = {
   timed_out: "warn",
 };
 
-/** What the seat ran, or what its lineup planned when nothing was observed. */
-function seatRuntime(member: TeamMember): string {
+/** What the seat ran, or what its lineup planned when nothing was observed; a line breaks only between parts. */
+function SeatRuntime({ member }: { member: TeamMember }) {
   const parts = [
     member.observed_cli ?? member.planned_cli,
     displayModelName(member.observed_model ?? member.planned_model),
     effortLabel({ reasoningEffort: member.planned_reasoning }),
-  ];
-  return parts.filter(Boolean).join(" · ") || "—";
+  ].filter(Boolean);
+  if (parts.length === 0) return "—";
+  return parts.map((part, index) => (
+    <Fragment key={index}>{index > 0 ? " · " : null}<span className="whitespace-nowrap">{part}</span></Fragment>
+  ));
 }
 
 /** A recorded count, with an unrecorded one kept apart from zero. */
@@ -37,9 +42,9 @@ export function TrialTeamMembers({ members }: { members: readonly TeamMember[] }
     <section aria-label="Team" className="border-t border-border">
       <h3 className="section-label px-3 py-2.5">team</h3>
       <div className="overflow-x-auto px-3 pb-3">
-        <table className="w-full whitespace-nowrap text-left text-xs [&_td]:pr-4 [&_th]:pr-4">
+        <table className="w-full text-left text-xs [&_td]:pr-2 [&_th]:pr-2 [&_th]:py-1 [&_th]:align-bottom">
           <thead><tr className="text-muted">
-            <th className="py-1">Seat</th><th>Harness and model</th><th>State</th><th>Assigned</th><th>Messages received</th>
+            <th>Seat</th><th>Harness and model</th><th>State</th><th>Assigned</th><th>Messages received</th>
             <th>Steps</th><th>Input</th><th>Cached</th><th>Output</th><th>Cost</th>
           </tr></thead>
           <tbody>{seats.map((member) => (
@@ -48,7 +53,7 @@ export function TrialTeamMembers({ members }: { members: readonly TeamMember[] }
                 {member.seat_name}
                 {member.role ? <span className="ml-1.5 text-muted">{member.role}</span> : null}
               </td>
-              <td className="font-mono">{seatRuntime(member)}</td>
+              <td className="font-mono"><SeatRuntime member={member} /></td>
               <td>
                 <Chip tone={STATE_TONES[member.lifecycle_status] ?? "neutral"}>{member.lifecycle_status}</Chip>
                 {member.startup_error ? (

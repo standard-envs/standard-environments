@@ -105,7 +105,7 @@ export function leaderboardRetainedCostLabel(cost: number | null, metrics?: Reta
   return formatRetainedCost(cost, metrics, missing, true);
 }
 
-/** Label one team seat's cost: partial when some calls had no price, unknown when that leaves nothing. */
+/** Label one team seat's cost as the run totals do: partial when some calls had no price, unknown when that leaves nothing. */
 export function seatCostLabel(cost: number | null, unpricedCalls: number | null): string {
   if (cost === null || (cost === 0 && unpricedCalls)) return "—";
   return `${formatRecordedCost(cost)}${unpricedCalls ? " recorded · partial" : ""}`;
