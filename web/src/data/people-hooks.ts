@@ -25,9 +25,8 @@ import {
   sendInvitation,
   setPersonRole,
 } from "./people-client";
+import { peopleKeys } from "./people-keys";
 import { personNamesKeys } from "./person-names-hooks";
-
-export const peopleKeys = { all: ["people"] as const, invitations: ["people", "invitations"] as const };
 
 /** The pending-write key for the account list. */
 export const PEOPLE_WRITES = "people:directory";

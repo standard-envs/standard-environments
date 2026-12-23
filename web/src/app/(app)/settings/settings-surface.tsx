@@ -27,16 +27,12 @@ import { cn } from "@/lib/utils";
 
 import { Activity } from "./activity";
 import { ApiKeys } from "./api-keys";
-import { ComputeUsage } from "./compute-usage";
-import { Charges } from "./charges";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
 import { DatasetImports } from "./dataset-imports";
 import { FailedRuns } from "./failed-runs";
 import { GatewayCallRecords } from "./gateway-call-records";
 import { Plugins } from "./plugins";
-import { People } from "./people";
 import { Profile } from "./profile";
-import { Organizations } from "./organizations";
 import { TaskOrgs } from "./task-orgs";
 import { Repositories } from "./repositories";
 import {
@@ -69,14 +65,10 @@ export const CORE_SECTION_BODY: SettingsSectionBodies<CoreSettingsSection> = {
     </>
   ),
   repositories: () => <Repositories />,
-  organizations: () => <Organizations />,
-  charges: () => <Charges />,
   "task-orgs": () => <TaskOrgs />,
   "dataset-imports": () => <DatasetImports />,
   "failed-runs": () => <FailedRuns />,
   plugins: () => <Plugins />,
-  people: (openSignUp) => <People openSignUp={openSignUp} />,
-  "compute-usage": () => <ComputeUsage />,
   activity: () => <Activity />,
 };
 

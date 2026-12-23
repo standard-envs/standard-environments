@@ -1,3 +1,5 @@
+import { SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
+
 const RUN_SETUP_NOTICE = "Choose a task and open its run setup to see this control.";
 const TASK_SECTION_NOTICE = "Choose a task to see this section.";
 const TRIAL_NOTICE = "Open a trial from a run to see this section.";
@@ -8,7 +10,7 @@ const RUN_SETUP_EXCLUDED = [/^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/];
 
 /** The shared destinations documentation may reveal, never operational actions. A row's `view` is the
  * benchmark page tab that shows it, which a reveal opens. */
-export const DOCS_TARGETS = [
+const TARGETS = [
   { key: "benchmarks", label: "Benchmark library", href: "/benchmarks", slug: "benchmarks" },
   { key: "tasks", label: "Evaluations", href: "/tasks", slug: "tasks" },
   { key: "tasks-new-draft", label: "Evaluations: + New task and Drafts", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "write" },
@@ -93,6 +95,13 @@ export const DOCS_TARGETS = [
   { key: "run-grading", label: "Run setup: Grading", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },
   { key: "run-execution", label: "Run setup: Execution", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },
 ] as const;
+
+/** Offer a Settings link only when this build registers the panel it opens. */
+export const DOCS_TARGETS = TARGETS.filter(({ href }) => {
+  if (!href.startsWith("/settings?")) return true;
+  const section = new URLSearchParams(href.slice("/settings?".length)).get("section");
+  return section === null || SETTINGS_SECTIONS.some(/** Match the linked panel. */ (tab) => tab.id === section);
+});
 
 export type DocsTargetKey = (typeof DOCS_TARGETS)[number]["key"];
 

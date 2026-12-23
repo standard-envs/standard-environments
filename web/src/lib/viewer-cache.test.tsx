@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 
 import type { Identity } from "@/contracts";
 import { computeUsageKeys } from "@/data/compute-usage-hooks";
-import { peopleKeys } from "@/data/people-hooks";
+import { peopleKeys } from "@/data/people-keys";
 
 import { IdentityProvider } from "./identity";
 import * as store from "./identity-store";
