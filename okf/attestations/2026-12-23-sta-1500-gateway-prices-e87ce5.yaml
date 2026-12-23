@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-23T19:17:17.831581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the gateway job, SERVICES, runtime_proxy, catalog sync, gateway_plan_guard and infra/litellm; neither names what Deploy's gateway job updates. The rest of each body was not read."
+  details: "deploy.yml's gateway job also updates the two catalog sync jobs; no text change."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-23T19:17:17.831581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the gateway job, SERVICES, runtime_proxy, catalog sync, gateway_plan_guard and infra/litellm; neither names what Deploy's gateway job updates. The rest of each body was not read."
+  details: "deploy.yml's gateway job also updates the two catalog sync jobs; no text change."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-23T19:17:21.047628Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 98-120 and 262-270 and searched the body for the gateway job, SERVICES and catalog sync; it says when the job runs, not which services or jobs it updates. The rest was not read."
+  details: "deploy.yml's gateway job also updates the two catalog sync jobs; no text change."

@@ -64,6 +64,9 @@ uv run python scripts/build_batch_runner_image.py \
   --repository catalog-sync --image-version <commit> --provider catalogsync
 ```
 
+Put the printed digest in `catalog_sync_image`'s default in the same PR. Deploy's `gateway` job updates both sync
+jobs with it at the next release, and the next scheduled pass runs it.
+
 The runtime facade runs the image pinned in `runtime_proxy_image`'s default. A change to
 the facade's sources (its Dockerfile and every workspace package its lockfile export
 installs) ships with a new image in the same PR, and
