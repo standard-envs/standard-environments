@@ -87,7 +87,8 @@ class Log:
         return self.add("event_msg", type="token_count", info=info)
 
     def stopped(self) -> Log:
-        """Append what Codex writes once the user stops a turn."""
+        """Append what Codex writes once the user stops a turn.
+        A real 0.179.0 log gives that message the developer role (seen 2026-12-23)."""
         text = "<turn_aborted>\nThe user interrupted the turn.\n</turn_aborted>"
         content = [{"type": "input_text", "text": text}]
         self.add("response_item", type="message", role="developer", content=content)

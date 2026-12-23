@@ -5727,6 +5727,23 @@ describe("a cancelled step", () => {
     expect(transcript.finalAnswer).toBeUndefined();
   });
 
+  it("labels a cancelled raw chunk, as a saved text-only Pi trial holds it", () => {
+    const transcript = transcriptFromAtif(
+      "made-up-trial",
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "pi" },
+        steps: [
+          { step_id: 1, source: "user", message: "go" },
+          { step_id: 2, source: "agent", message: "word-001", extra: aborted },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps[1]).toMatchObject({ kind: "output", cancelled: true });
+  });
+
   it("keeps a reply after the cancel as the final answer", () => {
     const transcript = view([
       { step_id: 1, source: "agent", message: "cut", extra: aborted },

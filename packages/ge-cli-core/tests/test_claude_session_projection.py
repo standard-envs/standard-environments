@@ -850,6 +850,8 @@ def test_an_interrupted_reply_is_marked_aborted(cancelled: bytes, final: bool) -
     for end in ends:
         assert _in_pieces(data, [end], subagent=False, final=final) == steps, end
     assert _in_pieces(data, ends, subagent=False, final=final) == steps
+    batched = project_claude_session(PROMPT + cancelled, batches=[["toolu-1"]])
+    assert batched.steps[1]["extra"] == mark
 
 
 @pytest.mark.parametrize(
@@ -875,3 +877,15 @@ def test_a_cancel_while_tracing_is_off_marks_nothing() -> None:
         ("user", None),
         ("agent", None),
     ]
+
+
+def test_a_cancel_after_a_finished_tool_marks_nothing() -> None:
+    """The line names the next, textless reply, so when the first was sent is moot."""
+    sent, line = PROMPT + CALL + RESULT, _interrupt(interruptedMessageId="msg-2")
+    held = _whole(sent + line).steps
+    early = project_claude_session(sent, batches=[["toolu-1"]])
+    later = project_claude_session(
+        line, next_step_id=early.next_step_id, carried=early.carried, force=True
+    )
+    assert early.steps + later.steps == held
+    assert [step.get("extra") for step in held] == [None, None, None]

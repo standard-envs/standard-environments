@@ -1279,7 +1279,7 @@ describe("images in agent prose", () => {
 });
 
 describe("a cancelled row", () => {
-  it.each(["think", "tool", "reasoning", "setup"] as const)("says so in the warning color on a %s row", (kind) => {
+  it.each(["think", "tool", "reasoning", "setup", "output"] as const)("says so in the warning color on a %s row", (kind) => {
     renderViewer(transcriptWith([step({ id: "cut", kind, cancelled: true }), step({ id: "whole", kind })]));
 
     expect(screen.getAllByText("cancelled")).toHaveLength(1);

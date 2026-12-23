@@ -2756,6 +2756,7 @@ function transcriptFromAtifView(
         durationMs,
         ...base,
         ...(preview ? { payload: preview } : {}),
+        ...(isAborted(step) ? { cancelled: true } : {}),
       });
       return;
     }

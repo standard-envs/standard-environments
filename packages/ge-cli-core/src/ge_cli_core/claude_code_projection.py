@@ -427,8 +427,11 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
     def _emit_user(
         self, event: dict[str, Any], text: str, steps: list[dict[str, Any]]
     ) -> None:
-        """Mark the reply still held when the line says the user cancelled it."""
-        if self.saw_content and text.startswith(_INTERRUPTED):
+        """Mark the held reply when the line says the user cancelled it. A line naming
+        another message cancelled a reply the file never got."""
+        named = event.get("interruptedMessageId", self.pending_id)
+        ours = named == self.pending_id and self.saw_content
+        if ours and text.startswith(_INTERRUPTED):
             self._flush_pending(steps)
             mark_aborted(steps[-1])
         super()._emit_user(event, text, steps)
