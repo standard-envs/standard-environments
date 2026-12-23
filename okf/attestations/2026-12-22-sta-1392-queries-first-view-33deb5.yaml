@@ -1,0 +1,19 @@
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "claude/sta-1392-queries-first-view"
+  at: "2026-12-22T23:07:38.749919Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after editing it. Status, the end of Context, and Decisions 4 and 7 were checked against boardKeyRows, grantRows, documentParts, firstViewParts, laterParts and the analyzeBoards queries in queries.ts. The rest was read against the code in the record this branch builds on (2026-12-22, sta-1392-store-compact-values), and that code has not changed since. The third change has no code yet, so Decision 5 was not checked against any."
+  details: "Adds the four queries that split the two whole-board reads."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1392-queries-first-view"
+  at: "2026-12-22T23:07:41.542648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md or zero-display-sync.md changed, for STA-1392's four split queries. Searched the whole file with rg -i for analyzeBoards, publicSelection, publicView, publicValues, analyze_board_parts, analyze_board_keys, public_analyze, task_values, first_view, documentParts, ADR-0061 and ADR-0089: no match. The note was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1392-queries-first-view"
+  at: "2026-12-22T23:07:41.542648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md or zero-display-sync.md changed, for STA-1392's four split queries. Searched the whole file with rg -i for analyzeBoards, publicSelection, publicView, publicValues, analyze_board_parts, analyze_board_keys, public_analyze, task_values, first_view, documentParts, ADR-0061 and ADR-0089: no match. The note was not re-read."

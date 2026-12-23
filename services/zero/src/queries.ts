@@ -33,6 +33,8 @@ const modelSelection = z.object({settingsId: z.uuid(), owner: z.enum(['benchmark
 export const pageSelection = z.union([leaderboardPageArgs, datasetPageArgs, modelSelection]);
 const PAGE_EVIDENCE = 'pageEvidence';
 const TASK_VALUES = 'task_values';
+/** The board parts a page opens from: the board-wide part, the task list and the stale mark (ADR-0089). */
+const FIRST_VIEW = ['["board"]', '["tasks"]', '["stale"]'];
 /** One row's evidence, named by its board and the page version; `page` is what the reader's REST read names, and no key match reads it. */
 export const evidenceArgs = z.object({page: pageSelection, pageId: z.uuid(), boardId: z.uuid(), part: z.string()}).strict()
   .refine(({pageId, part}) => {
@@ -473,9 +475,27 @@ function keyJoins(driver: string | null | undefined): (key?: string) => KeyJoin 
   return /** The join of one key check, or none to leave the planner to pick. */ key => driver === undefined ? undefined
     : {flip: key !== undefined && key === driver};
 }
+type BoardParts = typeof zql.analyzeBoardParts;
 /** A board's document parts: never its page evidence, nor the values parts that repeat its cells (ADR-0089). */
-const documentParts = (parts: typeof zql.analyzeBoardParts) => parts
+const documentParts = (parts: BoardParts) => parts
   .where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`).where('part', 'NOT LIKE', `["${TASK_VALUES}"%`);
+/** The parts a page opens from, by name. */
+const firstViewParts = (parts: BoardParts) => parts.where('part', 'IN', FIRST_VIEW);
+/** Every part a page loads after its first view: all but those, the cells the values repeat and the evidence, so a new section comes too. */
+const laterParts = (parts: BoardParts) => parts
+  .where('part', 'NOT IN', FIRST_VIEW).where('part', 'NOT LIKE', '["cells"%').where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`);
+/** The key rows of one board the viewer holds; a client has no keys and keeps what the server synced. */
+const boardKeyRows = ({boardId}: z.infer<typeof boardArgs>, {keys}: SyncContext) => {
+  const rows = zql.analyzeBoardKeys.where('boardId', boardId);
+  return keys ? rows.where('key', 'IN', keys) : rows;
+};
+/** A public selection's grant row, under one of the viewer's keys. */
+const grantRows = (args: z.infer<typeof publicBoardArgs>, {keys}: SyncContext) => {
+  let chosen = zql.publicAnalyzeBoards.where('benchmarkId', args.benchmarkId);
+  chosen = 'settingsId' in args ? chosen.where('settingsId', args.settingsId)
+    : chosen.where('groupId', args.groupId).where(/** The named partition, or the group's default when none is named. */ ({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
+  return keys ? chosen.where('key', 'IN', keys) : chosen;
+};
 // Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, `datasetPipelines` and
 // `datasets.rounds`, open to any signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
 export const coreQueryDefinitions = {
@@ -500,25 +520,21 @@ export const coreQueryDefinitions = {
     // the board and its rebuild rewrites the keys, and `set_role` asks the rule again in its commit (its test was deleted in STA-107).
     // The parts hang off one held key row: tested part by part, 6,172 parts came back as 12,344 rows (03:23Z 2026-12-09).
     // A refresh writes only the key rows that change; a dropped key row moves the read to the viewer's next key in that commit.
-    parts: defineQuery(boardArgs, /** One of the viewer's keys on the board, with the board's parts. */ ({args, ctx}) => {
-      const keys = ctx.keys;
-      const rows = zql.analyzeBoardKeys.where('boardId', args.boardId);
-      return (keys ? rows.where('key', 'IN', keys) : rows)
-        .related('parts', documentParts)
-        .one();
-    }),
+    parts: defineQuery(boardArgs, /** One of the viewer's keys on the board, with the board's parts. */ ({args, ctx}) =>
+      boardKeyRows(args, ctx).related('parts', documentParts).one()),
+    // `view` and `values` are that read in two: what a page opens from, then the rest with compact values for cells (ADR-0089).
+    view: defineQuery(boardArgs, /** One of the viewer's keys on the board, with the parts a page opens from. */ ({args, ctx}) =>
+      boardKeyRows(args, ctx).related('parts', firstViewParts).one()),
+    values: defineQuery(boardArgs, /** One of the viewer's keys on the board, with the parts loaded after the first view. */ ({args, ctx}) =>
+      boardKeyRows(args, ctx).related('parts', laterParts).one()),
     // A public benchmark's shared answer (ADR-0061): the stored status with its main and judge parts under one row,
     // so the page never draws a status with another answer's parts; the selection, never a board id, names it.
-    publicSelection: defineQuery(publicBoardArgs, /** The selection's shared answer and both boards' parts, under one of the viewer's keys. */ ({args, ctx}) => {
-      const keys = ctx.keys;
-      let chosen = zql.publicAnalyzeBoards.where('benchmarkId', args.benchmarkId);
-      chosen = 'settingsId' in args ? chosen.where('settingsId', args.settingsId)
-        : chosen.where('groupId', args.groupId).where(/** The named partition, or the group's default when none is named. */ ({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
-      return (keys ? chosen.where('key', 'IN', keys) : chosen)
-        .related('parts', documentParts)
-        .related('judgeParts', documentParts)
-        .one();
-    }),
+    publicSelection: defineQuery(publicBoardArgs, /** The selection's shared answer and both boards' parts, under one of the viewer's keys. */ ({args, ctx}) =>
+      grantRows(args, ctx).related('parts', documentParts).related('judgeParts', documentParts).one()),
+    publicView: defineQuery(publicBoardArgs, /** The shared answer with the parts a page opens from and the whole judge pairing. */ ({args, ctx}) =>
+      grantRows(args, ctx).related('parts', firstViewParts).related('judgeParts', documentParts).one()),
+    publicValues: defineQuery(publicBoardArgs, /** The shared answer with its main board's parts loaded after the first view. */ ({args, ctx}) =>
+      grantRows(args, ctx).related('parts', laterParts).one()),
     // A public selection with no shared answer: `waiting` while its partition is built; it carries no parts.
     publicState: defineQuery(publicBoardArgs, /** The selection's stored non-grant outcome, under one of the viewer's keys. */ ({args, ctx}) => {
       const keys = ctx.keys;

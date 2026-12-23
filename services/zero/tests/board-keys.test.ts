@@ -118,3 +118,99 @@ test('a client evaluating a board without keys keeps every part under a synced k
   const {delegate} = replica();
   assert.deepEqual(await opened(delegate), [OPEN, OWN, CLOSED, OPERATORS]);
 });
+
+/** The parts a page opens from, one of each kind it loads later, a cell, and one of a section no list in the queries names. */
+const FIRST = ['["board"]', '["stale"]', '["tasks"]'];
+const SOMEDAY = '["a section stored one day", "k"]';
+const LATER = [SOMEDAY, '["task_field", "a/t1"]', '["tool_names", "c1"]', VALUES];
+const CELL = '["cells", "c1", "a/t1"]';
+const STORED = [...FIRST, ...LATER, CELL, EVIDENCE];
+/** A published benchmark's grant, whose judge pairing is another stored board, and the two ways a page names it. */
+const BENCHMARK = 'abcdef00-0000-4000-8000-000000000041';
+const GROUP = 'abcdef00-0000-4000-8000-000000000042';
+const JUDGE = CLOSED;
+const SELECTION = {benchmarkId: BENCHMARK, groupId: GROUP, partitionId: null};
+
+/** `replica` with every kind of part on each board, and OPEN's grant to every signed-in account. */
+function sharedReplica(): {db: Database; delegate: QueryDelegate} {
+  const {db, delegate} = replica();
+  db.exec('DELETE FROM "analyzeBoardParts"');
+  for (const id of EVERY) for (const part of STORED) db.prepare('INSERT INTO "analyzeBoardParts" VALUES (?, ?, ?, ?)').run(id, part, 'd', '{}');
+  db.exec('CREATE TABLE "publicAnalyzeBoards" ("boardId" TEXT PRIMARY KEY, "key" TEXT, "benchmarkId" TEXT, "settingsId" TEXT, "groupId" TEXT, "partitionId" TEXT, "isDefault" INTEGER, "computedAt" REAL, "judgeBoardId" TEXT, "judgeComputedAt" REAL, "status" TEXT)');
+  db.prepare('INSERT INTO "publicAnalyzeBoards" VALUES (?, ?, ?, NULL, ?, ?, 1, 1, ?, 1, ?)').run(OPEN, 'audience:signed_in', BENCHMARK, GROUP, 'p-1', JUDGE, '{}');
+  return {db, delegate};
+}
+
+type Opened = {parts: {part: string}[]; judgeParts?: {part: string}[]} | undefined;
+/** One of the board queries as *keys* ask it. */
+const asked = (name: string, args: object, keys?: string[]) =>
+  mustGetQuery(queries, `analyzeBoards.${name}` as 'analyzeBoards.parts').fn({args: args as any, ctx: {userId: 'viewer', ...(keys ? {keys} : {})} as any}) as any;
+/** The part names in *rows*, in name order. */
+const names = (rows: {part: string}[] = []) => rows.map(/** The part's name. */ row => row.part).sort();
+/** The part names query *name* gives a viewer holding *keys*, or undefined when it opens nothing. */
+async function given(delegate: QueryDelegate, name: string, args: object, keys?: string[]): Promise<string[] | undefined> {
+  const row = await delegate.run(asked(name, args, keys)) as unknown as Opened;
+  return row && names(row.parts);
+}
+
+/** The first view and the values open by the same key rows as the whole board, and by nothing else. */
+test('a viewer without a key gets nothing from the first view or the values', async () => {
+  const {delegate} = sharedReplica();
+  const operator = ['audience:public', 'audience:signed_in', 'audience:evidence', 'user:operator'];
+  for (const name of ['view', 'values']) {
+    for (const [keys, open] of [[VIEWER, [OPEN, OWN]], [operator, [OPEN, OPERATORS]], [['audience:public'], []], [undefined, [OPEN, OWN, CLOSED, OPERATORS]]] as const) {
+      const found: string[] = [];
+      for (const boardId of EVERY) if (await given(delegate, name, {boardId}, keys && [...keys])) found.push(boardId);
+      assert.deepEqual(found, open, `${name} for ${keys}`);
+    }
+  }
+});
+
+/** A grant opens to its key's holders alone: the judge board's own key, which the viewer lacks, neither helps nor hinders. */
+test('a viewer without the grant\'s key gets nothing from the shared first view or values', async () => {
+  const {delegate} = sharedReplica();
+  for (const name of ['publicView', 'publicValues']) {
+    assert.equal(await given(delegate, name, SELECTION, ['audience:public', 'user:stranger']), undefined, name);
+    assert.ok(await given(delegate, name, SELECTION, VIEWER), name);
+    assert.equal(await given(delegate, name, {...SELECTION, partitionId: 'p-2'}, VIEWER), undefined, name);
+  }
+});
+
+/** The first view is three named parts, and what it leaves out arrives with the values, a section stored one day included. */
+test('the first view carries no cell, and with the values it is the whole board less its cells', async () => {
+  const {delegate} = sharedReplica();
+  for (const [view, values, whole, args] of [['view', 'values', 'parts', {boardId: OPEN}], ['publicView', 'publicValues', 'publicSelection', SELECTION]] as const) {
+    const first = await given(delegate, view, args, VIEWER), later = await given(delegate, values, args, VIEWER);
+    assert.deepEqual(first, FIRST, view);
+    assert.deepEqual(later, [...LATER].sort(), values);
+    const today = await given(delegate, whole, args, VIEWER);
+    assert.ok(today?.includes(SOMEDAY) && today.includes(CELL), whole);
+    assert.deepEqual([...first!, ...later!].filter(/** The values parts repeat the cells. */ part => part !== VALUES).sort(), today!.filter(part => part !== CELL), whole);
+  }
+});
+
+/** The judge pairing comes with the shared first view as it does with today's read, and the values leave it out. */
+test('the shared first view carries the judge pairing as the whole read does', async () => {
+  const {delegate} = sharedReplica();
+  const [whole, first, later] = await Promise.all(['publicSelection', 'publicView', 'publicValues'].map(name => delegate.run(asked(name, SELECTION, VIEWER)))) as unknown as Opened[];
+  assert.ok(whole?.judgeParts?.length);
+  assert.deepEqual(names(first?.judgeParts), names(whole.judgeParts));
+  assert.equal(later?.judgeParts, undefined);
+});
+
+/** A withdrawal deletes the grant row, and that commit takes both open reads with it. */
+test('a withdrawn grant empties the open shared first view and values', () => {
+  const {db, delegate} = sharedReplica();
+  const row = {...db.prepare('SELECT * FROM "publicAnalyzeBoards"').get<Record<string, unknown>>(), isDefault: true, status: {}};
+  const shown: Record<string, number[]> = {publicView: [], publicValues: []};
+  const views = Object.entries(shown).map(/** Open one read and count the parts of each answer. */ ([name, counts]) => {
+    const view = delegate.materialize(asked(name, SELECTION, VIEWER)) as any;
+    view.addListener(/** Record how many parts it holds. */ (held: Opened) => counts.push(held ? held.parts.length : 0));
+    return view;
+  });
+  delegate.batchViewUpdates(/** Delete the grant in one transaction, as a withdrawal's commit does. */ () => {
+    for (const _ of delegate.getSource('publicAnalyzeBoards').push([1, row, null] as any)) { /* run the push */ }
+  });
+  assert.deepEqual(shown, {publicView: [FIRST.length, 0], publicValues: [LATER.length, 0]});
+  for (const view of views) view.destroy();
+});
