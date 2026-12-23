@@ -33,10 +33,8 @@ def _result(call_id: str, event: dict[str, Any]) -> dict[str, Any]:
     if failed:
         text = f"{text or err}\n\n{_ERROR_NOTE}" if (text or err) else _ERROR_NOTE
         extra["tool_result_is_error"] = True
-    out: dict[str, Any] = {
-        "source_call_id": call_id,
-        "content": text or _FALLBACK_RESULT,
-    }
+    body = text or _FALLBACK_RESULT
+    out: dict[str, Any] = {"source_call_id": call_id, "content": body}
     return {**out, "extra": extra} if extra else out
 
 
@@ -159,16 +157,17 @@ def project_antigravity_session(
                 return
             step, _, results = pending
             miss = {"content": _FALLBACK_RESULT, "extra": {MISSING_RESULT_KEY: True}}
-            step["observation"] = {
-                "results": [
-                    results.get(i) or {"source_call_id": c["tool_call_id"], **miss}
-                    for i, c in enumerate(step["tool_calls"])
-                ]
-            }
+            obs = [
+                results.get(i) or {"source_call_id": c["tool_call_id"], **miss}
+                for i, c in enumerate(step["tool_calls"])
+            ]
+            step["observation"] = {"results": obs}
             pending = None
         step["step_id"] = next_step_id
         if isinstance(step.get("model_name"), str):
             model = step["model_name"]
+        # Review note: the session total sums reported usage; replies with
+        # no usage do not add tokens, as in the Claude Code projector.
         if isinstance(m := step.get("metrics"), dict):
             tokens = (tokens or 0) + m["prompt_tokens"] + m["completion_tokens"]
         steps.append(step)
@@ -298,8 +297,6 @@ def project_antigravity_session(
                 if type(cached) is int and cached >= 0:
                     metrics["cached_tokens"] = cached
                 step["metrics"] = metrics
-                # Review note: the session total sums reported usage; replies with
-                # no usage do not add tokens, as in the Claude Code projector.
         elif source == "system":
             step["extra"] = {
                 key: event[key]
@@ -323,10 +320,9 @@ def project_antigravity_session(
         and state["switches"] <= s["generation"] <= len(periods.boundaries)
         for s in stops
     )
-    stopped = final and (final_before is None or position <= final_before)
-    if pending is not None and (
-        force or (consumed == len(data) and (stopped or at_idle))
-    ):
+    stopped = final and (final_before is None or consumed <= final_before)
+    ready = consumed == len(data) and (stopped or at_idle)
+    if pending is not None and (force or ready):
         emit()
     stops_to(position, len(periods.boundaries))
     switches_to(len(periods.boundaries), position)

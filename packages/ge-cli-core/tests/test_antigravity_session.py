@@ -785,6 +785,9 @@ def test_unreturned_call_flushes_missing_on_next_turn_idle_stop_or_force() -> No
         ),
         project_antigravity_session(data, force=True),
         project_antigravity_session(data, final=True, final_before=len(data)),
+        project_antigravity_session(
+            data, final=True, final_before=len(data), start_offset=5000
+        ),
     ):
         assert [step["source"] for step in variant.steps] == ["user", "agent"]
         assert variant.steps[1]["observation"]["results"] == [
