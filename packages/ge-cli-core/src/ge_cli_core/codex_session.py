@@ -87,6 +87,22 @@ class _Record:
         )
 
 
+def _is_injected_context(record: _Record) -> bool:
+    """Whether Codex's metadata marks a user message as injected context."""
+    if not record.is_input or record.payload.get("role", "user") != "user":
+        return False
+    meta = record.payload.get("internal_chat_message_metadata_passthrough")
+    kinds = meta.get("content_item_kinds") if isinstance(meta, dict) else None
+    return (
+        isinstance(kinds, list)
+        and bool(kinds)
+        and all(
+            isinstance(kind, str) and kind != "unknown" and not kind.startswith("user.")
+            for kind in kinds
+        )
+    )
+
+
 def _records(
     data: bytes, periods: TracingPeriods, previous: int | None, force: bool
 ) -> Iterator[_Record]:
@@ -247,6 +263,8 @@ def project_codex_session(
             made += projector.feed([], finalize=True).steps
             if group[-1].tells_of_stop:  # the log names no reply, so mark this step
                 mark_aborted(made[-1])
+            elif made and _is_injected_context(group[-1]):
+                made[-1]["source"] = "system"
             step = made[-1] if made and made[-1]["source"] == "agent" else None
             if step and model:
                 step["model_name"] = model

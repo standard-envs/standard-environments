@@ -335,3 +335,106 @@ def test_codex_has_no_step_count_limit() -> None:
     line = _message("user", "hi", timestamp="t1")
     produced = sum(len(projector.feed_line(line)) for _ in range(10_050))
     assert produced + len(projector.feed([], finalize=True).steps) == 10_050
+
+
+@pytest.mark.parametrize(
+    ("kind", "output", "expected"),
+    [
+        (
+            "function_call_output",
+            [
+                {
+                    "type": "input_text",
+                    "text": "Script completed\nWall time 0.1 seconds\nOutput:\nok",
+                }
+            ],
+            "Script completed\nWall time 0.1 seconds\nOutput:\nok",
+        ),
+        (
+            "custom_tool_call_output",
+            [
+                {"type": "input_text", "text": "Script completed"},
+                {"type": "text", "text": "Wall time 0.0 seconds"},
+            ],
+            "Script completed\nWall time 0.0 seconds",
+        ),
+        (
+            "function_call_output",
+            [
+                {"type": "input_text", "text": "preview"},
+                {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+            ],
+            json.dumps(
+                [
+                    {"type": "input_text", "text": "preview"},
+                    {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+                ],
+                ensure_ascii=False,
+            ),
+        ),
+        ("function_call_output", [], "[]"),
+        (
+            "function_call_output",
+            [{"type": "input_text", "text": 42}],
+            '[{"type": "input_text", "text": 42}]',
+        ),
+        (
+            "function_call_output",
+            [{"type": "input_text", "text": "ok"}, "raw"],
+            '[{"type": "input_text", "text": "ok"}, "raw"]',
+        ),
+    ],
+    ids=[
+        "single-input-text",
+        "multi-text-custom",
+        "mixed-with-image",
+        "empty-list",
+        "non-string-text",
+        "non-dict-item",
+    ],
+)
+def test_list_tool_output_renders_text_only_lists_as_text(
+    kind: str, output: list, expected: str
+) -> None:
+    """Text-only list outputs join with newlines; all other lists stay JSON."""
+    projector = IncrementalCodexProjector()
+    projector.feed_line(
+        _event(
+            "response_item",
+            {"type": "function_call", "call_id": "c1", "name": "exec"},
+        )
+    )
+    projector.feed_line(
+        _event("response_item", {"type": kind, "call_id": "c1", "output": output})
+    )
+    [step] = projector.feed([], finalize=True).steps
+    assert step["observation"]["results"] == [
+        {"source_call_id": "c1", "content": expected}
+    ]
+
+
+def test_codex_projector_keeps_user_role_for_harbor_trial_parity() -> None:
+    """Harbor trial preview ignores content_item_kinds so steps match Harbor."""
+    line = _event(
+        "response_item",
+        {
+            "type": "message",
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "# AGENTS.md instructions"},
+                {
+                    "type": "input_text",
+                    "text": "<environment_context></environment_context>",
+                },
+            ],
+            "internal_chat_message_metadata_passthrough": {
+                "content_item_kinds": [
+                    "agents_md.instructions",
+                    "environments.environment_context",
+                ]
+            },
+        },
+        timestamp="t1",
+    )
+    [step] = CodexProjector().project([line]).steps
+    assert step["source"] == "user"

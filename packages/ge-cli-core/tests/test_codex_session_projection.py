@@ -631,3 +631,150 @@ def test_a_missing_tool_result_carries_the_shared_flag() -> None:
         "results"
     ]
     assert kept == {"source_call_id": "c1", "content": "real output"}
+
+
+def test_session_renders_text_list_tool_output_and_keeps_image_lists_json() -> None:
+    """Codex list outputs of text parts show as text; non-text lists stay JSON."""
+    text_out = [
+        {
+            "type": "input_text",
+            "text": "Script completed\nWall time 0.1 seconds\nOutput:\nok",
+        }
+    ]
+    mixed_out = [
+        {"type": "input_text", "text": "screenshot"},
+        {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+    ]
+    log = Log().meta().prompt("run")
+    log.message("assistant", "first").call("c1").add(
+        "response_item", type="function_call_output", call_id="c1", output=text_out
+    ).close()
+    log.message("assistant", "second").call("c2").add(
+        "response_item", type="function_call_output", call_id="c2", output=mixed_out
+    ).close()
+    steps = project_codex_session(log.data).steps
+    assert steps[1]["observation"]["results"] == [
+        {
+            "source_call_id": "c1",
+            "content": "Script completed\nWall time 0.1 seconds\nOutput:\nok",
+        }
+    ]
+    assert steps[2]["observation"]["results"] == [
+        {"source_call_id": "c2", "content": json.dumps(mixed_out, ensure_ascii=False)}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "texts", "expected"),
+    [
+        (
+            {
+                "content_item_kinds": [
+                    "agents_md.instructions",
+                    "environments.environment_context",
+                ]
+            },
+            ["# AGENTS.md instructions", "<environment_context></environment_context>"],
+            "system",
+        ),
+        ({"content_item_kinds": ["user.text"]}, ["hello"], "user"),
+        (
+            {"content_item_kinds": ["user.text"]},
+            ["what is <environment_context>?"],
+            "user",
+        ),
+        (
+            {"content_item_kinds": ["user.image", "environments.environment_context"]},
+            ["look"],
+            "user",
+        ),
+        (
+            {"content_item_kinds": ["unknown"]},
+            ["<environment_context>wrapped</environment_context>"],
+            "user",
+        ),
+        (
+            {"content_item_kinds": ["unknown", "environments.environment_context"]},
+            ["mixed"],
+            "user",
+        ),
+        ({"content_item_kinds": []}, ["empty kinds"], "user"),
+        ({"content_item_kinds": [123]}, ["bad kind"], "user"),
+        (None, ["no metadata (0.147.0)"], "user"),
+    ],
+    ids=[
+        "0179-injected-context",
+        "typed-prompt",
+        "typed-prompt-quoting-tag",
+        "user-and-context",
+        "unknown-kind",
+        "unknown-and-context",
+        "empty-kinds",
+        "non-string-kind",
+        "no-metadata",
+    ],
+)
+def test_injected_context_kind_becomes_system_step(
+    metadata: dict[str, Any] | None, texts: list[str], expected: str
+) -> None:
+    """Codex 0.179.0 content_item_kinds separates injected context from prompts."""
+    payload: dict[str, Any] = {
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": text} for text in texts],
+    }
+    if metadata is not None:
+        payload["internal_chat_message_metadata_passthrough"] = metadata
+    log = Log().meta().add("response_item", **payload)
+    [step] = project_codex_session(log.data).steps
+    assert step["source"] == expected
+
+
+def test_injected_context_gets_no_cancel_mark_and_keeps_switch_rules() -> None:
+    """Injected context takes no cancel mark; user-role stop messages keep theirs."""
+    injected = {
+        "type": "message",
+        "role": "user",
+        "content": [
+            {"type": "input_text", "text": "# AGENTS.md instructions"},
+            {
+                "type": "input_text",
+                "text": "<environment_context></environment_context>",
+            },
+        ],
+        "internal_chat_message_metadata_passthrough": {
+            "content_item_kinds": [
+                "agents_md.instructions",
+                "environments.environment_context",
+            ]
+        },
+    }
+    log = Log().meta().add("response_item", **injected)
+    [step] = project_codex_session(log.data).steps
+    assert step["source"] == "system"
+    assert "extra" not in step
+
+    private = _at(Log().meta(), 3).prompt("private")
+    _at(private, 5).add("response_item", **injected).message(
+        "assistant", "late"
+    ).close()
+    assert _shown(_at(private, 7).prompt("next"), 2, 4) == ["next"]
+
+    user_stop = Log().meta().prompt("one").message("assistant", "cut").close()
+    user_stop.add(
+        "response_item",
+        type="message",
+        role="user",
+        content=[
+            {"type": "input_text", "text": "<turn_aborted>\nstop\n</turn_aborted>"}
+        ],
+        internal_chat_message_metadata_passthrough={
+            "content_item_kinds": ["turn_aborted"]
+        },
+    )
+    [u_stop] = [s for s in project_codex_session(user_stop.data).steps if "extra" in s]
+    assert (u_stop["source"], u_stop["extra"]) == ("user", {"stop_reason": "aborted"})
+
+    cut = Log().meta().prompt("one").message("assistant", "cut").close().stopped()
+    [stop] = [s for s in project_codex_session(cut.data).steps if "extra" in s]
+    assert (stop["source"], stop["extra"]) == ("system", {"stop_reason": "aborted"})
