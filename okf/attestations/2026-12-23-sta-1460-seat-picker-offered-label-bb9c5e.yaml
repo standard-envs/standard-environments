@@ -1,0 +1,14 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1460-seat-picker-offered-label"
+  at: "2026-12-23T13:16:28.491301Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against namedRouteListsModel, routeListsModel, byokModelProvider and gatewaySelectionIdOf in web/src/lib/harness-routing.ts. The rest of the note was not re-read."
+  details: "A pick naming an OpenRouter key also matches its openrouter/ Harbor name; a lookup naming no key matches an id-only route as written (STA-1460)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1460-seat-picker-offered-label"
+  at: "2026-12-23T13:16:31.114492Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph against the card row in agent-selector.tsx, the rosterWithListings calls in run-setup.tsx and benchmark-run-launcher.tsx, and team-seat-picker.tsx's AgentSelector call. The rest of the note was not re-read."
+  details: "The selector applies the key listings it read to a card's row, so the team seat picker judges a pick as the other hosts do (STA-1460)."

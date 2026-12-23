@@ -1,0 +1,86 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import type { SeatPick } from "@/data/team-plans-client";
+
+import { CREDENTIAL_ID, model, openRouterAgent, selectorRoster } from "./agent-selector.test-support";
+import { TeamSeatPicker } from "./team-seat-picker";
+
+/** A harness with one saved OpenRouter key, as `GET /agents` sends it: bare ids, no model objects. */
+function keyed(name: string, choices = ["aion-labs/aion-2.0"], truncated = false): AgentRosterEntry {
+  return {
+    ...openRouterAgent(name, []),
+    credentialProvider: undefined,
+    satisfyingCredentialId: undefined,
+    satisfyingCredentialSource: undefined,
+    modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+    modelRoutes: [{ provider: "openrouter", credentialId: CREDENTIAL_ID, credentialLabel: "Mine", gateway: "litellm",
+      catalog: { state: "gateway_proven", choices, freshness: "fresh", truncated } }],
+  };
+}
+
+// `cut` has a roster page that ends before the key's second model.
+const roster = selectorRoster([keyed("goose"), keyed("codex"), keyed("cut", ["aion-labs/aion-2.0"], true)]);
+vi.mock("@/data/hooks", () => ({
+  usePickerRoster: () => ({ ...roster, verdicts: roster.agents, loadAgentModels: roster.onLoadAgentModels,
+    rowErrors: new Map(), unreadable: [], isPending: false, isError: false }),
+}));
+vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => ({}) }));
+vi.mock("@/data/client", async (original) => ({
+  ...(await original<object>()),
+  fetchCredentialModels: async () => ({
+    items: [model("aion-labs/aion-2.0"), model("z-ai/glm")], total: 2, freshness: "fresh",
+  }),
+  searchOpenRouterModels: async () => ({ items: [], total: 0, freshness: "fresh" }),
+}));
+
+afterEach(cleanup);
+
+/** Show the picker on a saved-key pick, holding what it emits as the planner does. */
+function show(harness: string, providerModelId: string) {
+  const change = vi.fn<(pick?: SeatPick) => void>();
+  const first: RunTargetSelection = { harness, providerModelId, gateway: "litellm",
+    credentialId: CREDENTIAL_ID, credentialSource: "byo_api_key" };
+  /** The planner keeps the seat's pick between changes. */
+  function Seat() {
+    const [pick, setPick] = useState<SeatPick | undefined>(first);
+    return <TeamSeatPicker user="dev" credentials={[]} vaultError={false} pick={pick}
+      change={(next) => { change(next); setPick(next); }} />;
+  }
+  render(<Seat />);
+  return change;
+}
+
+/** The card's model status, once the key's own listing has named the model. */
+async function listed(harness: string, id: string) {
+  const status = () => screen.getByRole("status", { name: `${harness} model selection` });
+  await waitFor(() => expect(status()).toHaveTextContent(`Display ${id}`));
+  return status();
+}
+
+it("keeps the openrouter/ model a harness switch fills from a saved key offered", async () => {
+  const change = show("goose", "aion-labs/aion-2.0");
+  await listed("goose", "aion-labs/aion-2.0");
+
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+
+  expect(change.mock.lastCall?.[0]).toMatchObject({ harness: "codex", providerModelId: "openrouter/aion-labs/aion-2.0" });
+  expect(await listed("codex", "aion-labs/aion-2.0")).toHaveTextContent("✓ Selected model");
+});
+
+it("does not mark a model the key lists past the roster's cut page", async () => {
+  show("cut", "z-ai/glm");
+
+  expect(await listed("cut", "z-ai/glm")).toHaveTextContent("✓ Selected model");
+});
+
+it("still marks a model the key's list lacks", async () => {
+  show("goose", "openrouter/gone/model");
+  // The route's rows are drawn once the key's listing has been read.
+  await screen.findByRole("option", { name: /Display z-ai\/glm/ });
+
+  expect(screen.getByRole("status", { name: "goose model selection" })).toHaveTextContent("Selected model — not offered");
+});

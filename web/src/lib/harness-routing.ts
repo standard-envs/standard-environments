@@ -47,6 +47,12 @@ export function agentOffersSelfHostedModel(
   );
 }
 
+/** The server's `gateway_selection_id`: the owner-keys provider's Harbor name goes bare, others stay whole. */
+function gatewaySelectionIdOf(model: string): string {
+  const prefix = `${OWNER_KEYS_PROVIDER}/`;
+  return model.startsWith(prefix) ? model.slice(prefix.length) : model;
+}
+
 /** A roster choice may use either the provider id or its Harbor name. */
 export function catalogModelMatchesId(model: AgentCatalogModel, id: string): boolean {
   return model.providerModelId === id || model.harborModelName === id;
@@ -566,7 +572,9 @@ export function ownKeyRouteLacksModel(
 function namedRouteListsModel(route: AgentModelRoute, id: string): boolean {
   return route.catalog.freshness === "fresh" && route.catalog.models
     ? ownKeyCatalogModel(route, id)?.available === true
-    : routeListsModel(route, id);
+    // The list holds selection ids, so a named OpenRouter key also answers to the Harbor name.
+    : routeListsModel(route, id) ||
+        (route.provider === OWNER_KEYS_PROVIDER && routeListsModel(route, gatewaySelectionIdOf(id)));
 }
 
 /** Whether an own-key route's catalog lists this model as available. */
@@ -657,8 +665,7 @@ export function agentUsesOrderedRoute(
 export function gatewayModelId(agent?: AgentRosterEntry): string | undefined {
   if (!agent?.routing.gatewaySmokeProven) return undefined;
   const smoke = agent.routing.gatewaySmokeModel;
-  const prefix = `${OWNER_KEYS_PROVIDER}/`;
-  return smoke?.startsWith(prefix) ? smoke.slice(prefix.length) : smoke;
+  return smoke && gatewaySelectionIdOf(smoke);
 }
 
 export function agentUsesGatewayRoute(

@@ -28,6 +28,7 @@ import {
   gatewayModelId,
   harnessOptionLabel,
   nativeRouteLabel,
+  rosterWithListings,
   selfHostedCatalogFresh,
   agentForCredential,
   credentialChoicesCap,
@@ -1312,7 +1313,9 @@ export function AgentSelector({
         {targets.map((target, index) => {
           const key = cardRowKey(target);
           const versionFallback = versionFallbackRows?.get(key);
-          const rosterAgent = rows.get(key) ?? versionFallback;
+          const hostRow = rows.get(key) ?? versionFallback;
+          // The card is judged by the key listings read here, whether or not its host put them on the row.
+          const rosterAgent = hostRow && rosterWithListings([hostRow], credentialListings)[0];
           const rowError = rowErrors.get(key);
           if (!rosterAgent) {
             if (picksInDropdown) {

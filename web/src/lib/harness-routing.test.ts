@@ -10,6 +10,7 @@ import {
 
 import {
   agentOffersByokModel,
+  gatewayPickPastPage,
   agentOffersAnyByokModel,
   agentOffersGatewayModel,
   credentialListingRefusal,
@@ -1318,6 +1319,35 @@ describe("ownKeyRouteLacksModel on a route never read (STA-866)", () => {
     expect(
       ownKeyRouteLacksModel(withRoute({ state: "gateway_proven", choices: [], freshness: "unavailable" }), "anthropic/haiku", "cred-a"),
     ).toBe(false);
+  });
+});
+
+describe("an id-only own-key route and a model's two names (STA-1460)", () => {
+  /** An agent whose one key route lists bare or qualified ids and no model objects, as `GET /agents` sends it. */
+  const keyed = (provider: "openrouter" | "anthropic", choices: string[]) =>
+    agent({ modelRoutes: [{ provider, credentialId: "cred-a", gateway: "litellm",
+      catalog: { state: "gateway_proven", freshness: "fresh", choices } }] });
+
+  it.each(["vendor/m", "openrouter/vendor/m"])("lists %s on an OpenRouter key's bare choice", (id) => {
+    const row = keyed("openrouter", ["vendor/m"]);
+
+    expect(agentOffersByokModel(row, id, "cred-a")).toBe(true);
+    expect(ownKeyRouteLacksModel(row, id, "cred-a")).toBe(false);
+  });
+
+  it("leaves a keyless Harbor-name pick past a cut gateway page to the platform, as before", () => {
+    const row = { ...keyed("openrouter", ["vendor/m"]),
+      gatewayModels: { state: "gateway_proven" as const, freshness: "fresh" as const, truncated: true, choices: [] } };
+
+    expect(gatewayPickPastPage(row, "openrouter/vendor/m", "litellm")).toBe(true);
+    expect(gatewayPickPastPage(row, "vendor/m", "litellm")).toBe(false);
+  });
+
+  it("strips no prefix on another provider's key, and still misses an absent model", () => {
+    const other = keyed("anthropic", ["anthropic/haiku"]);
+
+    expect(ownKeyRouteLacksModel(other, "openrouter/anthropic/haiku", "cred-a")).toBe(true);
+    expect(ownKeyRouteLacksModel(keyed("openrouter", ["vendor/m"]), "openrouter/vendor/gone", "cred-a")).toBe(true);
   });
 });
 

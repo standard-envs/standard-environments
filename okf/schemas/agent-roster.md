@@ -178,7 +178,10 @@ listing the key stays named with reason `listing`, not a borrowed public list.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no
-OpenRouter one; their native route keeps the key. Choices are gateway selection ids, so an OpenRouter key's route offers bare ids. The
+OpenRouter one; their native route keeps the key. Choices are gateway selection ids, so an OpenRouter key's route offers bare ids. For a
+pick that names an OpenRouter key, the web also matches the `openrouter/<id>` Harbor name against that
+route (`namedRouteListsModel`); a lookup that names no key (`byokModelProvider`) matches an id-only
+route against the id as written (STA-1460). The
 launcher (`runTargetRefusal` in `web/src/components/run-setup.tsx`) answers a model only an
 own-key route offers, picked without its key, with "Select a credential for this <provider>
 model.", on every lane, except a native pick that the selected key's own catalog lists, since
