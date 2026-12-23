@@ -236,6 +236,16 @@ async def test_a_refusal_carries_the_services_sentence(
     assert world.store.log == ["read", "commit", "call"]
 
 
+@pytest.mark.parametrize("action", ["switch", "settings/{name}"])
+def test_a_press_does_not_document_every_422_as_a_list(action: str) -> None:
+    """Break: a client generated to read a list, where a refusal sends a sentence."""
+    app = FastAPI()
+    app.include_router(refinement.router)
+    path = f"/refinement/workflows/{{workflow_id}}/{action}"
+    answers = app.openapi()["paths"][path]["post"]["responses"]
+    assert "content" not in answers["422"]
+
+
 @pytest.mark.parametrize(
     "summary",
     [

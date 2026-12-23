@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import {
+  isOver,
   isWorking,
   recordsOf,
   refinementKeys,
@@ -45,9 +46,7 @@ export function hideable(
   if (lane.runs.some((run) => run.ended_at === null)) return false;
   // An import runs before its round exists.
   if ((records.runs ?? []).some((run) => run.lane === lane.name && run.importing)) return false;
-  return !(records.rounds ?? []).some(
-    (round) => round.lane === lane.name && (isWorking(round.status) || round.status === "plan_ready"),
-  );
+  return (records.rounds ?? []).every((round) => round.lane !== lane.name || isOver(round.status));
 }
 
 /** What a lane that was just turned on is doing, by the records the service answered that press with. */

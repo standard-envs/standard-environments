@@ -9,6 +9,7 @@ import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 import { AgentTraces } from "./agent-traces";
+import { hideable } from "./workflow-lane-controls";
 
 const USER = identityStore.PRESETS.contributor.userId;
 const FIRST = "f0000000-0000-4000-8000-000000000001";
@@ -536,4 +537,15 @@ it("keeps what it showed when a re-read fails, and reads again on Retry", async 
   await userEvent.click(row.getByRole("button", { name: "Retry" }));
   expect(await within(mac).findByText("Done")).toBeInTheDocument();
   expect(row.queryByText("Could not refresh refinement results.")).not.toBeInTheDocument();
+});
+
+// The record format's round statuses, and one it does not have yet: only a round known to be over lets its lane go.
+it.each([
+  ...["plan_failed", "plan_in_master", "build_failed", "pr_opened", "pr_failed", "built"].map((status) => [status, true] as const),
+  ...["starting", "plan_queued", "planning", "plan_ready", "build_queued", "building", "pr_opening", "added_later"].map(
+    (status) => [status, false] as const,
+  ),
+])("an off lane with a round that is %s is left out by Hide: %s", (status, left) => {
+  const rounds = [{ id: "run-1", lane: "mac", status }];
+  expect(hideable({ name: "mac", runs: [] }, { workflow: null, lanes: [], runs: [], rounds })).toBe(left);
 });

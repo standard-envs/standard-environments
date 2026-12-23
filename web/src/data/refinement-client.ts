@@ -107,6 +107,16 @@ const LIVE_ROUNDS: ReadonlySet<string> = new Set([
   "starting", "plan_queued", "planning", "build_queued", "building", "pr_opening",
 ]);
 
+/** Round statuses of the record format under which nothing more happens. */
+const OVER_ROUNDS: ReadonlySet<string> = new Set([
+  "plan_failed", "plan_in_master", "build_failed", "pr_opened", "pr_failed", "built",
+]);
+
+/** Whether a round is known to be over; a status added later is not. */
+export function isOver(status: string): boolean {
+  return OVER_ROUNDS.has(status);
+}
+
 /** Whether a round is still being worked on. */
 export function isWorking(status: string): boolean {
   return LIVE_ROUNDS.has(status);

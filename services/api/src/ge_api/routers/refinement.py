@@ -227,7 +227,13 @@ OwnerPress = Annotated[Press, Depends(_owner_press)]
 
 #: A press the service refuses answers with its own sentence.
 _REFUSED: dict[int | str, dict[str, Any]] = {
-    409: {"description": "The service refuses this as things stand"}
+    409: {"description": "The service refuses this as things stand"},
+    422: {
+        "description": (
+            "The request is not one this route takes (`detail` lists what is wrong), "
+            "or the service refuses the value (`detail` is its sentence)"
+        )
+    },
 }
 
 
