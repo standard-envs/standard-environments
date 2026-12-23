@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/pins-020-se-0-2-0"
+  at: "2026-12-23T06:34:42.384114Z"
+  kind: reread
+  status: pass
+  method: "Read: adr-0030 lines 76-100 (changed lines 97-98 with context) and 270-285 (STA-855 bullet, line 277, still names 0.1.0 as history); docs-authoring lines 440-452 (changed line 446). Checked against code: cli/pyproject.toml:3 and :24, packages/ge-cli-core/pyproject.toml:3, uv.lock:4971 and :4996 all say 0.2.0 or standardenvs-core==0.2.0; install lines at 0.2.0 in the diff; uv tool run --isolated --from standardenvs==0.2.0 se --help exited 0 from PyPI. Not read: adr-0030 lines 1-75, 101-269, 286-348; docs-authoring lines 1-439, 453-565."
+  details: "Names standardenvs 0.2.0 in the ADR release update and the docs-authoring CLI-guide note (was 0.1.0 or the pre-release wording)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/pins-020-se-0-2-0"
+  at: "2026-12-23T06:34:42.384114Z"
+  kind: reread
+  status: pass
+  method: "Read: adr-0030 lines 76-100 (changed lines 97-98 with context) and 270-285 (STA-855 bullet, line 277, still names 0.1.0 as history); docs-authoring lines 440-452 (changed line 446). Checked against code: cli/pyproject.toml:3 and :24, packages/ge-cli-core/pyproject.toml:3, uv.lock:4971 and :4996 all say 0.2.0 or standardenvs-core==0.2.0; install lines at 0.2.0 in the diff; uv tool run --isolated --from standardenvs==0.2.0 se --help exited 0 from PyPI. Not read: adr-0030 lines 1-75, 101-269, 286-348; docs-authoring lines 1-439, 453-565."
+  details: "Names standardenvs 0.2.0 in the ADR release update and the docs-authoring CLI-guide note (was 0.1.0 or the pre-release wording)."
