@@ -1058,7 +1058,9 @@ too), and the xAI sign-in is a choice whose `provider` is `xai` in the Credentia
 dropdown (fixed 2026-10-19 after the first upload showed no xAI entry). Beside a sign-in,
 the launcher fills a target that already names an OpenRouter model from the default or only
 key (`withSatisfyingCredential`), asks when several keys have no default (`needsKeyPick`),
-and keeps the card when its own list has no model (`keysBeside`). On an allowlisted task
+and keeps the card when its own list has no model (`keysBesideSignIn`). Such a card stays on
+its pick and not on the gateway's proof (`agentUsesGatewayRoute`), and an ordered run judges a
+card by the provider of the key it is on (`agentUsesOrderedRoute`). On an allowlisted task
 (on-demand builds since 2026-10-19, prebuilt images
 since 2026-10-28) a signed-in run reaches `cli-chat-proxy.grok.com` and
 `auth.x.ai`, and its installer fetches the `grok` binary from `storage.googleapis.com`

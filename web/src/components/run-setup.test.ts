@@ -6,6 +6,7 @@ import * as client from "@/data/client";
 import { credentialListingRefusal, rosterWithListings, storedListings } from "@/lib/harness-routing";
 import { byokModelOptionsWithListings } from "@/lib/model-search";
 
+import { credentialRouteRefusal } from "./credential-switch";
 import {
   resolveRunTargetRefusal,
   resolveRunTargets,
@@ -746,6 +747,74 @@ describe("useDelistedTargetConfirmation", () => {
     );
     expect(result.current.size).toBe(0);
     expect(runTargetRefusal(roster, chosen, result.current)).toBeNull();
+  });
+});
+
+describe("grok-build's xAI sign-in beside a saved OpenRouter key (STA-1482)", () => {
+  const KEY = { credentialId: "cred-1", credentialSource: "byo_api_key" as const };
+  const SIGN_IN = { credentialId: "sign-in", credentialSource: "byo_oauth" as const };
+  type Catalog = AgentRosterEntry["modelCatalog"];
+  const onSignIn: Catalog = { state: "credential_derived", choices: ["grok-4.7"], freshness: "fresh" };
+  /** A list the read could not get, for `reason`. */
+  const failed = (reason: Catalog["reason"]): Catalog => (
+    { state: "credential_derived", choices: [], models: [], freshness: "unavailable", reason });
+
+  /** grok-build as the server sends it: the sign-in picked, the key beside it, the gateway proven. */
+  function grok(signIn: Catalog, onKey: Catalog) {
+    return agent({
+      name: "grok-build",
+      credentialProvider: "xai",
+      credentialKinds: ["oauth_subscription"],
+      satisfyingCredentialId: SIGN_IN.credentialId,
+      satisfyingCredentialSource: SIGN_IN.credentialSource,
+      routing: { ...agent().routing, gatewaySmokeProven: true, gatewaySmokeModel: "openrouter/acme/proof" },
+      modelCatalog: signIn,
+      credentialChoices: [
+        { ...SIGN_IN, source: "byo_oauth", provider: "xai", kind: "oauth_subscription", label: "xAI sign-in", preferred: true, modelCatalog: signIn },
+        { ...KEY, source: "byo_api_key", provider: "openrouter", kind: "api_key", label: "main key", preferred: true, modelCatalog: onKey },
+      ],
+    });
+  }
+  /** A saved credential as the settings route serves it. */
+  const saved = (id: string, provider: string, kind: Credential["kind"], source: Credential["credentialSource"]): Credential => ({
+    id, provider, kind, label: id, fingerprint: `sha256:${id}`, hint: "sk-…one", credentialSource: source,
+    health: "valid", usable: true, isDefault: true, createdAt: "2026-12-23T00:00:00Z",
+  });
+  const vaultKey = saved(KEY.credentialId, "openrouter", "api_key", KEY.credentialSource);
+  const vault = [vaultKey, saved(SIGN_IN.credentialId, "xai", "oauth_subscription", SIGN_IN.credentialSource)];
+  const pair = ["grok-build", "opencode"].map((harness) => ({ harness, providerModelId: "acme/one", ...KEY }));
+  const roster = [grok(onSignIn, agent().modelCatalog), agent({ name: "opencode" })];
+
+  it("keeps an ordered pair on the one key, and lets it launch", () => {
+    expect(runTargetRefusal(roster, pair)).toBeNull();
+    expect(selectAvailableTargets(roster, pair)).toEqual(pair);
+  });
+
+  it("moves an ordered gateway pair onto the key", () => {
+    const onGateway = pair.map(({ harness, providerModelId }) => ({ harness, providerModelId, gateway: "litellm" as const }));
+
+    expect(credentialRouteRefusal(vaultKey, onGateway, roster)).toBeUndefined();
+  });
+
+  it("refuses an ordered pair on a sign-in, which the launch would cut to its first card", () => {
+    // Two sign-ins and no default leave the row on OpenRouter, with the sign-in as a choice.
+    const row = grok(agent().modelCatalog, agent().modelCatalog);
+    const onOpenRouter = [
+      { ...row, credentialProvider: "openrouter", credentialKinds: ["api_key" as const] },
+      agent({ name: "opencode" }),
+    ];
+    const signedIn = pair.map((target) => ({ ...target, ...SIGN_IN }));
+
+    expect(runTargetRefusal(onOpenRouter, signedIn)).toBe("Ordered multi-harness runs require live server models.");
+  });
+
+  it.each([
+    ["sign-in", SIGN_IN, "The main VM could not list this sign-in's models; refresh to retry."],
+    ["saved key", KEY, "The provider is unavailable."],
+  ])("refuses a card with no model on the %s for its list, not by the gateway's proof", (_held, credential, said) => {
+    const row = grok(failed("listing_timed_out"), failed("provider_unavailable"));
+
+    expect(runTargetRefusal([row], [{ harness: "grok-build", ...credential }], new Set(), vault)).toBe(said);
   });
 });
 

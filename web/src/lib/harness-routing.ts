@@ -651,6 +651,10 @@ export function agentUsesOrderedRoute(
   agent?: AgentRosterEntry,
   target?: RunTargetSelection,
 ): boolean {
+  // A key of another provider (OpenRouter beside a sign-in, STA-1482) brings its own provider and list.
+  // A key of the row's provider keeps the row's list, which is there before the key's own is read.
+  const onKey = agent && !target?.gateway ? agentForCredential(agent, target?.credentialId) : agent;
+  const seen = onKey?.credentialProvider === agent?.credentialProvider ? agent : onKey;
   return Boolean(
     agentUsesGatewayRoute(
       agent,
@@ -658,7 +662,7 @@ export function agentUsesOrderedRoute(
       target?.gateway,
       target?.credentialId,
     ) ||
-    (agent?.credentialProvider === "openrouter" && agent.modelCatalog.models),
+    (seen?.credentialProvider === "openrouter" && seen.modelCatalog.models),
   );
 }
 
@@ -691,11 +695,19 @@ export function agentUsesGatewayRoute(
   )
     return true;
   const model = gatewayModelId(agent);
-  return Boolean(
-    model &&
-    (providerModelId === undefined ||
-      (gateway === "litellm" && providerModelId === model)),
-  );
+  if (!agent || !model) return false;
+  if (providerModelId !== undefined) return gateway === "litellm" && providerModelId === model;
+  // STA-1482: beside a sign-in's saved keys, a card with no model stays on its pick unless marked for the gateway.
+  return gateway === "litellm" || !keysBesideSignIn(agent);
+}
+
+/** True when the row's own pick is a sign-in and saved OpenRouter keys sit beside it (STA-1482). It reads
+ *  the choices, so a row seen through one of them (`agentForCredential`) answers the same. */
+export function keysBesideSignIn(agent: AgentRosterEntry): boolean {
+  const choices = agent.credentialChoices ?? [];
+  return choices.some((choice) =>
+    choice.preferred && choice.kind === "oauth_subscription" && choice.provider !== OWNER_KEYS_PROVIDER) &&
+    choices.some((choice) => choice.kind === "api_key" && choice.provider === OWNER_KEYS_PROVIDER);
 }
 
 /** The saved OpenRouter keys that run a named model the card's own sign-in does not (STA-1482).

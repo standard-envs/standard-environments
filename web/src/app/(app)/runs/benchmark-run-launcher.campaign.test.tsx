@@ -634,29 +634,46 @@ describe("grok-build with a default xAI sign-in beside saved keys (STA-1482)", (
     });
   });
 
-  it("keeps the card, and its keys, when the sign-in's list has failed", async () => {
+  it("keeps a card with no model through a new roster, and launches it once a key is picked", async () => {
     const row = grokRow([keyChoice(CREDENTIAL_ID, true)]);
-    const failed = {
-      ...row.modelCatalog, choices: [], models: [], providerTotal: 0,
-      freshness: "unavailable" as const, reason: "listing_timed_out" as const,
+    /** The row once the sign-in's own list has failed for `reason`; grok-build also holds a gateway proof. */
+    const failedRow = (reason: "listing_timed_out" | "provider_unavailable") => {
+      const failed = {
+        ...row.modelCatalog, choices: [], models: [], providerTotal: 0, freshness: "unavailable" as const, reason,
+      };
+      return {
+        items: [{
+          ...row, modelCatalog: failed,
+          credentialChoices: [{ ...row.credentialChoices![0]!, modelCatalog: failed }, row.credentialChoices![1]!],
+          routing: { ...row.routing, gatewaySmokeProven: true, gatewaySmokeModel: "openrouter/vendor/proof" },
+        }],
+        total: 1, limit: 100, offset: 0,
+      };
     };
-    const signIn = { ...row.credentialChoices![0]!, modelCatalog: failed };
     keep([]);
-    stubAgentRoster({
-      items: [{
-        ...row, modelCatalog: failed, credentialChoices: [signIn, row.credentialChoices![1]!],
-        // As served: grok-build also holds a gateway proof, which must not take a card with no model.
-        routing: { ...row.routing, gatewaySmokeProven: true, gatewaySmokeModel: "openrouter/vendor/proof" },
-      }],
-      total: 1, limit: 100, offset: 0,
-    });
-    renderCampaign(null);
-    await userEvent.setup().selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "grok-build");
-
+    const roster = stubAgentRoster(failedRow("listing_timed_out"));
+    const client = testClient();
+    const submit = vi.fn(async () => undefined);
+    render(campaignLauncher(client, null, submit, 5));
+    const user = userEvent.setup();
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "grok-build");
     const route = await screen.findByRole("combobox", { name: "grok-build route" });
+    const join = screen.getByRole("button", { name: "Join campaign" });
     expect(route).toHaveValue(SIGN_IN_ID);
-    expect(within(route).getByRole("option", { name: /OpenRouter/ })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Join campaign" })).toBeDisabled();
+    expect(join).toBeDisabled();
+    expect(screen.queryByText(/platform gateway has no route/)).not.toBeInTheDocument();
+
+    roster.serve(failedRow("provider_unavailable"));
+    await client.invalidateQueries();
+    expect((await screen.findAllByText(/The provider is unavailable/)).length).toBeGreaterThan(0);
+    expect(screen.getByRole("combobox", { name: "grok-build route" })).toHaveValue(SIGN_IN_ID);
+    expect(screen.queryByText(/platform gateway has no route/)).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "grok-build route" }), CREDENTIAL_ID);
+    expect(await sent(join, submit)).toMatchObject({
+      targets: [{ harness: "grok-build", providerModelId: "vendor/model" }],
+      credentialId: CREDENTIAL_ID,
+    });
   });
 
   it("asks which key when two have no default", async () => {

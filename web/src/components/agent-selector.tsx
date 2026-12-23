@@ -35,6 +35,7 @@ import {
   firstSelectableNativeModel,
   byokRouteLabel,
   isByokRoute,
+  keysBesideSignIn,
   nativeListIsFresh,
   OWNER_KEYS_PROVIDER,
   ownerKeysProviderLabel,
@@ -180,12 +181,10 @@ function targetFor(
     preferredModel && agentOffersModel(agent, preferredModel, gateway, credentialId);
   const fallback = preferred ? undefined : firstSelectableRoute(agent);
   const providerModelId = preferred ? preferredModel : fallback?.providerModelId;
-  if (agent.modelCatalog.models && !providerModelId && !pickVersionFirst && !keysBeside(agent)) return null;
+  if (agent.modelCatalog.models && !providerModelId && !pickVersionFirst && !keysBesideSignIn(agent)) return null;
   gateway = gateway ?? fallback?.gateway;
   credentialId = credentialId ?? fallback?.credentialId;
-  // STA-1482: a card with no model stays on the pick beside saved keys, not on the gateway's proof.
-  const onPick = !providerModelId && !gateway && keysBeside(agent);
-  const gatewayRouted = !onPick && agentUsesGatewayRoute(
+  const gatewayRouted = agentUsesGatewayRoute(
     agent,
     providerModelId,
     gateway,
@@ -234,12 +233,6 @@ function listingFor(row: AgentRosterEntry, key: string | undefined): boolean {
 function needsExactRelease(row: AgentRosterEntry): boolean {
   return row.harnessVersions?.versions.length === 0 && Boolean(row.satisfyingCredentialId) &&
     row.modelCatalog.userListed === true && row.modelCatalog.reason === "listing_unsupported";
-}
-
-/** STA-1482: saved keys beside a sign-in keep its card when it lists no model, so a key can be picked. */
-function keysBeside(row: AgentRosterEntry): boolean {
-  return row.credentialProvider !== OWNER_KEYS_PROVIDER &&
-    Boolean(row.credentialChoices?.some((choice) => choice.provider === OWNER_KEYS_PROVIDER));
 }
 
 /** An option's refusal from its verdict; the model checks need its full row,
@@ -349,7 +342,8 @@ function harnessReason(
   ) {
     return "different satisfying credential";
   }
-  const cardWithoutModel = keysBeside(row) || (pickHarnessVersions && needsExactRelease(row));
+  // Saved keys beside a sign-in keep its card when it lists no model, so a key can be picked (STA-1482).
+  const cardWithoutModel = keysBesideSignIn(row) || (pickHarnessVersions && needsExactRelease(row));
   if (row.modelCatalog.models && !firstSelectableModel(row) && !cardWithoutModel) {
     return (
       catalogUnavailableReasonLabel(
