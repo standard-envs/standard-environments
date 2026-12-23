@@ -95,9 +95,9 @@ the conversation ID as their `attempt` subject, and analysis reports use the tri
    `transfer_usage_events` or transfer charges from them: the shared Batch VM identity
    can overwrite `jobs/` objects and a privileged VM controls its own usage file (TM-27,
    [ADR-0036](adr-0036-gcp-batch-job-write-isolation.md)), so collection stays separate
-   from authorization to bill. Phase counter collection is tracked in STA-988, and VM
-   transfer billing awaits an authenticated source outside the privileged VM
-   ([STA-987](https://linear.app/standard-environments/issue/STA-987)).
+   from authorization to bill. Phase counter collection is tracked in STA-988, and eval
+   Batch VM transfer stays unbilled while VM-reported totals remain untrusted
+   ([STA-987](https://linear.app/standard-environments/issue/STA-987); see item 9).
 
    BuildKit plain progress yields [layer candidates](../architectures/per-task-image-builds.md)
    with unknown delivery (STA-985, STA-1006). An ingest offset may include a
@@ -106,6 +106,8 @@ the conversation ID as their `attempt` subject, and analysis reports use the tri
    initial store state or which endpoint supplied the layer. Keep these
    observations out of measured bytes until the phase, store, complete ingest
    through commit and single supplier are independently established.
+
+9. **Cloud monitor per-machine counter.** A cloud monitor's per-machine counter, read from outside the machine, is an accepted source for VM transfer billing; eval machines stay unbilled ([STA-987](https://linear.app/standard-environments/issue/STA-987)).
 
 ## Consequences
 
