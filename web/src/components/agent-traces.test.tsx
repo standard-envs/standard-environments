@@ -9,7 +9,7 @@ import { DatasetRequestError } from "@/data/dataset-client";
 import * as qaApi from "@/data/task-qa-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
-import type { TraceFolderDetail, TraceGroup } from "@/data/traces-client";
+import type { TraceFolderDetail, TraceFolderShare, TraceGroup } from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 import { FakeSource, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
@@ -1149,6 +1149,27 @@ it("shares a workflow by email, lists recipients and removes one", async () => {
   await waitFor(() => expect(within(dialog).queryByText("Reader")).toBeNull());
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("waits for the sharee list read before allowing Share", async () => {
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  const reading = held<TraceFolderShare[]>();
+  vi.spyOn(tracesApi, "fetchTraceFolderShares").mockReturnValue(reading.promise);
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  fireEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Share…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Share workflow" });
+  fireEvent.change(within(dialog).getByLabelText("Account email"), {
+    target: { value: "reader@example.com" },
+  });
+  const shareButton = within(dialog).getByRole("button", { name: "Share" });
+  expect(shareButton).toBeDisabled();
+  await act(async () => { reading.resolve([]); });
+  await waitFor(() => expect(shareButton).toBeEnabled());
 });
 
 it("keeps the email and shows the server refusal in the share dialog", async () => {
