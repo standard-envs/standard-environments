@@ -1,0 +1,13 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-1473"
+  at: "2026-12-23T12:54:05.486829Z"
+  kind: reread
+  status: pass
+  method: "Read the Build paragraphs (lines 112-129) against publish_catalog_index in catalog_search_build.py and the delete branch of content_store_sweep.py; the account's rights came from the live CAS bucket IAM and the sizes and build count from the worker's Cloud Logging on 2026-12-23. The rest of the note was not re-read."
+  details: "The build no longer deletes replaced index files; the note says their rows go and the files stay."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1473"
+  at: "2026-12-23T12:54:08.135710Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because catalog-search-index.md changed. Searched this note for the index builder, index versions and deletion of old ones: its one match points at the search index note for how q is answered. The note was not re-read."

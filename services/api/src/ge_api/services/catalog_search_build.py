@@ -64,7 +64,7 @@ logger = logging.getLogger(__name__)
 
 #: Rows handed to the writer at a time, so the event loop keeps heartbeating.
 _BATCH_ROWS = 1_000
-#: Versions kept: the newest, and the one a slow replica may still be fetching.
+#: Version rows kept: the newest, which is served, and the one before it.
 _VERSIONS_KEPT = 2
 #: A metadata line's name, which `search_text` carries and a search must not match.
 _LINE_NAME = re.compile(r"^[a-z_]+: ", re.MULTILINE)
@@ -447,7 +447,7 @@ async def publish_catalog_index(
     workspace: Path,
 ) -> str:
     """Build, store and announce one version with the Library's word sets from the same
-    snapshot, then drop versions past the newest two."""
+    snapshot, then drop the rows past the newest two; every version's file stays."""
     target = workspace / uuid4().hex
     try:
         async with sessionmaker() as session, session.begin():
@@ -480,16 +480,11 @@ async def publish_catalog_index(
                 .offset(_VERSIONS_KEPT)
             )
         )
+        # Only the rows go: the worker may not delete under the shared CAS's sha256/.
         await session.execute(
             sa.delete(CatalogSearchIndexVersion).where(
                 CatalogSearchIndexVersion.digest.in_(stale)
             )
         )
-    for digest in stale:
-        try:
-            await storage.delete(digest)
-        except Exception:
-            # The new version is live, so a retry here would only build another one.
-            logger.warning("could not delete old index %s", digest, exc_info=True)
     logger.info("catalog search index %s holds %d tasks", stored.digest, count)
     return stored.digest
