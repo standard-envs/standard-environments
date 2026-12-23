@@ -88,7 +88,7 @@ END $f$;
 -- Closes a job's login: it can't sign in and has no right left. The job's sessions end first, because an
 -- open transaction in which it changed its own password would hold this up for as long as the job likes.
 CREATE OR REPLACE FUNCTION t2s_shared.shut_job(job text) RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp SET lock_timeout = 0 AS $f$
 DECLARE login text := 't2s_job_' || job; held text;
 BEGIN
   IF job IS NULL OR job !~ '^[0-9a-f]{32}$' THEN
@@ -100,6 +100,9 @@ BEGIN
   END IF;
   PERFORM pg_stat_clear_snapshot();
   PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = login;
+  -- Measured on a scratch server on 2026-12-23, never met in use: a job that signs in again just here and changes
+  -- its own password holds this up for as long as it likes. An error means "not yet": call it again.
+  SET LOCAL lock_timeout = '1s';
   EXECUTE format('ALTER ROLE %I NOLOGIN PASSWORD NULL', login);
   FOR held IN SELECT rolname FROM pg_auth_members JOIN pg_roles r ON r.oid = roleid WHERE member = to_regrole(login) LOOP
     EXECUTE format('REVOKE %I FROM %I', held, login);
@@ -109,7 +112,7 @@ END $f$;
 -- Ends a closed login's sessions, which frees their locks, and drops it. False while a session is still there: it
 -- waits 5 s for each (57 ms was the longest seen, 2026-12-22). One it can't drop stays closed, with a warning.
 CREATE OR REPLACE FUNCTION t2s_shared.drop_job(job text) RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp SET lock_timeout = 0 AS $f$
 DECLARE login text := 't2s_job_' || job;
 BEGIN
   IF job IS NULL OR job !~ '^[0-9a-f]{32}$' THEN
@@ -173,7 +176,7 @@ END $f$;
 -- Removes a person: their jobs' logins, then everything they own and both roles. False if there is no
 -- such person. The person's own role goes first: it gave the other its rights.
 CREATE OR REPLACE FUNCTION t2s_shared.drop_owner(owner text) RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp SET createrole_self_grant = '' AS $f$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp SET createrole_self_grant = '' SET lock_timeout = 0 AS $f$
 DECLARE rows_role text := owner || '_rows'; name text;
 BEGIN
   IF owner IS NULL OR owner !~ '^t2s_[0-9a-f]{32}$' THEN

@@ -147,10 +147,10 @@ BEGIN
       't2s_maker is in t2s_jobs: admin, by cloudsqlsuperuser',
       'the database: CONNECT to t2s_jobs, by cloudsqlsuperuser']) WHERE jobs
     UNION ALL SELECT format(f, name, args, config) FROM (VALUES
-        ('drop_owner', 'pg_catalog.text', ', createrole_self_grant='),
+        ('drop_owner', 'pg_catalog.text', ', createrole_self_grant=, lock_timeout=0'),
         ('open_job', 'pg_catalog.text,pg_catalog.text,pg_catalog.text,timestamp with time zone', ', createrole_self_grant='),
-        ('shut_job', 'pg_catalog.text', ''),
-        ('drop_job', 'pg_catalog.text', '')) x(name, args, config), unnest(ARRAY[
+        ('shut_job', 'pg_catalog.text', ', lock_timeout=0'),
+        ('drop_job', 'pg_catalog.text', ', lock_timeout=0')) x(name, args, config), unnest(ARRAY[
       't2s_logins has a right on function t2s_shared.%1$s(%2$s)',
       't2s_shared holds function t2s_shared.%1$s(%2$s)',
       'function %1$s belongs to t2s_maker, runs as its owner, search_path=pg_catalog, pg_temp%3$s',

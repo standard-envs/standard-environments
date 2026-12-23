@@ -12,19 +12,20 @@ private repository. This root holds names only, and Deploy's log is public.
 | `ge-refinement-push`, Pub/Sub | call the service with job events |
 
 Every job runs as the same account and works on files an agent wrote, so that account can read no
-file, no table and no secret. `cloudsql.client` lets the proxy on its VM reach the server, where the
-account has no user. A job asks the service for its own run's access, with the identity token Google
-signs for its VM. The service checks with Batch that the VM is that job's and that the job hasn't
-ended. It then gives three things, for that job only: a key for the app's internal routes, a login on
-its owner's rows, and a storage token that creates files in the job's folder and reads its run's. The
-token can't be taken back, and lasts an hour at most.
+file, no table and no secret. `cloudsql.client`, for this one database server, lets the proxy on its
+VM reach it; the account has no user there. A job asks the service for its own run's access, with
+the identity token Google signs for its VM. The service checks with Batch that the VM is that job's
+and that the job hasn't ended. It then gives three things, for that job only: a key for the app's
+internal routes, a login on its owner's rows, and a storage token that creates files in the job's
+folder and reads its run's. The token can't be taken back, and lasts an hour at most.
 
 Nothing closes the login at the job's end yet (STA-1371). Until then it can sign in for as long as the
 job could have run, counted from its first ask, and the next job's start removes it after that.
 
 A hijacked job can still read and change all of its owner's rows, in all of that owner's workflows,
 until its login ends. Postgres shares its advisory locks across the database, so it can also hold up
-another person's work by taking a lock under their name, for as long.
+another person's work by taking a lock under their name, for as long. Nothing limits the connections
+of one job's login, so it can also use up the server's, which the app's own database shares.
 
 A file deleted from the bucket is gone at once, with no copy to restore.
 
@@ -104,7 +105,7 @@ The script lets the service call five functions in `t2s_shared`, and no job's lo
 |---|---|
 | `make_owner(owner)` | makes one person's role, `t2s_<32 hex digits>`, their schema, and `<owner>_rows`, the role their jobs work as |
 | `open_job(job, owner, verifier, until)` | makes one job's login, `t2s_job_<32 hex digits>`; asking again changes neither its password nor its end |
-| `shut_job(job)` | ends its sessions and takes away its password and rights |
+| `shut_job(job)` | ends its sessions and takes away its password and rights; it fails after 1 s when the job gets back in meanwhile, and can be called again |
 | `drop_job(job)` | frees what its sessions still held and drops it, in a transaction of its own after `shut_job` |
 | `drop_owner(owner)` | ends the person's jobs, then removes everything they have here; it fails when another job holds it up, and can be called again. Nothing calls it yet |
 

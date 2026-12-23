@@ -18,10 +18,10 @@ locals {
   worker_member = "serviceAccount:ge-batch-worker@${var.project_id}.iam.gserviceaccount.com"
 
   # A project role reaches all of its kind, so no files, images or secrets here; batch.jobsEditor has no
-  # narrower form (ADR-0086). A job's cloudsql.client only opens the way to the server: it has no user there.
+  # narrower form (ADR-0086).
   project_roles = {
     service = ["roles/batch.jobsEditor", "roles/cloudsql.client", "roles/cloudsql.instanceUser"]
-    job     = ["roles/batch.agentReporter", "roles/logging.logWriter", "roles/cloudsql.client"]
+    job     = ["roles/batch.agentReporter", "roles/logging.logWriter"]
   }
 }
 
@@ -36,6 +36,18 @@ resource "google_project_iam_member" "roles" {
   project  = var.project_id
   role     = each.value.role
   member   = local.members[each.value.key]
+}
+
+# The proxy on a job's VM needs this to reach the database server, where the account has no user. The project has
+# other servers, and a job works on files an agent wrote, so it reaches this one only.
+resource "google_project_iam_member" "job_reaches_the_database_server" {
+  project = var.project_id
+  role    = "roles/cloudsql.client"
+  member  = local.members["job"]
+  condition {
+    title      = "${var.cloud_sql_instance} only"
+    expression = "resource.name == \"projects/${var.project_id}/instances/${var.cloud_sql_instance}\" && resource.service == \"sqladmin.googleapis.com\""
+  }
 }
 
 resource "google_service_account_iam_member" "service_starts_jobs_as" {

@@ -47,3 +47,17 @@
   status: pass
   method: "Read the TB6 row against infra/refinement/main.tf, README.md and the login functions in grant_refinement.sql, and rows TM-40 and STA-1381 for a contradiction. The rest was not re-read."
   details: "TB6 says that nothing closes a job's login at the job's end yet, and how long it can sign in until then."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T13:52:45.315047Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section's paragraphs on the jobs' account and on connections against infra/refinement/main.tf, README.md and the login functions in grant_refinement.sql. The rest was not re-read."
+  details: "The jobs' account opens the way to ge-dev-pg alone, and nothing caps what one job's login may open there."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T13:52:45.315226Z"
+  kind: reread
+  status: pass
+  method: "Read the TB6 row against infra/refinement/main.tf, README.md and the login functions in grant_refinement.sql. The rest was not re-read."
+  details: "TB6 names one more thing a hijacked job can do: use up the database server's connections."
