@@ -714,3 +714,24 @@ it.each([
   expect(within(await refinedRow("nightly")).getByText(words)).toBeInTheDocument();
   expect(within(await row("built")).getByText(words)).toBeInTheDocument();
 });
+
+// Break: a plan with no way to it from its run, or a link to one no planner has started on.
+it("links each round whose planner has started to its plan", async () => {
+  app();
+  const at = (plan: string) => [stage("plan", 1, plan), stage("build", 2, "waiting"), stage("pull_request", 3, "waiting")];
+  service(doc({
+    runs: [record("nightly", { refined: true, refined_by: "loop", rounds: ["r1", "r2", "r3"], round: "r3" })],
+    rounds: [
+      round("r1", { status: "plan_failed", stages: at("failed"), created_at: ago(90) }),
+      round("r2", { status: "plan_queued", stages: at("waiting"), created_at: ago(60) }),
+      round("r3", { status: "planning", stages: at("running"), created_at: ago(30) }),
+    ],
+  }));
+  renderPage();
+  const nightly = await row("nightly");
+  const links = await within(nightly).findAllByRole("link", { name: "Open the plan" });
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    `/tasks/workflows/${WF}/rounds/r3`,
+    `/tasks/workflows/${WF}/rounds/r1`,
+  ]);
+});

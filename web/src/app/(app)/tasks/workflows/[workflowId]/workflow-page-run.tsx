@@ -9,7 +9,7 @@ import type { RefinementOutcomes, RefinementRound, RefinementRun, WorkflowRecord
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import { formatRelative } from "@/lib/utils";
 
-import { workflowRunHref } from "../workflow-addresses";
+import { workflowRoundHref, workflowRunHref } from "../workflow-addresses";
 import { RetryBuild, RunActions } from "./workflow-run-actions";
 
 /** The local dashboard's words for each graded event: one, many, and its column by seat. */
@@ -62,13 +62,16 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
       {record?.waiting ? <p className="text-[11px] text-muted">{reasonText(record.waiting, linked)}</p> : null}
       {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
       {record?.outcomes ? <Grades outcomes={record.outcomes} /> : null}
-      {newest ? <WorkflowRound round={newest} linked={linked}>{retry(newest)}</WorkflowRound> : null}
+      {newest ? <WorkflowRound round={newest} linked={linked}><PlanLink workflowId={run.workflow_id} round={newest} />{retry(newest)}</WorkflowRound> : null}
       {earlier.length > 0 ? (
         <details className="text-[11px]">
           <summary className="cursor-pointer text-muted">{counted(earlier.length, "earlier round")}</summary>
           <div className="mt-1 space-y-2">
             {earlier.map((round) => (
-              <WorkflowRound key={round.id} round={round} linked={linked} withStatus>{retry(round)}</WorkflowRound>
+              <WorkflowRound key={round.id} round={round} linked={linked} withStatus>
+                <PlanLink workflowId={run.workflow_id} round={round} />
+                {retry(round)}
+              </WorkflowRound>
             ))}
           </div>
         </details>
@@ -76,6 +79,18 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
       {/* Without records the page can't say what a press would do, so it offers none. */}
       {owned && records ? <RunActions userId={userId} run={run} record={record} /> : null}
     </li>
+  );
+}
+
+/** The way to a round's plan, once its planner has started. */
+function PlanLink({ workflowId, round }: { workflowId: string; round: RefinementRound }) {
+  // The service calls the step waiting until a planner starts.
+  const step = round.stages.find((stage) => stage.label === "plan");
+  if (!step || step.status === "waiting") return null;
+  return (
+    <div>
+      <Link className="button-secondary" href={workflowRoundHref(workflowId, round.id)}>Open the plan</Link>
+    </div>
   );
 }
 
