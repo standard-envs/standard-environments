@@ -668,7 +668,15 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   sent there; the parent's own call holds the task.
   A person's text line opens a Claude Code turn. Tool results, `isMeta` lines,
   compaction summaries, interrupt markers, local commands, command output and lines
-  with `promptSource: system` do not. A prompt queued before tracing came back
+  with `promptSource: system` do not. In workflow tracing (`ClaudeSessionProjector._emit_user`),
+  any emitted user record that `_opens_turn` rejects (`isCompactSummary`,
+  `promptSource == "system"`, blank stripped `_user_text`, or stripped `_user_text` starting
+  with `_NOT_TYPED`: `[Request interrupted by user`, `<bash-stdout>`, `<bash-stderr>`,
+  `<command-name>`, `<local-command-`, `<task-notification>`) becomes a `system` step with
+  its text kept, after any abort mark is placed on the flushed reply; `session_lines`,
+  `TracingPeriods`, turn starts, and Harbor live previews (`IncrementalClaudeCodeProjector`)
+  are unchanged, and the run page still starts a new turn on any `setup` step after agent
+  work (`web/src/modules/transcript-viewer/trajectory-turns.ts`). A prompt queued before tracing came back
   (`sentAtMs`) counts as typed while off, though Claude Code dates its line when it
   starts work on it. Codex logs seen so far give no such time. `task_started` opens a
   Codex turn, so a message typed during a turn does not. A sub-agent's prompt opens

@@ -435,6 +435,8 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
             self._flush_pending(steps)
             mark_aborted(steps[-1])
         super()._emit_user(event, text, steps)
+        if not _opens_turn(event):
+            steps[-1]["source"] = "system"
 
     def _consume_assistant(
         self, message: dict[str, Any], timestamp: object, steps: list[dict[str, Any]]
