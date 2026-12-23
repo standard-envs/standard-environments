@@ -42,11 +42,11 @@ function noticeOf(choice: CredentialChoice | undefined, offered: CliCredentials,
     const why = choice.problem === "choice_removed" ? "was removed" : `has expired or can't run ${cliName}`;
     return `This one ${why}. The next refinement won't start until you choose another.`;
   }
+  // With none listed there is nothing to choose, whatever the route says of the default (a CLI API proxy is not listed).
+  if (!offered.credentials.length) return `No sign-in or key for ${cliName}. Add one in Settings.`;
   switch (offered.default_problem) {
     case null:
       return null;
-    case "no_credential":
-      return `No sign-in or key for ${cliName}. Add one in Settings.`;
     case "credential_ambiguous":
       return `You have more than one for ${cliName}. Choose one here, or set a default in Settings.`;
     default:

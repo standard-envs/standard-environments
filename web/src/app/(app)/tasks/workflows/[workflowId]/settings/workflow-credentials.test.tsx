@@ -214,6 +214,19 @@ it("says there is no sign-in or key, with no empty select", async () => {
   expect(row.queryByRole("combobox")).toBeNull();
 });
 
+it.each([
+  ["nothing saved", [] as ReturnType<typeof choice>[]],
+  ["the planner's saved one removed", [choice("", "planner", TEAM, "choice_removed")]],
+])("does not say to choose one where none is listed, with %s", async (_, choices) => {
+  // What the route answers an owner whose only one is a CLI API proxy: it lists none and refuses that default.
+  app({ clis: [canRun("claude-code", [], { default_problem: "proxy_not_offered" })], choices });
+  renderPage();
+
+  const row = await signIns();
+  expect(row.getByText("No sign-in or key for Name of claude. Add one in Settings.")).toBeInTheDocument();
+  expect(row.queryByText(/Choose one here/)).toBeNull();
+});
+
 it("says to choose one when there are several and none is the default", async () => {
   app({
     clis: [canRun("claude-code", [WORK, TEAM], { default_id: null, default_problem: "credential_ambiguous" })],
