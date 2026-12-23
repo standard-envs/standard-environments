@@ -50,6 +50,9 @@ class BoundViewer:
     @property
     def role(self) -> Role:
         """A role of this kind; no read rule tells two roles of one kind apart."""
+        # A read rule that starts to treat LAB or DEV apart from a contributor fails
+        # `test_reused_sharing_statement_is_each_roles_own` and the verdict reuse test:
+        # both compare the reused SQL with SQL built for each role.
         return Role.ADMIN if self.is_admin else Role.CONTRIBUTOR
 
 
