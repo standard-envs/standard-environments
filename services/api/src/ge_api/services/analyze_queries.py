@@ -327,9 +327,8 @@ SELECT k.config, k.task, k.harness, k.kind, k.name, sum(k.n::numeric) AS calls,
     MEMBERS_FROM_ARRAYS,
 )
 
-#: Configuration × task × usage key: what the counted runs' earlier attempts spent, each
-#: once: the retried ones in the receipts the projector stores on each run's outcome and
-#: those launched again (`:again_trials`); one with no usage gives one row with no key.
+#: Configuration × task × usage key: what earlier attempts spent, each once: receipts of
+#: retried ones and `:again_trials`; one that recorded no usage gives a row with no key.
 RETRIED = (
     BASE
     + """

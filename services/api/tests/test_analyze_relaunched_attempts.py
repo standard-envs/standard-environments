@@ -16,10 +16,11 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.services import analyze_queries, analyze_stats
 from ge_api.services.analyze_relaunches import (
+    Access,
     Launch,
-    as_open,
     launched_again,
     launches,
+    run_access,
 )
 from ge_api.services.dataset_leaderboard import community_scope
 
@@ -27,9 +28,11 @@ ON_BOARD, OUTSIDE = UUID(int=1), UUID(int=2)
 COUNTED, FAILED, SECOND = (str(UUID(int=n)) for n in (11, 12, 13))
 START = datetime(2026, 12, 1, tzinfo=UTC)
 HOUR = timedelta(hours=1)
+OPEN = {run: Access(None) for run in (ON_BOARD, OUTSIDE)}
+ORG = UUID(int=9)
 #: The failed attempt ends as the counted run of the same task starts.
-LOST = Launch(("acme", "one"), OUTSIDE, "ana", START, START + HOUR)
-NEXT = Launch(("acme", "one"), ON_BOARD, "ana", START + HOUR, START + 2 * HOUR)
+LOST = Launch(("acme", "one"), 1, OUTSIDE, "ana", START, START + HOUR)
+NEXT = Launch(("acme", "one"), 1, ON_BOARD, "ana", START + HOUR, START + 2 * HOUR)
 
 
 async def _board(
@@ -38,13 +41,17 @@ async def _board(
     errored: list[tuple[str, str, list[str]]],
     *,
     runs: bool = True,
+    access: dict[UUID, Access] | None = None,
 ) -> dict[str, Any]:
-    """A board counting `COUNTED` in `ON_BOARD`, once *errored* was offered to it and
-    each attempt's launch was as *known* says."""
+    """A board counting `COUNTED` in `ON_BOARD`, once *errored* was offered to it, with
+    launches as *known* says and run groups open unless *access* says otherwise."""
     monkeypatch.setattr(
         analyze_stats, "_failed_attempts", AsyncMock(return_value=errored)
     )
     monkeypatch.setattr(analyze_stats, "launches", AsyncMock(return_value=known))
+    monkeypatch.setattr(
+        analyze_stats, "run_access", AsyncMock(return_value=access or OPEN)
+    )
     chosen: dict[str, Any] = {
         "configs": ["a"],
         "trials": [COUNTED],
@@ -110,25 +117,35 @@ async def test_a_failure_the_board_covers_counts_launched_again_or_not(
 @pytest.mark.parametrize(
     ("failed", "counted", "joins"),
     [
-        ({"closed": True}, {}, False),
-        ({"closed": True}, {"closed": True}, True),
-        ({}, {"closed": True}, True),
-        ({"organization": UUID(int=9)}, {}, False),
-        ({"organization": UUID(int=9)}, {"organization": UUID(int=9)}, True),
+        (Access(None, frozenset({"private"})), Access(None), False),
+        (
+            Access(None, frozenset({"review"})),
+            Access(None, frozenset({"review"})),
+            True,
+        ),
+        (Access(None), Access(None, frozenset({"private"})), True),
+        (
+            Access(None, frozenset({"owner", "private"})),
+            Access(None, frozenset({"review"})),
+            False,
+        ),
+        (Access(ORG), Access(None), False),
+        (Access(ORG), Access(ORG), True),
+        (Access(ORG, frozenset({"organization"})), Access(ORG), False),
     ],
 )
 async def test_a_board_keeps_every_reader_it_had(
     monkeypatch: pytest.MonkeyPatch,
-    failed: dict[str, Any],
-    counted: dict[str, Any],
+    failed: Access,
+    counted: Access,
     joins: bool,
 ) -> None:
     """A run group fewer people may read than the counted one never joins the board's
     runs, which would hide the board from the rest."""
-    known = {COUNTED: replace(NEXT, **counted), FAILED: replace(LOST, **failed)}
+    known = {COUNTED: NEXT, FAILED: LOST}
     offered = [("a", FAILED, [str(OUTSIDE), "job-f"])]
-    chosen = await _board(monkeypatch, known, offered)
-    assert as_open(known[FAILED], known[COUNTED]) is joins
+    access = {OUTSIDE: failed, ON_BOARD: counted}
+    chosen = await _board(monkeypatch, known, offered, access=access)
     assert (OUTSIDE in chosen["runs"]) is joins
     assert (FAILED in chosen["trials"]) is joins
 
@@ -148,6 +165,7 @@ async def test_only_the_run_groups_that_ran_it_again_get_the_failure(
     early = replace(NEXT, started_at=START - HOUR, finished_at=START)
     known = {COUNTED: NEXT, SECOND: early, FAILED: LOST}
     monkeypatch.setattr(analyze_stats, "launches", AsyncMock(return_value=known))
+    monkeypatch.setattr(analyze_stats, "run_access", AsyncMock(return_value=OPEN))
     chosen: dict[str, Any] = {
         "configs": ["a", "b"],
         "trials": [COUNTED, SECOND],
@@ -203,26 +221,59 @@ async def test_a_launch_is_read_from_the_run_that_spent_the_money() -> None:
     """The read takes the root attempt's times, its agent job's launcher and its run
     group, or the job itself outside one, and tells a regrade apart."""
     ran: list[Any] = []
-    row = (UUID(FAILED), "acme", "one", OUTSIDE, "ana", START, START + HOUR)
+    row = (UUID(FAILED), "acme", "one", 1, OUTSIDE, "ana", START, START + HOUR)
 
     async def execute(statement: Any) -> list[tuple[Any, ...]]:
-        """Keep the read and answer with one closed regrade."""
+        """Keep the read and answer with one regrade."""
         ran.append(statement)
-        return [(*row, True, True, UUID(int=9))]
+        return [(*row, True)]
 
     found = await launches(cast(Any, SimpleNamespace(execute=execute)), [FAILED])
-    assert found == {
-        FAILED: replace(LOST, regrade=True, closed=True, organization=UUID(int=9))
-    }
+    assert found == {FAILED: replace(LOST, regrade=True)}
     sql = " ".join(str(ran[0].compile(dialect=postgresql.dialect())).split())
     for wanted in (
         "launched_trial.trial_id = trial_outcomes.root_trial_id",
         "job_submissions.job_id = trial_outcomes.root_agent_job_id",
         "launched_trial.started_at, launched_trial.finished_at",
         "trial_outcomes.trial_id != trial_outcomes.root_trial_id",
-        "run_groups.owner_only IS true",
     ):
         assert wanted in sql, wanted
+
+
+async def test_a_run_groups_access_names_each_rule_that_closes_it() -> None:
+    """Private, unreviewed and closed to its organization are told apart, so a run
+    closed one way never stands for one closed another."""
+    ran: list[Any] = []
+
+    async def execute(statement: Any) -> list[tuple[Any, ...]]:
+        """Keep the read and answer with a group its organization cannot open."""
+        ran.append(statement)
+        return [(OUTSIDE, ORG, False, False, True, True)]
+
+    found = await run_access(cast(Any, SimpleNamespace(execute=execute)), {OUTSIDE})
+    assert found == {OUTSIDE: Access(ORG, frozenset({"review", "organization"}))}
+    columns = {c.name: str(c) for c in ran[0].selected_columns}
+    assert list(columns)[2:] == ["owner", "private", "review", "organization"]
+    whole = " ".join(str(ran[0].compile(dialect=postgresql.dialect())).split())
+    # `open_group` refuses a task the organization's members may not read.
+    assert "run_groups.organization_id IS NOT NULL AND NOT" in whole
+    assert "tasks.organization_id = run_groups.organization_id" in whole
+
+
+@pytest.mark.parametrize("outside", [True, False])
+async def test_a_failure_on_a_version_the_board_never_counted_is_not_relaunched(
+    monkeypatch: pytest.MonkeyPatch, outside: bool
+) -> None:
+    """A legacy group's rows name no version, so its failures come from any: one no
+    counted run used costs nothing, and does not join from another run."""
+    run = OUTSIDE if outside else ON_BOARD
+    known = {
+        COUNTED: replace(NEXT, run=ON_BOARD if outside else OUTSIDE),
+        FAILED: replace(LOST, version=2, run=run),
+    }
+    chosen = await _board(monkeypatch, known, [("a", FAILED, [str(run), "job-f"])])
+    assert chosen["meta"][0]["relaunched"] == []
+    assert (FAILED in chosen["trials"]) is not outside
 
 
 def test_the_retry_cost_takes_each_earlier_attempt_once() -> None:

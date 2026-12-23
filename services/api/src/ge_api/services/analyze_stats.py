@@ -117,6 +117,7 @@ from ge_api.services.analyze_relaunches import (
     as_open,
     launched_again,
     launches,
+    run_access,
 )
 from ge_api.services.analyze_sectors import board_sectors, labels_query
 from ge_api.services.analyze_statistics import (
@@ -565,8 +566,7 @@ async def _failed_attempts(
     session: AsyncSession, source: BoardSource, chosen: dict[str, Any]
 ) -> list[tuple[str, str, list[str]]]:
     """Errored attempts as (key, trial, [round pool, job]) for complete configurations
-    in admitted sampled task versions, from their included runs and, on a custom board,
-    from the source's other admitted runs, which `_add_attempts` tells apart."""
+    in admitted sampled task versions, from every run *source* admits."""
     if not chosen["digests"] or not chosen["runs"] or not chosen["tasks"]:
         return []
     if source.runs:
@@ -670,9 +670,8 @@ async def _failed_attempts(
 async def _add_attempts(
     session: AsyncSession, source: BoardSource, chosen: dict[str, Any]
 ) -> None:
-    """Add to a selection the attempts its rows errored on (`relaunched` names those
-    launched again, the only ones from a run the row counts nothing of), then those its
-    counted runs replaced on a retry, each under that run and named in `replaced`."""
+    """Add to a selection the attempts its rows errored on, naming those launched again
+    in `relaunched`, then those a retry replaced, named in `replaced`."""
     errored = await _failed_attempts(session, source, chosen)
     known = (
         await launches(
@@ -685,16 +684,31 @@ async def _add_attempts(
     for key, trial in zip(chosen["configs"], chosen["trials"], strict=True):
         if trial in known:
             samples[key].append(known[trial])
+    # A legacy group's rows name no version: only a counted one was launched again.
+    ran = {(by.task, by.version) for held in samples.values() for by in held}
+    again = {
+        (key, trial): {by.run for by in launched_again(failed, samples[key])}
+        for key, trial, _ in errored
+        if (failed := known.get(trial)) and (failed.task, failed.version) in ran
+    }
+    outside = {
+        (key, trial): UUID(run[0])
+        for key, trial, run in errored
+        if source.runs and run[0] not in chosen["row_runs"][key]
+    }
+    asked = {
+        r for at, run in outside.items() if again.get(at) for r in (run, *again[at])
+    }
+    access = await run_access(session, asked) if asked else {}
     relaunched: dict[str, list[str]] = defaultdict(list)
     runs = set(chosen["runs"])
     for key, trial, run in errored:
-        failed = known.get(trial)
-        later = launched_again(failed, samples[key]) if failed else []
-        if source.runs and run[0] not in chosen["row_runs"][key]:
-            if failed is None or not any(as_open(failed, by) for by in later):
+        later = again.get((key, trial), set())
+        if at := outside.get((key, trial)):
+            if not any(as_open(access[at], access[by]) for by in later):
                 continue
             # The board covers this run too, so its reader must be able to read it.
-            runs.add(UUID(run[0]))
+            runs.add(at)
         if later:
             relaunched[key].append(trial)
         chosen["configs"].append(key)
@@ -1249,6 +1263,8 @@ async def page_selection(
 ) -> dict[str, Any]:
     """`_document`'s selection over *viewer*'s page *items*, with the attempts the rows
     failed on or replaced, so a task a row only failed on is still a counted task."""
+    # Review (no `admitted_runs` here) does not hold: only a model setup's rows reach
+    # this, and a setup has neither a run list nor partitions; `_document` agrees.
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, viewer),
         runs=True,
@@ -2783,8 +2799,7 @@ USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
 #: one predates complete-only ranking (2026-11-06) or the shared-task points (STA-1223).
 FRONTIER_FIELDS = ("complete", "points")
 #: The fields the current build writes into every configuration; a board without them
-#: left out the attempts a retry replaced (STA-1226) or the cost of those launched
-#: again (STA-1518), and is rebuilt once.
+#: left out attempts a retry (STA-1226) or a new launch (STA-1518) followed: built once.
 CONFIGURATION_FIELDS = ("replaced", "relaunched")
 #: The key the current build writes into every stored page; a group page without it may
 #: list tasks and evidence in id order, and is rebuilt once.

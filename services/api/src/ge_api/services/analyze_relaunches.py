@@ -13,23 +13,35 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import JobSubmission, RunGroup, Trial, TrialOutcome
-from ge_api.services.benchmark_access import private_group, unapproved_group
+from ge_api.services.benchmark_access import (
+    open_group,
+    private_group,
+    unapproved_group,
+)
 from ge_api.services.run_group_membership import group_job_membership
 
 
 @dataclass(frozen=True, slots=True)
 class Launch:
-    """One attempt's agent run: its task family, its run group (its job outside one),
-    who launched it, when, and what limits who may read that run group."""
+    """One attempt's agent run: its task family and version, its run group (its job
+    outside one), who launched it and when."""
 
     task: tuple[str, str]
+    version: int
     run: UUID
     person: str
     started_at: datetime | None
     finished_at: datetime | None
     regrade: bool = False
-    closed: bool = False
-    organization: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Access:
+    """What limits who may read a run group: its organization, and each rule that closes
+    it to someone."""
+
+    organization: UUID | None
+    closed: frozenset[str] = frozenset()
 
 
 def launched_again(failed: Launch, counted: Iterable[Launch]) -> list[Launch]:
@@ -49,11 +61,11 @@ def launched_again(failed: Launch, counted: Iterable[Launch]) -> list[Launch]:
     ]
 
 
-def as_open(failed: Launch, counted: Launch) -> bool:
-    """Whether everyone who may read *counted*'s run group may read *failed*'s, so
-    adding it to a board hides that board from none of its readers."""
-    return (counted.closed or not failed.closed) and (
-        failed.organization == counted.organization
+def as_open(failed: Access, counted: Access) -> bool:
+    """Whether everyone who may read the *counted* run group may read the *failed* one,
+    so adding it to a board hides that board from none of its readers."""
+    return (
+        failed.organization == counted.organization and failed.closed <= counted.closed
     )
 
 
@@ -69,21 +81,40 @@ async def launches(session: AsyncSession, trials: Iterable[str]) -> dict[str, La
             TrialOutcome.trial_id,
             TrialOutcome.task_org,
             TrialOutcome.task_name,
+            TrialOutcome.task_version,
             sa.func.coalesce(member.c.group_id, JobSubmission.job_id),
             JobSubmission.submitted_by,
             root.started_at,
             root.finished_at,
             TrialOutcome.trial_id != TrialOutcome.root_trial_id,
-            sa.func.coalesce(sa.or_(private_group(), unapproved_group()), False),
-            RunGroup.organization_id,
         )
         .join(root, root.trial_id == TrialOutcome.root_trial_id)
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.root_agent_job_id)
         .outerjoin(member, member.c.job_id == JobSubmission.job_id)
-        .outerjoin(RunGroup, RunGroup.group_id == member.c.group_id)
         .where(wanted)
     )
+    return {str(trial): Launch((org, name), *rest) for trial, org, name, *rest in rows}
+
+
+async def run_access(session: AsyncSession, runs: Iterable[UUID]) -> dict[UUID, Access]:
+    """The `Access` of each run group among *runs*."""
+    rules = {
+        "owner": RunGroup.owner_only,
+        "private": private_group(),
+        "review": unapproved_group(),
+        "organization": sa.and_(RunGroup.organization_id.is_not(None), ~open_group()),
+    }
+    rows = await session.execute(
+        sa.select(
+            RunGroup.group_id,
+            RunGroup.organization_id,
+            *(rule.label(name) for name, rule in rules.items()),
+        ).where(RunGroup.group_id == sa.any_(uuid_array(runs)))
+    )
     return {
-        str(trial): Launch((org, name), run, person, *rest)
-        for trial, org, name, run, person, *rest in rows
+        run: Access(
+            organization,
+            frozenset(name for name, shut in zip(rules, held, strict=True) if shut),
+        )
+        for run, organization, *held in rows
     }

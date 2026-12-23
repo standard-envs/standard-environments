@@ -3761,7 +3761,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **A failed attempt launched again as a new run counts in the retry cost and in Trial outcomes (STA-1518).**
   `analyze_relaunches.launched_again` is the one rule. An errored attempt was launched again when a run
   the configuration counts has the same task family and the same launcher (`submitted_by`), is in another
-  run group (another job, outside one), and started at or after the moment the failed attempt ended. A
+  run group (another job, outside one), and started at or after the moment the failed attempt ended. The
+  failure must also have run a task version (`trial_outcomes.task_version`) some counted run of the board used, which
+  a legacy group's versionless rows do not check themselves. A
   regrade ran no agent and an attempt with no end time has no order, so neither qualifies. Each such
   attempt is named in `relaunched`, and `RETRIED` adds its spend, whoever caused the failure. The cost
   therefore includes attempts lost to grading and account trouble.
@@ -3772,8 +3774,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   Two limits keep a run out of a board. `BoardSource.admitted_runs` holds the runs a Standard group's saved
   run list and partition admit (`group_page`; on the legacy group, the runs it resolved), so a run off the
   list or in a sibling partition adds nothing; a model setup has neither. And `as_open` leaves out a run group in another organization than the
-  counted run's, or one that is owner-only, a draft or awaiting security review when the counted one is
-  not, since the board is refused whole to a viewer who cannot read all of it (below).
+  counted run's, or one closed in a way the counted one is not, since the board is refused whole to a
+  viewer who cannot read all of it (below). `run_access` reads the ways, only for the run groups in
+  question: owner-only, private (owner-only or a draft), awaiting security review, and not open to its organization (`open_group`).
   A regrade that failed or was void leaves `OUTCOMES` on every lane; one that scored stays.
 - **An attempt a retry replaced changes only the failure figures too (STA-1226).** The rounds
   leave it out, so `_add_attempts` adds it after the errored attempts, on every lane, for custom
