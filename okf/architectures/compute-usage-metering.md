@@ -100,11 +100,6 @@ covers:
   - "web/src/app/(app)/settings/compute-usage.test.tsx"
   - "web/src/lib/compute-feature-label.ts"
   - "web/src/lib/compute-feature-label.test.ts"
-  - "web/src/data/charges-client.ts"
-  - "web/src/data/charges-hooks.ts"
-  - "web/src/data/charges-hooks.test.tsx"
-  - "web/src/app/(app)/settings/charges.tsx"
-  - "web/src/app/(app)/settings/charges.test.tsx"
   - "web/src/data/compute-usage-client.ts"
   - "web/src/data/compute-usage-client.test.ts"
   - "web/src/data/compute-usage-hooks.ts"
@@ -645,8 +640,8 @@ Existing closes are preserved, including a provider report that the execution ne
 
 Since 2026-12-08 an account can read what it is charged, and an owner of a shared organization
 what that organization is charged. Neither is sent our cost or the markup
-([ADR-0020](../adrs/adr-0020-accounts-see-charges-not-cost.md)). No payment is taken. Settings → Charges shows the account
-and shared organization charges by month.
+([ADR-0020](../adrs/adr-0020-accounts-see-charges-not-cost.md)). No payment is taken. This repository has no page
+for them since STA-1061 slice 1.1: a public-only build's accounts read them through the API.
 
 `charge_cents` (`ge_core/metering/charges.py`) is the one rule for an attempt: the charge rate
 fixed at its launch, times the seconds it ran, in whole cents. It gives no charge to an attempt
@@ -706,13 +701,13 @@ the charge of its finished attempts. An attempt with no organization is under `p
 | a month's runs, of either | `charges.runs` | `GET /charges/runs` |
 | live in-flight cents for active runs | — (server-only, ADR-0020) | `GET /charges/in-flight` |
 
-Since STA-931 ([ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), migration `f3a8c6d21e94` also maintains a server-only `compute_usage_active` table (never replicated to Zero) holding currently open attempts, updated by `AFTER INSERT` triggers on `compute_usage_attempts`, `compute_usage_starts` (filling `running_at` while open), and `compute_usage_closes` (deleting closed attempts). `running_charge_cents` (`ge_core/metering/charges.py`) evaluates each active attempt's fixed `charge_micros_per_second` against elapsed running time using `estimate_from_rate` (returning `0` while queued with `running_at IS NULL`, unpriced, or before `CHARGES_FROM`, and applying Compute Engine's 60-second minimum once running). The prepaid launch gate calls `in_flight_charges` with `launched_from`, which reads only attempts with `started_at` at or after it. `GET /charges/in-flight` (optional `organization_id` owner-checked via `_check_owner`, optional Pacific `BILL_DAY` `month`) returns integer cents only (`as_of`, `total_in_flight_cents`, `by_feature_cents`, `by_person_cents` for org owners, and `by_run`), and the three REST charge routes include `in_flight_cents: int = 0` whenever charge rows are present. On Settings → Charges, `useInFlightCharges` skips fetching when `running === 0` and refreshes only on mount, scope/month switch, Zero `running`/`runs`/`chargeCents` transitions, or the manual **Refresh** button (zero timers or polling), showing live `In flight` amounts in Monthly total, Kinds of work, People, and Running rows of Runs.
+Since STA-931 ([ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), migration `f3a8c6d21e94` also maintains a server-only `compute_usage_active` table (never replicated to Zero) holding currently open attempts, updated by `AFTER INSERT` triggers on `compute_usage_attempts`, `compute_usage_starts` (filling `running_at` while open), and `compute_usage_closes` (deleting closed attempts). `running_charge_cents` (`ge_core/metering/charges.py`) evaluates each active attempt's fixed `charge_micros_per_second` against elapsed running time using `estimate_from_rate` (returning `0` while queued with `running_at IS NULL`, unpriced, or before `CHARGES_FROM`, and applying Compute Engine's 60-second minimum once running). The prepaid launch gate calls `in_flight_charges` with `launched_from`, which reads only attempts with `started_at` at or after it. `GET /charges/in-flight` (optional `organization_id` owner-checked via `_check_owner`, optional Pacific `BILL_DAY` `month`) returns integer cents only (`as_of`, `total_in_flight_cents`, `by_feature_cents`, `by_person_cents` for org owners, and `by_run`), and the three REST charge routes include `in_flight_cents: int = 0` whenever charge rows are present.
 
 The organization reads are for its current owners. REST answers 404 to someone not in it, and 403
 to a plain member and for a personal or the internal organization. Zero sends those viewers no
 rows, and takes an owner's rows away when they are removed.
 
-Settings → Charges defaults to the viewer’s own charges and newest month with runs, and displays a Balance card (`balance-card.tsx`, `STA-951`) at the top for the viewer's owned `personal` organization under My charges or the selected owned `shared` organization under Scope (live via Zero `charges.balance` with REST fallback and Stripe Checkout top-up + one-shot return confirm, which refreshes the REST balance on a completed result even if the page has unmounted and shows its notice only while mounted). Current owners of shared organizations can select their organization; that scope shows totals by person as well as kind of work. Each month lists the total, run and running counts, then runs newest first, optionally filtered by person or feature, 50 per page: `PAGE_SIZE` in `routers/charges.py` and the browser's `CHARGE_PAGE_SIZE` are held equal by `test_the_browser_uses_the_api_charge_runs_page_size`, so Zero and REST pages list the same runs. The page sums cents from the charge-only reads. A running run can have a nonzero charge, and a charged run can be zero. Both Settings billing pages use `computeFeatureLabel` for feature labels, retaining unrecognized ids and using raw ids for filters. All lanes represented in the charge tables use the same display; launches before the cutoff are absent. Zero answers first, with REST fallback when it cannot. Losing ownership removes the scope once the organizations list settles without it; while that read is pending or failed the page shows the viewer's own charges and keeps the choice for when the list returns.
+This repository has no Settings → Charges page since STA-1061 slice 1.1: a public-only build shows accounts no charges page, while the charge-only API reads and Zero queries above stay. `GET /charges/runs` answers a month's runs newest first, 50 per page (`PAGE_SIZE` in `routers/charges.py`), optionally narrowed to one person or feature. A running run can have a nonzero charge, and a charged run can be zero; launches before the cutoff are absent. Settings → Compute usage labels features with `computeFeatureLabel`, retaining unrecognized ids and using raw ids for filters.
 
 The enabled worker sums those same charge totals by organization during the view
 rebuild. When the total exceeds `GE_WORKER_SPEND_ALERT_USD` (default $100), it

@@ -63,11 +63,8 @@ it("links the Plugins tiles, or one plugin's own settings page", () => {
   expect(pluginSettingsHref("alert-triage")).toBe("/settings?section=plugins&plugin=alert-triage");
 });
 
-it("makes Charges accessible from Settings to read-only accounts", () => {
-  expect(settingsSectionFrom("charges")).toBe("charges");
-  const section = SETTINGS_SECTIONS.find((each) => String(each.id) === "charges");
-  expect(section).toBeDefined();
-  expect(sectionVisibleTo(section!.audience, { isAdmin: false, isOwner: false, canWrite: false })).toBe(true);
+it("opens Credentials for an old link to Charges, which public no longer registers", () => {
+  expect(settingsSectionFrom("charges")).toBe("credentials");
 });
 
 it("keeps unique core section ids and composes extra sections without changing public defaults", /** Verify core uniqueness, extra section lookup, href round-trip, and public absence. */ () => {
@@ -114,7 +111,7 @@ it("places extensions before a core tab in registration order and appends unposi
 
 it("keeps the remaining Settings order while core works without optional panels", () => {
   expect(SETTINGS_SECTIONS.map((section) => section.id)).toEqual([
-    "profile", "credentials", "api-keys", "repositories", "charges",
+    "profile", "credentials", "api-keys", "repositories",
     "task-orgs", "dataset-imports", "failed-runs", "plugins", "compute-usage", "activity",
   ]);
   expect(composeSettingsSections([]).map((section) => section.id)).toEqual([
