@@ -866,6 +866,9 @@ def _run_deploy_step(
     script.write_text(last_release)
     script.chmod(0o755)
     (repo / "scripts/deploy_decide.py").write_text("")
+    retry = repo / "scripts/retry_network.sh"
+    retry.write_text((ROOT / "scripts/retry_network.sh").read_text())
+    retry.chmod(0o755)
     binaries = tmp_path / "bin"
     binaries.mkdir(exist_ok=True)
     for binary, text in (("uv", UV_STUB), ("gh", TICK_COMMIT_STUB)):

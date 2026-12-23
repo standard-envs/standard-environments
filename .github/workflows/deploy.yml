@@ -76,7 +76,8 @@ jobs:
           if [[ "$TICK" == true ]]; then
             # Review (pre-push), shown not a defect: a missing artifact fails here, since the
             # title names main's tip, which may be unbuilt. The next tick ships it.
-            gh run download "$MIGRATE_RUN" -R "$GITHUB_REPOSITORY" -n tick-commit -D "$RUNNER_TEMP/tick"
+            scripts/retry_network.sh gh run download "$MIGRATE_RUN" -R "$GITHUB_REPOSITORY" \
+              -n tick-commit -D "$RUNNER_TEMP/tick"
             HEAD_SHA="$(<"$RUNNER_TEMP/tick/tick-commit")"
           fi
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Migrate run names no commit: $TITLE" >&2; exit 1; }
