@@ -85,9 +85,10 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
    pairing whole, as `publicSelection` does.
 8. **The page asks for the later parts when a card that needs them comes within 1,300 px of
    the screen.** Those are the two By task cards, Tools called and the tasks under Where to look;
-   until then each shows one loading line. Since STA-1506 so is a ranking card on a board with
-   sectors, when the build stores no sector cells of its measure: its bars are drawn, and the line
-   stands where its sector chips go. The By task cards are in a closed fold, which asks once opened. The distance is in pixels, not screen heights, so a
+   until then each shows one loading line. Since STA-1506 both By task cards are in a closed fold,
+   which asks once opened. A ranking card on a board with sectors asks too, when the build stores
+   no sector cells of its measure: its bars are drawn, and the line stands where its sector chips
+   go. The distance is in pixels, not screen heights, so a
    taller window asks no further ahead. A page that has drawn a board's values asks for the
    next build's at once, and keeps the old board on screen until they match. Later parts that
    are missing or do not match for 3 seconds send the page to the REST board, reported as a
@@ -98,8 +99,8 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
    `foldedAxis` takes the mean or median the registry's `config_aggregate` names. It works out a
    term only where the values cover what the stored counts say, so a value kept from a reader
    leaves no figure rather than a wrong one. A measure whose stored cells hold their aggregate,
-   and every figure over the whole board, is read as stored. A test on each side holds the two workings to one file,
-   `sector-folds.json`.
+   and every figure over the whole board, is read as stored. A test on each side holds the two
+   workings to one file, `sector-folds.json`.
 
 No migration and no publication change: the parts table takes any part name, and its
 published columns are the same.
