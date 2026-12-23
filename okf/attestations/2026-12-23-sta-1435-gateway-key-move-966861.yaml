@@ -1,0 +1,112 @@
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1435-gateway-key-move"
+  at: "2026-12-23T00:44:58.082294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for PluginRunUnavailable, activate_gateway, GatewayActivation, SeatActivation, plugin_gateway_route, _reprice and ge_worker.plugin_runs, and read the five passages that match. None says which file the moved code is in, so all stay true. The notes were not read otherwise."
+  details: "The gateway key activation moves from ge_worker/plugin_runs.py to ge_api/services/gateway_activation.py; its behavior is unchanged."
