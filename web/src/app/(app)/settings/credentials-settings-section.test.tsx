@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 
@@ -74,4 +74,73 @@ it.each(markCases("settings-credentials"))("sends $marks page_load with $state",
   await MARK_STATES[state]!();
   if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);
+});
+
+it("renders audience-gated extension panels below core content and outside loading/error states without changing empty markup", /** Verify extension slot gating, failure/loading persistence, and unchanged core markup when empty. */ async () => {
+  vault.state = answered();
+  const baseline = render(<CredentialsSettingsSection />);
+  const emptyMarkup = baseline.container.innerHTML;
+  baseline.unmount();
+
+  const ownerRender = vi.fn(/** Render synthetic owner panel. */ () => <p>owner extension panel</p>);
+  const allRender = vi.fn(/** Render synthetic general panel. */ () => <p>general extension panel</p>);
+  let currentIdentityStore: typeof import("@/lib/identity-store") | undefined;
+
+  try {
+    vi.resetModules();
+    vi.doMock("./credentials-extensions", /** Inject one owner-only panel. */ () => ({
+      EXTRA_CREDENTIAL_PANELS: [{ id: "ext-owner", audience: "owner", render: ownerRender }],
+    }));
+    currentIdentityStore = await import("@/lib/identity-store");
+    const { CredentialsSettingsSection: OwnerOnlySection } = await import("./credentials-settings-section");
+    act(() => currentIdentityStore!.setIdentity(currentIdentityStore!.PRESETS.dev));
+    const hiddenView = render(<OwnerOnlySection />);
+    expect(hiddenView.container.innerHTML).toBe(emptyMarkup);
+    expect(ownerRender).not.toHaveBeenCalled();
+    hiddenView.unmount();
+
+    vi.resetModules();
+    vi.doMock("./credentials-extensions", /** Inject owner and general panels. */ () => ({
+      EXTRA_CREDENTIAL_PANELS: [
+        { id: "ext-owner", audience: "owner", render: ownerRender },
+        { id: "ext-all", audience: "all", render: allRender },
+      ],
+    }));
+    currentIdentityStore = await import("@/lib/identity-store");
+    const { CredentialsSettingsSection: MixedSection } = await import("./credentials-settings-section");
+
+    act(() => currentIdentityStore!.setIdentity(currentIdentityStore!.PRESETS.dev));
+    const devView = render(<MixedSection />);
+    expect(screen.queryByText("owner extension panel")).toBeNull();
+    expect(screen.getByText("general extension panel")).toBeInTheDocument();
+    expect(ownerRender).not.toHaveBeenCalled();
+    devView.unmount();
+
+    act(() => currentIdentityStore!.setIdentity(currentIdentityStore!.PRESETS.admin));
+    const adminView = render(<MixedSection />);
+    const core = screen.getByText("credential modules");
+    const ownerPanel = screen.getByText("owner extension panel");
+    const allPanel = screen.getByText("general extension panel");
+    expect(core.compareDocumentPosition(ownerPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(core.compareDocumentPosition(allPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    adminView.unmount();
+
+    vault.state = answered({ error: new Error("Server error") });
+    const errorView = render(<MixedSection />);
+    expect(screen.getByText(/Failed to load credentials/)).toBeInTheDocument();
+    expect(screen.getByText("owner extension panel")).toBeInTheDocument();
+    expect(screen.getByText("general extension panel")).toBeInTheDocument();
+    errorView.unmount();
+
+    vault.state = answered({ isLoading: true });
+    const loadingView = render(<MixedSection />);
+    expect(screen.getByText("loading credentials…")).toBeInTheDocument();
+    expect(screen.getByText("owner extension panel")).toBeInTheDocument();
+    expect(screen.getByText("general extension panel")).toBeInTheDocument();
+    loadingView.unmount();
+  } finally {
+    currentIdentityStore?.setIdentity(currentIdentityStore.PRESETS.contributor);
+    vi.doUnmock("./credentials-extensions");
+    vi.resetModules();
+  }
 });

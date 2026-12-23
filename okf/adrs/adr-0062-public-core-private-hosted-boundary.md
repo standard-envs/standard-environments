@@ -160,9 +160,9 @@ running product or its data.
 
    Web and Zero build-time seams (STA-1046) keep core definitions in place and pair each
    surface with an extension module (`settings-extensions.ts`,
-   `settings-surface-extensions.tsx`, `tasks-extensions.ts`,
-   `tasks-surface-extensions.tsx`, `nav-extensions.ts`, `schema-extensions.ts`,
-   `queries-extensions.ts`, `publication-extensions.ts`) and pure compose helpers
+   `settings-surface-extensions.tsx`, `credentials-extensions.tsx`,
+   `tasks-extensions.ts`, `tasks-surface-extensions.tsx`, `nav-extensions.ts`,
+   `schema-extensions.ts`, `queries-extensions.ts`, `publication-extensions.ts`) and pure compose helpers
    (`composeSettingsSections`, `composeSectionBodies`, `composeTasksSections`,
    `verifyTasksSectionBodies`, `composeNav`, `buildProxyMatcher`,
    `composeSchema`, `defineValidatedQuery`, `composeQueries`, `publicationDocument` options,
