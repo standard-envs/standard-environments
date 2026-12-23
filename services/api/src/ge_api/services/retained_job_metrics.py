@@ -18,6 +18,7 @@ from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.team_evidence import result_team_seats
 from ge_core.harbor.trajectory_metrics import (
+    MISSING_INVENTORY,
     RETAINED_METRICS_KEY,
     combine_summaries,
     harness_estimate_total,
@@ -205,29 +206,42 @@ def _known_trial_cost(
     return None
 
 
+def _no_lower(
+    cost: float, source: CostMeasurementSource | None, at_least: float
+) -> tuple[float, CostMeasurementSource | None]:
+    """*cost* and its source, or Harbor's when *at_least*, already recorded, is more."""
+    if at_least > cost:
+        return at_least, CostMeasurementSource.HARBOR_CONTEXT
+    return cost, source
+
+
 def _partial_trial_cost_values(
     rows: Sequence[tuple[Any, float | None, CostMeasurementSource | None]],
     expected_trials: int,
+    at_least: float = 0,
 ) -> dict[str, Any]:
-    """Record a measured subtotal while keeping the job's coverage partial."""
+    """Record a measured subtotal, no lower than *at_least*, while keeping the job's
+    coverage partial."""
     measured = [
         measurement
         for summary, cost, source in rows
         if (measurement := _known_trial_cost(summary, cost, source)) is not None
     ]
-    subtotal = metric_sum([cost for cost, _ in measured])
-    if subtotal is None or subtotal <= 0:
+    subtotal, subtotal_source = _no_lower(
+        metric_sum([cost for cost, _ in measured]) or 0,
+        summed_cost_source(source for _, source in measured),
+        at_least,
+    )
+    if subtotal <= 0:
         return {}
-    summary = combine_trial_summaries([row[0] for row in rows], expected_trials) or {
-        "total_trajectories": 0,
-        "observed_trajectories": 0,
-        "missing_trajectory_inventory": True,
-    }
+    summary = combine_trial_summaries(
+        [row[0] for row in rows], expected_trials
+    ) or dict(MISSING_INVENTORY)
     summary.pop("recorded_cost_scope", None)
     summary["known_cost_usd"] = subtotal
     return {
         "cost_usd": subtotal,
-        "cost_measurement_source": summed_cost_source(source for _, source in measured),
+        "cost_measurement_source": subtotal_source,
         "harbor_payload": patched(
             Job.harbor_payload,
             {PARTIAL_TRIAL_COST_KEY: True, RETAINED_METRICS_KEY: summary},
@@ -255,13 +269,17 @@ async def project_retained_job_metrics(
     gateway_usage: GatewayUsage | None,
     harbor_replay_costs: Mapping[UUID, tuple[float, bool] | None],
     previous_partial_trial_cost: bool = False,
+    team_costs: Mapping[UUID, float | None] | None = None,
 ) -> None:
-    """Reconcile retained Job projections while preserving recorded currency."""
+    """Reconcile retained Job projections while preserving recorded currency.
+    `team_costs` is what each team trial recorded, which may leave seats out."""
     previous_metered_zero = (
         previous_cost == 0
         and previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
     )
-    reconcile_metered_zero = previous_metered_zero or previous_partial_trial_cost
+    reconcile_metered_zero = previous_metered_zero or (
+        previous_partial_trial_cost and not team_costs
+    )
     gateway_cost = (
         atif_number({"cost": gateway_usage.spend_usd}, "cost")
         if gateway_usage is not None
@@ -398,9 +416,20 @@ async def project_retained_job_metrics(
                         )
                         else None
                     )
+                at_least = 0.0
+                if team_costs and (
+                    recorded_cost is None
+                    or recorded_source
+                    is not CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                ):
+                    # A team's recorded cost may miss seats: a floor, never the total.
+                    at_least = recorded_cost or 0
+                    if previous_partial_trial_cost:
+                        at_least = max(at_least, previous_cost or 0)
+                    recorded_cost = None
                 if (
                     gateway_cost is not None
-                    and gateway_cost > 0
+                    and gateway_cost > at_least
                     and (
                         recorded_cost is None
                         or recorded_cost == 0
@@ -463,11 +492,25 @@ async def project_retained_job_metrics(
                 ):
                     aggregate_values["cost_usd"] = recorded_cost
                     aggregate_values["cost_measurement_source"] = recorded_source
-                if reconcile_metered_zero and aggregate_values["cost_usd"] is None:
+                if (total := aggregate_values["cost_usd"]) is not None:
+                    (
+                        aggregate_values["cost_usd"],
+                        aggregate_values["cost_measurement_source"],
+                    ) = _no_lower(
+                        total, aggregate_values["cost_measurement_source"], at_least
+                    )
+                # A team run with a trial that recorded nothing stores no cost, so the
+                # retry limit still counts its estimate, not a smaller known amount.
+                elif (
+                    reconcile_metered_zero
+                    or at_least
+                    or (team_costs and None not in team_costs.values())
+                ):
                     aggregate_values.update(
                         _partial_trial_cost_values(
                             [(row[0], row[4], row[5]) for row in retained_trials],
                             expected_trials,
+                            at_least,
                         )
                     )
                 await session.execute(
@@ -524,7 +567,19 @@ async def project_retained_job_metrics(
                 sa.update(Job).where(Job.job_id == job_id).values(**values)
             )
             return
-    if reconcile_metered_zero and (reported_cost is None or reported_cost == 0):
+    metered = (
+        previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        and not previous_partial_trial_cost
+        and (previous_cost or 0) > (reported_cost or 0)
+    )
+    recorded_team = (
+        bool(team_costs)
+        and not metered
+        and (reported_cost is not None or previous_cost is not None)
+    )
+    if recorded_team or (
+        reconcile_metered_zero and (reported_cost is None or reported_cost == 0)
+    ):
         rows = (
             await session.execute(
                 sa.select(
@@ -534,13 +589,27 @@ async def project_retained_job_metrics(
                 ).where(Trial.job_id == job_id)
             )
         ).all()
-        values = _partial_trial_cost_values(
-            [(summary, cost, source) for summary, cost, source in rows], expected_trials
-        )
+        at_least = max(reported_cost or 0, previous_cost or 0) if recorded_team else 0
+        costs = [cost for _, cost, _ in rows]
+        if recorded_team and len(rows) == expected_trials and None not in costs:
+            total, total_source = _no_lower(
+                metric_sum(costs) or 0,
+                summed_cost_source(source for _, _, source in rows),
+                at_least,
+            )
+            values = {"cost_usd": total, "cost_measurement_source": total_source}
+        else:
+            values = _partial_trial_cost_values(
+                [(summary, cost, source) for summary, cost, source in rows],
+                expected_trials,
+                at_least,
+            )
         if not values:
             values = {
-                "cost_usd": 0.0,
-                "cost_measurement_source": CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+                "cost_usd": 0.0 if reconcile_metered_zero else None,
+                "cost_measurement_source": CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                if reconcile_metered_zero
+                else None,
             }
         await session.execute(
             sa.update(Job).where(Job.job_id == job_id).values(**values)

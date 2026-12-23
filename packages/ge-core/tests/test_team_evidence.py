@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from ge_core.harbor.team_evidence import (
     PlannedSeatSpec,
     TeamMemberEvidence,
@@ -669,3 +671,38 @@ def test_parse_team_evidence_sets_has_artifact_evidence_only_for_hub_or_traces(
         "{truncated json", encoding="utf-8"
     )
     assert parse_team_evidence(bad_trace_dir, payload).has_artifact_evidence is False
+
+
+@pytest.mark.parametrize(
+    ("unpriced", "calls", "covers", "untraced"),
+    [
+        (0, {"orchestrator": 2}, True, 0),
+        (0, {}, True, 0),
+        (1, {"orchestrator": 2}, False, 0),
+        (None, {"orchestrator": 2}, False, 0),
+        (0, {"orchestrator": 0, "agent1": 2}, False, 1),
+        (0, {"agent1": 2}, False, 1),
+    ],
+    ids=["priced", "no-seats", "unpriced", "unsaid", "uncounted-seat", "absent-seat"],
+)
+def test_a_hub_total_covers_a_trial_only_when_every_call_is_priced(
+    tmp_path: Path,
+    unpriced: int | None,
+    calls: dict[str, int],
+    covers: bool,
+    untraced: int,
+) -> None:
+    """A seat that signs in by itself never passes the hub, so its calls are missing."""
+    total = {"requests": 2, "usd": 0.1, "unpriced": unpriced}
+    agents = {seat: {"requests": n, "usd": 0.1} for seat, n in calls.items()}
+    _write_json(
+        tmp_path / "agent" / "hub" / "usage.json", {"total": total, "agents": agents}
+    )
+    _write_json(
+        tmp_path / "agent" / "orchestrator" / "trajectory.json",
+        _trajectory("orchestrator", cli="claude-code", model="claude-opus-5-5"),
+    )
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert usage.covers_trial is covers
+    assert usage.untraced_seats == untraced

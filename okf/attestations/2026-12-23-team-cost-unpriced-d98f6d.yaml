@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T14:05:33.429169Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Hosted team-harness evidence, rubric revisions, and withheld grades' section in full. Checked its trace-seat, hub-usage and team-cost paragraphs against team_evidence.py, results.py (ingest_trial_result, _backfill_replayed_usage), retained_job_metrics.py, run_group_retries._retained_group_spend and test_team_trial_cost.py. Its grade-status, configuration and lineage paragraphs were read but not checked against code, and the rest of the note was not re-read."
+  details: "A team trial's Harbor sum or partly priced hub total is kept as a known amount, not stored as cost_usd; the run keeps it under _ge_partial_trial_cost so the retry limit still counts it (STA-1077)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T14:05:36.024001Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for read-a-trial, cost and partial. The note body was not re-read."
+  details: "The first paragraph of read-a-trial.json gains four sentences on when a team trial's cost is a total; no block, target, slug or authoring rule changed (STA-1077)."

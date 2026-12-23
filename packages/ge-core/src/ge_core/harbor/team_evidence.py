@@ -74,6 +74,10 @@ class TeamUsageSummary:
     cost_usd: float | None = None
     unpriced_requests: int | None = None
     requests: int | None = None
+    #: The hub priced every call it counted, and no traced seat is outside its count.
+    covers_trial: bool = False
+    #: Seats the hub counted calls for that neither left nor declared a trace.
+    untraced_seats: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -376,6 +380,17 @@ def parse_team_evidence(
             )
         )
     total_usage = _parse_usage(usage_doc.get("total"))
+    if total_usage is not None:
+        called = {seat for seat, usage in usage_map.items() if usage.requests}
+        declared = {seat for seat, res in res_seats.items() if res.get("trajectory")}
+        total_usage = replace(
+            total_usage,
+            covers_trial=bool(total_usage.requests)
+            and total_usage.cost_usd is not None
+            and total_usage.unpriced_requests == 0
+            and (not agents or trajs.keys() <= called),
+            untraced_seats=len(called - trajs.keys() - declared),
+        )
     has_artifact_evidence = bool(life_seats or usage_map or msg_present or traj_facts)
     return TeamEvidence(
         members=tuple(members),
