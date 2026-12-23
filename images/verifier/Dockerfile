@@ -9,8 +9,8 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
-# TAG 0.4.8 -- NOT PUBLISHED, graders still run 0.4.7: pypdf 7.3.1 (GHSA-vxwm-8m4v-3m2w, 6.x advisories).
-#   To release: build with `--image-version 0.4.8`, push, record its row, then move DEFAULT_VERIFIER_IMAGE.
+# TAG 0.4.8 -- pypdf 7.3.1 (GHSA-vxwm-8m4v-3m2w, 6.x advisories) and the RewardKit commit ge-core
+#   pins at the build; 0.4.7 stays as published.
 # TAG 0.4.7 -- pydantic 2.14.4, the workspace lock's pin (STA-376), and the RewardKit pinned for Harbor 0.28;
 #   0.4.6 stays as published.
 # TAG 0.4.6 -- each CLI judge from its digest-checked pinned_clis.toml artifact (asserted
@@ -214,7 +214,7 @@ print('judge minimums ok:', {j: found[j].group(1) for j, _ in pairs})"
 # --- provenance --------------------------------------------------------------
 # Written into the image so a stored grade can be traced back to exactly what
 # produced it, without needing the registry to still hold the tag.
-ARG IMAGE_VERSION=0.4.7
+ARG IMAGE_VERSION=0.4.8
 ENV GE_VERIFIER_VERSION=${IMAGE_VERSION}
 # After IMAGE_VERSION, so each new tag takes trixie-security's current CA bundle and a
 # same-tag rebuild reuses it; the base's own bundle still trusts the emSign G3 root.

@@ -1,0 +1,35 @@
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/verifier-0-4-8"
+  at: "2026-12-23T01:03:12.790510Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against scaffold.py (files, modes, directories, tests/Dockerfile, version stamp) and cli/example/demo-sheet/task.toml, and the tests/ paragraph against the verifier Dockerfile and /etc/ge-verifier.json of ge-verifier:0.4.8. Claims about the editor, se task validate, bundle parsing and the corpus scan were read but not checked against their code."
+  details: "DEFAULT_VERIFIER_IMAGE moves to ge-verifier:0.4.8; the tests/ paragraph names that tag, its date and pypdf 7.3.1."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/verifier-0-4-8"
+  at: "2026-12-23T01:03:14.188388Z"
+  kind: reread
+  status: pass
+  method: "Read the note except the full advisory ID lists. Checked the verifier lines against the registry digest, the manifests of ge-verifier:0.4.7 and 0.4.8 and 16 Harbor trials (11 on 0.4.8, 5 on 0.4.7). The other packages' claims were not re-checked."
+  details: "0.4.8 is built, pushed, recorded and the default; the deployment, verified and not-run lines about the verifier image say so."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/verifier-0-4-8"
+  at: "2026-12-23T01:03:15.503012Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ge-verifier, DEFAULT_VERIFIER_IMAGE, 0.4.7, 0.4.8, pypdf and the recorded package count; none appear outside earlier stamps. The rest of each body was not read."
+  details: "The verifier README moves from 0.4.7 to 0.4.8 and counts 22 recorded packages; no text change."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/verifier-0-4-8"
+  at: "2026-12-23T01:03:15.503012Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ge-verifier, DEFAULT_VERIFIER_IMAGE, 0.4.7, 0.4.8, pypdf and the recorded package count; none appear outside earlier stamps. The rest of each body was not read."
+  details: "The verifier README moves from 0.4.7 to 0.4.8 and counts 22 recorded packages; no text change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/verifier-0-4-8"
+  at: "2026-12-23T01:03:16.807655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the validate-and-push lines (455-466) and searched the body for ge-verifier, DEFAULT_VERIFIER_IMAGE and 0.4.x; it names no verifier tag. The rest was not read."
+  details: "The validate-and-push guide's sample se task init output moves from ge-verifier:0.4.7 to 0.4.8; no text change."

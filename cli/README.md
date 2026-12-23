@@ -197,7 +197,7 @@ review_state = "draft"
 
 ```dockerfile
 # tests/Dockerfile -- this is how the platform image is selected
-FROM ge-verifier:0.4.7
+FROM ge-verifier:0.4.8
 COPY . /tests
 ```
 
