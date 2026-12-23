@@ -4,6 +4,7 @@ and whose credentials its agents use, kept here (ADR-0092)."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Protocol
 from uuid import UUID
@@ -99,6 +100,36 @@ async def get_refinement(
     """The service's document for one workflow, with empty lists when it has none."""
     return await refinement.read(
         principal.user_id, workflow, f"/v1/workflows/{workflow_id}"
+    )
+
+
+NO_SUCH_PLAN = "Plan not found"
+
+
+def _round_id(round_id: str) -> str:
+    """A round's id as the service shapes one, so nothing that could name another
+    address is put into one."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", round_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_PLAN)
+    return round_id
+
+
+@router.get(
+    "/workflows/{workflow_id}/rounds/{round_id}",
+    response_model=dict[str, Any],
+    summary="One refinement round with its plan and comments",
+)
+async def get_refinement_round(
+    workflow_id: UUID,
+    workflow: OneWorkflow,
+    round_id: Annotated[str, Depends(_round_id)],
+    principal: CurrentUser,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """The service's document for a round of this workflow: the claim names no other.
+    Someone who may not act is sent no buttons and no drafts."""
+    return await refinement.read(
+        principal.user_id, workflow, f"/v1/rounds/{round_id}", missing=NO_SUCH_PLAN
     )
 
 

@@ -53716,6 +53716,67 @@
         ]
       }
     },
+    "/refinement/workflows/{workflow_id}/rounds/{round_id}": {
+      "get": {
+        "description": "The service's document for a round of this workflow: the claim names no other.\nSomeone who may not act is sent no buttons and no drafts.",
+        "operationId": "getRefinementRound",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "title": "Round Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getrefinementround",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "One refinement round with its plan and comments",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/workflows/{workflow_id}/rounds/{round_id}/build/retry": {
       "post": {
         "description": "The round's records once the build is asked for. The claim names this workflow\nalone, so the service finds no round of another.",

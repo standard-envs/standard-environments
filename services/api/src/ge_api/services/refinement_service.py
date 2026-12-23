@@ -65,12 +65,24 @@ class RefinementService:
         workflows: OwnedWorkflows,
         path: str,
         params: dict[str, str | int | list[str]] | None = None,
+        *,
+        missing: str | None = None,
     ) -> dict[str, Any]:
-        """The records at *path* that *viewer_id* may see of *workflows*, or 503; why
-        goes to the log, without the address, the claim or the service's own text."""
+        """The records at *path* that *viewer_id* may see of *workflows*, 404 with
+        *missing* when it has nothing there, or 503; why goes to the log, without the
+        address, the claim or the service's own text."""
         try:
             headers = await self._headers(viewer_id, workflows)
-            return _records(await self._call("GET", path, headers, params=params))
+            reply = await self._call("GET", path, headers, params=params)
+            # Only the service's own "not_found": another 404 is a service that
+            # doesn't fit.
+            if (
+                missing
+                and reply.status_code == httpx.codes.NOT_FOUND
+                and "not_found" in reply.text
+            ):
+                raise HTTPException(status.HTTP_404_NOT_FOUND, missing)
+            return _records(reply)
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc) from None
 

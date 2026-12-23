@@ -43,6 +43,7 @@ ROUTES = {
     "/refinement/workflows": "/v1/workflows",
     f"/refinement/workflows/{WORKFLOW}": f"/v1/workflows/{WORKFLOW}",
     f"/refinement/workflows/{WORKFLOW}/settings": f"/v1/workflows/{WORKFLOW}/settings",
+    f"/refinement/workflows/{WORKFLOW}/rounds/shop-web-1": "/v1/rounds/shop-web-1",
 }
 ONE = f"/refinement/workflows/{WORKFLOW}"
 
@@ -220,8 +221,8 @@ async def test_nothing_the_browser_sends_goes_over(world: World, path: str) -> N
 
 @pytest.mark.parametrize(
     "path",
-    [ONE, f"{ONE}/events", f"{ONE}/settings"],
-    ids=["records", "events", "settings"],
+    [ONE, f"{ONE}/events", f"{ONE}/settings", f"{ONE}/rounds/shop-web-1"],
+    ids=["records", "events", "settings", "round"],
 )
 @pytest.mark.parametrize("viewer", [STRANGER, ADMIN], ids=["stranger", "admin"])
 async def test_someone_elses_workflow_is_not_found_and_not_asked_for(
@@ -406,6 +407,38 @@ async def test_after_a_failure_no_other_call_is_made(world: World) -> None:
     answer = await world.get(OWNER, "/refinement/workflows")
     assert (answer.status_code, answer.json()) == (503, {"detail": UNAVAILABLE})
     assert len(world.calls) == 3
+
+
+async def test_a_round_the_service_does_not_have_is_not_found(world: World) -> None:
+    """Break: the service's 404 for a round read as the service being away."""
+    world.answer = _refuses(404, "not_found")
+    answer = await world.get(OWNER, f"{ONE}/rounds/shop-web-1")
+    assert (answer.status_code, answer.json()) == (404, {"detail": "Plan not found"})
+
+
+async def test_a_round_from_a_service_of_another_format_is_unavailable(
+    world: World,
+) -> None:
+    """Break: any 404 read as a missing plan, so a mismatched service looks empty."""
+    world.answer = _refuses(404, "unknown_format")
+    answer = await world.get(OWNER, f"{ONE}/rounds/shop-web-1")
+    assert (answer.status_code, answer.json()) == (503, {"detail": UNAVAILABLE})
+
+
+@pytest.mark.parametrize(
+    "round_id", ["Shop-1", "..%2Fworkflows", "%2e%2e", "a%3Fb", ".hidden"]
+)
+async def test_an_id_no_round_has_reaches_no_other_address(
+    world: World, round_id: str
+) -> None:
+    """Break: the id put into the service's address unchecked."""
+    answer = await world.get(OWNER, f"{ONE}/rounds/{round_id}")
+    assert (answer.status_code, world.calls) == (404, [])
+
+
+def _refuses(status: int, code: str) -> Answer:
+    """A refusal as the service writes one."""
+    return lambda _request: httpx.Response(status, json={"error": code})
 
 
 async def _too_slow(request: httpx.Request) -> httpx.Response:

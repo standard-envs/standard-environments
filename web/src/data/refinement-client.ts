@@ -149,6 +149,119 @@ export interface EventSearch {
   readonly to: string;
 }
 
+// One round with its plan, its comments and their words. A version or an answer the service keeps back says why.
+const roundDocumentSchema = z.object({
+  rounds: z.array(z.object({ lane: z.string().nullable(), run: z.string().nullable(), status: z.string(), failure: noteSchema })),
+  plans: z.array(
+    z.object({
+      versions: z.array(z.object({ version: z.number(), source: z.string(), at: z.string().nullable(), withheld: noteSchema })),
+      approved: z.number().nullable(),
+      problem: noteSchema,
+      actions: z.array(actionSchema),
+    }),
+  ),
+  plan_texts: z.array(
+    z.object({ version: z.number(), text: z.string(), points: z.array(z.object({ item: z.string(), line: z.number() })) }),
+  ),
+  comments: z.array(z.object({ id: z.string(), state: z.string(), withheld: noteSchema })),
+  comment_texts: z.array(
+    z.object({ id: z.string(), item: z.string().nullable(), text: z.string(), answer: z.string().nullable() }),
+  ),
+});
+
+/** A heading a comment can be about: its name, and the line of the text it is on, from 0. */
+export interface PlanPoint {
+  readonly item: string;
+  readonly line: number;
+}
+
+/** One stored version of a plan; *text* is null where the service keeps it back, and *withheld* says why. */
+export interface PlanVersion {
+  readonly version: number;
+  readonly source: string;
+  readonly at: string | null;
+  readonly withheld: string | null;
+  readonly text: string | null;
+  readonly points: readonly PlanPoint[];
+}
+
+/** One comment on a plan: a draft until it is sent, answered once the planner has replied. */
+export interface PlanComment {
+  readonly id: string;
+  readonly state: string;
+  /** The point it is about; null where the service keeps the point's name back. */
+  readonly item: string | null;
+  readonly text: string;
+  readonly answer: string | null;
+  readonly withheld: string | null;
+}
+
+/** What the page of one round shows. */
+export interface RoundPlan {
+  readonly lane: string | null;
+  readonly run: string | null;
+  readonly status: string;
+  readonly failure: string | null;
+  /** Oldest first; empty while the round has no plan. */
+  readonly versions: readonly PlanVersion[];
+  readonly approved: number | null;
+  /** How the last revision ended, where it did not finish. */
+  readonly problem: string | null;
+  /** Null to someone who may not act. */
+  readonly commentAction: RefinementAction | null;
+  readonly comments: readonly PlanComment[];
+}
+
+/** The document of one round as the page keeps it. */
+function roundPlanOf(payload: unknown): RoundPlan {
+  const document = roundDocumentSchema.parse(payload);
+  const [round] = document.rounds;
+  if (!round) throw new Error("The answer holds no round.");
+  const [plan] = document.plans;
+  return {
+    lane: round.lane,
+    run: round.run,
+    status: round.status,
+    failure: round.failure?.summary ?? null,
+    versions: (plan?.versions ?? []).map((version) => {
+      const stored = document.plan_texts.find((each) => each.version === version.version);
+      return {
+        version: version.version,
+        source: version.source,
+        at: version.at,
+        withheld: version.withheld?.summary ?? null,
+        text: stored?.text ?? null,
+        points: stored?.points ?? [],
+      };
+    }),
+    approved: plan?.approved ?? null,
+    problem: plan?.problem?.summary ?? null,
+    commentAction: plan ? actionOf(plan.actions, "comment") : null,
+    comments: document.comments.flatMap((comment) => {
+      const words = document.comment_texts.find((each) => each.id === comment.id);
+      return words
+        ? [{ id: comment.id, state: comment.state, item: words.item, text: words.text, answer: words.answer, withheld: comment.withheld?.summary ?? null }]
+        : [];
+    }),
+  };
+}
+
+/** Where the app serves one round of a workflow. */
+function roundPath(workflowId: string, roundId: string): string {
+  return `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}`;
+}
+
+/** One round's plan and comments. */
+export async function fetchRoundPlan(workflowId: string, roundId: string, signal?: AbortSignal): Promise<RoundPlan> {
+  return roundPlanOf(await datasetJson(roundPath(workflowId, roundId), signal));
+}
+
+/** Keep *text* as the draft comment on the point *item*; "" removes it. The answer is the round's own read. */
+export async function savePlanComment(workflowId: string, roundId: string, item: string, text: string): Promise<RoundPlan> {
+  const path = `${roundPath(workflowId, roundId)}/comments`;
+  return roundPlanOf(await datasetJson(path, undefined, false, "POST", { item, text }));
+}
+
 export type RefinementDocument = z.infer<typeof documentSchema>;
 
 export type SettingChoice = NonNullable<z.infer<typeof settingSchema>["choices"]>[number];
@@ -391,6 +504,8 @@ export const refinementKeys = {
   events: (userId: string, workflowId: string) => ["refinement-events", userId, workflowId] as const,
   /** Every level's saved sign-ins and keys, since a lane shows the workflow's choice too. */
   credentials: (userId: string, workflowId: string) => ["refinement-credentials", userId, workflowId] as const,
+  /** One round's plan and comments. */
+  round: (userId: string, workflowId: string, roundId: string) => ["refinement-round", userId, workflowId, roundId] as const,
 };
 
 /** The first and last instants the events read takes: `services/workflow_events.py` refuses a time outside UTC's dates. */
