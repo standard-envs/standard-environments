@@ -12188,6 +12188,19 @@
             "title": "Ended At",
             "type": "string"
           },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run's one event, the same each time it is sent; null when the request carried no event, so nothing will come of this end",
+            "title": "Event Id"
+          },
           "run_id": {
             "format": "uuid",
             "title": "Run Id",
@@ -27166,7 +27179,7 @@
       },
       "RunEnd": {
         "additionalProperties": false,
-        "description": "The run to end, or with a CLI and session only that session of it.",
+        "description": "The run to end, or with a CLI and session only that session of it; `type` and\n`version` make it the owner's one event that the run has ended (ADR-0093).",
         "properties": {
           "cli": {
             "anyOf": [
@@ -27198,6 +27211,30 @@
               }
             ],
             "title": "Session"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "const": "workflow.run.ended",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "const": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [

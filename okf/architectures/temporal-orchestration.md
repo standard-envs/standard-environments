@@ -779,7 +779,8 @@ rows now run as isolated sequential steps inside `remote-lane-reconcile` at the 
 read-only 7-arm `EXISTS` query when idle, covering live/unpublished campaigns, stale cells,
 deleted-trial/lost carries, missing verdicts, and overdue starts/claims past 15 minutes as an
 expiry fallback if `campaign_expiries` lost `LISTEN`), `reconcile_orphans`, `close_usage_attempts`
-(no-op when disabled; one read and zero commits when idle), `maintain_activity_counts`
+(no-op when disabled; one read and zero commits when idle), `wake_run_end_events` (no-op with
+no refinement service named; one read when idle), `maintain_activity_counts`
 (one read and zero commits when idle; otherwise folds `activity_in_flight_deltas` into
 `activity_in_flight_counts` and prunes `activity_launch_buckets` past 30 days), remote provider scans,
 `relaunch_review_runners` (no-op when unconfigured), and

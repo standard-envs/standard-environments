@@ -29,6 +29,7 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/grok_session.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
+  - resource: "services/worker/src/ge_worker/run_end_events.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
   - resource: "services/api/src/ge_api/routers/traces.py"
   - resource: "services/api/src/ge_api/services/workflow_repositories.py"
@@ -750,7 +751,7 @@ session saved as an ordinary trace; nothing writes it yet.
 | -- | -- |
 | `GET /workflows/{workflow_id}` | checks the workflow key and returns `{workflow_id, name}` |
 | `POST /workflows/{workflow_id}/batches` | stores one numbered batch of steps |
-| `POST /workflows/{workflow_id}/end` | ends a run and its open sessions, or one session |
+| `POST /workflows/{workflow_id}/end` | ends a run and its open sessions, or one session; with `type` and `version`, also the run's one [run-ended event](#the-run-ended-event-sta-1364) |
 | `GET /workflows/{workflow_id}/runs` | lists runs newest start first (`limit`, `before`, `lane`) |
 | `GET /workflows/{workflow_id}/runs/{run_id}` | reads one run and its sessions, oldest start first |
 | `GET /workflows/{workflow_id}/sessions/{session_id}/stream` | streams `step` and `state` SSE frames without polling |
@@ -948,6 +949,41 @@ with a Google token the app has narrowed to the run's `live/` folder
 ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 14). The job reads `live/` and
 not the saved copy below, which may not be there yet and leaves out a session it could not
 build. `refinement_jobs.trace_run_id` names the run and is emptied when the run is deleted.
+
+### The run-ended event (STA-1364)
+
+A workflow's owner tells the app that a run is over, and the control worker tells the
+refinement service ([ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)). These are the
+rules for the sender:
+
+- **Who:** the workflow's owner, from their own workflow. The app never guesses an end.
+- **When:** once, as the last step: every agent has stopped, their last batches were
+  accepted, and the last rows are saved, also those in the workflow's own database.
+- **Where from:** the safest place is the workflow's own last script step, not an agent's
+  turn.
+- **Not:** when one agent closes, when a pull request merges, or on a timer.
+- **How:** `POST /workflows/{workflow_id}/end` with the workflow's key and
+  `{"type": "workflow.run.ended", "version": 1, "lane": "...", "run": "..."}`. Without `lane`
+  it is `default`.
+- **200** means recorded, not that a round started. The same `event_id` comes back each time.
+  A null `event_id` means that no event was sent: `type` and `version` were missing.
+- **No answer or a 5xx:** send the same again. It never counts twice.
+- **403, 404, 422:** nothing was recorded. Fix what the message names, then send again.
+- **One event for each run.** A run that goes on after its event starts nothing new when it
+  ends again: use a new run name, or press Refine.
+- **From inside an agent's turn:** what the agent still writes in that turn is kept, but a
+  round may not see it.
+
+`workflow_run_events` keeps one row for each run: when the app took the event (`at`), the run's
+end as it was then (`ended_at`), the prefix of the key that sent it, and its delivery
+(`attempts`, `next_attempt_at`, `last_error`, `delivered_at`, `refused_at`). `last_error` is one
+of seven codes and never the service's own text. The row goes with its run or workflow. Each
+answer also queues `refinement:<workflow_id>`, so an open page reads it again.
+
+`ge_worker.run_end_events` posts each event to the service's `/events/runs` with `type`,
+`version`, `id`, `owner`, `workflow`, `lane`, `run` (the run's folder, not its name), `run_id`,
+`at`, `started_at`, `ended_at` and `attempts`, which counts this one. A plain end, such as the
+one the `se` CLI sends when it closes, writes no event.
 
 **Saving an ended run (STA-1144).** Ending a run (`end_run` with no `cli_session_id` when
 `ended_at` was null) and any late batch accepted after `ended_at` is set (without `reopen: true`)

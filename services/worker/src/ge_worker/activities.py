@@ -829,6 +829,7 @@ class JobActivities:
             ("orphans", self.reconcile_orphans),
             ("usage_close", self._service.close_usage_attempts),
             ("refinement_close", self._service.close_refinement_jobs),
+            ("run_end_events", self._service.wake_run_end_events),
             ("activity_counts", self._service.maintain_activity_counts),
             *usage_delivery,
             ("remote_lanes", remote_lanes),

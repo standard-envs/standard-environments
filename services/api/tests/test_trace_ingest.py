@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.dml import Insert
 
 from ge_api import deps
-from ge_api.db.tables import TraceFolder, TraceRun, TraceSession
+from ge_api.db.tables import TraceFolder, TraceRun, TraceSession, WorkflowRunEvent
 from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.main import _validation_error_without_echo
 from ge_api.routers import workflows
@@ -84,6 +84,7 @@ class Database:
             "trace_folders": [TraceFolder(folder_id=WORKFLOW, owner_id=OWNER)],
             "trace_runs": [],
             "trace_sessions": [],
+            "workflow_run_events": [],
         }
         self.taken_folder: str | None = None
         self.subjects: list[str] = []
@@ -161,7 +162,8 @@ class Database:
         compiled = statement.compile(dialect=postgresql.dialect())
         if "pg_notify" in str(compiled):
             for value in compiled.params.values():
-                self.subjects.extend(value if isinstance(value, list) else [])
+                named = value if isinstance(value, list) else [value]
+                self.subjects.extend(one for one in named if ":" in one)
             return None
         found = self._select(statement)
         assert len(found) <= 1, "one_or_none would raise"
@@ -187,6 +189,14 @@ class Database:
             session = TraceSession(**values, **dict.fromkeys(counts, 0))
             kept.append(session)
             return session.session_id
+        if table == "workflow_run_events":
+            if any(row.run_id == values["run_id"] for row in kept):
+                if "ON CONFLICT (run_id) DO NOTHING" not in str(compiled):
+                    raise IntegrityError(None, None, Exception("the key is taken"))
+                return None
+            event = WorkflowRunEvent(**values)
+            kept.append(event)
+            return event.event_id
         taken = values["folder"] == self.taken_folder
         for unique in ("name", "folder"):
             key = ("workflow_id", "lane", unique)
@@ -259,6 +269,11 @@ async def _add(
         batch,
         n_bytes=100,
     )
+
+
+def _events(database: Database) -> list[WorkflowRunEvent]:
+    """Every run-ended event kept."""
+    return database.rows["workflow_run_events"]
 
 
 def _live(database: Database) -> str:
@@ -1102,6 +1117,39 @@ async def test_ending_twice_keeps_the_first_time_and_records_volume_once(
     ]
 
 
+async def test_a_done_after_its_cli_closed_writes_the_runs_one_event(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """The CLI's own end comes first and stays plain; the owner's still counts."""
+    await _add(database, store, _batch(1, 1))
+    closed = await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
+    assert closed.event_id is None and _events(database) == []
+
+    done = await trace_ingest.end_run(database, WORKFLOW, "r", event=True)  # type: ignore[arg-type]
+
+    (event,) = _events(database)
+    assert done.event_id == event.event_id
+    assert (event.workflow_id, event.run_id) == (WORKFLOW, closed.run_id)
+    assert event.ended_at == closed.ended_at < event.at
+    assert database.subjects.count("queue:run-end-events") == 1
+
+
+async def test_a_run_that_goes_on_after_its_event_keeps_that_one(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A repeat says what the first one said, though the run has another end since."""
+    await _add(database, store, _batch(1, 1))
+    first = await trace_ingest.end_run(database, WORKFLOW, "r", event=True)  # type: ignore[arg-type]
+    await _add(database, store, _batch(2, 2, reopen=True))
+
+    again = await trace_ingest.end_run(database, WORKFLOW, "r", event=True)  # type: ignore[arg-type]
+
+    (event,) = _events(database)
+    assert first.event_id == again.event_id == event.event_id
+    assert event.ended_at == first.ended_at < again.ended_at
+    assert database.subjects.count("queue:run-end-events") == 1
+
+
 @pytest.mark.parametrize("reopen", [True, False], ids=["resumed", "late"])
 @pytest.mark.parametrize("named", [{}, {"cli": "claude-code", "cli_session_id": "s"}])
 async def test_the_next_end_records_only_the_bytes_since_the_last_one(
@@ -1276,6 +1324,54 @@ async def test_a_signed_in_browser_may_end_but_not_send(
     refused = await client.post(f"/workflows/{WORKFLOW}/end", json=end)
 
     assert (sent.status_code, ended.status_code, refused.status_code) == (403, 200, 404)
+
+
+async def test_the_end_route_takes_the_owners_event_and_says_when_there_was_none(
+    client: httpx.AsyncClient, database: Database, store: LocalNamedObjectStore
+) -> None:
+    """An owner who forgets `type` reads a null `event_id`; a repeat reads one id."""
+    await _add(database, store, _batch(1, 1))
+    url, headers = f"/workflows/{WORKFLOW}/end", {"Authorization": f"Bearer {KEY}"}
+    event = {"run": "r", "type": "workflow.run.ended", "version": 1}
+
+    plain = await client.post(url, json={"run": "r"}, headers=headers)
+    kept = list(_events(database))
+    sent = await client.post(url, json=event, headers=headers)
+    again = await client.post(url, json=event)
+
+    assert (plain.status_code, plain.json()["event_id"], kept) == (200, None, [])
+    (row,) = _events(database)
+    assert sent.json()["event_id"] == again.json()["event_id"] == str(row.event_id)
+    assert row.se_key_prefix == "abc123"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"type": "workflow.run.ended"},
+        {"version": 1},
+        {"type": "workflow.run.ended", "version": 2},
+        {"type": "workflow.run.finished", "version": 1},
+        {"type": "workflow.run.ended", "version": 1, "cli": "codex", "session": "s"},
+    ],
+    ids=["no version", "no type", "version 2", "another type", "one session"],
+)
+async def test_an_event_that_is_not_the_agreed_one_ends_nothing(
+    client: httpx.AsyncClient,
+    database: Database,
+    store: LocalNamedObjectStore,
+    body: dict[str, Any],
+) -> None:
+    """Half an event is a mistake to say, not a plain end to carry out."""
+    await _add(database, store, _batch(1, 1))
+    headers = {"Authorization": f"Bearer {KEY}"}
+
+    refused = await client.post(
+        f"/workflows/{WORKFLOW}/end", json={"run": "r"} | body, headers=headers
+    )
+
+    assert refused.status_code == 422 and _events(database) == []
+    assert database.run is not None and database.run.ended_at is None
 
 
 async def test_the_batch_route_answers_a_sender_it_can_resume(

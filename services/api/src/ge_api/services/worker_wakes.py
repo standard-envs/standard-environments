@@ -13,6 +13,9 @@ QUEUE_CHANNEL = "ge_worker_queues"
 #: A dispatcher notice adds its deployment after this; one that adds none wakes all.
 DISPATCHER_SUBJECT = "queue:dispatcher:"
 STRIPE_USAGE_SUBJECT = "queue:stripe-usage"
+RUN_END_EVENTS_SUBJECT = "queue:run-end-events"
+#: The first wait of an outbox whose delivery failed; each failure after it doubles it.
+DELIVERY_BACKOFF_SECONDS = 5
 
 
 async def wait_for_change(

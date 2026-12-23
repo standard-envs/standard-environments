@@ -246,8 +246,9 @@ async def end_workflow_run(
 ) -> EndReceipt:
     """End the run and its open sessions, or the one session named; ending twice
     returns the first time. Takes the workflow's key, or its owner signed in."""
+    prefix = None
     if presented_api_key(request) is not None:
-        await _require_workflow_key(session, request, workflow_id)
+        prefix = await _require_workflow_key(session, request, workflow_id)
     elif principal.user_id != await session.scalar(
         sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
     ):
@@ -260,6 +261,8 @@ async def end_workflow_run(
             lane=body.lane,
             cli=body.cli,
             cli_session_id=body.session,
+            event=body.type is not None,
+            se_key_prefix=prefix,
         )
     except trace_ingest.RunNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc

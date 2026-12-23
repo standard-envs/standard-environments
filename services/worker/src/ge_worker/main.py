@@ -109,6 +109,7 @@ from ge_worker.registration import (
     WorkerRegistration,
 )
 from ge_worker.repo_imports import RepoImportActivities
+from ge_worker.run_end_events import build_run_end_events
 from ge_worker.schedules import ensure_reconcile
 from ge_worker.schema_gate import (
     DatabaseSchemaMismatch,
@@ -961,6 +962,18 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     logger.info(
                         "Stripe usage disabled: configure worker meter key and name"
                     )
+            run_ends = (
+                build_run_end_events(
+                    get_api_settings(), services.settings, sessionmaker
+                )
+                if "control" in queues
+                else None
+            )
+            run_end_events = (
+                asyncio.create_task(run_ends.run(stop))
+                if run_ends is not None
+                else None
+            )
             # No reader yet by design: stacked pull requests add them, and the rows
             # must be built and current before any reader serves from them.
             run_rows = (
@@ -1185,6 +1198,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     ("agent verdicts", agent_verdicts),
                     ("compute usage", usage),
                     ("Stripe usage", stripe_usage),
+                    ("run-end events", run_end_events),
                     ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),
                     ("gateway call records", record_work),

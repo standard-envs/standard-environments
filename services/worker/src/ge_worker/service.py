@@ -9643,6 +9643,15 @@ class JobService:
         consumer when asks wait, so asks a failing pass left drain; the wakes sent."""
         return int(await wake_for_waiting_syncs(self._sessionmaker))
 
+    async def wake_run_end_events(self) -> int:
+        """Wake the sender when a run-ended event is due and its wake was lost; nothing
+        is sent, so nothing is woken, with no refinement service named."""
+        if not get_api_settings().refinement_service_url:
+            return 0
+        from ge_worker.run_end_events import wake_due_run_end_events
+
+        return await wake_due_run_end_events(self._sessionmaker)
+
     async def reconcile_gateway_call_records(self) -> int:
         """Recover tombstoned owners and expire records when policy and bucket exist."""
         from ge_worker.call_record_config import bucket_name_for_subscription

@@ -1775,6 +1775,16 @@ and prunes 1 ms `activity_launch_buckets` past 30 days (one read, zero commits
 when idle). The `ge-billing` Cloud Run job imports the bill and prices the
 books. The Task QA close runs inside the finish guard so its secret is always deleted.
 
+## Run-ended events (2026-12-23)
+
+Where `GE_API_REFINEMENT_SERVICE_URL` is set, the control worker sends each workflow's
+[run-ended event](../adrs/adr-0093-workflow-run-ended-event.md) to that service
+(`ge_worker/run_end_events.py`). It wakes on `queue:run-end-events`, at start and at the next
+event's own time. The reconcile's `run_end_events` step sends that wake again when an event is
+due. Calls still open when the worker stops are dropped, and the next worker sends the same
+events. [The service's runbook](refinement-service.md#when-a-run-ended-event-doesnt-arrive)
+says what each `last_error` means.
+
 ## Prepared display queue (2026-10-18)
 
 A worker serving the `control` queue also runs one serial display-preparation consumer.

@@ -318,3 +318,60 @@ class TraceSession(Base):
     started_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     last_event_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class WorkflowRunEvent(Base):
+    """The one event a workflow's owner sends when a run has ended, and its delivery to
+    the refinement service (ADR-0093)."""
+
+    __tablename__ = "workflow_run_events"
+    __table_args__ = (
+        sa.UniqueConstraint("run_id"),
+        sa.CheckConstraint("attempts >= 0", name="attempts_nonnegative"),
+        sa.CheckConstraint(
+            "last_error IN ('no_answer', 'try_later', 'not_allowed', 'not_found', "
+            "'error', 'facts_changed', 'not_understood')",
+            name="last_error_known",
+        ),
+        sa.CheckConstraint(
+            "refused_at IS NULL OR (delivered_at IS NULL AND last_error IS NOT NULL)",
+            name="refused_with_a_reason",
+        ),
+        sa.Index(
+            "ix_workflow_run_events_workflow_id_at",
+            "workflow_id",
+            sa.text("at DESC"),
+            sa.text("event_id DESC"),
+        ),
+        sa.Index(
+            "ix_workflow_run_events_to_send",
+            "at",
+            "event_id",
+            postgresql_where=sa.text("delivered_at IS NULL AND refused_at IS NULL"),
+        ),
+    )
+
+    event_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    workflow_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trace_folders.folder_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trace_runs.run_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    #: When the app took the event, which can be after the run's own end.
+    at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    #: The run's end when the event came. A reopened run ends again later but keeps this
+    #: one event, which must say the same each time it is sent.
+    ended_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    #: The SE key that sent it; NULL for the owner signed in.
+    se_key_prefix: Mapped[str | None] = mapped_column(sa.Text)
+    attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    #: NULL is new: due now, and no call has known of it. The others share one wait.
+    next_attempt_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    last_error: Mapped[str | None] = mapped_column(sa.Text)
+    delivered_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    refused_at: Mapped[datetime | None] = mapped_column(Timestamp)

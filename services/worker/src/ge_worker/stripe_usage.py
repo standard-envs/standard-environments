@@ -19,12 +19,15 @@ from ge_api.db.tables.stripe_billing import (
 )
 from ge_api.services.stripe_billing import ensure_stripe_customer
 from ge_api.services.stripe_client import StripeClient, StripeUnavailable
-from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
+from ge_api.services.worker_wakes import (
+    DELIVERY_BACKOFF_SECONDS,
+    QUEUE_CHANNEL,
+    STRIPE_USAGE_SUBJECT,
+)
 
 logger = logging.getLogger(__name__)
 # Leave an hour for Stripe's 35-day timestamp window.
 _EVENT_LIFETIME = timedelta(days=34, hours=23)
-_INITIAL_BACKOFF_SECONDS = 5
 
 
 async def drain_stripe_usage(
@@ -110,7 +113,7 @@ async def _deliver(
         if retry_after is not None and remaining > 0:
             status = "pending"
             exponent = min(attempts, int(remaining).bit_length())
-            delay = max(retry_after, _INITIAL_BACKOFF_SECONDS * 2**exponent)
+            delay = max(retry_after, DELIVERY_BACKOFF_SECONDS * 2**exponent)
             next_attempt_at = now + timedelta(seconds=min(delay, remaining))
             attempts += 1
 
