@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from fastapi import HTTPException
 from row_shape_support import (
     DIGEST,
@@ -22,6 +23,7 @@ from row_shape_support import (
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -30,6 +32,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_api.db.tables.jobs import HARBOR_RUN_KIND
 from ge_api.routers import trials as trial_routes
 from ge_api.schemas import (
     HumanPreferenceRead,
@@ -39,13 +42,14 @@ from ge_api.schemas import (
 )
 from ge_api.services import trial_projection as projection
 from ge_api.services.analyses import (
+    MAX_ANALYSIS_JOBS,
     AnalysisTargetMissing,
     readable_history_jobs,
     target_spec,
 )
 from ge_api.services.evaluation_config import UnrecordedReason
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
-from ge_api.services.visibility import job_readable_to
+from ge_api.services.visibility import job_owned, job_readable_to, shared_job
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
     ATTEMPT_FAILURE_KEY,
@@ -1013,3 +1017,59 @@ async def test_a_listed_run_whose_output_is_gone_offers_no_analysis(
     assert (items[0].can_analyze, items[0].analysis_running) == (False, None)
     kept, _ = _sql(session.execute.await_args_list[1].args[0].selected_columns[1])
     assert "output_dir IS NOT NULL" in kept and "purged_at IS NULL" in kept
+
+
+async def test_a_listed_row_with_no_job_says_nothing_and_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No job: no status, analysis or history answer, and the history rule rests."""
+    asked = AsyncMock()
+    monkeypatch.setattr(trial_routes, "readable_history_jobs", asked)
+    items, _ = await _listed(monkeypatch, OWNER, [_trial(job_id=None)], [])
+    read = items[0]
+    assert (read.job_status, read.analysis_running) == (None, None)
+    assert read.analysis_history_readable is None
+    asked.assert_not_awaited()
+
+
+async def test_a_listed_run_still_running_offers_no_analysis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unfinished trial has nothing to analyze, though its output is already kept."""
+    trial = _trial(finished_at=None)
+    jobs = [(trial.job_id, True, RunStatus.RUNNING)]
+    items, _ = await _listed(monkeypatch, OWNER, [trial], jobs)
+    assert (items[0].can_analyze, items[0].analysis_running) == (False, None)
+
+
+async def test_a_page_with_more_jobs_than_one_launch_may_name_is_answered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every job of the page is asked about, past the most one launch may name."""
+    trials = [_trial() for _ in range(MAX_ANALYSIS_JOBS + 1)]
+    jobs = [(trial.job_id, True, None) for trial in trials]
+    items, _ = await _listed(
+        monkeypatch, OWNER, trials, jobs, history=(trials[-1].job_id,)
+    )
+    assert items[-1].analysis_history_readable is True
+
+
+async def test_the_history_read_admits_a_harbor_run_owned_or_shared() -> None:
+    """The one query behind the list's history answer: run kind, then owner or share."""
+    job_id = uuid4()
+    session = _session(scalars=([job_id],))
+    spec = target_spec(round_id=None, group_id=None, job_ids=[job_id])
+    await readable_history_jobs(session, spec, STRANGER, refuse=False)
+    ids = uuid_array([job_id])
+    shared = shared_job(
+        STRANGER,
+        JobSubmission.job_id,
+        candidate_job_ids=sa.select(sa.func.unnest(ids)),
+    )
+    admitted = sa.and_(
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        JobSubmission.job_id == sa.any_(ids),
+        sa.or_(job_owned(STRANGER), shared),
+    )
+    asked = session.scalars.await_args.args[0].whereclause
+    assert _sql(asked) == _sql(admitted)

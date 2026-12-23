@@ -95,3 +95,13 @@ it("keeps the launched attempt when the read its click started answers late", as
 
   expect(screen.getByRole("button", { name: "Analyzing…" })).toBeVisible();
 });
+
+it("reads the latest attempt behind a linked report, though the list calls the trial idle", async () => {
+  window.history.replaceState(null, "", "/?analysisTrial=trial-1&analysis=older-job");
+  installFakeEventSource();
+  vi.spyOn(trialStream, "fetchTrialAnalysisAttempt").mockResolvedValue({ ...running, jobId: "older-job", status: "succeeded" });
+  vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(running);
+  render(row(false), { wrapper: liveWrapper().Wrapper });
+
+  expect(await screen.findByRole("button", { name: "Analyzing…" })).toBeVisible();
+});

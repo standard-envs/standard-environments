@@ -712,6 +712,16 @@ describe("TaskRunsSection", () => {
     expect(trial).not.toHaveBeenCalled();
   });
 
+  it("reads no job for a run that names none", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [{ ...analyzable(USER).items[0], jobId: null }] });
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+    stubLaunchOptions();
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByRole("button", { name: "Analyze" })).toBeVisible();
+    expect(vi.mocked(api.fetchJob)).not.toHaveBeenCalled();
+  });
+
   it("scrolls to the linked Harbor report after a run row grows", async () => {
     const linked = analyzable(USER).items[0];
     const analysisId = "40d7460c-4d0f-48e1-b2d8-a9ea175f9a2e";

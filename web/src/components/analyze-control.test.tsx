@@ -309,3 +309,16 @@ it("tells its caller about each analysis it launches", async () => {
   await user.click(await screen.findByRole("button", { name: "SE analyze" }));
   await vi.waitFor(() => expect(onLaunched).toHaveBeenCalledWith(launched));
 });
+
+it("drops the report it had read once the list says the history is refused", async () => {
+  const jobId = "efcb7487-750b-4d3a-acb5-336c5d0268b5";
+  const target = { kind: "jobs", jobIds: [jobId] } as const;
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis({ targetKind: "jobs", groupId: null, jobIds: [jobId] })]);
+  const view = renderWith(<AnalyzeControl target={target} />, null, queries);
+  expect(await screen.findByRole("link", { name: "View analysis" })).toBeVisible();
+
+  view.rerender(<LiveQueryProvider client={queries}><AnalyzeControl target={target} historyRefused /></LiveQueryProvider>);
+
+  expect(screen.queryByRole("link", { name: "View analysis" })).toBeNull();
+});
