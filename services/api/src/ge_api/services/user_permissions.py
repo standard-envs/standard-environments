@@ -93,11 +93,11 @@ LANGUAGE sql STABLE AS $$
                     FROM custom_benchmark_shares s
                     WHERE s.user_id = u.user_id AND s.can_edit
                         AND u.role IN ({editors}) ORDER BY 1)
-                || ARRAY(SELECT '{MEMBER_KEY}' || m.organization_id
-                    FROM organization_members m
-                    JOIN organizations o ON o.organization_id = m.organization_id
-                    WHERE m.user_id = u.user_id AND o.kind = 'shared' ORDER BY 1)
             END
+            || ARRAY(SELECT '{MEMBER_KEY}' || m.organization_id
+                FROM organization_members m
+                JOIN organizations o ON o.organization_id = m.organization_id
+                WHERE m.user_id = u.user_id AND o.kind = 'shared' ORDER BY 1)
         END
     FROM users u WHERE u.user_id = target
 $$"""

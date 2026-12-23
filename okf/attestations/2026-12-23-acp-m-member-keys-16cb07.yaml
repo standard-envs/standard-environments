@@ -1,0 +1,48 @@
+- note: "okf/architectures/organizations.md"
+  by: "codex/acp-m-member-keys"
+  at: "2026-12-23T00:10:32.441551Z"
+  kind: reread
+  status: pass
+  method: "Read the shared membership and stored permission sections against user_permissions.py, the December 8 and operator migrations, queries.ts and custom-benchmarks-hooks.ts. Checked role, membership, benchmark and generation paths. Unrelated sections were not reviewed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/acp-m-member-keys"
+  at: "2026-12-23T00:10:32.441551Z"
+  kind: reread
+  status: pass
+  method: "Read the shared membership and stored permission sections against user_permissions.py, the December 8 and operator migrations, queries.ts and custom-benchmarks-hooks.ts. Checked role, membership, benchmark and generation paths. Unrelated sections were not reviewed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/acp-m-member-keys"
+  at: "2026-12-23T00:56:34.199719Z"
+  kind: reread
+  status: pass
+  method: "Checked the stored run keys paragraph against user_permissions.py, run_visibility.py and the operator migration. Confirmed that admin and dev receive membership and skip benchmark keys. Unrelated sections were not reviewed."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/acp-m-member-keys"
+  at: "2026-12-23T00:56:35.698899Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for zero-display-sync.md, user_permissions, org_member:, bench:open, membership and operator keys. The linked campaign projections and comparison do not describe the changed operator grant. Did not reread these notes in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/acp-m-member-keys"
+  at: "2026-12-23T00:56:35.698899Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for zero-display-sync.md, user_permissions, org_member:, bench:open, membership and operator keys. The linked campaign projections and comparison do not describe the changed operator grant. Did not reread these notes in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/acp-m-member-keys"
+  at: "2026-12-23T00:57:11.908831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for custom-benchmarks.md, user_permissions, org_member:, bench:open and operator keys. Checked the non-operator builder rule and Analyze sharing reference. Neither depends on this operator grant. Did not reread these notes in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/acp-m-member-keys"
+  at: "2026-12-23T00:57:11.908831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for custom-benchmarks.md, user_permissions, org_member:, bench:open and operator keys. Checked the non-operator builder rule and Analyze sharing reference. Neither depends on this operator grant. Did not reread these notes in full."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/acp-m-member-keys"
+  at: "2026-12-23T00:57:11.908831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for custom-benchmarks.md, user_permissions, org_member:, bench:open and operator keys. Checked the non-operator builder rule and Analyze sharing reference. Neither depends on this operator grant. Did not reread these notes in full."

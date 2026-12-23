@@ -1,5 +1,6 @@
 """`audience:owner` follows `people_owner`, the check `require_owner` calls."""
 
+from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.user_permissions import (
     OWNER_AUDIENCE_KEY,
     _role_keys,
@@ -23,7 +24,7 @@ def test_every_role_gets_the_owner_key_only_when_people_owner_allows_it() -> Non
 
 
 def test_the_permission_function_names_the_owner_key_on_the_admin_branch_only() -> None:
-    """The SQL grants the key where `people_owner` is true and nowhere else."""
+    """Both operator roles have evidence access but only the owner reads People."""
     function = next(
         statement
         for statement in permission_sql()
@@ -35,3 +36,4 @@ def test_the_permission_function_names_the_owner_key_on_the_admin_branch_only() 
             text for text in function.splitlines() if f"WHEN '{role.value}'" in text
         )
         assert (f"'{OWNER_AUDIENCE_KEY}'" in line) is people_owner(principal)
+        assert (f"'{EVIDENCE_KEY}'" in line) is principal.is_admin

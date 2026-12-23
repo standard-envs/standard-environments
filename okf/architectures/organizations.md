@@ -254,7 +254,9 @@ The rule is written twice, and the two must agree:
   `member_benchmark` (`services/benchmark_access.py`), both through `own_organizations`
   (`services/organization_access.py`).
 - **Zero** compares stored keys. The task or benchmark holds `org_member:<organization id>`,
-  and so does each member's account, in `users.permissions`.
+  and so does each member's account in `users.permissions` while it can sign in.
+  Admin and dev accounts get the key for their own shared organization too.
+  Personal and internal organizations give no member key.
 
 `20261208_member_access_keys.py` puts triggers on `organization_members`, so joining or
 leaving rewrites that account's keys in the same transaction. They also queue three things

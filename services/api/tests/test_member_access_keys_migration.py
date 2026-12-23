@@ -15,11 +15,16 @@ from ge_api.services.task_keys import task_key_sql, task_run_key_sql
 from ge_api.services.user_permissions import permission_sql
 
 _VERSIONS = Path(__file__).parents[1] / "migrations/versions"
+_OPERATORS = "20261223_operator_org_member_keys.py"
 
 
-def _executed(direction: str, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _executed(
+    direction: str,
+    monkeypatch: pytest.MonkeyPatch,
+    filename: str = "20261208_member_access_keys.py",
+) -> list[str]:
     """Every statement the migration runs in *direction*, in order."""
-    migration = run_path(str(_VERSIONS / "20261208_member_access_keys.py"))
+    migration = run_path(str(_VERSIONS / filename))
     operations = Mock()
     monkeypatch.setitem(migration[direction].__globals__, "op", operations)
     migration[direction]()
@@ -35,14 +40,13 @@ def _older(name: str, constant: str) -> str:
 def test_the_upgrade_installs_the_service_sql_then_rewrites_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Triggers and functions match the services', and only shared organizations'
-    rows are rewritten, once the new functions are in."""
+    """Install the service functions and the account rule the next revision restores
+    before rewriting shared organizations' rows."""
     executed = _executed("upgrade", monkeypatch)
     functions = (
         task_key_sql()[0],
         task_run_key_sql()[0],
         custom_benchmark_key_sql()[0],
-        permission_sql()[0],
     )
     triggers = [
         statement
@@ -52,10 +56,11 @@ def test_the_upgrade_installs_the_service_sql_then_rewrites_keys(
     ]
     assert len(triggers) == 12
     assert executed[:12] == triggers
-    assert executed[15:19] == [
+    assert executed[15:18] == [
         sql.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1)
         for sql in functions
     ]
+    assert "o.kind = 'shared' ORDER BY 1) END END" in " ".join(executed[18].split())
     refreshes = executed[19:]
     assert [sql.split("(")[0] for sql in refreshes] == [
         "SELECT refresh_task_keys",
@@ -64,6 +69,26 @@ def test_the_upgrade_installs_the_service_sql_then_rewrites_keys(
         "SELECT refresh_user_permissions",
     ]
     assert all("o.kind = 'shared'" in sql for sql in refreshes)
+
+
+def test_operator_migration_replaces_the_function_before_refreshing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both directions refresh shared operators under the newly installed rule."""
+    installed, refresh = _executed("upgrade", monkeypatch, _OPERATORS)
+    restored, undo_refresh = _executed("downgrade", monkeypatch, _OPERATORS)
+    assert installed == permission_sql()[0].replace(
+        "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1
+    )
+    assert restored == _executed("upgrade", monkeypatch)[18]
+    assert undo_refresh == refresh
+    assert " ".join(refresh.split()) == (
+        "SELECT refresh_user_permissions(ARRAY( SELECT u.user_id FROM users u "
+        "WHERE u.role IN ('admin', 'dev') AND EXISTS ( "
+        "SELECT 1 FROM organization_members m "
+        "JOIN organizations o ON o.organization_id = m.organization_id "
+        "WHERE m.user_id = u.user_id AND o.kind = 'shared')))"
+    )
 
 
 def test_the_downgrade_puts_the_earlier_functions_back(
