@@ -478,9 +478,10 @@ Since STA-1061 slice 1.12 this repository has only `GET /organizations`
 (`services/api/src/ge_api/routers/organizations.py`), and its `invitations` list is always
 empty. A build of this repository alone cannot create a shared organization, invite anyone or
 change a member. The other eight routes, with the rules and refusals in this section, belong to
-a build that creates and manages shared organizations, and so do the functions named here that
-this repository does not define. That build serves `GET /organizations` itself, with the
-caller's pending invitations.
+a build that creates and manages shared organizations. So do the functions and the schema named
+here for them: `check_invite`, `invite`, `decline_invitation`, `lock_joining_account`,
+`remove_member` (task orgs keep their own) and `OrganizationInvitationCreate`. That build serves
+`GET /organizations` itself, with the caller's pending invitations.
 
 The tables, the triggers on them and the Zero queries stay here. An organization made by such a
 build is therefore a full one in this repository's code: launches are filed under it and its

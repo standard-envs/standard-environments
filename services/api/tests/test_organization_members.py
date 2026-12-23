@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -14,7 +16,12 @@ from sqlalchemy.dialects import postgresql
 from ge_api.db.tables import OrganizationInvitation
 from ge_api.deps import require_session
 from ge_api.routers import organizations as routes
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import (
+    OrganizationKind,
+    OrganizationRole,
+    Principal,
+    Role,
+)
 
 
 def _sql(statement: Any) -> str:
@@ -42,6 +49,46 @@ async def test_the_internal_organization_is_listed_by_role(role: Role) -> None:
     by_role = " OR organizations.kind = 'internal'"
     assert joined + member in sql
     assert (joined + member + by_role in sql) is (role in (Role.ADMIN, Role.DEV))
+
+
+async def test_the_list_is_oldest_first_and_carries_no_invitations() -> None:
+    """The web client reads both keys, and `invitations` as a list."""
+    session = AsyncMock()
+    session.execute.return_value = [
+        SimpleNamespace(
+            organization_id=UUID(int=number), name=name, kind=kind, role=role
+        )
+        for number, name, kind, role in (
+            (2, "Ann", OrganizationKind.PERSONAL, OrganizationRole.OWNER),
+            (1, "Lab", OrganizationKind.SHARED, OrganizationRole.MEMBER),
+        )
+    ]
+
+    listed = await routes.read_organizations(
+        session, Principal(user_id="ann", role=Role.CONTRIBUTOR)
+    )
+
+    (read,) = session.execute.await_args_list
+    assert _sql(read.args[0]).endswith(
+        "ORDER BY organizations.created_at, organizations.organization_id"
+    )
+    assert listed.model_dump(mode="json") == {
+        "organizations": [
+            {
+                "organization_id": str(UUID(int=2)),
+                "name": "Ann",
+                "kind": "personal",
+                "role": "owner",
+            },
+            {
+                "organization_id": str(UUID(int=1)),
+                "name": "Lab",
+                "kind": "shared",
+                "role": "member",
+            },
+        ],
+        "invitations": [],
+    }
 
 
 @pytest.mark.parametrize("route", routes.router.routes, ids=lambda each: each.name)

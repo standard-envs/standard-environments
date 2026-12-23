@@ -131,3 +131,10 @@
   status: unknown
   method: "Dependency-only: searched the note"
   details: "Named only because one comment changed in queries.ts and schemas.py lost six organization models and one validator. Searched the notes for each removed name and for the invitation lifetime constants: no match. The notes were not read again."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T21:01:14.025535Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the opening of the members and invitations section, where the functions and the schema that left are now named, against services/organizations.py and schemas.py, and searched services, packages, web, scripts and cli for each: none is defined here, except the separate remove_member of task orgs in services/orgs.py. The rest of the note was not read again since the record above."
