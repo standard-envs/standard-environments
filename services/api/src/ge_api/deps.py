@@ -620,6 +620,8 @@ def require_fresh_owner(request: Request, principal: Owner) -> Principal:
 
 
 FreshAdmin = Annotated[Principal, Depends(require_fresh_admin)]
+# Review finding: no route here takes this, but it is not dead. Routes a build registers
+# depend on it, and a build's sign-in overrides `require_fresh_owner`.
 FreshOwner = Annotated[Principal, Depends(require_fresh_owner)]
 
 
