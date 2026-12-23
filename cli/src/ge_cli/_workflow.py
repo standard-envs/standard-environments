@@ -468,10 +468,14 @@ def done(cli: str | None = None) -> None:
         if target.lane:
             body["lane"] = target.lane
         url = connection.endpoint(auth)
-        with state.locked_leads(target) as rows:
-            if target.leads and all(
-                r.get("done") and target.run not in r.get("end_pending", [])
-                for _, r in rows
+        with state.locked_leads(target) as (rows, legacy):
+            if (
+                target.leads
+                and not legacy
+                and all(
+                    r.get("done") and target.run not in r.get("end_pending", [])
+                    for _, r in rows
+                )
             ):
                 typer.echo(auth.redact(f"Ended run {target.run}"))
                 return
@@ -521,6 +525,9 @@ def done(cli: str | None = None) -> None:
                     if status
                     else "could not send end"
                 )
+            if status == 200:
+                for path, meta in legacy:
+                    state.write_state(path, dict(meta, ended=True))
             for path, meta in rows:
                 if meta.get("done_at") is None:
                     meta.update(done_at=time.time(), done_pos=state.lead_position(meta))

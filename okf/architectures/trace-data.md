@@ -222,8 +222,10 @@ conversation ID alone selects nothing and the command lists open choices.
 Open-run selection groups leads and earlier uploads by lane and run, subject to
 the CLI and lane filters. An earlier checkpoint counts if it has `last_sent_at`,
 no parent, no `start_offset` and no lead with the same filename. Both sources
-must have a run name and neither `done` nor `ended`. The command locks and
-updates the selected leads and leaves earlier checkpoints intact.
+must have a run name and neither `done` nor `ended`. The command locks the
+selected leads and earlier checkpoints together. It marks earlier checkpoints
+`ended` only when the direct `POST /end` returns 200. Deferred retries leave
+those checkpoints unchanged.
 
 For an open unnamed lead, `done` locks the sender, saves the boundary and adds
 the run to `end_pending`, then holds the lock through `POST /end`. Success or

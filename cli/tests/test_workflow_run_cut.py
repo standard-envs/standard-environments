@@ -2849,32 +2849,95 @@ def test_current_child_resolves_root(
     assert platform.ends == [{"run": "parent"}]
 
 
-def test_before_lead_files(env: tuple[Path, _FakePlatform]) -> None:
-    """A pre-upgrade project has a single stored, uploaded open session."""
+def _legacy_session(
+    env: tuple[Path, _FakePlatform], sid: str = "old"
+) -> tuple[Path, dict[str, Any]]:
+    """Create an uploaded checkpoint from before lead routing records existed."""
     root, platform = env
-    sid = "old"
-    key = state.digest(WORKFLOW, "builder", sid, "claude-code", sid)
-    state.write_state(
-        state.home() / "sessions" / (key + ".json"),
-        dict(
-            workflow_id=WORKFLOW,
-            project=str(root),
-            lane="builder",
-            run=sid,
-            cli="claude-code",
-            session=sid,
-            seat=None,
-            last_batch=1,
-            last_step_id=1,
-            offset=140,
-            base_step=1,
-            base_tokens=0,
-            last_sent_at="2026-12-22T12:00:00Z",
-            pending=None,
-            stopped={},
-        ),
+    key = state.digest(WORKFLOW, "builder", "old", "claude-code", sid)
+    path = state.home() / "sessions" / (key + ".json")
+    record: dict[str, Any] = dict(
+        workflow_id=WORKFLOW,
+        project=str(root),
+        lane="builder",
+        run="old",
+        cli="claude-code",
+        session=sid,
+        seat=None,
+        last_batch=1,
+        last_step_id=1,
+        offset=140,
+        base_step=1,
+        base_tokens=0,
+        last_sent_at="2026-12-22T12:00:00Z",
+        pending=None,
+        stopped={},
     )
-    path, record = state.sessions(root, WORKFLOW)[0]
+    state.write_state(path, record)
+    platform.runs["builder", "old"] = dict(id=str(uuid4()), ended=False)
+    return path, record
+
+
+def test_plain_done_after_upgrade(env: tuple[Path, _FakePlatform]) -> None:
+    """Ending the only old run leaves the next job as the sole open run."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    legacy, record = _legacy_session(env)
+    runner = CliRunner()
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    assert platform.ends == [{"run": "old", "lane": "builder"}]
+    path = _claude_log(root, "new")
+    path.write_text(_line("user", "next job"))
+    upload(_event(path, "Stop"))
+    result = runner.invoke(app, ["workflow", "done"])
+    assert result.exit_code == 0, result.output
+    assert platform.ends == [{"run": "old", "lane": "builder"}, {"run": "new"}]
+    assert json.loads(legacy.read_text()) == dict(record, ended=True)
+
+
+@pytest.mark.parametrize("status", [200, 403, 404, 500, None])
+def test_legacy_end_holds_send_lock(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch, status: int | None
+) -> None:
+    """Hold the old sender lock through the request and change the row on 200 only."""
+    import fcntl
+
+    _, platform = env
+    path, record = _legacy_session(env)
+    folder = path.with_suffix("")
+    folder.mkdir()
+    serve = platform.handle
+    observed = []
+
+    def during_end(request: httpx.Request) -> httpx.Response:
+        """Observe the checkpoint as another sender while the end is in flight."""
+        with (folder / "send").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                observed.append(json.loads(path.read_text()))
+        if status is None:
+            raise httpx.ReadError("lost response")
+        platform.next_end_status.append(status)
+        return serve(request)
+
+    monkeypatch.setattr(platform, "handle", during_end)
+    result = CliRunner().invoke(app, ["workflow", "done"])
+    assert result.exit_code == (0 if status in (200, 404) else 1), result.output
+    assert observed == [record]
+    assert json.loads(path.read_text()) == (
+        dict(record, ended=True) if status == 200 else record
+    )
+    with (folder / "send").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_before_lead_files(env: tuple[Path, _FakePlatform]) -> None:
+    """Ignore closed, child and unsent rows when listing old open sessions."""
+    root, platform = env
+    path, record = _legacy_session(env)
+    sid = record["session"]
     excluded: list[tuple[str, dict[str, Any]]] = [
         ("finished", {"ended": True}),
         ("child", {"parent_session": sid}),
@@ -2886,19 +2949,19 @@ def test_before_lead_files(env: tuple[Path, _FakePlatform]) -> None:
             path.with_name(other + ".json"),
             dict(record, run=name, session=name, **overrides),
         )
-    platform.runs["builder", sid] = dict(id=str(uuid4()), ended=False)
     res = CliRunner().invoke(app, ["workflow", "done"])
     assert res.exit_code == 0, res.output
     assert platform.ends == [{"run": sid, "lane": "builder"}]
     assert not state.leads(root, WORKFLOW)
-    assert json.loads(path.read_text()) == record
-    other = state.digest(WORKFLOW, "builder", "another", "claude-code", "another")
-    state.write_state(
-        path.with_name(other + ".json"), dict(record, run="another", session="another")
-    )
+    assert json.loads(path.read_text()) == dict(record, ended=True)
+    for name in ("another", "third"):
+        other = state.digest(WORKFLOW, "builder", name, "claude-code", name)
+        state.write_state(
+            path.with_name(other + ".json"), dict(record, run=name, session=name)
+        )
     res = CliRunner().invoke(app, ["workflow", "done"])
     assert res.exit_code == 1
-    assert "another" in res.output and "old" in res.output
+    assert "another" in res.output and "third" in res.output and "old" not in res.output
     assert len(platform.ends) == 1
 
 
@@ -3110,6 +3173,26 @@ def test_undated_sidecar_seen_before_cut(env: tuple[Path, _FakePlatform]) -> Non
     } == {"early": "lead", "late": "lead-2"}
 
 
+def test_missing_mixed_run_keeps_legacy_checkpoint(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lead with stored batches can finish on 404 without marking an old peer."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    legacy, record = _legacy_session(env, sid="peer")
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "builder")
+    path = _claude_log(root, "old")
+    path.write_text(_line("user", "first"))
+    upload(_event(path, "Stop"))
+    platform.next_end_status.append(404)
+    result = CliRunner().invoke(app, ["workflow", "done"])
+    assert result.exit_code == 0, result.output
+    assert platform.ends == [{"run": "old", "lane": "builder"}]
+    assert state.leads(root, WORKFLOW)[0][1]["done"]
+    assert json.loads(legacy.read_text()) == record
+
+
 def test_mixed_upgrade_candidates(
     env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3120,27 +3203,7 @@ def test_mixed_upgrade_candidates(
     path = _claude_log(root, "new")
     path.write_text(_line("user", "first"))
     upload(_event(path, "Stop"))
-    legacy = (
-        state.home()
-        / "sessions"
-        / (state.digest(WORKFLOW, "builder", "old", "claude-code", "old") + ".json")
-    )
-    record = dict(
-        project=str(root),
-        workflow_id=WORKFLOW,
-        run="old",
-        session="old",
-        cli="claude-code",
-        lane="builder",
-        last_batch=1,
-        last_sent_at="2026-12-22T12:00:00Z",
-        offset=120,
-        last_step_id=1,
-        base_step=1,
-        base_tokens=0,
-    )
-    state.write_state(legacy, record)
-    platform.runs["builder", "old"] = dict(id=str(uuid4()), ended=False)
+    legacy, record = _legacy_session(env)
     runner = CliRunner()
     res = runner.invoke(app, ["workflow", "done"])
     assert res.exit_code == 1 and "old" in res.output and "new" in res.output
@@ -3148,9 +3211,8 @@ def test_mixed_upgrade_candidates(
     monkeypatch.setenv("SE_WORKFLOW_LANE", "builder")
     assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
     assert platform.ends == [{"run": "old", "lane": "builder"}]
-    assert json.loads(legacy.read_text()) == record
+    assert json.loads(legacy.read_text()) == dict(record, ended=True)
     monkeypatch.delenv("SE_WORKFLOW_LANE")
-    state.write_state(legacy, dict(record, ended=True))
     peer = legacy.with_name(
         state.digest(WORKFLOW, "default", "new", "claude-code", "peer") + ".json"
     )
@@ -3158,8 +3220,7 @@ def test_mixed_upgrade_candidates(
     state.write_state(peer, shared)
     assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
     assert platform.ends[-1] == {"run": "new"}
-    assert json.loads(peer.read_text()) == shared
-    state.write_state(peer, dict(shared, ended=True))
+    assert json.loads(peer.read_text()) == dict(shared, ended=True)
     with path.open("a") as f:
         f.write(_line("user", "second"))
     upload(_event(path, "UserPromptSubmit"))

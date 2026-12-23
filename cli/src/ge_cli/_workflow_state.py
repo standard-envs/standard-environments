@@ -11,7 +11,7 @@ import tempfile
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -482,13 +482,16 @@ def leads(project: Path, workflow_id: str) -> list[tuple[Path, dict[str, Any]]]:
     return _project_rows("leads", project, workflow_id)
 
 
+type _EndRows = list[tuple[Path, dict[str, Any]]]
+
+
 @dataclass(frozen=True, slots=True)
 class EndTarget:
-    """The single run selected by `se workflow done` and its local lead records."""
+    """The run chosen by `se workflow done` and its leads or older checkpoints."""
 
     run: str
     lane: str | None
-    leads: list[tuple[Path, dict[str, Any]]]
+    leads: _EndRows
 
 
 def _lane_key(lane: object) -> str:
@@ -509,7 +512,7 @@ def stored_runs(project: Path, workflow_id: str, lane: str | None) -> set[str]:
 
 
 def _pick_group(
-    groups: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]],
+    groups: dict[tuple[str, str], _EndRows],
     wanted_lane: str,
     *,
     unknown: bool = False,
@@ -569,7 +572,7 @@ def select_run_to_end(
                 env_matches.append((row.name, value, var == row.child_env))
                 break
     if env_matches:
-        by_run: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]] = {}
+        by_run: dict[tuple[str, str], _EndRows] = {}
         for cname, sid, child in env_matches:
             unknown |= child
             for item in lead_rows:
@@ -595,7 +598,7 @@ def select_run_to_end(
         if len(env_matches) == 1 and not unknown:
             return EndTarget(env_matches[0][1], wanted_lane or None, [])
 
-    open_groups: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]] = {}
+    open_groups: dict[tuple[str, str], _EndRows] = {}
     routed = {path.name for path, _ in routes}
     legacy = [
         (path, r)
@@ -618,26 +621,29 @@ def select_run_to_end(
             open_groups.setdefault((_lane_key(meta.get("lane")), run), []).append(
                 (path, meta)
             )
-    chosen = _pick_group(open_groups, wanted_lane, unknown=unknown)
-    return replace(chosen, leads=[item for item in chosen.leads if item in lead_rows])
+    return _pick_group(open_groups, wanted_lane, unknown=unknown)
 
 
 @contextmanager
-def locked_leads(target: EndTarget) -> Iterator[list[tuple[Path, dict[str, Any]]]]:
-    """Lock shared runs in path order through the end request."""
+def locked_leads(target: EndTarget) -> Iterator[tuple[_EndRows, _EndRows]]:
+    """Lock senders in folder order and separate lead records from old checkpoints."""
     import fcntl
 
     rows = []
+    legacy = []
     with ExitStack() as locks:
-        for path, _ in sorted(target.leads):
+        for path, _ in sorted(target.leads, key=lambda item: item[0].stem):
             folder = lead_folder(path)
             folder.mkdir(parents=True, exist_ok=True, mode=0o700)
             lock = locks.enter_context((folder / "send").open("a"))
             fcntl.flock(lock, fcntl.LOCK_EX)
             meta = json.loads(path.read_text())
             if meta.get("run") == target.run:
-                rows.append((path, meta))
-        yield rows
+                if path.parent.name == "sessions":
+                    legacy.append((path, meta))
+                else:
+                    rows.append((path, meta))
+        yield rows, legacy
 
 
 def lead_position(meta: dict[str, Any]) -> int | None:
