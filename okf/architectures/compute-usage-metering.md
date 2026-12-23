@@ -387,7 +387,8 @@ the "GE billing pass failed" alert emails. A build that has a pass replaces the 
 lines when its image is built (`_HOSTED_LAUNCHERS` in `scripts/build_hosted_image.py`), and
 brings the catalog price sync, the statement limit and the cost-jump report described below.
 Since slice 1.10 the bill import, the estimates, the split and the history rebuild are that
-build's too, so the functions this section names are not in this repository.
+build's too: `_refresh_prices`, `write_billed`, `write_estimates` and `allocate_day` below are
+its functions.
 
 The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs daily at
 00:30 UTC from Cloud Scheduler with its own CPU and connections. The rest of this section

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Container
 from datetime import date, datetime
 from enum import StrEnum
 from zoneinfo import ZoneInfo
@@ -40,16 +39,3 @@ def month_of(moment: date | datetime) -> str:
     if isinstance(moment, datetime) and moment.tzinfo is not None:
         moment = moment.astimezone(BILL_DAY)
     return f"{moment.year:04d}-{moment.month:02d}"
-
-
-def next_month(month: str) -> str:
-    """The `YYYY-MM` month after *month*."""
-    year, number = (int(part) for part in month.split("-"))
-    return f"{year + number // 12:04d}-{number % 12 + 1:02d}"
-
-
-def open_month(month: str, closed: Container[str]) -> str:
-    """*month*, or the first open month after it."""
-    while month in closed:
-        month = next_month(month)
-    return month
