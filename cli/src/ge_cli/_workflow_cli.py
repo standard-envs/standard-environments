@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from ge_cli._entry import (
     POS_CAPTURE,
@@ -203,6 +203,9 @@ def _claude_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         wake={
             "kind": kind,
             "resume": event.get("source") == "resume",
+            # Review of a007fa73cb, invalid: "Claude Code sends no `fork` source".
+            # 2.1.354 sends it for both `--fork-session` and `/branch`.
+            "fork": event.get("source") == "fork",
             "agent": event.get("agent_id"),
             # PostToolBatch lists a finished reply's calls; their text stays out.
             "calls": [
@@ -256,11 +259,31 @@ def _claude_own_call(session: Session) -> str | None:
     return call if isinstance(call, str) else None
 
 
+def _claude_note_wake(lead: Session, event: dict[str, Any]) -> None:
+    """Save when a fork started, which only its first hook says."""
+    if "fork_at" in event and lead.unread:
+        lead.row["fork_at"] = event["fork_at"]
+
+
+def _claude_copy_end(forked_at: float, data: bytes) -> int | None:
+    """Where the first line dated since the fork began starts, or None before it is
+    written. Copied lines keep their dates; `promptId` is rewritten to the fork's."""
+    # The log cuts its times to the millisecond, so the start is cut to it as well.
+    # Review, invalid: "a copied line can share that millisecond". Nothing tells the two
+    # apart, so it goes this way: a copied turn may repeat, but no prompt is lost.
+    periods, start = TracingPeriods((int(forked_at * 1000) / 1000,)), 0
+    for line in data.splitlines(keepends=True):
+        with suppress(ValueError, AttributeError):
+            if periods.interval(json.loads(line).get("timestamp")):
+                return start
+        start += len(line)
+    return None
+
+
 def _claude_read_group(
     lead: Session, target: Destination, load_session: SessionLoader
 ) -> list[tuple[Session, bytes]]:
     """Collect unread bytes from the lead and both Claude subagent layouts."""
-    del target
     folder = lead.file.with_suffix("") / "subagents"
     files = {lead.row["session"]: lead}
     for pattern in ("agent-*.jsonl", "workflows/wf_*/agent-*.jsonl"):
@@ -279,6 +302,16 @@ def _claude_read_group(
             if session is lead:
                 raise
             continue
+        if session is lead and lead.unread and "fork_at" in lead.row:
+            end = _claude_copy_end(lead.row["fork_at"], data)
+            if end is None:
+                return []
+            # A later summary can repeat the copied turns, so keep when they were.
+            copied = project_claude_session(
+                data[:end], periods=target.periods, force=True
+            )
+            lead.skip_copy(end, copied.carried)
+            data = data[end:]
         group.append((session, data))
         spawned = set(session.row.get("spawned", [])) | _claude_calls(data)
         if session is not lead:
@@ -311,6 +344,8 @@ CLAUDE_CODE = WorkflowCli(
     accept_hook=_claude_accept_hook,
     read_group=_claude_read_group,
     project_session=project_claude_session,
+    note_wake=_claude_note_wake,
+    peek_wake=_claude_note_wake,
 )
 
 
@@ -1191,12 +1226,14 @@ def _grok_recover(session: Session, target: Destination, data: bytes, cut: int) 
 
     row = session.row
     offset = min(row["offset"], cut)
+    if "copy_end" in row:
+        row["copy_end"] = min(row["copy_end"], cut)
     batch, step = row["last_batch"], row["last_step_id"]
     if row.get("pending"):
         batch, step, _ = session.recover_receipt(target)
     reset = state.reset_time(target.periods)
     if step < row["base_step"]:
-        offset = 0
+        offset = row.get("copy_end", 0)
     elif row.get("pending") and reset is not None and reset != row.get("reset"):
         offset = cut
     elif step > row["base_step"]:
@@ -1288,6 +1325,41 @@ def _grok_bind_marks(
     row.update(turns=kept, grok_marks=bound)
 
 
+def _grok_copy_end(session: Session, data: bytes) -> int | None:
+    """Where the opening lines a fork shares with its parent's log end, or None before
+    it adds any. Both can go on alike, so its first prompt's position is the limit."""
+    row = session.row
+    mark = session.root / "agent-host/sessions" / row["session"] / "grok-fork"
+    try:
+        parent = str(UUID(read_confined_text(mark, root=session.root).strip()))
+    except (OSError, ValueError):
+        return 0
+    turns = row.get("turns")
+    if not turns and not row.get("ending"):
+        return None
+    same, calls = 0, set[str]()
+    # `/fork` can move to a worktree, whose logs are in another project folder.
+    logs = f"agent-host/projects/*/agent-transcripts/{parent}/{parent}.jsonl"
+    for log in session.root.glob(logs):
+        with suppress(OSError), open_confined_bytes(log, root=session.root) as stream:
+            log_data = stream.read()
+            same = max(same, len(os.path.commonprefix([data, log_data])))
+            calls |= extract_grok_call_ids(log_data)
+    # Review, invalid, raised three times: "a first prompt that names no log gives 0".
+    # Grok 2.0.25 names none only before the log exists, and a fork starts with one. If
+    # it ever did, the whole log would go out, with nothing lost. A None comes only from
+    # a read that also sent the copied prompt, after which nothing gets here again.
+    limit = turns[0][0] if turns else len(data)
+    end = data.rfind(b"\n", 0, min(same, limit)) + 1
+    # A reply the parent was still writing can differ in its log, but not in its calls.
+    # Review, invalid: "its log can be read half written". Grok 2.0.25 swaps in a whole
+    # new file each time, and 408,077 reads during four turns met no partial line.
+    stop = data.find(b"\n", end, limit) + 1
+    if calls & extract_grok_call_ids(data[end:stop]):
+        end = stop
+    return end if end < len(data) else None
+
+
 def _grok_read_group(
     lead: Session, target: Destination, load_session: SessionLoader
 ) -> list[tuple[Session, bytes]]:
@@ -1304,6 +1376,12 @@ def _grok_read_group(
             start = min(spans[-1][0], row["offset"]) if spans else 0
             stream.seek(start)
             data = stream.read()
+            if lead.unread:
+                end = _grok_copy_end(lead, data)
+                if end is None:
+                    return []
+                if end:
+                    lead.skip_copy(end)
             cut = _grok_changed(row, start, data)
             if start and cut is not None:
                 start = stream.seek(0)
@@ -1373,14 +1451,16 @@ def _grok_project_stateful(
     if not row.get("pending"):
         row["cancels"] = _grok_load_cancels(session)
     # A server rewind rereads the file after the request, possibly after a cut.
+    first = row.get("copy_end", 0)
     if (
-        not row["offset"]
+        row["offset"] == first
         and not row.get("pending")
-        and session.read_window
-        and session.read_window != (0, data)
+        and (window := session.read_window)
+        and (window[0] > first or window[1][first - window[0] :] != data)
     ):
-        session.read_window = (0, data)
-        _grok_bind_marks(session, options["periods"], _grok_changed(row, 0, data))
+        session.read_window = (first, data)
+        cut = _grok_changed(row, first, data)
+        _grok_bind_marks(session, options["periods"], cut)
     step_ends: list[int] = []
     piece = project_grok_session(
         data,

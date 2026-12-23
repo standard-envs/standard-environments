@@ -7,6 +7,7 @@ import json
 import math
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -292,6 +293,7 @@ def upload(
     pos: int | None = None,
     generation: int | None = None,
     reset: float | None = None,
+    at: float | None = None,
 ) -> None:
     """Accept a hook payload for a registered CLI and connected project."""
     from ge_cli import _push
@@ -324,6 +326,10 @@ def upload(
     periods = settings.periods(project)
     off = periods.off
     kind = accepted.wake["kind"]
+    # A time that is damaged or still to come would hide new lines, so it is dropped.
+    if accepted.wake.get("fork") and at is not None and at <= time.time():
+        accepted.wake["fork_at"] = at
+    forked = "fork_at" in accepted.wake
     if adapter.note_wake is not None:
         if generation is None:
             effective_gen = len(periods.boundaries)
@@ -335,7 +341,7 @@ def upload(
     if (
         off
         and kind != "SessionEnd"
-        and not (kind == "SessionStart" and accepted.wake.get("resume"))
+        and not (kind == "SessionStart" and (accepted.wake.get("resume") or forked))
         and adapter.record_off_hook is None
     ):
         return
@@ -356,7 +362,7 @@ def upload(
         if adapter.record_off_hook is not None:
             adapter.record_off_hook(lead, accepted)
         return
-    if off and kind == "SessionStart" and not lead.started:
+    if off and kind == "SessionStart" and not lead.started and not forked:
         return
     # Review #4409 (5027060103), invalid: off racing with record_hook matches
     # off landing just after it; nothing private is sent, and keeping mode-0600
@@ -388,26 +394,36 @@ def main(
     pos: int | None = None,
     generation: int | None = None,
     reset: float | None = None,
+    at: float | None = None,
 ) -> None:
     """Drain the inherited stdin before loading the CLI and ignore unusable hooks."""
     try:
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
             return
-        upload(event, cli=cli, wait=wait, pos=pos, generation=generation, reset=reset)
+        upload(
+            event,
+            cli=cli,
+            wait=wait,
+            pos=pos,
+            generation=generation,
+            reset=reset,
+            at=at,
+        )
     except (OSError, ValueError, TypeError, KeyError):
         return
 
 
 def _parse_argv(
     argv: list[str],
-) -> tuple[str | None, bool, int | None, int | None, float | None]:
-    """Parse optional CLI name, `--wait`, `--pos`, `--generation`, and `--reset`."""
+) -> tuple[str | None, bool, int | None, int | None, float | None, float | None]:
+    """Parse the CLI name, `--wait`, `--pos`, `--generation`, `--reset` and `--at=`."""
     cli: str | None = None
     wait_flag = False
     pos: int | None = None
     generation: int | None = None
     reset: float | None = None
+    at: float | None = None
     idx = 0
     while idx < len(argv):
         arg = argv[idx]
@@ -431,18 +447,24 @@ def _parse_argv(
                     reset = parsed
             except ValueError:
                 pass
+        elif arg.startswith("--at="):
+            with suppress(ValueError):
+                at = float(arg.removeprefix("--at="))
         elif not arg.startswith("-") and cli is None:
             cli = arg
         idx += 1
-    return cli, wait_flag, pos, generation, reset
+    return cli, wait_flag, pos, generation, reset, at
 
 
 if __name__ == "__main__":
-    cli_arg, wait_flag, pos_arg, generation_arg, reset_arg = _parse_argv(sys.argv[1:])
+    cli_arg, wait_flag, pos_arg, generation_arg, reset_arg, at_arg = _parse_argv(
+        sys.argv[1:]
+    )
     main(
         cli_arg,
         wait=wait_flag,
         pos=pos_arg,
         generation=generation_arg,
         reset=reset_arg,
+        at=at_arg,
     )

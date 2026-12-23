@@ -661,11 +661,11 @@ def test_hook_name_reaches_the_uploader_from_both_start_paths(
         _entry.subprocess, "Popen", lambda args, **options: launched.append(args)
     )
     monkeypatch.setattr(sys, "argv", ["se", *argv])
+    monkeypatch.setattr(_entry.time, "time", lambda: 7.5)
     _entry.main()
     assert CliRunner().invoke(app, argv).exit_code == 0
-    assert (
-        launched == [[sys.executable, "-PE", "-m", "ge_cli._workflow_upload", *cli]] * 2
-    )
+    worker = [sys.executable, "-PE", "-m", "ge_cli._workflow_upload"]
+    assert launched == [[*worker, *cli, "--at=7.5"]] * 2
 
 
 def _connect(*options: str) -> Any:

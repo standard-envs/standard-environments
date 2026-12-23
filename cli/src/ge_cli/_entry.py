@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
@@ -272,6 +273,9 @@ def launch_hook(
 ) -> None:
     """Detach the uploader for *cli* with the original hook input and no output."""
     with suppress(Exception):
+        # The agent goes on once this hook returns, so only a time taken here is
+        # before its next line. One word, as an older worker reads any other as a CLI.
+        at = f"--at={time.time()}"
         server = SHARED_SERVERS.get(cli or "")
         if server and not _in_own_terminal(server):
             for name in list(os.environ):
@@ -291,6 +295,7 @@ def launch_hook(
                 "ge_cli._workflow_upload",
                 *([cli] if cli else []),
                 *(["--wait"] if wait else []),
+                at,
                 *(["--pos", str(pos)] if pos is not None else []),
                 *(["--generation", str(generation)] if generation is not None else []),
                 *(["--reset", repr(reset)] if reset is not None else []),

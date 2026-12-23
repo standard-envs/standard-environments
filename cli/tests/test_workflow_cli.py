@@ -285,10 +285,11 @@ def test_hook_launches_detached_uploader_with_inherited_stdin(monkeypatch):
     monkeypatch.setattr(
         subprocess, "Popen", lambda *args, **kwargs: calls.append((args, kwargs))
     )
+    monkeypatch.setattr(_entry.time, "time", lambda: 7.5)
     _entry.launch_hook()
     assert calls == [
         (
-            ([sys.executable, "-PE", "-m", "ge_cli._workflow_upload"],),
+            ([sys.executable, "-PE", "-m", "ge_cli._workflow_upload", "--at=7.5"],),
             {
                 "stdin": None,
                 "stdout": subprocess.DEVNULL,

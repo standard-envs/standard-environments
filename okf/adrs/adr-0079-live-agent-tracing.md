@@ -163,6 +163,9 @@ and trace-to-skill without slowing the single-process API.
      `ended_at` on the session and its run and emits start notices. The CLI marks
      a lead it ended locally so a new prompt can recover a lost resume hook.
      Ending on the page leaves that local checkpoint unchanged.
+   - A forked session is its own session and sends only its own turns, not the parent's
+     copied into its log, even if the parent was never traced (STA-1503). Where the end
+     of the copy cannot be found, the whole log is sent, so no new turn is lost.
 6. **Live ingest, placement, storage, and transfer metering (ingest, `live/` batches and
    metering implemented in STA-1139, deletion in STA-1207, ended-run ATIF save in
    STA-1144).**

@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1503-fork-copies"
+  at: "2026-12-23T20:58:57.085673Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:432-464 and adr-0079:136-163 against _claude_note_wake, _claude_copy_end, _claude_read_group, _grok_copy_end, _grok_read_group, Session.skip_copy, reset_position and upload() on this branch. The rest of each note was not read."
+  details: "A forked Claude Code or Grok session sends only its own turns; where the end of the copy cannot be found, the whole log."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1503-fork-copies"
+  at: "2026-12-23T20:58:57.085673Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:432-464 and adr-0079:136-163 against _claude_note_wake, _claude_copy_end, _claude_read_group, _grok_copy_end, _grok_read_group, Session.skip_copy, reset_position and upload() on this branch. The rest of each note was not read."
+  details: "A forked Claude Code or Grok session sends only its own turns; where the end of the copy cannot be found, the whole log."
