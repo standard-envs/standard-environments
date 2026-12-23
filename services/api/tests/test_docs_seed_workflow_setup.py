@@ -1,13 +1,14 @@
-"""The "Set up a workflow" guide's examples are requests the API takes (STA-1383).
+"""The "Set up a workflow" guide's examples work as a reader pastes them (STA-1383).
 
-A reader pastes them, so each one is read here the way its route reads it."""
+Each code block runs in a shell with stand-ins for `curl`, `date` and the agent CLIs,
+and what they were sent is read the way the routes read it."""
 
-import re
+import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, get_args
 
-import pytest
 from harbor.models.trajectories.step import Step
 
 from ge_api.services.docs_content import walk_blocks
@@ -22,14 +23,46 @@ from ge_api.services.run_end_calls import (
 from ge_api.services.trace_ingest import SessionBatch
 
 _SLUG = "workflow-setup"
-_WORKFLOW = "<your API base>/workflows/<workflow id>"
+_URL = "https://api.test/workflows/wf-1"
+_FILLED = {
+    "<your API base>": "https://api.test",
+    "<workflow id>": "wf-1",
+    "<workflow key>": "key-1",
+}
+_AGENTS = ("claude", "codex", "agy", "pi", "grok")
+
+#: Stands in for `curl`, `date` and each agent CLI, and logs what it was given. As
+#: `curl` it fails a refused request only under `--fail-with-body`, like `curl`.
+_STAND_IN = """
+import json, os, sys, time
+
+name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+if name == "date":
+    print(time.strftime(args[-1][1:], time.gmtime(int(os.environ["NOW"]))))
+    sys.exit()
+call = {"program": name, "run": os.environ.get("SE_WORKFLOW_RUN")}
+if name == "curl":
+    pairs = list(zip(args, args[1:]))
+    body = dict(pairs).get("-d")
+    if dict(pairs).get("--data-binary") == "@-":
+        body = sys.stdin.read()
+    call.update(
+        url=next(arg for arg in args if arg.startswith("https://")),
+        headers=[value for flag, value in pairs if flag == "-H"],
+        body=body,
+    )
+with open(os.environ["CALLS"], "a") as log:
+    log.write(json.dumps(call) + "\\n")
+if name == "curl" and call["url"].endswith("/" + os.environ["REFUSED"]):
+    sys.exit(22 if "--fail-with-body" in args else 0)
+"""
 
 
-def _blocks(slug: str) -> dict[str, dict[str, Any]]:
-    """The checked-in guide's blocks by id."""
+def _blocks() -> dict[str, dict[str, Any]]:
+    """The checked-in guide's blocks by id, in page order."""
     guides = {guide["slug"]: guide for guide in load_seed_guides()}
-    assert slug in guides, f"no checked-in guide {slug!r}"
-    return {block["id"]: block for block in walk_blocks(guides[slug]["blocks"])}
+    assert _SLUG in guides, f"no checked-in guide {_SLUG!r}"
+    return {block["id"]: block for block in walk_blocks(guides[_SLUG]["blocks"])}
 
 
 def _text(content: list[dict[str, Any]]) -> str:
@@ -37,113 +70,124 @@ def _text(content: list[dict[str, Any]]) -> str:
     return "".join(run.get("text", "") for run in content)
 
 
-def _code(block_id: str, slug: str = _SLUG) -> str:
-    """The code a guide block shows."""
-    return _text(_blocks(slug)[block_id]["content"])
+def _pasted(example: str) -> str:
+    """One example's code blocks in page order: what its reader runs in one
+    terminal."""
+    found = [
+        _text(block["content"])
+        for block_id, block in _blocks().items()
+        if block["type"] == "codeBlock"
+        and block_id.startswith(f"{_SLUG}-{example}-")
+    ]
+    assert found, example
+    return "\n".join(found)
 
 
-def _requests(code: str, route: str) -> list[tuple[str, bytes]]:
-    """The content type and body of each `curl` in *code* that posts to *route*."""
-    found = []
-    for command in re.split(r"(?m)^(?=curl )", code):
-        if not command.startswith("curl ") or f"{_WORKFLOW}/{route}" not in command:
-            continue
-        assert '-H "Authorization: Bearer <workflow key>"' in command, command
-        content_type = re.search(r'-H "content-type: ([^"]+)"', command)
-        body = re.search(r"-d '([^']*)'", command)
-        assert content_type and body, command
-        found.append((content_type.group(1), body.group(1).encode()))
-    return found
+def _run(
+    folder: Path, script: str, *, now: int = 0, refused: str = "nothing"
+) -> list[dict[str, Any]]:
+    """Run *script* with only the stand-ins and the system's tools on PATH, and
+    return the stand-ins' calls."""
+    for program in ("curl", "date", *_AGENTS):
+        stand_in = folder / program
+        stand_in.write_text(f"#!{sys.executable}\n{_STAND_IN}")
+        stand_in.chmod(0o755)
+    for placeholder, value in _FILLED.items():
+        script = script.replace(placeholder, value)
+    calls = folder / "calls"
+    calls.write_text("")
+    env = {
+        "PATH": f"{folder}:/usr/bin:/bin",
+        "CALLS": str(calls),
+        "NOW": str(now),
+        "REFUSED": refused,
+    }
+    subprocess.run(["/bin/sh", "-c", script], env=env, check=False)
+    return [json.loads(line) for line in calls.read_text().splitlines()]
 
 
-def _event(code: str) -> RunEndedEvent:
-    """The one event *code* sends, as the end route reads it."""
-    [(content_type, body)] = _requests(code, "end")
+def _sent(call: dict[str, Any]) -> tuple[str, str, bytes]:
+    """The route, content type and body of one `curl` that carries the key."""
+    workflow, route = call["url"].rsplit("/", 1)
+    headers = dict(header.split(": ", 1) for header in call["headers"])
+    assert (workflow, headers["Authorization"]) == (_URL, "Bearer key-1")
+    return route, headers["content-type"], call["body"].encode()
+
+
+def _event(call: dict[str, Any]) -> RunEndedEvent:
+    """The event one `curl` sends, as the end route reads it."""
+    route, content_type, body = _sent(call)
+    assert route == "end"
     sent = read_object(content_type, body)
     assert is_event(sent), "without type and version this only ends the run"
     return read_event(sent)
 
 
-def test_the_team_example_ends_the_run_the_cli_guide_starts() -> None:
-    """The team's steps go in as the CLI guide starts the agents, so the event names
-    that run."""
-    started = set(
-        re.findall(
-            r"SE_WORKFLOW_RUN=(\S+)", _code("cli-workflow-team-commands", slug="cli")
-        )
-    )
-    event = _event(_code("workflow-setup-team-event"))
-    assert started == {event.run}
-    assert event.lane == "default"
+def test_the_team_example_ends_the_run_its_reader_names(tmp_path: Path) -> None:
+    """The team names its run when it starts, so a name of the page's own would be
+    another run's, or an old one."""
+    [end] = _run(tmp_path, _pasted("team").replace("<run name>", "tuesday"))
+    event = _event(end)
+    assert (event.lane, event.run) == ("default", "tuesday")
 
 
-def test_the_one_agent_example_ends_the_run_it_names() -> None:
-    """The script starts its agent in a run and ends that run."""
-    code = _code("workflow-setup-agent-script")
-    started = re.findall(r"SE_WORKFLOW_RUN=(\S+)", code)
-    event = _event(code)
-    assert started == [event.run]
-    assert event.lane == "default"
+def test_the_one_agent_example_ends_a_new_run_each_time(tmp_path: Path) -> None:
+    """A name used before joins the old run, which takes no second event."""
+    names = []
+    for now in (1_800_000_000, 1_800_000_001):
+        agent, end = _run(tmp_path, _pasted("agent"), now=now)
+        assert agent["program"] == "claude"
+        event = _event(end)
+        assert (event.lane, event.run) == ("default", agent["run"])
+        names.append(event.run)
+    assert names[0] != names[1]
 
 
-def test_the_own_code_example_sends_steps_and_ends_their_run() -> None:
-    """The batch is one the batch route takes, its steps fit the saved run, and the
-    event after it names the same lane and run."""
-    code = _code("workflow-setup-own-script")
-    [(content_type, body)] = _requests(code, "batches")
-    assert content_type == "application/json"
-    batch = SessionBatch.model_validate_json(body)
-    assert batch.batch == 1
-    for step in batch.steps:
-        Step.model_validate(step)
-    event = _event(code)
-    assert (event.lane, event.run) == (batch.lane, batch.run)
+def test_the_own_code_example_sends_steps_then_ends_a_new_run_each_time(
+    tmp_path: Path,
+) -> None:
+    """The batch is one the batch route takes, its steps fit the saved run and the
+    event names its run. Two runs started in the same second stay apart."""
+    names = []
+    for _ in range(2):
+        first, end = _run(tmp_path, _pasted("own"))
+        route, content_type, body = _sent(first)
+        assert (route, content_type) == ("batches", "application/json")
+        batch = SessionBatch.model_validate_json(body)
+        assert batch.batch == 1
+        for step in batch.steps:
+            Step.model_validate(step)
+        event = _event(end)
+        assert (event.lane, event.run) == (batch.lane, batch.run)
+        names.append(batch.run)
+    assert names[0] != names[1]
 
 
-#: Stands for `curl`: it logs the route, and like `curl` fails a refused request only
-#: under `--fail-with-body`.
-_CURL = """#!/bin/sh
-fails=0 route=
-for arg; do
-  case "$arg" in
-    --fail-with-body) fails=1 ;;
-    */batches) route=batches ;;
-    */end) route=end ;;
-  esac
-done
-echo "$route" >> "$CALLS"
-if [ "$route" = "$REFUSED" ] && [ "$fails" = 1 ]; then exit 22; fi
-"""
-
-
-@pytest.mark.parametrize(
-    ("refused", "sent"), [("batches", ["batches"]), ("", ["batches", "end"])]
-)
 def test_the_own_code_script_sends_no_event_after_a_refused_batch(
-    tmp_path: Path, refused: str, sent: list[str]
+    tmp_path: Path,
 ) -> None:
     """An event sent anyway would be for steps the app does not hold."""
-    calls = tmp_path / "calls"
-    stub = tmp_path / "curl"
-    stub.write_text(_CURL)
-    stub.chmod(0o755)
-    script = _code("workflow-setup-own-script")
-    for placeholder in ("<your API base>", "<workflow id>", "<workflow key>"):
-        script = script.replace(placeholder, "x")
-    subprocess.run(
-        ["/bin/sh", "-c", script],
-        env={
-            "PATH": f"{tmp_path}:/usr/bin:/bin",
-            "CALLS": str(calls),
-            "REFUSED": refused,
-        },
-        check=False,
-    )
-    assert calls.read_text().split() == sent
+    calls = _run(tmp_path, _pasted("own"), refused="batches")
+    assert [_sent(call)[0] for call in calls] == ["batches"]
+
+
+def test_no_block_both_starts_an_agent_and_sends_the_event(tmp_path: Path) -> None:
+    """`se` sends in the background, so an event sent as soon as an agent exits can
+    arrive before its last steps: the reader checks the run between the two."""
+    agents_started = 0
+    for block_id, block in _blocks().items():
+        if block["type"] != "codeBlock":
+            continue
+        calls = _run(tmp_path, _text(block["content"]))
+        started = [call for call in calls if call["program"] in _AGENTS]
+        ended = [call for call in calls if call.get("url", "").endswith("/end")]
+        assert not (started and ended), block_id
+        agents_started += len(started)
+    assert agents_started, "no block started an agent, so nothing was checked"
 
 
 def test_the_refusal_table_names_every_code_the_api_sends() -> None:
     """A code the table lacks leaves its reader with nothing to fix."""
-    rows = _blocks(_SLUG)["workflow-setup-codes"]["content"]["rows"][1:]
+    rows = _blocks()[f"{_SLUG}-codes"]["content"]["rows"][1:]
     listed = [_text(row["cells"][0]["content"]) for row in rows]
     assert sorted(listed) == sorted(get_args(RefusalCode))
