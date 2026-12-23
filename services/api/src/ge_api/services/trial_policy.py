@@ -17,6 +17,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -25,7 +26,7 @@ from ge_core.harbor.attempt_outcome import (
     VERIFIER_NOT_SCORED,
 )
 from ge_core.harbor.step_agents import STEPS_WITH_AGENT_JSONPATH
-from ge_core.harbor.trajectory_metrics import metric_number
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY, metric_number
 from ge_core.lanes import WORKER_LOCAL_ENVIRONMENTS
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
@@ -225,10 +226,13 @@ def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     return sa.and_(primary_score, ~errored_grade, not_withheld_or_incomplete)
 
 
-#: Output a trial's or step's agent reported; one unmeasured step leaves the total NULL.
+#: Output a trial's or step's agent reported, or that is known of a team; one unmeasured
+#: step or seat leaves the total NULL.
 _REPORTED_OUTPUT = (
     "$ ? (@.agent_result.n_output_tokens > 0"
-    " || @.step_results[*].agent_result.n_output_tokens > 0)"
+    " || @.step_results[*].agent_result.n_output_tokens > 0"
+    f' || (@.agent_info.name == "{TEAM_HARNESS}"'
+    f" && @.{RETAINED_METRICS_KEY}.known_completion_tokens > 0))"
 )
 
 
@@ -258,6 +262,14 @@ def agent_worked(payload: object, n_output_tokens: int | None) -> bool:
         return True
     if not isinstance(payload, dict):
         return False
+    info, retained = payload.get("agent_info"), payload.get(RETAINED_METRICS_KEY)
+    if (
+        isinstance(info, dict)
+        and info.get("name") == TEAM_HARNESS
+        and isinstance(retained, dict)
+        and (metric_number(retained.get("known_completion_tokens")) or 0) > 0
+    ):
+        return True
     steps = payload.get("step_results")
     contexts = [payload, *(steps if isinstance(steps, list) else [])]
     return any(

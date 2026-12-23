@@ -287,8 +287,10 @@ async def _upserted(
     previous_source: CostMeasurementSource | None,
     reported: float | None,
     candidates: Sequence[results._TrialCandidate] = (),
+    columns: Sequence[str] = ("cost_usd", "cost_measurement_source"),
+    **stats: int,
 ) -> dict[str, Any]:
-    """The cost columns `ingest_job_result` upserts beside a recorded 1.5, mocked."""
+    """The *columns* `ingest_job_result` upserts beside a recorded 1.5, mocked."""
     previous = SimpleNamespace(
         cost_usd=1.5,
         cost_measurement_source=previous_source,
@@ -308,7 +310,8 @@ async def _upserted(
         results, "_receipt_replay_outcome", AsyncMock(return_value=None)
     )
     monkeypatch.setattr(results, "prelock_trial_identities", AsyncMock())
-    stats = {} if reported is None else {"cost_usd": reported}
+    if reported is not None:
+        stats |= {"cost_usd": reported}  # type: ignore[dict-item]
     with pytest.raises(_Upserted):
         await results.ingest_job_result(
             session,  # type: ignore[arg-type]
@@ -318,7 +321,7 @@ async def _upserted(
         )
     upsert = session.execute.await_args_list[1].args[0]
     params = upsert.compile(dialect=postgresql.dialect()).params
-    return {key: params.get(key) for key in ("cost_usd", "cost_measurement_source")}
+    return {key: params[key] for key in columns if key in params}
 
 
 @pytest.mark.parametrize(
@@ -422,3 +425,25 @@ async def test_upsert_keeps_a_teams_gateway_source_on_an_equal_cost(
         if reported == 2.0
         else {"cost_usd": 1.5, "cost_measurement_source": _GATEWAY}
     )
+
+
+@pytest.mark.parametrize(
+    ("harness", "expected"), [("team-harness", None), ("codex", 500)]
+)
+async def test_upsert_never_stores_harbors_token_sum_for_a_team(
+    monkeypatch: pytest.MonkeyPatch, harness: str, expected: int | None
+) -> None:
+    """A run with a lost trial keeps what the upsert wrote, and Harbor's sum may miss
+    seats of a team, so the upsert clears it; a single agent's stays."""
+    tokens = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
+    trial = {"id": str(uuid4()), "agent_info": {"name": harness}}
+    written = await _upserted(
+        monkeypatch,
+        previous_source=None,
+        reported=None,
+        candidates=[results._TrialCandidate(trial, results._TrialEvidence())],
+        columns=tokens,
+        **dict.fromkeys(tokens, 500),
+    )
+
+    assert written == dict.fromkeys(tokens, expected)

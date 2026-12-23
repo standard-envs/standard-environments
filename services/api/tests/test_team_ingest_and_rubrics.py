@@ -1767,9 +1767,13 @@ async def test_incomplete_trajectory_coverage_retains_hub_tokens_and_cost(
         _evidence=results._TrialEvidence(team_usage=cand.evidence.team_usage),
         **_direct_ingest_kwargs(),
     )
-    assert session.trials[partial_tid]["n_input_tokens"] == 500
+    # Neither counted every seat, so each amount is known and none is a total.
+    assert session.trials[partial_tid]["n_input_tokens"] is None
     assert session.trials[partial_tid]["n_cache_tokens"] is None
-    assert session.trials[partial_tid]["n_output_tokens"] == 80
+    assert session.trials[partial_tid]["n_output_tokens"] is None
+    partial_out = session.trials[partial_tid]["harbor_payload"]["_ge_retained_metrics"]
+    assert partial_out["known_prompt_tokens"] == 500
+    assert partial_out["known_completion_tokens"] == 80
 
 
 async def test_harbor_placeholder_zero_cost_cleared_before_hub_cost_fallback(

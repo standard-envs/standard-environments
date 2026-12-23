@@ -1,0 +1,222 @@
+"""STA-1077: a team trial's tokens are a total only when all seats count. Mocked."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Collection
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+from test_team_ingest_and_rubrics import _team_payload
+from test_team_trial_cost import (
+    _CLIS,
+    _ingest_row,
+    _job_update,
+    _no_lookups,  # noqa: F401 - the autouse fixture skips the other ingest writes
+    _ReplaySession,
+)
+
+from ge_api.services import results
+from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+
+_FIELDS = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
+_KINDS = ("prompt_tokens", "cached_tokens", "completion_tokens")
+#: Input, cached and output of each seat, as the recorded Roll Call trial splits them:
+#: Harbor adds up Claude's alone, and Cursor's trace holds no counts.
+_SEATS = {
+    "orchestrator": (500, 300, 60),
+    "agent10": (40, 10, 5),
+    "agent8": (200, 100, 20),
+}
+_ALL, _TRACED = (740, 410, 85), (540, 310, 65)
+
+
+def _sum(seats: Collection[str]) -> tuple[int, ...]:
+    """Input, cached and output tokens of *seats* together."""
+    return tuple(sum(_SEATS[name][i] for name in seats) for i in range(3))
+
+
+def _candidate(
+    root: Path,
+    *,
+    counted: Collection[str] = ("orchestrator", "agent10"),
+    hub: Collection[str] | None = tuple(_SEATS),
+    untraced: str | None = None,
+    harbor: tuple[int, ...] | None = _SEATS["orchestrator"],
+    without_tokens: str | None = None,
+    idle: bool = False,
+    cost: float | None = None,
+) -> results._TrialCandidate:
+    """Read one team trial: *counted* seats' traces hold counts, *hub* saw its seats."""
+    if idle:
+        hub, harbor = None, (0, 0, 0)
+    trial = root / "team" / "roll-call__t1"
+    payload = _team_payload(
+        seats={
+            name: {
+                "cli": cli,
+                "model": "m",
+                "exit": 0,
+                "trajectory": None if name == untraced else f"{name}/trajectory.json",
+            }
+            for name, cli in _CLIS.items()
+        }
+    )
+    payload["agent_result"] |= dict(
+        zip(_FIELDS, harbor or (None, None, None), strict=True), cost_usd=None
+    )
+    payload["verifier_result"] = {"rewards": {"reward": 1.0}}
+    for name in _SEATS.keys() - {untraced}:
+        seat = trial / "agent" / name
+        seat.mkdir(parents=True)
+        counts = {
+            f"total_{kind}": 0 if idle else value
+            for kind, value in zip(_KINDS, _SEATS[name], strict=True)
+            if name in counted
+        }
+        document = {
+            "agent": {"name": _CLIS[name], "version": "1", "model_name": "m"},
+            "steps": [{"step_id": 1, "source": "agent", "message": "hi"}],
+            "final_metrics": {"total_steps": 1, "total_cost_usd": cost} | counts,
+        }
+        (seat / "trajectory.json").write_text(json.dumps(document))
+    if hub is not None:
+
+        def usage(seats: Collection[str]) -> dict[str, Any]:
+            """The hub's entry for *seats*, whose calls it could not price."""
+            prompt, cached, output = _sum([s for s in seats if s != without_tokens])
+            tokens = {"input": prompt - cached, "cache_read": cached, "output": output}
+            calls = 7 * len(seats)
+            return {"requests": calls, "usd": 0.0, "unpriced": calls, "tokens": tokens}
+
+        (trial / "agent" / "hub").mkdir(parents=True)
+        document = {
+            "total": usage(hub),
+            "agents": {name: usage([name]) for name in hub},
+        }
+        (trial / "agent" / "hub" / "usage.json").write_text(json.dumps(document))
+    (trial / "result.json").write_text(json.dumps(payload))
+    [candidate] = results._read_trial_results(root / "team").candidates
+    return candidate
+
+
+def _tokens(row: dict[str, Any]) -> tuple[Any, tuple[Any, ...], set[Any]]:
+    """The stored totals, the known amounts, and how many of the seats each covers."""
+    summary = row["harbor_payload"][RETAINED_METRICS_KEY]
+    covered = {
+        (summary[f"{kind}_covered_trajectories"], summary["total_trajectories"])
+        for kind in _KINDS
+    }
+    known = tuple(summary[f"known_{kind}"] for kind in _KINDS)
+    return tuple(row[field] for field in _FIELDS), known, covered
+
+
+@pytest.mark.parametrize(
+    ("trial", "total", "known", "covered"),
+    [
+        ({}, _ALL, _ALL, 3),
+        ({"counted": tuple(_SEATS), "hub": None}, _ALL, _ALL, 3),
+        ({"hub": None}, None, _TRACED, 2),
+        ({"hub": ("orchestrator", "agent10")}, None, _TRACED, 2),
+        ({"hub": ("orchestrator", "agent10"), "untraced": "agent8"}, None, _TRACED, 2),
+        ({"hub": None, "untraced": "agent8"}, None, _TRACED, 2),
+        ({"without_tokens": "agent8"}, None, _TRACED, 2),
+        ({"counted": (), "hub": ("agent8",)}, None, _SEATS["orchestrator"], 0),
+        ({"harbor": (900, 300, 60)}, None, (900, 410, 85), 2),
+        ({"harbor": None}, _ALL, _ALL, 3),
+        ({"counted": tuple(_SEATS), "idle": True}, (0, 0, 0), (0, 0, 0), 3),
+    ],
+    ids=[
+        "hub-counts-every-seat",
+        "every-trace-has-counts",
+        "no-hub",
+        "hub-misses-a-traced-seat",
+        "login-seat-without-a-trace",
+        "silent-seat-and-no-hub",
+        "calls-without-tokens",
+        "hub-saw-one-seat",
+        "harbor-counted-more",
+        "harbor-counted-nothing",
+        "every-trace-counts-zero",
+    ],
+)
+async def test_a_team_token_total_counts_every_seat_or_stays_known(
+    tmp_path: Path,
+    trial: dict[str, Any],
+    total: tuple[int, ...] | None,
+    known: tuple[int, ...],
+    covered: int,
+) -> None:
+    """Harbor's sum of some seats is never the total, and no total mixes two sources."""
+    row = await _ingest_row(_candidate(tmp_path, **trial))
+    expected = total or (None, None, None)
+    assert _tokens(row) == (expected, known, {(covered, 3)})
+
+
+@pytest.mark.parametrize("files", [True, False], ids=["replay", "result-only"])
+async def test_a_replay_or_regrade_clears_a_false_token_total(
+    tmp_path: Path, files: bool
+) -> None:
+    """A stored sum of some seats goes when its result comes again, files or not."""
+    candidate = _candidate(tmp_path, hub=None)
+    session = _ReplaySession()
+    await _ingest_row(candidate, session)
+    [stored] = session.trials.values()
+    stored.update(zip(_FIELDS, _SEATS["orchestrator"], strict=True))
+    row = await _ingest_row(
+        candidate, session, None if files else results._TrialEvidence()
+    )
+    assert tuple(row[field] for field in _FIELDS) == (None, None, None)
+    summary = row["harbor_payload"][RETAINED_METRICS_KEY]
+    known = tuple(summary[f"known_{kind}"] for kind in _KINDS)
+    assert known == (_TRACED if files else _SEATS["orchestrator"])
+
+
+@pytest.mark.parametrize("hub", [tuple(_SEATS), None], ids=["whole", "partial"])
+async def test_a_run_adds_up_its_trials_tokens_only_when_each_is_whole(
+    tmp_path: Path, hub: Collection[str] | None
+) -> None:
+    """The run's figures come from its trials, never from Harbor's sum of some seats."""
+    job = await _job_update(_candidate(tmp_path, hub=hub), reported=None)
+    assert tuple(job[field] for field in _FIELDS) == (_ALL if hub else (None,) * 3)
+    summary = job[RETAINED_METRICS_KEY]
+    known = tuple(summary[f"known_{kind}"] for kind in _KINDS)
+    assert known == (_ALL if hub else _TRACED)
+
+
+async def test_the_cost_backfill_leaves_a_teams_tokens_as_ingested(
+    tmp_path: Path,
+) -> None:
+    """Ingest found no whole count, so filling the cost must not fill the tokens from
+    the transcripts alone."""
+    candidate = _candidate(
+        tmp_path, counted=tuple(_SEATS), hub=None, harbor=(900, 300, 60), cost=0.1
+    )
+    trial = SimpleNamespace(
+        trial_id=uuid4(),
+        job_id=uuid4(),
+        submitted_by=None,
+        model_name="m",
+        credential_source=None,
+        trial_uri=(tmp_path / "team" / "roll-call__t1").as_uri(),
+        harbor_payload=candidate.result,
+        agent_name="team-harness",
+        cost_usd=None,
+        cost_measurement_source=None,
+        retained_metrics=None,
+        **dict.fromkeys(_FIELDS),
+    )
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=[trial]),
+        get=AsyncMock(return_value=None),
+        add=lambda _row: None,
+    )
+    await backfill_cost_metrics(cast(AsyncSession, session), agent_name="team-harness")
+    assert trial.cost_usd == pytest.approx(0.3)
+    assert [getattr(trial, field) for field in _FIELDS] == [None, None, None]

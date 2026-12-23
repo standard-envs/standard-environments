@@ -571,7 +571,7 @@ async def _run_update(
     [statement] = updates
     params = statement.compile(dialect=postgresql.dialect()).params
     payload = next((v for v in params.values() if isinstance(v, dict)), {})
-    columns = ("cost_usd", "n_input_tokens")
+    columns = ("cost_usd", "n_input_tokens", "n_cache_tokens", "n_output_tokens")
     return {**payload, **{key: params[key] for key in columns if key in params}}
 
 

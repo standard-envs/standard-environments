@@ -317,6 +317,7 @@ from ge_core.harbor.team_evidence import (
     parse_team_evidence,
 )
 from ge_core.harbor.trajectory_metrics import (
+    METRIC_FIELDS,
     MISSING_INVENTORY,
     RETAINED_METRICS_KEY,
     checked_cache_writes,
@@ -1646,6 +1647,9 @@ async def ingest_job_result(
             values[column] = stats[column]
     if "cost_usd" in values:
         values["cost_measurement_source"] = CostMeasurementSource.HARBOR_CONTEXT
+    if _any_team_trial(trial_candidates):
+        # Harbor's sums may miss seats; the projection adds up the trials' totals.
+        values |= dict.fromkeys(("n_input_tokens", "n_cache_tokens", "n_output_tokens"))
 
     previous_job = (
         await session.execute(
@@ -2637,9 +2641,6 @@ async def ingest_trial_result(
         if harness == TEAM_HARNESS and team_sidecars_allowed
         else None
     )
-    n_input, n_cache, n_output, hub_tokens_adopted = _adopt_hub_tokens(
-        n_input, n_cache, n_output, hub_usage
-    )
     trial_gateway = _per_trial_gateway_usage(
         _agent_gateway_usage(
             _gateway_usage, evidence.agent_record, grading_only=grading_only
@@ -2657,6 +2658,7 @@ async def ingest_trial_result(
             seats = parse_team_evidence(None, usage_record).usage
         hub = replace(hub, untraced_seats=seats.untraced_seats if seats else 0)
     team_known: float | None = None
+    known_tokens: tuple[int | None, ...] = (None, None, None)
     if harness == TEAM_HARNESS:
         # Harbor adds up only the seats that report it a cost, and the hub skips calls
         # it has no price for, so a total needs every trace or every call priced.
@@ -2671,6 +2673,9 @@ async def ingest_trial_result(
             (traced, None, False),
         )
         cost, cost_source = (team_known, cost_source) if whole else (None, None)
+        (n_input, n_cache, n_output), known_tokens = _team_tokens(
+            (n_input, n_cache, n_output), evidence, hub, trial_gateway
+        )
     self_hosted = _gateway_meters_agent_cost(
         _canonical_model_provider, evidence.agent_record, grading_only=grading_only
     )
@@ -3263,11 +3268,12 @@ async def ingest_trial_result(
             (atif_number({"k": previous_trial.known_cost}, "k"), None, False),
         )
         cost, cost_source = (team_known, cost_source) if whole else (None, None)
-    if retained is None and cost is None and team_known:
-        retained = dict(MISSING_INVENTORY)
+    if retained is None and (any(known_tokens) or (cost is None and team_known)):
+        # A whole cost with no summary was recorded apart from any trajectory.
+        retained = with_recorded_job_cost(MISSING_INVENTORY, cost)
     if retained is not None:
         harbor_totals = _token_cost_totals(usage_record)
-        if retained.get("total_trajectories", 0) > 1 and not hub_tokens_adopted:
+        if retained.get("total_trajectories", 0) > 1 and harness != TEAM_HARNESS:
             for index, field in enumerate(
                 ("prompt_tokens", "cached_tokens", "completion_tokens")
             ):
@@ -3282,21 +3288,20 @@ async def ingest_trial_result(
                         n_cache = None
                     else:
                         n_output = None
-        if not hub_tokens_adopted:
-            n_input, n_cache, n_output, hub_tokens_adopted = _adopt_hub_tokens(
-                n_input, n_cache, n_output, hub_usage
-            )
         # Review finding shown invalid: every summary here is made by
         # `summarize_trajectories` or from `MISSING_INVENTORY`, and both set this key.
         if hub.untraced_seats:
             retained["total_trajectories"] += hub.untraced_seats
         if cost is not None:
             retained = with_measured_trial_cost(retained, cost)
-        for field, value in (
-            ("prompt_tokens", n_input),
-            ("cached_tokens", n_cache),
-            ("completion_tokens", n_output),
+        for field, value, known in zip(
+            ("prompt_tokens", "cached_tokens", "completion_tokens"),
+            (n_input, n_cache, n_output),
+            known_tokens,
+            strict=True,
         ):
+            if known:
+                retained[f"known_{field}"] = known
             if value is not None:
                 retained[f"known_{field}"] = value
                 retained[f"{field}_covered_trajectories"] = retained[
@@ -3856,34 +3861,34 @@ def _planned_team_seats(
     }
 
 
-def _adopt_hub_tokens(
-    n_input: int | None,
-    n_cache: int | None,
-    n_output: int | None,
-    hub_usage: TeamUsageSummary | None,
-) -> tuple[int | None, int | None, int | None, bool]:
-    """Adopt hub token totals as one coherent set only when all three are None."""
-    if (
-        hub_usage is None
-        or n_input is not None
-        or n_cache is not None
-        or n_output is not None
-        or not any(
-            v is not None
-            for v in (
-                hub_usage.n_input_tokens,
-                hub_usage.n_cache_tokens,
-                hub_usage.n_output_tokens,
-            )
-        )
-    ):
-        return n_input, n_cache, n_output, False
-    return (
-        hub_usage.n_input_tokens,
-        hub_usage.n_cache_tokens,
-        hub_usage.n_output_tokens,
-        True,
+def _team_tokens(
+    recorded: tuple[int | None, ...],
+    evidence: _TrialEvidence,
+    hub: TeamUsageSummary,
+    gateway: GatewayUsage | None,
+) -> tuple[tuple[int | None, ...], tuple[int | None, ...]]:
+    """A team trial's input, cached and output tokens: the totals of the first source
+    that counted every seat, never below an amount known, and the most known of each."""
+    traced, traces = evidence.retained_metrics or {}, evidence.atif_final_metrics or {}
+    hub_counts = (hub.n_input_tokens, hub.n_cache_tokens, hub.n_output_tokens)
+    amounts = zip(
+        recorded,
+        hub_counts,
+        (atif_count(traced, f"known_{field}") for _, field in METRIC_FIELDS[:3]),
+        strict=True,
     )
+    known = tuple(max((v for v in vs if v is not None), default=None) for vs in amounts)
+    whole: list[tuple[int | None, ...]] = [hub_counts] if hub.counts_tokens else []
+    if not hub.untraced_seats:
+        whole.append(tuple(atif_count(traces, total) for total, _ in METRIC_FIELDS[:3]))
+    if gateway is not None and gateway.requests:
+        whole.append((gateway.prompt_tokens, None, gateway.completion_tokens))
+    for totals in whole:
+        if totals != (None, None, None) and all(
+            v is None or v >= (k or 0) for v, k in zip(totals, known, strict=True)
+        ):
+            return totals, known
+    return (None, None, None), known
 
 
 def _reward_withheld(trial_result: Mapping[str, Any]) -> bool:
