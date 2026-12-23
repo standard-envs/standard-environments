@@ -1348,15 +1348,19 @@ async def test_a_target_read_lists_its_seats_without_keys_or_commands(
 
 
 @pytest.mark.parametrize(
-    "image, enabled",
+    "image, runner, enabled",
     [
-        (None, False),
-        ("repo:tag", False),
-        ("registry.example/operator@sha256:" + "a" * 64, True),
+        (None, None, False),
+        ("repo:tag", None, False),
+        ("registry.example/operator@sha256:" + "a" * 64, None, True),
+        ("registry.example/operator@sha256:" + "a" * 64, "b", True),
+        ("registry.example/operator@sha256:" + "a" * 64, "a", False),
     ],
 )
-async def test_installed_team_lane(image: str | None, enabled: bool) -> None:
-    """Readiness and admission require an installed, pinned Batch runtime."""
+async def test_installed_team_lane(
+    image: str | None, runner: str | None, enabled: bool
+) -> None:
+    """Readiness and admission require a pinned operator that is not the runner."""
     from ge_api.services.run_group_lanes import lane_readiness
     from ge_core.config import GcpBatchSettings
 
@@ -1368,7 +1372,10 @@ async def test_installed_team_lane(image: str | None, enabled: bool) -> None:
         verifier="example:Verifier",
     )
     batch = GcpBatchSettings.model_validate(
-        {"team_operator": runtime if image else None}
+        {
+            "team_operator": runtime if image else None,
+            "runner_image": runner and "registry.example/runner@sha256:" + runner * 64,
+        }
     )
     services = MagicMock()
     services.settings.gcpbatch = batch
