@@ -37,3 +37,13 @@ variable "gateway_inside_port" {
   type        = number
   default     = 8443
 }
+
+# As in infra/gcpbatch: each deployment pulls its own subscription (events.tf).
+variable "event_deployments" {
+  type    = set(string)
+  default = ["prod"]
+  validation {
+    condition     = alltrue([for d in var.event_deployments : can(regex("^[a-z][a-z0-9-]*$", d))])
+    error_message = "event_deployments must be lowercase deployment names (letters, digits, hyphens)."
+  }
+}

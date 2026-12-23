@@ -57,6 +57,12 @@ override_resource {
   values          = { id = "projects/app-test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca" }
 }
 
+override_resource {
+  target          = google_logging_project_sink.sandbox_events
+  override_during = plan
+  values          = { writer_identity = "serviceAccount:service-sandbox-events@gcp-sa-logging.iam.gserviceaccount.com" }
+}
+
 # Every rule that lets anything in, so one opened to the internet or to another port fails.
 run "only_the_gateway_subnet_reaches_a_sandbox_and_only_on_ssh" {
   command = plan
@@ -191,6 +197,10 @@ run "the_launcher_only_reads_and_uses_the_vm_subnet_elsewhere" {
 run "each_grant_has_its_role_member_and_target" {
   command = plan
 
+  variables {
+    event_deployments = ["prod", "staging"]
+  }
+
   assert {
     condition = toset(concat(
       [for g in google_service_account_iam_member.launcher_token_creators : "${g.member} ${g.role} on ${g.service_account_id}"],
@@ -202,6 +212,8 @@ run "each_grant_has_its_role_member_and_target" {
       [for g in [google_storage_bucket_iam_member.launcher_outputs] : "${g.member} ${g.role} on ${g.bucket}"],
       [for g in [google_artifact_registry_repository_iam_member.gateway_pull] : "${g.member} ${g.role} on ${g.project} ${g.location} ${g.repository}"],
       [for g in [google_kms_crypto_key_iam_member.api_signs] : "${g.member} ${g.role} on ${g.crypto_key_id}"],
+      [for g in [google_pubsub_topic_iam_member.sink_publishes_sandbox_events] : "${g.member} ${g.role} on ${g.topic}"],
+      [for g in google_pubsub_subscription_iam_member.launcher_reads_sandbox_events : "${g.member} ${g.role} on ${g.subscription}"],
       )) == toset([
       "serviceAccount:api@app-test.iam.gserviceaccount.com roles/iam.serviceAccountTokenCreator on projects/sandboxes-test/serviceAccounts/se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com",
       "user:operator@example.com roles/iam.serviceAccountTokenCreator on projects/sandboxes-test/serviceAccounts/se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com",
@@ -213,6 +225,9 @@ run "each_grant_has_its_role_member_and_target" {
       "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/monitoring.metricWriter on sandboxes-test, no condition",
       "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/artifactregistry.reader on app-test us-east1 sandbox-gateway",
       "serviceAccount:api@app-test.iam.gserviceaccount.com roles/cloudkms.signerVerifier on projects/app-test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca",
+      "serviceAccount:service-sandbox-events@gcp-sa-logging.iam.gserviceaccount.com roles/pubsub.publisher on se-sandbox-events",
+      "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com roles/pubsub.subscriber on se-sandbox-events-prod",
+      "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com roles/pubsub.subscriber on se-sandbox-events-staging",
     ])
     error_message = "Each grant gives one role, to one member, on one target: the table above."
   }
@@ -276,6 +291,7 @@ run "each_project_has_the_services_its_own_resources_need" {
       "sandboxes-test iam.googleapis.com",
       "sandboxes-test iamcredentials.googleapis.com",
       "sandboxes-test logging.googleapis.com",
+      "sandboxes-test pubsub.googleapis.com",
     ])
     error_message = "Each service is on in the project whose resources use it."
   }
@@ -296,8 +312,9 @@ run "one_project_for_both_plans_each_service_once" {
       "app-test iam.googleapis.com",
       "app-test iamcredentials.googleapis.com",
       "app-test logging.googleapis.com",
+      "app-test pubsub.googleapis.com",
       "app-test storage.googleapis.com",
-    ]) && length(google_project_service.apis) == 7
+    ]) && length(google_project_service.apis) == 8
     error_message = "With one project for both, no service is enabled twice."
   }
 }
