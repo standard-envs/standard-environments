@@ -969,8 +969,8 @@ def _grok_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         prompt = event.get("prompt")
         wake["fingerprint"] = (
             hashlib.sha256(prompt.encode()).hexdigest()
-            if isinstance(prompt, str)
-            else ""
+            if isinstance(prompt, str) and prompt
+            else None
         )
     return AcceptedHook(
         root=root,
@@ -1210,35 +1210,34 @@ def _grok_bind_marks(
     marks = row.get("grok_marks", [None] * len(turns))
     kept, bound = [], []
     for entry, mark in zip(turns, marks, strict=True):
-        pos = entry[0]
         # A held record can disappear before it ever reaches the checkpoint.
         if isinstance(mark, list):
             mark = mark[1]
         if isinstance(mark, int):
             if cut is not None and mark >= cut:
                 continue
-        else:
-            if cut is not None and mark is None and pos >= cut:
-                continue
+        elif mark:
+            pos = entry[0]
             matches = [p for p in prompts if p[0] <= pos <= p[1]]
-            match = next(
-                (p for p in reversed(matches) if not mark or p[2] == mark), None
-            )
+            match = next((p for p in reversed(matches) if p[2] == mark), None)
             if (
                 match
                 and periods.boundaries
                 and pos == match[1] == start + len(data)
-                and not (mark and (entry[2] is not None or row.get("ending")))
+                and entry[2] is None
+                and not row.get("ending")
             ):
                 match = None
-            if match and mark:
+            if match:
                 mark = match[0] if match[1] <= row["offset"] else [match[0], mark]
-            elif match:
-                mark = None
-            elif (matches and pos < start + len(data)) or (
-                isinstance(mark, str) and pos < row["offset"]
-            ):
+            elif (matches and pos < start + len(data)) or pos < row["offset"]:
                 continue
+        elif not periods.boundaries and entry is turns[-1] and entry[2] is None:
+            # A delayed Stop for the prior turn must not flush this queued reply.
+            row.get("stopped", {}).pop(row["session"], None)
+            entry = [None, entry[1], None]
+        else:
+            continue
         kept.append(entry)
         bound.append(mark)
     row.update(turns=kept, grok_marks=bound)
@@ -1290,36 +1289,33 @@ def _grok_matched_turns(
     """Anchor a matched mark inside its user line, away from a shared endpoint."""
     row = session.row
     if "grok_marks" not in row:
-        return _grok_turns(row.get("turns"))
+        return []
     continued = {}
     if periods.boundaries and session.read_window:
         start, data = session.read_window
         users = {p: end for p, end, _ in grok_prompts(data, start)}
         visible = {p for p, replied, _, _ in row.get("grok_spans", []) if replied}
         continued = {
-            anchor: end
+            p: end
             for p, end in users.items()
             if p not in visible and end < start + len(data) and end not in users
-            for anchor in (p, end)
         }
     entries = []
     for entry, mark in zip(row["turns"], row["grok_marks"], strict=True):
         if isinstance(mark, list):
             mark = mark[0]
-        if isinstance(mark, str):
+        if not isinstance(mark, int):
             continue
-        # Legacy submit positions can sit on either edge of the user line.
-        anchor = entry[0] if mark is None else mark
         stop = entry[2]
         if (
-            anchor in continued
+            mark in continued
             and stop is not None
             and periods.boundaries[-1] > stop
-            and row.get("grok_stops", {}).get(str(stop), 0) <= continued[anchor]
+            and row.get("grok_stops", {}).get(str(stop), 0) <= continued[mark]
         ):
             # A reply after an empty Stop could belong to an identical private resubmit.
             entry = [*entry[:2], None, *entry[3:]]
-        entries.append(entry if mark is None else [mark + 1, *entry[1:]])
+        entries.append([mark + 1, *entry[1:]])
     return _grok_turns(entries)
 
 
@@ -1345,7 +1341,7 @@ def _grok_project_stateful(
         data,
         **options,
         step_ends=step_ends,
-        exact_turns=None not in row.get("grok_marks", [None]),
+        exact_turns=True,
         results=_grok_load_results(session),
         turns=_grok_matched_turns(session, options["periods"]),
         base_offset=row["offset"],

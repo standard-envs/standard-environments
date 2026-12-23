@@ -521,7 +521,7 @@ def test_off_period_saves_no_results_and_drops_private_turns(
     monkeypatch.setattr(time, "time", lambda: t)
 
     # Turn 1 while on.
-    grok.hook("user_prompt_submit", None, ts=t)
+    grok.hook("user_prompt_submit", None, prompt="public 1", ts=t)
     grok.user(path, "public 1")
     grok.assistant(path, _text("reply 1"))
     grok.hook("stop", path, reason="end_turn", ts=t + 1)
@@ -531,7 +531,7 @@ def test_off_period_saves_no_results_and_drops_private_turns(
     t = 1_766_400_002.0
     with state.tracing_switch(Path.cwd(), off=True):
         pass
-    grok.hook("user_prompt_submit", path, ts=t + 1)
+    grok.hook("user_prompt_submit", path, prompt="private prompt", ts=t + 1)
     grok.user(path, "private prompt")
     grok.assistant(path, _text("private call"), _call("cp", "Shell"))
     for i in range(10):
@@ -554,7 +554,7 @@ def test_off_period_saves_no_results_and_drops_private_turns(
     t = 1_766_400_007.0
     with state.tracing_switch(Path.cwd(), off=False):
         pass
-    grok.hook("user_prompt_submit", path, ts=t + 1)
+    grok.hook("user_prompt_submit", path, prompt="public 2", ts=t + 1)
     grok.user(path, "public 2")
     grok.assistant(path, _text("reply 2"))
     grok.hook("stop", path, reason="end_turn", ts=t + 2)
@@ -654,10 +654,10 @@ def test_case1_queued_prompt_wake_before_stop_never_sends_after_off(
     path = grok.file()
     grok.user(path, "one")
     grok.assistant(path, _text("ans one"))
-    grok.hook("user_prompt_submit", None, ts=t + 10.0)
+    grok.hook("user_prompt_submit", None, prompt="one", ts=t + 10.0)
     grok.user(path, "two")
     # Deliver Turn 2 prompt (t+20.002) and Turn 1 Stop (t+20.0) out of order.
-    grok.hook("user_prompt_submit", path, ts=t + 20.002)
+    grok.hook("user_prompt_submit", path, prompt="two", ts=t + 20.002)
     grok.hook("stop", path, reason="end_turn", ts=t + 20.0)
     t = 1_766_400_030.0
     with state.tracing_switch(Path.cwd(), off=True):
@@ -684,7 +684,7 @@ def test_case2_queued_prompt_before_its_wake_is_held_then_sent(
         pass
 
     path = grok.file()
-    grok.hook("user_prompt_submit", None, ts=t + 8.0)
+    grok.hook("user_prompt_submit", None, prompt="one", ts=t + 8.0)
     grok.user(path, "one")
     grok.assistant(path, _text("ans one"))
     # Queued prompt u2 is already on disk when Turn 1 Stop flushes, before u2's hook.
@@ -693,7 +693,7 @@ def test_case2_queued_prompt_before_its_wake_is_held_then_sent(
     assert [s["message"] for s in _steps(sent)] == ["one", "ans one"]
 
     # Now u2's prompt hook arrives and Turn 2 completes: u2 and its reply are sent.
-    grok.hook("user_prompt_submit", path, ts=t + 19.0)
+    grok.hook("user_prompt_submit", path, prompt="two", ts=t + 19.0)
     grok.assistant(path, _text("ans two"))
     grok.hook("stop", path, reason="end_turn", ts=t + 20.0)
     assert [s["message"] for s in _steps(sent)] == [
@@ -753,7 +753,7 @@ def test_case4_lost_reply_then_off_on_rebuilds_same_steps_and_sends_turn2(
     t = 1_766_400_000.0
     monkeypatch.setattr(time, "time", lambda: t)
     path = grok.file()
-    grok.hook("user_prompt_submit", None, ts=t + 10.0)
+    grok.hook("user_prompt_submit", None, prompt="one", ts=t + 10.0)
     grok.user(path, "one")
     grok.assistant(path, _text("r1"), _call("c1", "Shell"))
     grok.assistant(path, _text("tail"))
@@ -804,7 +804,7 @@ def test_case4_lost_reply_then_off_on_rebuilds_same_steps_and_sends_turn2(
         pass
 
     # Turn 2 runs while on: retry rebuilds Turn 1 identically, then sends Turn 2.
-    grok.hook("user_prompt_submit", path, ts=t + 10.0)
+    grok.hook("user_prompt_submit", path, prompt="two", ts=t + 10.0)
     grok.user(path, "two")
     grok.assistant(path, _text("ans two"))
     grok.hook("stop", path, reason="end_turn", ts=t + 12.0)
@@ -826,7 +826,7 @@ def test_case5_rest_of_unmarked_turn_does_not_borrow_prior_turns_entry(
         pass
 
     path = grok.file()
-    grok.hook("user_prompt_submit", None, ts=t + 8.0)
+    grok.hook("user_prompt_submit", None, prompt="one", ts=t + 8.0)
     grok.user(path, "one")
     grok.assistant(path, _text("ans one"))
     grok.hook("stop", path, reason="end_turn", ts=t + 18.0)
@@ -1366,7 +1366,7 @@ def test_409_rewind_keeps_turns_replays_visible_and_hides_private(
         _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle))
     )
     path = grok.file()
-    grok.hook("user_prompt_submit", None, ts=t + 8.0)
+    grok.hook("user_prompt_submit", None, prompt="public 1", ts=t + 8.0)
     grok.user(path, "public 1")
     grok.assistant(path, _text("call 1"), _call("c1", "Read", path="a.txt"))
     grok.hook(
@@ -1390,7 +1390,7 @@ def test_409_rewind_keeps_turns_replays_visible_and_hides_private(
     t = 1_766_400_016.0
     with state.tracing_switch(Path.cwd(), off=True):
         pass
-    grok.hook("user_prompt_submit", path, ts=t + 2.0)
+    grok.hook("user_prompt_submit", path, prompt="private 2", ts=t + 2.0)
     grok.user(path, "private 2")
     grok.assistant(path, _text("private ans 2"))
     grok.hook("stop", path, reason="end_turn", ts=t + 4.0)
@@ -1399,7 +1399,7 @@ def test_409_rewind_keeps_turns_replays_visible_and_hides_private(
         pass
 
     # Turn 3 triggers a 409 rewind to 0; kept turns preserve privacy and replay once.
-    grok.hook("user_prompt_submit", path, ts=t + 4.0)
+    grok.hook("user_prompt_submit", path, prompt="public 3", ts=t + 4.0)
     grok.user(path, "public 3")
     grok.assistant(path, _text("ans 3"))
     grok.hook("stop", path, reason="end_turn", ts=t + 8.0)
@@ -1536,7 +1536,7 @@ def test_delayed_prompt_worker_after_off_on_keeps_visible_turn(
     path = grok.file()
     with state.tracing_switch(Path.cwd(), off=True):
         pass
-    grok.hook("user_prompt_submit", None, ts=t + 2.0)
+    grok.hook("user_prompt_submit", None, prompt="private 1", ts=t + 2.0)
     grok.user(path, "private 1")
     grok.assistant(path, _text("private ans 1"))
     grok.hook("stop", path, reason="end_turn", ts=t + 4.0)
@@ -1679,10 +1679,10 @@ def test_split_mirror_and_three_unanswered_prompts_across_splits(
     p1 = grok.file("split-mirror-priv")
     p2 = grok.file("split-mirror-pub")
     grok.user(p1, "u1")
-    grok.hook("user_prompt_submit", p1, sid="split-mirror-priv", ts=t)
+    grok.hook("user_prompt_submit", p1, sid="split-mirror-priv", prompt="u1", ts=t)
     grok.hook("stop", p1, sid="split-mirror-priv", reason="end_turn", ts=t + 1.0)
     grok.user(p2, "u1")
-    grok.hook("user_prompt_submit", p2, sid="split-mirror-pub", ts=t)
+    grok.hook("user_prompt_submit", p2, sid="split-mirror-pub", prompt="u1", ts=t)
     grok.hook("stop", p2, sid="split-mirror-pub", reason="end_turn", ts=t + 1.0)
     assert [
         s["message"]
@@ -1804,6 +1804,7 @@ def test_split_mirror_and_three_unanswered_prompts_across_splits(
                 "started": False,
                 "ended": False,
                 "turns": turns,
+                "grok_marks": [0, len(seq_bytes[0]), end1][: len(turns)],
             }
             spath = state.home() / "sessions" / f"{sid}.json"
             state.write_state(spath, row)
@@ -1899,6 +1900,7 @@ def test_history_reset_with_pending_batch_ending_in_unanswered_prompt(
         "started": True,
         "ended": False,
         "turns": [[u1_len, 210.0, 215.0]],
+        "grok_marks": [0],
     }
     spath = state.home() / "sessions" / f"{sid}.json"
     state.write_state(spath, row)
@@ -1930,6 +1932,7 @@ def test_history_reset_with_pending_batch_ending_in_unanswered_prompt(
 
         # Once U2's own post-reset prompt entry arrives, U2 + A2 + c_later result send.
         session.row["turns"].append([u1_len, 220.0, 225.0])
+        session.row["grok_marks"].append(u1_len)
         session.save()
         session.send(
             dest,
@@ -1985,6 +1988,7 @@ def test_reply_read_after_switch_to_unmarked_prompt_in_run_is_not_sent(
             "started": False,
             "ended": False,
             "turns": turns,
+            "grok_marks": [0, u1_end] if mark_u2 else [0],
         }
         spath = state.home() / "sessions" / f"{sid}.json"
         state.write_state(spath, row)
@@ -2759,43 +2763,6 @@ def test_cut_detector_preserves_stream_queue_compact_and_resume_batches(
     ]
 
 
-def test_cut_replacement_after_legacy_cursor(grok: Grok, sent: list[Any]) -> None:
-    """A fresh submit behind a legacy offset can recover even without a digest."""
-    path = grok.file()
-    grok.hook("user_prompt_submit", None, prompt="old")
-    grok.user(path, "old")
-    grok.hook("stop_cancelled", path, reason="user_interrupt")
-    [(session, row)] = state.sessions(Path.cwd(), WORKFLOW)
-    legacy = {
-        "project",
-        "workflow_id",
-        "run",
-        "cli",
-        "session",
-        "seat",
-        "last_batch",
-        "last_step_id",
-        "base_step",
-        "base_tokens",
-        "offset",
-        "interval",
-        "carried",
-        "pending",
-        "stopped",
-        "turns",
-        "files",
-        "last_sent_at",
-        "last_error",
-    }
-    state.write_state(session, {k: v for k, v in row.items() if k in legacy})
-    grok.lines[path].clear()
-    grok.user(path, "new")
-    grok.assistant(path, _text("reply"))
-    grok.hook("user_prompt_submit", None, prompt="new")
-    grok.hook("stop", path, reason="end_turn")
-    assert [s["message"] for s in _steps(sent)] == ["old", "new", "reply"]
-
-
 def test_cut_detector_keeps_a_late_reply_without_an_intervening_switch(
     grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2969,6 +2936,52 @@ def test_cut_next_submit_cannot_release_previous_private_line(
     assert [s["message"] for s in _steps(sent)] == [text, "reply"]
 
 
+@pytest.mark.parametrize("switched", [False, True])
+@pytest.mark.parametrize("deliveries", [1, 2])
+def test_cut_submit_without_text_at_shared_endpoint(
+    grok: Grok,
+    sent: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    switched: bool,
+    deliveries: int,
+) -> None:
+    """A submit without text cannot identify either of two adjacent prompts."""
+    path = grok.file()
+    if switched:
+        _switch_grok(grok, monkeypatch, off=True)
+    grok.user(path, "first")
+    pos = path.stat().st_size
+    if switched:
+        _switch_grok(grok, monkeypatch, off=False)
+    grok.user(path, "second")
+    grok.assistant(path, _text("reply"))
+    for _ in range(deliveries):
+        grok.hook("user_prompt_submit", path, pos=pos, promptId="p2")
+    grok.hook("stop", path, reason="end_turn")
+    grok.hook("session_end", path, reason="shutdown")
+    expected = [] if switched else ["first", "second", "reply"]
+    assert [s["message"] for s in _steps(sent)] == expected
+
+
+@pytest.mark.parametrize("switched", [False, True])
+def test_cut_submit_without_text_before_a_reply(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch, switched: bool
+) -> None:
+    """A delayed submit at the end of a prompt cannot identify it without text."""
+    path = grok.file()
+    if switched:
+        _switch_grok(grok, monkeypatch, off=True)
+        _switch_grok(grok, monkeypatch, off=False)
+    grok.user(path, "unverified")
+    pos = path.stat().st_size
+    grok.assistant(path, _text("reply"))
+    grok.hook("user_prompt_submit", path, pos=pos)
+    grok.hook("stop", path, reason="end_turn")
+    grok.hook("session_end", path, reason="shutdown")
+    expected = [] if switched else ["unverified", "reply"]
+    assert [s["message"] for s in _steps(sent)] == expected
+
+
 @pytest.mark.parametrize("event", ["stop", "stop_cancelled", "stop_failure"])
 def test_cut_stop_size_before_worker_decides_what_a_switch_can_send(
     grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch, event: str
@@ -3080,26 +3093,6 @@ def test_cut_while_waiting_for_rewind_cannot_replay_replaced_prompt(
     assert rewound and stored == ["first", "answer"]
 
 
-@pytest.mark.parametrize("at_end", [False, True])
-def test_cut_legacy_stop_cannot_authorize_private_continuation(
-    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch, at_end: bool
-) -> None:
-    """An old installation recorded no size at Stop and has no submit fingerprint."""
-    path = grok.file()
-    grok.user(path, "same")
-    grok.hook("user_prompt_submit", path, pos=path.stat().st_size if at_end else 0)
-    grok.hook("stop_cancelled", path, reason="user_interrupt")
-    [(session, row)] = state.sessions(Path.cwd(), WORKFLOW)
-    state.write_state(
-        session, {k: v for k, v in row.items() if not k.startswith("grok_")}
-    )
-    _switch_grok(grok, monkeypatch, off=True)
-    grok.assistant(path, _text("private"))
-    _switch_grok(grok, monkeypatch, off=False)
-    grok.hook("session_end", path, reason="shutdown")
-    assert [s["message"] for s in _steps(sent)] == ["same"]
-
-
 @pytest.mark.parametrize("same_position", [True, False])
 def test_cut_old_submit_arriving_after_replacement_is_retired(
     grok: Grok, sent: list[Any], same_position: bool
@@ -3167,12 +3160,17 @@ def test_replacement_keeps_its_own_cancel_id(
             "SKILL.md content:\nUse the synthetic prompt.\n</manually_attached_skills>",
         ),
         (
+            "[Image #1] ",
+            "[Image]\n<image_files>\n1. /project/assets/image.png\n</image_files>\n"
+            "<user_query>\n[Image #1] \n</user_query>",
+        ),
+        (
             "[Image #1]  [[after]] describe swatch",
             "[Image]\n<image_files>\n1. /project/assets/image.png\n</image_files>\n"
             "<user_query>\n[Image #1]  [[after]] describe swatch\n</user_query>",
         ),
     ],
-    ids=["skill", "image"],
+    ids=["skill", "image-only", "image"],
 )
 def test_cut_submit_matches_query_with_attached_metadata(
     grok: Grok,

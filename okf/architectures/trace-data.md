@@ -345,10 +345,11 @@ and the last `user_run` `[start, end, count]` across its replies inside `carried
 cursor and marks save atomically in `_advance`, `pending`, and `reset_position`, and
 deleting unjoined results on `SessionEnd` only when no batch is
 pending), and excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]`
-entry per `UserPromptSubmit` (with its `promptId` when Grok sends one), closed by `Stop` on the latest earlier open entry (requiring
-one entry per adjacent prompt when marks lack exact positions, holding an
-unmarked trailing user record or run until its hook arrives, another turn follows, or session
-end, and rechecking switches after reading the transcript). A session that ends while
+entry per `UserPromptSubmit` (plus its `promptId` if present). `Stop` closes the latest
+earlier open entry. Before any switch, a textless submit can hold a queued reply open.
+After a switch it cannot identify a prompt. The reader rechecks switches after reading
+the file and holds an unmarked trailing prompt until its hook, another turn or session
+end. A session that ends while
 tracing is off, or is killed before confirmation, keeps its masked results on disk
 until resumed with tracing on. Sub-agents were not observed
 and are not tracked.
