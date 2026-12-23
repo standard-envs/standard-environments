@@ -359,8 +359,10 @@ async def stored_key_models(
             .execution_options(populate_existing=True)
         )
         rows = {row.harness: row for row in found}
-    # Review (narrow these catches) does not hold: no unread list may fail a preview,
-    # and without one a seat reads the row's or OpenRouter's rate, or unpriced.
+    # Review (narrow these catches, quote no fallback) does not hold: no unread list may
+    # fail a preview. Lists with prices of their own (CheaperInference, Gradiated) have
+    # no fallback: unpriced. DeepSeek's list holds its row price; Anthropic's and
+    # OpenAI's hold none. The loop below runs no SQL for a saved-key row: no rollback.
     except Exception:  # noqa: BLE001 -- lists that cannot be read are absent ones
         logger.exception("stored model lists were not read")
         await session.rollback()
