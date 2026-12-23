@@ -35,6 +35,10 @@ GRADING_REPLACEMENT_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
 #: `Trial.grade_status` values that never project or display a scored reward.
 UNSCORED_GRADE_STATUSES = frozenset({"withheld", "incomplete", "errored"})
+_UNSCORED_GRADE_BINDS = tuple(
+    sa.bindparam(None, status, unique=True)
+    for status in sorted(UNSCORED_GRADE_STATUSES)
+)
 
 
 def grade_status_unscored(grade_status: str | None) -> bool:
@@ -213,9 +217,10 @@ def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
         .correlate(trial)
     )
     not_withheld_or_incomplete = sa.and_(
-        trial.grade_status.is_distinct_from("withheld"),
-        trial.grade_status.is_distinct_from("incomplete"),
-        trial.grade_status.is_distinct_from("errored"),
+        *(
+            trial.grade_status.is_distinct_from(status)
+            for status in _UNSCORED_GRADE_BINDS
+        )
     )
     return sa.and_(primary_score, ~errored_grade, not_withheld_or_incomplete)
 
