@@ -3,6 +3,7 @@ stored page with its updating flags, on a fake session with no database."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -14,6 +15,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from custom_benchmarks_unit_support import ADMIN, OWNER, Result, Session, benchmark
+from sqlalchemy.dialects import postgresql
 
 import ge_api.services.custom_benchmark_run_scores as rs
 from ge_api.db.tables import (
@@ -27,6 +29,7 @@ from ge_api.schemas import CustomBenchmarkRoundRead, LeaderboardComparisonGroup
 from ge_api.services import analyze_stats
 from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
+from ge_api.services.run_group_visibility import BoundViewer, viewer_statement
 from ge_core.ports.identity import Principal, Role
 
 AT = datetime(2026, 11, 2, 9, tzinfo=UTC)
@@ -1016,9 +1019,10 @@ async def test_certified_rounds_skip_history_and_keep_independent_flags(
 
 
 def bound_values(statement: Any, values: Any = None) -> list[Any]:
-    """The inputs to a statement, its own or a call's *values*, without depending on
-    parameter names or SQL text."""
-    return list({**statement.compile().params, **(values or {})}.values())
+    """The inputs a statement binds, taken from a call's *values* where it sends them,
+    without depending on SQL text; a value the statement never uses is left out."""
+    own = statement.compile().params
+    return [(values or {}).get(name, value) for name, value in own.items()]
 
 
 @pytest.mark.parametrize("ids", [[], [None], [uuid4()]])
@@ -1184,6 +1188,24 @@ async def test_two_readers_send_the_same_exact_check_with_their_own_values(
         assert ("custom_benchmark_shares" in str(first)) is (
             visibility == "private" and role is not Role.ADMIN
         )
+
+
+@pytest.mark.parametrize("role", list(Role))
+def test_the_kept_exact_check_is_each_roles_own(role: Role) -> None:
+    """A role reads the SQL built for it alone, so no rule can tell two roles of one
+    kind apart unseen."""
+    reader = Principal(user_id="reader", role=role)
+
+    def rendered(statement: Any) -> tuple[str, list[Any]]:
+        """The SQL with its parameters by place, and what each place holds."""
+        compiled = statement.compile(dialect=postgresql.dialect())
+        names = re.findall(r"%\((\w+)\)s", str(compiled))
+        values = {**compiled.params, "viewer_id": reader.user_id}
+        return re.sub(r"%\(\w+\)s", "?", str(compiled)), [values[n] for n in names]
+
+    kind = BoundViewer(is_admin=reader.is_admin)
+    kept = viewer_statement(rs._missing_trial, kind, False, False, True)
+    assert rendered(kept) == rendered(rs._missing_trial(reader, False, False, True))
 
 
 @pytest.mark.parametrize("state", ["archived", "deleting", "malformed", "pause"])

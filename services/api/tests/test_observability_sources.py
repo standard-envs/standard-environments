@@ -288,12 +288,12 @@ def _bound(statement: Any) -> list[Any]:
     return [i for v in values for i in (v if isinstance(v, list) else [v])]
 
 
-@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+@pytest.mark.parametrize("role", list(Role))
 async def test_two_readers_of_one_kind_send_the_same_access_statements(
     role: Role,
 ) -> None:
-    """The kept statements carry no reader or trial, each call binds its own, and an
-    operator's ask no share or public-task rule."""
+    """The kept statements carry no reader or trial, each call binds its own, and every
+    role is sent the SQL built for it alone."""
     sent: list[tuple[Any, Any, Any]] = []
     calls = []
     for name in ("first-reader", "second-reader"):
@@ -320,7 +320,16 @@ async def test_two_readers_of_one_kind_send_the_same_access_statements(
     for first, second in zip(*sent, strict=True):
         assert first is second
         assert not set(calls) & set(_bound(first))
-    ordinary = role is not Role.ADMIN
+    reader = Principal(user_id=name, role=role)
+    for statement, alone in (
+        (plain, observability._unplain_trials(reader)),
+        (full, observability._hidden_trials(reader, True)),
+        (hidden, observability._hidden_trials(reader, False)),
+    ):
+        assert _sql(statement[0].params(statement[1])) == _sql(
+            alone.params(trial_ids=statement[1]["trial_ids"])
+        )
+    ordinary = not reader.is_admin
     assert ("tasks.visibility" in _sql(sent[0][0])) is ordinary
     for lineage in sent[0][1:]:
         assert ("run_group_jobs" in _sql(lineage)) is ordinary
