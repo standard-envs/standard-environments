@@ -8,7 +8,7 @@ tags:
   - harbor
   - pin
   - history
-timestamp: "2026-12-19T21:37:17Z"
+timestamp: "2026-12-23T03:57:00Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -1149,3 +1149,35 @@ changes only the `harbor` and `harbor-rewardkit` revisions.
   image still has `git` after a codex or opencode install, now that Debian's npm (whose
   recommended packages may have included it) is no longer installed. Codex runs with
   `--skip-git-repo-check`, so it does not need one.
+
+## 2026-12-23 pin move for symlinks in folder artifacts
+
+The pin moved from `5dc6e129` to `a97c9a3266c7759d4a9baa78c9ff720f04d49f55` (`patched/v0.28.0`,
+harbor-patches#148) with `harbor_update.py pin`; upstream's base did not move, and `uv.lock`
+changes only the `harbor` and `harbor-rewardkit` revisions.
+
+- A folder entry in `artifacts` lost every symlink before it reached a separate verifier, so a git
+  checkout with tracked links arrived with them deleted and `git diff` counted them as the agent's
+  changes. Two rewards on a coding benchmark read 0.83 and 0.80 for a correct solution.
+- Collection now records each link's name and target in the artifact's manifest row (`links`) and
+  creates none in the trial's host folder. A link is kept only if it ends on a file or folder of the
+  same entry. The others are counted by reason in the row (`dropped_links`) and in one warning per
+  entry.
+- The verifier phase and a regrade check the links again and create them last, in a private copy. A
+  disk fault there, or an upload that clashes with a folder of the verifier's image, costs the entry
+  all its links and none of its files. A forged record still refuses the regrade.
+- On the old pin one absolute link, or a hard link to a symlink, failed the copy of the whole
+  folder (`AbsoluteLinkError`, `StreamError`). Both now cost at most that link.
+- An entry keeps no links above 200,000 path steps (100 links with 4 KB targets took 37.9 s on
+  2026-12-22) or above 63 MiB of link text per collection, because `collection_failed` in
+  `regrade_policy.py` and the grading phase read a manifest of at most 64 MiB. A Windows host keeps
+  none.
+- GE needs no code change: `collection_failed` parses rows with Harbor's own model, the split-lane
+  comparison is by digest, and human review reads only the row fields it names.
+- Local Docker oracle and regrade on this repo's locked install, with a git checkout that tracks
+  three links: the verifier's `git diff` shows three deleted files on `5dc6e129` and none on this pin.
+  The two benchmark references read 1.0 on fork commit `49fab1e1`, which lacks only a later fix to
+  the cleanup after a disk fault.
+- Still without links: the agent's mounted `/logs/artifacts` on a Docker run, uncounted, and any
+  trial recorded on an older pin, whose regrade logs `links unknown`.
+- Not verified: a Batch trial, and any provider other than local Docker.

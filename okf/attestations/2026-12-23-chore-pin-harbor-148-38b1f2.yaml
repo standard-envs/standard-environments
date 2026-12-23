@@ -1,0 +1,35 @@
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:57:02.159459Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-12-23 section against the installed Harbor at a97c9a32 (MAX_STEPS and MAX_LINK_BYTES), MAX_INGEST_JSON_BYTES, collection_failed in regrade_policy.py, the uv.lock diff and the output of the local Docker oracle and regrade on both pins. The earlier sections were not re-read."
+  details: "New section for harbor-patches#148."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:57:03.886643Z"
+  kind: reread
+  status: pass
+  method: "Read the Current pin paragraph against packages/ge-core/pyproject.toml and uv.lock. The other sections were not re-read."
+  details: "Current pin moves to a97c9a32."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:57:05.944938Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph that names the pinned commit against packages/ge-core/pyproject.toml. The other sections were not re-read."
+  details: "Current pin moves to a97c9a32."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:57:07.896493Z"
+  kind: reread
+  status: pass
+  method: "Read the artifacts bullet against the installed Harbor at a97c9a32 (trial/artifact_handler.py, utils/artifact_links.py) and the local Docker proof. The other bullets were not re-read."
+  details: "Says which symlinks of a folder entry are kept and where the dropped ones are counted."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:57:10.360158Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for task-format, artifact, link and docs_seed, the names around the changed artifacts row in task-format.json; no sentence describes that row. The rest was not re-read."
+  details: "One table cell of the task format guide gains text; no change to authoring."
