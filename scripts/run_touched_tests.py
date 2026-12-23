@@ -97,6 +97,12 @@ CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 #: Review (Code rule 9) does not hold: the principal scoped these moves to listed
 #: folders on 2026-12-15 (PR 4025), so another folder is one more row.
 RETIRED_SCRIPT_ROOTS = ("catalog/mcp",)
+# Notes, attestations and the generated graph page record what a file was; none runs it.
+WITHOUT_RECORDS = (
+    ":(exclude)*.md",
+    ":(exclude)okf/attestations",
+    ":(exclude)okf/diagrams/graph.html",
+)
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
@@ -1427,7 +1433,7 @@ def _importers_of_deleted(tree: str, path: str, *, stray: bool = False) -> set[s
 
 def _gone_unread(tree: str, path: str) -> bool:
     """Whether Python module *path* left *tree* with nothing to break: no tracked Python
-    file imports its old name, and none but Markdown or an attestation names it."""
+    file imports its old name, and none but a record (`WITHOUT_RECORDS`) names it."""
     if not path.endswith(".py") or Path(tree, path).exists():
         return False
     if _importers_of_deleted(tree, path, stray=True):
@@ -1438,18 +1444,13 @@ def _gone_unread(tree: str, path: str) -> bool:
         return False
     # The file name finds every path form, `cd pkg && python name.py` included; a name
     # built at run time is not seen, since its quoted stem also matches table names.
-    gone = Path(path)
-    kept = (Path(other) for other in _tracked_python_files(tree) if other != path)
-    # A file name another module still has points at that one, so add the folder.
-    shared = any(other.name == gone.name for other in kept)
-    needles = ["/".join(gone.parts[-2:]) if shared else gone.name, *names]
+    needles = [Path(path).name, *names]
     named = subprocess.run(
         [
             # Whole words only, so `pkg.foo` is not found inside `pkg.foo_bar`.
             *("git", "-C", tree, "grep", "-l", "-I", "-F", "-w"),
             *(part for needle in needles for part in ("-e", needle)),
-            # Notes and attestations record what a module was; neither runs it.
-            *("--", ".", ":(exclude)*.md", ":(exclude)okf/attestations"),
+            *("--", ".", *WITHOUT_RECORDS),
         ],
         check=False,
         capture_output=True,
@@ -1459,13 +1460,13 @@ def _gone_unread(tree: str, path: str) -> bool:
 
 
 def _named_by(tree: str, needles: list[str], where: str) -> list[str] | None:
-    """Tracked files under *where* naming a needle as a whole word, Markdown,
-    attestations and this selector aside; None when the search fails."""
+    """Tracked files under *where* naming a needle as a whole word, records and this
+    selector aside; None when the search fails."""
     named = subprocess.run(
         [
             *("git", "-C", tree, "grep", "-l", "-z", "-I", "-F", "-w"),
             *(part for needle in needles for part in ("-e", needle)),
-            *("--", where, ":(exclude)*.md", ":(exclude)okf/attestations"),
+            *("--", where, *WITHOUT_RECORDS),
             f":(exclude){SELECTOR}",
         ],
         check=False,
