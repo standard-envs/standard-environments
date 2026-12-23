@@ -277,7 +277,7 @@ async def _job_update(
     expected_trials: int = 1,
     previous: float | None = None,
     partial: bool = False,
-    source: CostMeasurementSource = _HARBOR,
+    source: CostMeasurementSource | None = None,
     gateway: float | None = None,
     session: _MockIngestSession | None = None,
 ) -> dict[str, Any]:
@@ -319,7 +319,7 @@ async def _job_update(
         previous_cost=previous,
         previous_reported_cost=None,
         previous_gateway_cost=None,
-        previous_source=source if previous else None,
+        previous_source=source or (_HARBOR if previous else None),
         gateway_usage=GatewayUsage(5, 10, 10, gateway) if gateway else None,
         harbor_replay_costs={},
         previous_partial_trial_cost=partial,
@@ -393,12 +393,17 @@ async def test_a_run_with_only_one_priced_trace_stores_no_cost(tmp_path: Path) -
     assert PARTIAL_TRIAL_COST_KEY not in job
 
 
+@pytest.mark.parametrize(
+    "source",
+    [None, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT],
+    ids=["new", "gateway"],
+)
 async def test_a_harbor_zero_is_not_a_total_when_a_trial_is_missing(
-    tmp_path: Path,
+    tmp_path: Path, source: CostMeasurementSource | None
 ) -> None:
     """Harbor writes $0.00 for seats it saw no cost from, which is not a free run."""
     candidate = _candidate(tmp_path, traces=dict.fromkeys(_CLIS), harbor=0.0)
-    job = await _job_update(candidate, reported=0.0, expected_trials=2)
+    job = await _job_update(candidate, reported=0.0, expected_trials=2, source=source)
     assert job["cost_usd"] is None
 
 

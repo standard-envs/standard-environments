@@ -574,7 +574,7 @@ async def project_retained_job_metrics(
     metered = (
         previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
         and not previous_partial_trial_cost
-        and previous_cost != 0
+        and (previous_cost or 0) > 0
         and (previous_cost or 0) * (1 + 1e-12) >= (reported_cost or 0)
     )
     # Review finding shown invalid: with no cost on the job, pages add up the trials'
