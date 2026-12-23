@@ -61,3 +61,59 @@
   status: pass
   method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against _beside_row_cost and _backfill_replayed_usage in results.py, and copied_row_cost and project_retained_job_metrics in retained_job_metrics.py. The section's other paragraphs and the rest of the note were not re-read."
   details: "One check, copied_row_cost, now says whether a stored cost copies the seats' estimates, for a run and for the usage backfill. In that backfill a self-hosted trial keeps its metered cost, and a whole cost of zero counts as a total (STA-1077)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:21:11.006798Z"
+  kind: reread
+  status: pass
+  method: "Reread the retained-spend sentences of the retry ceiling item (from 'A slot's automatic retry is refused' to 'read by an outer join in the same query') against _retained_group_spend, _paid_judge_spend and _judge_above_share in run_group_retries.py. The rest of the note was not re-read."
+  details: "A retry whose cost is marked partial counts the larger of its cost and its estimate, on every harness, so the limit is stricter when the estimate is larger (STA-1077)."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:21:13.627476Z"
+  kind: reread
+  status: pass
+  method: "Reread the three sentences on what the automatic retry's spend ceiling counts for a judge key against _retained_group_spend, _paid_judge_spend and _judge_above_share in run_group_retries.py. The rest of the note was not re-read."
+  details: "A retry whose cost is marked partial counts at least what one with no cost counts (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:21:16.432750Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph on _project_team_run in 'Hosted team-harness evidence, rubric revisions, and withheld grades' against _project_team_run and project_retained_job_metrics in retained_job_metrics.py and _retained_group_spend in run_group_retries.py. The section's other paragraphs and the rest of the note were not re-read."
+  details: "A team run stores the largest amount found, marked partial unless whole, also when Harbor reported none; a gateway total stays whole when a trial was not read; the retry limit counts a marked retry's estimate when that is larger (STA-1077)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:22:50.499867Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for retry spend, spend ceiling, retained spend, a partial cost, _retained_group_spend and retry_spend_ceiling. temporal-orchestration names the spend ceiling once as something a retry checks, and campaigns names the account ceiling; neither says what a retry counts. The bodies were not re-read."
+  details: "run-submission.md now says that a retry whose cost is marked partial counts at least its estimate; no text of these notes changes (STA-1077)."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:22:50.499867Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for retry spend, spend ceiling, retained spend, a partial cost, _retained_group_spend and retry_spend_ceiling. temporal-orchestration names the spend ceiling once as something a retry checks, and campaigns names the account ceiling; neither says what a retry counts. The bodies were not re-read."
+  details: "run-submission.md now says that a retry whose cost is marked partial counts at least its estimate; no text of these notes changes (STA-1077)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:22:50.499867Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for retry spend, spend ceiling, retained spend, a partial cost, _retained_group_spend and retry_spend_ceiling. temporal-orchestration names the spend ceiling once as something a retry checks, and campaigns names the account ceiling; neither says what a retry counts. The bodies were not re-read."
+  details: "run-submission.md now says that a retry whose cost is marked partial counts at least its estimate; no text of these notes changes (STA-1077)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:22:50.499867Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for retry spend, spend ceiling, retained spend, a partial cost, _retained_group_spend and retry_spend_ceiling. temporal-orchestration names the spend ceiling once as something a retry checks, and campaigns names the account ceiling; neither says what a retry counts. The bodies were not re-read."
+  details: "run-submission.md now says that a retry whose cost is marked partial counts at least its estimate; no text of these notes changes (STA-1077)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:22:50.499867Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for retry spend, spend ceiling, retained spend, a partial cost, _retained_group_spend and retry_spend_ceiling. temporal-orchestration names the spend ceiling once as something a retry checks, and campaigns names the account ceiling; neither says what a retry counts. The bodies were not re-read."
+  details: "run-submission.md now says that a retry whose cost is marked partial counts at least its estimate; no text of these notes changes (STA-1077)."

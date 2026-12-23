@@ -271,7 +271,6 @@ async def _project_team_run(
     *,
     expected_trials: int,
     every_trial_read: bool,
-    team_costs: Mapping[UUID, float | None],
     gateway_cost: float | None,
     reported_cost: float | None,
     previous: tuple[float | None, CostMeasurementSource | None, bool],
@@ -310,19 +309,7 @@ async def _project_team_run(
         ),
         (reported_cost, CostMeasurementSource.HARBOR_CONTEXT, False),
     )
-    # Review finding shown invalid: a run stores no cost when a trial recorded nothing
-    # nor did Harbor, the gateway or an earlier read. The retry limit then counts the
-    # estimate, which a smaller known part would replace; pages show that part from the
-    # summary. A run with an unread trial stored Harbor's $0.00 in the estimate's place.
-    recorded = any(
-        (reported_cost, previous[0], previous[2], every_trial_read and gateway_cost)
-    ) or (
-        None not in team_costs.values()
-        if every_trial_read
-        else (reported_cost, previous[0]) != (None, None)
-    )
-    whole = whole and (recorded or every_trial_read)
-    partial = bool(cost and recorded and not whole)
+    partial = bool(cost and not whole)
     summary = combine_trial_summaries([row[0] for row in rows], expected_trials)
     if whole:
         summary = with_recorded_job_cost(summary, cost)
@@ -368,10 +355,9 @@ async def project_retained_job_metrics(
     gateway_usage: GatewayUsage | None,
     harbor_replay_costs: Mapping[UUID, tuple[float, bool] | None],
     previous_partial_trial_cost: bool = False,
-    team_costs: Mapping[UUID, float | None] | None = None,
+    team_run: bool = False,
 ) -> None:
-    """Reconcile retained Job projections while preserving recorded currency.
-    `team_costs` is what each team trial recorded, and None for any other run."""
+    """Reconcile retained Job projections while preserving recorded currency."""
     previous_metered_zero = (
         previous_cost == 0
         and previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
@@ -388,7 +374,7 @@ async def project_retained_job_metrics(
         and not n_unreadable
         and not quarantined
     )
-    if team_costs is not None:
+    if team_run:
         # A regrade's gateway key metered its judge, not the seats.
         seats_metered = trial_candidates and not any(
             candidate.evidence.agent_record is not None
@@ -412,7 +398,6 @@ async def project_retained_job_metrics(
             job_id,
             expected_trials=expected_trials,
             every_trial_read=every_trial_read,
-            team_costs=team_costs,
             gateway_cost=gateway_cost if seats_metered else None,
             reported_cost=None if copied else reported_cost,
             previous=(None, None, False)

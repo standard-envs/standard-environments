@@ -482,8 +482,8 @@ ceiling counts it only for a judge the platform pays for. While the judge has th
 job with an agent `cost_usd` counts at least the judge share the launch budgeted
 (`job_submissions.judge_estimated_usd`, `run-submission.md`). A retry with no agent
 `cost_usd` counts its estimate, which holds that share, plus any judge reading past the
-share. A launch job with no agent `cost_usd` stays out of both the retained sum and the
-launch baseline. A judge on the agent's
+share, and one whose `cost_usd` is marked partial counts at least that. A launch job
+with no agent `cost_usd` stays out of both the retained sum and the launch baseline. A judge on the agent's
 key is in that key's metered spend, and floors at the share when the harness reported the job's cost (`jobs.cost_measurement_source`). Release revokes the agent's key first, then the
 judge key, and tries each even when the other fails, so a judge cleanup that keeps failing
 never leaves the agent's key live; the route stays unreleased for the cleanup pass until both

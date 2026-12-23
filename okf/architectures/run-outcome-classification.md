@@ -3153,20 +3153,19 @@ regrade of a team trial follows the same rule on every lane.
 `task_history.read_attempt` hands ingest no hub usage, so a history import's Harbor cost for a team
 trial is a known amount too.
 
-`_project_team_run` settles a run's cost, for a job whose config names the team harness (`runs_team`)
-or whose ingest read a team trial. It compares the gateway's reading (left out when a grader's copy or
-no trial was read), the job's previous cost, its stored trials' costs and Harbor's sum. The gateway's
+`_project_team_run` settles a run's cost, for a job whose config names the team harness (`runs_team`) or
+whose ingest read a team trial. It compares the gateway's reading (left out when a grader's copy or no
+trial was read), the job's previous cost, its stored trials' costs and Harbor's sum. The gateway's
 reading, a previous gateway cost with no partial marker, and the trials' sum when every trial was read
 and has a total can be the whole cost. Otherwise the job keeps the amount under
-`_ge_partial_trial_cost`: `run_group_retries._retained_group_spend` still counts it against the retry
-limit while pages read it as partial. Harbor's sum is left out when it copies the seats' token-price
-estimates (`copied_row_cost`), and so is a previous cost that does, unless the gateway
-metered it. A gateway reading of $0.00 is left out too, because the gateway logs $0 for a call it has no
-price for; a self-hosted trial stores its metered $0 itself, and the trials' sum carries it. A previous
-gateway cost of $0.00, which a run that lost its result keeps, is no total while a trial has no cost.
-When a trial was not read or recorded nothing, Harbor reported no cost and
-the job had none before, the job stores no cost and the limit counts a retry's launch estimate. When
-every trial was read, a gateway reading also counts as a reported cost, and Harbor's `$0.00` does not.
+`_ge_partial_trial_cost`: pages read it as partial, and the retry limit
+(`run_group_retries._retained_group_spend`) counts a retry's estimate when that is larger. Harbor's sum
+is left out when it copies the seats' token-price estimates (`copied_row_cost`), and so is a previous
+cost that does, unless the gateway metered it. A gateway reading of $0.00 is left out too, because the
+gateway logs $0 for a call it has no price for; a self-hosted trial stores its metered $0 itself, and
+the trials' sum carries it. A previous gateway cost of $0.00, which a run that lost its result keeps, is
+no total while a trial has no cost. A job with no whole cost and no amount above $0.00 stores no cost,
+and the limit counts a retry's estimate.
 `_backfill_replayed_usage` makes the summary of a trial stored without one when its receipt is replayed,
 and leaves the row's cost as it is. For a team trial, `_beside_row_cost` weighs the traces, the hub's
 amount and the row's cost by the same rule, and a seat that worked and left no trace counts as unpriced.

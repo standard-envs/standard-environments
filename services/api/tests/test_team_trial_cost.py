@@ -140,7 +140,6 @@ async def _ingest_row(
     candidate: results._TrialCandidate,
     session: _MockIngestSession | None = None,
     evidence: results._TrialEvidence | None = None,
-    context: results._TrialIngestionContext | None = None,
     gateway: GatewayUsage | None = None,
     provider: str | None = None,
 ) -> dict[str, Any]:
@@ -152,7 +151,6 @@ async def _ingest_row(
         result,
         job_id=uuid4(),
         _evidence=evidence or candidate.evidence,
-        _context=context,
         _gateway_usage=gateway,
         _canonical_model_provider=provider,
         **_direct_ingest_kwargs(),
@@ -530,7 +528,7 @@ async def test_a_single_agent_replay_keeps_a_stored_harbor_total(
 
 async def _run_update(
     rows: list[tuple[Any, ...]],
-    team_costs: dict[UUID, float | None],
+    n_read: int,
     *,
     candidates: list[results._TrialCandidate],
     expected_trials: int,
@@ -540,8 +538,8 @@ async def _run_update(
     source: CostMeasurementSource | None = None,
     gateway: float | None = None,
 ) -> dict[str, Any]:
-    """What a team run's row gets from its stored trial *rows*, those in *team_costs*
-    being the ones this ingest read."""
+    """What a team run's row gets from its stored trial *rows*, of which this ingest
+    read *n_read*."""
     updates: list[Any] = []
 
     async def _execute(stmt: Any) -> Any:
@@ -554,9 +552,9 @@ async def _run_update(
     await project_retained_job_metrics(
         cast(AsyncSession, SimpleNamespace(execute=_execute)),
         uuid4(),
-        n_trials=len(team_costs),
+        n_trials=n_read,
         expected_trials=expected_trials,
-        n_unreadable=expected_trials - len(team_costs),
+        n_unreadable=expected_trials - n_read,
         quarantined=[],
         trial_candidates=candidates,
         reported_cost=reported,
@@ -567,7 +565,7 @@ async def _run_update(
         gateway_usage=None if gateway is None else GatewayUsage(5, 10, 10, gateway),
         harbor_replay_costs={},
         previous_partial_trial_cost=partial,
-        team_costs=team_costs,
+        team_run=True,
     )
     [statement] = updates
     params = statement.compile(dialect=postgresql.dialect()).params
@@ -593,16 +591,13 @@ async def _job_update(
         record = cast(dict[str, Any], candidate.result)
         evidence = replace(candidate.evidence, agent_record=record)
         candidate = replace(candidate, evidence=evidence)
-    context = results._TrialIngestionContext()
-    row = await _ingest_row(
-        candidate, session, context=context, gateway=metered, provider=provider
-    )
+    row = await _ingest_row(candidate, session, gateway=metered, provider=provider)
     summary = row["harbor_payload"].get(RETAINED_METRICS_KEY)
     tokens = (row["n_input_tokens"], row["n_cache_tokens"], row["n_output_tokens"])
     stored = (summary, *tokens, row["cost_usd"], row["cost_measurement_source"])
     return await _run_update(
         [stored, *([unread] if unread else [])],
-        context.team_costs,
+        1,
         candidates=[candidate],
         expected_trials=expected_trials,
         **run,
@@ -690,22 +685,22 @@ async def test_a_run_never_records_a_sum_of_estimates(tmp_path: Path) -> None:
     evidence = replace(candidate.evidence, retained_metrics=estimated)
     job = await _run_update(
         [_trial_row(0.3), _trial_row(None)],
-        {uuid4(): 0.3, uuid4(): None},
+        2,
         candidates=[replace(candidate, evidence=evidence)] * 2,
         expected_trials=2,
         reported=1.0,
     )
-    assert job["cost_usd"] is None
+    assert (job["cost_usd"], _reads_whole(job)) == (0.3, False)
     assert job[RETAINED_METRICS_KEY]["known_cost_usd"] == 0.3
 
 
 @pytest.mark.parametrize(
-    ("source", "cost", "known"),
-    [(_HARBOR, None, 0.3), (_GATEWAY, 0.6, 0.6)],
+    ("source", "cost", "whole"),
+    [(_HARBOR, 0.3, False), (_GATEWAY, 0.6, True)],
     ids=["harbor-copy", "metered"],
 )
 async def test_a_run_drops_a_stored_copy_of_its_seats_estimates(
-    tmp_path: Path, source: CostMeasurementSource, cost: float | None, known: float
+    tmp_path: Path, source: CostMeasurementSource, cost: float, whole: bool
 ) -> None:
     """A run read first with a trial lost stores Harbor's sum, since no copy can be
     proven yet; one the gateway metered was charged, whatever the seats guessed."""
@@ -718,8 +713,8 @@ async def test_a_run_drops_a_stored_copy_of_its_seats_estimates(
     lost = await _job_update(candidate, reported=0.6, expected_trials=2)
     assert lost["cost_usd"] == 0.6
     job = await _job_update(candidate, reported=0.6, previous=0.6, source=source)
-    assert job["cost_usd"] == cost
-    assert job[RETAINED_METRICS_KEY]["known_cost_usd"] == known
+    assert (job["cost_usd"], _reads_whole(job)) == (cost, whole)
+    assert job[RETAINED_METRICS_KEY]["known_cost_usd"] == cost
 
 
 @pytest.mark.parametrize(
@@ -739,7 +734,7 @@ async def test_a_stored_gateway_zero_is_no_total_while_a_trial_has_no_cost(
     no price for; the retry limit still counts the known part once it is there."""
     job = await _run_update(
         [_trial_row(amount) for amount in costs],
-        {uuid4(): amount for amount in costs[:read]},
+        read,
         candidates=[results._TrialCandidate({}, results._TrialEvidence())] * read,
         expected_trials=expected,
         previous=0.0,
@@ -769,16 +764,17 @@ async def test_a_replay_that_lost_its_files_keeps_the_run_amount(
     assert job[PARTIAL_TRIAL_COST_KEY] is True
 
 
-async def test_a_run_with_only_one_priced_trace_stores_no_cost(tmp_path: Path) -> None:
-    """Storing pi's $0.0007 would replace the larger estimate the retry limit counts."""
+async def test_a_run_with_only_one_priced_trace_stores_it_as_partial(
+    tmp_path: Path,
+) -> None:
+    """Marked, pi's $0.0007 takes no larger estimate's place in the retry limit."""
     traces = {"orchestrator": None, "agent10": _PI, "agent8": None}
     candidate = _candidate(tmp_path, traces=traces, harbor=None)
     session = _ReplaySession()
     for _ in range(2):
         job = await _job_update(candidate, reported=None, session=session)
         assert job[RETAINED_METRICS_KEY]["known_cost_usd"] == _PI
-        assert job["cost_usd"] is None
-        assert PARTIAL_TRIAL_COST_KEY not in job
+        assert (job["cost_usd"], job[PARTIAL_TRIAL_COST_KEY]) == (_PI, True)
 
 
 @pytest.mark.parametrize(
@@ -890,7 +886,7 @@ async def test_a_run_cost_is_whole_only_above_every_amount_known(
     candidate = results._TrialCandidate({}, results._TrialEvidence())
     job = await _run_update(
         [_trial_row(cost) for cost in amounts],
-        {uuid4(): cost for cost in costs},
+        len(costs),
         candidates=[candidate] * len(costs),
         expected_trials=max(len(amounts), 1),
         **run,
@@ -900,12 +896,12 @@ async def test_a_run_cost_is_whole_only_above_every_amount_known(
 
 
 @pytest.mark.parametrize(
-    ("costs", "unread", "run", "known"),
+    ("costs", "unread", "run", "known", "whole"),
     [
-        ([0.3], 0.5, {}, 0.8),
-        ([0.3, None], None, {"reported": 0.0}, 0.3),
-        ([0.3], None, {"gateway": 0.9}, 0.9),
-        ([0.3, None], None, {}, 0.3),
+        ([0.3], 0.5, {}, 0.8, False),
+        ([0.3, None], None, {"reported": 0.0}, 0.3, False),
+        ([0.3], None, {"gateway": 0.9}, 0.9, True),
+        ([0.3, None], None, {}, 0.3, False),
     ],
     ids=[
         "one-unread",
@@ -914,24 +910,25 @@ async def test_a_run_cost_is_whole_only_above_every_amount_known(
         "one-silent",
     ],
 )
-async def test_a_run_nothing_was_recorded_for_stores_no_small_part(
+async def test_a_run_harbor_recorded_nothing_for_stores_the_most_known(
     costs: list[float | None],
     unread: float | None,
     run: dict[str, Any],
     known: float,
+    whole: bool,
 ) -> None:
-    """The retry limit counts a run with no cost by its estimate, which may be more."""
+    """A lost or silent trial makes it partial, unless the gateway metered the run."""
     amounts = [*costs, *([] if unread is None else [unread])]
     candidate = results._TrialCandidate({}, results._TrialEvidence())
     job = await _run_update(
         [_trial_row(cost) for cost in amounts],
-        {uuid4(): cost for cost in costs},
+        len(costs),
         candidates=[candidate] * len(costs),
         expected_trials=2,
         **run,
     )
-    assert job["cost_usd"] is None
-    assert PARTIAL_TRIAL_COST_KEY not in job
+    assert job["cost_usd"] == pytest.approx(known)
+    assert (PARTIAL_TRIAL_COST_KEY not in job, _reads_whole(job)) == (whole, whole)
     assert job[RETAINED_METRICS_KEY]["known_cost_usd"] == pytest.approx(known)
 
 
@@ -979,7 +976,7 @@ async def test_a_run_whose_trials_cannot_be_read_is_still_known_as_a_team(
     harness = "team-harness" if team else "codex"
     projected, _ = await _ingest_run(monkeypatch, result, harness=harness)
     assert projected.await_args is not None
-    assert projected.await_args.kwargs["team_costs"] == ({} if team else None)
+    assert projected.await_args.kwargs["team_run"] is team
 
 
 async def test_a_replay_writes_a_run_stored_as_partial_without_the_marker(

@@ -2018,9 +2018,8 @@ async def ingest_job_result(
         gateway_usage=gateway_usage,
         harbor_replay_costs=harbor_replay_costs,
         previous_partial_trial_cost=previous_partial_trial_cost,
-        team_costs=ingestion_context.team_costs
-        if _any_team_trial(trial_candidates) or runs_team(locked_job.harbor_job_config)
-        else None,
+        team_run=_any_team_trial(trial_candidates)
+        or runs_team(locked_job.harbor_job_config),
     )
     await session.flush()
     # Store the per-provider calls direct-lane trials counted, beside gateway rows.
@@ -2072,8 +2071,6 @@ class _TrialIngestionContext:
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None
     #: Digests that gained an observed level; their pages are woken after the trials.
     labelled: set[str] = field(default_factory=set)
-    #: What each team trial recorded as spent, whole or not; None when nothing was.
-    team_costs: dict[UUID, float | None] = field(default_factory=dict)
 
 
 async def _route_default_efforts(
@@ -2724,7 +2721,7 @@ async def ingest_trial_result(
             seats = parse_team_evidence(None, usage_record).usage
         hub = replace(hub, untraced_seats=seats.untraced_seats if seats else 0)
     team_known: float | None = None
-    if harness == TEAM_HARNESS and (cost is not None or hub.cost_usd is not None):
+    if harness == TEAM_HARNESS:
         # Harbor adds up only the seats that report it a cost, and the hub skips calls
         # it has no price for, so a total needs every trace or every call priced.
         traces = atif_number(evidence.atif_final_metrics or {}, "total_cost_usd")
@@ -3318,21 +3315,18 @@ async def ingest_trial_result(
         )
         if preserve_previous_cost:
             cost, cost_source = previous_trial_cost, previous_trial_source
-    if harness == TEAM_HARNESS:
-        # Review finding shown invalid: this comes before the stored amount below on
-        # purpose. A run keeps a cost it stored; one it never stored stays out, since a
-        # retry would count that small part, not its estimate, and could spend more.
-        context.team_costs[trial_id] = cost if cost is not None else team_known
-        if previous_trial is not None and not (self_hosted or copied_previous_estimate):
-            # A replay with fewer files still knows what an earlier one read, and one
-            # with more may know it from the traces alone.
-            team_known, cost_source, whole = settled_cost(
-                (cost, cost_source, True),
-                (team_known, None, False),
-                (atif_number({"k": previous_trial.known_cost}, "k"), None, False),
-                (atif_number(retained or {}, "known_cost_usd"), None, False),
-            )
-            cost, cost_source = (team_known, cost_source) if whole else (None, None)
+    if (
+        harness == TEAM_HARNESS
+        and previous_trial is not None
+        and not (self_hosted or copied_previous_estimate)
+    ):
+        # A replay with fewer files still knows what an earlier one read.
+        team_known, cost_source, whole = settled_cost(
+            (cost, cost_source, True),
+            (team_known, None, False),
+            (atif_number({"k": previous_trial.known_cost}, "k"), None, False),
+        )
+        cost, cost_source = (team_known, cost_source) if whole else (None, None)
     if retained is None and cost is None and team_known:
         retained = dict(MISSING_INVENTORY)
     if retained is not None:
