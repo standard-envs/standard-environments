@@ -11,6 +11,7 @@ import asyncio
 import copy
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from ge_cli_core.models.model_providers import (
@@ -23,10 +24,11 @@ from ge_cli_core.models.model_providers import (
 )
 from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_cli_core.models.provider_upstreams import OpenRouterModelIndex, ProviderUpstream
-from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
+from ge_core.adapters.cheaperinference_catalog import current_price
 from ge_core.adapters.provider_http_catalogs import (
     DEFAULT_REFRESH_SECONDS,
     HTTP_CATALOG_ADAPTERS,
+    row_priced,
 )
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import (
@@ -375,38 +377,32 @@ class ModelCatalogService:
         read_public: Callable[[], Awaitable[ModelCatalog]] | None = None,
         listed: ModelCatalog | None = None,
     ) -> ModelCatalog:
-        """An own-key route's listing: a model the listing leaves unpriced takes
-        OpenRouter's price for the same model, the last resort (2026-10-22)."""
+        """An own-key route's listing, priced by `own_key_priced`; OpenRouter's list is
+        read only for a model the listing and row leave unpriced (2026-10-22)."""
         if listed is None:
             listed = await self.own_key_listing(
                 provider_id, credential=credential, freshness=freshness
             )
-        provider = self._providers[provider_id]
-        upstream = provider.upstream
-        if (
-            upstream is None
-            or not self._can_borrow_openrouter_price(provider_id)
-            or not any(_needs_price(model) for model in listed.models)
-        ):
-            return listed
-        openrouter = (
-            await read_public()
-            if read_public is not None
-            else await self.catalog(OPENROUTER_PROVIDER_ID, freshness=freshness)
-        )
-        if openrouter.freshness is not CatalogFreshness.FRESH:
-            return listed
-        prices = OpenRouterPriceIndex(openrouter)
         models = tuple(
-            model
-            if not _needs_price(model)
-            or (price := prices.price_for(upstream, model.provider_model_id)) is None
-            else replace(model, price=price, availability_reason=None)
-            for model in listed.models
+            self.own_key_priced(provider_id, model, None) for model in listed.models
         )
+        if self._can_borrow_openrouter_price(provider_id) and any(
+            _needs_price(model) for model in models
+        ):
+            openrouter = (
+                await read_public()
+                if read_public is not None
+                else await self.catalog(OPENROUTER_PROVIDER_ID, freshness=freshness)
+            )
+            if openrouter.freshness is CatalogFreshness.FRESH:
+                prices = OpenRouterPriceIndex(openrouter)
+                models = tuple(
+                    self.own_key_priced(provider_id, model, prices) for model in models
+                )
         if (
             listed.reason is CatalogUnavailableReason.CACHE_EXPIRED
             and listed.freshness is CatalogFreshness.STALE
+            and any(_needs_price(model) for model in listed.models)
             and not any(_needs_price(model) for model in models)
         ):
             # Only expired prices made the listing stale, and each now has a fresh one.
@@ -414,6 +410,22 @@ class ModelCatalogService:
                 listed, models=models, freshness=CatalogFreshness.FRESH, reason=None
             )
         return replace(listed, models=models)
+
+    def own_key_priced(
+        self,
+        provider_id: str,
+        model: CatalogModel,
+        public: ModelCatalog | OpenRouterPriceIndex | None,
+    ) -> CatalogModel:
+        """*model* as a saved key's route prices it: its current listed price, else the
+        row's, else OpenRouter's for the same model in *public*."""
+        model = row_priced(self._providers[provider_id], model, datetime.now(UTC))
+        if public is None or not _needs_price(model):
+            return model
+        price = self.openrouter_price_for(provider_id, model.provider_model_id, public)
+        if price is None:
+            return model
+        return replace(model, price=price, availability_reason=None)
 
     async def own_key_listing(
         self,
@@ -577,9 +589,7 @@ def build_model_catalog_service(
 
 def _needs_price(model: CatalogModel) -> bool:
     """Whether an OpenRouter quote could improve this model’s price estimate."""
-    return model.price is None or not cheaperinference_price_is_fresh(
-        model.price.observed_at
-    )
+    return current_price(model.price) is None
 
 
 class OpenRouterPriceIndex:

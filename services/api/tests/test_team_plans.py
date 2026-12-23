@@ -799,6 +799,221 @@ async def test_saved_api_key_uses_its_owned_gateway_price(monkeypatch):
     assert plan.pricing.seats[1].input_usd_per_million is None
 
 
+@pytest.mark.parametrize("broken", [None, "query", "entry"])
+async def test_saved_key_seats_price_as_their_launch_does(monkeypatch, broken):
+    """A seat takes the row's or its own provider's price, never another seller's,
+    and a saved list that cannot be read leaves the preview standing."""
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+    from decimal import Decimal
+
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from ge_api.services import jobs
+    from ge_api.services.user_cli_models import UNVERSIONED, _entry
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.cli_listing import model_to_json
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        CatalogUnavailableReason,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    now = datetime.now(UTC)
+    # Re-dated to today, so the row stays current however old this test gets.
+    deepseek = MODEL_PROVIDERS["deepseek"]
+    deepseek = replace(
+        deepseek,
+        static_prices=tuple(
+            replace(price, verified_on=now.date()) for price in deepseek.static_prices
+        ),
+    )
+    rows = deepseek.static_prices_by_slug
+
+    def listed(model_id, price, age, reason=None):
+        """One saved-list model with a per-token (input, output) price."""
+        return CatalogModel(
+            model_id,
+            f"x/{model_id}",
+            model_id,
+            price=ModelPrice(*price, now - age),
+            availability_reason=reason,
+        )
+
+    def entry(models, age):
+        """One key's list as `record_listing` stores it."""
+        return _entry(
+            models=[model_to_json(model) for model in models],
+            reason=None,
+            reported_version=None,
+            listed_at=now - age,
+        )
+
+    task, ds_key, fresh_key, old_key = uuid4(), uuid4(), uuid4(), uuid4()
+    hour, days = timedelta(hours=1), timedelta(days=3)
+    rate = (Decimal("0.000002"), Decimal("0.000008"))
+    saved = [
+        SimpleNamespace(
+            harness="deepseek",
+            requested=[],
+            versions={
+                UNVERSIONED: {
+                    str(ds_key): entry(
+                        [
+                            listed(slug, deepseek.price_for_model(slug), days)
+                            for slug in rows
+                        ],
+                        days,
+                    )
+                }
+            },
+        ),
+        SimpleNamespace(
+            harness="cheaperinference",
+            requested=[],
+            versions={
+                UNVERSIONED: {
+                    str(fresh_key): entry(
+                        [
+                            listed("fresh", rate, hour),
+                            listed(
+                                "gone",
+                                rate,
+                                hour,
+                                CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+                            ),
+                        ],
+                        hour,
+                    ),
+                    str(old_key): entry([listed("fresh", rate, days)], days),
+                }
+            },
+        ),
+    ]
+    if broken == "entry":
+        saved[1].versions[UNVERSIONED][str(fresh_key)]["models"] = [{"id": "fresh"}]
+    seats = (
+        ("flash", "deepseek/deepseek-flash", ds_key),
+        ("pro", "deepseek/deepseek-v4-pro", ds_key),
+        ("fresh", "cheaperinference/fresh", fresh_key),
+        ("gone", "cheaperinference/gone", fresh_key),
+        ("old", "cheaperinference/fresh", old_key),
+    )
+    raw = "".join(
+        f'[[metadata.team.members]]\nname="{name}"\ncli="agent"\n'
+        for name, _, _ in seats
+    ).encode()
+    choices = team_plans.SeatChoices.model_validate(
+        {
+            "seats": {
+                name: {
+                    "harness": "agent",
+                    "provider_model_id": model,
+                    "gateway": "litellm",
+                    "credential_id": str(key),
+                }
+                for name, model, key in seats
+            }
+        }
+    )
+    judge = team_plans.TeamJudge(
+        env={"REWARDKIT_JUDGE": "openai/byok/deepseek/deepseek-flash"},
+        credential_id=ds_key,
+    )
+    plan = team_plans.plan_version(
+        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
+    )
+    credentials = [
+        SimpleNamespace(
+            credential_id=key,
+            user_id="owner",
+            provider=provider,
+            kind=CredentialKind.API_KEY,
+            expires_at=None,
+            revoked_at=None,
+        )
+        for key, provider in (
+            (ds_key, CredentialProvider.DEEPSEEK),
+            (fresh_key, CredentialProvider.CHEAPERINFERENCE),
+            (old_key, CredentialProvider.CHEAPERINFERENCE),
+        )
+    ]
+    monkeypatch.setattr(jobs, "native_agent_definitions", lambda: ())
+    monkeypatch.setattr(
+        team_plans, "list_credentials", AsyncMock(return_value=credentials)
+    )
+    # OpenRouter lists the DeepSeek name at its own, lower rate.
+    other_seller = ModelPrice(Decimal("0.000000756"), Decimal("0.000001586"), now)
+    public = ModelCatalog(
+        CredentialProvider.OPENROUTER,
+        None,
+        "stored",
+        CatalogFreshness.FRESH,
+        (CatalogModel("deepseek/deepseek-v4-pro", "x", "x", price=other_seller),),
+        now,
+        None,
+        None,
+        provider_total=1,
+    )
+    monkeypatch.setattr(
+        team_plans, "admission_snapshot", AsyncMock(return_value=public)
+    )
+    services = _services(
+        settings=SimpleNamespace(cheaperinference_byok_enabled=True),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+        gateway_route_lifecycle=object(),
+    )
+    session = AsyncMock()
+    session.scalars.return_value = saved
+    if broken == "query":
+        session.scalars.side_effect = SQLAlchemyError("no list")
+    await team_plans.price_plans(
+        {task: plan},
+        team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge),
+        Principal(user_id="owner", role=Role.ADMIN),
+        session,
+        services,
+        ModelCatalogService(
+            {"openrouter": Mock(spec_set=[])},
+            {**MODEL_PROVIDERS, "deepseek": deepseek},
+        ),
+    )
+    assert plan is not None and plan.pricing is not None
+    priced = {
+        seat.name: seat.input_usd_per_million
+        and (
+            Decimal(seat.input_usd_per_million),
+            Decimal(seat.output_usd_per_million),
+        )
+        for seat in plan.pricing.seats
+    }
+    listed_rate = (Decimal(2), Decimal(8))
+    assert priced == {
+        **{
+            name: (row.input_usd_per_million, row.output_usd_per_million)
+            for name, row in (
+                ("flash", rows["deepseek-flash"]),
+                ("pro", rows["deepseek-v4-pro"]),
+            )
+        },
+        "fresh": listed_rate if broken is None else None,
+        "gone": None,
+        "old": None,
+    }
+    assert plan.pricing.judge is not None
+    assert (
+        Decimal(plan.pricing.judge.input_usd_per_million)
+        == rows["deepseek-flash"].input_usd_per_million
+    )
+    # One read serves every key, and none is read per seat.
+    session.scalars.assert_awaited_once()
+    session.get.assert_not_awaited()
+    assert session.rollback.await_count == (broken == "query")
+
+
 @pytest.mark.parametrize("participant", ["seat", "judge"])
 async def test_gateway_price_uses_stored_alias_for_seat_and_judge(
     monkeypatch, participant
@@ -930,9 +1145,9 @@ async def test_self_hosted_judge_does_not_borrow_public_model_rate(monkeypatch):
             True,
         ),
         (
-            "openai/byok/deepseek/deepseek-flash",
+            "openai/byok/deepseek/deepseek-chat",
             "deepseek",
-            "deepseek/deepseek-flash",
+            "deepseek/deepseek-chat",
             True,
         ),
         ("openrouter/openai/gpt-4.1", "openrouter", "openai/gpt-4.1", True),
@@ -990,7 +1205,7 @@ async def test_own_key_judge_keeps_its_selected_public_rate(
     monkeypatch.setattr(
         team_plans, "list_credentials", AsyncMock(return_value=[credential])
     )
-    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    observed = datetime.now(UTC)
     row = CatalogModel(
         provider_model_id=public_id,
         harbor_model_name=f"openrouter/{public_id}",
@@ -1357,7 +1572,7 @@ async def test_seat_prices_do_not_rescan_the_snapshot(monkeypatch, provider):
             self.scans += 1
             return super().__iter__()
 
-    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    observed = datetime.now(UTC)
     prefix = "cheaperinference" if provider == "platform" else "openai"
     task, key = uuid4(), uuid4()
     picks = {}

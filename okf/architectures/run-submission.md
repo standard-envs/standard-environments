@@ -5708,9 +5708,17 @@ and a selected judge when their authorized route and stored catalog rate are kno
 Owner routes require owner spend authority. A saved key must belong to the
 caller, be a runnable API key and match the route's provider. The deployment
 must enable own-key routing. The preview resolves seats and judges to the
-provider and catalog model ID. For saved keys it checks the stored OpenRouter
-snapshot, using the exact OpenRouter ID or a unique match in the provider's
-registered public namespace. A missing match leaves the rate unavailable.
+provider and catalog model ID. An OpenRouter key takes the stored OpenRouter
+snapshot's rate for that ID. Any other saved key is priced by
+`ModelCatalogService.own_key_priced`, the rule own-key admission prices a launch
+with: the price in the key's stored list while it is under 24 hours old
+(`PRICE_MAX_AGE`), else the provider row's `static_prices`, else the OpenRouter
+snapshot's rate for a unique match in the row's public namespace. A rate still
+24 hours old or older after that, and a model the list marks unavailable, are
+unpriced. A model the stored list lacks, or a list that is missing or cannot be
+read, counts as listed with no price, so only the row and OpenRouter can price
+it, and the CheaperInference and Gradiated rows have neither. Admission lists the
+key live, so its listed price can differ from the stored one.
 Unknown, authored-only, scripted and OAuth seats count as unpriced.
 The team preview also leaves seats and judges unpriced when the model names
 the `self-hosted/` namespace or ends in a reserved self-hosted alias, even
@@ -5718,7 +5726,8 @@ inside a provider or judge route. This applies before lane selection.
 Preview does not call the [hosted credential resolver](../adrs/adr-0082-team-credentials.md).
 Rates are per million tokens.
 The route releases the database session after reading
-credential metadata and again after catalog snapshots. With authorized keys,
+credential metadata and again after catalog snapshots. The keys' stored lists are
+one query on the caller's `user_cli_models` rows. With authorized keys,
 one worker call prices the page's seats. Each keyed seat requires its own
 credential check before reusing a route for the same harness, selected model ID
 and key provider. The request shares rate indexes across seats and judge.

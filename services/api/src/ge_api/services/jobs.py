@@ -189,6 +189,7 @@ from ge_cli_core.models.platform_gateway_providers import (
 )
 from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
+    current_price,
 )
 from ge_core.adapters.direct_openrouter_gateway import budgeted_attempt_usd
 from ge_core.adapters.factory import Services
@@ -1547,10 +1548,7 @@ async def admit_own_key_price(
         or not match.available
     ):
         raise JobSubmissionRefused(f"{name} model is unavailable for this credential")
-    if match.price is not None and not cheaperinference_price_is_fresh(
-        match.price.observed_at
-    ):
-        match = replace(match, price=None)
+    match = replace(match, price=current_price(match.price))
     rate = match.price
     cache_read = rate.input_cache_read_usd_per_token if rate else None
     cache_write = rate.input_cache_write_usd_per_token if rate else None
