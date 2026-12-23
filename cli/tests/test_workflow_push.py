@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import time
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,12 +14,14 @@ from typer.testing import CliRunner
 
 from ge_cli import _push
 from ge_cli import _workflow_state as state
+from ge_cli._workflow_upload import upload
 from ge_cli.main import app
 from ge_cli_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
 
 WORKFLOW = "12345678-1234-4234-8234-123456789abc"
 LEAD = "11111111-1111-4111-8111-111111111111"
 THREAD = "22222222-2222-4222-8222-222222222222"
+TRACED = "33333333-3333-4333-8333-333333333333"
 CHILD = "child1"
 
 
@@ -38,6 +42,8 @@ class Workflow:
         """Store the next batch once, repeat the counters for one already held."""
         body = json.loads(request.content)
         if request.url.path.endswith("/end"):
+            if (body.get("lane", "default"), body["run"]) not in self.runs:
+                return httpx.Response(404, json={})
             self.ends.append(body)
             done = {"run_id": str(uuid4()), "ended_at": "2026-12-23T00:00:00Z"}
             return httpx.Response(200, json=done)
@@ -326,3 +332,336 @@ def test_two_files_of_one_session_are_refused_and_nothing_is_sent(saved, server)
     assert result.exit_code == 1
     assert f"two logs of claude-code session {LEAD}" in result.output
     assert server.sent == [] and server.ends == []
+
+
+def _off(since: str, until: str) -> None:
+    """Switch tracing off and on again in this project, at these times."""
+    with pytest.MonkeyPatch.context() as patch:
+        for at, off in ((since, True), (until, False)):
+            now = datetime.fromisoformat(at).timestamp()
+            patch.setattr(time, "time", lambda now=now: now)
+            with state.tracing_switch(Path.cwd(), off=off):
+                pass
+
+
+def _hook(run: Path, monkeypatch, kind: str, name: str, log: Path, cli="claude-code"):
+    """What the CLI calls while its session is traced into the run "old run"."""
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(run / ".claude"))
+    monkeypatch.setenv("CODEX_HOME", str(run / ".codex"))
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "old run")
+    event = {"hook_event_name": kind, "session_id": name, "transcript_path": str(log)}
+    upload(event, cli=cli, wait=True)
+
+
+def _turn(log: Path, asked: str, answered: str, second: int) -> None:
+    """Append one Claude turn at this second of 2026-12-20 09:00."""
+    with log.open("a") as file:
+        for kind, text, at in (("user", asked, 0), ("assistant", answered, 1)):
+            when = f"2026-12-20T09:00:{second + at:02}.000Z"
+            file.write(json.dumps(_claude(kind, text, when)) + "\n")
+
+
+def _texts(server: Workflow, session: str) -> list[str]:
+    """What the server stored of a session, in order."""
+    sent = [body for body in server.sent if body["session"] == session]
+    return [step["message"] for body in sent for step in body["steps"]]
+
+
+def _lead(run: Path) -> Path:
+    """The saved Claude session's own log."""
+    return run / ".claude" / "projects" / "-repo" / f"{LEAD}.jsonl"
+
+
+def _traced_with_a_turn_off(run: Path, monkeypatch) -> Path:
+    """Turn one, and the sub-agent it ran, while tracing was off; turn two traced."""
+    _off("2026-12-20T08:59:00+00:00", "2026-12-20T09:00:10+00:00")
+    log = _lead(run)
+    _turn(log, "and then", "done", 20)
+    _hook(run, monkeypatch, "Stop", LEAD, log)
+    return log
+
+
+@pytest.mark.parametrize("dropped", [False, True])
+def test_a_traced_session_gets_only_what_tracing_had_left_to_send(
+    saved, server, monkeypatch, dropped
+):
+    """Each step is stored once, and nothing said while tracing was off is stored."""
+    log = _traced_with_a_turn_off(saved, monkeypatch)
+    assert _texts(server, LEAD) == ["and then", "done"]
+    # After the last hook, with tracing on: another turn, a sub-agent of turn two
+    # and one of that sub-agent's. "late" came of work begun while tracing was off.
+    subagents = log.with_suffix("") / "subagents"
+    spawn = _claude("assistant", "checked", "2026-12-20T09:00:23.000Z")
+    call = {"type": "tool_use", "id": "c2", "name": "Agent", "input": {}}
+    spawn["message"]["content"].append(call)
+    _write(
+        subagents / "agent-child2.jsonl",
+        _claude("user", "check", "2026-12-20T09:00:22.000Z"),
+        spawn,
+    )
+    _write(
+        subagents / "agent-grand.jsonl",
+        _claude("user", "deeper", "2026-12-20T09:00:24.000Z"),
+        _claude("assistant", "found", "2026-12-20T09:00:25.000Z"),
+    )
+    (subagents / "agent-grand.meta.json").write_text('{"toolUseId": "c2"}')
+    _write(
+        subagents / "agent-late.jsonl",
+        _claude("user", "late", "2026-12-20T09:00:12.000Z"),
+        _claude("assistant", "later", "2026-12-20T09:00:13.000Z"),
+    )
+    _turn(log, "more", "finished", 30)
+    # A folder lists in no set order: here a sub-agent comes before the one it ran in.
+    listed = Path.glob
+    monkeypatch.setattr(
+        Path, "glob", lambda self, *a, **k: sorted(listed(self, *a, **k), reverse=True)
+    )
+    if dropped:
+        server.most, server.stores_left = 1, 3  # two of Codex, one of this session
+        assert _push_run(saved, "--run", "old run").exit_code == 1
+        assert _texts(server, LEAD) == ["and then", "done", "more"]
+        server.stores_left = None
+
+    result = _push_run(saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, LEAD) == ["and then", "done", "more", "finished"]
+    assert _texts(server, "child2") == ["check", "checked"]
+    assert _texts(server, "grand") == ["deeper", "found"]
+    assert _texts(server, CHILD) == []  # it ran while tracing was off
+    assert _texts(server, "late") == []
+    assert "already had a run named old run" in result.output
+
+
+def test_a_session_of_a_traced_run_pushed_under_another_name_goes_whole(
+    saved, server, monkeypatch
+):
+    """Tracing kept nothing for that run, so the files are sent as they are."""
+    _traced_with_a_turn_off(saved, monkeypatch)
+    server.__init__()
+
+    result = _push_run(saved, "--run", "another run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, LEAD) == ["plan it", "planned", "and then", "done"]
+
+
+def test_a_damaged_switch_history_stops_the_push_and_a_repaired_one_goes_on(
+    saved, server, monkeypatch
+):
+    """Damaged, nobody can say what was said while off; repaired, tracing's saved
+    place still says what the server holds."""
+    log = _traced_with_a_turn_off(saved, monkeypatch)
+    state.marker(Path.cwd()).write_text("not a history")
+
+    damaged = _push_run(saved, "--run", "old run")
+
+    assert damaged.exit_code == 1 and state.HISTORY_REPAIR in damaged.output
+    assert [body["session"] for body in server.sent] == [LEAD]  # the live batch only
+
+    _off("2026-12-20T09:00:40+00:00", "2026-12-20T09:00:40+00:00")
+    _turn(log, "after repair", "fine", 50)
+    repaired = _push_run(saved, "--run", "old run")
+
+    assert repaired.exit_code == 0, repaired.output
+    assert _texts(server, LEAD) == ["and then", "done", "after repair", "fine"]
+
+
+def test_a_session_traced_only_while_off_makes_no_run(saved, server, monkeypatch):
+    """Nothing of it may be sent, and the person is told so."""
+    _off("2026-12-20T08:59:00+00:00", "2026-12-20T09:00:10+00:00")
+    _hook(saved, monkeypatch, "SessionEnd", LEAD, _lead(saved))
+
+    result = _push_run(_lead(saved), "--run", "old run")
+
+    assert result.exit_code == 1
+    assert "nothing to send" in result.output
+    assert server.sent == [] and server.ends == []
+
+
+def test_a_sub_agent_thread_of_a_traced_codex_session_is_read_as_traced_too(
+    saved, server, monkeypatch
+):
+    """Its own log, never seen by a hook, hides what ran while tracing was off."""
+    day = saved / ".codex" / "sessions" / "2026" / "12" / "20"
+
+    def thread(name: str, *turns: tuple[int, str]) -> Path:
+        """A thread's rollout, with a turn at each second given."""
+        meta = {"id": name, "session_id": TRACED, "cli_version": "0.179.0"}
+        if name != TRACED:
+            meta["parent_thread_id"] = TRACED
+        records = [_codex("session_meta", meta, "2026-12-20T09:00:00.000Z")]
+        for second, text in turns:
+            at = f"2026-12-20T09:00:{second:02}.000Z"
+            records += [
+                _codex("event_msg", {"type": "task_started"}, at),
+                _said("user", f"{text}?", at),
+                _said("assistant", f"{text}.", at),
+            ]
+        log = day / f"rollout-2026-12-20T09-00-00-{name}.jsonl"
+        _write(log, *records)
+        return log
+
+    _off("2026-12-20T08:59:00+00:00", "2026-12-20T09:00:10+00:00")
+    log = thread(TRACED, (1, "lead off"), (20, "lead on"))
+    _hook(saved, monkeypatch, "Stop", TRACED, log, cli="codex")
+    thread("kidoff", (2, "kid off"))
+    thread("kidlate", (12, "kid late"))  # of work begun while off
+    thread("kidon", (21, "kid on"))
+
+    result = _push_run(saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, TRACED) == ["lead on?", "lead on."]
+    assert _texts(server, "kidon") == ["kid on?", "kid on."]
+    assert _texts(server, "kidoff") == []
+    assert _texts(server, "kidlate") == []
+
+
+def _signed_out() -> _push.Login:
+    """What tracing finds when nobody is signed in: it keeps its notes, sends none."""
+    raise _push.PushRefused("not signed in")
+
+
+def test_a_traced_grok_session_keeps_which_turns_were_private(
+    saved, server, monkeypatch
+):
+    """Grok's log dates nothing: only what its hooks saved says which turn was off."""
+    monkeypatch.setenv("GROK_HOME", str(saved / ".grok"))
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "old run")
+    talk = saved / ".grok/agent-host/projects/repo/agent-transcripts/talk/talk.jsonl"
+    talk.parent.mkdir(parents=True)
+    talk.touch()
+
+    def hook(name: str, second: int, **extra: str) -> None:
+        """One Grok hook at this second."""
+        event = {"hookEventName": name, "sessionId": "talk", **extra}
+        event |= {"timestamp": f"2026-12-20T09:00:{second:02}+00:00"}
+        upload({**event, "transcriptPath": str(talk)}, cli="grok", wait=True)
+
+    def turn(second: int, text: str, tool: str = "") -> None:
+        """A prompt, its records and tool result, and the turn's end."""
+        hook("user_prompt_submit", second, prompt=f"{text}?")
+        reply = [{"type": "text", "text": f"{text}."}]
+        if tool:
+            reply.append({"type": "tool_use", "id": "c1", "name": "Shell", "input": {}})
+        with talk.open("a") as log:
+            for role, content in (
+                ("user", [{"type": "text", "text": f"{text}?"}]),
+                ("assistant", reply),
+            ):
+                line = {"role": role, "message": {"content": content}}
+                log.write(json.dumps(line) + "\n")
+        if tool:
+            used = {"toolName": "Shell", "toolUseId": "c1", "toolResult": tool}
+            hook("post_tool_use", second + 1, **used)
+        hook("stop", second + 2, reason="end_turn")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_push, "load_login", _signed_out)
+        # Off until the second switch, so the first turn is private.
+        with patch.context() as clock:
+            now = datetime.fromisoformat("2026-12-20T09:00:00+00:00").timestamp()
+            clock.setattr(time, "time", lambda: now)
+            with state.tracing_switch(Path.cwd(), off=True):
+                pass
+        turn(1, "private")
+        with patch.context() as clock:
+            now = datetime.fromisoformat("2026-12-20T09:00:10+00:00").timestamp()
+            clock.setattr(time, "time", lambda: now)
+            with state.tracing_switch(Path.cwd(), off=False):
+                pass
+        turn(20, "public", tool="kept output")
+
+    result = _push_run(talk, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, "talk") == ["public?", "public."]
+    (answer,) = server.sent[-1]["steps"][-1]["observation"]["results"]
+    assert "kept output" in answer["content"]
+
+
+def test_a_traced_antigravity_session_is_released_by_the_idle_stop_it_kept(
+    saved, server, monkeypatch, tmp_path
+):
+    """What followed a switch is held until an idle stop, which only hooks know of."""
+    logs = tmp_path / ".gemini/antigravity-cli/brain/talk/.system_generated/logs"
+    log = logs / "transcript_full.jsonl"
+    log.parent.mkdir(parents=True)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "old run")
+
+    def write(text: str, second: int) -> None:
+        """One prompt at this second."""
+        record = {"type": "USER_INPUT", "content": text, "status": "DONE"}
+        record |= {"created_at": f"2026-12-20T09:00:{second:02}+00:00"}
+        with log.open("a") as file:
+            file.write(json.dumps({**record, "step_index": 1}) + "\n")
+
+    def hook(kind: str, **fields: object) -> None:
+        """One Antigravity hook."""
+        event = {"hookEventName": kind, "transcriptPath": str(log), **fields}
+        event |= {"conversationId": "talk", "rootConversationId": "talk"}
+        event["cwd"] = str(Path.cwd())  # Antigravity runs its hooks elsewhere
+        upload(event, cli="antigravity", wait=True)
+
+    _off("2026-12-20T09:00:10+00:00", "2026-12-20T09:00:20+00:00")
+    write("private", 15)
+    with monkeypatch.context() as patch:
+        patch.setattr(_push, "load_login", _signed_out)
+        hook("Stop", fullyIdle=True)
+        write("public", 25)
+        hook("PostInvocation")
+
+    result = _push_run(log, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, "talk") == ["public"]
+
+
+def test_a_rewritten_copy_of_a_traced_log_is_read_from_its_start(
+    saved, server, monkeypatch, tmp_path
+):
+    """A copy need not hold its records at the bytes tracing had reached."""
+    log = _traced_with_a_turn_off(saved, monkeypatch)
+    _turn(log, "more", "finished", 30)
+    copy = tmp_path / "copy" / ".claude" / "projects" / "-repo" / f"{LEAD}.jsonl"
+    copy.parent.mkdir(parents=True)
+    lines = [json.loads(line) for line in log.read_text().splitlines()]
+    copy.write_text(
+        "".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines)
+    )
+
+    result = _push_run(copy, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, LEAD) == ["and then", "done", "more", "finished"]
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_rollouts_in_two_day_folders_named_as_files_go_as_their_folder(
+    saved, server, newest_first
+):
+    """A rewound thread is read from one root that holds all its logs."""
+    sessions = saved / ".codex" / "sessions" / "2026" / "12"
+    first = sessions / "19" / f"rollout-a-{THREAD}.jsonl"
+    later = sessions / "20" / f"rollout-b-{THREAD}_again.jsonl"
+    meta = {"id": THREAD, "session_id": THREAD, "cli_version": "0.179.0"}
+    _write(
+        later,
+        _codex("session_meta", meta, "2026-12-20T01:00:00.000Z"),
+        _said("user", "once more", "2026-12-20T01:00:01.000Z"),
+        _said("assistant", "done", "2026-12-20T01:00:02.000Z"),
+    )
+    files = [later, first] if newest_first else [first, later]
+
+    named = _push_run(*files, "--run", "old run")
+
+    assert named.exit_code == 0, named.output
+    assert _texts(server, THREAD) == ["review it", "reviewed", "once more", "done"]
+    as_files = server.sent
+    server.__init__()
+    assert _push_run(saved / ".codex", "--run", "old run").exit_code == 0
+    assert server.sent == as_files

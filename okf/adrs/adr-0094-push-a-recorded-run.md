@@ -38,7 +38,8 @@ run of a workflow and starts nothing.
 
 1. **One deposit.** `se workflow push` sends each session as live batches to the workflow's
    own routes, under the run, lane and seat names given, with the session ids its CLI's hooks
-   would give. The server's counters say what it holds, so sending again stores nothing twice.
+   would give. The server's counters say how much it holds, so sending again stores nothing
+   twice, as long as the session is read the same way each time (4).
 2. **Only the end says a run is over.** The push ends the run with a plain end. The
    run-ended event of [ADR-0093](adr-0093-workflow-run-ended-event.md) goes only with
    `--run-ended`, also on a later push. Uploading alone starts nothing.
@@ -46,17 +47,29 @@ run of a workflow and starts nothing.
    uses it for the run's start and folder when that batch creates the run. A time without a
    zone is refused; one before 1970 or after the server's clock counts as the server's clock,
    so a wrong clock neither tops the run list nor stops the upload.
-4. **Files named are sent whole.** No tracing-off period applies to them.
+4. **Files are sent whole, unless this machine's tracing keeps a state of that session in
+   that run.** The server's count was then made from a reading that left steps out, so the
+   push reads the session as tracing did: with that project's off periods, a parent before
+   its sub-agents, and with what the hooks saved of which turns were private. It reads from
+   the log's start, except after a repaired tracing history, where only tracing's saved
+   place says what was counted. A damaged history stops the push.
 
 ## Alternatives considered
 
 - **A second upload route for whole runs.** Two deposits would have to be kept the same.
 - **Start refinement from the upload.** A run half pushed would be refined.
 - **Always send the event.** A run pushed for reading would start a round nobody asked for.
+- **Stop when the server holds steps this push did not send.** A run live tracing began
+  could then not be completed.
+- **Keep each session's last step time on the server and compare.** It would also cover a
+  session traced on another machine, for a column, a migration and a receipt field.
 
 ## Consequences
 
 - A CLI with this command and an older API: the API refuses a batch that carries `started_at`.
 - A run name the lane already has takes the sessions in. The command says so.
+- Another machine's tracing is not known here. A session traced there with tracing off, and
+  pushed from here into the same run, can lose steps and store others twice; under another
+  run name it arrives whole.
 - What a log never held stays missing: Antigravity's files do not link its conversations,
   and Grok's hold no tool output and no times.

@@ -31,6 +31,16 @@ def _unnamed_run(session: str, seq: int) -> str:
     return session if seq == 1 else f"{session}-{seq}"
 
 
+def _state_path(cli: str, workflow: str, run: dict[str, str], name: str) -> Path:
+    """Where this machine keeps a session's state for one workflow, lane and run."""
+    from ge_cli import _workflow_state as state
+
+    identity = state.digest(
+        workflow, run.get("lane", "default"), run["run"], cli, name
+    )
+    return state.home() / "sessions" / f"{identity}.json"
+
+
 def _session(
     cli: WorkflowCli,
     root: Path,
@@ -45,13 +55,9 @@ def _session(
     folder: Path | None = None,
 ) -> Session:
     """Load the checkpoint for this workflow, lane, run, CLI and session."""
-    from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import Session
 
-    identity = state.digest(
-        workflow, run.get("lane", "default"), run["run"], cli.name, name
-    )
-    path = state.home() / "sessions" / f"{identity}.json"
+    path = _state_path(cli.name, workflow, run, name)
     try:
         row = json.loads(path.read_text())
     except FileNotFoundError:

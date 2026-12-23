@@ -1304,10 +1304,13 @@ characters of the lead session's id. The lead is the first batch's `parent_sessi
 other than letters, digits and `-`, or when another run in the lane already has that folder.
 
 `se workflow push` (`_workflow_push`, STA-1382) sends a run recorded elsewhere. It finds each
-CLI's logs by their own folders, sends each session whole through the live uploader's
-`Session.send` with no saved state, so the server's counters decide what is still missing, and
-ends the run, with the run-ended event only under `--run-ended`. No tracing-off period applies
-to the files named. Its batches carry `started_at`, the first step time in them: only the batch
+CLI's logs by their own folders, sends each session through the live uploader's
+`Session.send` from its start, so the server's counters decide what is still missing, and ends
+the run, with the run-ended event only under `--run-ended`. A session with no saved state for
+this workflow, lane and run goes whole, with no tracing-off period. One with a saved state is
+read as tracing read it: a copy of that state in a staging folder, that project's off periods,
+and each parent before its sub-agents (ADR-0094, decision 4). Its batches carry `started_at`,
+the first step time in them: only the batch
 that makes the run uses it, for the run's start and folder, and a time before 1970 or after the
 server's clock counts as the server's clock. The receipt's `new_run` marks that batch, and the
 command says so when the lane already had the run.

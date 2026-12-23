@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import tempfile
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import uuid4
@@ -18,7 +21,7 @@ from ge_cli import _push
 from ge_cli import _workflow_state as state
 from ge_cli._workflow_batches import Destination, Session, UploadFailed
 from ge_cli._workflow_cli import WORKFLOW_CLIS, _codex_parent
-from ge_cli._workflow_upload import _build_scrubber
+from ge_cli._workflow_upload import _build_scrubber, _parents_first, _state_path
 from ge_cli_core.claude_code_projection import _instant
 from ge_cli_core.harbor.safe_read import open_confined_bytes
 
@@ -94,6 +97,9 @@ def _found(paths: Iterable[Path], cli: str | None) -> dict[tuple[str, str], list
             logs = found.setdefault((agent, _session_id(agent, file, root)), [])
             logs.append((root, file))
     for (agent, name), logs in found.items():
+        # One root that holds all of a session's logs, however each one was named.
+        root = Path(os.path.commonpath([root for root, _ in logs]))
+        logs[:] = [(root, file) for _, file in logs]
         if agent == "antigravity":
             # One conversation's full log holds what its short one cuts.
             logs[:] = [log for log in logs if log[1].stem == "transcript_full"] or logs
@@ -107,28 +113,63 @@ def _found(paths: Iterable[Path], cli: str | None) -> dict[tuple[str, str], list
     return found
 
 
+def _saved(
+    workflow: str, run: dict[str, str], cli: str, name: str
+) -> tuple[Path, dict[str, Any]] | None:
+    """What live tracing on this machine saved of a session in this run, and where."""
+    path = _state_path(cli, workflow, run, name)
+    try:
+        return path, json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+
+
 def _group(
-    logs: list, name: str, staging: Path, target: _Target, names: dict
+    logs: list,
+    name: str,
+    staging: Path,
+    target: _Target,
+    names: dict,
+    saved: Callable[[str], tuple[Path, dict] | None] = lambda name: None,
+    parent: str | None = None,
 ) -> list[tuple[Session, bytes]]:
-    """One session with its bytes, and for Claude Code its sub-agents'."""
+    """One session with its bytes, and for Claude Code its sub-agents'. A session
+    that *saved* knows is read as tracing read it, any other as its log stands."""
     cli = target.cli.name
 
     def session(root: Path, file: Path, name: str) -> Session:
-        """A session nothing was sent of yet; the server says what it holds."""
-        row = dict(names, cli=cli, session=name, last_batch=0, last_step_id=0)
+        """A session to send from its start."""
+        path = staging / f"{uuid4().hex}.json"
+        row = dict(cli=cli, session=name, last_batch=0, last_step_id=0)
         row.update(Session.INITIAL_CURSOR)
-        return Session(staging / f"{uuid4().hex}.json", file, root, row)
+        traced = saved(name)
+        if traced:
+            was, row = traced
+            # What Grok's hooks kept beside its state, copied so that theirs stays.
+            for part in ("results", "cancels"):
+                if (kept := was.with_suffix("") / part).is_dir():
+                    shutil.copytree(kept, path.with_suffix("") / part)
+        made = Session(path, file, root, {**row, **names})
+        if traced and state.reset_time(target.periods) is None:
+            # Tracing's own way of reading from the start again. After a repair only
+            # its saved place says what the server holds, so that one stays.
+            made.row.update(last_batch=0, last_step_id=0, pending=None)
+            made.reset_position(target, rewind=True)
+        return made
 
     root, file = logs[-1]
     lead = session(root, file, name)
-    if cli == "claude-code":
-        lead.row.update(ending=True, stopped={})
+    if parent:
+        lead.row["parent_session"] = parent
+    if cli == "claude-code" or saved(name):
+        files = [log.relative_to(root).as_posix() for _, log in logs]
+        lead.row.update(ending=True, stopped={}, files={name: files})
         return target.cli.read_group(lead, target, session)
     # A rewound Codex thread's further log is read as the rest of the first.
     lead.earlier = tuple(log for _, log in logs[:-1])
     data = lead.read()
-    if cli == "codex" and (parent := _codex_parent(data)):
-        lead.row["parent_session"] = parent
+    if cli == "codex" and (own := _codex_parent(data)):
+        lead.row["parent_session"] = own
     return [(lead, data)]
 
 
@@ -151,6 +192,7 @@ def _send(
     key: str,
     login_key: str,
     found: dict[tuple[str, str], list],
+    workflow: str,
     run: dict[str, str],
     seat: str | None,
 ) -> tuple[dict[str, int], list[bool]]:
@@ -162,7 +204,7 @@ def _send(
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(prefix="se-workflow-", dir=cache) as folder:
         # A state folder of its own: `done` never takes a pushed session as this
-        # project's last, and no tracing-off period applies to files named by hand.
+        # project's last, and tracing-off periods apply only to sessions it traced.
         staging = Path(folder)
         periods = state.off_periods(staging)
         names = dict(project=folder, seat=seat, **run)
@@ -181,31 +223,62 @@ def _send(
             for cli, _ in found
         }
 
-        def read(one: tuple[str, str]) -> list[tuple[Session, bytes]]:
+        def read(
+            one: tuple[str, str], target: _Target, **traced: Any
+        ) -> list[tuple[Session, bytes]]:
             """Read one session, so only one is held in memory at a time."""
-            return _group(found[one], one[1], staging, targets[one[0]], names)
+            return _group(found[one], one[1], staging, target, names, **traced)
 
-        starts = {one: _earliest(one[0], read(one)) for one in found}
+        starts, traced = {}, {}
+        for one in found:
+            group = read(one, targets[one[0]])
+            starts[one] = _earliest(one[0], group)
+            lead = group[0][0]
+            # A traced session's sub-agent in a log of its own is read as traced too.
+            parent = lead.row.get("parent_session")
+            kept = _saved(workflow, run, *one)
+            if parent and not kept:
+                kept = _saved(workflow, run, one[0], parent)
+            if kept:
+                project = Path(kept[1]["project"])
+                periods = state.off_periods(project)
+                if periods.damaged:
+                    raise _push.PushRefused(f"{lead.file}: {state.HISTORY_REPAIR}")
+                target = replace(targets[one[0]], project=project, periods=periods)
+                traced[one] = target, parent
         known = [at for at in starts.values() if at]
         if known:
             for target in targets.values():
                 target.run["started_at"] = min(known).astimezone(UTC).isoformat()
+        sent: dict[tuple[str, str], Session] = {}
         # Oldest first, so the run page lists the sessions as they began.
         for one in sorted(found, key=lambda one: (not starts[one], starts[one] or 0)):
-            # Review note: no `_parents_first` or `parent_turns` on purpose. A parent's
-            # turns only bound what a tracing-off period hides; `periods` holds none.
-            for session, data in read(one):
+            cli = one[0]
+            if one in traced:
+                target, parent = traced[one]
+                saved = partial(_saved, workflow, run, cli)
+                group = read(one, target, saved=saved, parent=parent)
+            else:
+                target, group = targets[cli], read(one, targets[cli])
+            # A parent's turns bound what tracing would show of its sub-agents.
+            for session, data in _parents_first(group):
+                parent = session.row.get("parent_session")
+                above = sent.get((cli, parent))
+                if parent and target.periods.boundaries:
+                    carried = above.row.get("carried") if above else None
+                    session.parent_turns = (carried or {}).get("turns") or []
+                if target.cli.prepare_read is not None:
+                    data = target.cli.prepare_read(
+                        above or session, session, target, data
+                    )
                 try:
                     session.send(
-                        targets[one[0]],
-                        data,
-                        final_at=len(data),
-                        force=True,
-                        batches=[],
+                        target, data, final_at=len(data), force=True, batches=[]
                     )
                 except UploadFailed as exc:
                     raise _push.PushRefused(f"{session.file}: {exc}") from exc
-                counts[one[0]] = counts.get(one[0], 0) + 1
+                sent[cli, session.row["session"]] = session
+                counts[cli] = counts.get(cli, 0) + 1
     return counts, made
 
 
@@ -230,7 +303,8 @@ def push(
     ] = False,
 ) -> None:
     """Push a run recorded elsewhere and end it. Files named here are sent whole,
-    also what was said while tracing was off."""
+    also what was said while tracing was off, except a session this computer traced
+    into the same run: that one goes as tracing would send it."""
     from ge_cli._workflow import _connection, _workflow_endpoint
 
     names = {"run": run, "lane": lane} if lane else {"run": run}
@@ -245,12 +319,18 @@ def push(
             raise _push.PushRefused("no session logs found")
         login_key = _push.load_login().key
         with _push.client() as client:
-            counts, made = _send(client, url, key, login_key, found, names, seat)
+            counts, made = _send(
+                client, url, key, login_key, found, workflow_id, names, seat
+            )
             event = {"type": "workflow.run.ended", "version": 1} if run_ended else {}
             response = client.post(
                 f"{url}/end",
                 headers=state.workflow_headers(key),
                 json={**event, **names},
+            )
+        if response.status_code == 404 and not made:
+            raise _push.PushRefused(
+                "nothing to send: it was said while tracing was off"
             )
         if response.status_code != 200:
             raise _push.PushRefused(f"platform refused end ({response.status_code})")
