@@ -53,8 +53,9 @@ each organization owes, written once per close.
    Charges shows. The entry debits `organization:<id>`, credits
    `platform:compute`, and names the attempt as its `ref_id` and its
    `transaction_id`, so a later reversal can share the transaction.
-2. `record_close` writes it, in the close's transaction, only when that call
-   inserted the close. Every close and recovery path goes through it: the live
+2. The `ComputeAccounting` policy writes it when `record_close` calls it, in the
+   close's transaction, only when that call inserted the close. With no policy
+   registered a close posts nothing (STA-1061 slice 1.6). Every close and recovery path goes through it: the live
    meter, the terminal ack, the reconcile sweep, the Cloud Run jobs (plugin
    runs, Task QA, trace conversions), the refinement jobs
    ([ADR-0092](adr-0092-refinement-job-admission.md)) and the usage backfill.

@@ -38,7 +38,8 @@ The MCP catalogue pages (`/mcp` and `/mcp/[slug]`, added in STA-475) show the se
 
 ## M2: automatic sync and CLI
 
-Archive GETs and file GETs with `raw=true` meter sent bytes as `mcp_pull`. They return
+Archive GETs and file GETs with `raw=true` meter sent bytes as `mcp_pull`. In a build that
+registers the [prepaid gate](../adrs/adr-0046-prepaid-launch-gate.md) they return
 HTTP 402 when the caller's enrolled prepaid organization has no available credit.
 Text previews and archive HEAD remain available. The CLI tells the caller to ask
 an owner to add credit in Settings → Charges. [Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)

@@ -96,8 +96,8 @@ async def record_upload(
     upload_id: UUID | None = None,
     organization_id: UUID | None | _Unset = _UNSET,
 ) -> bool:
-    """Record accepted ingress at zero cost in the upload transaction; False when
-    there was nothing to record or the database failed, which is logged, not raised."""
+    """Record accepted ingress in the upload transaction; False when there was nothing
+    to record or the database failed, which is logged, not raised."""
     if not n_bytes:
         return False
     feature, subject_kind = transfer.value

@@ -1,0 +1,91 @@
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:23:51.654863Z"
+  kind: reread
+  status: pass
+  method: "Re-read Decision 1-3 after the edit against record_close in metering.py. The rest of the ADR was not re-read, and no charge was posted."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:23:53.616143Z"
+  kind: reread
+  status: pass
+  method: "Re-read Status, Context and Decision 1 after the edit against launch_admission.py and launch_gate.py, and searched services, packages, cli and scripts for launch_gate importers (only its test). The later decisions were not re-read."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:23:55.539107Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole Decision after the edit; searched services, packages, scripts and cli for the delivery table and wake subject (only the table class and its migration tests remain). Delivery to Stripe was not exercised."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:23:57.692227Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Decision introduction and items 1-3 after the edit against record_transfer_event in transfer_metering.py and record_upload in local_transfer.py. The remaining items were not re-read."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:23:59.680171Z"
+  kind: reread
+  status: pass
+  method: "Re-read the accounting, transfer and composition passages after the edit against launch_admission.py, launch_records.py, transfer_metering.py and metering.py. The web, Zero and identity passages were not re-read."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:24:01.659070Z"
+  kind: reread
+  status: pass
+  method: "Re-read the transfer, policy, launch-rate, close, ledger and Stripe enrollment passages after the edit against transfer_metering.py, launch_records.py, metering.py and current_markup in compute_usage.py. The bill import, view and page sections were not re-read."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:24:03.791853Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stripe usage consumer paragraph after the edit; searched services for the wake subject (no sender). The rest of the note was not re-read."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:24:05.813931Z"
+  kind: reread
+  status: pass
+  method: "Re-read the M2 download passage after the edit against paid_download in local_transfer.py and its call in routers/mcp_catalog.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:24:08.007916Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Prepaid launch gate section and its entry-point table after the edit against launch_admission.py and every admit_launch and paid_download caller. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:24:10.023563Z"
+  kind: reread
+  status: pass
+  method: "Re-read the archive route passage after the edit against paid_download in local_transfer.py and its call in routers/tasks.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:24:12.062728Z"
+  kind: reread
+  status: pass
+  method: "Re-read the finalize and prepaid passages after the edit against trace_upload_finalize.py, local_transfer.py and transfer_metering.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:24:14.291259Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Start and inspect policy paragraphs after the edit against launch_records.py, metering.py and transfer_metering.py. The rest of the runbook was not re-read."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1061-neutral-accounting"
+  at: "2026-12-23T15:24:16.575509Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md changed. Searched the note for stripe, metering, charge and usage delivery (no hits); the note was not re-read."
+  details: "STA-1061 slice 1.6: with no policy registered, launches are never refused for credit and usage, closes and transfers are recorded without price, estimate, charge or delivery."

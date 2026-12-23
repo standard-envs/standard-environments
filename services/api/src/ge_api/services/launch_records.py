@@ -6,25 +6,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import ComputePrice, ComputeUsageAttempt
+from ge_api.db.tables import ComputeUsageAttempt
 from ge_api.services.compute_accounting import current_compute_accounting
-from ge_api.services.compute_usage import current_markup
 from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
-from ge_core.metering.pricing import (
-    GLOBAL_REGION,
-    AttemptShape,
-    PriceRow,
-    has_priced_parts,
-    rate_micros,
-)
+from ge_core.metering.pricing import AttemptShape
 from ge_core.metering.shapes import machine_shape
-from ge_core.metering.usage import BILL_DAY, UsageSource
+from ge_core.metering.usage import UsageSource
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,55 +50,12 @@ class Launch:
 async def _launch_rates(
     session: AsyncSession, shape: AttemptShape, priced_at: datetime
 ) -> tuple[Decimal | None, Decimal | None]:
-    """Cost and marked-up per-second rates for *shape* priced at *priced_at*."""
+    """The bound policy's cost and charge per second for *shape* at *priced_at*; both
+    None with no policy, which records the usage unpriced."""
     policy = current_compute_accounting()
-    if policy is not None:
-        return await policy.launch_rates(session, shape, priced_at)
-    if not has_priced_parts(shape):
+    if policy is None:
         return None, None
-    on = priced_at.astimezone(BILL_DAY).date()
-    regions = [shape.region]
-    newest_per: list[Any] = [ComputePrice.sku, ComputePrice.source]
-    if shape.external_ip:
-        # An address is priced globally; each region keeps its own row of a SKU.
-        regions.append(GLOBAL_REGION)
-        newest_per.append(ComputePrice.region)
-    rows = list(
-        await session.scalars(
-            sa.select(ComputePrice)
-            .distinct(*newest_per)
-            .where(
-                sa.or_(*(ComputePrice.region.is_not_distinct_from(r) for r in regions)),
-                ComputePrice.effective_from <= on,
-            )
-            .order_by(
-                *newest_per,
-                ComputePrice.effective_from.desc(),
-                ComputePrice.recorded_at.desc(),
-                ComputePrice.price_id.desc(),
-            )
-        )
-    )
-    # Oldest recorded first (tie-broken by price_id): `_price_for` picks the later row.
-    rows.sort(key=lambda row: (row.recorded_at, row.price_id))
-    prices = [
-        PriceRow(
-            p.price_id,
-            p.sku,
-            p.region,
-            p.unit,
-            p.unit_price,
-            p.effective_from,
-            p.source,
-        )
-        for p in rows
-    ]
-    cost_rate = rate_micros(shape, prices, on)
-    if cost_rate is None:
-        return None, None
-    markup = await current_markup(session, on)
-    charge_rate = cost_rate * markup.multiplier if markup is not None else None
-    return cost_rate, charge_rate
+    return await policy.launch_rates(session, shape, priced_at)
 
 
 async def record_launch(session: AsyncSession, launch: Launch) -> None:

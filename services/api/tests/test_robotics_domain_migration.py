@@ -32,7 +32,7 @@ def _load(name: str) -> Any:
     return module
 
 
-# Review, shown invalid: the second of setup is conftest's `prepaid_credit_left`, which
+# Review, shown invalid: the second of setup is conftest's `launches_admitted`, which
 # imports the tables for a process's first test. This test itself takes under 0.01 s.
 def test_the_stored_terms_are_the_terms_the_classifier_offers(
     monkeypatch: pytest.MonkeyPatch,

@@ -12,6 +12,10 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import ComputeUsageAttempt, JobSubmission
+from ge_api.services.compute_accounting import (
+    PayerDecision,
+    compute_accounting_scope,
+)
 from ge_api.services.transfer_accounting import transfer_accounting_scope
 from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.ports.runner import RunStatus
@@ -63,22 +67,20 @@ def _batch_attempt(
     )
 
 
-async def test_user_paid_batch_close_stores_observations_without_transfer_writer_call(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_user_paid_batch_close_stores_totals_and_no_transfer() -> None:
     """Cross-region Batch usage stores the four totals and makes no transfer call."""
     when = datetime(2026, 12, 21, tzinfo=UTC)
     ended = when + timedelta(seconds=30)
     attempt = _batch_attempt()
     session = AsyncMock()
     session.scalar.side_effect = [attempt, attempt.attempt_id, attempt.attempt_id]
-    estimate = AsyncMock()
-    charge = AsyncMock()
-    monkeypatch.setattr(metering, "_record_estimate", estimate)
-    monkeypatch.setattr(metering, "_record_charge", charge)
+    policy = MagicMock(
+        payer_for=MagicMock(return_value=PayerDecision(Payer.USER, "test-version")),
+        record_close_accounting=AsyncMock(),
+    )
     writer = AsyncMock()
 
-    with transfer_accounting_scope(writer):
+    with transfer_accounting_scope(writer), compute_accounting_scope(policy):
         closed = await metering.record_close(
             session,
             attempt.attempt_key,
@@ -96,10 +98,14 @@ async def test_user_paid_batch_close_stores_observations_without_transfer_writer
 
     assert closed is True
     writer.assert_not_awaited()
-    estimate.assert_awaited_once_with(
-        session, attempt, Payer.USER, when, ended, closed_months=None
+    policy.record_close_accounting.assert_awaited_once_with(
+        session,
+        attempt,
+        payer=Payer.USER,
+        running_at=when,
+        ended_at=ended,
+        closed_months=None,
     )
-    charge.assert_awaited_once_with(session, attempt, Payer.USER, when, ended)
     sql, params = _compiled_measurement(session)
     assert "INSERT INTO compute_usage_measurements" in sql
     assert _byte_params(params) == {
@@ -110,16 +116,12 @@ async def test_user_paid_batch_close_stores_observations_without_transfer_writer
     }
 
 
-async def test_map_only_registry_evidence_keeps_total_null_and_skips_transfer_writer(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_map_only_registry_evidence_keeps_the_total_null() -> None:
     """A regional map alone never synthesizes registry_pull_bytes or a transfer leg."""
     when = datetime(2026, 12, 21, tzinfo=UTC)
     attempt = _batch_attempt()
     session = AsyncMock()
     session.scalar.side_effect = [attempt, attempt.attempt_id, attempt.attempt_id]
-    monkeypatch.setattr(metering, "_record_estimate", AsyncMock())
-    monkeypatch.setattr(metering, "_record_charge", AsyncMock())
     writer = AsyncMock()
 
     with transfer_accounting_scope(writer):
@@ -217,9 +219,7 @@ async def test_duplicate_close_uses_on_conflict_do_nothing_and_skips_transfer() 
     }
 
 
-async def test_terminal_recovery_stores_phase_observations_without_transfer(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_terminal_recovery_stores_phase_observations_without_transfer() -> None:
     """Terminal sweep closes the Batch attempt with its four totals and no transfer."""
     when = datetime(2026, 12, 21, tzinfo=UTC)
     job_id = uuid4()
@@ -247,8 +247,6 @@ async def test_terminal_recovery_stores_phase_observations_without_transfer(
     session.scalars.return_value = [attempt]
     session.scalar.side_effect = [attempt, attempt.attempt_id, attempt.attempt_id]
     session.get.return_value = job
-    monkeypatch.setattr(metering, "_record_estimate", AsyncMock())
-    monkeypatch.setattr(metering, "_record_charge", AsyncMock())
     writer = AsyncMock()
 
     async def _metadata() -> dict[str, Any]:
@@ -294,13 +292,9 @@ async def test_terminal_recovery_stores_phase_observations_without_transfer(
     }
 
 
-async def test_measurement_preserves_measured_zero_distinct_from_unknown(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_measurement_preserves_measured_zero_distinct_from_unknown() -> None:
     """Explicit zeros stay 0 while omitted, negative, or conflicting stay None."""
     when = datetime(2026, 12, 21, tzinfo=UTC)
-    monkeypatch.setattr(metering, "_record_estimate", AsyncMock())
-    monkeypatch.setattr(metering, "_record_charge", AsyncMock())
 
     attempt_zero = _batch_attempt()
     session_zero = AsyncMock()
@@ -360,17 +354,13 @@ async def test_measurement_preserves_measured_zero_distinct_from_unknown(
     }
 
 
-async def test_bigint_overflow_normalizes_to_null_without_failing_close(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_bigint_overflow_normalizes_to_null_without_failing_close() -> None:
     """Counts past signed 64-bit BIGINT become None while valid values survive."""
     when = datetime(2026, 12, 21, tzinfo=UTC)
     max_bigint = (1 << 63) - 1
     attempt = _batch_attempt()
     session = AsyncMock()
     session.scalar.side_effect = [attempt, attempt.attempt_id, attempt.attempt_id]
-    monkeypatch.setattr(metering, "_record_estimate", AsyncMock())
-    monkeypatch.setattr(metering, "_record_charge", AsyncMock())
     writer = AsyncMock()
 
     with transfer_accounting_scope(writer):

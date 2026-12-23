@@ -6,9 +6,8 @@ from contextvars import ContextVar
 from typing import Protocol
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from ge_api.services.launch_gate import require_prepaid_launch_balance
 
 
 class LaunchAdmission(Protocol):
@@ -39,11 +38,21 @@ def admission_scope(policy: LaunchAdmission | None) -> Iterator[None]:
         _policy.reset(token)
 
 
+async def _launch_payer(
+    session: AsyncSession, *, user_id: str | None, organization_id: UUID | None
+) -> UUID | None:
+    """Allow every launch, under the organization named or else the user's launch
+    organization, read here so the caller stores it on the row and on each transfer."""
+    if organization_id is not None or user_id is None:
+        return organization_id
+    return await session.scalar(
+        sa.select(sa.func.launch_organization(user_id, type_=sa.Uuid))
+    )
+
+
 async def admit_launch(
     session: AsyncSession, *, user_id: str | None, organization_id: UUID | None = None
 ) -> UUID | None:
     """Return the organization to store for this launch, or propagate the refusal."""
-    policy = _policy.get()
-    if policy is None:
-        policy = require_prepaid_launch_balance
+    policy = _policy.get() or _launch_payer
     return await policy(session, user_id=user_id, organization_id=organization_id)

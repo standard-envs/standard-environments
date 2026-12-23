@@ -7,11 +7,12 @@ from uuid import UUID
 import httpx
 import pytest
 from fastapi import BackgroundTasks
+from sqlalchemy.dialects import postgresql
 
 from ge_api import cli
 from ge_api.main import create_app
 from ge_api.performance import TimedFastAPI
-from ge_api.services.launch_admission import admit_launch
+from ge_api.services.launch_admission import _launch_payer, admit_launch
 from ge_api.services.local_transfer import LocalTransfer, paid_download
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 
@@ -91,3 +92,34 @@ def test_operator_command_propagates_admission_failure(monkeypatch):
     with pytest.raises(RuntimeError, match="policy failed"):
         cli.main(["job-submit", str(UUID(int=1))], launch_admission=policy)
     policy.assert_awaited_once_with(session, user_id="operator", organization_id=None)
+
+
+async def test_an_unbound_launch_is_paid_by_the_users_launch_organization():
+    """With no policy a launch passes and resolves the organization it leaves out."""
+    session = AsyncMock()
+    session.scalar.return_value = UUID(int=3)
+
+    assert await _launch_payer(session, user_id="ann", organization_id=None) == UUID(
+        int=3
+    )
+
+    read = session.scalar.await_args.args[0].compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    assert str(read) == ("SELECT launch_organization('ann') AS launch_organization_1")
+
+
+@pytest.mark.parametrize(
+    ("user_id", "organization_id"),
+    [("ann", UUID(int=4)), (None, UUID(int=4)), (None, None)],
+)
+async def test_an_unbound_launch_keeps_what_it_names_without_a_read(
+    user_id, organization_id
+):
+    """A named organization stands, and work with no user has none to look up."""
+    session = AsyncMock()
+    assert (
+        await _launch_payer(session, user_id=user_id, organization_id=organization_id)
+        == organization_id
+    )
+    session.scalar.assert_not_awaited()

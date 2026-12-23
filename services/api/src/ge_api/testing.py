@@ -522,16 +522,16 @@ def anyio_backend() -> str:
 
 
 @pytest.fixture
-def prepaid_credit_left(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every launch finds prepaid credit, as a mock session cannot answer the gate's
-    read; `test_launch_gate.py` tests the gate and a wiring test patches over this."""
+def launches_admitted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every unbound launch stays with the organization it names, as a mock session
+    cannot answer the default's read; `test_launch_admission.py` tests that default."""
     from ge_api.services import launch_admission
 
-    async def allowed(*args: object, **kwargs: object) -> object:
-        """Refuse nothing and, as the gate does, return the organization named."""
+    async def named(*args: object, **kwargs: object) -> object:
+        """Return the organization the launch names, reading nothing."""
         return kwargs.get("organization_id")
 
-    monkeypatch.setattr(launch_admission, "require_prepaid_launch_balance", allowed)
+    monkeypatch.setattr(launch_admission, "_launch_payer", named)
 
 
 class SuiteSession:

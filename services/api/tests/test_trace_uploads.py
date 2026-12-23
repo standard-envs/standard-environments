@@ -660,7 +660,7 @@ async def test_trace_upload_transfer_stages_end_to_end(
         for call in fin_db.scalar.await_args_list
     )
     assert transfer["bytes"] == len(lead) + len(lane)
-    assert transfer["charge_micros"] == 0
+    assert not {"cost_micros", "charge_micros"} & transfer.keys()
     assert result.group.upload_manifest_digest is not None
     entries = decode_layer_manifest(
         storage.published[result.group.upload_manifest_digest]

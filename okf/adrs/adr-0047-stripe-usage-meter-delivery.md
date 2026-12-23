@@ -39,16 +39,17 @@ links:
 An organization starts Stripe usage at `stripe_usage_from`, NULL by default.
 Insert and update compare a new boundary to the write's own clock. An internal
 organization cannot enroll. The launch must meet both that boundary and
-`charges_from`. Every lane, recovery close, and backfill uses the same check
-in `record_close`. The close, compute charge and outbox entry commit together.
+`charges_from`. Every lane, recovery close, and backfill closes through
+`record_close`, which hands a new close to the registered `ComputeAccounting`
+policy for this check. The close, compute charge and outbox entry commit together.
 The Stripe event holds the charge's exact cents and the close time, adjusted
 to the current clock if the lane reports a future end.
 
 `stripe_usage_deliveries` owns delivery status. Its entry, source (`attempt_id`
 or `transfer_event_id`, each a unique nullable UUID with no foreign key and
 enforced by `ck_stripe_usage_deliveries_exactly_one_source` since STA-983) and
-event identifier each identify one delivery. In
-`transfer_metering._accumulate_and_post_ledger`, when a whole-cent
+event identifier each identify one delivery. In the
+registered `TransferAccounting` writer, when a whole-cent
 `transfer_charge` debit posts and `stripe_usage_from` covers `occurred_at`, the
 same transaction inserts a delivery row with `attempt_id = NULL`,
 `transfer_event_id = event_id`, `identifier = ge:transfer:{event_id}`, and
@@ -73,8 +74,8 @@ the wake when pending work is due. A build that delivers
 usage registers the control-queue consumer (`usage_delivery_consumers`) and the
 reconcile wake (`usage_delivery_recovery`) through `WorkerRegistration`, under the
 same lease, outbox and wake contract (STA-1053). This repository has neither since
-STA-1061 slice 1.5: a public-only build still writes an enrolled organization's
-rows, and they stay pending with nothing to send them.
+STA-1061 slice 1.5, and since slice 1.6 a public-only build posts no charge and
+writes no delivery row; rows written before then stay pending there.
 
 The request uses `ge:attempt:{attempt_id}` (compute) or `ge:transfer:{event_id}`
 (transfer) as its identifier and

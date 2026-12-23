@@ -40,6 +40,12 @@ orchestrator approved the plan below on 2026-12-13, as recorded on STA-950. The 
 2026-12-13 comment on [STA-66](https://linear.app/standard-environments/issue/STA-66) asked
 that use be charged as resources are being used, so the gate counts running work too.
 
+Since STA-1061 slice 1.6 this repository's own default never refuses a launch or a download for
+lack of credit: with no policy registered, `admit_launch` returns the organization the caller
+named, or else `launch_organization(user_id)`. The rule below is what a build that charges
+registers as its `launch_admission` policy. `services/launch_gate.py` still holds this
+repository's earlier copy of that rule, which only its own test calls.
+
 ## Context
 
 Since [ADR-0043](adr-0043-organization-balance-and-grants.md) each organization has a
@@ -55,8 +61,8 @@ attempt and `in_flight_charges` prices its running time; the balance moves only 
 
 1. **One rule.** Launches and paid downloads call `admit_launch` through the
    [application registration](adr-0062-public-core-private-hosted-boundary.md).
-   The default policy, `require_prepaid_launch_balance` in `services/launch_gate.py`, reads the
-   organization's `charges_from`, plan and balance in one statement, keyed by the
+   The policy (`require_prepaid_launch_balance` in `services/launch_gate.py` is the earlier copy)
+   reads the organization's `charges_from`, plan and balance in one statement, keyed by the
    organization a caller names or else `launch_organization(user_id)`. When the organization
    is enrolled (`charges_from` at or before now) and its plan is `prepaid`, it also reads
    that organization's running work (`in_flight_charges`), counting only attempts launched

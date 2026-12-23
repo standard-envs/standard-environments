@@ -489,12 +489,12 @@ The worker binds it before selecting queues so background launches inherit it.
 Pass `compute_accounting=` to the same functions to bind the deployment's
 [`ComputeAccounting` policy](../architectures/compute-usage-metering.md) (STA-1049).
 The worker binds it alongside admission before selecting queues, so launches,
-closes and child tasks inherit it; with nothing bound, public pricing, markup,
-payer and close accounting run unchanged.
+closes and child tasks inherit it; with nothing bound, attempts and closes are
+recorded with no rates, estimate or charge (STA-1061 slice 1.6).
 
 Pass `transfer_accounting=` to `main`, `run` or `serve` to bind a transfer
-writer for the worker and its child tasks. Omitting it keeps the public
-transfer recorder, even when a compute policy is bound.
+writer for the worker and its child tasks. Omitting it records each event's bytes
+with no price, even when a compute policy is bound.
 
 To add handlers, pass `factory=` to `ge_worker.main.main`, `run` or `serve`.
 The factory takes a `WorkerContext` and returns an async context manager that

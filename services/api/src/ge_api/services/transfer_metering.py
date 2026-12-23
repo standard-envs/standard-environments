@@ -5,27 +5,16 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Any
-from uuid import UUID
 
 import anyio
-import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import ContentStream, Response, StreamingResponse
 from starlette.types import Message, Receive, Scope, Send
 
 from ge_api.db.session import get_sessionmaker
-from ge_api.db.tables import (
-    ComputePrice,
-    LedgerEntry,
-    Organization,
-    StripeUsageDelivery,
-    TransferLedgerWatermark,
-    TransferUsageEvent,
-)
-from ge_api.services.compute_usage import public_markup
+from ge_api.db.tables import TransferUsageEvent
 from ge_api.services.transfer_accounting import (
     DEFAULT_TRANSFER_REGION as DEFAULT_TRANSFER_REGION,
 )
@@ -38,191 +27,9 @@ from ge_api.services.transfer_accounting import (
 from ge_api.services.transfer_accounting import (
     current_transfer_accounting,
 )
-from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
-from ge_core.metering.payer import Payer
-from ge_core.metering.pricing import (
-    GLOBAL_REGION,
-    MICROS_PER_CENT,
-    TRANSFER_SKU,
-    PriceRow,
-    transfer_micros,
-    transfer_rate_micros,
-)
 from ge_core.metering.transfer import TransferKind
-from ge_core.metering.usage import (
-    BILL_DAY,
-    PLATFORM_TRANSFER_ACCOUNT,
-    account_for,
-)
-from ge_core.models.market import LedgerEntryKind
 
 logger = logging.getLogger(__name__)
-
-
-def _parse_uuid(value: str | None) -> UUID | None:
-    """Parse *value* as a UUID, returning None when absent or malformed."""
-    if not value:
-        return None
-    try:
-        return UUID(value)
-    except ValueError:
-        return None
-
-
-async def _transfer_rates(
-    session: AsyncSession,
-    transfer_kind: TransferKind | str,
-    region: str | None,
-    occurred_at: datetime,
-) -> tuple[Decimal | None, Decimal | None]:
-    """Resolve cost and charge micros per GiB on Pacific `BILL_DAY`."""
-    try:
-        kind = TransferKind(transfer_kind)
-    except ValueError:
-        return None, None
-    if kind is TransferKind.INGRESS:
-        return Decimal(0), Decimal(0)
-    spec = TRANSFER_SKU[kind]
-    if not spec.sku_prefixes:
-        return None, None
-    on = occurred_at.astimezone(BILL_DAY).date()
-    regions: list[str | None] = (
-        [spec.region]
-        if spec.region is not None
-        else ([region, GLOBAL_REGION] if region != GLOBAL_REGION else [GLOBAL_REGION])
-    )
-    sku_filter = sa.or_(
-        *(
-            ComputePrice.sku.startswith(prefix, autoescape=True)
-            for prefix in spec.sku_prefixes
-        )
-    )
-    newest_per = [ComputePrice.sku, ComputePrice.source, ComputePrice.region]
-    rows = list(
-        await session.scalars(
-            sa.select(ComputePrice)
-            .distinct(*newest_per)
-            .where(
-                sku_filter,
-                sa.or_(*(ComputePrice.region.is_not_distinct_from(r) for r in regions)),
-                ComputePrice.effective_from <= on,
-            )
-            .order_by(
-                *newest_per,
-                ComputePrice.effective_from.desc(),
-                ComputePrice.recorded_at.desc(),
-                ComputePrice.price_id.desc(),
-            )
-        )
-    )
-    # Oldest recorded first (tie-broken by price_id): `_price_for` picks the later row.
-    rows.sort(key=lambda row: (row.recorded_at, row.price_id))
-    prices = [
-        PriceRow(
-            p.price_id,
-            p.sku,
-            p.region,
-            p.unit,
-            p.unit_price,
-            p.effective_from,
-            p.source,
-        )
-        for p in rows
-    ]
-    cost_rate = transfer_rate_micros(kind, region, prices, on)
-    if cost_rate is None:
-        return None, None
-    markup = await public_markup(session, on)
-    charge_rate = cost_rate * markup.multiplier if markup is not None else None
-    return cost_rate, charge_rate
-
-
-async def _accumulate_and_post_ledger(
-    session: AsyncSession,
-    *,
-    event_id: UUID,
-    org_uuid: UUID,
-    user_id: str | None,
-    charge_micros: Decimal,
-    occurred_at: datetime,
-) -> int:
-    """Add *charge_micros* to an enrolled org's watermark and post whole-cent debits."""
-    enrollment = (
-        await session.execute(
-            sa.select(Organization.charges_from, Organization.stripe_usage_from).where(
-                Organization.organization_id == org_uuid
-            )
-        )
-    ).one_or_none()
-    if enrollment is None:
-        return 0
-    charges_from, stripe_usage_from = enrollment
-    if charges_from is None or occurred_at < charges_from:
-        return 0
-    wm = pg_insert(TransferLedgerWatermark).values(
-        organization_id=org_uuid,
-        unposted_micros=charge_micros,
-        updated_at=sa.func.now(),
-    )
-    accumulated = await session.scalar(
-        wm.on_conflict_do_update(
-            index_elements=[TransferLedgerWatermark.organization_id],
-            set_={
-                "unposted_micros": TransferLedgerWatermark.unposted_micros
-                + wm.excluded.unposted_micros,
-                "updated_at": sa.func.now(),
-            },
-        ).returning(TransferLedgerWatermark.unposted_micros)
-    )
-    if accumulated is None:
-        return 0
-    total_micros = Decimal(accumulated)
-    cents = int(total_micros // MICROS_PER_CENT)
-    if cents <= 0:
-        return 0
-    remainder = total_micros - Decimal(cents * MICROS_PER_CENT)
-    await session.execute(
-        sa.update(TransferLedgerWatermark)
-        .where(TransferLedgerWatermark.organization_id == org_uuid)
-        .values(unposted_micros=remainder, updated_at=sa.func.now())
-    )
-    entry_id = await session.scalar(
-        sa.insert(LedgerEntry)
-        .values(
-            kind=LedgerEntryKind.TRANSFER_CHARGE,
-            amount_usd_cents=cents,
-            debit_account=account_for(
-                Payer.USER, user_id or "", organization_id=str(org_uuid)
-            ),
-            credit_account=PLATFORM_TRANSFER_ACCOUNT,
-            transaction_id=event_id,
-            ref_type="transfer_usage_event",
-            ref_id=event_id,
-        )
-        .returning(LedgerEntry.entry_id)
-    )
-    if (
-        entry_id is not None
-        and stripe_usage_from is not None
-        and occurred_at >= stripe_usage_from
-    ):
-        await session.execute(
-            pg_insert(StripeUsageDelivery)
-            .values(
-                entry_id=entry_id,
-                attempt_id=None,
-                transfer_event_id=event_id,
-                organization_id=org_uuid,
-                amount_usd_cents=cents,
-                identifier=f"ge:transfer:{event_id}",
-                event_occurred_at=min(occurred_at, datetime.now(UTC)),
-            )
-            .on_conflict_do_nothing(index_elements=[StripeUsageDelivery.entry_id])
-        )
-        await session.execute(
-            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT))
-        )
-    return cents
 
 
 async def record_transfer_event(
@@ -232,20 +39,14 @@ async def record_transfer_event(
     *,
     occurred_at: datetime | None = None,
 ) -> RecordedTransfer:
-    """Record one transfer event idempotently and settle whole-cent ledger debits."""
+    """Hand one transfer to the bound writer, which prices and settles it; with none,
+    record its bytes unpriced. A repeated event key records nothing."""
     if n_bytes < 0:
         raise ValueError(f"n_bytes must be non-negative, got {n_bytes}")
     when = occurred_at or datetime.now(UTC)
     writer = current_transfer_accounting()
     if writer is not None:
         return await writer(session, meta, n_bytes, occurred_at=when)
-    cost_rate, charge_rate = await _transfer_rates(
-        session, meta.transfer_kind, meta.region, when
-    )
-    cost_micros = transfer_micros(n_bytes, cost_rate) if cost_rate is not None else None
-    charge_micros = (
-        transfer_micros(n_bytes, charge_rate) if charge_rate is not None else None
-    )
     transfer_kind_value = (
         meta.transfer_kind.value
         if isinstance(meta.transfer_kind, TransferKind)
@@ -262,34 +63,13 @@ async def record_transfer_event(
         subject_id=meta.subject_id,
         bytes=n_bytes,
         region=meta.region,
-        cost_micros_per_gib=cost_rate,
-        charge_micros_per_gib=charge_rate,
-        cost_micros=cost_micros,
-        charge_micros=charge_micros,
         payer=meta.payer,
         occurred_at=when,
     )
     if meta.event_key is not None:
         insert_stmt = insert_stmt.on_conflict_do_nothing(index_elements=["event_key"])
     event_id = await session.scalar(insert_stmt.returning(TransferUsageEvent.event_id))
-    if event_id is None:
-        return RecordedTransfer(None, cost_micros, charge_micros, 0)
-    posted_cents = 0
-    if (
-        meta.payer is Payer.USER
-        and charge_micros is not None
-        and charge_micros > 0
-        and (org_uuid := _parse_uuid(meta.organization_id)) is not None
-    ):
-        posted_cents = await _accumulate_and_post_ledger(
-            session,
-            event_id=event_id,
-            org_uuid=org_uuid,
-            user_id=meta.user_id,
-            charge_micros=charge_micros,
-            occurred_at=when,
-        )
-    return RecordedTransfer(event_id, cost_micros, charge_micros, posted_cents)
+    return RecordedTransfer(event_id, None, None)
 
 
 async def _record_best_effort(
