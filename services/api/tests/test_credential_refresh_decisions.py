@@ -56,6 +56,22 @@ class RefreshVault(Vault):
         self.autoflush_off = False
         #: The claims on renewals that refinement jobs' requests committed.
         self.claims = []
+        #: The refresh locks this transaction holds now, and what others commit while it
+        #: waits for the first.
+        self.held = []
+        self.meanwhile = []
+
+    @asynccontextmanager
+    async def begin_nested(self):
+        """A savepoint: going back to it gives up the locks taken since, as Postgres
+        does with a transaction's advisory locks."""
+        before = list(self.held)
+
+        async def rollback():
+            """Go back to the savepoint."""
+            self.held = before
+
+        yield SimpleNamespace(rollback=rollback)
 
     @property
     def no_autoflush(self):
@@ -89,6 +105,9 @@ class RefreshVault(Vault):
             )
             assert params is not None and set(params) == {"k"}
             self.log.append(("lock", params["k"]))
+            self.held.append(params["k"])
+            self.claims += self.meanwhile
+            self.meanwhile = []
             return SimpleNamespace(rowcount=0)
         assert params is None
         if isinstance(statement, sa.Select):
@@ -288,6 +307,59 @@ async def test_a_refresh_leaves_a_sign_in_alone_while_a_job_sends_it_back(io, se
         io.refresh.assert_not_awaited()
     else:
         assert (await refresh).refreshed == io.rotated
+
+
+@pytest.mark.parametrize("claimed", ["before", "while it waited", None])
+async def test_a_batch_holds_no_lock_on_a_sign_in_that_a_job_sends_back(io, claimed):
+    """The job's save waits for that lock with the only token that still works. The
+    batch goes on to its next sign-in, whose provider may take longer than the claim
+    lasts. With no claim it keeps both, so nobody spends a token it has yet to save."""
+    store, row = await with_material(expires_at=OLD, identifier=1)
+    other = saved(ref=await store.put(MATERIAL), expires_at=OLD, identifier=2)
+    vault = RefreshVault(row, other)
+    if claimed:
+        claim = CredentialRenewal(
+            credential_id=row.credential_id, claim_id=uuid4(), ends_at=FUTURE
+        )
+        (vault.claims if claimed == "before" else vault.meanwhile).append(claim)
+    locks = [service.refresh_lock_key(c.credential_id) for c in (row, other)]
+    asked = []
+
+    async def refresh(blob, **_kwargs):
+        """The provider, asked while the batch holds these locks."""
+        asked.append(list(vault.held))
+        return io.rotated
+
+    io.refresh.side_effect = refresh
+    done, _ = await service._preflight_refresh_batch(
+        vault.session,
+        store,
+        owners={row.credential_id: OWNER, other.credential_id: OWNER},
+        now=NOW,
+        http=None,
+    )
+    assert asked == ([locks[1:]] if claimed else [locks[:1], locks])
+    assert list(done) == [c.credential_id for c in (row, other)][bool(claimed) :]
+
+
+async def test_a_launch_that_need_not_refresh_keeps_no_lock_from_a_job(io):
+    """Its transaction goes on, and the job's save would wait for all of it."""
+    store, row = await with_material(expires_at=FUTURE)
+    vault = RefreshVault(row)
+    vault.claims = [
+        CredentialRenewal(
+            credential_id=row.credential_id, claim_id=uuid4(), ends_at=FUTURE
+        )
+    ]
+    found = await service.refresh_subscription_credential_if_due(
+        vault.session,
+        store,
+        credential_id=row.credential_id,
+        user_id=OWNER,
+        within=LEAD,
+    )
+    assert (found, vault.held) == (None, [])
+    io.refresh.assert_not_awaited()
 
 
 async def test_publish_refuses_changed_or_revoked_captured_row_before_writes(

@@ -207,12 +207,15 @@ another: every job's machine runs as the same Google account.
     on the sign-in in `credential_renewals`, and ends it with the commit that saves the
     answer, or as soon as nothing is to be saved. While a claim stands, or a launch or a
     model listing holds the sign-in's refresh lock, a second request gets 409
-    `sign_in_busy` at once, and `Retry-After` says when to ask again. A claim whose process
+    `sign_in_busy` at once, and `Retry-After` says when to ask again: when the claim ends,
+    or, with no claim, after the longest OpenAI may take. A claim whose process
     died runs out after `RENEWAL_CLAIM`: the longest OpenAI may take, plus the longest a
     request waits for a connection to save the answer with, plus OpenAI's time once more
     as a reserve for the steps around those two. The save takes that lock before
     anything else it may wait for, so a claim that runs out during the save lets nobody
-    spend the old token. An answer that comes after another request took the claim over,
+    spend the old token. Whoever takes the lock to refresh or list, and finds a claim, lets
+    it go at once, so the save does not wait for the rest of a launch. An answer that comes
+    after another request took the claim over,
     or after a launch renewed the sign-in, is not saved.
 12. **Ending a job, or removing the credential, ends its model keys, in two steps.** The
     commit that ends the job marks its keys ended, and from then on the job gets no other.

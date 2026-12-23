@@ -1203,16 +1203,24 @@ async def test_an_answer_that_waited_for_a_launch_does_not_replace_what_it_saved
     assert saved.secret_ref == app.newer
 
 
+@pytest.mark.parametrize(("claimed", "wait"), [(0, "20"), (9, "9")])
 async def test_a_sign_in_that_a_launch_is_renewing_is_not_renewed_again(
-    app: App,
+    app: App, claimed: int, wait: str
 ) -> None:
     """A launch holds the lock every refresh takes and writes no claim; the job is told
-    to come back, and no request waits for the launch with a connection."""
+    to come back once the provider must have answered it, and no request waits for the
+    launch with a connection. A claim says better when that is, whoever has the lock."""
     saved = await app.codex()
     await app.admit()
     await app.access()
     app.store.launch_renews = True
-    assert _told_to_wait(await app.send_back(_login("rt-2"))) == (BUSY, "70")
+    ends = app.store.now + timedelta(seconds=claimed)
+    app.store.rows.append(
+        CredentialRenewal(
+            credential_id=saved.credential_id, claim_id=uuid4(), ends_at=ends
+        )
+    )
+    assert _told_to_wait(await app.send_back(_login("rt-2"))) == (BUSY, wait)
     assert app.openai.spent == []
     assert app.store.tried == [f"ge:credential-refresh:{saved.credential_id}"]
 

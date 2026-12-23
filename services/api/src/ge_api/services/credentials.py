@@ -687,10 +687,10 @@ RENEWAL_CLAIM = timedelta(seconds=2 * REQUEST_TIMEOUT_SECONDS + POOL_WAIT_SECOND
 
 
 class RenewalBusy(Exception):
-    """Another renewal of this sign-in is under way, and over within `left`."""
+    """Another renewal of this sign-in is under way; ask again after `left`."""
 
     def __init__(self, left: timedelta) -> None:
-        """Keep how long the other one may still take."""
+        """Keep how long the other one's claim stands, or its provider may take."""
         super().__init__("another renewal of this sign-in is under way")
         self.left = left
 
@@ -716,9 +716,11 @@ async def claim_renewal(session: AsyncSession, credential_id: UUID) -> UUID:
     # A refresh in flight holds this lock and writes no claim, and a save holds it past
     # its claim's time. Each looks for a claim under the lock, so one sees the other.
     key = sa.func.hashtextextended(refresh_lock_key(credential_id), 0)
-    if not await session.scalar(sa.select(sa.func.pg_try_advisory_xact_lock(key))):
-        raise RenewalBusy(RENEWAL_CLAIM)
+    locked = await session.scalar(sa.select(sa.func.pg_try_advisory_xact_lock(key)))
     left = await renewal_left(session, credential_id)
+    if left is None and not locked:
+        # Whoever holds the lock wrote no end, so this is what one refresh may take.
+        left = timedelta(seconds=REQUEST_TIMEOUT_SECONDS)
     if left is not None:
         raise RenewalBusy(left)
     claim_id = uuid4()
@@ -754,8 +756,15 @@ async def _stage_credential_refresh(
     now: datetime | None,
     within: timedelta | None = None,
 ) -> _StagedCredentialRefresh | None:
-    """Stage a due refresh while holding its transaction-scoped credential lock."""
-    await lock_credential_refresh(session, credential_id)
+    """Stage a due refresh while holding its transaction-scoped credential lock. While
+    a refinement job's claim stands, nothing is staged and the lock is not kept."""
+    async with session.begin_nested() as before:
+        await lock_credential_refresh(session, credential_id)
+        claimed = await renewal_left(session, credential_id) is not None
+        if claimed:
+            # The job's save waits for this lock with the one token that still works.
+            # The caller's transaction may be long: a batch asks other providers in it.
+            await before.rollback()
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
@@ -768,7 +777,7 @@ async def _stage_credential_refresh(
         credential, within=within, now=now or datetime.now(UTC)
     ):
         return None
-    if await renewal_left(session, credential_id) is not None:
+    if claimed:
         # The saved token is spent already; the claim's holder saves the next one.
         raise OAuthRefreshUnavailable("another renewal of this sign-in is under way")
     source_ref = credential.secret_ref
@@ -842,7 +851,8 @@ async def refresh_subscription_credential_if_due(
     http: httpx.AsyncClient | None = None,
 ) -> UserCredential | None:
     """Rotate the token when it expires inside `within`; None when it is not due.
-    Holds the credential's refresh lock for the rest of the transaction."""
+    Holds the credential's refresh lock for the rest of the transaction, unless a
+    refinement job is having the sign-in renewed."""
     staged = await _stage_credential_refresh(
         session,
         store,
