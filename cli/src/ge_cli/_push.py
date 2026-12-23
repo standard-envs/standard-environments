@@ -24,7 +24,8 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ge_cli import COMMAND, COMMAND_NAMES
+from ge_cli import COMMAND
+from ge_cli._workflow_state import config_homes
 from ge_cli_core.harbor.publishable_files import collect_publishable_files
 from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_bytes
 from ge_cli_core.job_history import history_member, job_trials
@@ -124,15 +125,8 @@ class Login:
 
 
 def _config_homes() -> list[Path]:
-    """The folders a login is read from, newest name first: only the first
-    `<NAME>_CONFIG_HOME` that is set, else `~/.config/<name>` for each name."""
-    for name in COMMAND_NAMES:
-        # Review note (PR 1455): a set home is read alone, with no fallback to
-        # `~/.config/ge`. Tests and CI set it to keep the real login out of reach,
-        # and before this PR no `SE_CONFIG_HOME` existed, so no stored login is lost.
-        if home := os.environ.get(f"{name.upper()}_CONFIG_HOME"):
-            return [Path(home)]
-    return [Path.home() / ".config" / name for name in COMMAND_NAMES]
+    """The folders a login is read from, newest name first."""
+    return config_homes()
 
 
 def config_path() -> Path:

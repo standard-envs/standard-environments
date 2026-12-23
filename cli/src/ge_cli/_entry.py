@@ -19,7 +19,7 @@ SHARED_SERVERS = {"codex": "app-server", "antigravity": "server"}
 _SHELLS = frozenset({"bash", "dash", "fish", "ksh", "sh", "zsh"})
 
 #: Per-CLI data for measuring confined transcript byte size before detaching.
-#: Adding another CLI needs only a row here; Antigravity is tracked separately.
+#: Adding another CLI needs only a row here.
 POS_CAPTURE: dict[str, dict[str, Any]] = {
     "grok": {
         "event_keys": ("hookEventName", "hook_event_name"),
@@ -36,7 +36,27 @@ POS_CAPTURE: dict[str, dict[str, Any]] = {
             "{id}",
             "{id}.jsonl",
         ),
+        "wake_key": "pos",
         "missing_pos": 0,
+    },
+    "antigravity": {
+        "event_keys": ("hookEventName",),
+        "events": frozenset({"stop"}),
+        "require": {"fullyIdle": True},
+        "id_keys": ("conversationId",),
+        "path_keys": ("transcriptPath",),
+        "cwd_key": "cwd",
+        "home_env": None,
+        "default_home": (".gemini", "antigravity-cli"),
+        "pattern": (
+            "brain",
+            "{id}",
+            ".system_generated",
+            "logs",
+            "transcript_full.jsonl",
+        ),
+        "wake_key": "idle_boundary",
+        "capture_generation": True,
     },
 }
 
@@ -120,8 +140,33 @@ def _read_stdin_bytes() -> bytes | None:
     return data if isinstance(data, bytes) and data else None
 
 
-def _capture_pos(cli: str, raw: bytes) -> int | None:
-    """Measure *cli*'s confined transcript size from *raw* before detach."""
+def hook_cwd(event: dict[str, Any], cwd_key: str | None) -> Path | None:
+    """Return the project directory for *event*, or None if *cwd_key* is unusable."""
+    from pathlib import Path
+
+    if cwd_key is None:
+        return Path.cwd()
+    raw = event.get(cwd_key)
+    if not isinstance(raw, str) or not raw or "\x00" in raw:
+        return None
+    path = Path(raw)
+    return path if path.is_absolute() else None
+
+
+def _capture_generation(project_cwd: Path) -> int | None:
+    """Read *project_cwd*'s current switch count before detaching the worker."""
+    from ge_cli import _workflow_state as state
+
+    try:
+        state.require_supported()
+        project = state.project_for(state.project_config(project_cwd))
+        return len(state.off_boundaries(project)[0])
+    except (OSError, ValueError):
+        return None
+
+
+def _capture_hook(cli: str, raw: bytes) -> tuple[int | None, int | None]:
+    """Measure *cli*'s confined transcript size and switch count before detach."""
     import json
 
     from ge_cli_core.harbor.safe_read import (
@@ -131,33 +176,50 @@ def _capture_pos(cli: str, raw: bytes) -> int | None:
 
     spec = POS_CAPTURE.get(cli)
     if spec is None:
-        return None
+        return None, None
     try:
         event = json.loads(raw)
     except (ValueError, TypeError):
-        return None
+        return None, None
     if not isinstance(event, dict):
-        return None
+        return None, None
     kind = _first_str(event, spec["event_keys"])
     if not kind or kind.replace("_", "").lower() not in spec["events"]:
-        return None
+        return None, None
+    if any(
+        event.get(key) is not expected
+        for key, expected in spec.get("require", {}).items()
+    ):
+        return None, None
+    cwd_key = spec.get("cwd_key")
+    project_cwd = hook_cwd(event, cwd_key) if cwd_key is not None else None
+    if cwd_key is not None and project_cwd is None:
+        return None, None
     name = _first_str(event, spec["id_keys"])
     if not name:
-        return None
+        return None, None
     raw_path = next((event[key] for key in spec["path_keys"] if key in event), None)
     if raw_path is None:
-        return spec.get("missing_pos")
-    if not isinstance(raw_path, str):
-        return None
-    chosen = cli_home(cli)
-    try:
-        root = resolve_chosen_root(chosen)
-    except (ConfinedReadRefusedError, OSError):
-        return None
-    rel = cli_transcript_rel(cli, raw_path, name, (chosen, root))
-    if rel is None:
-        return None
-    return confined_file_size(root, rel, missing=spec.get("missing_pos"))
+        pos = spec.get("missing_pos")
+    elif not isinstance(raw_path, str):
+        return None, None
+    else:
+        chosen = cli_home(cli)
+        try:
+            root = resolve_chosen_root(chosen)
+        except (ConfinedReadRefusedError, OSError):
+            return None, None
+        rel = cli_transcript_rel(cli, raw_path, name, (chosen, root))
+        if rel is None:
+            return None, None
+        pos = confined_file_size(root, rel, missing=spec.get("missing_pos"))
+    if pos is None:
+        return None, None
+    generation = None
+    if spec.get("capture_generation"):
+        gen_cwd = project_cwd if project_cwd is not None else hook_cwd(event, None)
+        generation = _capture_generation(gen_cwd) if gen_cwd is not None else None
+    return pos, generation
 
 
 def _in_own_terminal(server: str) -> bool:
@@ -196,7 +258,11 @@ def launch_hook(
                 if name.startswith("SE_WORKFLOW_"):
                     del os.environ[name]
         raw = _read_stdin_bytes() if capture_pos and cli in POS_CAPTURE else None
-        pos = _capture_pos(cli, raw) if raw is not None and cli is not None else None
+        pos, generation = (
+            _capture_hook(cli, raw)
+            if raw is not None and cli is not None
+            else (None, None)
+        )
         proc = subprocess.Popen(
             [
                 sys.executable,
@@ -206,6 +272,7 @@ def launch_hook(
                 *([cli] if cli else []),
                 *(["--wait"] if wait else []),
                 *(["--pos", str(pos)] if pos is not None else []),
+                *(["--generation", str(generation)] if generation is not None else []),
             ],
             stdin=subprocess.PIPE if raw is not None else None,
             stdout=subprocess.DEVNULL,

@@ -13,14 +13,15 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from ge_cli import _push
-from ge_cli_core.claude_code_projection import TracingPeriods
-from ge_cli_core.harbor.safe_read import read_confined_text
-from ge_cli_core.team import linked_path
+from ge_cli import COMMAND_NAMES
+from ge_cli_core.harbor.safe_read import linked_path, read_confined_text
+
+if TYPE_CHECKING:
+    from ge_cli_core.claude_code_projection import TracingPeriods
 
 
 class WorkflowConfigLink(ValueError):
@@ -39,9 +40,21 @@ def require_supported() -> None:
         )
 
 
+def config_homes() -> list[Path]:
+    """The folders a login is read from, newest name first: only the first
+    `<NAME>_CONFIG_HOME` that is set, else `~/.config/<name>` for each name."""
+    for name in COMMAND_NAMES:
+        # Review note (PR 1455): a set home is read alone, with no fallback to
+        # `~/.config/ge`. Tests and CI set it to keep the real login out of reach,
+        # and before this PR no `SE_CONFIG_HOME` existed, so no stored login is lost.
+        if folder := os.environ.get(f"{name.upper()}_CONFIG_HOME"):
+            return [Path(folder)]
+    return [Path.home() / ".config" / name for name in COMMAND_NAMES]
+
+
 def home() -> Path:
     """Return the user's workflow data folder."""
-    return _push.config_path().parent / "workflows"
+    return config_homes()[0] / "workflows"
 
 
 def project_root(cwd: Path) -> Path:
@@ -107,14 +120,14 @@ HISTORY_REPAIR = (
 )
 
 
-def off_periods(project: Path) -> TracingPeriods:
-    """Read ordered switch times or disable tracing until the history is repaired."""
+def off_boundaries(project: Path) -> tuple[tuple[float, ...], bool]:
+    """Read ordered switch times and whether the history marker is damaged."""
     path = marker(project)
     try:
         with path.open() as stream:
             raw = stream.read().strip()
             if raw == "off":
-                return TracingPeriods((os.fstat(stream.fileno()).st_mtime,))
+                return (os.fstat(stream.fileno()).st_mtime,), False
         values = json.loads(raw)["boundaries"]
         if (
             isinstance(values, list)
@@ -122,18 +135,28 @@ def off_periods(project: Path) -> TracingPeriods:
             and all(type(v) in (int, float) and math.isfinite(v) for v in values)
             and all(a <= b for a, b in pairwise(values))
         ):
-            return TracingPeriods(tuple(values))
+            return tuple(values), False
     except FileNotFoundError:
-        return TracingPeriods()
+        return (), False
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         pass
-    return TracingPeriods((_ALL_PAST,), damaged=True)
+    return (_ALL_PAST,), True
+
+
+def off_periods(project: Path) -> TracingPeriods:
+    """Read ordered switch times or disable tracing until the history is repaired."""
+    from ge_cli_core.claude_code_projection import TracingPeriods
+
+    boundaries, damaged = off_boundaries(project)
+    return TracingPeriods(boundaries, damaged=damaged)
 
 
 @contextmanager
 def tracing_switch(project: Path, *, off: bool) -> Iterator[None]:
     """Validate before changing the connection, then switch after a successful write."""
     import fcntl
+
+    from ge_cli import _push
 
     path = marker(project)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -172,6 +195,8 @@ _INVALID_ADDRESS = "invalid API address"
 
 def _workflow_base_url(value: object) -> str:
     """Require text without query or fragment delimiters and trim trailing slashes."""
+    from ge_cli import _push
+
     if not isinstance(value, str) or "?" in value or "#" in value:
         raise _push.PushRefused(_INVALID_ADDRESS)
     return value.rstrip("/")
@@ -179,6 +204,8 @@ def _workflow_base_url(value: object) -> str:
 
 def display_address(base_url: object) -> str:
     """Show the API host, port and path without userinfo."""
+    from ge_cli import _push
+
     try:
         parts = urlsplit(_workflow_base_url(base_url))
     except (_push.PushRefused, ValueError):
@@ -190,6 +217,8 @@ def display_address(base_url: object) -> str:
 
 def workflow_url(base_url: object, workflow_id: str) -> str:
     """Validate *base_url* and return the workflow endpoint URL."""
+    from ge_cli import _push
+
     address = _workflow_base_url(base_url)
     try:
         _push.check_url(address)
