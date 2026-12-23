@@ -5,3 +5,10 @@
   status: pass
   method: "Read trace-data.md lines 103-125 in full and cli/src/ge_cli/_workflow.py lines 86-93 (the 403 message) in full. The 403 sentence in the connect section says to check the workflow ID and create a new key on the workflow's page, which matches the message. Not read: the rest of the connect section (126-367) and the upload sections. The 'shown once' reason is the STA-1104 ticket's rationale, not a predicate the code checks."
   details: "The 403 sentence in the connect section now gives the new-key advice and its reason, in place of copy the old key again."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/key-again-new-key-advice"
+  at: "2026-12-23T07:01:54.444257Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md lines 120-143 in full (the CLI guide paragraphs, including the workflow tracing section) and cli/src/ge_cli/_workflow.py lines 168-176 (connect calls _verify_workflow before it writes the project file). The note says connect verifies the address, key and workflow against GET /workflows/{workflow_id} before writing, which matches the code. The note does not state the 403 wording, so the changed cli-workflow-p sentence needs no change here. Not read: the rest of the note (lines 1-119 and 144-565) and the other paragraphs it covers."
+  details: "No text change to the note. The 403 wording changed in cli.json (cli-workflow-p) and test_docs_seed_content.py gained one test; this note states neither."
