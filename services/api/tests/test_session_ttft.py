@@ -370,14 +370,64 @@ def test_the_traced_model_wins_over_a_busier_helper(tmp_path):
     assert _ttft(_metrics(tmp_path, "codex", files)) == (400.0, 400.0, 1, 1)
 
 
-def test_a_database_with_a_view_is_not_read(tmp_path):
-    """The run can write this file, so a view posing as the table never runs."""
-    _antigravity(tmp_path, 2_500, journal="delete")
-    with sqlite3.connect(tmp_path / "made.db") as database:
-        database.execute("ALTER TABLE gen_metadata RENAME TO kept")
-        database.execute("CREATE VIEW gen_metadata AS SELECT * FROM kept")
+def _altered(folder: Path, script: str) -> bytes:
+    """A database with one call timed at 2.5 s, after *script* ran in it."""
+    _antigravity(folder, 2_500, journal="delete")
+    with sqlite3.connect(folder / "made.db") as database:
+        database.executescript(script)
     database.close()
-    files = {f"agent/{ANTIGRAVITY}": (tmp_path / "made.db").read_bytes()}
+    return (folder / "made.db").read_bytes()
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "ALTER TABLE gen_metadata RENAME TO kept;"
+        "CREATE VIEW gen_metadata AS SELECT * FROM kept",
+        "ALTER TABLE gen_metadata ADD COLUMN more AS (idx + 1)",
+        "CREATE TABLE other (a, b AS (a + 1) NOT NULL)",
+    ],
+    ids=["view", "generated column", "generated column elsewhere"],
+)
+def test_a_database_that_runs_its_own_sql_is_not_read(tmp_path, script):
+    """The run can write this file, so a query or expression in it never runs."""
+    files = {f"agent/{ANTIGRAVITY}": _altered(tmp_path, script)}
+    assert "ttft_p50_ms" not in _metrics(tmp_path, "antigravity-cli", files)
+
+
+def test_a_databases_own_check_rules_are_not_run(tmp_path):
+    """An 8 KB file whose rule built a large text held `quick_check` for 27 s."""
+    script = (
+        "ALTER TABLE gen_metadata RENAME TO kept;"
+        "CREATE TABLE gen_metadata (idx, data, size, CHECK (idx < 0));"
+        "PRAGMA ignore_check_constraints=ON;"
+        "INSERT INTO gen_metadata SELECT * FROM kept"
+    )
+    files = {f"agent/{ANTIGRAVITY}": _altered(tmp_path, script)}
+    metrics = _metrics(tmp_path, "antigravity-cli", files)
+    assert _ttft(metrics) == (2_500.0, 2_500.0, 1, 1)
+
+
+@pytest.mark.parametrize("shared", ["child page", "blob"])
+def test_a_database_that_uses_a_page_twice_is_not_read(tmp_path, shared):
+    """28 KB of pages sharing one child kept the reader busy for over 15 s."""
+    script = "UPDATE gen_metadata SET data = CAST(data || zeroblob(5000) AS BLOB);"
+    if shared == "blob":
+        script += "INSERT INTO gen_metadata SELECT * FROM gen_metadata"
+    data = bytearray(_altered(tmp_path, script))
+    table = data[4096:8192]
+    if shared == "blob":
+        # Each row ends with the number of the page its blob goes on in.
+        second = struct.unpack(">H", table[8:10])[0]
+        data[4096 + second - 4 : 4096 + second] = table[-4:]
+    else:
+        pages = len(data) // 4096 + 1
+        cells = struct.pack(">IBIB", pages, 1, pages, 2)
+        head = struct.pack(">BHHHBI2H", 5, 0, 2, 4086, 0, pages, 4086, 4091)
+        data[4096:8192] = head.ljust(4086, b"\0") + cells
+        data[28:32] = struct.pack(">I", pages)
+        data += table
+    files = {f"agent/{ANTIGRAVITY}": bytes(data)}
     assert "ttft_p50_ms" not in _metrics(tmp_path, "antigravity-cli", files)
 
 

@@ -222,11 +222,18 @@ def _antigravity(data: bytes, log: bytes) -> Iterator[Call]:
         # A copy in memory has no log, so its header must not ask for one.
         database.deserialize(whole[:18] + b"\1\1" + whole[20:])
         database.execute("PRAGMA trusted_schema=OFF")
-        # The run could write this file, and a view could run any query of its own.
+        database.execute("PRAGMA ignore_check_constraints=ON")
+        # The run could write this file, and a view, a trigger or a generated column
+        # could run any query or expression of its own.
         if database.execute(
-            "SELECT 1 FROM sqlite_master WHERE type IN ('trigger', 'view') LIMIT 1"
+            "SELECT 1 FROM sqlite_master WHERE type IN ('trigger', 'view') UNION ALL "
+            "SELECT 1 FROM sqlite_master AS made, pragma_table_xinfo(made.name) "
+            "WHERE hidden IN (2, 3) LIMIT 1"
         ).fetchone():
             raise ValueError("Unsupported Antigravity conversation schema")
+        # Pages that share a child would be read again for each of its parents.
+        if database.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+            raise ValueError("Damaged Antigravity conversation database")
         for (blob,) in database.execute("SELECT data FROM gen_metadata"):
             timing = _fields(_fields(blob).get(1, b"")).get(11)
             if timing is None:
