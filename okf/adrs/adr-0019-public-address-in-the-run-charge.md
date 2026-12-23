@@ -27,7 +27,9 @@ depends_on:
 
 ## Status
 
-Accepted. STA-66 builds the address part. The database decision needs no code.
+Accepted. STA-66 builds the address part. The database decision needs no code. Since STA-1061
+slice 1.11 the address price and the estimate are code of a build that prices usage; this
+repository only tells that build's policy whether a machine was launched with a public address.
 
 ## Date
 

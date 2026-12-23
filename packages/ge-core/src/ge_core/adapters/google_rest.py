@@ -1,4 +1,5 @@
-"""Shared ADC-authorized JSON REST helper for Google Cloud adapters."""
+"""ADC-authorized JSON REST helper for the Google Cloud adapters a build adds; no
+adapter in this repository uses it."""
 
 from __future__ import annotations
 

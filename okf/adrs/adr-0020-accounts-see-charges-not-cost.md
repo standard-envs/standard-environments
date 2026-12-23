@@ -2,7 +2,7 @@
 type: adr
 title: "ADR-0020: Accounts See What They Are Charged, Never Our Cost"
 description: "An account sees its own charges and an owner sees their shared organization's, from tables that hold no cost; a charge uses the rate fixed when the run launched."
-resource: "packages/ge-core/src/ge_core/metering/charges.py"
+resource: "services/api/migrations/versions/20261208_compute_charges.py"
 tags:
   - adr
   - billing
@@ -11,7 +11,6 @@ tags:
 timestamp: "2026-12-22T00:00:00Z"
 status: stable
 sources:
-  - "packages/ge-core/src/ge_core/metering/charges.py"
   - "services/api/migrations/versions/20261208_compute_charges.py"
   - "services/zero/src/queries.ts"
 related:
@@ -30,7 +29,7 @@ depends_on:
 
 ## Status
 
-Accepted. PR #3771 implements the tables, API and live sync. STA-701 adds Settings → Charges and the actual charge column on the owner’s Compute usage page. STA-931 ([ADR-0044](adr-0044-live-in-flight-charges.md)) adds server-computed live in-flight integer-cent reads without replicating rates, cost, or timestamps to browsers. Since STA-1061 slice 1.7 this repository has no `/charges` or `/organizations/{organization_id}/charges` route: the tables and the Zero queries stay, and a build that serves charges brings routes that keep the rules below. Since slice 1.8 the service that wrote and read the charge rows is gone too, so nothing in this repository fills the tables.
+Accepted. PR #3771 implements the tables, API and live sync. STA-701 adds Settings → Charges and the actual charge column on the owner’s Compute usage page. STA-931 ([ADR-0044](adr-0044-live-in-flight-charges.md)) adds server-computed live in-flight integer-cent reads without replicating rates, cost, or timestamps to browsers. Since STA-1061 slice 1.7 this repository has no `/charges` or `/organizations/{organization_id}/charges` route: the tables and the Zero queries stay, and a build that serves charges brings routes that keep the rules below. Since slice 1.8 the service that wrote and read the charge rows is gone too, so nothing in this repository fills the tables, and since slice 1.11 the charge rule itself (`charge_cents`) is code of the build that charges.
 
 ## Date
 

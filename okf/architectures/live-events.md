@@ -126,7 +126,6 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/local_runner.py"
   - "packages/ge-core/src/ge_core/adapters/local_runner_waiters.py"
   - "scripts/bake_batch_boot_image.py"
-  - "packages/ge-core/src/ge_core/adapters/billing_export.py"
   - "scripts/watch_pr.py"
   - "scripts/watch_pr_hook.py"
   - ".codex/hooks.json"
@@ -1734,9 +1733,6 @@ authorization and durable evidence rules.
   and uncertain-submit adoption. Durable GCS intents retain the duplicate-build fence.
   Reconnects and coalesced hints on a separate worker recovery subscription resnapshot
   active owners. Its `_call` heartbeat wait reads no application state.
-  `packages/ge-core/src/ge_core/adapters/billing_export.py` repeats
-  BigQuery result requests while `jobComplete` is false; completed-result pagination
-  is ordinary reads and stays separate from the wait.
 - Zero sets neither authorization interval since 2026-11-30 (STA-76): `zeroEnvironment` in
   `services/zero/src/config.ts` leaves revalidation and query retransformation at zero-cache's
   own 300 s default, and the 5 s overrides went with the permission endpoint they asked. A change
