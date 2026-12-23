@@ -481,8 +481,8 @@ runs, and saves that byte as `copy_end` with the cursor there. Step numbers and 
 cover only the fork's own turns, and a replay from the start goes back to `copy_end`.
 The parent's turns stay out whether or not `se` ever sent the parent session.
 
-- Claude Code (`_claude_copy_end`): the copy ends at the first line dated at or after
-  the fork's start. `launch_hook` takes that time before it detaches and passes it as
+- Claude Code (`_claude_copy_end`): copied lines keep their dates, so the copy ends at
+  the first line dated at or after the fork's start. `launch_hook` takes that time before it detaches and passes it as
   `--at=<time>`; only a `SessionStart` with source `fork` saves it, as `fork_at`. While
   the log holds only copied lines, nothing is sent. The copied turns' dates stay in
   `carried`, so a summary the fork writes after a switch is still held back when it can

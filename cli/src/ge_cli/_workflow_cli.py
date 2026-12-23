@@ -203,6 +203,8 @@ def _claude_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         wake={
             "kind": kind,
             "resume": event.get("source") == "resume",
+            # Review of a007fa73cb, invalid: "Claude Code sends no `fork` source".
+            # 2.1.354 sends it for both `--fork-session` and `/branch`.
             "fork": event.get("source") == "fork",
             "agent": event.get("agent_id"),
             # PostToolBatch lists a finished reply's calls; their text stays out.
@@ -1338,6 +1340,9 @@ def _grok_copy_end(session: Session, data: bytes) -> int | None:
     for log in session.root.glob(logs):
         with suppress(OSError), open_confined_bytes(log, root=session.root) as stream:
             same = max(same, len(os.path.commonprefix([data, stream.read()])))
+    # Review of a007fa73cb, invalid: a position turns None only in a read that also sent
+    # the copied prompt, so the session is not unread by then. It is 0 only for a hook
+    # that names no log, and all 12 forks recorded from Grok 2.0.25 named theirs.
     limit = turns[0][0] if turns else len(data)
     end = data.rfind(b"\n", 0, min(same, limit)) + 1
     return end if end < len(data) else None
