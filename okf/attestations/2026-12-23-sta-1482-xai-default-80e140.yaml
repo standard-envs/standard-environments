@@ -1,0 +1,21 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:42:53.453451Z"
+  kind: reread
+  status: pass
+  method: "Read the Grok subscription section against agents.py, harness-routing.ts and agent-selector.tsx on this branch, and searched the note for grok. The rest of the note was not re-read."
+  details: "STA-1482: the Grok subscription section says a preferred sign-in leads saved OpenRouter keys and how the launcher fills a named OpenRouter model."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:42:55.449452Z"
+  kind: reread
+  status: pass
+  method: "Read the credential_choices passage against agents.py and test_agents_roster.py on this branch, and searched the note for grok. The rest of the note was not re-read."
+  details: "STA-1482: the credential choices text says a preferred sign-in is picked over saved OpenRouter keys on a trial read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:42:57.426908Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-gate freshness passage against run-setup.tsx and harness-routing.ts on this branch. The rest of the note was not re-read."
+  details: "STA-1482: the launch-gate passage says a named OpenRouter model is filled from the default or only key and that several with no default ask."

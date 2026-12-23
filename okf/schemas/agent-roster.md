@@ -662,7 +662,8 @@ default, the roster no longer hides the native path. Each item carries:
   each `credential=` the read names (see Lazy Picker Reads). Lists repeated across items compact through
   `shared_models` like every other catalog. A choice's `provider` can differ
   from the item's `credential_provider`: on a trial read grok-build's primary route is the
-  caller's OpenRouter key, and an xAI sign-in arrives only as a choice. The
+  caller's OpenRouter key, and an xAI credential arrives only as a choice, unless the
+  preferred xAI one is a sign-in (STA-1482, below). The
   launcher lists such a choice beside the primary route's credentials, and
   picking it switches the target's provider, kinds and model list to that choice.
   A model row keeps the provider's native `provider_model_id` separate from
@@ -690,6 +691,11 @@ default, the roster no longer hides the native path. Each item carries:
   (junie, goose, grok-build and the others that take OpenRouter models): each usable key is
   offered and none is picked. Until 2026-12-23 (STA-1471) such a row asked for a pick and
   offered no key.
+- Since 2026-12-23 (STA-1482), when the preferred credential of the agent's own provider
+  (marked default, or the only one) is a sign-in, a trial read picks that sign-in over saved
+  OpenRouter keys. The keys are choices beside it, and the default or only key carries
+  `preferred`. That key and each key a read names carry the routed model list. A CLI API
+  proxy is not a sign-in here, and plugin reads are unchanged.
 
 - Every launch surface honours the pick: the run launcher's route picker, the
   task and draft workbench (model discovery lists choice catalogs and offers a

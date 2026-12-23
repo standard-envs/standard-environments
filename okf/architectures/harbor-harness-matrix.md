@@ -1050,11 +1050,16 @@ and a launch keeps at least five hours of token, the agent-phase ceiling.
 The model list comes from the chat proxy's `GET /v1/models` (`GrokModelsCatalog`,
 listing kind `models_api`, shared with claude-code): grok-4.7, grok-4.7-build-fast,
 grok-4.6 and grok-4.5 on 2026-10-19, each with its own reasoning efforts, which the
-launcher passes as `reasoning_effort`. A caller who also holds an OpenRouter key sees
-grok-build's primary route as OpenRouter (it runs `openrouter/` models too); the xAI
-sign-in is then a credential choice whose `provider` is `xai`, listed in the Credential /
-route dropdown beside the OpenRouter key (fixed 2026-10-19 after the first upload showed
-no xAI entry). On an allowlisted task (on-demand builds since 2026-10-19, prebuilt images
+launcher passes as `reasoning_effort`. Since 2026-12-23 (STA-1482), when the caller's
+preferred `xai` credential (marked default, or the only one) is a sign-in, a trial read
+picks it and keeps each usable OpenRouter key as a choice. Otherwise a caller who holds an
+OpenRouter key sees grok-build's primary route as OpenRouter (it runs `openrouter/` models
+too), and the xAI sign-in is a choice whose `provider` is `xai` in the Credential / route
+dropdown (fixed 2026-10-19 after the first upload showed no xAI entry). Beside a sign-in,
+the launcher fills a target that already names an OpenRouter model from the default or only
+key (`withSatisfyingCredential`), asks when several keys have no default (`needsKeyPick`),
+and keeps the card when its own list has no model (`keysBeside`). On an allowlisted task
+(on-demand builds since 2026-10-19, prebuilt images
 since 2026-10-28) a signed-in run reaches `cli-chat-proxy.grok.com` and
 `auth.x.ai`, and its installer fetches the `grok` binary from `storage.googleapis.com`
 (`REVIEWED_HOSTS`, 2026-10-19). Until then every `xai/` launch on such a task was refused in

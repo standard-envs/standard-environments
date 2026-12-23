@@ -698,6 +698,23 @@ export function agentUsesGatewayRoute(
   );
 }
 
+/** The saved OpenRouter keys that run a named model the card's own sign-in does not (STA-1482). */
+function openRouterKeysFor(agent: AgentRosterEntry, model: string | undefined) {
+  const own = agent.credentialProvider;
+  if (!model?.includes("/") || !own || own === OWNER_KEYS_PROVIDER) return [];
+  if (model.startsWith(`${own}/`) || nativeCatalogOffers(agent, model)) return [];
+  return (agent.credentialChoices ?? []).filter(
+    (choice) => choice.provider === OWNER_KEYS_PROVIDER && choice.kind === "api_key",
+  );
+}
+
+/** Whether a named OpenRouter model has keys but no default among them, so the user picks. */
+export function needsKeyPick(agent: AgentRosterEntry, target: RunTargetSelection): boolean {
+  if (target.credentialId || target.gateway) return false;
+  const keys = openRouterKeysFor(agent, target.providerModelId);
+  return keys.length > 0 && !keys.some((key) => key.preferred);
+}
+
 /** A native target names the roster's satisfying credential when it names
  *  none (488): a selection built before the roster had one self-heals. */
 export function withSatisfyingCredential(
@@ -708,14 +725,16 @@ export function withSatisfyingCredential(
   // The effective route, not the optional `gateway` field: a self-hosted alias
   // is a gateway route without it (Codex, 488).
   if (agentUsesGatewayRoute(agent, target.providerModelId, target.gateway)) return target;
-  const credentialId = agent.satisfyingCredentialId;
+  // STA-1482: a named OpenRouter model takes the default or only key, never the sign-in.
+  const keys = openRouterKeysFor(agent, target.providerModelId);
+  const key = keys.find((choice) => choice.preferred);
+  const credentialId = keys.length > 0 ? key?.credentialId : agent.satisfyingCredentialId;
+  const source = keys.length > 0 ? key?.source : agent.satisfyingCredentialSource;
   if (!credentialId) return target;
   return {
     ...target,
     credentialId,
-    ...(target.credentialSource || !agent.satisfyingCredentialSource
-      ? {}
-      : { credentialSource: agent.satisfyingCredentialSource }),
+    ...(target.credentialSource || !source ? {} : { credentialSource: source }),
   };
 }
 

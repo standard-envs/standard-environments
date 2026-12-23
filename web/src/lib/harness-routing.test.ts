@@ -37,6 +37,7 @@ import {
   withSamplingPending,
   studioLoadRefusal,
   withSatisfyingCredential,
+  needsKeyPick,
 } from "./harness-routing";
 
 const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
@@ -1076,6 +1077,68 @@ describe("withSatisfyingCredential (488)", () => {
       credentialId: "cred-1",
       credentialSource: "byo_api_key",
     });
+  });
+});
+
+describe("a named OpenRouter model beside a default sign-in (STA-1482)", () => {
+  /** A saved OpenRouter key's choice, its list not read; `preferred` marks the default or only key. */
+  const key = (credentialId: string, preferred: boolean) => ({
+    credentialId,
+    provider: "openrouter",
+    kind: "api_key" as const,
+    source: "byo_api_key" as const,
+    label: credentialId,
+    preferred,
+    modelCatalog: { state: "runtime_default" as const, choices: [] },
+  });
+
+  /** grok-build whose pick is the xAI sign-in, listing these grok models, beside these keys. */
+  function grokBuild(keys: ReturnType<typeof key>[], models = ["grok-4.7"]) {
+    const listed = { state: "credential_derived" as const, choices: models, freshness: "fresh" as const };
+    return agent({
+      name: "grok-build",
+      credentialProvider: "xai",
+      credentialKinds: ["oauth_subscription"],
+      satisfyingCredentialId: "sign-in",
+      satisfyingCredentialSource: "byo_oauth",
+      selfHostedModels: undefined,
+      modelCatalog: listed,
+      credentialChoices: [
+        { ...key("sign-in", true), provider: "xai", kind: "oauth_subscription", source: "byo_oauth", modelCatalog: listed },
+        ...keys,
+      ],
+    });
+  }
+
+  it.each([
+    ["no model", undefined, [key("a", true)], "sign-in"],
+    ["a model the sign-in lists", "grok-4.7", [key("a", true)], "sign-in"],
+    ["the sign-in's model by its full name", "xai/grok-4.7", [key("a", true)], "sign-in"],
+    ["an OpenRouter model and one key", "vendor/model", [key("a", true)], "a"],
+    ["an OpenRouter model and a default key", "openrouter/vendor/model", [key("a", false), key("b", true)], "b"],
+    ["an OpenRouter model and two keys, no default", "vendor/model", [key("a", false), key("b", false)], undefined],
+    ["an OpenRouter model and no saved key", "vendor/model", [], "sign-in"],
+  ])("fills a target naming %s", (_case, providerModelId, keys, filled) => {
+    const row = grokBuild(keys);
+    const target = { harness: "grok-build", ...(providerModelId ? { providerModelId } : {}) };
+
+    expect(withSatisfyingCredential(row, target).credentialId).toBe(filled);
+    expect(needsKeyPick(row, target)).toBe(filled === undefined);
+  });
+
+  it("keeps a grok model on the sign-in while the sign-in's list is missing", () => {
+    const row = grokBuild([key("a", true)], []);
+    const target = { harness: "grok-build", providerModelId: "grok-4.7" };
+
+    expect(withSatisfyingCredential(row, target).credentialId).toBe("sign-in");
+  });
+
+  it("keeps a credential a stored target already names", () => {
+    const target = { harness: "grok-build", providerModelId: "vendor/model", credentialId: "b" };
+    const row = grokBuild([key("a", true), key("b", false)]);
+
+    expect(withSatisfyingCredential(row, target)).toEqual(target);
+    expect(needsKeyPick(row, target)).toBe(false);
   });
 });
 

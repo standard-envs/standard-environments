@@ -783,6 +783,32 @@ describe("runTargetRefusal when the roster requires a credential choice (2026-09
     );
   });
 
+  it("asks for a key when an OpenRouter model beside a sign-in has two with no default", () => {
+    /** One saved key's choice, its list not read. */
+    const key = (credentialId: string) => ({
+      credentialId,
+      provider: "openrouter",
+      kind: "api_key" as const,
+      source: "byo_api_key" as const,
+      label: credentialId,
+      preferred: false,
+      modelCatalog: { state: "runtime_default" as const, choices: [] },
+    });
+    const row = agent({
+      name: "grok-build",
+      credentialProvider: "xai",
+      credentialKinds: ["oauth_subscription"],
+      satisfyingCredentialId: "sign-in",
+      satisfyingCredentialSource: "byo_oauth",
+      modelCatalog: { state: "credential_derived", choices: ["grok-4.7"] },
+      credentialChoices: [key("cred-1"), key("cred-2")],
+    });
+
+    expect(runTargetRefusal([row], [{ harness: "grok-build", providerModelId: "vendor/model" }])).toBe(
+      "Choose a credential for grok-build.",
+    );
+  });
+
   it("accepts the target once one of the offered credentials is on it", () => {
     expect(
       runTargetRefusal([ambiguous], [

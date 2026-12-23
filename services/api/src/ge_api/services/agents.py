@@ -284,6 +284,28 @@ def _credential_choice(
     )
 
 
+def _openrouter_key_choices(
+    definition: NativeAgentDefinition,
+    keys: Sequence[UserCredential],
+    catalog: ModelCatalog | None,
+    *,
+    preferred: UserCredential | None,
+    listed: frozenset[UUID],
+) -> list[AgentCredentialChoiceRead]:
+    """OpenRouter keys as choices; only the `listed` ids carry the routed models."""
+    routed = _openrouter_compatible(definition, catalog) if listed else []
+    return [
+        _credential_choice(
+            key,
+            _live_catalog(catalog, routed)
+            if catalog is not None and key.credential_id in listed
+            else _deferred_catalog(definition),
+            preferred=key is preferred,
+        )
+        for key in _offered_credentials(keys, None)
+    ]
+
+
 async def _native_catalog_for(
     selected: UserCredential,
     *,
@@ -596,6 +618,11 @@ async def list_agent_roster(
             if credential_health(credential) in RUNNABLE_HEALTH
         ]
         runnable_selected = preferred_credential(runnable)
+        # STA-1482: the CLI's own sign-in leads saved OpenRouter keys.
+        own_sign_in = (
+            runnable_selected is not None
+            and runnable_selected.kind is CredentialKind.OAUTH_SUBSCRIPTION
+        )
         # Other providers are available by explicit choice only.
         if definition.error is None and (
             plugin_gateway_channel(definition.name, proxy=True)
@@ -805,7 +832,7 @@ async def list_agent_roster(
         elif harness_is_credentialless(definition.name):
             state = AgentAvailability.AVAILABLE
             reason = None
-        elif compatible_models:
+        elif compatible_models and not own_sign_in:
             assert openrouter_catalog is not None
             provider = CredentialProvider.OPENROUTER
             model_catalog = _live_catalog(openrouter_catalog, compatible_models)
@@ -827,7 +854,7 @@ async def list_agent_roster(
                     "OpenRouter model metadata is stale and remains visible only; "
                     "refresh it before selection."
                 )
-        elif openrouter_path and openrouter_candidates:
+        elif openrouter_path and openrouter_candidates and not own_sign_in:
             provider = CredentialProvider.OPENROUTER
             if openrouter_catalog is not None:
                 model_catalog = _live_catalog(openrouter_catalog, [])
@@ -843,12 +870,8 @@ async def list_agent_roster(
                         else openrouter_catalog.freshness.value
                     )
                     reason = f"OpenRouter catalog unavailable ({reason_value})."
-            elif openrouter_runnable and (
-                routed := _openrouter_compatible(
-                    definition,
-                    platform_openrouter_catalog,
-                    include_models=include_models,
-                )
+            elif openrouter_runnable and _openrouter_compatible(
+                definition, platform_openrouter_catalog, include_models=False
             ):
                 # Several usable keys, no default: the caller picks one; the
                 # choices carry the public catalog (Devin, PR 379 r5).
@@ -856,18 +879,13 @@ async def list_agent_roster(
                 reason = None
                 credential_choice_required = True
                 # A harness that signs in elsewhere has no choice for these yet.
-                assert platform_openrouter_catalog is not None
-                credential_choices += [
-                    _credential_choice(
-                        key,
-                        _live_catalog(platform_openrouter_catalog, routed)
-                        if include_models and key.credential_id in credential_ids
-                        else _deferred_catalog(definition),
-                        preferred=False,
-                    )
-                    for key in _offered_credentials(openrouter_runnable, None)
-                    if key not in offered
-                ]
+                credential_choices += _openrouter_key_choices(
+                    definition,
+                    [key for key in openrouter_runnable if key not in offered],
+                    platform_openrouter_catalog,
+                    preferred=None,
+                    listed=credential_ids if include_models else frozenset(),
+                )
             elif openrouter_runnable:
                 reason = (
                     "More than one usable openrouter credential and no default; "
@@ -922,6 +940,18 @@ async def list_agent_roster(
                 harness_version=harness_version,
             )
             model_choices = list(model_catalog.choices)
+            if own_sign_in and openrouter_path:
+                # The keys stay choices; the default or only one is marked.
+                listed = credential_ids | {
+                    key.credential_id for key in (openrouter_selected,) if key
+                }
+                credential_choices += _openrouter_key_choices(
+                    definition,
+                    openrouter_runnable,
+                    public_openrouter,
+                    preferred=openrouter_selected,
+                    listed=listed if include_models else frozenset(),
+                )
         elif runnable:
             # Several usable credentials and no default: the agent is runnable,
             # the caller picks the credential; nothing is selected for them.

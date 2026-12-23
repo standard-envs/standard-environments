@@ -61,6 +61,7 @@ import {
   studioLoadNotices,
   selectorVerdictsWithCatalog,
   studioLoadRefusal,
+  needsKeyPick,
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
 import { cardRow, cardRowKey, rowKeyOf, listingStalledMessage } from "@/lib/harness-versions";
@@ -425,7 +426,8 @@ export function runTargetRefusal(
       rosterAgent,
       target.gateway ? undefined : target.credentialId,
     );
-    if (agent.credentialChoiceRequired && !target.gateway && !target.credentialId) {
+    const pickOwed = agent.credentialChoiceRequired || needsKeyPick(agent, target);
+    if (pickOwed && !target.gateway && !target.credentialId) {
       return `Choose a credential for ${agent.name}.`;
     }
     const byokProvider = missingOwnKeyProvider(agent, target);

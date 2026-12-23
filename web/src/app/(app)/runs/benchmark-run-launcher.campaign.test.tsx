@@ -522,3 +522,166 @@ describe("a start's launcher", () => {
     expect(screen.getByRole("button", { name: "Run immediately" }).parentElement).toBe(launch.parentElement);
   });
 });
+
+describe("grok-build with a default xAI sign-in beside saved keys (STA-1482)", () => {
+  const SIGN_IN_ID = "ac335f31-58df-4c91-b841-69373acf9814";
+  const OTHER_KEY_ID = "0f8d5f86-9d8a-4f53-9d0e-1d6f7b0b5a11";
+
+  /** One saved key's choice with its list; `preferred` marks the default or only key. */
+  function keyChoice(credentialId: string, preferred: boolean) {
+    return {
+      credentialId,
+      provider: "openrouter",
+      kind: "api_key" as const,
+      source: "byo_api_key" as const,
+      label: credentialId,
+      preferred,
+      modelCatalog: rosterRow().modelCatalog,
+    };
+  }
+
+  /** The row as the server sends it: the sign-in picked, the saved keys as choices. */
+  function grokRow(keys: ReturnType<typeof keyChoice>[]): AgentRosterEntry {
+    const served = rosterRow().modelCatalog;
+    const listed = {
+      ...served,
+      choices: ["xai/grok-4.7"],
+      userListed: true,
+      providerTotal: 1,
+      models: [{ ...served.models![0]!, providerModelId: "grok-4.7", harborModelName: "xai/grok-4.7" }],
+    };
+    return rosterRow({
+      name: "grok-build",
+      credentialProvider: "xai",
+      credentialKinds: ["oauth_subscription"],
+      satisfyingCredentialId: SIGN_IN_ID,
+      satisfyingCredentialSource: "byo_oauth",
+      modelCatalog: listed,
+      credentialChoices: [
+        {
+          credentialId: SIGN_IN_ID,
+          provider: "xai",
+          kind: "oauth_subscription",
+          source: "byo_oauth",
+          label: "xAI sign-in",
+          preferred: true,
+          modelCatalog: listed,
+        },
+        ...keys,
+      ],
+    });
+  }
+
+  beforeEach(() => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+      credential(CREDENTIAL_ID, "openrouter"),
+      credential(OTHER_KEY_ID, "openrouter", { isDefault: false }),
+      credential(SIGN_IN_ID, "xai", { kind: "oauth_subscription", credentialSource: "byo_oauth" }),
+    ]);
+    vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh",
+    });
+  });
+
+  /** Render the launcher over this row; return its route select, Join button and submit. */
+  async function card(row: AgentRosterEntry, setup: CampaignSetup | null) {
+    stubAgentRoster({ items: [row], total: 1, limit: 100, offset: 0 });
+    const submit = renderCampaign(setup);
+    const route = await screen.findByRole("combobox", { name: "grok-build route" });
+    const join = screen.getByRole("button", { name: "Join campaign" });
+    return { submit, route, join };
+  }
+
+  /** Keep these targets as this tab's last campaign start, lane chosen. */
+  function keep(targets: LaunchDraft["targets"]) {
+    writeLaunchDraft(launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "campaign"), {
+      targets, rounds: 1, maxConcurrency: null, useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1,
+      runLane: "docker", judge: { backend: "", model: "", effort: "", credentialId: "" },
+    });
+  }
+
+  /** Click Join and return the targets and credential the launch carried. */
+  async function sent(join: HTMLElement, submit: ReturnType<typeof renderCampaign>) {
+    await waitFor(() => expect(join).toBeEnabled());
+    await userEvent.setup().click(join);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    return (submit.mock.calls[0] as unknown[])[0];
+  }
+
+  it("joins a campaign locked on an OpenRouter model with the saved key", async () => {
+    const { submit, route, join } = await card(grokRow([keyChoice(CREDENTIAL_ID, true)]), {
+      ...SETUP,
+      harness: "grok-build",
+    });
+
+    await waitFor(() => expect(route).toHaveValue(CREDENTIAL_ID));
+    expect(await sent(join, submit)).toMatchObject({
+      targets: [{ harness: "grok-build", providerModelId: "vendor/model" }],
+      credentialId: CREDENTIAL_ID,
+    });
+  });
+
+  it("reopens a kept OpenRouter model on the default key, not the sign-in", async () => {
+    keep([{ harness: "grok-build", providerModelId: "vendor/other" }]);
+    const keys = [keyChoice(CREDENTIAL_ID, true), keyChoice(OTHER_KEY_ID, false)];
+    const { submit, route, join } = await card(grokRow(keys), null);
+
+    await waitFor(() => expect(route).toHaveValue(CREDENTIAL_ID));
+    expect(await sent(join, submit)).toMatchObject({
+      targets: [{ harness: "grok-build", providerModelId: "vendor/other" }],
+      credentialId: CREDENTIAL_ID,
+    });
+  });
+
+  it("keeps the card, and its keys, when the sign-in's list has failed", async () => {
+    const row = grokRow([keyChoice(CREDENTIAL_ID, true)]);
+    const failed = {
+      ...row.modelCatalog, choices: [], models: [], providerTotal: 0,
+      freshness: "unavailable" as const, reason: "listing_timed_out" as const,
+    };
+    const signIn = { ...row.credentialChoices![0]!, modelCatalog: failed };
+    keep([]);
+    stubAgentRoster({
+      items: [{
+        ...row, modelCatalog: failed, credentialChoices: [signIn, row.credentialChoices![1]!],
+        // As served: grok-build also holds a gateway proof, which must not take a card with no model.
+        routing: { ...row.routing, gatewaySmokeProven: true, gatewaySmokeModel: "openrouter/vendor/proof" },
+      }],
+      total: 1, limit: 100, offset: 0,
+    });
+    renderCampaign(null);
+    await userEvent.setup().selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "grok-build");
+
+    const route = await screen.findByRole("combobox", { name: "grok-build route" });
+    expect(route).toHaveValue(SIGN_IN_ID);
+    expect(within(route).getByRole("option", { name: /OpenRouter/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Join campaign" })).toBeDisabled();
+  });
+
+  it("asks which key when two have no default", async () => {
+    const keys = [keyChoice(CREDENTIAL_ID, false), keyChoice(OTHER_KEY_ID, false)];
+    const { submit, route, join } = await card(grokRow(keys), { ...SETUP, harness: "grok-build" });
+
+    await waitFor(() => expect(route).toHaveDisplayValue("choose a credential…"));
+    expect(join).toBeDisabled();
+    await userEvent.setup().selectOptions(route, OTHER_KEY_ID);
+    expect(await sent(join, submit)).toMatchObject({ credentialId: OTHER_KEY_ID });
+  });
+
+  it("starts a new card on the sign-in", async () => {
+    keep([]);
+    stubAgentRoster({ items: [grokRow([keyChoice(CREDENTIAL_ID, true)])], total: 1, limit: 100, offset: 0 });
+    const submit = renderCampaign(null);
+    await userEvent.setup().selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "grok-build");
+    const route = await screen.findByRole("combobox", { name: "grok-build route" });
+    const join = screen.getByRole("button", { name: "Join campaign" });
+
+    await waitFor(() => expect(route).toHaveValue(SIGN_IN_ID));
+    expect(await sent(join, submit)).toMatchObject({
+      agents: ["grok-build"],
+      models: ["xai/grok-4.7"],
+      credentialId: SIGN_IN_ID,
+    });
+  });
+});
