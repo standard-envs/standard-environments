@@ -29,6 +29,7 @@ export function TrialAnalysisControl({
   revealLinkedReport,
   shown,
   onShow,
+  analysisRunning,
 }: {
   trialId: string;
   devUserId: string;
@@ -41,6 +42,8 @@ export function TrialAnalysisControl({
   shown?: boolean;
   /** Called when this control opens its panel, so the owner can hide the others. */
   onShow?: () => void;
+  /** A run list's answer: an attempt is pending or running. Without one the control reads at once. */
+  analysisRunning?: boolean;
 }) {
   const cache = useQueryClient();
   const search = useSyncExternalStore(
@@ -71,7 +74,13 @@ export function TrialAnalysisControl({
   const latest = useQuery({
     queryKey: key,
     queryFn: () => fetchTrialAnalysis(trialId),
+    // A trial listed as idle is read once opened; an attempt read as running stays followed.
+    // Review (STA-1495), accepted: an idle row subscribes to nothing, so one started elsewhere
+    // after the list loaded leaves it reading "Analyze", and that click returns it.
+    enabled: (query) => analysisRunning !== false || expanded !== null || Boolean(restoredId) || active(query.state.data),
   });
+  // The list's answer labels the button until the read lands; a refused read reads "Analyze".
+  const running = latest.data === undefined ? analysisRunning === true && !latest.isError : active(latest.data);
   const selected = useQuery({
     queryKey: [...key, selectedId],
     queryFn: () => fetchTrialAnalysisAttempt(trialId, selectedId!),
@@ -114,7 +123,9 @@ export function TrialAnalysisControl({
         ...(selectedCredentialId ? { credentialId: selectedCredentialId } : {}),
         ...(analysisModel ? { model: analysisModel } : {}),
       }),
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
+      // A click can start the latest read beside the launch; its older answer must not replace this.
+      await cache.cancelQueries({ queryKey: key, exact: true });
       cache.setQueryData(key, result);
       cache.invalidateQueries({ queryKey: [...key, "history"] });
       select(result.jobId);
@@ -278,7 +289,7 @@ export function TrialAnalysisControl({
           disabled={launch.isPending}
           onClick={analyze}
         >
-          {active(latest.data) ? "Analyzing…" : "Analyze"}
+          {running ? "Analyzing…" : "Analyze"}
         </Button>
         <button
           className="text-[11px] text-muted underline"

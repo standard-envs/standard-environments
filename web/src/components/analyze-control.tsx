@@ -122,7 +122,7 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
 
 /** An Analyze button for one target that also links its newest analysis, following
  *  its `analysis:` changes while it is queued or running, with Cancel beside it. */
-export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, launchable = true, docsTarget, onView, onLaunched, picked, onPick }: {
+export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, launchable = true, docsTarget, onView, onLaunched, picked, onPick, historyRefused }: {
   target: AnalysisTarget;
   label?: string;
   /** The documentation target this control anchors; it is hidden while it draws nothing. */
@@ -137,25 +137,30 @@ export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, l
   picked?: string;
   /** Chooses one of the target's ready analyses to view, newest by default. */
   onPick?: (analysisId: string) => void;
+  /** A list already says the history read would be refused: none is sent and none cached is shown. */
+  historyRefused?: boolean;
 }) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
   const key = analysesKey(identity.userId, target);
   const analyses = useQuery({
     ...analysesQuery(identity.userId, target),
+    enabled: !historyRefused,
     staleTime: 0,
     // Review (PR 817/819, raised five times), shown edge-case: a jobs list holds every analysis
     // naming these jobs, so only fifty newer ones of larger sets can push this target's past its
     // 50 rows, and a duplicate launch is still returned server-side as the running one.
     select: (entries: Analysis[]) => entries.filter((entry) => analyzedTarget(entry, target)),
   });
-  const newest = analyses.data?.[0];
+  // A disabled read still hands back what it cached, so a refusal drops it here.
+  const listed = historyRefused ? undefined : analyses.data;
+  const newest = listed?.[0];
   // A queued analysis re-reads the list when its run is filed; that write notifies its `analysis:` subject.
   useLiveSubjects([newest?.status === "queued" && liveSubject.analysis(newest.analysisId)], key);
   // A newer launch that failed or still runs does not hide the last report.
-  const report = analyses.data?.find((entry) => entry.status === "ready");
+  const report = listed?.find((entry) => entry.status === "ready");
   // The picker offers only hosted run-analysis reports, the ones the in-place view renders.
-  const ready = analyses.data?.filter((entry) => entry.status === "ready" && entry.agent != null && entry.producer.startsWith("run-analysis@")) ?? [];
+  const ready = listed?.filter((entry) => entry.status === "ready" && entry.agent != null && entry.producer.startsWith("run-analysis@")) ?? [];
   const shown = ready.some((entry) => entry.analysisId === picked) ? picked! : ready[0]?.analysisId;
 
   return (

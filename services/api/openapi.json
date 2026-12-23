@@ -33712,6 +33712,28 @@
               }
             ]
           },
+          "analysis_history_readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis History Readable"
+          },
+          "analysis_running": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Running"
+          },
           "artifacts_digest": {
             "anyOf": [
               {
@@ -33980,6 +34002,16 @@
               }
             ],
             "title": "Job Id"
+          },
+          "job_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "judge": {
             "anyOf": [
@@ -35005,6 +35037,28 @@
               }
             ]
           },
+          "analysis_history_readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis History Readable"
+          },
+          "analysis_running": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Running"
+          },
           "artifacts_digest": {
             "anyOf": [
               {
@@ -35184,6 +35238,16 @@
               }
             ],
             "title": "Job Id"
+          },
+          "job_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "judge": {
             "anyOf": [

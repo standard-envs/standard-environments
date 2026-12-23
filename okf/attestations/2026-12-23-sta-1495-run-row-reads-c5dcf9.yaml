@@ -1,0 +1,84 @@
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:24.515983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. No hits. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. Not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:24.515983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. No hits. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. Not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:24.515983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. No hits. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. Not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:24.515983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. No hits. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. Not re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:24.515983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. No hits. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. Not re-read."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:24.515983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. No hits. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. Not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:24.515983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. No hits. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. Not re-read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:24.515983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. No hits. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. Not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:27.317531Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. No hits; also read the subject table and the useLiveSubjects paragraph under Browser. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. A running job's row follows job:<id> through that hook. The rest was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:29.427755Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. Hits are an old stamp on TrialRunAnalyze, trial analysis credentials and naming, and other TrialRead and TrialDetail fields; none describes run-row reads. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. The rest was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:32.380333Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. Read the GET /trials?task_id= passage on versions, still true; other hits are the trial-analysis job table, download metering and TrialDetail.readable_job_id. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. The rest was not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:34.840118Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. The one hit is TrialDetail.agent_phase_folder, unchanged. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. The rest was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T16:18:37.054084Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. Hits are its sources entry for task-sections.tsx and trial analysis privacy; the diff changes no Task QA control. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. The rest was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T17:20:19.637501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because ge-analyze-implementation.md changed. Searched this note for task page, AnalyzeControl, GET /trials, history read, readable_history_jobs, by-jobs, job_status, Launch is offered and run row: one hit (the board does not use AnalyzeControl), read with the lines around it and still true. Rest not re-read."

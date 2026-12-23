@@ -1736,6 +1736,12 @@ export interface TaskRun {
   readonly jobId?: string | null;
   /** Who launched the run; GE analyze launches only for them or an admin. */
   readonly submittedBy?: string | null;
+  /** The run's job status, for a viewer who may read the job; null where the list does not say. */
+  readonly jobStatus?: string | null;
+  /** Whether a Harbor analysis of the trial is pending or running; null where the list does not say. */
+  readonly analysisRunning?: boolean | null;
+  /** False where the list says the job's analysis history would be refused. */
+  readonly analysisHistoryReadable?: boolean | null;
   /** The route that reads this run's trajectory. */
   readonly href: string;
 }
@@ -1854,6 +1860,9 @@ function taskRunFromTrial(trial: z.infer<typeof trialWireSchema>): TaskRun {
     humanPreference: humanPreferenceFromWire(trial.human_preference),
     jobId: trial.job_id,
     submittedBy: trial.submitted_by,
+    jobStatus: trial.job_status,
+    analysisRunning: trial.analysis_running,
+    analysisHistoryReadable: trial.analysis_history_readable,
     stepCount: null,
     toolCallCount: null,
     durationMs: millisBetween(trial.started_at, trial.finished_at),

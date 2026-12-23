@@ -222,9 +222,14 @@ def target_owner_only(
 
 
 async def readable_history_jobs(
-    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal
+    session: AsyncSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    *,
+    refuse: bool = True,
 ) -> list[UUID]:
-    """Check history access without loading submissions or their relations."""
+    """Check history access without loading submissions or their relations.
+    Without *refuse*, answer the jobs it admits, for a list that asks before reading."""
     from ge_api.services.visibility import job_owned
 
     ids = uuid_array(spec.job_ids)
@@ -242,6 +247,8 @@ async def readable_history_jobs(
             )
         )
     )
+    if not refuse:
+        return [job_id for job_id in spec.job_ids if job_id in found]
     _require_jobs(spec, found)
     await _check_trials(session, spec)
     return list(spec.job_ids)

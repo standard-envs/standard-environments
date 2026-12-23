@@ -76,6 +76,7 @@ from ge_api.schemas import (
     UserCredentialRead,
 )
 from ge_api.services import transcript_projection
+from ge_api.services.analyses import readable_history_jobs, target_spec
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -190,6 +191,7 @@ from ge_core.live_trajectory import (
 from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 
 router = APIRouter(prefix="/trials", tags=["trials"])
@@ -796,6 +798,33 @@ def _sse(event: str, data: dict[str, Any], *, event_id: int | None = None) -> st
     return f"{prefix}event: {event}\ndata: {payload}\n\n"
 
 
+async def _mark_running_analyses(session: DbSession, reads: list[TrialRead]) -> None:
+    """Say on each analyzable row whether its newest attempt is pending or running."""
+    if not reads:
+        return
+    # The attempt `GET /trials/{id}/analysis` reads, so the list answers as it would.
+    newest = (
+        sa.select(TrialAnalysis.source_trial_id, TrialAnalysis.job_id)
+        .where(TrialAnalysis.source_trial_id.in_([read.trial_id for read in reads]))
+        .distinct(TrialAnalysis.source_trial_id)
+        .order_by(
+            TrialAnalysis.source_trial_id,
+            TrialAnalysis.created_at.desc(),
+            TrialAnalysis.job_id.desc(),
+        )
+        .subquery()
+    )
+    running = set(
+        await session.scalars(
+            sa.select(newest.c.source_trial_id)
+            .join(JobSubmission, JobSubmission.job_id == newest.c.job_id)
+            .where(JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)))
+        )
+    )
+    for read in reads:
+        read.analysis_running = read.trial_id in running
+
+
 @router.get("", response_model=Page[TrialRead], summary="Search trials")
 async def list_trials(
     principal: CurrentUser,
@@ -913,15 +942,36 @@ async def list_trials(
         session, [row.task_id for row in rows if row.task_id]
     )
     source_job_ids = {row.job_id for row in rows if row.job_id is not None}
-    retained_job_ids = set(
-        await session.scalars(
-            sa.select(JobSubmission.job_id).where(
-                JobSubmission.job_id.in_(source_job_ids),
-                JobSubmission.output_dir.is_not(None),
-                JobSubmission.purged_at.is_(None),
-            )
+    # The page's jobs in one read; status is selected by `GET /jobs/{id}`'s own rule.
+    jobs = {
+        job_id: (retained, job_status)
+        for job_id, retained, job_status in await session.execute(
+            sa.select(
+                JobSubmission.job_id,
+                sa.and_(
+                    JobSubmission.output_dir.is_not(None),
+                    JobSubmission.purged_at.is_(None),
+                ),
+                sa.case(
+                    (
+                        job_readable_to(principal, source_job_ids, board=True),
+                        JobSubmission.status,
+                    )
+                ),
+            ).where(JobSubmission.job_id.in_(source_job_ids))
         )
-    )
+    }
+    # The history read's own function, once for the page; no jobs name no target.
+    # Review (STA-1495), shown needed: redacted and unfinished rows mount GE analyze
+    # too, and theirs is the refused read this spares, so every row's job is asked.
+    history_job_ids: set[UUID] = set()
+    if source_job_ids:
+        target = target_spec(
+            round_id=None, group_id=None, job_ids=list(source_job_ids), max_jobs=None
+        )
+        history_job_ids = set(
+            await readable_history_jobs(session, target, principal, refuse=False)
+        )
     judge_by_job_id = await judge_selectors_for_jobs(session, source_job_ids)
     preferences = await trial_preferences(
         session, principal, [(row.trial_id, row.job_id) for row in rows]
@@ -932,11 +982,12 @@ async def list_trials(
     items: list[TrialRead] = []
     for row in rows:
         read = trial_read(row, principal, scored=row.trial_id in scored)
+        retained, read.job_status = jobs.get(row.job_id, (False, None))
         read.can_analyze = (
-            not read.redacted
-            and row.finished_at is not None
-            and row.job_id in retained_job_ids
+            not read.redacted and row.finished_at is not None and retained
         )
+        if row.job_id is not None:
+            read.analysis_history_readable = row.job_id in history_job_ids
         reward_dimension, reward = summaries.get(row.trial_id, (None, None))
         apply_trial_grade_summary(
             read,
@@ -949,6 +1000,7 @@ async def list_trials(
         read.judge = judge_by_job_id.get(row.job_id) if row.job_id else None
         read.human_preference = preferences.get(row.trial_id)
         items.append(read)
+    await _mark_running_analyses(session, [read for read in items if read.can_analyze])
     return Page(items=items, total=total or 0, limit=limit, offset=offset)
 
 

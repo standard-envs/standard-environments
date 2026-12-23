@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from fastapi import HTTPException
 from row_shape_support import (
     DIGEST,
@@ -19,8 +20,10 @@ from row_shape_support import (
     scored_reward,
     unset_required,
 )
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -29,6 +32,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_api.db.tables.jobs import HARBOR_RUN_KIND
 from ge_api.routers import trials as trial_routes
 from ge_api.schemas import (
     HumanPreferenceRead,
@@ -37,8 +41,15 @@ from ge_api.schemas import (
     TrialRewardRead,
 )
 from ge_api.services import trial_projection as projection
+from ge_api.services.analyses import (
+    MAX_ANALYSIS_JOBS,
+    AnalysisTargetMissing,
+    readable_history_jobs,
+    target_spec,
+)
 from ge_api.services.evaluation_config import UnrecordedReason
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
+from ge_api.services.visibility import job_owned, job_readable_to, shared_job
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
     ATTEMPT_FAILURE_KEY,
@@ -50,6 +61,7 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 STRANGER = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
@@ -842,3 +854,222 @@ async def test_team_detail_recomputes_pass_with_current_reward() -> None:
         0.0,
         False,
     )
+
+
+async def _listed(
+    monkeypatch: pytest.MonkeyPatch,
+    viewer: Principal,
+    trials: list[Trial],
+    jobs: list[tuple[Any, ...]],
+    running: tuple[UUID, ...] = (),
+    history: tuple[UUID, ...] = (),
+) -> tuple[list[Any], Any]:
+    """`GET /trials` over *trials*; *jobs* are its job read's rows."""
+    for name, answer in (
+        ("trial_reward_summaries", {}),
+        ("family_versions", {}),
+        ("judge_selectors_for_jobs", {}),
+        ("trial_preferences", {}),
+        ("leaderboard_counted_trial_ids", set()),
+    ):
+        monkeypatch.setattr(trial_routes, name, AsyncMock(return_value=answer))
+    session = _session(
+        scalar=(len(trials),),
+        scalars=(trials, list(history), list(running)),
+        execute=([], jobs),
+    )
+    settings = cast(Any, SimpleNamespace(max_page_size=50))
+    page = await trial_routes.list_trials(viewer, session, settings)
+    return page.items, session
+
+
+async def test_the_list_says_each_rows_job_status_and_whether_an_analysis_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One list read says what each row's two follow-up reads would have."""
+    busy, idle = _trial(), _trial()
+    jobs = [
+        (busy.job_id, True, RunStatus.SUCCEEDED),
+        (idle.job_id, True, RunStatus.RUNNING),
+    ]
+    items, session = await _listed(
+        monkeypatch, OWNER, [busy, idle], jobs, running=(busy.trial_id,)
+    )
+    assert [(read.job_status, read.analysis_running) for read in items] == [
+        (RunStatus.SUCCEEDED, True),
+        (RunStatus.RUNNING, False),
+    ]
+    asked = session.scalars.await_args_list[2].args[0].compile()
+    assert [RunStatus.PENDING, RunStatus.RUNNING] in asked.params.values()
+
+
+async def test_the_list_judges_running_by_the_attempt_the_row_would_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An older attempt still running behind a newer one does not label the row."""
+    trial = _trial()
+    jobs = [(trial.job_id, True, RunStatus.SUCCEEDED)]
+    _, session = await _listed(monkeypatch, OWNER, [trial], jobs)
+    text, _ = _sql(session.scalars.await_args_list[2].args[0])
+    asked = " ".join(text.split())
+    assert "DISTINCT ON (trial_analyses.source_trial_id)" in asked
+    assert (
+        "ORDER BY trial_analyses.source_trial_id, trial_analyses.created_at DESC, "
+        "trial_analyses.job_id DESC" in asked
+    )
+
+
+async def test_an_admin_reads_neither_row_field_on_a_private_trial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Private skill evidence: no job status, and no analysis is asked about."""
+    private = _trial(owner_only=True)
+    items, session = await _listed(
+        monkeypatch, ADMIN, [private], [(private.job_id, True, None)]
+    )
+    assert (items[0].can_analyze, items[0].job_status, items[0].analysis_running) == (
+        False,
+        None,
+        None,
+    )
+    # The rows and the history rule, and no question about a running analysis.
+    assert session.scalars.await_count == 2
+
+
+async def test_a_row_in_an_unreadable_job_says_only_whether_an_analysis_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A viewer's trial in a job they may not read still says its analysis state."""
+    trial = _trial()
+    items, _ = await _listed(
+        monkeypatch,
+        OWNER,
+        [trial],
+        [(trial.job_id, True, None)],
+        running=(trial.trial_id,),
+    )
+    assert (items[0].can_analyze, items[0].job_status, items[0].analysis_running) == (
+        True,
+        None,
+        True,
+    )
+
+
+async def test_the_list_says_whether_each_rows_history_read_would_be_served(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One call to the history read's own function answers every row of the page."""
+    mine, theirs = _trial(), _trial()
+    asked = AsyncMock(wraps=trial_routes.readable_history_jobs)
+    monkeypatch.setattr(trial_routes, "readable_history_jobs", asked)
+    jobs = [(trial.job_id, True, None) for trial in (mine, theirs)]
+    items, _ = await _listed(
+        monkeypatch, OWNER, [mine, theirs], jobs, history=(mine.job_id,)
+    )
+    assert [read.analysis_history_readable for read in items] == [True, False]
+    (call,) = asked.await_args_list
+    assert set(call.args[1].job_ids) == {mine.job_id, theirs.job_id}
+    assert (call.args[2], call.kwargs) == (OWNER, {"refuse": False})
+
+
+async def test_the_history_read_still_refuses_a_target_with_one_unreadable_job() -> (
+    None
+):
+    """Asking without refusing is the list's alone; the read still names the job."""
+    readable, unreadable = uuid4(), uuid4()
+    session = _session(scalars=([readable], [readable]))
+    spec = target_spec(round_id=None, group_id=None, job_ids=[readable, unreadable])
+    with pytest.raises(AnalysisTargetMissing, match=str(unreadable)):
+        await readable_history_jobs(session, spec, OWNER)
+    assert await readable_history_jobs(session, spec, OWNER, refuse=False) == [readable]
+
+
+def _sql(clause: Any) -> tuple[str, dict[str, Any]]:
+    """A predicate's Postgres text and the values bound to it."""
+    compiled = clause.compile(dialect=postgresql.dialect())
+    return str(compiled), compiled.params
+
+
+@pytest.mark.parametrize("viewer", [OWNER, STRANGER, ADMIN])
+async def test_the_list_answers_job_status_by_the_job_routes_own_rule(
+    monkeypatch: pytest.MonkeyPatch, viewer: Principal
+) -> None:
+    """A status is selected exactly where `GET /jobs/{id}` would serve this viewer."""
+    trial = _trial()
+    _, session = await _listed(
+        monkeypatch, viewer, [trial], [(trial.job_id, True, None)]
+    )
+    status = session.execute.await_args_list[1].args[0].selected_columns[2]
+    ((when, then),) = status.whens
+    rule = job_readable_to(viewer, {trial.job_id}, board=True)
+    assert _sql(when.element) == _sql(rule)
+    assert str(then) == "job_submissions.status"
+
+
+async def test_a_listed_run_whose_output_is_gone_offers_no_analysis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Purged or never stored output: no control, and no analysis is asked about."""
+    trial = _trial()
+    items, session = await _listed(
+        monkeypatch, OWNER, [trial], [(trial.job_id, False, RunStatus.SUCCEEDED)]
+    )
+    assert (items[0].can_analyze, items[0].analysis_running) == (False, None)
+    kept, _ = _sql(session.execute.await_args_list[1].args[0].selected_columns[1])
+    assert "output_dir IS NOT NULL" in kept and "purged_at IS NULL" in kept
+
+
+async def test_a_listed_row_with_no_job_says_nothing_and_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No job: no status, analysis or history answer, and the history rule rests."""
+    asked = AsyncMock()
+    monkeypatch.setattr(trial_routes, "readable_history_jobs", asked)
+    items, _ = await _listed(monkeypatch, OWNER, [_trial(job_id=None)], [])
+    read = items[0]
+    assert (read.job_status, read.analysis_running) == (None, None)
+    assert read.analysis_history_readable is None
+    asked.assert_not_awaited()
+
+
+async def test_a_listed_run_still_running_offers_no_analysis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unfinished trial has nothing to analyze, though its output is already kept."""
+    trial = _trial(finished_at=None)
+    jobs = [(trial.job_id, True, RunStatus.RUNNING)]
+    items, _ = await _listed(monkeypatch, OWNER, [trial], jobs)
+    assert (items[0].can_analyze, items[0].analysis_running) == (False, None)
+
+
+async def test_a_page_with_more_jobs_than_one_launch_may_name_is_answered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every job of the page is asked about, past the most one launch may name."""
+    trials = [_trial() for _ in range(MAX_ANALYSIS_JOBS + 1)]
+    jobs = [(trial.job_id, True, None) for trial in trials]
+    items, _ = await _listed(
+        monkeypatch, OWNER, trials, jobs, history=(trials[-1].job_id,)
+    )
+    assert items[-1].analysis_history_readable is True
+
+
+async def test_the_history_read_admits_a_harbor_run_owned_or_shared() -> None:
+    """The one query behind the list's history answer: run kind, then owner or share."""
+    job_id = uuid4()
+    session = _session(scalars=([job_id],))
+    spec = target_spec(round_id=None, group_id=None, job_ids=[job_id])
+    await readable_history_jobs(session, spec, STRANGER, refuse=False)
+    ids = uuid_array([job_id])
+    shared = shared_job(
+        STRANGER,
+        JobSubmission.job_id,
+        candidate_job_ids=sa.select(sa.func.unnest(ids)),
+    )
+    admitted = sa.and_(
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        JobSubmission.job_id == sa.any_(ids),
+        sa.or_(job_owned(STRANGER), shared),
+    )
+    asked = session.scalars.await_args.args[0].whereclause
+    assert _sql(asked) == _sql(admitted)

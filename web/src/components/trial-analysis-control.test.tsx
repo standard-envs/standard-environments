@@ -1,9 +1,11 @@
-import { render, waitFor } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import * as trialStream from "@/data/trial-stream";
-import { installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 /** A running analysis as `GET /trials/{id}/analysis` maps it; its status is its job's. */
 const running: trialStream.TrialAnalysis = {
@@ -11,7 +13,7 @@ const running: trialStream.TrialAnalysis = {
   agent: "codex", model: "gpt", report: null, error: null,
 };
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 
 it("waits on a running analysis's job, whose status the control shows", async () => {
   installFakeEventSource();
@@ -20,4 +22,86 @@ it("waits on a running analysis's job, whose status the control shows", async ()
   render(<TrialAnalysisControl trialId="trial-1" devUserId="me" agent="codex" model="gpt" />, { wrapper: Wrapper });
   await waitFor(() => expect(streamSubjects()).toContain("trial:trial-1"));
   expect(streamSubjects()).toContain("job:analysis-job");
+});
+
+/** A row's control, as the task page renders it with the run list's answer. */
+function row(analysisRunning: boolean) {
+  return <TrialAnalysisControl trialId="trial-1" devUserId="me" agent="codex" model="gpt" analysisRunning={analysisRunning} />;
+}
+
+it("reads nothing for a trial the list calls idle until its history is opened", async () => {
+  const latest = vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+  vi.spyOn(trialStream, "fetchTrialAnalysisHistory").mockResolvedValue({ items: [], total: 0 });
+  render(row(false), { wrapper: liveWrapper().Wrapper });
+  await act(async () => {});
+  expect(latest).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole("button", { name: "History" }));
+
+  await waitFor(() => expect(latest).toHaveBeenCalledExactlyOnceWith("trial-1"));
+});
+
+it("says Analyzing from the list's answer and returns to Analyze when the attempt ends", async () => {
+  installFakeEventSource();
+  const first = Promise.withResolvers<trialStream.TrialAnalysis | null>();
+  const latest = vi.spyOn(trialStream, "fetchTrialAnalysis").mockReturnValueOnce(first.promise)
+    .mockResolvedValue({ ...running, status: "succeeded" });
+  render(row(true), { wrapper: liveWrapper().Wrapper });
+  expect(screen.getByRole("button", { name: "Analyzing…" })).toBeVisible();
+  await act(async () => first.resolve(running));
+  await waitFor(() => expect(streamSubjects()).toContain("trial:trial-1"));
+
+  act(() => { markReady(); emitChange(["job:analysis-job"]); });
+
+  expect(await screen.findByRole("button", { name: "Analyze" })).toBeVisible();
+  expect(latest.mock.calls.length).toBeGreaterThan(1);
+});
+
+it("says Analyze when the read of a running attempt is refused, as before", async () => {
+  vi.spyOn(trialStream, "fetchTrialAnalysis").mockRejectedValue(new Error("Analysis read failed (403)."));
+  render(row(true), { wrapper: liveWrapper().Wrapper });
+
+  expect(await screen.findByRole("button", { name: "Analyze" })).toBeVisible();
+});
+
+it("keeps following a running attempt read earlier, though the list calls the trial idle", async () => {
+  installFakeEventSource();
+  const latest = vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue({ ...running, status: "succeeded" });
+  // Fresh for 30 s, as the app's client holds it, so only the change event reads again.
+  const { client, Wrapper } = liveWrapper(new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } }));
+  client.setQueryData(["trial", "trial-1", "analysis", "me"], running);
+  render(row(false), { wrapper: Wrapper });
+  await waitFor(() => expect(streamSubjects()).toContain("trial:trial-1"));
+
+  act(() => { markReady(); emitChange(["job:analysis-job"]); });
+
+  expect(await screen.findByRole("button", { name: "Analyze" })).toBeVisible();
+  expect(latest).toHaveBeenCalled();
+});
+
+it("keeps the launched attempt when the read its click started answers late", async () => {
+  installFakeEventSource();
+  const late = Promise.withResolvers<trialStream.TrialAnalysis | null>();
+  const latest = vi.spyOn(trialStream, "fetchTrialAnalysis").mockReturnValue(late.promise);
+  vi.spyOn(trialStream, "fetchTrialAnalysisAttempt").mockResolvedValue(running);
+  const launch = Promise.withResolvers<trialStream.TrialAnalysis>();
+  vi.spyOn(trialStream, "startTrialAnalysis").mockReturnValue(launch.promise);
+  render(row(false), { wrapper: liveWrapper().Wrapper });
+  await userEvent.click(screen.getByRole("button", { name: "Analyze" }));
+  await waitFor(() => expect(latest).toHaveBeenCalled());
+
+  await act(async () => launch.resolve(running));
+  await act(async () => late.resolve(null));
+
+  expect(screen.getByRole("button", { name: "Analyzing…" })).toBeVisible();
+});
+
+it("reads the latest attempt behind a linked report, though the list calls the trial idle", async () => {
+  window.history.replaceState(null, "", "/?analysisTrial=trial-1&analysis=older-job");
+  installFakeEventSource();
+  vi.spyOn(trialStream, "fetchTrialAnalysisAttempt").mockResolvedValue({ ...running, jobId: "older-job", status: "succeeded" });
+  vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(running);
+  render(row(false), { wrapper: liveWrapper().Wrapper });
+
+  expect(await screen.findByRole("button", { name: "Analyzing…" })).toBeVisible();
 });

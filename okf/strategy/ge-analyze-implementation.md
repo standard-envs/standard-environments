@@ -503,9 +503,12 @@ Analyze still picks runs and rounds.
 
 Task page runs (2026-10-22): each row of the task page's Runs section offers GE
 analyze on that run's job (`{kind: "jobs", jobIds: [job_id]}`) through the shared
-`AnalyzeControl`. Launch is offered once the run's job has ended (read from `GET /jobs/{id}`, as the trial page does, since a finished trial can belong to a job still running others) to the run's submitter or an admin, the same rule
+`AnalyzeControl`. Launch is offered once the run's job has ended (the run list's `job_status` says so, else the row reads `GET /jobs/{id}`, as the trial page does, since a finished trial can belong to a job still running others) to the run's submitter or an admin, the same rule
 as above; anyone who can read the run sees its earlier reports, picks one when there
-are several, and View analysis opens `/benchmarks/analyses/{id}`.
+are several, and View analysis opens `/benchmarks/analyses/{id}`. Since 2026-12-23 (STA-1495)
+`GET /trials` runs the history read's rule (`readable_history_jobs`, which is not the job read's
+rule) once for the page, and a row it answers `analysis_history_readable: false` sends no history
+read (`historyRefused`), so it shows no earlier report, as the refused read did.
 `AnalyzeControl` takes an optional `docsTarget` (the trial page passes `trial-analyze`, the anchor for the Read a trial
 guide's SE analyze heading) and puts `data-docs-target` on its own span, which carries `empty:hidden`: the span has no
 children when the reader can neither launch nor see a report, so the docs treat the anchor as hidden then.

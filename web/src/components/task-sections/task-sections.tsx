@@ -488,19 +488,23 @@ function RunAnalysisActions({ run, devUserId, harborShown, onHarborShow }: { run
   const [picked, setPicked] = useState<string>();
   const mayLaunch = run.submittedBy === identity.userId || capabilities.isAdmin;
   // A finished trial can belong to a job still running others; like the trial page, launch only once the job ends.
+  // Only a row whose job the run list does not call ended reads it, and either answer saying ended is final.
+  const listedEnded = TERMINAL_JOB_STATUSES.has(run.jobStatus ?? "");
   const jobKey = queryKeys.job(run.jobId ?? "", devUserId);
   const job = useQuery({
     queryKey: jobKey,
     queryFn: () => fetchJob(run.jobId as string),
-    enabled: Boolean(run.jobId) && mayLaunch,
+    enabled: Boolean(run.jobId) && mayLaunch && !listedEnded,
   });
-  useLiveSubjects([job.data && !TERMINAL_JOB_STATUSES.has(job.data.status) && liveSubject.job(run.jobId)], jobKey);
+  const ended = listedEnded || TERMINAL_JOB_STATUSES.has(job.data?.status ?? "");
+  useLiveSubjects([job.data && !ended && liveSubject.job(run.jobId)], jobKey);
   return (
     <>
       {run.jobId ? (
         <AnalyzeControl
           target={{ kind: "jobs", jobIds: [run.jobId] }}
-          launchable={mayLaunch && TERMINAL_JOB_STATUSES.has(job.data?.status ?? "")}
+          launchable={mayLaunch && ended}
+          historyRefused={run.analysisHistoryReadable === false}
           picked={picked}
           onPick={setPicked}
           onView={(analysisId) => router.push(`/benchmarks/analyses/${analysisId}`)}
@@ -517,6 +521,7 @@ function RunAnalysisActions({ run, devUserId, harborShown, onHarborShow }: { run
           title={run.model ? `Requires a configured credential compatible with ${run.agent} and ${displayModelName(run.model)}` : undefined}
           shown={harborShown}
           onShow={onHarborShow}
+          analysisRunning={run.analysisRunning ?? undefined}
         />
       ) : null}
     </>
