@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "codex/er-red-counts"
+  at: "2026-12-23T00:32:28.995364Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for trial_policy and authoritative_trial and read the authoritative predicate; the shared status binds do not change the ADR decision. Other source files and rollout were not reverified."
+  details: "Status comparisons use shared bind parameters; run and grade fact ownership is unchanged."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "codex/er-red-counts"
+  at: "2026-12-23T00:32:31.717986Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for trial_policy and its graded-run rules and read those predicates; the bind change does not change those rules. Other source files and import paths were not reverified."
+  details: "Shared grade-status bindings leave the imported-run rules unchanged."
