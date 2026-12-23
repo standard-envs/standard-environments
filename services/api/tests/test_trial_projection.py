@@ -1000,3 +1000,16 @@ async def test_the_list_answers_job_status_by_the_job_routes_own_rule(
     rule = job_readable_to(viewer, {trial.job_id}, board=True)
     assert _sql(when.element) == _sql(rule)
     assert str(then) == "job_submissions.status"
+
+
+async def test_a_listed_run_whose_output_is_gone_offers_no_analysis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Purged or never stored output: no control, and no analysis is asked about."""
+    trial = _trial()
+    items, session = await _listed(
+        monkeypatch, OWNER, [trial], [(trial.job_id, False, RunStatus.SUCCEEDED)]
+    )
+    assert (items[0].can_analyze, items[0].analysis_running) == (False, None)
+    kept, _ = _sql(session.execute.await_args_list[1].args[0].selected_columns[1])
+    assert "output_dir IS NOT NULL" in kept and "purged_at IS NULL" in kept

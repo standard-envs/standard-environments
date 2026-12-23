@@ -698,9 +698,9 @@ describe("TaskRunsSection", () => {
     expect(await screen.findByRole("button", { name: "SE analyze" })).toBeVisible();
   });
 
-  it("starts no job or analysis read for another person's redacted run", async () => {
+  it.each([null, "succeeded"])("starts no read and offers no launch for another person's redacted run, its job status %s", async (jobStatus) => {
     const trial = vi.spyOn(trialStream, "fetchTrialAnalysis");
-    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [{ ...analyzable(USER).items[0], submittedBy: null, canAnalyze: false, jobStatus: null, analysisRunning: null }] });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [{ ...analyzable(USER).items[0], submittedBy: null, canAnalyze: false, jobStatus, analysisRunning: null }] });
     vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis("40d7460c-4d0f-48e1-b2d8-a9ea175f9a2e", "2026-08-22T13:00:00Z")]);
     stubLaunchOptions();
     show(<TaskRunsSection task={task()} devUserId={USER} />);
