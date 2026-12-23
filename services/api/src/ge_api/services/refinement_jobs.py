@@ -645,6 +645,8 @@ async def _token(
             token, repository = await _reading(source, github)
             if access == "pulls":
                 # The owner's access was checked on the plain token, which now ends.
+                # Review, shown invalid: the ticket asks for a named refusal without
+                # the permission, and ADR-0092 sets this order of the two tokens.
                 token = await github.pulls_token(
                     source.installation_id, source.github_repo_id
                 )

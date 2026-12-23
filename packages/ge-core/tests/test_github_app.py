@@ -372,6 +372,23 @@ async def test_a_pulls_token_refused_with_the_permission_held_is_unavailable(
 
 
 @pytest.mark.parametrize(
+    "answers",
+    [
+        {MINT: (404, recorded("installation_not_found"))},
+        {
+            MINT: (422, recorded("token_repository_not_accessible")),
+            HELD: (404, recorded("installation_not_found")),
+        },
+    ],
+    ids=["before the token is asked for", "between the refusal and the look"],
+)
+async def test_a_pulls_token_for_a_removed_installation_reads_as_gone(answers) -> None:
+    """The App can be uninstalled after the plain read token was made."""
+    with pytest.raises(GithubInstallationGone):
+        await github(answers, []).pulls_token(INSTALLATION, 1)
+
+
+@pytest.mark.parametrize(
     ("permission", "allowed"),
     [("admin", True), ("write", True), ("read", False), ("none", False)],
 )

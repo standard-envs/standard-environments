@@ -990,6 +990,20 @@ async def test_a_refused_workflow_token_says_why(github, call, listing, code):
     assert github.alive() == []
 
 
+async def test_an_app_removed_before_the_pulls_token_reads_as_disconnected(
+    github, call
+):
+    """The App can be uninstalled between the access check and the second token."""
+    _refuses_tokens_asking(github, b'"pull_requests"')
+    github.changed[f"GET /app/installations/{INSTALLATION}"] = (
+        404,
+        recorded("installation_not_found"),
+    )
+    assert _code(await call(FLOW_TOKEN)) == (409, "disconnected")
+    assert github.made == [READ_TOKEN]
+    assert github.alive() == []
+
+
 async def test_the_service_may_finish_a_dead_job_and_the_first_end_stands(store, call):
     """A machine that died cannot say so itself; a late word from it changes nothing."""
     await call("/jobs", _asked())
