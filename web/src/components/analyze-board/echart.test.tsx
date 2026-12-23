@@ -2,6 +2,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { empty, rowFit, type View } from "./chart-primitives";
 import { type ChartHub, EChart } from "./echart";
+import { LaterLine } from "./later-values";
 
 // A stand-in for each chart ECharts would draw: its handlers and the actions sent to it.
 const charts = vi.hoisted(() => [] as { on: Record<string, (p: unknown) => void>; dispatchAction: ReturnType<typeof vi.fn>; setOption: ReturnType<typeof vi.fn> }[]);
@@ -90,6 +91,22 @@ it("watches from the box the page scrolls in, so its margin reaches past that bo
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
+});
+
+it("asks for the task values a whole screen ahead, since they have to travel, and starts a chart 400 px ahead", () => {
+  const margins: unknown[] = [];
+  vi.stubGlobal("IntersectionObserver", class {
+    /** Note how far past its box it looks. */
+    constructor(_seen: unknown, options: IntersectionObserverInit) { margins.push(options.rootMargin); }
+    /** Watch nothing. */
+    observe() {}
+    /** Stop watching. */
+    disconnect() {}
+  });
+  try {
+    render(<><LaterLine name="task values" /><EChart built={{ h: 100, opt: {} }} hub={new Set()} onPick={() => undefined} label="bars" configOf={() => null} labelOf={(key) => key} /></>);
+    expect(margins).toEqual(["100% 0px", "400px 0px"]);
+  } finally { vi.unstubAllGlobals(); }
 });
 
 it("draws a chart that names its width at exactly that width, in a frame that scrolls it sideways when the card is narrower", () => {

@@ -10,8 +10,8 @@ function scrollingBox(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
-/** Whether *box* has come within 400 px of the screen; at once without IntersectionObserver (tests, old browsers). */
-export function useNearScreen(box: RefObject<HTMLElement | null>): boolean {
+/** Whether *box* has come within *ahead* of the screen; at once without IntersectionObserver (tests, old browsers). */
+export function useNearScreen(box: RefObject<HTMLElement | null>, ahead = "400px"): boolean {
   const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {
     const el = box.current;
@@ -19,10 +19,10 @@ export function useNearScreen(box: RefObject<HTMLElement | null>): boolean {
     // The margin widens the observer's own root only, so it has to be the box the page scrolls in.
     // Review finding (a box not yet taller than its frame leaves the window as root), shown invalid: a board's cards mount
     // together, so the box overflows by then; all 152 observers of six local loads had it (2026-12-23).
-    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setNear(true); }, { root: scrollingBox(el), rootMargin: "400px 0px" });
+    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setNear(true); }, { root: scrollingBox(el), rootMargin: `${ahead} 0px` });
     io.observe(el);
     return () => io.disconnect();
-  }, [box, near]);
+  }, [box, near, ahead]);
   return near;
 }
 
@@ -33,7 +33,8 @@ export const LaterValues = createContext<{ ask: () => void; error?: string }>({ 
 export function LaterLine({ name }: { name: string }) {
   const { ask, error } = useContext(LaterValues);
   const line = useRef<HTMLParagraphElement>(null);
-  const near = useNearScreen(line);
+  // One screen height: at 400 px the line stood on screen for about half a second at 50 Mbps (measured 2026-12-23).
+  const near = useNearScreen(line, "100%");
   useEffect(() => { if (near) ask(); }, [near, ask]);
   return error ? <p ref={line} role="alert" className="text-sm text-warn">{`Could not load the ${name}: ${error}`}</p>
     : <p ref={line} role="status" className="text-sm text-text">{`Loading ${name}…`}</p>;

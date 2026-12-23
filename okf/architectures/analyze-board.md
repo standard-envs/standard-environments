@@ -2151,8 +2151,8 @@ draws from the first view and reads the rest later. `useZeroBoardView` returns a
 `first_view` (`isStoredWhole`). Measure ranges and the frontier cards' task counts then come
 from `first_view`. The two By task cards, Tools called and the tasks under Where to look need
 more, so each shows its title and one loading line (`LaterLine`). The first such line to come
-within 400 px of the screen asks for the later parts (`useZeroLaterParts`); one in a closed
-fold does not ask until the fold opens. They are joined (`withLater`) only when the SHA-256 of
+within one screen height of the screen asks for the later parts (`useZeroLaterParts`); one in
+a closed fold does not ask until the fold opens. They are joined (`withLater`) only when the SHA-256 of
 their part names and digests is the board's `first_view.later` (`laterDigest`). A result
 counts only for the parts it was taken of. Until they match, a page that has already drawn
 this board's values keeps that board whole; any other page keeps the loading lines.
@@ -2162,10 +2162,10 @@ arrive go to REST the same way under the read's own reason. When that REST read 
 loading line says why and the first view stays, except for a refusal, which hides the board.
 The rule is the same for a custom group, a dataset, a model setup and a shared answer.
 
-The 400 px are measured from the box the page scrolls in (`scrollingBox`), for the loading
-lines and for the charts, which share the hook (`useNearScreen`). Until 2026-12-23 the margin
-was set against the window, which an inner scrolling box cuts off, so a chart began only
-once it was on screen. A card with no loading line keeps drawing from the first view's
+The loading lines and the charts share one hook (`useNearScreen`), which measures from the
+box the page scrolls in (`scrollingBox`). A chart starts within 400 px of the screen. Until
+2026-12-23 the margin was set against the window, which an inner scrolling box cuts off, so
+a chart began only once it was on screen. A card with no loading line keeps drawing from the first view's
 document after the later parts join, so its chart is not set again.
 
 For a built board with no live document, the page enables the REST document query if

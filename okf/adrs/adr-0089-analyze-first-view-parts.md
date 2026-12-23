@@ -79,8 +79,8 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
    queries exclude instead: every other part but the cells and the page evidence, so a section
    stored later reaches a page without a change to Zero. `publicView` carries the judge
    pairing whole, as `publicSelection` does.
-8. **The page asks for the later parts when a card that needs them comes within 400 px of the
-   screen.** Those are the two By task cards, Tools called and the tasks under Where to look;
+8. **The page asks for the later parts when a card that needs them comes within one screen
+   height of the screen.** Those are the two By task cards, Tools called and the tasks under Where to look;
    until then each shows one loading line. A page that has drawn a board's values asks for the
    next build's at once, and keeps the old board on screen until they match. Later parts that
    are missing or do not match for 3 seconds send the page to the REST board, reported as a
@@ -113,11 +113,12 @@ published columns are the same.
   stores about 2.6 MB more.
 - Splitting takes longer, on the worker's event loop. On a synthetic board of that size, the
   values parts added 185 ms to a 544 ms split and hash.
-- A reader receives the later parts only on reaching them. In Chromium on a local stack, on a
-  synthetic board of that size (2026-12-23, medians of 6 loads of each page), the first cards
-  showed after 820 ms against 1,889 ms, with 3.0 MB received against 35.8 MB, and 8.7 MB once
-  the later parts were in. Scrolling straight to By task showed its loading line for 200 ms, and for
-  442 ms at 50 Mbps with 20 ms added each way (4 loads). Hosted times are not measured.
+- A reader receives the later parts only on nearing them. In Chromium on a local stack at
+  50 Mbps with 20 ms added each way, on a synthetic board of that size (2026-12-23, medians of
+  6 loads of each page), the first cards showed after 1,288 ms against 2,788 ms, with 3.0 MB
+  received against 35.8 MB. The later parts add 5.7 MB. Scrolling straight to By task showed
+  its loading line for 116 ms, and not at all with no limit on the link. Starting 400 px ahead
+  instead, the line showed for 517 ms (4 loads). Hosted times are not measured.
 - The one-time rebuild withdraws each public board's shared answer until the worker grants it
   again, as every rebuild that changes a part does
   ([ADR-0061](adr-0061-public-analyze-boards.md)). The last key added to every board marked

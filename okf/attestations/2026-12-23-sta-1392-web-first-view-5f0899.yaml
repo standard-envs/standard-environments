@@ -24,8 +24,8 @@
   method: "Dependency-only: Named by the impact check only because zero-display-sync.md (the comparison) or gcp-control-plane.md (the other two, one new fallback reason) changed for STA-1392's page. Searched each whole file with rg -i for analyzeBoards, publicSelection, publicView, publicValues, analyze_board_parts, public_analyze, task_values, first_view, documentParts, ADR-0061, ADR-0089, page-reads, page_read, fallback reason, mismatch and no-row: no match. The notes were not re-read."
 - note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
   by: "claude/sta-1392-web-first-view"
-  at: "2026-12-23T00:40:50.948621Z"
+  at: "2026-12-23T01:19:38.452787Z"
   kind: reread
   status: pass
-  method: "Read the body whole after the last edit. Status, Decisions 4, 5 and 8 and the last two rows of the release table were checked against useZeroBoardView, useZeroLaterParts, useMatchedParts, laterDigest, LATER, isStoredWhole, withLater, useNearScreen, LaterLine and the viaRest rule in analyze-board.tsx. The new measurements are from this branch's local run. Decisions 1 to 3, 6 and 7 describe the first two changes and were not checked against code again."
+  method: "Read the body whole after the last edit. Status, Decisions 4, 5 and 8 and the last two rows of the release table were checked against useZeroBoardView, useZeroLaterParts, useMatchedParts, laterDigest, LATER, isStoredWhole, withLater, useNearScreen, LaterLine and the viaRest rule in analyze-board.tsx. The new measurements are from this branch's local runs. Decisions 1 to 3, 6 and 7 describe the first two changes and were not checked against code again."
   details: "The page opens from the first view and loads the later parts when a card needs them."
