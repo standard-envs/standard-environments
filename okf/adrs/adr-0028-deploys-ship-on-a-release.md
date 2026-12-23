@@ -35,11 +35,12 @@ supersedes:
 Accepted. Supersedes decision 6 of [ADR-0011](adr-0011-main-vm-hosting.md)
 ("every merge builds, migrates and releases"); ADR-0011's other decisions stand.
 Decision 8 (2026-12-11, STA-582) adds a four-hourly tick to the same scheme, and on 2026-12-14 the owner made it hourly.
+Since 2026-12-23 a tick ships the newest built commit instead of refusing a tip still building.
 Decision 9 (2026-12-22, REPO-SEPARATION PR 10) lets a private-repository merge wake Build.
 
 ## Date
 
-2026-12-10; decision 8 added 2026-12-11; decision 9 added 2026-12-22.
+2026-12-10; decision 8 added 2026-12-11 and changed 2026-12-23; decision 9 added 2026-12-22.
 
 ## Context
 
@@ -55,6 +56,10 @@ PRs for hours or days, and the choice added nothing over shipping what `main` ha
 and tested. The plan's recommended defaults were taken: a four-hour tick around the clock,
 with Release now kept for an outage. On 2026-12-14 the owner moved the tick to every
 hour: four hours had been chosen only to deploy less often, and an hour is the wait he wants.
+
+Until 2026-12-23 a tick named `main`'s tip and nothing else, so it failed whenever the tip's
+images were still building. The five ticks from 2026-12-22 01:37 to 2026-12-23 02:35 UTC all
+failed that way while older commits sat built and unshipped.
 
 ## Decision
 
@@ -121,15 +126,20 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    tracks event-driven replacements. It can re-run an eligible CI or Build for `main`'s tip
    and dispatch a missing landing deploy. It does not dispatch Migrate.
    `DEPLOY_PAUSED` holds the landing dispatch, not CI or Build repair.
-8. **An hourly tick ships `main`'s built tip** (recommended defaults taken 2026-12-11, hourly since 2026-12-14;
-   STA-582 / run 12-10-26-mac-i).
+8. **An hourly tick ships `main`'s newest built commit** (recommended defaults taken 2026-12-11, hourly since
+   2026-12-14, the newest built commit since 2026-12-23; STA-582 / run 12-10-26-mac-i).
    `migrate-database.yml` adds `schedule: [{cron: "23 * * * *"}]`: UTC, around the
-   clock, off the hour because GitHub starts a cron late. A tick names `GITHUB_SHA`
-   (`main`'s tip) and the preflight of decision 4 refuses it unless that commit is on
-   `main` and its Build images run has a `build` job that succeeded, or one that skipped
-   while nothing the images carry changed since the last production ship. A tick that
-   arrives while the tip's images are still building is refused and changes nothing; the
-   next tick ships it once it is built. A tick whose tip already shipped finds no
+   clock, off the hour because GitHub starts a cron late. A tick starts at `GITHUB_SHA`
+   (`main`'s tip) and walks back to the last production release, that release's commit
+   included, and ships the first commit decision 4's preflight admits: its Build images
+   run has a `build` job that succeeded, or one that skipped while nothing the images
+   carry changed since the last production ship. Commits still building ship with a
+   later tick. When nothing in that range is admitted the tick is refused and changes
+   nothing, and a GitHub read that fails stops it instead of counting as unbuilt. The
+   run's title was fixed at the tip before the walk, so Migrate uploads the chosen commit
+   as the `tick-commit` artifact and Deploy reads it from the Migrate run it follows. A
+   release still ships the one commit it names, and a dispatch `main`'s tip. A tick
+   whose chosen commit already shipped finds no
    migration pending and nothing deployable; Deploy's `pending` job marks it a no-op when
    the gateway (against its own last apply) and Terraform decisions also find nothing, and
    every job that names an environment skips, since GitHub opens one as soon as such a job
@@ -215,8 +225,8 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
 ## Consequences
 
 - Production changes every hour, and at once when a release is published; merged
-  PRs wait, built, at most one interval (a tick ships the tip, so a PR merged just after
-  one waits until the next), and a migration waits with its code for the ship that
+  PRs wait, built, at most one interval (a tick ships the newest built commit, so a PR built
+  just after one waits until the next), and a migration waits with its code for the ship that
   carries it.
 - The `migrate` job pauses for the `database-migration-dev` required reviewer's approval (GitHub
   API, 2026-12-16) whenever `pending` sets `migrate=true`: a migration changed since the last
@@ -233,8 +243,10 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
   root, so run Release now once after the merge that adds the tick: a tick that finds a
   migration pending before that fails at authentication, changes nothing, and the next
   tick (or that dispatch) ships it.
-- A tick on a tip whose images are still building is refused at Migrate's preflight and
-  changes nothing; the next tick ships it once it is built. A tick with nothing to ship
+- A tick on a tip whose images are still building ships the newest commit behind it that
+  is built, and its Migrate and Deploy titles still name the tip. If that commit needs a
+  migration and `main` already holds a newer one, `require-migration-head.sh` refuses it,
+  as it refuses a release, until the newer one is built. A tick with nothing to ship
   finds no migration pending and nothing deployable, and Deploy's `pending` job marks it a
   no-op when the gateway (against its own last apply) and Terraform decisions also find
   nothing, skipping every job that names an environment and so opening no Deployment at
