@@ -93,6 +93,10 @@ operations do not ask the subscription worker to refresh an OAuth token.
    `https://auth.x.ai/oauth2/token` and writes the rotated `key`, `refresh_token`
    and `expires_at` back into the `grok login` file (shape probed live 2026-10-18,
    refresh exercised live 2026-10-19).
+   A row may also have `take_back` (codex, 2026-12-22): a refinement job's CLI renewed the
+   sign-in on another machine, so the platform renews it again with that refresh token and
+   saves only the provider's answer
+   ([ADR-0092](adr-0092-refinement-job-admission.md), decision 11).
 2. **Refresh on use.** Submit rotates due Codex and Grok sign-ins, and job,
    plugin, conversation, model listing and usage launches refresh before use.
    A queued job retains submit's declared run duration in its configuration;

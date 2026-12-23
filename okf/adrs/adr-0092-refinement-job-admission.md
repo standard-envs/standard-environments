@@ -1,7 +1,7 @@
 ---
 type: adr
-title: "ADR-0092: The app admits refinement jobs and gives each one its GitHub token"
-description: "The refinement service asks the app before each job. The app checks the workflow, the balance and GitHub, fixes the commit, and gives a running job short-lived tokens for that one repository."
+title: "ADR-0092: The app admits refinement jobs and gives each one its GitHub token and model access"
+description: "The refinement service asks the app before each job. The app checks the workflow, the balance and GitHub, fixes the commit, and gives a running job short-lived tokens for that one repository and one model key or sign-in for each role."
 resource: "services/api/src/ge_api/services/refinement_jobs.py"
 tags:
   - adr
@@ -12,6 +12,8 @@ status: stable
 timestamp: "2026-12-22"
 sources:
   - "services/api/src/ge_api/services/refinement_jobs.py"
+  - "services/api/src/ge_api/services/refinement_roles.py"
+  - "services/api/src/ge_api/services/refinement_access.py"
   - "services/api/src/ge_api/services/google_callers.py"
   - "services/api/src/ge_api/routers/internal_refinement.py"
   - "services/api/src/ge_api/db/tables/refinement.py"
@@ -25,17 +27,18 @@ related:
   - "okf/architectures/security-threat-model.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1381"
+  - "https://linear.app/standard-environments/issue/STA-1435"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
-# ADR-0092: The app admits refinement jobs and gives each one its GitHub token
+# ADR-0092: The app admits refinement jobs and gives each one its GitHub token and model access
 
 ## Status
 
-Accepted on 2026-12-22 for [STA-1381](https://linear.app/standard-environments/issue/STA-1381).
-The routes are built and off: both account settings are empty by default, and nothing
-calls them yet. A person's saved keys and sign-ins are not handed over here; that is
-[STA-1435](https://linear.app/standard-environments/issue/STA-1435).
+Accepted on 2026-12-22 for [STA-1381](https://linear.app/standard-environments/issue/STA-1381)
+and [STA-1435](https://linear.app/standard-environments/issue/STA-1435), which added
+decisions 10 to 12 and the end date in decision 7. The routes are built and off: both
+account settings are empty by default, and nothing calls them yet.
 
 ## Context
 
@@ -49,9 +52,12 @@ another: every job's machine runs as the same Google account.
 ## Decision
 
 1. **The app admits each job.** The service names a job, its round, the person, the
-   workflow, the machine type, whether the job may push, and the hash of a new key. The app
-   checks that the account is active, that it owns the workflow, and that its organization
-   may launch ([ADR-0046](adr-0046-prepaid-launch-gate.md)). A refusal records nothing.
+   workflow, the lane whose settings apply (empty for none), the machine type, whether the
+   job may push, the job's roles, and the hash of a new key. The app checks that the
+   account is active, that it owns the workflow, that its organization may launch
+   ([ADR-0046](adr-0046-prepaid-launch-gate.md)), and that every role has a credential it
+   can use (decision 10). A refusal records nothing. The lane belongs to the round, so a
+   job with another lane cannot join it.
 2. **The app chooses the repository and commit.** The service never names either. A
    round's first job fixes the linked repository, the folder and the default branch's
    newest commit, and the round's other jobs get the same ones. Unlinking the workflow, or
@@ -71,6 +77,8 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs`: admit a job | yes | no |
    | `POST /jobs/{id}/github-token`: read or write token | yes | its own |
    | `POST /jobs/{id}/finish`: end a job | yes | its own |
+   | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
+   | `POST /jobs/{id}/roles/{role}/sign-in`: send a renewed sign-in back | no | its own |
    | `POST /workflows/{id}/github-token`: read token, no job | yes | no |
 
    The service's account can act for every owner: it can start a job for any of them and
@@ -88,7 +96,7 @@ another: every job's machine runs as the same Google account.
    | What a token or an admission rests on | First look | Second look |
    | -- | -- | -- |
    | The account it is for | active | active, and the same account |
-   | The job, on a job's route | admitted, not ended, its key fits | the same checks |
+   | The job, on a job's route | admitted, not ended, in time, its key fits | the same checks |
    | The right to push, for a write token | admitted to write, workflow not deleted | the same checks |
    | The workflow's link, on the workflow's route | there | there, to the same repository |
    | The workflow's link, for a round's first job | there | there, to the same repository and folder |
@@ -111,11 +119,13 @@ another: every job's machine runs as the same Google account.
    says with the job's or workflow's id; the call is cancelled while GitHub is making the
    token, so the app never learns it; and the caller hangs up after the app's last check,
    while the answer is on its way. No token is logged or stored.
-7. **A job that ends gets no more tokens.** The service says when a job has ended, also
-   when its machine died. A job may say it itself. The first end stands. A token already
-   given still works until GitHub ends it, an hour after it was made.
+7. **A job that ends gets nothing more.** The service says when a job has ended, also
+   when its machine died. A job may say it itself. The first end stands. If nobody says it,
+   the job's access ends 16 days after its admission, which is how long any job's gateway
+   key works (`VIRTUAL_KEY_DAYS`). A GitHub token already given still works until GitHub
+   ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
-   web app passes on these four routes and no other. It stops waiting when its caller
+   web app passes on these six routes and no other. It stops waiting when its caller
    leaves, and sets no deadline of its own, since the API may ask GitHub up to nine times
    in one call. No session guards the routes. The check of the Google identity is the only
    door: Google's signature, its expiry, the app's own address as the audience, and one of
@@ -126,9 +136,37 @@ another: every job's machine runs as the same Google account.
    keeps them until then and no longer, and callers who arrive during a fetch share it. A
    token that does not name one of the two accounts never causes a fetch. One that names a
    key missing from the kept list is refused without a new one. When a fetch fails, its
-   callers get a 503, nothing is kept, and the next caller fetches again. These are public keys and no data of the
-   app's, so keeping them in memory does not go against the rule that a stored row owns
-   its data.
+   callers get a 503, nothing is kept, and the next caller fetches again. These are public
+   keys and no data of the app's, so keeping them in memory does not go against the rule
+   that a stored row owns its data.
+10. **A job gets model access for the roles it was admitted with, and no other.** A role is
+    a name with one agent CLI and one model. For each, admission picks the workflow owner's
+    saved key or sign-in by the rule a launch uses when it names none, checks that it serves
+    the model, and stores the choice. If none fits, or more than one does and none is the
+    default, the job is refused before a machine starts. A job that asks for another role,
+    CLI or model is refused. If the owner removes the chosen credential, the role gets no
+    other.
+    - An API key never leaves the app. The role gets a gateway key that serves its one model,
+      and a repeated ask gets the same key while it is live. A key asked for late ends with
+      the job's access.
+    - A sign-in is handed over as its CLI reads it: a variable, or a file in the home folder.
+      One the app can renew is renewed first when it would end before the job may.
+    - A saved API proxy is refused, because the job would hold the proxy's own key.
+    - A disconnected repository ends model access, as it ends GitHub tokens: the job can no
+      longer deliver its work.
+    - A deleted workflow does not: the job may finish what it runs, but it cannot push.
+    - A refusal has a code and fixed words, and never the name a person gave a credential.
+11. **A renewed sign-in comes back through its provider.** Codex may renew its sign-in file,
+    and that ends the saved one. The job sends the file back, until 16 days after admission
+    and also after finish, since a cancelled job sends it late. An agent could have written
+    that file, so the app takes only its refresh token, has OpenAI renew the saved sign-in
+    with it, and saves OpenAI's answer. It does so only if the answer is for the same
+    ChatGPT account and person as the saved sign-in, the owner has not replaced or removed
+    that one, and the account is active. This renewal ends the job's copy, so a role asks
+    for access again before its next run. For the other CLIs nothing is taken back.
+12. **Ending a job, or removing the credential, ends its model keys.** The gateway cleanup
+    revokes them, as it does for other runs. A key can't be minted past that moment: both
+    take a lock on the job's row, and the app checks the job and the account again under it.
 
 ## Alternatives considered
 
@@ -143,15 +181,26 @@ another: every job's machine runs as the same Google account.
 
 ## Consequences
 
-- Nothing in the app ends a job by itself, and there is no time limit. Until finish is
-  called, the job counts as running, and its key can get tokens while the account is
-  active and the repository connected.
+- Until finish is called, or 16 days have passed, the job counts as running, and its key
+  can get tokens and model access while the account is active and the repository connected.
 - [STA-1371](https://linear.app/standard-environments/issue/STA-1371) makes the service
   call finish for every job when the cloud reports its end: finished, failed, out of time,
   machine lost or never started. The cloud sends no report for a job it refused to take,
   so the service must also call finish when it had admitted a job that was then refused.
 - An empty balance stops the next job, never one that runs.
-- `web/src/proxy.ts` lists the same four routes, since they carry no session. A route added
+- A sign-in in a job's machine is the person's own, and the agent beside it can reach the
+  internet. That risk is TM-40 in the
+  [threat model](../architectures/security-threat-model.md), and it is not accepted yet.
+- If a machine dies after its CLI renewed a sign-in and before the job sent it back, the
+  owner has to sign in again.
+- Two roles that run at once on one codex sign-in can break each other. Codex renews its
+  sign-in when the token ends within five minutes, and after a 401 from OpenAI
+  ([version 0.159.2](https://github.com/openai/codex/blob/rust-v0.159.2/codex-rs/login/src/auth/manager.rs)).
+  A sign-in made to last through the run rules out the first and not the second. After a
+  renewal the other role's refresh token no longer works.
+- Nothing limits what a job may spend on the owner's own provider account while it has
+  access.
+- `web/src/proxy.ts` lists the same six routes, since they carry no session. A route added
   later needs a line there, in the relay and in the table above.
 - GitHub is asked during the request, so a job cannot start while GitHub is down. The
   service gets a 502 and may ask again.

@@ -1,0 +1,140 @@
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:36.240185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:38.044505Z"
+  kind: reread
+  status: pass
+  method: "Read the body from Status to Consequences; checked the new sentence in decision 1 against take_back_codex_auth_json and SUBSCRIPTION_REFRESH in oauth_refresh.py and keep_sign_in in refinement_access.py. The later sections were not checked against code."
+  details: "A sign-in renewed in a refinement job comes back through the provider."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:39.815356Z"
+  kind: reread
+  status: pass
+  method: "Re-read decisions 1, 5 to 8 and 10 to 12, the status and the consequences against refinement_roles.py, refinement_access.py, refinement_jobs.py, take_back_codex_auth_json, end_refinement_routes, revoke_credential and the relay's route list. Decisions 2 to 4 and 9 were not re-read."
+  details: "Roles, their credentials and the lane are fixed at admission; access ends after 16 days; a sign-in comes back through its provider."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:41.553215Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement service row and TM-40, against refinement_roles.py, refinement_access.py, refinement_jobs.py, google_callers.py and take_back_codex_auth_json. The rest was not re-read."
+  details: "TM-40: hosted refinement jobs that hold a person's sign-in; not accepted yet."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:43.561860Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraph on refinement job roles, against refinement_roles.py, refinement_access.py, gateway_cleanup.py and litellm_route_lifecycle.py. The rest was not re-read."
+  details: "Refinement job roles on the gateway, and a key that ends with the job's access."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T00:13:45.364826Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraph on the six refinement routes, against the relay's route.ts and proxy.ts. The rest was not re-read."
+  details: "Two more relayed routes."
