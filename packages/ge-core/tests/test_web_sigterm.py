@@ -20,6 +20,12 @@ WITHOUT_REUSE_PORT = Path(__file__).parent / "fixtures/listen-without-reuse-port
 PRELOADS = [WITHOUT_REUSE_PORT] if sys.platform == "darwin" else []
 
 
+def _node() -> list[str]:
+    """Return the Node command that preloads reuse-port.cjs."""
+    paths = (*PRELOADS, REUSE_PORT)
+    return ["node", *(arg for path in paths for arg in ("--require", str(path)))]
+
+
 def _free_port() -> int:
     """Return an unused loopback TCP port."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -77,9 +83,8 @@ def _start_node_server(
     script: str, *args: str
 ) -> tuple[subprocess.Popen[str], int, list[str]]:
     """Start Node with reuse-port.cjs preloaded and return (proc, port, lines)."""
-    preloads = [arg for path in (*PRELOADS, REUSE_PORT) for arg in ("--require", path)]
     proc = subprocess.Popen(
-        ["node", *preloads, "-e", script, *args],
+        [*_node(), "-e", script, *args],
         cwd=ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -287,7 +292,7 @@ def test_sigterm_exits_when_alone_before_listening_or_after_relisten() -> None:
         'process.emit("SIGTERM");\n'
     )
     res_pre = subprocess.run(
-        ["node", "--require", str(REUSE_PORT), "-e", pre_listen],
+        [*_node(), "-e", pre_listen],
         cwd=ROOT,
         capture_output=True,
         text=True,
