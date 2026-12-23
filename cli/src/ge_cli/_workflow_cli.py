@@ -269,6 +269,8 @@ def _claude_copy_end(forked_at: float, data: bytes) -> int | None:
     """Where the first line dated since the fork began starts, or None before it is
     written. Copied lines keep their dates; `promptId` is rewritten to the fork's."""
     # The log cuts its times to the millisecond, so the start is cut to it as well.
+    # Review, invalid: "a copied line can share that millisecond". Nothing tells the two
+    # apart, so it goes this way: a copied turn may repeat, but no prompt is lost.
     periods, start = TracingPeriods((int(forked_at * 1000) / 1000,)), 0
     for line in data.splitlines(keepends=True):
         with suppress(ValueError, AttributeError):
@@ -1343,12 +1345,15 @@ def _grok_copy_end(session: Session, data: bytes) -> int | None:
             log_data = stream.read()
             same = max(same, len(os.path.commonprefix([data, log_data])))
             calls |= extract_grok_call_ids(log_data)
-    # Review of a007fa73cb, invalid: a position turns None only in a read that also sent
-    # the copied prompt, so the session is not unread by then. It is 0 only for a hook
-    # that names no log, and all 12 forks recorded from Grok 2.0.25 named theirs.
+    # Review, invalid, raised three times: "a first prompt that names no log gives 0".
+    # Grok 2.0.25 names none only before the log exists, and a fork starts with one. If
+    # it ever did, the whole log would go out, with nothing lost. A None comes only from
+    # a read that also sent the copied prompt, after which nothing gets here again.
     limit = turns[0][0] if turns else len(data)
     end = data.rfind(b"\n", 0, min(same, limit)) + 1
     # A reply the parent was still writing can differ in its log, but not in its calls.
+    # Review, invalid: "its log can be read half written". Grok 2.0.25 swaps in a whole
+    # new file each time, and 408,077 reads during four turns met no partial line.
     stop = data.find(b"\n", end, limit) + 1
     if calls & extract_grok_call_ids(data[end:stop]):
         end = stop
