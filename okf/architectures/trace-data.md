@@ -805,9 +805,11 @@ true with its `[no output recorded]` placeholder only for a call whose result ne
 Claude Code (`claude_code_projection.py`), Grok (`grok_session.py`), Codex's rollout projection
 (`codex_projection.py`, used by `codex_session.py` and the live sessions-dir tail), and Pi
 (`pi_session.py`). Antigravity emits no observation for a call without a result and already reads
-`no result`. Codex's `codex_exec_projection.py` fallback, `goose_projection.py` and
-`grok_build_projection.py` write placeholders for finished items that ran, so they are not
-flagged, and steps already stored keep their text. The run page and the trial page read the flag
+`no result`. Codex's `codex_exec_projection.py` fallback writes placeholders for finished items
+that ran, so it is not flagged. Goose (`goose_projection.py`), the universal projection
+(`universal_projection.py`) and Grok Build (`grok_build_projection.py`) still write an unflagged
+placeholder for a call with no result and are outside the five workflow tools, so they are left
+out. Steps already stored keep their text. The run page and the trial page read the flag
 in `transcriptFromAtifView` (`web/src/data/hooks.ts`): a flagged result leaves the tool row's
 `result` and `failed` unset, so the transcript viewer shows its existing `no result`, while a
 real result (including one whose text is empty) reads as before. The diagnostics
