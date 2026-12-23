@@ -757,6 +757,8 @@ def test_the_generated_graph_page_does_not_hold_a_deleted_module(
     subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
     old = "services/api/src/ge_api/routers/legacy.py"
     assert gate._gone_unread(str(tmp_path), old) is unread
+    named = gate._named_by(str(tmp_path), ["legacy.py"], ".")
+    assert named == ([] if unread else [file])
 
 
 @pytest.mark.parametrize(

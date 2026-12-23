@@ -97,7 +97,8 @@ CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 #: Review (Code rule 9) does not hold: the principal scoped these moves to listed
 #: folders on 2026-12-15 (PR 4025), so another folder is one more row.
 RETIRED_SCRIPT_ROOTS = ("catalog/mcp",)
-# Notes, attestations and the generated graph page record what a file was; none runs it.
+#: Pathspecs that leave out the notes, attestations and the generated graph page: each
+#: records what a file was, and none runs it.
 WITHOUT_RECORDS = (
     ":(exclude)*.md",
     ":(exclude)okf/attestations",
