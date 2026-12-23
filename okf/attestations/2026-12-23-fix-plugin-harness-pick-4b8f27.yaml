@@ -1,0 +1,27 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-plugin-harness-pick"
+  at: "2026-12-23T16:51:50.580630Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passages this PR touches against agent-selector.tsx, agent-dropdown.tsx and settings/plugins.tsx: the Plugins drop-down and Plugin picks paragraphs of the harness matrix, and What a picker offers in run-analysis-plugin. The rest of each note was not re-read."
+  details: "STA-1497: each plugin pick has its own Harness select; the drop-down holds the credential and model."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/fix-plugin-harness-pick"
+  at: "2026-12-23T16:51:50.580630Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passages this PR touches against agent-selector.tsx, agent-dropdown.tsx and settings/plugins.tsx: the Plugins drop-down and Plugin picks paragraphs of the harness matrix, and What a picker offers in run-analysis-plugin. The rest of each note was not re-read."
+  details: "STA-1497: each plugin pick has its own Harness select; the drop-down holds the credential and model."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-plugin-harness-pick"
+  at: "2026-12-23T16:51:52.121793Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Plugins guide sentences of the note against the edited settings-plugins.json. The rest of the note was not re-read."
+  details: "STA-1497: the Plugins guide has the CLI chosen in the Harness box."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-plugin-harness-pick"
+  at: "2026-12-23T16:51:53.652373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for AgentSelector, PickSelector, agent-selector, settings/plugins, Settings \u2192 Plugins and drop-down. The diff adds one state to plugins.tsx that holds Save while a harness loads. Not re-read."

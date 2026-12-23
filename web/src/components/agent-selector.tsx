@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type {
   AgentCatalogModel,
@@ -622,6 +622,7 @@ export function AgentSelector({
   maxTargets,
   loadCredentialModels,
   onCredentialListingsChange,
+  onHarnessLoading,
   onLoadStudioModel,
   onUnloadStudioModel,
   onLoadStudioProgress,
@@ -644,7 +645,7 @@ export function AgentSelector({
   unreadable = NO_UNREADABLE,
   dropdown = false,
 }: {
-  /** One searchable drop-down for the harness, route and model; for a single pick only. */
+  /** One searchable drop-down for the route and model; for a single pick only. */
   dropdown?: boolean;
   /** Every agent's verdict: the options. */
   agents: readonly AgentVerdict[];
@@ -678,6 +679,8 @@ export function AgentSelector({
   onCredentialListingsChange?: (
     listings: ReadonlyMap<string, CredentialModelListing>,
   ) => void;
+  /** Whether a picked harness is still being read, while `targets` hold the one before it. */
+  onHarnessLoading?: (loading: boolean) => void;
   onLoadStudioModel?: (
     endpointId: string,
     gatewayAlias: string,
@@ -749,6 +752,12 @@ export function AgentSelector({
   const [pendingHarness, setPendingHarness] = useState("");
   const [loadingHarnesses, setLoadingHarnesses] = useState<readonly string[]>([]);
   const [pickRefusal, setPickRefusal] = useState<string | null>(null);
+  const harnessId = useId();
+  const harnessLoading = loadingHarnesses.length > 0;
+  // No cleanup report: the one page passing this renders the selector for as long as it is mounted itself.
+  useEffect(() => {
+    onHarnessLoading?.(harnessLoading);
+  }, [harnessLoading, onHarnessLoading]);
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
     {},
   );
@@ -1042,8 +1051,6 @@ export function AgentSelector({
       inFlightRosterRef.current.delete(route.credentialId);
     }
     if (newer.size === 0) return row;
-    // Reached only from a pick's click handler, never from render, which the rule cannot see.
-    // eslint-disable-next-line react-hooks/purity
     const settledAt = Date.now();
     setListingRecords((current) => {
       const next = new Map(current);
@@ -1093,6 +1100,15 @@ export function AgentSelector({
     pickWaits.current.get(key)?.abort();
     pickWaits.current.delete(key);
     pickRereads.current.delete(key);
+    if (maxTargets === 1) {
+      // A single pick replaces the one still loading, which must not hold the card any longer.
+      setLoadingHarnesses([]);
+      // Back on the card's own harness: like any select's current value, it changes and reads nothing.
+      if (name === targets[0]?.harness) {
+        setPendingHarness("");
+        return;
+      }
+    }
     let wait: AbortController | undefined;
     // A new card uses the sign-in or own key the run's cards are on, so its read names it (#1784).
     let join = joinOf(targets);
@@ -1273,41 +1289,8 @@ export function AgentSelector({
     </p>
   ) : null;
 
-  const harnessRows = (
-    <DropdownGroup title="CLI">
-      {addable.map(({ agent, reason }) => (
-        <DropdownRow
-          key={agent.name}
-          label={agent.name}
-          detail={reason}
-          selected={agent.name === targets[0]?.harness}
-          disabled={Boolean(reason)}
-          // Picking the current one again changes nothing, as with a select.
-          onPick={() => {
-            if (agent.name !== targets[0]?.harness) void pickHarness(agent.name);
-          }}
-        />
-      ))}
-      {unreadable.map((row) => (
-        <DropdownRow
-          key={`unreadable:${row.name}`}
-          label={row.name}
-          detail={`roster row unreadable: ${row.error}`}
-          selected={false}
-          disabled
-        />
-      ))}
-    </DropdownGroup>
-  );
-  /** The harness rows alone, for a pick with no route or model to show yet. */
-  const harnessList = (
-    <div role="listbox" aria-label="Harness results" className="grid max-h-[50vh] min-w-0 gap-0.5 overflow-y-auto">
-      {harnessRows}
-    </div>
-  );
-
   // What each card hands the drop-down above it; a drop-down pick has at most one card.
-  const cardPicks: { summary: string; list: ReactNode; beside?: ReactNode }[] = [];
+  const cardPicks: { summary: string; list?: ReactNode; beside?: ReactNode }[] = [];
   const cardList = (
       <ol aria-label="Selected run targets" className={cn("grid min-w-0 gap-2", picksInDropdown && "w-full")}>
         {targets.map((target, index) => {
@@ -1319,7 +1302,7 @@ export function AgentSelector({
           const rowError = rowErrors.get(key);
           if (!rosterAgent) {
             if (picksInDropdown) {
-              cardPicks.push({ summary: `${target.harness} · ${target.providerModelId ?? "choose a model"}`, list: harnessList });
+              cardPicks.push({ summary: target.providerModelId ?? "choose a model" });
             }
             return (
               <li
@@ -1786,27 +1769,24 @@ export function AgentSelector({
             const model = target.providerModelId
               ? `${selectedModel?.displayName ?? target.providerModelId}${mark}`
               : "choose a model";
-            return `${target.harness} · ${routeSummary()} · ${model}`;
+            return `${routeSummary()} · ${model}`;
           };
           if (picksInDropdown) {
             const lead = (
-              <>
-                {harnessRows}
-                <DropdownGroup title="Credential / route">
-                  {routeOptions.map((option) => (
-                    <DropdownRow
-                      key={option.value}
-                      label={option.label}
-                      detail={option.refusal}
-                      selected={option.value === routeValue}
-                      disabled={Boolean(option.refusal) || switchingCredential}
-                      onPick={() => {
-                        if (option.value !== routeValue) pickRoute(option.value);
-                      }}
-                    />
-                  ))}
-                </DropdownGroup>
-              </>
+              <DropdownGroup title="Credential / route">
+                {routeOptions.map((option) => (
+                  <DropdownRow
+                    key={option.value}
+                    label={option.label}
+                    detail={option.refusal}
+                    selected={option.value === routeValue}
+                    disabled={Boolean(option.refusal) || switchingCredential}
+                    onPick={() => {
+                      if (option.value !== routeValue) pickRoute(option.value);
+                    }}
+                  />
+                ))}
+              </DropdownGroup>
             );
             const list = listsModels ? (
               <OpenRouterModelCombobox
@@ -2338,7 +2318,7 @@ export function AgentSelector({
   );
 
   const cardPick = cardPicks[0];
-  const loadingModels = loadingHarnesses.length > 0 ? `loading ${loadingHarnesses.join(", ")} models…` : null;
+  const loadingModels = harnessLoading ? `loading ${loadingHarnesses.join(", ")} models…` : null;
   const loadingAgents = isLoading ? "loading harnesses…" : loadingModels;
 
   return (
@@ -2349,32 +2329,20 @@ export function AgentSelector({
     >
       <legend className="sr-only">Ordered run targets</legend>
       {targetLocked ? refusalAlert : null}
-      {!targetLocked && picksInDropdown ? (
-        // One instance for every state, so a harness pick keeps the list open and the keyboard in it.
-        <div data-launch-step="harness" className="grid w-full min-w-0 gap-1">
-          <AgentDropdown
-            summary={loadingModels ?? cardPick?.summary ?? (isLoading ? "loading harnesses…" : "Choose a CLI, credential and model")}
-            disabled={isLoading || (agents.length === 0 && unreadable.length === 0)}
-            beside={cardPick?.beside}
-            note={refusalAlert}
-          >
-            {cardPick?.list ?? harnessList}
-          </AgentDropdown>
-        </div>
-      ) : null}
-      {!targetLocked && !picksInDropdown ? (
+      {!targetLocked ? (
         <div data-launch-step="harness" className="grid gap-1">
           <label
-            htmlFor="add-harness"
+            htmlFor={harnessId}
             className="font-mono text-[10.5px] text-faint"
           >
             Harness
           </label>
           <select
-            id="add-harness"
+            id={harnessId}
             aria-label="Harness"
             className="h-7 max-w-[280px] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted disabled:opacity-50"
-            value={atCap ? (targets[targets.length - 1]?.harness ?? "") : pendingHarness}
+            // A card in the drop-down form names its harness only here, so the box shows a pick as it loads.
+            value={atCap && !(picksInDropdown && pendingHarness) ? (targets[targets.length - 1]?.harness ?? "") : pendingHarness}
             onChange={(event) => {
               if (event.target.value) void pickHarness(event.target.value);
             }}
@@ -2391,9 +2359,16 @@ export function AgentSelector({
                 title={reason}
               >
                 {agent.name}
-                {reason && ` — ${agent.state === "unavailable" ? "unavailable" : reason}`}
+                {/* The drop-down form has no compatibility list to give the full reason. */}
+                {reason && ` — ${agent.state === "unavailable" && !picksInDropdown ? "unavailable" : reason}`}
               </option>
             ))}
+            {picksInDropdown && !isLoading && targets[0] && !addable.some(({ agent }) => agent.name === targets[0]!.harness) ? (
+              // A saved harness the list lacks is named only here.
+              <option value={targets[0].harness} disabled>
+                {targets[0].harness} — {unreadable.some((row) => row.name === targets[0]!.harness) ? "unreadable" : "not offered"}
+              </option>
+            ) : null}
             {unreadable.map((row) => (
               <option
                 key={`unreadable:${row.name}`}
@@ -2411,6 +2386,14 @@ export function AgentSelector({
             </p>
           ) : null}
           {refusalAlert}
+        </div>
+      ) : null}
+      {picksInDropdown && cardPick ? (
+        <div className="grid w-full min-w-0 gap-1">
+          <span className="font-mono text-[10.5px] text-faint">Credential and model</span>
+          <AgentDropdown summary={cardPick.summary} disabled={isLoading || harnessLoading || !cardPick.list} beside={cardPick.beside}>
+            {cardPick.list}
+          </AgentDropdown>
         </div>
       ) : null}
       {!atCap && !targetLocked && !picksInDropdown && addable.length > 0 ? (

@@ -30,12 +30,11 @@ export function useDropdownList(): DropdownList | null {
   return useContext(DropdownContext);
 }
 
-/** One button naming the current pick, which opens one search box over one scrolling list. */
+/** One button naming the current credential and model, which opens one search box over one scrolling list. */
 export function AgentDropdown({
   summary,
   disabled = false,
   beside,
-  note,
   children,
 }: {
   /** The current pick, or what it still lacks. */
@@ -43,8 +42,6 @@ export function AgentDropdown({
   disabled?: boolean;
   /** A control shown on the button's row. */
   beside?: ReactNode;
-  /** A message under the button; the list opens below it, so it stays in view. */
-  note?: ReactNode;
   /** The list of `role="option"` rows to choose from. */
   children: ReactNode;
 }) {
@@ -110,7 +107,7 @@ export function AgentDropdown({
     // Enter in a text box would submit the form around the picker.
     if (event.key === "Enter" && typing) {
       event.preventDefault();
-      // Passes over the current pick, which stays listed, for the first match of any kind, a CLI included.
+      // Passes over the current pick, which stays listed, for the first match of any kind, a credential included.
       if (query) (rows.find((row) => row.getAttribute("aria-selected") !== "true") ?? rows[0])?.click();
       return;
     }
@@ -142,7 +139,7 @@ export function AgentDropdown({
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={panelId}
-          aria-label={`Agent: ${summary}`}
+          aria-label={`Credential and model: ${summary}`}
           disabled={disabled}
           className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-sm border border-[var(--field-border)] bg-elev px-2 py-1 text-left font-mono text-xs text-muted disabled:opacity-50"
           onClick={() => (open ? close() : show())}
@@ -157,11 +154,10 @@ export function AgentDropdown({
           <span aria-live="polite" className="min-w-0 flex-1 break-words">{summary}</span>
           <span aria-hidden="true">▾</span>
         </button>
-        {note}
         <div
           id={panelId}
           role="dialog"
-          aria-label="Agent choices"
+          aria-label="Credential and model choices"
           hidden={!open}
           className={cn(
             "absolute top-full right-0 left-0 z-20 mt-1 gap-1 rounded-md border border-border bg-panel p-2 shadow-xl",
@@ -172,10 +168,10 @@ export function AgentDropdown({
           <input
             ref={search}
             type="search"
-            aria-label="Search CLI, credential or model"
+            aria-label="Search credential or model"
             aria-controls={listId}
             autoComplete="off"
-            placeholder="Search CLI, credential or model…"
+            placeholder="Search credential or model…"
             value={query}
             className="h-8 min-w-0 w-full rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
             onChange={(event) => setQuery(event.target.value)}
