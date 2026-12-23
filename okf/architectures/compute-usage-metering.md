@@ -396,7 +396,8 @@ lines when its image is built (`_HOSTED_LAUNCHERS` in `scripts/build_hosted_imag
 brings the catalog price sync, the statement limit and the cost-jump report described below.
 
 The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs daily at
-00:30 UTC from Cloud Scheduler with its own CPU and connections: it syncs public list prices
+00:30 UTC from Cloud Scheduler with its own CPU and connections. The rest of this section
+describes the pass a build brings: it syncs public list prices
 from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`,
 Compute Engine `6F81-5844-456A`, Cloud Run `152E-C115-5142`, Cloud Storage `95FF-2EF5-5EA1`, Artifact Registry `149C-F9EC-3994`, and Networking `E505-1604-58F8`, using ADC with no API key and
 expanding multi-region SKUs per region — normalizing global addresses and global transfer SKUs via `price_region_for` — and keeping SKUs the catalog's optional `accept_sku` predicate accepts, which defaults to `prices_sku`; stored rows pass both that predicate and the sync's own `prices_sku` filter), imports the bill, then
