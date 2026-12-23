@@ -476,6 +476,14 @@ it("keeps the authored harness when only the credential changes", async () => {
   expect(screen.getByLabelText("Configure worker")).toHaveTextContent("cli-one · two · high");
 });
 
+it("says a member with no level runs at the default effort, in the editor and the preview", async () => {
+  setup([task], undefined, undefined, [{ ...members[0], reasoning: null }, members[2]]);
+  expect(await screen.findByLabelText("Configure lead")).toHaveTextContent("cli-one · one · default effort");
+  expect(screen.getByLabelText("fixed")).not.toHaveTextContent("default effort");
+  fireEvent.click(screen.getByText("Preview trials"));
+  expect(await screen.findByRole("region", { name: "Trial preview" })).toHaveTextContent("cli-one · one · default effort");
+});
+
 it("names the replacement credential when closed and removes it on reset", async () => {
   setup();
   const lead = await screen.findByLabelText("Configure lead");
