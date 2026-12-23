@@ -2657,6 +2657,8 @@ async def ingest_trial_result(
             _trials_in_job,
         ),
     )
+    # Review finding shown invalid: a gateway total below what Harbor recorded keeps
+    # Harbor's amount and source, as it did before, so the retry limit never loosens.
     if cost is not None and team_known is not None and team_known > cost:
         cost, cost_source = team_known, CostMeasurementSource.HARBOR_CONTEXT
     if _gateway_meters_agent_cost(
@@ -3194,6 +3196,8 @@ async def ingest_trial_result(
                 previous_trial_cost, previous_harbor, rel_tol=1e-12, abs_tol=1e-12
             )
         )
+        # Review finding shown invalid: a replay with only `result.json` cannot tell
+        # a whole stored total from one that missed seats, so it reads partial.
         copied_previous_partial = (
             copied_previous_harbor and (previous_placeholder or harness == TEAM_HARNESS)
         ) or (
@@ -3264,6 +3268,8 @@ async def ingest_trial_result(
             n_input, n_cache, n_output, hub_tokens_adopted = _adopt_hub_tokens(
                 n_input, n_cache, n_output, hub_usage
             )
+        # Review finding shown invalid: every summary here is made by
+        # `summarize_trajectories` or from `MISSING_INVENTORY`, and both set this key.
         if untraced_seats:
             retained["total_trajectories"] += untraced_seats
         if cost is not None:

@@ -380,8 +380,10 @@ def parse_team_evidence(
             )
         )
     total_usage = _parse_usage(usage_doc.get("total"))
+    called = {seat for seat, usage in usage_map.items() if usage.requests}
+    if total_usage is None and called:
+        total_usage = TeamUsageSummary()
     if total_usage is not None:
-        called = {seat for seat, usage in usage_map.items() if usage.requests}
         declared = {seat for seat, res in res_seats.items() if res.get("trajectory")}
         total_usage = replace(
             total_usage,

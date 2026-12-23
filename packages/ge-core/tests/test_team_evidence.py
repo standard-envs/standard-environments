@@ -706,3 +706,20 @@ def test_a_hub_total_covers_a_trial_only_when_every_call_is_priced(
     assert usage is not None
     assert usage.covers_trial is covers
     assert usage.untraced_seats == untraced
+
+
+def test_a_hub_file_without_a_total_still_names_its_silent_seats(
+    tmp_path: Path,
+) -> None:
+    """A seat that made calls and left no trace is missing, with or without a total."""
+    _write_json(
+        tmp_path / "agent" / "hub" / "usage.json",
+        {"agents": {"agent1": {"requests": 2, "usd": 0.1, "unpriced": 0}}},
+    )
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert (usage.untraced_seats, usage.covers_trial, usage.cost_usd) == (
+        1,
+        False,
+        None,
+    )

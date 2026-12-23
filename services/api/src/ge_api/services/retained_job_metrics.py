@@ -589,6 +589,8 @@ async def project_retained_job_metrics(
                 ).where(Trial.job_id == job_id)
             )
         ).all()
+        # Review finding shown invalid: the upsert in `ingest_job_result` keeps the
+        # higher cost too, and a lower one here would loosen the retry limit.
         at_least = max(reported_cost or 0, previous_cost or 0) if recorded_team else 0
         costs = [cost for _, cost, _ in rows]
         if recorded_team and len(rows) == expected_trials and None not in costs:
@@ -604,6 +606,8 @@ async def project_retained_job_metrics(
                 expected_trials,
                 at_least,
             )
+        # Review finding shown invalid: Harbor writes $0.00 for a team it saw no cost
+        # from, so that zero is cleared and the retry limit counts the estimate.
         if not values:
             values = {
                 "cost_usd": 0.0 if reconcile_metered_zero else None,
