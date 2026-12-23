@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-1458-cancelled-cost"
+  at: "2026-12-23T01:06:39.978066Z"
+  kind: reread
+  status: pass
+  method: "re-read the Cost (STA-1147) paragraph at line 666 against trace_ingest._step_cost at HEAD; the rest of the note was not re-read"
+  details: "an agent step whose built token counts are all zero costs nothing, whatever the model"

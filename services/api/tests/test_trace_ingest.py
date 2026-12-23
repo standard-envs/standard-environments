@@ -291,10 +291,7 @@ def _priced_step(step_id: int, model: str) -> dict[str, Any]:
 
 def test_a_cancelled_zero_token_step_on_an_unpriced_model_costs_nothing() -> None:
     """A reply with every token count zero costs nothing, whatever its model.
-
-    The metrics are what the Pi reader builds from an all-zero usage
-    (`ZERO_USAGE` in the Pi projection tests).
-    """
+    The metrics are what the Pi reader builds from `ZERO_USAGE`."""
     step = {
         "step_id": 1,
         "source": "agent",
