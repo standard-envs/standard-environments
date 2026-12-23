@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Profiler } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as tracesApi from "@/data/traces-client";
@@ -531,4 +532,28 @@ it("removes a saved comment when its box is emptied, and sends nothing for an un
   await user.click(document.body);
   await waitFor(() => expect(made.saves).toEqual([{ item: "R1", text: "" }]));
   await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
+});
+
+// Break: the line under a box calling saved words unsaved until the browser's copy of them is dropped.
+it("never says Not saved yet while there is nothing to save, not for one commit", async () => {
+  const saved = (text: string) => roundDoc({ comments: [{ id: "C1", state: "draft", item: "R1", text }] });
+  const made = app({ body: saved("old") });
+  let odd = 0;
+  // Called at every commit, before the effects that follow it.
+  const check = () => {
+    const save = [...document.querySelectorAll("button")].find((button) => button.textContent === "Save comment");
+    const state = document.querySelector('section[aria-label="R1"] [role="status"]')?.textContent;
+    if (save?.disabled && state === "Not saved yet") odd += 1;
+  };
+  const { Wrapper } = liveWrapper();
+  render(<Profiler id="plan" onRender={check}><PlanPageView workflowId={WF} roundId={ROUND} /></Profiler>, { wrapper: Wrapper });
+
+  fireEvent.change(await box("R1"), { target: { value: "the same words" } });
+  const state = within(await point("R1")).getByRole("status");
+  expect(state).toHaveTextContent("Not saved yet");
+  // Another tab saves those very words.
+  made.read = { body: saved("the same words") };
+  await notice(made);
+  await waitFor(() => expect(state).toHaveTextContent("Saved, not sent"));
+  expect(odd).toBe(0);
 });
