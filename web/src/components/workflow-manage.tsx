@@ -219,7 +219,7 @@ export function WorkflowSharing({
               disabled={change.isPending}
             />
           </label>
-          <Button type="submit" disabled={change.isPending || !email.trim()}>
+          <Button type="submit" disabled={change.isPending || shares.isLoading || !email.trim()}>
             Share
           </Button>
         </form>
