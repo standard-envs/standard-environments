@@ -1,0 +1,12 @@
+- note: "okf/architectures/network-topology.md"
+  by: "claude/operator-registry"
+  at: "2026-12-23T13:23:10.030669Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it depends on infra/gcpbatch/README.md, whose intro repository list and by-hand apply TF_VARs this PR changes. Searched the body for gcpbatch/README, TF_VAR, terraform apply, Artifact Registry, ge-team-operator, docker.pkg.dev and registry repo; read lines 124-130, its README references (idle NAT billing and a link), which neither change touches. The rest of the note was not read."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/operator-registry"
+  at: "2026-12-23T13:23:12.706429Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it depends on infra/gcpbatch/README.md, whose intro repository list and by-hand apply TF_VARs this PR changes. Searched the body for the same terms; read lines 44-56: its README pointer is to the platform-gateway section, which neither change touches, and its registry line names the ge repo for task images, which stays. The rest of the note was not read."

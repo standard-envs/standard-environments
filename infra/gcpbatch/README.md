@@ -1,15 +1,15 @@
 # infra/gcpbatch — the GCP Batch execution lane (ticket 121)
 
 Declares everything the `gcpbatch` runner consumes **by name**: a private VPC
-with NAT-only egress, the runner and worker service accounts, the `ge`
-Artifact Registry repo, the batch bucket (the record of every finished run, so
+with NAT-only egress, the runner and worker service accounts, the `ge` and
+`ge-team-operator` Artifact Registry repos, the batch bucket (the record of every finished run, so
 it has no delete rule, ticket 453), and the boot image families
 Batch jobs boot from. Image families live in `*.auto.tfvars`;
 machine type, spot, and disk size are runtime settings (below).
 
 ```
 cd infra/gcpbatch/bootstrap && terraform init && terraform apply -var project_id=<project>
-cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform apply -var project_id=<project>  # overrides poc.auto.tfvars; needs TF_VAR_batch_worker_token_creators (.env.local.example)
+cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform apply -var project_id=<project>  # overrides poc.auto.tfvars; needs TF_VAR_batch_worker_token_creators and TF_VAR_operator_impersonator_member (.env.local.example)
 terraform output            # names -> GE_GCPBATCH__* (see below)
 ```
 
