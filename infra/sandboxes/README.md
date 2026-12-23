@@ -1,15 +1,16 @@
 # infra/sandboxes: what sandboxes run on
 
-Declares the network, firewall, accounts, signing key, output bucket, image repository and
-event topic that sandboxes use. It starts no machine. A customer has root on a sandbox VM,
-so what holds it in is this network and the fact that no VM carries a Google identity.
+Declares the network, firewall, accounts, signing key, output bucket, sandbox secret bucket,
+image repository and event topic that sandboxes use. It starts no machine. A customer has
+root on a sandbox VM, so what holds it in is this network and the fact that no VM carries a
+Google identity.
 
 ## Two projects
 
 | Variable | Holds |
 | --- | --- |
 | `sandbox_project_id` | The network, the firewall, both service accounts and the event topic; later the VMs, disks and images |
-| `project_id` | The app's project. The signing key, the output bucket and the gateway's image repository stay here, so they outlive a suspended sandbox project. This root's state is here too, in `<project_id>-tfstate` under `sandboxes` |
+| `project_id` | The app's project. The signing key, the output bucket, the sandbox secret bucket and the gateway's image repository stay here, so they outlive a suspended sandbox project. This root's state is here too, in `<project_id>-tfstate` under `sandboxes` |
 
 Both may name one project.
 
@@ -62,4 +63,5 @@ Their rights are the grants in [`accounts.tf`](accounts.tf), [`buckets.tf`](buck
 | `gateway_repository` | Where the gateway's image is pushed |
 | `ssh_ca_key_version` | The key version that signs SSH certificates |
 | `outputs_bucket` | The bucket for saved files |
+| `sandbox_secrets_bucket` | The bucket for app keys a sandbox may use |
 | `sandbox_events_subscriptions` | Each deployment's subscription to what happens to sandbox VMs ([`events.tf`](events.tf)) |

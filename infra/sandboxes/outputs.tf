@@ -9,6 +9,7 @@ output "gateway_repository" { value = "${var.region}-docker.pkg.dev/${var.projec
 # Google makes version 1 with the key, and signing calls name a version, never the key.
 output "ssh_ca_key_version" { value = "${google_kms_crypto_key.ssh_ca.id}/cryptoKeyVersions/1" }
 output "outputs_bucket" { value = google_storage_bucket.outputs.name }
+output "sandbox_secrets_bucket" { value = google_storage_bucket.sandbox_secrets.name }
 output "sandbox_events_subscriptions" {
   value = { for deployment, sub in google_pubsub_subscription.sandbox_events : deployment => sub.id }
 }
