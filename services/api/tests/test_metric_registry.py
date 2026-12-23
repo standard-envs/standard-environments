@@ -872,6 +872,8 @@ def test_a_line_that_only_reads_is_not_mistaken_for_a_write(command, expected):
         ("source '{}; cat'", False),
         ("sed -n '1,20p' {} >/dev/null", False),
         ("sed -n -e 1p -i {}", False),
+        ("sed -n 'w out; q' {}", False),
+        ("sed -n 'w out\nq' {}", False),
         ("sed -n 1p -e 2p {}", True),
         ("sed -n '1!p' {}", True),
         ("sed -n '1, 20p' {}", True),
@@ -883,7 +885,8 @@ def test_a_line_that_only_reads_is_not_mistaken_for_a_write(command, expected):
     ],
 )
 def test_a_skill_load_counts_however_the_read_is_spelled(command, loaded):
-    """Every spelling that prints the file loads the skill; `source` and `-i` do not."""
+    """Every spelling that prints the file loads the skill; a script that only writes,
+    `source` and `-i` do not."""
     line = command.format("skills/pdf/SKILL.md")
     trace = _steps_trace("codex", _call("exec_command", {"cmd": line}))
     assert trace["skills"] == ({"pdf": 1} if loaded else {})

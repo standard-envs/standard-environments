@@ -342,8 +342,8 @@ _WRITING_FLAGS: dict[str, re.Pattern[str]] = {
 }
 #: The pieces of a shell line this reader knows. Any other text (a substitution, a
 #: redirect into a file, a heredoc, a lone `&`, an open quote) matches none of them.
-#: Repeats are possessive (`++`), so a long word keeps no state to backtrack to.
 _SHELL_PIECE = re.compile(
+    # Repeats are possessive (`++`), so a long word keeps no state to backtrack to.
     r"""
     (?P<gap>[ \t]++
         # Output sent to /dev/null or another descriptor, which writes no file.
@@ -526,10 +526,12 @@ def reads_skill_file(line: str) -> bool:
         return False
     if shell_class(line) == "read":
         return True
-    # A lone `sed -n` in any other spelling still loads the file, unless it edits it.
+    # Any other lone `sed -n` counts as before STA-1239: no `-i`, and no `;`, `|` or
+    # newline even inside quotes, so `sed -n 'w out; q'` loads nothing.
     commands = command_words(line) or []
     return (
         len(commands) == 1
+        and not re.search(r"[;|\n]", line)
         and shell_program(line) == "sed"
         and "-n" in commands[0]
         and not any(w.startswith(("-i", "--in-place")) for w in commands[0])

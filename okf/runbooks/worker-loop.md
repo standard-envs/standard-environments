@@ -2064,7 +2064,7 @@ to drop. Each one's source is a data row, so the next harness is a row:
   from a harness's MCP tool names (`MCP_TOOL_NAMES`: Claude Code, Hermes and Codex
   `mcp__server__tool`, Goose, Grok Build and Cline `server__tool`), or from a shell line that prints
   `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or one
-  lone `sed` with a `-n` and no `-i`, whatever its script; listing, searching, writing, staging or moving the file is not a load). Skill metrics stay unknown for a harness that is
+  lone `sed` with a `-n`, no `-i` and no `;`, `|` or newline, whatever its script; listing, searching, writing, staging or moving the file is not a load). Skill metrics stay unknown for a harness that is
   neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
   name longer than the key limit is shortened (`label_key`) and never refuses the
   projection.

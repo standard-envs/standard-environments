@@ -40,3 +40,10 @@
   status: pass
   method: "Read the analyze-behaviour-p line against that paragraph in docs_seed/analyze.json after its sed sentence changed. The rest of the note was not read."
   details: "The guide now names the one sed spelling that counts as a read; the note's line needed no change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T15:07:11.228398Z"
+  kind: reread
+  status: pass
+  method: "Read the skills bullet after editing it, against reads_skill_file in trace_tool_metrics.py. The rest of the note was not read again."
+  details: "Says which lone sed lines load a skill: a -n, no -i, and no semicolon, pipe or newline."
