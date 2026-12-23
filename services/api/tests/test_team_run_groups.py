@@ -42,9 +42,9 @@ from ge_api.schemas import (
     RunGroupLaunchRequest,
     RunGroupSubmitRequest,
 )
-from ge_api.services import endpoints, run_groups, team_submission
 from ge_api.services import jobs as jobs_service
 from ge_api.services import run_group_retries as retries
+from ge_api.services import run_groups, team_submission
 from ge_api.services.credentials import CredentialNotFound, CredentialUnusable
 from ge_api.services.owner_key_spend import group_spends_owner_keys
 from ge_api.services.run_group_lanes import EXECUTION_LANES, team_lane_refusal
@@ -976,43 +976,32 @@ async def test_a_group_retry_never_gives_a_deleted_keys_seat_to_the_owner(
 async def test_a_group_retry_keeps_an_owner_paid_seat_on_its_entry(
     monkeypatch: pytest.MonkeyPatch, grid: Any
 ) -> None:
-    """A seat launched with no saved key freezes a new route on the same entry, once
-    the submitter's endpoint is asked whether it still serves the model."""
+    """A seat launched with no saved key freezes a new route on the same entry."""
     launch, _, _ = grid
     slot = launch.of(RunGroupAttemptSlot)[0]
-    entry = "sh-0a1b2c3d-qwen2.5-7b-instruct"
+    model = "openrouter/inclusionai/ling-3.0-flash"
     binding = {
-        "provider": "self_hosted",
+        "provider": "openrouter",
         "kind": None,
         "route": "byok",
         "protocol": "responses",
         "harness": "codex",
         "version": "9.9.9",
-        "model": "self-hosted/qwen2.5-7b-instruct",
+        "model": model,
         "effort": None,
-        "entry": entry,
     }
     for kind in (RunGroupTeamTargetSeat, JobSeatCredential):
         for row in launch.of(kind):
             if row.seat_name == "lead":
                 row.credential_id = None
                 row.binding = binding
-    asked = AsyncMock(
-        return_value={
-            entry: MagicMock(requires_quantization=False, copied_over_budget=False)
-        }
-    )
-    monkeypatch.setattr(endpoints, "owned_alias_facts", asked)
     context = _keyed(monkeypatch)
     context.services.gateway_route_lifecycle = SimpleNamespace(
         gateway_id="gateway", secret_ref=lambda route_id: f"vault/{route_id}"
     )
     session = await _retry(monkeypatch, grid, slot, operator=False, context=context)
     [route] = session.of(PluginRunGatewayRoute)
-    assert (route.credential_id, route.deployment_alias) == (None, entry)
-    assert asked.await_args is not None
-    assert asked.await_args.kwargs["user_id"] == "alice"
-    assert asked.await_args.kwargs["aliases"] == {entry}
+    assert (route.credential_id, route.deployment_alias) == (None, model)
 
 
 async def test_a_group_retry_checks_its_judge_again(

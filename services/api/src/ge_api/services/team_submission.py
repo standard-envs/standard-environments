@@ -42,7 +42,7 @@ from ge_api.services.credentials import (
     lock_credential_admission_scope,
     reresolve_for_retry,
 )
-from ge_api.services.endpoints import owned_alias_facts, self_hosted_route_refusal
+from ge_api.services.endpoints import owned_alias_facts
 from ge_api.services.evaluation_config_lineage import (
     TEAM_OPERATOR_CONFIG_KEY,
     team_operator_record,
@@ -52,7 +52,6 @@ from ge_api.services.jobs import (
     DraftRunSubject,
     JobSubmissionRefused,
     ModelAdmission,
-    PlatformGatewayIntent,
     _declared_run_seconds,
     _incompatible_active_fields,
     _judge_rides_platform_gateway,
@@ -516,10 +515,8 @@ class TeamLaunch:
             agent_credential_id=seat.credential_id,
         )
 
-    async def _gateway_intent(
-        self, seat: TeamTargetSeat, *, own_key: bool
-    ) -> PlatformGatewayIntent:
-        """Where a gateway seat routes to, on the caller's key or the platform's."""
+    async def _gateway_model(self, seat: TeamTargetSeat, *, own_key: bool) -> str:
+        """The model a gateway seat routes to, on the caller's key or the platform's."""
         lifecycle = self.services.gateway_route_lifecycle
         user_id = self.principal.user_id
         if lifecycle is None:
@@ -565,17 +562,16 @@ class TeamLaunch:
             self.principal, self.services.settings
         ) and spends_owner_keys(own_key, intent.deployment_alias or model, None):
             raise JobSubmissionRefused(OWNER_KEYS_SPEND_REFUSAL)
-        return intent
+        return model
 
     async def _owner_binding(
         self, seat: TeamTargetSeat, choice: SeatTarget, versions: Mapping[str, str]
     ) -> dict[str, Any]:
         """What *seat* runs on the platform's gateway: `_seat_binding`'s record with no
-        kind of saved key, and the gateway entry that serves its model."""
+        kind of saved key."""
         if choice.compaction is not None:
             raise JobSubmissionRefused("unsupported team seat option")
-        intent = await self._gateway_intent(seat, own_key=False)
-        model = intent.plan.gateway_model
+        model = await self._gateway_model(seat, own_key=False)
         try:
             route = team_owner_route(seat.cli, model)
         except ValueError as exc:
@@ -591,7 +587,6 @@ class TeamLaunch:
             "version": versions.get(route.harness) or self.versions.get(route.harness),
             "model": model,
             "effort": seat.reasoning,
-            "entry": intent.deployment_alias or model,
         }
 
     async def _catalog_options(
@@ -606,8 +601,7 @@ class TeamLaunch:
         }
         if seat.gateway:
             key = selected.get(CredentialRole.AGENT)
-            intent = await self._gateway_intent(seat, own_key=key is not None)
-            model = intent.plan.gateway_model
+            model = await self._gateway_model(seat, own_key=key is not None)
             kwargs = launch_option_kwargs(
                 row,
                 agent=seat.cli,
@@ -675,7 +669,11 @@ class TeamLaunch:
                 )
                 binding = (
                     await self._owner_binding(seat, choice, launch.harness_versions)
-                    if isinstance(choice, SeatTarget) and seat.gateway and own is None
+                    if isinstance(choice, SeatTarget)
+                    and seat.gateway
+                    and own is None
+                    # Not yet: the worker loads and counts self-hosted models by job.
+                    and not is_self_hosted_alias(seat.model or "")
                     else await _seat_binding(
                         self.session,
                         self.catalogs,
@@ -718,7 +716,7 @@ def _frozen_runtime(
     model, effort = member["model"], binding["effort"]
     if binding["kind"] is None:
         # As on an ordinary run, the model the gateway serves; a retry reads this name
-        # to tell the owner's spend from a self-hosted model.
+        # to tell whose keys pay.
         return {"model": binding["model"], "reasoning": effort}
     if effort is None:
         return {}
@@ -1269,7 +1267,6 @@ async def require_seat_bindings(
     source_id: UUID,
     keys: Mapping[str, UUID],
     *,
-    user_id: str,
     catalogs: ModelCatalogService | None,
     refusal: type[Exception],
 ) -> None:
@@ -1284,17 +1281,8 @@ async def require_seat_bindings(
             if key_id != keys.get(name) or (key_id is None and paid_by_key):
                 raise JobSubmissionRefused("its original credential is gone")
             if key_id is None and frozen is not None:
-                # The platform paid. Like an ordinary retry, only the model a person
-                # serves is checked again; a seat with no stored grant never gets here.
-                reason = await self_hosted_route_refusal(
-                    session,
-                    user_id=user_id,
-                    model=frozen["entry"],
-                    judge_model=None,
-                    hold_sampling=True,
-                )
-                if reason is not None:
-                    raise JobSubmissionRefused(reason)
+                # The platform paid, so no key's list is read again, as on an ordinary
+                # retry; a seat with no stored grant never gets here.
                 continue
             key = await session.get(UserCredential, key_id) if key_id else None
             versions = {frozen["harness"]: frozen["version"]} if frozen else {}
@@ -1336,12 +1324,7 @@ async def require_retry_seats(
         session, keys, user_id=user_id, refusal=JobSubmissionRefused
     )
     await require_seat_bindings(
-        session,
-        source_id,
-        keys,
-        user_id=user_id,
-        catalogs=catalogs,
-        refusal=JobSubmissionRefused,
+        session, source_id, keys, catalogs=catalogs, refusal=JobSubmissionRefused
     )
 
 

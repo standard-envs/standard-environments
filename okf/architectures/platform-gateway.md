@@ -1030,7 +1030,7 @@ not depend on metadata. Local authentication behavior remains unchanged.
 
 ## Owner-only platform spend (invite friends, 2026-09-25)
 
-Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/owner_key_spend.py` holds the rule: `may_spend_owner_keys` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `spends_owner_keys` counts a route unless it is a caller's own key or every model on it is served by a self-hosted entry (the route's `entry_model` and its judge are both self-hosted aliases, whichever shape the route has; a team seat is judged by its stored model, which is a self-hosted model's own `self-hosted/` name). A route is a caller's own key exactly when it names a credential (`JobGatewayRoute.is_byok`); the `funding_route` column only restates that. `submit_task_job` and `retry_run_group_failures` refuse everyone else with `OWNER_KEYS_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter. The agent roster omits the owner's-keys model route for a non-owner and says why, and the judge picker lists no judges billed to the owner's keys for them. Devs and contributors launch with their own provider credentials. The keys are the owner's own, so since 2026-11-14 (#1581) the refusal, the judge reason ("This judge is billed to the owner's own key."), the roster reason ("This harness runs only on the owner's own key.") and the route badge ("<Provider> · owner's key") all say that, on every lane. #1581 renamed the identifiers (`platform_spend.py`, `may_spend_platform`, `platform_funded`, `PLATFORM_SPEND_REFUSAL`) in code; the stored and wire values stay `platform` this release, and a later release drops `funding_route` and flips the names the API sends.
+Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/owner_key_spend.py` holds the rule: `may_spend_owner_keys` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `spends_owner_keys` counts a route unless it is a caller's own key or every model on it is served by a self-hosted entry (the route's `entry_model` and its judge are both self-hosted aliases, whichever shape the route has). A route is a caller's own key exactly when it names a credential (`JobGatewayRoute.is_byok`); the `funding_route` column only restates that. `submit_task_job` and `retry_run_group_failures` refuse everyone else with `OWNER_KEYS_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter. The agent roster omits the owner's-keys model route for a non-owner and says why, and the judge picker lists no judges billed to the owner's keys for them. Devs and contributors launch with their own provider credentials. The keys are the owner's own, so since 2026-11-14 (#1581) the refusal, the judge reason ("This judge is billed to the owner's own key."), the roster reason ("This harness runs only on the owner's own key.") and the route badge ("<Provider> · owner's key") all say that, on every lane. #1581 renamed the identifiers (`platform_spend.py`, `may_spend_platform`, `platform_funded`, `PLATFORM_SPEND_REFUSAL`) in code; the stored and wire values stay `platform` this release, and a later release drops `funding_route` and flips the names the API sends.
 
 Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned route on the owner's keys, and `_regrade_judge_route` refuses a switch to a judge billed to them, and `_regrade_source_judge_route` refuses a kept one (2026-10-10), so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `OWNER_KEYS_SPEND_REFUSAL`. A hosted team job has no shared agent route, so `team_submission.require_retry_seats` applies the rule to its gateway seats that name no key of their own (2026-12-22, STA-1076).
 
@@ -2090,14 +2090,15 @@ switch is the one way. A provider key, an SE key, and any `api_key`, `api_base` 
 writes a `plugin_run_gateway_routes` row for each seat whose binding's route is
 `byok`: a saved key the gateway serves, or no saved key at all. A seat with none
 ([ADR-0082](../adrs/adr-0082-team-credentials.md#seats-with-no-saved-credential))
-runs on the platform's own entry for the model, or on the launcher's self-hosted
-one. Its row has a NULL credential, secret reference and catalog time. Native keys, Gemini, sign-ins, CLI proxies and scripts get no seat route.
+runs on the platform's own entry for the model, and never on a self-hosted one. Its
+row has a NULL credential, secret reference and catalog time. Native keys, Gemini,
+sign-ins, CLI proxies and scripts get no seat route.
 
 `role_route_id(job_id, "seat/<seat_name>")` names the virtual key
 (`ge-job-<route_id>`), its vault reference and its served model
 (`ge-seat-<route_id>`). That model maps to the private deployment for the
-credential and upstream model, or to the entry the binding names when the seat has
-no saved key. A saved key's row stores the admitted rates, which can be unknown,
+credential and upstream model, or to the platform's entry for the model when the
+seat has no saved key. A saved key's row stores the admitted rates, which can be unknown,
 and the submitter pays through that key. A seat with no saved key stores none: the
 worker reads its price at launch with `_resolve_team_route_pricing`.
 

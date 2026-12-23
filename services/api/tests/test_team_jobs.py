@@ -48,7 +48,7 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import jobs as router
 from ge_api.schemas import JobSubmitRequest
-from ge_api.services import credentials, endpoints, run_group_lanes, team_submission
+from ge_api.services import credentials, run_group_lanes, team_submission
 from ge_api.services import jobs as jobs_service
 from ge_api.services.credentials import (
     RAW_JUDGE_CREDENTIAL_REFUSAL,
@@ -1578,25 +1578,6 @@ async def test_installed_slot_freezes_archive(
 OWNER_MODEL = "openrouter/inclusionai/ling-3.0-flash"
 
 
-def _alias_facts(**fields: Any) -> endpoints.SelfHostedAliasFacts:
-    """One loaded self-hosted model of the launcher's, as its endpoint reports it."""
-    return endpoints.SelfHostedAliasFacts(
-        **{
-            "alias": SELF_HOSTED,
-            "model_id": "qwen2.5-7b-instruct",
-            "endpoint_id": UUID(int=70),
-            "endpoint_label": "studio",
-            "judge_certified": False,
-            "quantization": "q8_0",
-            "requires_quantization": False,
-            "parallel_slots": 2,
-            "loaded": True,
-            "lane_bearing": True,
-            **fields,
-        }
-    )
-
-
 @pytest.fixture
 def owner_launch(
     monkeypatch: pytest.MonkeyPatch,
@@ -1619,9 +1600,6 @@ def owner_launch(
     launch.services.gateway_route_lifecycle = SimpleNamespace(
         gateway_id="gateway", secret_ref=lambda route_id: f"vault/{route_id}"
     )
-    facts: Any = AsyncMock(return_value={SELF_HOSTED: _alias_facts()})
-    monkeypatch.setattr(team_submission, "owned_alias_facts", facts)
-    monkeypatch.setattr(endpoints, "owned_alias_facts", facts)
     monkeypatch.setattr(jobs_service, "get_settings", lambda: launch.services.settings)
     return launch
 
@@ -1632,20 +1610,12 @@ def _owner_seats(model: str = OWNER_MODEL, harness: str = "codex") -> dict[str, 
     return {"seats": {"lead": lead, **WORKERS}}
 
 
-@pytest.mark.parametrize(
-    "picked, model, provider",
-    [
-        (OWNER_MODEL, OWNER_MODEL, "openrouter"),
-        (SELF_HOSTED, "self-hosted/qwen2.5-7b-instruct", "self_hosted"),
-    ],
-    ids=["hosted", "self-hosted"],
-)
 async def test_an_owner_paid_seat_freezes_its_binding_and_route(
-    owner_launch: Launch, picked: str, model: str, provider: str
+    owner_launch: Launch,
 ) -> None:
     """The seat names no key, and its route names the gateway entry that serves the
-    model; a self-hosted model runs under its own name, as on an ordinary run."""
-    job = await owner_launch.submit(_body(_owner_seats(picked)))
+    model."""
+    job = await owner_launch.submit(_body(_owner_seats()))
     [grant] = [
         row
         for row in owner_launch.session.of(JobSeatCredential)
@@ -1653,50 +1623,53 @@ async def test_an_owner_paid_seat_freezes_its_binding_and_route(
     ]
     assert grant.credential_id is None
     assert grant.binding == {
-        "provider": provider,
+        "provider": "openrouter",
         "kind": None,
         "route": "byok",
         "protocol": "responses",
         "harness": "codex",
         "version": "9.9.9",
-        "model": model,
+        "model": OWNER_MODEL,
         "effort": None,
-        "entry": picked,
     }
     [route] = owner_launch.session.of(PluginRunGatewayRoute)
     assert (route.run_id, route.role) == (job.job_id, "seat/lead")
     assert (route.credential_id, route.credential_secret_ref) == (None, None)
-    assert (route.model, route.upstream_model) == (model, model)
-    assert route.deployment_alias == picked
-    assert route.provider.value == provider
+    assert (route.model, route.upstream_model) == (OWNER_MODEL, OWNER_MODEL)
+    assert route.deployment_alias == OWNER_MODEL
+    assert route.provider.value == "openrouter"
     [seat] = [s for s in owner_launch.session.of(JobTeamSeat) if s.seat_name == "lead"]
-    assert (seat.model, seat.gateway) == (model, "litellm")
+    assert (seat.model, seat.gateway) == (OWNER_MODEL, "litellm")
     [lineup] = owner_launch.session.of(JobTeamLineup)
     members = {m["name"]: m["model"] for m in lineup.effective_team["members"]}
-    assert members["lead"] == model
+    assert members["lead"] == OWNER_MODEL
+
+
+async def test_a_self_hosted_seat_with_no_key_is_refused(owner_launch: Launch) -> None:
+    """The worker would neither load the model nor count its lanes for a team, so even
+    the owner is refused before a row is written."""
+    with pytest.raises(HTTPException, match="seat 'lead': .*needs a saved credential"):
+        await owner_launch.submit(_body(_owner_seats(SELF_HOSTED)))
+    assert owner_launch.session.rows == []
 
 
 async def test_only_the_owner_launches_a_seat_on_their_keys(
     monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
 ) -> None:
-    """A dev, who operates as an admin, is refused the owner's keys and may still run
-    their own model."""
+    """A dev, who operates as an admin, is refused the owner's keys."""
     other = Principal(user_id="alice", role=Role.DEV)
     monkeypatch.setattr(sys.modules[__name__], "ALICE", other)
     with pytest.raises(HTTPException, match="seat 'lead': .*the owner's own"):
         await owner_launch.submit(_body(_owner_seats()))
     assert owner_launch.session.rows == []
-    await owner_launch.submit(_body(_owner_seats(SELF_HOSTED)))
-    assert _bindings(owner_launch.session)["lead"]["entry"] == SELF_HOSTED
 
 
-@pytest.mark.parametrize("picked", [OWNER_MODEL, SELF_HOSTED])
 async def test_an_owner_paid_seat_replays_and_retries_as_launched(
-    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch, picked: str
+    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
 ) -> None:
     """The same launch answers with its job, and a retry freezes a new route on the
     same entry with every seat unchanged."""
-    body = _body(_owner_seats(picked))
+    body = _body(_owner_seats())
     source = await owner_launch.submit(body)
     [old] = owner_launch.session.of(PluginRunGatewayRoute)
     session = _retried(monkeypatch, owner_launch, source)
@@ -1708,7 +1681,7 @@ async def test_an_owner_paid_seat_replays_and_retries_as_launched(
     [route] = session.of(PluginRunGatewayRoute)
     assert route.run_id == new.job_id
     assert route.cli_model != old.cli_model
-    assert (route.credential_id, route.deployment_alias) == (None, picked)
+    assert (route.credential_id, route.deployment_alias) == (None, OWNER_MODEL)
     source.status = RunStatus.PENDING
     _replay(owner_launch, source)
     assert await owner_launch.submit(body) is source
@@ -1740,18 +1713,6 @@ async def test_a_model_typed_like_a_self_hosted_one_still_needs_the_owner(
     other = Principal(user_id="alice", role=Role.DEV)
     monkeypatch.setattr(sys.modules[__name__], "ALICE", other)
     with pytest.raises(HTTPException, match="the owner's own"):
-        await _retry(owner_launch, session, source)
-    assert session.rows == []
-
-
-async def test_a_retry_refuses_a_self_hosted_model_no_longer_served(
-    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
-) -> None:
-    """The launcher's endpoint is asked again, under the entry the job froze."""
-    source = await owner_launch.submit(_body(_owner_seats(SELF_HOSTED)))
-    session = _retried(monkeypatch, owner_launch, source)
-    monkeypatch.setattr(endpoints, "owned_alias_facts", AsyncMock(return_value={}))
-    with pytest.raises(HTTPException, match="seat 'lead': .*no longer served"):
         await _retry(owner_launch, session, source)
     assert session.rows == []
 

@@ -8,10 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, RunGroupJob, RunGroupTeamTargetSeat
-from ge_cli_core.models.model_shapes import (
-    is_self_hosted_alias,
-    is_self_hosted_model,
-)
+from ge_cli_core.models.model_shapes import is_self_hosted_alias
 from ge_core.config import IdentityBackend, Settings
 from ge_core.ports.identity import Principal
 
@@ -30,14 +27,10 @@ def may_spend_owner_keys(principal: Principal, settings: Settings) -> bool:
 
 def spends_owner_keys(is_byok: bool, entry: str, judge_model: str | None) -> bool:
     """A route spends the owner's key unless it is a caller's own or all self-hosted;
-    `entry` is the route's gateway entry (`entry_model`), or a team seat's model."""
+    `entry` is the route's gateway entry (`JobGatewayRoute.entry_model`)."""
     if is_byok:
         return False
-    return not all(
-        is_self_hosted_alias(name) or is_self_hosted_model(name)
-        for name in (entry, judge_model)
-        if name
-    )
+    return not all(is_self_hosted_alias(name) for name in (entry, judge_model) if name)
 
 
 async def group_spends_owner_keys(session: AsyncSession, group_id: UUID) -> bool:

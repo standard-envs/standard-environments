@@ -1446,7 +1446,6 @@ def owner_seat_route(binding: Mapping[str, Any]) -> dict[str, Any]:
         or binding["provider"] != provider.value
         or binding["protocol"] != route.protocol
         or protocol not in GATEWAY_PROTOCOL_DEFINITIONS
-        or not binding.get("entry")
     ):
         raise ValueError("the seat has no matching gateway route")
     return {
@@ -1455,7 +1454,7 @@ def owner_seat_route(binding: Mapping[str, Any]) -> dict[str, Any]:
         "model": binding["model"],
         "protocol": protocol.value,
         "upstream_model": binding["model"],
-        "deployment_alias": binding["entry"],
+        "deployment_alias": binding["model"],
     }
 
 

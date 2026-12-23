@@ -120,8 +120,8 @@ must equal it. Other listings have no release, so any pick passes. HTTP and
 proxy listings must name the provider on the model. A CLI's own listing need not.
 
 Require one available match by full ID or canonical Harbor name.
-Keep the original request alongside the resolved ID. On a saved credential, reject
-self-hosted aliases even inside provider and judge routes.
+Keep the original request alongside the resolved ID. Reject self-hosted
+aliases even inside provider and judge routes.
 
 A listed set of tiers requires an explicit selection, unless the harness can take
 none of them on that route: Kimi CLI has no effort setting, so its seat names no
@@ -160,8 +160,8 @@ credential and list the API reads itself. Agreed at the plan stop on
 
 - A model seat needs a saved credential or an explicit gateway pick with none
   ([seats with no saved credential](#seats-with-no-saved-credential)). STA-1072
-  replaced the first rule, which allowed neither the owner's keys nor a
-  self-hosted model.
+  replaced the first rule, which did not allow the owner's keys. There is still
+  no self-hosted seat in a hosted team.
 - The binding freezes the picked release, else for a catalog seat the
   harness's newest release, else the one the model list was read at. A seat
   that keeps its own command may freeze none. This does not prove what the
@@ -263,23 +263,22 @@ and set the effort.
 Decided for [STA-1072](https://linear.app/standard-environments/issue/STA-1072)
 on 2026-12-23. A catalog seat that names the `litellm` gateway and no credential
 runs as an ordinary platform gateway run does. `_platform_gateway_intent`, which
-an ordinary launch calls, admits its harness and model and names the gateway
-entry that serves it. `team_owner_route` reads the provider from the model's name.
+an ordinary launch calls, admits its harness and model. `team_owner_route` reads
+the provider from the model's name.
 
-- **Who may launch or retry one.** The owner (`may_spend_owner_keys`). A model
-  served by the launcher's own endpoint spends none of the owner's keys, so
-  anyone may run theirs.
+- **Who may launch or retry one.** The owner (`may_spend_owner_keys`).
 - **What is stored.** `job_seat_credentials` and the seat's gateway route hold no
-  credential. The binding has a null `kind` and the `entry` its key will name. The
-  seat keeps the model the gateway serves, not the name typed: a self-hosted model's
-  own name, or `openrouter/self-hosted/x` for a typed `self-hosted/x`. A retry reads
-  that name to tell whether the owner's keys pay.
-- **Self-hosted models.** An ordinary run also records the context window, sampling,
-  quantization and load settings the server had. A seat's route has no columns for
-  them, so a team trial does not record them.
-- **Retry.** The submitter's endpoint is asked again whether it serves the model. A
-  seat whose saved key is gone is refused. It never moves to the owner's keys: a
-  binding with a `kind` was paid for by a key, and a retry needs that same key.
+  credential, and the binding has a null `kind`. The seat keeps the model the gateway
+  serves, not the name typed: a typed `self-hosted/x` is served by OpenRouter, so it
+  is stored as `openrouter/self-hosted/x` and is the owner's spend.
+- **Self-hosted models are not in yet.** A gateway seat that picks one of the
+  launcher's own endpoints' models and no saved credential is refused at launch, as
+  before. An ordinary run may use one. The worker finds the models to load, and
+  counts the lanes in use, through `job_gateway_routes`, and a seat's route is in
+  `plugin_run_gateway_routes`.
+- **Retry.** The seat keeps its model and gets a new gateway key. A seat whose saved
+  key is gone is refused. It never moves to the owner's keys: a binding with a `kind`
+  was paid for by a key, and a retry needs that same key.
 - **Price.** The worker reads it at launch, as it does for the platform's own team
   route. A saved key's price is frozen at admission.
 

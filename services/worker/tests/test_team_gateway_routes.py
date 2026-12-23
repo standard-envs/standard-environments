@@ -134,12 +134,10 @@ class Attempt:
             )
         )
 
-    def owner_paid(self, name: str, model: str, entry: str, **binding: Any) -> None:
+    def owner_paid(self, name: str, model: str, **binding: Any) -> None:
         """Store a Pi seat the platform's gateway serves with no saved key, as a launch
         writes it."""
-        provider = CredentialProvider(
-            "self_hosted" if entry.startswith("sh-") else model.partition("/")[0]
-        )
+        provider = CredentialProvider(model.partition("/")[0])
         role = f"seat/{name}"
         route_id = uuid5(self.job.job_id, role)
         self.grants.append(
@@ -156,7 +154,6 @@ class Attempt:
                     "version": "1.10.0",
                     "model": model,
                     "effort": None,
-                    "entry": entry,
                     **binding,
                 },
             )
@@ -174,7 +171,7 @@ class Attempt:
                 secret_ref=self.gateway.secret_ref(route_id),
                 provider=provider,
                 upstream_model=model,
-                deployment_alias=entry,
+                deployment_alias=model,
                 request_cost_known=False,
             )
         )
@@ -497,23 +494,26 @@ LOGIN = {
     "version": "0.178.0",
     "model": "gpt-6-luna",
 }
-SELF_HOSTED = ("self-hosted/qwen2.5-7b-instruct", "sh-0a1b2c3d-qwen2.5-7b-instruct")
+DEEPSEEK_MODEL = "deepseek/deepseek-v4-flash"
 
 
 def _only_owner_paid(attempt: Attempt) -> None:
-    """Leave *attempt* one hosted and one self-hosted seat, neither on a saved key."""
+    """Leave *attempt* two seats on two providers' models, neither on a saved key."""
     attempt.grants.clear()
     attempt.routes.clear()
-    attempt.owner_paid("hosted", OWNER_MODEL, OWNER_MODEL)
-    attempt.owner_paid("local", *SELF_HOSTED)
-    price = ModelPrice(Decimal("0.000003"), Decimal("0.000005"), datetime.now(UTC))
-    entry = SimpleNamespace(
-        provider_model_id=OWNER_MODEL.partition("/")[2],
-        harbor_model_name=OWNER_MODEL,
-        price=price,
-    )
+    attempt.owner_paid("open", OWNER_MODEL)
+    attempt.owner_paid("deep", DEEPSEEK_MODEL)
+    now = datetime.now(UTC)
+    listed = [
+        SimpleNamespace(
+            provider_model_id=model.partition("/")[2],
+            harbor_model_name=model,
+            price=ModelPrice(Decimal(cost) / 10**6, Decimal(cost + 2) / 10**6, now),
+        )
+        for model, cost in ((OWNER_MODEL, 3), (DEEPSEEK_MODEL, 1))
+    ]
     attempt.service._model_catalogs = SimpleNamespace(
-        catalog=AsyncMock(return_value=SimpleNamespace(models=[entry]))
+        catalog=AsyncMock(return_value=SimpleNamespace(models=listed))
     )
 
 
@@ -531,12 +531,12 @@ async def test_an_owner_paid_seat_mints_on_the_gateways_own_entry(
         (request.job_id, request.user_id, request.deployment_alias)
         for request in attempt.gateway.prepared
     ] == [
-        (uuid5(attempt.job.job_id, "seat/hosted"), "alice", OWNER_MODEL),
-        (uuid5(attempt.job.job_id, "seat/local"), "alice", SELF_HOSTED[1]),
+        (uuid5(attempt.job.job_id, "seat/open"), "alice", OWNER_MODEL),
+        (uuid5(attempt.job.job_id, "seat/deep"), "alice", DEEPSEEK_MODEL),
     ]
     assert {name: runtime.model_pricing for name, (_, runtime) in first.items()} == {
-        "hosted": {"input": 3, "output": 5},
-        "local": {"input": 0, "output": 0},
+        "open": {"input": 3, "output": 5},
+        "deep": {"input": 1, "output": 3},
     }
     attempt.register.assert_not_awaited()
     attempt.service._services.secrets.get.assert_not_awaited()
@@ -572,9 +572,8 @@ async def test_a_saved_keys_seat_never_mints_on_the_owners_keys(
     """A binding frozen on a user's key stops the seat when its row names no key, even
     beside a route that otherwise fits the owner's."""
     attempt = Attempt(monkeypatch)
-    entry = attempt.routes[0].deployment_alias
-    attempt.grants[0].binding = {**(attempt.grants[0].binding or {}), "entry": entry}
-    attempt.grants[0].credential_id = attempt.routes[0].credential_id = None
+    _only_owner_paid(attempt)
+    attempt.grants[0].binding = {**(attempt.grants[0].binding or {}), "kind": "api_key"}
     with pytest.raises(plugin_runs.PluginRunUnavailable):
         await attempt.activate()
     assert attempt.gateway.prepared == []
@@ -586,11 +585,11 @@ async def test_a_failed_launch_releases_an_owner_paid_key(
     """The key minted before a later seat fails is revoked, as a saved key's is."""
     attempt = Attempt(monkeypatch)
     _only_owner_paid(attempt)
-    attempt.routes[1].model = "self-hosted/other"
+    attempt.routes[1].model = "deepseek/other"
     with pytest.raises(plugin_runs.PluginRunUnavailable):
         await attempt.activate()
-    hosted = uuid5(attempt.job.job_id, "seat/hosted")
-    assert [route.job_id for route in attempt.gateway.released] == [hosted]
+    first = uuid5(attempt.job.job_id, "seat/open")
+    assert [route.job_id for route in attempt.gateway.released] == [first]
 
 
 class Launch(Attempt):
@@ -841,7 +840,7 @@ async def test_a_launch_delivers_owner_paid_seats_and_names_who_pays(
     if user == "key":
         attempt.grants += user_seats
         attempt.routes += user_routes
-    _seat_rows(attempt, "hosted", "local")
+    _seat_rows(attempt, "open", "deep")
     if user == "login":
         binding = {**(user_seats[0].binding or {}), **LOGIN}
         attempt.seat(1, "a", binding)
@@ -854,8 +853,8 @@ async def test_a_launch_delivers_owner_paid_seats_and_names_who_pays(
         await attempt.launch()
     spec = attempt.runner.submit.await_args.args[0]
     seats = spec.team_roles.seats
-    assert set(seats) == {"hosted", "local"} | ({"a"} if user else set())
-    for name, model in (("hosted", OWNER_MODEL), ("local", SELF_HOSTED[0])):
+    assert set(seats) == {"open", "deep"} | ({"a"} if user else set())
+    for name, model in (("open", OWNER_MODEL), ("deep", DEEPSEEK_MODEL)):
         seat = seats[name]
         assert seat.credential is None
         assert (

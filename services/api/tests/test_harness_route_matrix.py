@@ -453,14 +453,14 @@ def test_a_team_seat_refuses_nothing_an_ordinary_run_takes(
 def test_an_owner_paid_seat_takes_every_route_an_ordinary_run_does(
     harness: str, registry_view: HarnessRegistryView
 ) -> None:
-    """Every platform provider's model and a self-hosted one that an ordinary gateway
-    run of *harness* takes runs a seat of it, on the same protocol."""
+    """Every platform provider's model that an ordinary gateway run of *harness* takes
+    runs a seat of it, on the same protocol."""
     # OpenRouter's own names carry their maker, and the other rows' need none.
     models = ["openrouter/maker/m", "cheaperinference/m", "deepseek/m"]
     assert {model.partition("/")[0] for model in models} == {
         *PLATFORM_GATEWAY_PROVIDERS
     }
-    for model in (*models, "self-hosted/m"):
+    for model in models:
         try:
             plan = registry_view.gateway_smoke_plan(harness, model)
         except ValueError:
@@ -476,8 +476,7 @@ def test_an_owner_paid_seat_takes_every_route_an_ordinary_run_does(
                 "protocol": route.protocol,
                 "harness": route.harness,
                 "model": model,
-                "entry": model,
             }
         )
         assert columns["protocol"] == plan.protocol.value
-        assert provider.value == model.partition("/")[0].replace("-", "_")
+        assert provider.value == model.partition("/")[0]
