@@ -103,6 +103,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("owns its scroll container because the app shell clips overflow", async () => {
+  app();
+  service([setting("example_limit", "number")]);
+  const { container } = renderPage();
+  await field("example_limit");
+  expect(container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
+});
+
 it("draws a number setting it has never heard of, and saves it by its name", async () => {
   const user = userEvent.setup();
   app();
