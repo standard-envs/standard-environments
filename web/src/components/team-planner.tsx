@@ -58,6 +58,9 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   // One roster read judges every picked seat; the preview shows only a plan that matches the draft.
   const picks = useMemo(() => harnessPicks(draft), [draft]);
   const vault = useVault(user);
+  // Review (PR 4521), declined: the open picker's live list is not passed here. Holding it was built and taken out:
+  // the held copy outlived its source (a failed refresh, its deadline, a change with the picker closed) and the
+  // message went out of date. The launch reads the key's list itself and refuses a model it lacks.
   const seatRoster = useTargetPick(user, picks, NO_KEY_LISTS, vault.resources.credentials);
   const query = (body: TeamRequest) => ({
     queryKey: ["team-plans", user, body],
