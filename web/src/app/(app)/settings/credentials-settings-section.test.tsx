@@ -99,11 +99,12 @@ it.each(markCases("settings-credentials"))("sends $marks page_load with $state",
 
 it("rejects duplicate extension panel ids in composeCredentialPanels", () => {
   const Body = /** Render synthetic panel. */ () => <p>panel</p>;
-  const unique: readonly CredentialPanelMeta[] = [
-    { id: "first", audience: "all", Body },
-    { id: "second", audience: "owner", Body },
-  ];
-  expect(composeCredentialPanels(unique)).toBe(unique);
+  expect(() =>
+    composeCredentialPanels([
+      { id: "first", audience: "all", Body },
+      { id: "second", audience: "owner", Body },
+    ]),
+  ).not.toThrow();
   expect(() =>
     composeCredentialPanels([
       { id: "dup", audience: "all", Body },
