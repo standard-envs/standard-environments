@@ -128,7 +128,11 @@ blocking pool of 10,000 threads (`storage_stream.run_blocking`), in every proces
 threads start only as calls arrive, and adapters made per manifest share it. Since
 2026-12-09 a named object's `read` (vault secrets included) and the vault's KMS calls
 run on that pool too. The KMS session keeps `GE_STORAGE__HTTP_POOL_SIZE` connections, as the
-GCS clients do. See [vault credential refresh](oidc-byok-vaulting.md#implemented-boundary)
+GCS clients do. Since 2026-12-23 each of these sessions parses the default certificate
+authority list once and shares it across its connections (`google_http.GoogleHTTPAdapter`);
+stock requests parses it again for every new connection. Certificate and host name checks
+are the same, and `REQUESTS_CA_BUNDLE`, a chosen `verify` or a client certificate takes
+stock requests' path. See [vault credential refresh](oidc-byok-vaulting.md#implemented-boundary)
 for how these sessions prepare Google credentials. The named store's other calls
 still use asyncio's default executor. Local disk work (hashing, staging, materialisation) stays on asyncio's default executor.
 `GE_STORAGE__HTTP_POOL_SIZE` changes the connection pool and the adapter's call

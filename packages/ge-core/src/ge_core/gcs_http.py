@@ -21,10 +21,11 @@ def gcs_client(
 ) -> storage.Client:
     """Keep burst connections reusable without changing SDK retries or admission."""
     import google.cloud.storage as storage
-    from requests.adapters import HTTPAdapter
+
+    from ge_core.google_http import GoogleHTTPAdapter
 
     if http_pool_size < 1:
         raise ValueError("http_pool_size must be positive")
     client = storage.Client(project=project, credentials=credentials)
-    client._http.mount("https://", HTTPAdapter(pool_maxsize=http_pool_size))
+    client._http.mount("https://", GoogleHTTPAdapter(pool_maxsize=http_pool_size))
     return client
