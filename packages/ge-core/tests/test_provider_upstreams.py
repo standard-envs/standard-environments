@@ -270,6 +270,14 @@ async def test_an_expired_static_price_takes_openrouters_fresh_price() -> None:
         _model("deepseek-flash", "deepseek", expired),
         availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
     )
+    row = MODEL_PROVIDERS["deepseek"]
+    row = replace(
+        row,
+        static_prices=tuple(
+            replace(price, verified_on=(now - timedelta(days=31)).date())
+            for price in row.static_prices
+        ),
+    )
     service = ModelCatalogService(
         {
             "deepseek": _Listing(
@@ -283,7 +291,7 @@ async def test_an_expired_static_price_takes_openrouters_fresh_price() -> None:
                 (_model("deepseek/deepseek-flash", "openrouter", fresh),),
             ),
         },
-        MODEL_PROVIDERS,
+        {**MODEL_PROVIDERS, "deepseek": row},
     )
 
     catalog = await service.own_key_catalog(
@@ -682,3 +690,72 @@ def test_every_registration_site_agrees_for_each_model_in_the_fixtures() -> None
         assert isinstance(params, dict)
         assert "cache_control_injection_points" not in params
         assert gateway.cache_control_points(model_id) is None
+
+
+async def test_an_old_saved_list_keeps_the_rows_price() -> None:
+    """A saved list over a day old takes the row's price again, not OpenRouter's."""
+    now = datetime.now(UTC)
+    row = MODEL_PROVIDERS["deepseek"]
+    row = replace(
+        row,
+        static_prices=tuple(
+            replace(price, verified_on=now.date()) for price in row.static_prices
+        ),
+    )
+    old = now - timedelta(days=3)
+    listed = ModelCatalog(
+        provider=CredentialProvider.DEEPSEEK,
+        credential_id=None,
+        endpoint="stored",
+        freshness=CatalogFreshness.FRESH,
+        models=tuple(
+            replace(
+                _model(price.slug, "deepseek"),
+                price=ModelPrice(*row.price_for_model(price.slug), old),
+            )
+            for price in row.static_prices
+        ),
+        observed_at=old,
+        fresh_until=None,
+        stale_until=None,
+    )
+    service = ModelCatalogService(
+        {"openrouter": _Listing(CredentialProvider.OPENROUTER, ())},
+        {**MODEL_PROVIDERS, "deepseek": row},
+    )
+    # OpenRouter lists one DeepSeek name at another seller's rate.
+    other_seller = ModelPrice(Decimal("0.000000756"), Decimal("0.000001586"), now)
+    read_public = AsyncMock(
+        return_value=ModelCatalog(
+            provider=CredentialProvider.OPENROUTER,
+            credential_id=None,
+            endpoint="stored",
+            freshness=CatalogFreshness.FRESH,
+            models=(_model("deepseek/deepseek-v4-pro", "openrouter", other_seller),),
+            observed_at=now,
+            fresh_until=None,
+            stale_until=None,
+        )
+    )
+
+    catalog = await service.own_key_catalog(
+        "deepseek",
+        credential=None,
+        freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+        listed=listed,
+        read_public=read_public,
+    )
+
+    assert {
+        model.provider_model_id: (
+            model.price.input_usd_per_token * 1_000_000,
+            model.price.output_usd_per_token * 1_000_000,
+            model.price.observed_at >= now,
+        )
+        for model in catalog.models
+        if model.price is not None
+    } == {
+        price.slug: (price.input_usd_per_million, price.output_usd_per_million, True)
+        for price in row.static_prices
+    }
+    read_public.assert_not_awaited()

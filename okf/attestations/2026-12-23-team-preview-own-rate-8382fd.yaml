@@ -1,0 +1,91 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:27.920637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for price, rate, preview, unpriced, static_prices, own_key, OpenRouter's and quote, and read the passages found on preview and pricing: adr-0063 lines 80-90, adr-0082 lines 200-212, adr-0003 lines 76-104. The rest of each ADR was not read."
+  details: "A team preview now prices a saved key's seat by the launch's rule; those passages still hold, and no decision changed."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:27.920637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for price, rate, preview, unpriced, static_prices, own_key, OpenRouter's and quote, and read the passages found on preview and pricing: adr-0063 lines 80-90, adr-0082 lines 200-212, adr-0003 lines 76-104. The rest of each ADR was not read."
+  details: "A team preview now prices a saved key's seat by the launch's rule; those passages still hold, and no decision changed."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:27.920637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for price, rate, preview, unpriced, static_prices, own_key, OpenRouter's and quote, and read the passages found on preview and pricing: adr-0063 lines 80-90, adr-0082 lines 200-212, adr-0003 lines 76-104. The rest of each ADR was not read."
+  details: "A team preview now prices a saved key's seat by the launch's rule; those passages still hold, and no decision changed."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:30.536670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten for team-plans, team preview, workflow preview, price_plans, team_plans, own_key_catalog, own_key_priced, stored_key_models, preview rate, borrowed rate and borrows: no match. Their bodies were not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:30.536670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten for team-plans, team preview, workflow preview, price_plans, team_plans, own_key_catalog, own_key_priced, stored_key_models, preview rate, borrowed rate and borrows: no match. Their bodies were not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:30.536670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten for team-plans, team preview, workflow preview, price_plans, team_plans, own_key_catalog, own_key_priced, stored_key_models, preview rate, borrowed rate and borrows: no match. Their bodies were not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:30.536670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten for team-plans, team preview, workflow preview, price_plans, team_plans, own_key_catalog, own_key_priced, stored_key_models, preview rate, borrowed rate and borrows: no match. Their bodies were not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:30.536670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten for team-plans, team preview, workflow preview, price_plans, team_plans, own_key_catalog, own_key_priced, stored_key_models, preview rate, borrowed rate and borrows: no match. Their bodies were not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:30.536670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten for team-plans, team preview, workflow preview, price_plans, team_plans, own_key_catalog, own_key_priced, stored_key_models, preview rate, borrowed rate and borrows: no match. Their bodies were not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:30.536670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten for team-plans, team preview, workflow preview, price_plans, team_plans, own_key_catalog, own_key_priced, stored_key_models, preview rate, borrowed rate and borrows: no match. Their bodies were not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:30.536670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten for team-plans, team preview, workflow preview, price_plans, team_plans, own_key_catalog, own_key_priced, stored_key_models, preview rate, borrowed rate and borrows: no match. Their bodies were not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:30.536670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten for team-plans, team preview, workflow preview, price_plans, team_plans, own_key_catalog, own_key_priced, stored_key_models, preview rate, borrowed rate and borrows: no match. Their bodies were not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-preview-own-rate"
+  at: "2026-12-23T20:34:30.536670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten for team-plans, team preview, workflow preview, price_plans, team_plans, own_key_catalog, own_key_priced, stored_key_models, preview rate, borrowed rate and borrows: no match. Their bodies were not read."
+  details: "Named only because a source or note they depend on changed."

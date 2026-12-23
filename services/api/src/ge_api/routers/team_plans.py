@@ -13,11 +13,13 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, PositiveInt, field_validator
 
+from ge_api.db.tables import UserCredential
 from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs, Storage
 from ge_api.schemas import TASK_ID_PAGE_SIZE
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.credentials import credential_health, list_credentials
 from ge_api.services.jobs import _byok_launch_row, _judge_key_through_gateway
+from ge_api.services.model_catalogs import stored_key_models
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import admission_snapshot, stored_gateway_models
 from ge_api.services.task_tree import (
@@ -32,6 +34,7 @@ from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     AccessMode,
     ModelProvider,
+    litellm_byok_provider,
     own_key_judge_model,
     own_key_judge_row,
     own_key_model,
@@ -51,6 +54,7 @@ from ge_cli_core.team import (
     team_model_is_self_hosted,
     workflow,
 )
+from ge_core.adapters.cheaperinference_catalog import current_price
 from ge_core.adapters.model_catalogs import OpenRouterPriceIndex
 from ge_core.gcp_batch.machine_types import machine_shape
 from ge_core.gcp_batch.shape import (
@@ -358,19 +362,28 @@ async def price_plans(
             if isinstance(selection, SeatTarget) and selection.gateway == "litellm":
                 gather(selection)
 
-    keys = {}
+    usable: list[UserCredential] = []
     if key_ids:
         rows = await list_credentials(session, user_id=principal.user_id)
         await session.close()
-        keys = {
-            item.credential_id: item.provider
+        usable = [
+            item
             for item in rows
             if item.credential_id in key_ids
             and item.kind is CredentialKind.API_KEY
             and credential_health(item) in RUNNABLE_HEALTH
             and services.settings.cheaperinference_byok_enabled
             and services.gateway_route_lifecycle is not None
-        }
+        ]
+    keys = {item.credential_id: item.provider for item in usable}
+    # An OpenRouter key is priced from the platform's list, so its own is not read.
+    own_keys = [
+        (item, row)
+        for item in usable
+        if item.provider is not CredentialProvider.OPENROUTER
+        and (row := litellm_byok_provider(item.provider)) is not None
+    ]
+    saved: dict[UUID, tuple[CatalogModel, ...]] = {}
     needs_public = "openrouter" in platform_ids or bool(keys)
     gateway_ids = platform_ids - {"openrouter"}
     public: ModelCatalog | None = None
@@ -383,6 +396,8 @@ async def price_plans(
                 gateway_lists[provider_id] = await stored_gateway_models(
                     session, provider_id, gateway_id=proxy.base_url
                 )
+        if own_keys:
+            saved = await stored_key_models(session, principal.user_id, own_keys)
         await session.close()
 
     if public is not None:
@@ -409,9 +424,19 @@ async def price_plans(
             if keys.get(credential_id) is not provider.credential_provider:
                 return None
             if provider.id != "openrouter":
-                if borrowed is None:
-                    return None
-                return catalogs.openrouter_price_for(provider.id, model_id, borrowed)
+                # A model the key's stored list lacks is priced as listed bare.
+                listed = next(
+                    (
+                        item
+                        for item in saved.get(credential_id, ())
+                        if item.provider_model_id == model_id
+                    ),
+                    None,
+                ) or CatalogModel(
+                    model_id, provider.harbor_model_name(model_id), model_id
+                )
+                priced = catalogs.own_key_priced(provider.id, listed, borrowed)
+                return current_price(priced.price) if priced.available else None
         elif provider.id not in platform_ids:
             return None
         return direct.get((provider.id, model_id))

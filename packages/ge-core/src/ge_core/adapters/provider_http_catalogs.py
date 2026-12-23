@@ -25,6 +25,7 @@ from ge_cli_core.models.model_providers import (
 from ge_core.adapters.cheaperinference_catalog import (
     PRICE_MAX_AGE,
     contains_secret,
+    current_price,
     normalize_cheaperinference_catalog,
 )
 from ge_core.credentials.grok_session import GrokSessionInvalid, grok_access_token
@@ -97,6 +98,28 @@ def static_price_observed_at(price: ProviderPrice, now: datetime) -> datetime:
     if static_price_is_expired(price, now):
         return price.verified_at
     return min(now, price.verified_at + STATIC_PRICE_MAX_AGE - PRICE_MAX_AGE)
+
+
+def row_priced(
+    provider: ModelProvider, model: CatalogModel, now: datetime
+) -> CatalogModel:
+    """A listed model with no current price takes the row's ``static_prices`` (460):
+    observed now while its verified day is within `STATIC_PRICE_MAX_AGE`, else then."""
+    price = provider.price_for_model(model.provider_model_id)
+    if price is None or current_price(model.price) is not None:
+        return model
+    verified = provider.static_prices_by_slug[model.provider_model_id]
+    return replace(
+        model,
+        price=ModelPrice(
+            input_usd_per_token=price[0],
+            output_usd_per_token=price[1],
+            input_cache_read_usd_per_token=provider.cache_read_price_for_model(
+                model.provider_model_id
+            ),
+            observed_at=static_price_observed_at(verified, now),
+        ),
+    )
 
 
 class _Failure(Exception):
@@ -302,7 +325,7 @@ class _HttpCatalog:
                 CatalogUnavailableReason.PROVIDER_UNAVAILABLE, credential_id
             )
         now = datetime.now(UTC)
-        models = tuple(self._with_row_price(model, now) for model in models)
+        models = tuple(row_priced(self._provider, model, now) for model in models)
         return ModelCatalog(
             provider=self._provider.credential_provider,
             credential_id=credential_id,
@@ -345,25 +368,6 @@ class _HttpCatalog:
         self, secret: str, kind: CredentialKind
     ) -> tuple[CatalogModel, ...]:
         raise NotImplementedError
-
-    def _with_row_price(self, model: CatalogModel, now: datetime) -> CatalogModel:
-        """A listed model priced from the row's ``static_prices`` (460): observed
-        now while its verified day is within `STATIC_PRICE_MAX_AGE`, else then."""
-        price = self._provider.price_for_model(model.provider_model_id)
-        if model.price is not None or price is None:
-            return model
-        verified = self._provider.static_prices_by_slug[model.provider_model_id]
-        return replace(
-            model,
-            price=ModelPrice(
-                input_usd_per_token=price[0],
-                output_usd_per_token=price[1],
-                input_cache_read_usd_per_token=self._provider.cache_read_price_for_model(
-                    model.provider_model_id
-                ),
-                observed_at=static_price_observed_at(verified, now),
-            ),
-        )
 
     def _model(self, model_id: str, display_name: str) -> CatalogModel | None:
         if not self._provider.admits_model(model_id):

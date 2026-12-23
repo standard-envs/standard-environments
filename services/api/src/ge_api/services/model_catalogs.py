@@ -7,9 +7,11 @@ listed, credential-scoped and revocation-checked identically on both.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -71,12 +73,15 @@ __all__ = [
     "credential_ref",
     "credential_scope",
     "provider_for_credential",
+    "stored_key_models",
     "single_provider_catalog",
     "borrowed_catalog",
     "rejected_elsewhere",
     "selected_account_catalog",
     "surface_catalogs",
 ]
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -334,6 +339,42 @@ class StoredAccountCatalogs:
                 for model in catalog.models
             ),
         )
+
+
+async def stored_key_models(
+    session: AsyncSession,
+    user_id: str,
+    keys: Sequence[tuple[UserCredential, ModelProvider]],
+) -> dict[UUID, tuple[CatalogModel, ...]]:
+    """The models in each of *user_id*'s keys' stored lists, from one query; a key whose
+    list cannot be read is left out, so its caller treats the models as unlisted."""
+    harnesses = sorted({listing_provider_id(provider) for _, provider in keys})
+    try:
+        found = await session.scalars(
+            sa.select(UserCliModels)
+            .where(
+                UserCliModels.user_id == user_id,
+                UserCliModels.harness.in_(harnesses),
+            )
+            .execution_options(populate_existing=True)
+        )
+        rows = {row.harness: row for row in found}
+    except Exception:  # noqa: BLE001 -- lists that cannot be read are absent ones
+        logger.exception("stored model lists were not read")
+        await session.rollback()
+        return {}
+    listed: dict[UUID, tuple[CatalogModel, ...]] = {}
+    for credential, provider in keys:
+        row = rows.get(listing_provider_id(provider))
+        try:
+            catalog = await listed_catalog(
+                session, provider, credential, row, version=None
+            )
+        except Exception:  # noqa: BLE001 -- one bad list must not cost the others
+            logger.exception("no stored list for key %s", credential.credential_id)
+            continue
+        listed[credential.credential_id] = catalog.models
+    return listed
 
 
 def credential_ref(credential: UserCredential) -> ModelCredentialRef:

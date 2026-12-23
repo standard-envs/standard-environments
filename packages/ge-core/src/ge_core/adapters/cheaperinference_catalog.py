@@ -70,6 +70,13 @@ def cheaperinference_price_is_fresh(
     return -PRICE_MAX_FUTURE_SKEW <= age < PRICE_MAX_AGE
 
 
+def current_price(price: ModelPrice | None) -> ModelPrice | None:
+    """*price* while it is under `PRICE_MAX_AGE` old, the only one a launch freezes."""
+    if price is None or not cheaperinference_price_is_fresh(price.observed_at):
+        return None
+    return price
+
+
 def contains_secret(value: object, secret: str) -> bool:
     """Whether a nested catalog value contains the credential."""
     pending = [value]

@@ -1152,6 +1152,9 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   provider and catalog model ID. OpenRouter uses its stored public snapshot while
   it is younger than `PRICE_MAX_AGE`. Other platform routes use the last catalog
   synced for that gateway and provider.
+  A listed price 24 hours old or older counts as missing, so on an old list the row's price
+  still comes before OpenRouter's (`own_key_priced`, which a team preview calls for a saved
+  key's seat; `run-submission.md`, "Team workflow preview").
   A static price past its 30-day window counts as missing: it takes OpenRouter's fresh price,
   and a listing that was stale only for expired prices reads fresh once every one is replaced.
 - **Registration checks.** Only gateway-only keys list their catalog at save time; Anthropic
