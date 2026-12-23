@@ -258,7 +258,8 @@ export async function fetchRoundPlan(workflowId: string, roundId: string, signal
 
 /** Keep *text* as the draft comment on the point *item*; "" removes it. The answer is the round's own read. */
 export async function savePlanComment(workflowId: string, roundId: string, item: string, text: string): Promise<RoundPlan> {
-  const path = `${roundPath(workflowId, roundId)}/comments`;
+  // Written out, as the REST inventory reads a route's caller from the path's own text.
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/comments`;
   return roundPlanOf(await datasetJson(path, undefined, false, "POST", { item, text }));
 }
 
