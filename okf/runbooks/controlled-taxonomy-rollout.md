@@ -474,7 +474,10 @@ task that has a source and the member rows and task keys its label triggers rewr
 (`lock_task_writes`, 2026-12-05), and prints `applied`, `selected` and `skipped`, plus one
 `skipped_task_id` for each task whose source has no valid labels. Since 2026-12-06
 (STA-485) it rechecks the selected tasks under that lock, and one labelled after its read
-keeps those labels and is skipped the same way. Each `--apply` selects only tasks still
+keeps those labels and is skipped the same way. Since STA-1409 (2026-12-22), after labelling
+any forks under `--apply`, it refreshes affected public listings and marks affected app
+Analyze boards once (`mark_taxonomy_boards`), as `controlled-taxonomy-backfill --apply` does
+after its group loop. Each `--apply` selects only tasks still
 unlabelled, and one read before its source waits for the next run, so repeat it until
 `selected` equals `skipped`, which means the last run labelled nothing.
 

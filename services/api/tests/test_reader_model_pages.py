@@ -51,6 +51,7 @@ from ge_api.services.leaderboard_model_groups import ReaderModelPage, _model_row
 from ge_api.services.leaderboard_model_refresh import SetupBuildSnapshot
 from ge_api.services.leaderboard_totals import reader_folded_evidence
 from ge_api.services.stored_leaderboard import page_id_for
+from ge_core.ports.identity import Principal, Role
 
 PUBLICATION = Path(__file__).parents[2] / "zero" / "publication.json"
 BUILT = datetime(2026, 12, 17, 6, 0, tzinfo=UTC)
@@ -637,7 +638,11 @@ async def test_build_model_setup_external_reader_rebuild_ask(
 
     session = cast(AsyncSession, _ReadWriteSession())
     snapshot = SetupBuildSnapshot(kind, "digest", BUILT, BUILT, "md5")
-    viewer = SimpleNamespace(user_id="owner") if kind == "benchmark" else None
+    viewer = (
+        Principal(user_id="owner", role=Role.CONTRIBUTOR)
+        if kind == "benchmark"
+        else None
+    )
     store = await analyze_stats.build_model_setup(
         session,
         settings,

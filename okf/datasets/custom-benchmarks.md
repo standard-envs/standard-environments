@@ -485,7 +485,8 @@ non-admin 404 as `set_published` does. Pressing List on the benchmark already li
 another refresh; on a listed benchmark the detail page's menu offers that as "Refresh public page", beside
 "Remove from public site". Renaming a listed benchmark, or its owner saving a new profile name, asks for one too
 (`refresh_listings`), since the card copies both names and no score change rewrites them; a classifier run that
-changes a member's domain or capability asks for the same, for the task list, and a dataset publication asks every
+changes a member's domain, capability, or taxonomy assignments (`persist_controlled_taxonomy`, `backfill_fork_taxonomy`)
+asks for the same and marks affected app Analyze boards (`mark_taxonomy_boards`), and a dataset publication asks every
 listing for one, since it can become a listed fork's nearest source. Publishing or unpublishing a benchmark, and archiving or deleting a
 published one, asks every listing too (`publication_changed`): a published benchmark's groups lend their runs to every account
 (`shared_group`), so they reach any listing holding the same tasks and leave it when the benchmark closes. Member edits already ask through
@@ -538,10 +539,9 @@ The figures are the stranger's own. `analyze_stats.public_sectors` runs `board_s
 stranger's leaderboard rows and their reward cells, and never reads the stored Analyze board, which is the owner's and
 counts owner-only and draft-revision runs a stranger cannot see. A task is grouped by the labels of its pinned member
 version, the ones the task list shows: `_member_labels` reads them from the same `task_reads` the `tasks` parts come
-from, taking the newest member version when a family has two, while the means come from whichever versions ran. The
-app's board groups by the newest version that ran instead, so the two can differ for a doubled family whose versions
-carry different labels, and while the owner has runs a stranger cannot see, or runs on a version a stranger cannot
-read.
+from, taking the newest member version when a family has two, while the means come from whichever versions ran. Since
+STA-1409 (2026-12-22), the app's Analyze board uses the same newest visible listed-version rule (`analyze_sectors.labels_query`),
+so the two differ only where the owner has runs a stranger cannot see or runs on a version a stranger cannot read.
 
 The charts hold during a run, as the app's Analyze statistics do ("Stored inputs, and a trial scored in a run still
 going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. Since 2026-11-17 a

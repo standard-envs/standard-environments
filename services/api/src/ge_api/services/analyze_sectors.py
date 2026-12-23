@@ -9,10 +9,14 @@ import zlib
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
+from uuid import UUID
 
 import numpy as np
+import sqlalchemy as sa
 from scipy import stats as scipy_stats
 
+from ge_api.db.base import uuid_array
+from ge_api.db.tables import Task, TaskTaxonomyAssignment, TrialOutcome
 from ge_api.services.analyze_statistics import (
     FLAT,
     benjamini_hochberg,
@@ -46,18 +50,82 @@ KEYS = (
     "agent_failure",
 )
 
-#: Each counted task's labels on the newest task version among its counted trials.
-LABELS = """
-WITH ran AS (
-  SELECT DISTINCT ON (o.task_org, o.task_name)
-         o.task_org || '/' || o.task_name AS task, o.task_id
-    FROM trial_outcomes o JOIN tasks t ON t.task_id = o.task_id
-   WHERE o.trial_id = ANY(CAST(:trials AS uuid[]))
-   ORDER BY o.task_org, o.task_name, t.version DESC)
-SELECT ran.task, a.axis, a.term_key, a.is_primary
-  FROM ran JOIN task_taxonomy_assignments a
-    ON a.task_id = ran.task_id AND a.taxonomy_version = :taxonomy_version
-"""
+
+def labels_query(
+    trials: Sequence[str | UUID],
+    taxonomy_version: str,
+    listed: sa.Select[tuple[UUID]] | None = None,
+) -> sa.Select[tuple[str, str, str, bool]]:
+    """Each counted family's labels on its newest visible listed version, else newest
+    ran version."""
+    trial_ids = [t if isinstance(t, UUID) else UUID(t) for t in trials]
+    ran = (
+        sa.select(
+            TrialOutcome.task_org.label("org"),
+            TrialOutcome.task_name.label("name"),
+            TrialOutcome.task_id.label("task_id"),
+        )
+        .join(Task, Task.task_id == TrialOutcome.task_id)
+        .where(TrialOutcome.trial_id == sa.any_(uuid_array(trial_ids)))
+        .distinct(TrialOutcome.task_org, TrialOutcome.task_name)
+        .order_by(
+            TrialOutcome.task_org,
+            TrialOutcome.task_name,
+            Task.version.desc(),
+            Task.task_id.desc(),
+        )
+        .cte("ran")
+    )
+    if listed is not None:
+        listed_ids = listed.subquery("listed_ids")
+        current = (
+            sa.select(
+                Task.org.label("org"),
+                Task.name.label("name"),
+                Task.task_id.label("task_id"),
+            )
+            .join(listed_ids, Task.task_id == listed_ids.c.task_id)
+            .distinct(Task.org, Task.name)
+            .order_by(Task.org, Task.name, Task.version.desc(), Task.task_id.desc())
+            .cte("listed")
+        )
+        chosen = (
+            sa.select(
+                (ran.c.org + "/" + ran.c.name).label("task"),
+                sa.func.coalesce(current.c.task_id, ran.c.task_id).label("task_id"),
+            )
+            .select_from(ran)
+            .outerjoin(
+                current,
+                sa.and_(current.c.org == ran.c.org, current.c.name == ran.c.name),
+            )
+            .cte("chosen")
+        )
+    else:
+        chosen = (
+            sa.select(
+                (ran.c.org + "/" + ran.c.name).label("task"),
+                ran.c.task_id.label("task_id"),
+            )
+            .select_from(ran)
+            .cte("chosen")
+        )
+    return (
+        sa.select(
+            chosen.c.task,
+            TaskTaxonomyAssignment.axis,
+            TaskTaxonomyAssignment.term_key,
+            TaskTaxonomyAssignment.is_primary,
+        )
+        .select_from(chosen)
+        .join(
+            TaskTaxonomyAssignment,
+            sa.and_(
+                TaskTaxonomyAssignment.task_id == chosen.c.task_id,
+                TaskTaxonomyAssignment.taxonomy_version == taxonomy_version,
+            ),
+        )
+    )
 
 
 class Label:

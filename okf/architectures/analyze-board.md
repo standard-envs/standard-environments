@@ -1029,7 +1029,9 @@ Since 2026-12-22 (STA-1225) `BOARD_SECTIONS` includes `tested_leaders`, so a boa
 leaders were never tested rebuilds once, and `shuffled_marks` (STA-1281), so a board whose
 marks and sector intervals came from a bootstrap does too. Since 2026-12-22 (STA-1392) it includes
 `first_view`, which is in the stored `["board"]` part only, so each board stored before it rebuilds
-once (the last key added to every board marked 32, production logs, 2026-12-22). The
+once (the last key added to every board marked 32, production logs, 2026-12-22), and `listed_sectors`
+(STA-1409), so a board whose sectors were labelled from counted trials rather than visible listed
+members rebuilds once. The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models, figure precision, complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`) or run cell wording (`LABELS_VERSION`)
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
@@ -1588,9 +1590,26 @@ The board build adds three sections to the document, and the status read adds on
   names this way, each called under both on at least one task, and none of the 4,551 server
   names tasks declare equals another. Names differing in a letter or in case stay apart, as
   does a `_` name that two others match; tools' own names are never joined.
-- **`sectors`**, built by `analyze_sectors.board_sectors` from the board's cells and the
-  taxonomy labels of the newest task version among each task's counted trials (`LABELS`, the
-  registry's current version). A task counts once per axis, in its primary term, or in
+- **`sectors`**, built by `analyze_sectors.board_sectors` from the board's cells and
+  `analyze_sectors.labels_query` (STA-1409, 2026-12-22) on the registry's current version.
+  For each counted task family (`trial_outcomes.task_org`, `task_name`), `labels_query` takes
+  the taxonomy labels of the newest visible version listed by the benchmark
+  (`_benchmark_listed_tasks`: `custom_benchmark_tasks` joined on `(task_id, digest)` under
+  `public_task()` for live public benchmarks or `visible_to(viewer)` for private ones) or by
+  the canonical dataset (`_dataset_listed_tasks`: `canonical_dataset_tasks` under
+  `public_task_clause()` for public boards or `visible_to(viewer)` for custom boards), falling
+  back to the newest version among the board's counted trials (`COALESCE(listed.task_id,
+  ran.task_id)`) when the family is absent from the visible listed set. Scores remain on the
+  versions that ran, while counting under the listed version's sector; if the newest listed
+  version is unlabelled, the task counts as unlabelled. Editing a task's controlled taxonomy
+  (`controlled_taxonomy.persist_controlled_taxonomy` when scalars or `(axis, term_key,
+  is_primary)` assignments change, batched once after the multi-group loop in
+  `controlled_taxonomy_backfill.backfill_controlled_taxonomy` and after the loop in
+  `fork_taxonomy_backfill.backfill_fork_taxonomy`, and merged into `project_then_mark` with
+  `dataset.dataset_id` in `harbor_dataset_publish._publish_locked`) marks every affected app
+  Analyze board and model setup via `mark_taxonomy_boards` -> `mark_family_boards` (`DATA`,
+  cause `taxonomy`) under `lock_order.STAGES` (`tasks..members` before sorted `owners` before
+  `marks`). A task counts once per axis, in its primary term, or in
   every term it carries when it has none (no environment label has one); a task with no
   label is "unlabelled". Per axis (domain, capability, and environment only when half the
   tasks carry one), it stores:
@@ -1646,8 +1665,8 @@ The board build adds three sections to the document, and the status read adds on
   (`_selection`, then `_failed_attempts`). It reads the reward cells alone (`REWARD_CELLS`, the
   `CELLS` reward rows without the other measures' joins) and the task list, and runs
   `board_sectors` unchanged over label rows the listing takes from its member versions, in
-  place of `LABELS`. When every counted trial ran a member's own version its section equals
-  `_document`'s over that pool, less the cells of the measures it did not read
+  place of `labels_query`. Over the same stranger pool and visible listed versions, its
+  section equals `_document`'s, less the cells of the measures it did not read
   (`test_the_part_is_the_apps_sector_section_over_the_strangers_pool`). `_group_windows` gives
   both builds the task versions each saved group admits. The refresh holds the part by the
   same `run_going_on` rule that holds this board, so a run does no public sector work until
@@ -3534,8 +3553,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   (2026-11-14). "Unsure labels" counted primary labels under
   `TAXONOMY_CONFIDENCE_BAR` (0.75), a score the classifier reports for its own label and not
   a measured accuracy. "Also tagged here" counted secondaries at 0.90 or more.
-  Since 2026-11-14 `analyze_sectors` writes neither count on a term, and `LABELS` no longer
-  reads a label's confidence. The web schema names neither, and zod strips unknown keys, so
+  Since 2026-11-14 `analyze_sectors` writes neither count on a term, and `labels_query`
+  (formerly `LABELS`) does not read a label's confidence. The web schema names neither, and zod strips unknown keys, so
   a board stored before then, which carries them, parses as a rebuilt one does.
   The term bars (pair bars from 2026-11-13 to 2026-11-15) replaced the "Capability inside each domain" switch and its table.
 - **The composition card draws one term's scores as bars (2026-11-13, a pair's until 2026-11-15; its own "Scores by

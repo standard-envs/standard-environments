@@ -25,7 +25,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.application_taxonomy_budget import TaxonomyBudgetExhausted
 from ge_api.services.bundles import lock_task_identities
-from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_api.services.controlled_taxonomy import (
+    mark_taxonomy_boards,
+    persist_controlled_taxonomy,
+)
 from ge_api.services.controlled_taxonomy_reports import (
     ControlledBackfillAssignmentReport,
     ControlledBackfillReport,
@@ -1190,6 +1193,7 @@ async def backfill_controlled_taxonomy(
                 group_tasks, group_documents = groups[group_index]
                 group_tasks.append(accepted_task)
                 group_documents.append(document)
+            changed_families: set[tuple[str, str]] = set()
             for group_tasks, group_documents in groups:
                 report = {
                     "format_version": TAXONOMY_REPORT_FORMAT,
@@ -1206,8 +1210,12 @@ async def backfill_controlled_taxonomy(
                         cost_usd_by_task=accepted_costs,
                         reuse_existing_runs=task_ids is None,
                         rollout_operation_id=rollout_operation_id,
+                        mark_boards=False,
+                        changed_families=changed_families,
                     )
                 )
+            if changed_families:
+                await mark_taxonomy_boards(session, changed_families)
         await session.flush()
         task_reports = [
             replace(

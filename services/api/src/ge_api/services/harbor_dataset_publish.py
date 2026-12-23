@@ -1460,6 +1460,7 @@ class PostgresDatasetPublisher:
             # state discovered late, not a crash. The scope rolls the
             # transaction back on the way out.
             raise PublicationRefused("task_identity_conflict", kind="task") from exc
+        taxonomy_changed: set[tuple[str, str]] = set()
         if self._taxonomy_report is not None:
             assert self._taxonomy_report_digest is not None
             try:
@@ -1471,6 +1472,8 @@ class PostgresDatasetPublisher:
                     ],
                     report=self._taxonomy_report,
                     report_digest=self._taxonomy_report_digest,
+                    mark_boards=False,
+                    changed_families=taxonomy_changed,
                 )
             except ControlledTaxonomyReportInvalid as exc:
                 raise PublicationRefused(
@@ -1599,10 +1602,48 @@ class PostgresDatasetPublisher:
         )
         await lock_families(session, all_member_families | fork_families)
         mark_dataset_round_registry(session, dataset.dataset_id)
+        taxonomy_owners: set[UUID] = set()
+        if taxonomy_changed:
+            from ge_api.services.analyze_stats import (
+                family_owners,
+                with_returned_parents,
+            )
+
+            taxonomy_owners = {
+                owner
+                for _, owner in await family_owners(
+                    session, await with_returned_parents(session, taxonomy_changed)
+                )
+            }
+        all_owners = {dataset.dataset_id, *taxonomy_owners}
+
+        async def _mark_publish_boards() -> None:
+            """Lock dataset and relabeled taxonomy owners sorted before any mark."""
+            if taxonomy_changed:
+                from ge_api.services.analyze_rebuild import request_rebuilds
+                from ge_api.services.analyze_stats import (
+                    lock_family_owners,
+                    mark_family_boards,
+                )
+                from ge_api.services.lock_order import PLAN_OWNERS
+
+                previous = session.info.get(PLAN_OWNERS)
+                session.info[PLAN_OWNERS] = {dataset.dataset_id, *(previous or ())}
+                try:
+                    await lock_family_owners(session, taxonomy_changed)
+                finally:
+                    if previous is None:
+                        session.info.pop(PLAN_OWNERS, None)
+                    else:
+                        session.info[PLAN_OWNERS] = previous
+            await mark_dataset_boards(session, dataset.dataset_id)
+            if taxonomy_changed and (
+                marked := await mark_family_boards(session, taxonomy_changed)
+            ):
+                request_rebuilds(session, marked, cause="taxonomy")
+
         # The task inserts queued their family; it is projected before any mark.
-        await project_then_mark(
-            session, partial(mark_dataset_boards, session, dataset.dataset_id)
-        )
+        await project_then_mark(session, _mark_publish_boards, owners=all_owners)
         # A publication can become any listed fork's nearest source, which pages name.
         await refresh_listings(session, sa.true())
         from ge_api.services.publication_ranking import refresh_publication_run_counts

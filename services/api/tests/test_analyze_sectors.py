@@ -5,14 +5,27 @@ import re
 from itertools import combinations
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import numpy as np
 import pytest
+import sqlalchemy as sa
 from scipy import stats as scipy_stats
+from sqlalchemy.dialects import postgresql
 
+from ge_api.db.tables import CustomBenchmark
 from ge_api.services import analyze_sectors
-from ge_api.services.analyze_sectors import THIN, board_sectors
-from ge_api.services.analyze_stats import _trim_hidden_sectors
+from ge_api.services.analyze_sectors import (
+    THIN,
+    board_sectors,
+    labels_query,
+)
+from ge_api.services.analyze_stats import (
+    _benchmark_listed_tasks,
+    _dataset_listed_tasks,
+    _trim_hidden_sectors,
+)
+from ge_core.ports.identity import Principal, Role
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 DOMAINS = [t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)]
@@ -534,3 +547,112 @@ def test_the_sector_module_names_no_registry_term():
     }
     assert not [k for k in keys if re.search(rf"\b{re.escape(k)}\b", source)]
     assert THIN == 5
+
+
+def _compile_pg(stmt: sa.Executable) -> tuple[str, dict[str, object]]:
+    """Compile *stmt* for Postgres and return its SQL text and bound params."""
+    compiled = stmt.compile(dialect=postgresql.dialect())
+    return str(compiled), dict(compiled.params)
+
+
+def test_labels_query_uses_listed_cte_and_visibility_predicates():
+    """`labels_query` joins newest visible listed versions over ran versions via
+    `coalesce(listed.task_id, ran.task_id)` and enforces viewer visibility."""
+    assert not hasattr(analyze_sectors, "select_label_task_ids")
+    trial_id = uuid4()
+    owner = Principal(user_id="owner-1", role=Role.CONTRIBUTOR)
+    public_bm = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id="owner-1",
+        name="RandomBench",
+        visibility="public",
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    private_bm = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id="owner-1",
+        name="PrivateBench",
+        visibility="private",
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    dataset_id = uuid4()
+
+    public_bm_sql, public_bm_params = _compile_pg(
+        labels_query(
+            [trial_id],
+            TAXONOMY_REGISTRY.version,
+            listed=_benchmark_listed_tasks(public_bm, owner),
+        )
+    )
+    assert (
+        "SELECT DISTINCT ON (trial_outcomes.task_org, trial_outcomes.task_name)"
+        in public_bm_sql
+    )
+    assert (
+        "ORDER BY trial_outcomes.task_org, trial_outcomes.task_name, "
+        "tasks.version DESC, tasks.task_id DESC" in public_bm_sql
+    )
+    assert "SELECT DISTINCT ON (tasks.org, tasks.name)" in public_bm_sql
+    assert (
+        "ORDER BY tasks.org, tasks.name, tasks.version DESC, tasks.task_id DESC"
+        in public_bm_sql
+    )
+    assert (
+        "custom_benchmark_tasks.task_id = tasks.task_id "
+        "AND custom_benchmark_tasks.task_digest = tasks.digest" in public_bm_sql
+    )
+    assert (
+        "FROM ran LEFT OUTER JOIN listed "
+        "ON listed.org = ran.org AND listed.name = ran.name" in public_bm_sql
+    )
+    assert "coalesce(listed.task_id, ran.task_id) AS task_id" in public_bm_sql
+    assert (
+        "task_taxonomy_assignments.task_id = chosen.task_id "
+        "AND task_taxonomy_assignments.taxonomy_version =" in public_bm_sql
+    )
+    assert public_bm.benchmark_id in public_bm_params.values()
+    assert [trial_id] in public_bm_params.values()
+    assert "tasks.contributor_id" not in public_bm_sql
+
+    private_bm_sql, private_bm_params = _compile_pg(
+        labels_query(
+            [trial_id],
+            TAXONOMY_REGISTRY.version,
+            listed=_benchmark_listed_tasks(private_bm, owner),
+        )
+    )
+    assert "custom_benchmark_tasks" in private_bm_sql
+    assert "tasks.contributor_id =" in private_bm_sql
+    assert owner.user_id in private_bm_params.values()
+
+    public_ds_sql, public_ds_params = _compile_pg(
+        labels_query(
+            [trial_id],
+            TAXONOMY_REGISTRY.version,
+            listed=_dataset_listed_tasks(dataset_id, None),
+        )
+    )
+    assert "canonical_dataset_tasks.task_id = tasks.task_id" in public_ds_sql
+    assert dataset_id in public_ds_params.values()
+    assert "coalesce(listed.task_id, ran.task_id) AS task_id" in public_ds_sql
+    assert "tasks.contributor_id" not in public_ds_sql
+
+    custom_ds_sql, custom_ds_params = _compile_pg(
+        labels_query(
+            [trial_id],
+            TAXONOMY_REGISTRY.version,
+            listed=_dataset_listed_tasks(dataset_id, owner),
+        )
+    )
+    assert "canonical_dataset_tasks.task_id = tasks.task_id" in custom_ds_sql
+    assert "tasks.contributor_id =" in custom_ds_sql
+    assert owner.user_id in custom_ds_params.values()
+
+    fallback_sql, fallback_params = _compile_pg(
+        labels_query([], TAXONOMY_REGISTRY.version, listed=None)
+    )
+    assert "WITH ran AS" in fallback_sql
+    assert "listed AS" not in fallback_sql
+    assert [] in fallback_params.values()

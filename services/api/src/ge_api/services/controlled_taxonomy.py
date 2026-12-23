@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from uuid import UUID
@@ -180,6 +180,39 @@ def require_controlled_taxonomy_evidence(
             raise ControlledTaxonomyReportInvalid
 
 
+async def mark_taxonomy_boards(
+    session: AsyncSession, families: Iterable[tuple[str, str]]
+) -> None:
+    """Mark every app Analyze board holding *families* after task-write locks,
+    locking owners sorted once through `project_then_mark`."""
+    changed = set(families)
+    if not changed:
+        return
+    from ge_api.services.analyze_rebuild import request_rebuilds
+    from ge_api.services.analyze_stats import (
+        family_owners,
+        lock_family_owners,
+        mark_family_boards,
+        with_returned_parents,
+    )
+    from ge_api.services.score_projection import project_then_mark
+
+    owners = {
+        owner
+        for _, owner in await family_owners(
+            session, await with_returned_parents(session, changed)
+        )
+    }
+
+    async def _mark() -> None:
+        """Lock all holding owners sorted before writing any board mark."""
+        await lock_family_owners(session, changed)
+        if marked := await mark_family_boards(session, changed):
+            request_rebuilds(session, marked, cause="taxonomy")
+
+    await project_then_mark(session, _mark, owners=owners)
+
+
 async def persist_controlled_taxonomy(
     session: AsyncSession,
     *,
@@ -189,6 +222,8 @@ async def persist_controlled_taxonomy(
     cost_usd_by_task: Mapping[UUID, Decimal | None] | None = None,
     reuse_existing_runs: bool = True,
     rollout_operation_id: UUID | None = None,
+    mark_boards: bool = True,
+    changed_families: set[tuple[str, str]] | None = None,
 ) -> dict[UUID, UUID]:
     try:
         validated = taxonomy_report_from_document(report)
@@ -283,27 +318,45 @@ async def persist_controlled_taxonomy(
             new_runs,
         )
         classifications.update((run.task_id, run) for run in inserted)
-    await session.execute(
-        sa.delete(TaskTaxonomyAssignment).where(
+    deleted = await session.execute(
+        sa.delete(TaskTaxonomyAssignment)
+        .where(
             TaskTaxonomyAssignment.task_id == any_task_id,
             TaskTaxonomyAssignment.taxonomy_version == taxonomy_version,
         )
+        .returning(
+            TaskTaxonomyAssignment.task_id,
+            TaskTaxonomyAssignment.axis,
+            TaskTaxonomyAssignment.term_key,
+            TaskTaxonomyAssignment.is_primary,
+        )
     )
+    prior_assignments: dict[UUID, set[tuple[str, str, bool]]] = {}
+    for task_id, axis, term_key, is_primary in deleted.all():
+        prior_assignments.setdefault(task_id, set()).add((axis, term_key, is_primary))
     await _reload(session, [task.task_id for _, task in tasks])
     relabeled: list[UUID] = []
+    families: set[tuple[str, str]] = set()
     for harbor_name, task in tasks:
         document = documents[harbor_name]
         assignments = document["assignments"]
         assert isinstance(assignments, list)
-        if _write_labels(
+        validated_labels = _validated_labels(
+            assignments, fallback_reason=document.get("fallback_reason")
+        )
+        new_assignments = {
+            (item.axis.value, item.key, item.primary)
+            for item in validated_labels.assignments
+        }
+        moved = _write_labels(
             session,
             task,
             classifications[task.task_id],
-            _validated_labels(
-                assignments, fallback_reason=document.get("fallback_reason")
-            ),
-        ):
+            validated_labels,
+        )
+        if moved or prior_assignments.get(task.task_id, set()) != new_assignments:
             relabeled.append(task.task_id)
+            families.add((task.org, task.name))
     await session.flush()
     if relabeled:
         # A listed benchmark's task list copies these labels, and no score moves.
@@ -312,6 +365,10 @@ async def persist_controlled_taxonomy(
             == sa.any_(sa.literal(relabeled, ARRAY(sa.Uuid)))
         )
         await refresh_listings(session, CustomBenchmark.benchmark_id.in_(members))
+    if changed_families is not None:
+        changed_families.update(families)
+    if mark_boards and families:
+        await mark_taxonomy_boards(session, families)
     return {
         task_id: classification.classification_id
         for task_id, classification in classifications.items()
@@ -396,6 +453,7 @@ __all__ = [
     "InheritableLabels",
     "inherit_task_taxonomy",
     "inheritable_labels",
+    "mark_taxonomy_boards",
     "persist_controlled_taxonomy",
     "require_controlled_taxonomy_evidence",
 ]

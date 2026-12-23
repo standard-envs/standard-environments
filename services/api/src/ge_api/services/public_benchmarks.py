@@ -304,8 +304,8 @@ class _Label(NamedTuple):
 def _member_labels(reads: Sequence[TaskRead]) -> list[_Label]:
     """The terms of each family's newest member version: the labels the task list
     shows, never those of a version the stranger cannot read."""
-    # The chart agrees with the task list; the owner's board labels by the newest
-    # version that ran, so the two differ for a doubled family whose versions differ.
+    # Both the public chart and the app's Analyze board label by the newest visible
+    # version listed by the benchmark, matching the task list.
     ordered = sorted(reads, key=lambda read: read.version)
     newest = {read.qualified_name: read for read in ordered}
     return [
