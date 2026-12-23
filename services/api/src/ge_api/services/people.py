@@ -46,6 +46,8 @@ async def replace_pending_invitations(
     session: AsyncSession, pending: list[Invitation]
 ) -> None:
     """Replace the stored pending list with the one WorkOS just returned."""
+    # Review finding: this wakes no expiry loop, and need not. None runs here, and a
+    # build that registers one brings its own webhook and sync, which wake it.
     await session.execute(sa.delete(PeopleInvitation))
     session.add_all(
         _invitation_row(item) for item in pending if item.state == "pending"

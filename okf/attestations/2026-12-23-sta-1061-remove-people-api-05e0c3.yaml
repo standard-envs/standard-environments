@@ -138,3 +138,10 @@
   status: unknown
   method: "Dependency-only: Searched the bodies for admin/people and the six removed schema names (PersonRead, PeopleRead, DeletionSyncRead, PersonRoleUpdate, InvitationRead, InvitationCreate): no match. The notes were not re-read."
   details: "schemas.py lost the six People schemas; no schema these notes describe changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-remove-people-api"
+  at: "2026-12-23T22:00:31.577285Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the People directory section again after a review, against services/people.py, identity_sync.py and routers/workos_webhook.py: nothing here writes invitation_epoch, so the note now says what needs a build that writes invitations. The rest of the note was not read again."
