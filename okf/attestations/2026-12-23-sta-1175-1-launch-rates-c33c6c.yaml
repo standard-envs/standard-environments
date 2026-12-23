@@ -5,3 +5,17 @@
   status: pass
   method: "Read the Recording launches and The bill sections before editing, then at 2026-12-23T06:48:49Z re-read the two edited passages, metering.py Launch/_launch_rates/record_launch, and price_catalog.py's PriceCatalog class; other sections and the rest of those files were not re-read."
   details: "Records optional Launch.rates_at pricing at that instant while the window starts at started_at, and PriceCatalog accept_sku defaulting to prices_sku."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "pi/agent10-sta-1175-1"
+  at: "2026-12-23T06:50:51.583412Z"
+  kind: reread
+  status: pass
+  method: "Read the full ADR now after editing metering.py; Launch.rates_at only changes which instant launch rates are read, while charging and the enrollment boundary still use started_at and charges_from, so the decision stands."
+  details: "Optional Launch.rates_at leaves the close transaction, enrollment boundary and ledger entry unchanged."
+- note: "okf/adrs/adr-0041-terminal-compute-usage-recovery.md"
+  by: "pi/agent10-sta-1175-1"
+  at: "2026-12-23T06:50:52.911938Z"
+  kind: reread
+  status: pass
+  method: "Read the full ADR now after editing metering.py; record_launch adds only an optional rates_at input and still fixes rates at launch, so terminal marks, recovery and close paths are unchanged."
+  details: "Optional Launch.rates_at does not change usage recovery or the close transaction."
