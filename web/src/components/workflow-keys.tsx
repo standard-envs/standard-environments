@@ -10,6 +10,8 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { formatViewerDate } from "@/lib/utils";
 
 const COPIED_MS = 1500;
+// Review note (#4291): not new caps. The API already refuses a label over 100 characters or an
+// expiry outside 1 to 365 days (schemas.py, ApiKeyCreate), and 90 days is ADR-0013's default.
 export const DEFAULT_KEY_DAYS = 90;
 export const MAX_KEY_LABEL_LENGTH = 100;
 /** Pinned `standardenvs` version for `se workflow`; updated per `okf/runbooks/cli-pypi-release.md`. */
@@ -32,7 +34,7 @@ export function workflowApiBaseUrl(): string {
     : `${window.location.origin}${API_BASE_URL}`;
 }
 
-/** Build the two terminal commands that prompt the user for the same SE key. */
+/** Build the two terminal commands, each of which prompts for an API key. */
 export function buildWorkflowTerminalCommands(workflowId: string): string {
   return `se auth --url ${workflowApiBaseUrl()}\nse workflow connect ${workflowId}`;
 }
@@ -137,6 +139,8 @@ export function CreateWorkflowForm({
     }
     setError(null);
     try {
+      // Review note (#4291): no person reaches this silent return. Create is disabled while another
+      // key is held, which blocks Enter too; only two submits in one tick get here.
       if (!(await onCreate(trimmed))) return;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create workflow.");
