@@ -521,9 +521,9 @@ leave it unset and that one runs, on the control queue only (STA-1057).
 Set `usage_delivery_consumers` and `usage_delivery_recovery` to run a usage delivery
 consumer and its reconcile wake on `control`; there is no built-in one since STA-1061
 slice 1.5, so leaving them unset runs neither.
-Set `compute_usage_stored` to replace the built-in stored compute usage consumer
-on `control` (passing `()` disables it); leave it unset and the built-in runs
-when `GE_WORKER_USAGE_CLOSE_ENABLED` is on or no Cloud SQL instance is set.
+Set `compute_usage_stored` to run a stored compute usage consumer on `control`; there is no
+built-in one since STA-1061 slice 1.8, so leaving it unset runs none. A build that shares the
+Cloud SQL database registers it only where `GE_WORKER_USAGE_CLOSE_ENABLED` is on.
 
 A build that delivers usage registers one consumer, which the control worker starts under
 that lease and which needs the [Stripe meter key and name](main-vm.md#2-fill-the-secrets).
@@ -583,9 +583,9 @@ An empty queue holds no session or timer; after a pass that did work it rests 5 
 and after a failed group it rests one to 30 seconds, doubling, with new asks waiting
 for either rest.
 
-Beside it the control worker runs the compute usage consumer (`compute_usage_stored`,
-`okf/architectures/compute-usage-metering.md`, added 2026-11-14) in the same `consumers`
-list. It subscribes to `queue:compute-usage`, asks at its first pass for every attempt and
+Beside it the control worker runs the compute usage consumer that a build registers as
+`compute_usage_stored` (`okf/architectures/compute-usage-metering.md`) in the same `consumers`
+list; this repository has none. It subscribes to `queue:compute-usage`, asks at its first pass for every attempt and
 month with no stored row or one of an older version, including the owner-only month views,
 and drains at startup, on reconnect
 and on each notice. It has no rest after work: an empty queue holds no session or timer,
@@ -1762,10 +1762,11 @@ about these jobs and books each one at once, whatever `usage_close_enabled` says
 the step does it. A job that could not be booked is logged as
 `refinement job <Batch job> not booked`, and is tried again.
 
-On Cloud SQL, the control worker with `usage_close_enabled` also consumes the
-shared compute usage view asks and records alerts for the first rebuilt total
-above each organization's monthly spend threshold. A control worker on an
-isolated Postgres database still rebuilds its local views.
+In a build that registers `compute_usage_stored`, the control worker with
+`usage_close_enabled` also consumes the shared compute usage view asks on Cloud SQL and
+records alerts for the first rebuilt total above each organization's monthly spend
+threshold. That build's control worker on an isolated Postgres database rebuilds its local
+views.
 
 The same reconcile's `activity_counts` step folds `activity_in_flight_deltas`
 and prunes 1 ms `activity_launch_buckets` past 30 days (one read, zero commits

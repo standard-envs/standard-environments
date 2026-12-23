@@ -6,7 +6,6 @@ import re
 import signal
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from decimal import Decimal
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, Mock
@@ -871,80 +870,6 @@ async def test_gateway_sync_consumer_runs_on_a_control_worker_with_a_gateway(
         await asyncio.gather(running, return_exceptions=True)
 
 
-@pytest.mark.parametrize(
-    ("scope", "cloud_sql", "usage_close", "spend_alert_usd", "starts", "threshold"),
-    [
-        ("control", False, False, None, True, None),
-        ("control", True, False, None, False, None),
-        ("control", True, True, None, True, 10_000),
-        ("control", True, True, "125.01", True, 12_501),
-        ("shared", True, True, None, False, None),
-    ],
-)
-async def test_only_a_control_worker_drains_compute_usage_asks_until_shutdown(
-    lifecycle,
-    monkeypatch,
-    scope,
-    cloud_sql,
-    usage_close,
-    spend_alert_usd,
-    starts,
-    threshold,
-):
-    """Cloud SQL asks belong to the usage-close worker and isolated asks stay local."""
-    import ge_api.services.compute_usage_stored as compute_usage_stored
-
-    lifecycle.settings.serves = [scope]
-    lifecycle.settings.usage_close_enabled = usage_close
-    if spend_alert_usd:
-        monkeypatch.setenv("GE_WORKER_SPEND_ALERT_USD", spend_alert_usd)
-        configured = WorkerSettings(_env_file=None)  # type: ignore[call-arg]
-        assert configured.spend_alert_usd == Decimal(spend_alert_usd)
-        lifecycle.settings.spend_alert_usd = configured.spend_alert_usd
-    if cloud_sql:
-        lifecycle.api.cloud_sql_instance = "project:region:instance"
-    started = asyncio.Event()
-    finished = asyncio.Event()
-    startup_complete = asyncio.Event()
-    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
-        startup_complete.set()
-    )
-
-    async def consume(factory, stop, *, spend_alert_threshold_cents=None):
-        """Check the consumer's sessions and run until the worker stops."""
-        assert factory is lifecycle.sessionmaker
-        assert spend_alert_threshold_cents == threshold
-        started.set()
-        await stop.wait()
-        finished.set()
-
-    consumer = AsyncMock(side_effect=consume)
-    monkeypatch.setattr(compute_usage_stored, "compute_usage_stored", consumer)
-    running = asyncio.create_task(main.run())
-    try:
-        await asyncio.wait_for(lifecycle.entered.wait(), 2)
-        await asyncio.wait_for(startup_complete.wait(), 2)
-        if starts:
-            await asyncio.wait_for(started.wait(), 2)
-        else:
-            consumer.assert_not_called()
-        lifecycle.signals[signal.SIGTERM]()
-        await asyncio.wait_for(running, 2)
-    finally:
-        running.cancel()
-        await asyncio.gather(running, return_exceptions=True)
-    assert finished.is_set() is starts
-
-
-async def test_compute_usage_consumer_exit_stops_worker(lifecycle, monkeypatch):
-    """A dead compute usage consumer cannot leave a healthy-looking control worker."""
-    monkeypatch.setattr(
-        "ge_api.services.compute_usage_stored.compute_usage_stored", AsyncMock()
-    )
-    with pytest.raises(WorkerFailFast, match="compute usage consumer stopped"):
-        await asyncio.wait_for(main.run(), 2)
-
-
 @pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
 async def test_control_worker_runs_campaign_reconcile_at_start_without_blocking(
     lifecycle, scope, starts
@@ -1781,49 +1706,21 @@ async def test_usage_delivery_consumer_skipped_outside_control_scope(
     consumer.assert_not_awaited()
 
 
-async def test_compute_usage_stored_default_starts_built_in_consumer(
-    lifecycle, monkeypatch
+@pytest.mark.parametrize("ending", ["stop", "fault", "early_exit"])
+async def test_a_registered_compute_usage_consumer_runs_until_the_worker_ends(
+    lifecycle, ending
 ):
-    """Omitting compute_usage_stored keeps the built-in stored views consumer."""
-    import ge_api.services.compute_usage_stored as stored_mod
-
-    lifecycle.settings.usage_close_enabled = True
-    built_in = asyncio.Event()
-    thresholds: list[int | None] = []
-
-    async def built_in_consumer(sessionmaker, stop, *, spend_alert_threshold_cents):
-        """Record built-in start arguments and wait for shutdown."""
-        assert sessionmaker is lifecycle.sessionmaker
-        thresholds.append(spend_alert_threshold_cents)
-        built_in.set()
-        await stop.wait()
-
-    monkeypatch.setattr(stored_mod, "compute_usage_stored", built_in_consumer)
-    await _serve_until_entered(lifecycle)
-    assert built_in.is_set()
-    assert thresholds == [int(lifecycle.settings.spend_alert_usd * 100)]
-
-
-@pytest.mark.parametrize("replacement", ["one", "none", "fault", "early_exit"])
-async def test_compute_usage_stored_replacement_skips_built_in_consumer(
-    lifecycle, monkeypatch, replacement
-):
-    """A tuple replaces built-in compute_usage_stored, () disables, faults cancel."""
-    import ge_api.services.compute_usage_stored as stored_mod
-
-    lifecycle.settings.usage_close_enabled = True
-    built_in = AsyncMock()
-    monkeypatch.setattr(stored_mod, "compute_usage_stored", built_in)
+    """It drains on a stop, a fault cancels it, and its own exit stops the worker."""
     events: list[str] = []
 
     async def consume(stop):
         """Exercise drain, fail_fast cancellation, or unexpected early stop."""
         events.append("started")
         try:
-            if replacement == "early_exit":
+            if ending == "early_exit":
                 await lifecycle.entered.wait()
                 return
-            if replacement == "fault":
+            if ending == "fault":
                 await lifecycle.entered.wait()
                 main.fail_fast_causes.append(WorkerFailFast("lease lost"))
                 main.fail_fast.set()
@@ -1834,17 +1731,15 @@ async def test_compute_usage_stored_replacement_skips_built_in_consumer(
             events.append("cancelled")
             raise
 
-    registered = () if replacement == "none" else (("compute usage", consume),)
-
     @asynccontextmanager
     async def bind(_context):
-        """Replace the built-in compute_usage_stored consumer."""
-        yield WorkerRegistration(compute_usage_stored=registered)
+        """Register the stored compute usage consumer."""
+        yield WorkerRegistration(compute_usage_stored=(("compute usage", consume),))
 
-    if replacement == "fault":
+    if ending == "fault":
         with pytest.raises(WorkerFailFast, match="lease lost"):
             await asyncio.wait_for(main.serve(lifecycle.settings, factory=bind), 2)
-    elif replacement == "early_exit":
+    elif ending == "early_exit":
         with pytest.raises(
             WorkerFailFast, match="compute usage consumer stopped unexpectedly"
         ):
@@ -1852,15 +1747,14 @@ async def test_compute_usage_stored_replacement_skips_built_in_consumer(
     else:
         await _serve_until_entered(lifecycle, bind)
 
-    built_in.assert_not_awaited()
-    if replacement == "one":
-        assert events == ["started", "drained"]
-    elif replacement == "fault":
-        assert events == ["started", "cancelled"]
-    elif replacement == "early_exit":
-        assert events == ["started"]
-    else:
-        assert events == []
+    assert (
+        events
+        == {
+            "stop": ["started", "drained"],
+            "fault": ["started", "cancelled"],
+            "early_exit": ["started"],
+        }[ending]
+    )
 
 
 async def test_compute_usage_stored_skipped_outside_control_scope(

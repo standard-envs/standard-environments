@@ -1,0 +1,70 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:13:12.948522Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for compute usage, charges, stored views, launch gate and prepaid; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 corrected okf/architectures/live-events.md, which this note depends on, to say no worker here keeps the stored compute usage rows."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:13:15.102082Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for compute usage, charges, stored views, launch gate and prepaid; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 corrected okf/architectures/zero-display-sync.md, which this note depends on, to say no worker here keeps the stored compute usage rows."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:13:17.033284Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for compute usage, charges, stored views, launch gate and prepaid; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 corrected okf/architectures/zero-display-sync.md, which this note depends on, to say no worker here keeps the stored compute usage rows."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:21:04.315830Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for both model names, compute_month, month close and month's lines; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 removed ComputeMonthLinesRead and ComputeMonthCloseRead from schemas.py; no other model changed."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:21:06.404523Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for both model names, compute_month, month close and month's lines; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 removed ComputeMonthLinesRead and ComputeMonthCloseRead from schemas.py; no other model changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:21:08.391227Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for both model names, compute_month, month close and month's lines; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 removed ComputeMonthLinesRead and ComputeMonthCloseRead from schemas.py; no other model changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:21:10.435103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for both model names, compute_month, month close and month's lines; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 removed ComputeMonthLinesRead and ComputeMonthCloseRead from schemas.py; no other model changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:21:12.353337Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for both model names, compute_month, month close and month's lines; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 removed ComputeMonthLinesRead and ComputeMonthCloseRead from schemas.py; no other model changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:21:14.173856Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for both model names, compute_month, month close and month's lines; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 removed ComputeMonthLinesRead and ComputeMonthCloseRead from schemas.py; no other model changed."
+- note: "okf/adrs/adr-0042-monthly-organization-spend-alerts.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T17:34:58.785597Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the whole record against alerting.tf (the filter matches level and text from any module, the three labels, the channel, notify on open) and the threshold default in worker settings.py. The migration was not re-read."

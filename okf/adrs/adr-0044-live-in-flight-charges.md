@@ -2,7 +2,7 @@
 type: adr
 title: "ADR-0044: Live In-Flight Running Charges on Settings → Charges"
 description: "Track billable start times in append-only compute_usage_starts, maintain server-only compute_usage_active via triggers, and compute live integer-cent in-flight charges on demand without polling or exposing rates."
-resource: "services/api/src/ge_api/services/compute_charges.py"
+resource: "services/api/src/ge_api/db/tables/compute_usage.py"
 tags:
   - adr
   - billing
@@ -17,7 +17,6 @@ sources:
   - "packages/ge-core/src/ge_core/ports/runner.py"
   - "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
   - "services/worker/src/ge_worker/metering.py"
-  - "services/api/src/ge_api/services/compute_charges.py"
 related:
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
   - "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
@@ -38,7 +37,7 @@ links:
 
 Accepted (`STA-931`, parent `STA-66`). Implements Dave's 2026-12-13 ruling to calculate running charges as resources are being used.
 
-Since STA-1061 slice 1.1 this repository has no Settings → Charges page or charges browser data files, so a public-only build shows no in-flight amounts. Since slice 1.7 it has no `/charges` route either. The tables, triggers, formula and `in_flight_charges()` below stay; decisions 4 and 5 record the API and page of a build that offers them.
+Since STA-1061 slice 1.1 this repository has no Settings → Charges page or charges browser data files, so a public-only build shows no in-flight amounts. Since slice 1.7 it has no `/charges` route, and since slice 1.8 no `in_flight_charges()`. The tables, triggers and formula below stay; decisions 4 and 5 record the API and page of a build that offers them.
 
 ## Date
 

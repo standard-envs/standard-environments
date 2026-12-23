@@ -59,18 +59,11 @@ covers:
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/src/ge_api/db/tables/stripe_billing.py"
   - "services/api/src/ge_api/services/compute_accounting.py"
-  - "services/api/src/ge_api/services/compute_charges.py"
   - "services/api/src/ge_api/services/compute_usage.py"
-  - "services/api/src/ge_api/services/compute_usage_projection.py"
-  - "services/api/src/ge_api/services/compute_usage_stored.py"
   - "services/api/src/ge_api/services/transfer_accounting.py"
   - "services/api/src/ge_api/services/transfer_metering.py"
-  - "services/api/tests/test_compute_charges.py"
   - "services/api/tests/test_compute_usage_active_migration.py"
   - "services/api/tests/test_compute_usage_api.py"
-  - "services/api/tests/test_compute_usage_projection.py"
-  - "services/api/tests/test_compute_usage_stored.py"
-  - "services/api/tests/test_compute_usage_view_rebuild.py"
   - "services/api/tests/test_transfer_accounting.py"
   - "services/api/tests/test_transfer_metering.py"
   - "services/api/tests/test_transfer_metering_migration.py"
@@ -504,8 +497,14 @@ gap (margin at the markup on user-paid compute, less always-on, per cost basis),
 (a lane whose attempts are billed per run reads pending until its bill matches), Cloud
 Run by day (`/months/{month}/cloud-run-days`), and one person's features and paged attempts.
 This repository has no Settings → Compute usage page since STA-1061 slices 1.2 and 1.3: a public-only
-build shows the platform owner no page for these figures, while the stored views below and
+build shows the platform owner no page for these figures, while the tables below and
 their Zero queries stay. A build that registers the panel brings its own page and browser data files.
+
+Since STA-1061 slice 1.8 this repository also has no consumer for the stored tables below, no
+launch check of a prepaid balance and no reads of charges. A public-only build still records
+attempts and closes, and the triggers still append asks, but nothing rewrites the stored rows or
+removes the asks. The stored views, their consumer and the charge tables work as described from
+here on in a build that registers `compute_usage_stored`.
 
 Since 2026-12-07 (STA-65) a month is also split by organization. An attempt counts
 under the organization stored on it, or under `platform` when it has none.
@@ -532,10 +531,10 @@ run inside the billing job's statements and so under its 5-minute `statement_tim
 production-size copy on 2026-11-15, with them in place, that run's slowest statement took 0.032 s,
 and one day's 11,458 bill lines took 0.45 s in one insert. A new bill line asks
 for its booked month and its usage month. Each ask wakes `queue:compute-usage`, and
-the worker's control consumer (`services/compute_usage_stored.py`) rewrites the asked rows with
+the control worker's registered consumer rewrites the asked rows with
 `attempt_numbers` and `month_lines`, the same calculators a read used before, then deletes the
-asks it answered. On Cloud SQL the control worker with `usage_close_enabled` owns that consumer.
-Local workers on shared Cloud SQL leave the asks for it, and isolated Postgres workers still
+asks it answered. On Cloud SQL only that build's control worker with `usage_close_enabled` runs
+it. Its local workers on shared Cloud SQL leave the asks for it, and its isolated Postgres workers
 rebuild their own views. The consumer drains what waits at start, retries a failed pass on a backoff
 that doubles with no ceiling, and no reconcile row wakes it (the `compute-usage-asks` row went
 with PR 35a, 2026-11-17): the next ask's insert ends a long wait. A pass that finds another
@@ -636,7 +635,7 @@ Existing closes are preserved, including a provider report that the execution ne
 Since 2026-12-08 an account can read what it is charged, and an owner of a shared organization
 what that organization is charged. Neither is sent our cost or the markup
 ([ADR-0020](../adrs/adr-0020-accounts-see-charges-not-cost.md)). No payment is taken. This repository has no page
-for them since STA-1061 slice 1.1: a public-only build's accounts read them through the API.
+for them since STA-1061 slice 1.1, no route since slice 1.7 and nothing that writes them since slice 1.8.
 
 `charge_cents` (`ge_core/metering/charges.py`) is the one rule for an attempt: the charge rate
 fixed at its launch, times the seconds it ran, in whole cents. It gives no charge to an attempt
@@ -692,7 +691,7 @@ A run's attempts are added together, so a retry is not a separate charge. A run 
 the charge of its finished attempts. An attempt with no organization is under `platform`.
 
 This repository has no REST route for these since STA-1061 slice 1.7. The REST column names the
-routes of a build that serves charges, over the reads in `services/compute_charges.py`.
+routes of a build that serves charges.
 
 | Read | Zero | REST |
 | --- | --- | --- |
@@ -709,8 +708,8 @@ rows, and takes an owner's rows away when they are removed.
 
 This repository has no Settings → Charges page since STA-1061 slice 1.1: a public-only build shows accounts no charges page, while the Zero queries above stay. In a build that serves it, `GET /charges/runs` answers a month's runs newest first, 50 per page, optionally narrowed to one person or feature. A running run can have a nonzero charge, and a charged run can be zero; launches before the cutoff are absent.
 
-The enabled worker sums those same charge totals by organization during the view
-rebuild. When the total exceeds `GE_WORKER_SPEND_ALERT_USD` (default $100), it
+The worker that runs the registered consumer sums those same charge totals by
+organization during the view rebuild. When the total exceeds `GE_WORKER_SPEND_ALERT_USD` (default $100), it
 inserts into `compute_spend_alerts` in the view transaction, once per month,
 organization and threshold. The internal organization and the `platform` group
 are excluded. Each new committed row yields one warning for the platform owner's

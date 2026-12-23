@@ -23,10 +23,7 @@ sources:
   - "services/api/src/ge_api/services/transfer_accounting.py"
   - "services/api/src/ge_api/services/transfer_metering.py"
   - "services/api/src/ge_api/services/local_transfer.py"
-  - "services/api/src/ge_api/services/compute_charges.py"
   - "services/api/src/ge_api/services/compute_usage.py"
-  - "services/api/src/ge_api/services/compute_usage_projection.py"
-  - "services/api/src/ge_api/services/compute_usage_stored.py"
 related:
   - "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
@@ -71,6 +68,8 @@ in the caller's transaction. The event and settlement steps below are that
 writer's. Since STA-1061 slice 1.6, without a writer the recorder inserts the
 event with its bytes and attribution only: the four cost and charge columns stay
 NULL, ingress included, and no watermark, ledger entry or delivery is written.
+Since slice 1.8 the projection in decision 5 belongs to a build that keeps stored views; this
+repository has no `sync_charges` and no month document.
 
 1. **Append-only `transfer_usage_events` table.** Protected by `compute_usage_append_only()` (`UPDATE`/`DELETE` refused), holding soft references (`user_id`, `organization_id`, `subject_kind`, `subject_id`), exact `bytes`, and exact `Numeric` micro-dollar columns (`cost_micros_per_gib`, `charge_micros_per_gib`, `cost_micros`, `charge_micros`), plus optional unique `event_key` for idempotency. An `AFTER INSERT` statement trigger appends affected Pacific `YYYY-MM` months into `compute_usage_view_asks` (waking `queue:compute-usage`).
 2. **Exact sub-cent ledger accumulation (`transfer_ledger_watermarks` + `transfer_charge`).** For enrolled organizations (`organizations.charges_from IS NOT NULL AND occurred_at >= charges_from`, [ADR-0039](adr-0039-compute-charges-post-to-ledger.md)), the writer atomically upserts/locks `transfer_ledger_watermarks(organization_id)` via `INSERT ... ON CONFLICT (organization_id) DO UPDATE ... RETURNING unposted_micros` in the event's transaction. Whenever `unposted_micros >= 10,000`, it subtracts whole cents and posts one `LedgerEntry(kind='transfer_charge', debit_account='organization:<id>', credit_account='platform:transfer', transaction_id=event_id, ref_type='transfer_usage_event', ref_id=event_id)`. For that posted whole-cent debit, when `organizations.stripe_usage_from` also covers `occurred_at`, the same transaction inserts a `stripe_usage_deliveries` row (`attempt_id = NULL`, `transfer_event_id = event_id`, `identifier = ge:transfer:{event_id}`) and sends `queue:stripe-usage` ([ADR-0047](adr-0047-stripe-usage-meter-delivery.md)). Because `trg_ledger_entries_balance` ([ADR-0043](adr-0043-organization-balance-and-grants.md)) is `DEFERRABLE INITIALLY DEFERRED`, lock order is strictly `transfer_ledger_watermarks(org_id)` -> (at commit) `organization_billing(org_id)`, eliminating deadlocks with concurrent transfers and compute closes.

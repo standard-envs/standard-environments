@@ -2,14 +2,12 @@
 type: adr
 title: "ADR-0046: One prepaid gate refuses new customer-paid work when an organization's balance is spent"
 description: "Every billable entry point reads its payer's organization once, at admission, and refuses new work for an enrolled prepaid organization whose balance less its running work is spent; accepted work, chained rungs and platform-paid retries go on, and Task QA sessions and trace groups keep the organization they were admitted under."
-resource: "services/api/src/ge_api/services/launch_gate.py"
+resource: "services/api/src/ge_api/services/launch_admission.py"
 tags: [adr, organizations, billing, launch-gate]
 timestamp: "2026-12-13"
 status: stable
 sources:
   - "services/api/src/ge_api/services/launch_admission.py"
-  - "services/api/src/ge_api/services/launch_gate.py"
-  - "services/api/src/ge_api/services/compute_charges.py"
   - "services/api/migrations/versions/20261213_launch_gate_attribution.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
   - "services/api/src/ge_api/services/run_group_retries.py"
@@ -43,8 +41,8 @@ that use be charged as resources are being used, so the gate counts running work
 Since STA-1061 slice 1.6 this repository's own default never refuses a launch or a download for
 lack of credit: with no policy registered, `admit_launch` returns the organization the caller
 named, or else `launch_organization(user_id)`. The rule below is what a build that charges
-registers as its `launch_admission` policy. `services/launch_gate.py` still holds this
-repository's earlier copy of that rule, which only its own test calls.
+registers as its `launch_admission` policy. Slice 1.8 removed this repository's earlier copy
+of that rule.
 
 ## Context
 
@@ -61,13 +59,12 @@ attempt and `in_flight_charges` prices its running time; the balance moves only 
 
 1. **One rule.** Launches and paid downloads call `admit_launch` through the
    [application registration](adr-0062-public-core-private-hosted-boundary.md).
-   The policy (`require_prepaid_launch_balance` in `services/launch_gate.py` is the earlier copy)
-   reads the organization's `charges_from`, plan and balance in one statement, keyed by the
-   organization a caller names or else `launch_organization(user_id)`. When the organization
-   is enrolled (`charges_from` at or before now) and its plan is `prepaid`, it also reads
-   that organization's running work (`in_flight_charges`), counting only attempts launched
-   at or after `charges_from`, since the ledger debits no earlier one. It refuses with
-   `SpendRefused` when the balance less that running charge is at or below 0 cents. An
+   The policy reads the organization's `charges_from`, plan and balance in one statement, keyed
+   by the organization a caller names or else `launch_organization(user_id)`. When the
+   organization is enrolled (`charges_from` at or before now) and its plan is `prepaid`, it
+   also reads that organization's running work (`in_flight_charges`), counting only attempts
+   launched at or after `charges_from`, since the ledger debits no earlier one. It refuses
+   with `SpendRefused` when the balance less that running charge is at or below 0 cents. An
    organization with no billing row, another plan, a later enrollment or no organization at
    all is allowed after the first read alone. It returns the organization it read, or the
    one named when that one is not found. The payer checked is the payer billed: each

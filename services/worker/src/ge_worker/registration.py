@@ -66,7 +66,7 @@ class WorkerRegistration:
     ) = None
     #: Usage delivery recovery steps a build registers; this repository has none.
     usage_delivery_recovery: tuple[RecoveryStep, ...] | None = None
-    #: None keeps the built-in stored views loop; a tuple, including (), replaces it.
+    #: Stored compute usage loops a build registers; this repository has none.
     compute_usage_stored: (
         tuple[tuple[str, Callable[[asyncio.Event], Awaitable[None]]], ...] | None
     ) = None

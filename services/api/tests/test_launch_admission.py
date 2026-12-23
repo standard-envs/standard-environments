@@ -1,19 +1,23 @@
 """A deployment chooses the admission policy for each launch."""
 
 import asyncio
-from unittest.mock import AsyncMock, Mock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import UUID
 
 import httpx
 import pytest
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy.dialects import postgresql
 
 from ge_api import cli
 from ge_api.main import create_app
 from ge_api.performance import TimedFastAPI
+from ge_api.routers import analyses as analyses_router
+from ge_api.routers import task_qa as task_qa_router
 from ge_api.services.launch_admission import _launch_payer, admit_launch
 from ge_api.services.local_transfer import LocalTransfer, paid_download
+from ge_api.services.plugin_runs import BALANCE_EXHAUSTED, PluginRunRefused
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 
 
@@ -123,3 +127,37 @@ async def test_an_unbound_launch_keeps_what_it_names_without_a_read(
         == organization_id
     )
     session.scalar.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("code", "status"), [(BALANCE_EXHAUSTED, 402), ("busy", 409)])
+def test_a_plugin_launch_answers_a_spent_organization_402(code: str, status: int):
+    """Analyze's launch answers the gate's refusal 402; other refusals keep theirs."""
+    answer = analyses_router._refused(PluginRunRefused("no credit", code=code))
+    assert answer.status_code == status
+    assert answer.detail == {"code": code, "message": "no credit"}
+
+
+@pytest.mark.parametrize(("code", "status"), [(BALANCE_EXHAUSTED, 402), ("busy", 409)])
+async def test_a_refinement_launch_answers_a_spent_organization_402(
+    code: str, status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refinement launch answers the gate's refusal 402 and leaves the row alone."""
+    from ge_api.services import plugin_runs, skill_refinement
+
+    session_id = UUID(int=7)
+    row = SimpleNamespace(
+        session_id=session_id, status="prepared", analysis_id=UUID(int=9)
+    )
+    monkeypatch.setattr(
+        skill_refinement, "authorized_refinement", AsyncMock(return_value=row)
+    )
+    refused = PluginRunRefused("no credit", code=code)
+    monkeypatch.setattr(
+        plugin_runs, "launch_plugin_run", AsyncMock(side_effect=refused)
+    )
+    with pytest.raises(HTTPException) as answer:
+        await task_qa_router.launch_refinement(
+            session_id, UUID(int=8), *(MagicMock() for _ in range(5))
+        )
+    assert answer.value.status_code == status
+    assert row.status == "prepared"
