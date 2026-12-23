@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1505-hide-empty-sectors-card"
+  at: "2026-12-23T21:47:36.787163Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two passages this PR edits (the shuffled_marks sentence under the strong or weak marks bullet and the new rule under Rules that hide or relabel results) against markedAxes, SectorMarks and useAxis in board-sectors.tsx, the sec-marks entry in board-cards.tsx and hasCard in analyze-board.tsx. The RandomBench rows are from the live Model groups board read as an ordinary user on 2026-12-23. The rest of the note was not re-read."
+  details: "STA-1505: the Strong and weak sectors card shows only where an axis has a mark, and offers only those axes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1505-hide-empty-sectors-card"
+  at: "2026-12-23T21:47:40.162560Z"
+  kind: reread
+  status: pass
+  method: "Checked the clause this PR extends on line 267 against the analyze-sectors-marks-p paragraph in docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "STA-1505: the summary now says the paragraph covers when the marks table shows and which axes it offers."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1505-hide-empty-sectors-card"
+  at: "2026-12-23T21:47:42.626190Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for sector, shuffled_marks, strong and weak, sec-marks and markedAxes, no hit. The note was not re-read."
+  details: "STA-1505 changes when the Analyze board shows its sector marks card, which this note does not state."

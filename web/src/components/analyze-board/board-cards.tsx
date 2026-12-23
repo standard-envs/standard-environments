@@ -12,7 +12,7 @@ import { bad, barUnit, coversHalf, failedBy, failSignals, fewN, fmt, INFO, isFul
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
 import { cellCovers } from "./board-sector-charts";
-import { mixAxes, SectorBalanced, SectorGate, SectorMarks, SectorRanks, SectorMix } from "./board-sectors";
+import { markedAxes, mixAxes, SectorBalanced, SectorGate, SectorMarks, SectorRanks, SectorMix } from "./board-sectors";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -291,7 +291,7 @@ export const CARDS: Card[] = [
     },
     thin: (v) => thinOf(v, (w) => sectorKeys(w).filter((k) => !sectorCovered(w, k))),
     table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} metric={c.metric} draw={draw} /> },
-  { sector: "sectors", id: "sec-marks", wide: true, detailed: true, info: "sector_marks", title: "Strong and weak sectors", show: (v) => !!v.m.d.sectors?.gate.ok,
+  { sector: "sectors", id: "sec-marks", wide: true, detailed: true, info: "sector_marks", title: "Strong and weak sectors", show: (v) => !!v.m.d.sectors?.gate.ok && markedAxes(v).length > 0,
     table: (v) => <SectorMarks v={v} /> },
   { sector: "sectors", id: "sec-ranks", wide: true, detailed: true, info: "sector_ranks", title: "Where the order changes", show: (v) => !!v.m.d.sectors?.gate.ok,
     table: (v) => <SectorRanks v={v} /> },
