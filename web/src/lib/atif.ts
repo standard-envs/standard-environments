@@ -27,6 +27,9 @@ import type {
    Observation normalisation
    ───────────────────────────────────────────────────────────────────────── */
 
+/** Result extra flag a reader sets for a call whose result never arrived. */
+export const MISSING_RESULT_KEY = "tool_result_missing";
+
 /**
  * Both real encodings of `observation`, flattened to one array.
  *
@@ -41,9 +44,6 @@ import type {
  * result on the step and reporting "no result recorded" — a viewer inventing
  * an absence is worse than one showing an ugly string.
  */
-/** Result extra flag a reader sets for a call whose result never arrived. */
-export const MISSING_RESULT_KEY = "tool_result_missing";
-
 export function parseObservation(
   observation: AtifObservation | undefined,
 ): readonly AtifObservationResult[] {
