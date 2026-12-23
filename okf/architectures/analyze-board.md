@@ -2160,6 +2160,8 @@ Later parts still unmatched after `ZERO_WAIT_DEADLINE_MS` send the page to the R
 which it then draws whole, and report the fallback reason `mismatch`; later parts that never
 arrive go to REST the same way under the read's own reason. When that REST read fails the
 loading line says why and the first view stays, except for a refusal, which hides the board.
+While REST is asked for one build, its answer for an earlier build never replaces a board
+already drawn and never stands in for the later parts.
 The rule is the same for a custom group, a dataset, a model setup and a shared answer.
 
 The loading lines and the charts share one hook (`useNearScreen`), which measures from the

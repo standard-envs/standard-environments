@@ -439,13 +439,15 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
     ? refusal(status.error) || refusal(rest.error) || statusRefused || restRefused || boardScopeRefused
     : answering === "fallback" && (refusal(rest.error) || restRefused);
   const masked = refused || status.masked;
-  const restRead = restAnswering && (!live || laterViaRest) ? rest.data : undefined;
+  const last = kept?.key === keptKey ? kept : undefined;
+  // REST's answer for an earlier build, held while the next is asked for, never replaces a drawn board nor stands in for later parts.
+  const outdated = rest.isPlaceholderData && (laterViaRest || !!last);
+  const restRead = restAnswering && !outdated && (!live || laterViaRest) ? rest.data : undefined;
   // Values already drawn stay, on their own board, until the next build's have matched it or REST has failed to give them.
   const firstAlone = holding && !(laterViaRest && rest.error) ? undefined : live;
   const fresh = masked ? undefined : (full ?? restRead ?? firstAlone);
   // A card with no loading line keeps the document it was first drawn from, so its chart is not set again when the values join.
   const next = fresh && { key: keptKey, read: fresh, first: (fresh === full && live) || fresh };
-  const last = kept?.key === keptKey ? kept : undefined;
   const drawn = masked ? undefined : (next ?? last);
   if (masked && kept !== undefined) setKept(undefined);
   else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept(next);

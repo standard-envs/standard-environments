@@ -48,13 +48,13 @@ const STATUS = { board_id: BOARD, judge_board_id: null, computed_at: "2026-12-22
 const REST = { ...STATUS, board: assembleBoard(WHOLE), judge: null };
 
 /** Answer the token, the status and the REST board, counting each path. */
-function serve(board: () => Response = () => Response.json(REST)) {
+function serve(board: () => Response | Promise<Response> = () => Response.json(REST), status: () => object = () => STATUS) {
   const paths: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("/sync/token")) return Response.json({ token: syncJwt("jwt"), expires_at: 9999999999 });
     if (url.includes("/analyze/new-trials")) return Response.json({ trial_ids: TRIALS, launch_job_ids: [], launch_trial_ids: [] });
-    if (url.includes("/analyze/status")) { paths.push("status"); return Response.json(STATUS); }
+    if (url.includes("/analyze/status")) { paths.push("status"); return Response.json(status()); }
     if (url.includes("/analyze?")) { paths.push("board"); return board(); }
     return Response.json([]);
   }));
@@ -280,6 +280,71 @@ it("swaps a rebuilt board whole, keeping the drawn values and the search until t
   await waitFor(() => expect(byTask().textContent).toContain("18000"));
   expect(search().value).toBe("t-9b");
   expect(paths).not.toContain("board");
+});
+
+/** The status of the build made at hour *hour*. */
+const built = (hour: number) => ({ ...STATUS, computed_at: `2026-12-22T${hour}:00:00+00:00` });
+/** The REST answer of the build made at *hour*, every wall time *times* the stored one. */
+const answer = (hour: number, times: number) => Response.json({ ...built(hour), judge: null, board: assembleBoard(WHOLE.map((p) => (p.part.startsWith('["cells"')
+  ? { ...p, content: (p.content as { key: string; mean: number }[]).map((c) => (c.key === "wall_seconds" ? { ...c, mean: c.mean * times } : c)) } : p))) });
+/** A page that REST gave one build (wall time 3000), then the replica the next (18000); REST's later answers wait in `asked`. */
+async function afterRest() {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asked: ((response: Response) => void)[] = [], now = { status: built(14) as object };
+  await openView(serve(() => new Promise((given) => { asked.push(given); }), () => now.status));
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER.map((p) => ({ ...p, digest: "f".repeat(64) })));
+  await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS + 500); });
+  await waitFor(() => expect(asked).toHaveLength(1));
+  await act(async () => { asked[0](answer(14, 20)); });
+  await waitFor(() => expect(byTask().textContent).toContain("3000"));
+  now.status = built(15);
+  const next = await rebuilt(120);
+  await deliver(view, next.first);
+  await deliver(values, next.later);
+  await waitFor(() => expect(byTask().textContent).toContain("18000"));
+  return { asked, now, drawn: cards() };
+}
+/** Deliver the build after those two, whose later parts never match, and wait until the page has asked REST for it. */
+async function yields({ asked, now }: Awaited<ReturnType<typeof afterRest>>) {
+  now.status = built(16);
+  await deliver(view, (await rebuilt(240)).first);
+  await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS + 500); });
+  await waitFor(() => expect(asked).toHaveLength(2));
+}
+
+it("keeps the drawn build while REST is asked for the next one, not an older REST answer, then draws REST's", async () => {
+  const page = await afterRest();
+  await yields(page);
+  expect(cards()).toEqual(page.drawn);
+  await act(async () => { page.asked[1](answer(16, 240)); });
+  await waitFor(() => expect(byTask().textContent).toContain("36000"));
+});
+
+it("shows the next build's first view and why its values are missing when REST fails after an older answer", async () => {
+  const page = await afterRest();
+  await yields(page);
+  await act(async () => { page.asked[1](Response.json({ detail: "The board could not be read" }, { status: 400 })); });
+  expect((await within(byTask()).findByRole("alert")).textContent).toMatch(/^Could not load the task values: /);
+  expect(byTask().textContent).not.toMatch(/3000|18000/);
+});
+
+it("opens a board the replica does not hold from one REST read, with no loading line and no read of its parts", async () => {
+  const paths = serve(() => answer(14, 20), () => ({ ...built(14), replicated: false }));
+  render(page(fresh()));
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(byTask().textContent).toContain("3000");
+  expect(paths).toEqual(["status", "board"]);
+  expect(opened("values")).toBe(false);
+});
+
+it("keeps the drawn build when the next one is stored under another board, not an older REST answer", async () => {
+  const { now, drawn } = await afterRest();
+  now.status = { ...built(16), board_id: BOARD.replaceAll("1", "2") };
+  await deliver(view, (await rebuilt(240)).first);
+  await opens({ view: { boardId: BOARD.replaceAll("1", "2") } });
+  expect(cards()).toEqual(drawn);
 });
 
 /** Hold every digest taken from now on until its entry is called. */
