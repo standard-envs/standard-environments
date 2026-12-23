@@ -707,7 +707,7 @@ The organization reads are for its current owners. REST answers 404 to someone n
 to a plain member and for a personal or the internal organization. Zero sends those viewers no
 rows, and takes an owner's rows away when they are removed.
 
-This repository has no Settings → Charges page since STA-1061 slice 1.1: a public-only build shows accounts no charges page, while the Zero queries above stay. `GET /charges/runs` answers a month's runs newest first, 50 per page, optionally narrowed to one person or feature. A running run can have a nonzero charge, and a charged run can be zero; launches before the cutoff are absent.
+This repository has no Settings → Charges page since STA-1061 slice 1.1: a public-only build shows accounts no charges page, while the Zero queries above stay. In a build that serves it, `GET /charges/runs` answers a month's runs newest first, 50 per page, optionally narrowed to one person or feature. A running run can have a nonzero charge, and a charged run can be zero; launches before the cutoff are absent.
 
 The enabled worker sums those same charge totals by organization during the view
 rebuild. When the total exceeds `GE_WORKER_SPEND_ALERT_USD` (default $100), it

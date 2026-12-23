@@ -644,7 +644,7 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # Members' names and invited people's emails.
         or path == "/organizations"
         or path.startswith("/organizations/")
-        # What each caller is charged.
+        # What each caller is charged, in a build that serves these routes.
         or path == "/charges"
         or path.startswith("/charges/")
         or path == "/docs"
