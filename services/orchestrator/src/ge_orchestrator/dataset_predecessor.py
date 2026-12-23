@@ -158,6 +158,8 @@ class PredecessorCheckingPublisher:
             .join(Dataset, Dataset.dataset_id == row.dataset_id)
             .where(
                 row.name == target.dataset.name,
+                # Review note: old and new forms of a corrected source link are not
+                # both matched: that release takes no predecessor, one full pass.
                 row.source_upstream == target.provenance.upstream,
                 row.created_at < self.run.created_at,
             )
