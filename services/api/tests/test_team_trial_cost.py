@@ -433,6 +433,22 @@ async def test_a_lower_hub_count_does_not_keep_a_false_total_already_stored(
     assert summary["known_cost_usd"] == pytest.approx(harbor or _CLAUDE + _PI)
 
 
+async def test_a_single_agent_replay_keeps_a_stored_harbor_total(
+    tmp_path: Path,
+) -> None:
+    """The team rule leaves it alone: a price filled in later outlives a replay."""
+    candidate = _candidate(tmp_path, traces=_ONE_PRICED, harbor=None)
+    result = cast(dict[str, Any], candidate.result)
+    result["agent_info"]["name"] = "codex"
+    del result["agent_result"]["metadata"]
+    session = _ReplaySession()
+    await _ingest_row(candidate, session, results._TrialEvidence())
+    [stored] = session.trials.values()
+    stored |= {"cost_usd": 0.5, "cost_measurement_source": _HARBOR}
+    row = await _ingest_row(candidate, session, results._TrialEvidence())
+    assert (row["cost_usd"], row["cost_measurement_source"]) == (0.5, _HARBOR)
+
+
 async def _run_update(
     rows: list[tuple[Any, ...]],
     team_costs: dict[UUID, float | None],
