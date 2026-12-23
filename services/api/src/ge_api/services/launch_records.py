@@ -1,5 +1,5 @@
-"""Writes a machine's usage line, with its rates, before the machine starts: the
-worker's launch paths and a refinement job's admission both do (KTD2)."""
+"""Writes a machine's usage line, with its rates: the worker's launch paths do before
+the machine starts (KTD2), and its refinement check once Google names the machine."""
 
 from __future__ import annotations
 

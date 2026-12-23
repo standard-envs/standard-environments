@@ -15,6 +15,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from google.cloud import batch_v1
 from refinement_store_support import OWNER, Accounting, Store
 
 from ge_api.db.tables import (
@@ -35,7 +36,13 @@ from ge_api.services.refinement_jobs import (
     job_for,
     record_machine,
 )
-from ge_core.gcp_batch.client import BatchEvent, BatchJobMissing, BatchJobView
+from ge_core.gcp_batch.client import (
+    BatchEvent,
+    BatchJobMissing,
+    BatchJobView,
+    BatchMachine,
+    GoogleBatchClient,
+)
 from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_worker import refinement_ends
 from ge_worker.batch_events import (
@@ -48,9 +55,10 @@ from ge_worker.refinement_ends import RefinementEnds, build_refinement_ends
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 
-RECORDED = (
-    Path(__file__).parents[2] / "worker/tests/data/batch_events/batch-messages.jsonl"
-)
+BATCH = Path(__file__).parents[2] / "worker/tests/data/batch_events"
+RECORDED = BATCH / "batch-messages.jsonl"
+#: Two finished jobs as Google's API gave them; the file says what was cut.
+RECORDED_JOBS = json.loads((BATCH / "recorded-jobs.json").read_text())["jobs"]
 PROJECT = "general-envs-poc-20260824"
 #: The time between two of the worker's checks.
 PASS = 300
@@ -73,6 +81,9 @@ RESERVED = [
     ("VM is recreated during task execution with exit code 50006", True),
 ]
 
+#: The machine every job here is admitted with, and has unless a test says otherwise.
+ADMITTED = BatchMachine("n2-standard-4", "us-east1", "STANDARD", 100, True)
+
 
 def _view(*states: str, why: str = "") -> BatchJobView:
     """A job as Batch has it after going through *states*, the last one for *why*;
@@ -86,8 +97,21 @@ def _view(*states: str, why: str = "") -> BatchJobView:
         before = state
     touched = ENDED + timedelta(minutes=5)
     return BatchJobView(
-        name=name, uid="x", state=before, events=tuple(events), update_time=touched
+        name=name,
+        uid="x",
+        state=before,
+        events=tuple(events),
+        update_time=touched,
+        machine=ADMITTED,
     )
+
+
+async def _recorded(machine_type: str) -> BatchJobView:
+    """The recorded job on a *machine_type*, read by the app's own client."""
+    job = batch_v1.Job.from_json(json.dumps(RECORDED_JOBS[machine_type]))
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    client._client = SimpleNamespace(get_job=lambda name: job)  # type: ignore[assignment]
+    return await client.get_job(job.name)
 
 
 SUCCEEDED = _view("SCHEDULED", "RUNNING", "SUCCEEDED")
@@ -100,6 +124,7 @@ class World:
     def __init__(self) -> None:
         """No job yet, and a subscription nothing was sent to."""
         self.store = Store()
+        self.accounting: Accounting | None = Accounting()
         self.batch: dict[str, BatchJobView | Exception] = {}
         #: Each job Batch was asked for, by its full name.
         self.asked: list[str] = []
@@ -129,21 +154,26 @@ class World:
         view: BatchJobView | Exception | None = None,
         *,
         age: timedelta = timedelta(hours=3),
-        line: bool = True,
+        line: bool = False,
+        **admitted: Any,
     ) -> RefinementJob:
-        """A job admitted *age* ago with one open model key, and its usage line."""
+        """A job admitted *age* ago with one open model key; *line* is the usage line
+        the worker wrote while it ran."""
         now = datetime.now(UTC)
         started = RefinementRound(round_id=uuid4(), user_id=OWNER)
         job = RefinementJob(
             job_id=uuid4(),
             round_id=started.round_id,
             organization_id=uuid4(),
-            machine_type="n2-standard-4",
             batch_job=batch_job,
-            region="us-east1",
-            disk_gib=100,
-            external_ip=True,
             admitted_at=now - age,
+            **{
+                "machine_type": "n2-standard-4",
+                "region": "us-east1",
+                "disk_gib": 100,
+                "external_ip": True,
+                **admitted,
+            },
         )
         key = PluginRunGatewayRoute(run_id=job.job_id, role="refinement/writer")
         self.store.rows += [started, job, key]
@@ -151,8 +181,8 @@ class World:
             self.batch[batch_job] = view
         if line:
             known = await job_for(self.store, job.job_id, None)
-            with compute_accounting_scope(Accounting()):
-                await record_machine(self.store, known)
+            with compute_accounting_scope(self.accounting):
+                await record_machine(self.store, known, ADMITTED)
         return job
 
     async def tell(self, *batch_jobs: str, state: str = "SUCCEEDED") -> None:
@@ -174,7 +204,7 @@ class World:
             for name in batch_jobs
         ]
         consumer = EventConsumer(None, "", None, [])  # type: ignore[arg-type]
-        with compute_accounting_scope(Accounting()):
+        with compute_accounting_scope(self.accounting):
             await consumer.handle(refinement_events(self.ends), self, messages)
 
     async def check(self, **settings: Any) -> None:
@@ -183,7 +213,7 @@ class World:
         service = SimpleNamespace(
             refinement_ends=self.ends, _settings=SimpleNamespace(**on | settings)
         )
-        with compute_accounting_scope(Accounting()):
+        with compute_accounting_scope(self.accounting):
             await JobService.close_refinement_jobs(service)  # type: ignore[arg-type]
 
     def booked(self) -> list[tuple[Any, ...]]:
@@ -196,6 +226,11 @@ class World:
             (names[c.attempt_id], c.outcome, c.payer, c.running_at, c.ended_at)
             for c in self.store.of(ComputeUsageClose)
         )
+
+    def line(self) -> ComputeUsageAttempt:
+        """The one usage line there is."""
+        (line,) = self.store.of(ComputeUsageAttempt)
+        return line
 
     def charges(self) -> int:
         """How often a person was charged."""
@@ -320,6 +355,156 @@ async def test_a_running_job_keeps_its_line_and_its_keys(world: World) -> None:
     assert world.open_keys() == {job.job_id}
 
 
+async def test_the_recorded_job_is_booked_as_the_machine_it_ran_on(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Admitted as a small machine, run on one with a GPU, for less a second as a spot
+    one. Its size is Google's for an a2-ultragpu-1g."""
+    job = await world.admit(view=await _recorded("a2-ultragpu-1g"))
+    await world.check()
+    line = world.line()
+    assert (line.machine_type, line.vcpus, line.memory_mib) == (
+        ("a2-ultragpu-1g", 12, 170 * 1024)
+    )
+    assert (line.gpu_type, line.gpu_count) == ("A100-80GB", 1)
+    assert (line.region, line.provisioning_model) == ("us-central1", "SPOT")
+    assert line.boot_disk_gib == 50
+    (priced,) = world.accounting.priced  # type: ignore[union-attr]
+    assert (priced.machine_type, priced.external_ip) == ("a2-ultragpu-1g", True)
+    assert world.charges() == 1
+    (warned,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert str(job.job_id) in warned
+    assert "a2-ultragpu-1g" in warned and "n2-standard-4" in warned
+
+
+async def test_a_job_whose_machine_is_the_admitted_one_is_booked_as_before(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The line says whose job it was, what it ran on and when it was admitted."""
+    job = await world.admit(view=await _recorded("n2-standard-4"), disk_gib=50)
+    (started,) = world.store.of(RefinementRound)
+    await world.check()
+    line = world.line()
+    expected = {
+        "attempt_key": "job-1",
+        "user_id": OWNER,
+        "organization_id": str(job.organization_id),
+        "feature": "workflow_refinement",
+        "lane": "gcpbatch",
+        "subject_kind": "refinement_round",
+        "subject_id": str(started.round_id),
+        "machine_type": "n2-standard-4",
+        "vcpus": 4,
+        "memory_mib": 16384,
+        "region": "us-east1",
+        "provisioning_model": "STANDARD",
+        "boot_disk_gib": 50,
+        "cost_micros_per_second": 1,
+        "charge_micros_per_second": 2,
+        "started_at": job.admitted_at,
+    }
+    assert {name: getattr(line, name) for name in expected} == expected
+    assert world.charges() == 1
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize(
+    "fact",
+    [
+        {"machine_type": "n2-standard-16"},
+        {"region": "europe-west4"},
+        {"provisioning_model": "SPOT"},
+        {"boot_disk_gib": 2000},
+        {"external_ip": False},
+    ],
+    ids=lambda fact: next(iter(fact)),
+)
+async def test_each_fact_google_gives_beats_the_admitted_one(
+    world: World, fact: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The price is asked for Google's from the job's start on, and the difference is
+    said once however often the job is read."""
+    ran_on = replace(ADMITTED, **fact)
+    job = await world.admit(view=replace(RUNNING, machine=ran_on))
+    await world.tell("job-1", state="RUNNING")
+    await world.check()
+    world.batch["job-1"] = replace(SUCCEEDED, machine=ran_on)
+    await world.check()
+    (priced,) = world.accounting.priced  # type: ignore[union-attr]
+    ((name, value),) = fact.items()
+    assert getattr(priced, name) == value
+    assert world.booked() == [("job-1", *PAID)]
+    (warned,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert str(job.job_id) in warned
+
+
+async def test_a_disk_google_does_not_size_is_the_admitted_one(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Left empty, the disk would cost nothing. It is no difference to warn of."""
+    unsized = replace(ADMITTED, boot_disk_gib=None)
+    await world.admit(view=replace(SUCCEEDED, machine=unsized))
+    await world.check()
+    assert world.line().boot_disk_gib == 100
+    assert caplog.records == []
+
+
+async def test_a_job_that_does_not_run_yet_has_no_line(world: World) -> None:
+    """The first line is written with the start, so the balance counts it from there."""
+    await world.admit(view=_view("SCHEDULED"))
+    await world.check()
+    assert world.store.of(ComputeUsageAttempt) == []
+    world.batch["job-1"] = RUNNING
+    await world.check()
+    (open_line,) = world.store.of(ComputeUsageActive)
+    assert (open_line.attempt_id, open_line.running_at) == (
+        world.line().attempt_id,
+        STARTED,
+    )
+
+
+async def test_a_machine_google_never_names_is_the_admitted_one(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Google may name it while it still runs, so nothing is written until the end."""
+    await world.admit(view=replace(RUNNING, machine=None))
+    await world.check()
+    assert world.store.of(ComputeUsageAttempt) == []
+    world.batch["job-1"] = replace(SUCCEEDED, machine=None)
+    await world.check()
+    assert (world.line().machine_type, world.line().boot_disk_gib) == (
+        "n2-standard-4",
+        100,
+    )
+    assert world.booked() == [("job-1", *PAID)]
+    assert "names no machine" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("machine_type", "has_a_price"),
+    [
+        ("x9-standard-8", False),
+        ("x9-mystery", False),
+        ("n1-standard-4+nvidia-new-gpu:1", True),
+    ],
+)
+async def test_a_machine_the_app_does_not_know_still_closes(
+    world: World, machine_type: str, has_a_price: bool
+) -> None:
+    """Its line has Google's name. Where nothing prices it, nobody is charged."""
+    if not has_a_price:
+        world.accounting = None  # the app's own rules, which know no x9
+    machine = replace(ADMITTED, machine_type=machine_type)
+    job = await world.admit(view=replace(SUCCEEDED, machine=machine))
+    await world.check()
+    line = world.line()
+    assert (line.machine_type, line.gpu_count) == (machine_type, 0)
+    assert world.booked() == [("job-1", *PAID)]
+    assert (line.charge_micros_per_second is not None) == has_a_price
+    assert world.charges() == has_a_price
+    assert job.ended_at is not None
+
+
 async def test_a_job_created_late_is_not_ended_while_it_runs(world: World) -> None:
     """The check comes between admission and Batch's having the job. It says nothing of
     a job admitted since the last check, and the job is there at the next one."""
@@ -343,6 +528,9 @@ async def test_a_job_batch_does_not_have_is_closed(world: World, ran: bool) -> N
     del world.batch["job-1"]
     before = datetime.now(UTC)
     await world.check()
+    assert (
+        world.line().machine_type == "n2-standard-4"
+    )  # all there is: the admitted one
     ((_, outcome, payer, started, ended),) = world.booked()
     assert (outcome, started) == (
         (AttemptOutcome.PREEMPTED, STARTED)
@@ -392,7 +580,7 @@ async def test_the_books_and_the_end_are_one_commit(
 ) -> None:
     """When ending the job fails, its close and charge are undone too, so the next
     message does both."""
-    job = await world.admit(view=SUCCEEDED)
+    job = await world.admit(view=SUCCEEDED, line=True)
 
     async def fails(*_: Any) -> None:
         """The database goes away."""

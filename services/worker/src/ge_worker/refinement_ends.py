@@ -129,10 +129,10 @@ class RefinementEnds:
     async def _book(
         self, session: AsyncSession, job_id: UUID, view: BatchJobView | None
     ) -> None:
-        """Write the job's start, or its close, its charge and the end of its access."""
+        """Write the job's usage line and start, or its close, its charge and the end of
+        its access. A job that has not run yet has no line: its machine may change."""
         known = await job_for(session, job_id, None)
         key = known.job.batch_job
-        await record_machine(session, known)  # when admission could not
         now = datetime.now(UTC)
         running_at: datetime | None
         if view is None:
@@ -144,7 +144,8 @@ class RefinementEnds:
             # Batch may leave out a state's message, so its own history is what counts.
             running_at, ended = event_times(view)
             if view.state not in TERMINAL_STATES:
-                if running_at is not None:
+                if running_at is not None and view.machine is not None:
+                    await record_machine(session, known, view.machine)
                     await record_start(session, key, running_at)
                 return
             # The start may be gone from a history that had it while the job ran.
@@ -155,6 +156,7 @@ class RefinementEnds:
                 if any(lost in (view.last_description() or "") for lost in VM_LOST)
                 else _OUTCOMES[view.state]
             )
+        await record_machine(session, known, view.machine if view else None)
         await record_close(
             session,
             key,

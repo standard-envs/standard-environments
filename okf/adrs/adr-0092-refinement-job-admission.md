@@ -56,7 +56,9 @@ was added the same day for
 Decision 14, the run a job reads, was added the same day for
 [STA-1420](https://linear.app/standard-environments/issue/STA-1420), and decision 15, a
 job's machine time, on 2026-12-23 for
-[STA-1415](https://linear.app/standard-environments/issue/STA-1415).
+[STA-1415](https://linear.app/standard-environments/issue/STA-1415). It was changed the
+same day for [STA-1485](https://linear.app/standard-environments/issue/STA-1485): a job is
+charged for the machine Google says it had, not for the one the service named.
 Decision 16, the owner's saved choice of a credential, was added on 2026-12-23 for
 [STA-1441](https://linear.app/standard-environments/issue/STA-1441); no page shows it yet.
 The routes are built and off: both account settings are empty by default, and nothing
@@ -253,20 +255,28 @@ another: every job's machine runs as the same Google account.
     The service may not ask for a run, even with a job's key: it reaches every owner, and
     it needs no steps itself. An app that keeps runs on its own disk answers 503
     (`no_bucket`).
-15. **The app books a job's machine time itself, once.** Admission writes the job's line in
-    the [usage books](../architectures/compute-usage-metering.md) under the id of its Batch
-    job, before the machine starts, and fixes the rates. The line goes by that id because
-    Google's bill names the machine by it. Admission refuses a Batch id that is on another
-    launch's line, since this job's end would close that line and charge its owner. It also
-    refuses every id that starts with `ge-`, as those of the app's own launchers do: the
-    next phase of a trial has an id that can be known before its line is written.
-    Otherwise the books never stop a job: if the line can't be written, the job is admitted
-    and the worker's check writes it. The worker learns of an end in two ways: Google's
-    message about the job, and a check at every reconcile (5 minutes by default) of each job
-    whose line is open or missing. The check never goes by the job's own row, which may say
-    that the job ended long ago. Both ask Google Batch for the job and take the times from
-    its own history, since a message may be missing. One commit then closes the line, writes
-    the charge and ends the job. A line closes once, so a second message changes nothing.
+15. **The app books a job's machine time itself, once.** The worker writes the job's line
+    in the [usage books](../architectures/compute-usage-metering.md) when Google Batch
+    first says that the job runs or has ended. Admission writes none. The line goes by the
+    id of the Batch job, because Google's bill names the machine by it. Its rates are those
+    of the day of admission, for the machine Google names: the type, its GPUs, the region,
+    spot or standard, the boot disk and the external address. The job's status says what it
+    got, and until it does, the job's own allocation policy says what was asked for. What
+    the service said at admission is taken only where Google names nothing. A job of which
+    Google names no machine at all has no line until it ends, and until then the balance
+    doesn't count it. Where Google and the service differ, the worker logs both, once. A
+    machine the price table doesn't have is on the line by Google's name, with no rate, and
+    nobody is charged for it; of a GPU the app doesn't know, only the machine around it is
+    priced. Admission refuses a Batch id that is on another launch's line, since this job's
+    end would close that line and charge its owner. It also refuses every id that starts
+    with `ge-`, as those of the app's own launchers do: the next phase of a trial has an id
+    that can be known before its line is written. The worker learns of an end in two ways:
+    Google's message about the job, and a check at every reconcile (5 minutes by default)
+    of each job whose line is open or missing. The check never goes by the job's own row,
+    which may say that the job ended long ago. Both ask Google Batch for the job and take
+    the times from its own history, since a message may be missing. One commit then closes
+    the line, writes the charge and ends the job. A line closes once, so a second message
+    changes nothing.
 
     | How the job ends | Who pays | Who closes the line |
     | -- | -- | -- |
@@ -274,7 +284,7 @@ another: every job's machine runs as the same Google account.
     | It fails, runs out of time or is cancelled | the person | the message, or the check |
     | Google loses its machine: [exit code](https://docs.cloud.google.com/batch/docs/troubleshooting) 50001, 50002, 50003 or 50006 | nobody is charged | the message, or the check |
     | Its machine never started | nobody is charged | the message, or the check |
-    | Google refused to create it, or somebody deleted it | nobody is charged | the check, when Batch doesn't know the job and at least one interval has passed since its admission |
+    | Google refused to create it, or somebody deleted it | nobody is charged | the check, when Batch doesn't know the job and at least one interval has passed since its admission. A job with no line gets one first, for the machine it was admitted with, closed as never started |
     | Somebody called finish first | as above | as above: finish ends the access and writes no charge |
     | Nobody finished it in 16 days, and its line is still open | as above | the check; the access is over by then, the line is not |
 

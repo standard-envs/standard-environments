@@ -1,0 +1,139 @@
+{
+  "read": "2026-12-23, `gcloud batch jobs describe`, two finished jobs",
+  "cut": "Only the fields the code reads are kept, spelled as Google sent them. The names of the project, the jobs and the networks are replaced. Left out: uid, createTime, labels, the image and type of a disk, the driver switch, the commands and environment, the service account, the logs policy, runDuration, counts and taskPack.",
+  "jobs": {
+    "a2-ultragpu-1g": {
+      "allocationPolicy": {
+        "instances": [
+          {
+            "policy": {
+              "bootDisk": {
+                "sizeGb": "50"
+              },
+              "machineType": "a2-ultragpu-1g",
+              "provisioningModel": "SPOT"
+            }
+          }
+        ],
+        "location": {
+          "allowedLocations": [
+            "regions/us-central1",
+            "zones/us-central1-a",
+            "zones/us-central1-b",
+            "zones/us-central1-c",
+            "zones/us-central1-f"
+          ]
+        },
+        "network": {
+          "networkInterfaces": [
+            {
+              "network": "replaced",
+              "subnetwork": "replaced"
+            }
+          ]
+        }
+      },
+      "name": "projects/replaced/locations/us-central1/jobs/replaced",
+      "status": {
+        "state": "SUCCEEDED",
+        "statusEvents": [
+          {
+            "description": "Job state is set from QUEUED to SCHEDULED for job projects/replaced/locations/us-central1/jobs/replaced.",
+            "eventTime": "2026-11-28T00:24:20.328475140Z",
+            "type": "STATUS_CHANGED"
+          },
+          {
+            "description": "Job state is set from SCHEDULED to RUNNING for job projects/replaced/locations/us-central1/jobs/replaced.",
+            "eventTime": "2026-11-28T00:26:48.024638492Z",
+            "type": "STATUS_CHANGED"
+          },
+          {
+            "description": "Job state is set from RUNNING to SUCCEEDED for job projects/replaced/locations/us-central1/jobs/replaced.",
+            "eventTime": "2026-11-28T00:30:22.904579611Z",
+            "type": "STATUS_CHANGED"
+          }
+        ],
+        "taskGroups": {
+          "group0": {
+            "instances": [
+              {
+                "bootDisk": {
+                  "sizeGb": "50"
+                },
+                "machineType": "a2-ultragpu-1g",
+                "provisioningModel": "SPOT"
+              }
+            ]
+          }
+        }
+      },
+      "updateTime": "2026-11-28T00:30:22.904579611Z"
+    },
+    "n2-standard-4": {
+      "allocationPolicy": {
+        "instances": [
+          {
+            "policy": {
+              "bootDisk": {
+                "sizeGb": "50"
+              },
+              "machineType": "n2-standard-4",
+              "provisioningModel": "STANDARD"
+            }
+          }
+        ],
+        "location": {
+          "allowedLocations": [
+            "regions/us-east1",
+            "zones/us-east1-b",
+            "zones/us-east1-c",
+            "zones/us-east1-d"
+          ]
+        },
+        "network": {
+          "networkInterfaces": [
+            {
+              "network": "replaced",
+              "subnetwork": "replaced"
+            }
+          ]
+        }
+      },
+      "name": "projects/replaced/locations/us-east1/jobs/replaced",
+      "status": {
+        "state": "SUCCEEDED",
+        "statusEvents": [
+          {
+            "description": "Job state is set from QUEUED to SCHEDULED for job projects/replaced/locations/us-east1/jobs/replaced.",
+            "eventTime": "2026-11-24T03:02:09.949094682Z",
+            "type": "STATUS_CHANGED"
+          },
+          {
+            "description": "Job state is set from SCHEDULED to RUNNING for job projects/replaced/locations/us-east1/jobs/replaced.",
+            "eventTime": "2026-11-24T03:03:47.428185832Z",
+            "type": "STATUS_CHANGED"
+          },
+          {
+            "description": "Job state is set from RUNNING to SUCCEEDED for job projects/replaced/locations/us-east1/jobs/replaced.",
+            "eventTime": "2026-11-24T03:29:54.817426436Z",
+            "type": "STATUS_CHANGED"
+          }
+        ],
+        "taskGroups": {
+          "group0": {
+            "instances": [
+              {
+                "bootDisk": {
+                  "sizeGb": "50"
+                },
+                "machineType": "n2-standard-4",
+                "provisioningModel": "STANDARD"
+              }
+            ]
+          }
+        }
+      },
+      "updateTime": "2026-11-24T03:29:54.817426436Z"
+    }
+  }
+}

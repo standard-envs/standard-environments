@@ -31,6 +31,7 @@ from ge_api.db.tables import (
 from ge_api.services.compute_accounting import PayerDecision
 from ge_api.services.live_changes import LIVE_CHANNEL
 from ge_core.metering.payer import AttemptOutcome, Payer, payer_for
+from ge_core.metering.pricing import AttemptShape
 
 #: The real time, since a job's access ends a number of days after its admission.
 NOW = datetime.now(UTC)
@@ -45,10 +46,16 @@ class Accounting:
     """The pricing a deployment binds: made-up rates, the public rule for who pays, and
     one ledger row for each close a person pays for."""
 
+    def __init__(self) -> None:
+        """Nothing priced yet."""
+        #: Each machine a price was asked for.
+        self.priced: list[AttemptShape] = []
+
     async def launch_rates(
-        self, _session: Any, *_shape: Any
+        self, _session: Any, shape: AttemptShape, _at: datetime
     ) -> tuple[Decimal, Decimal]:
         """Some rate, whatever the machine."""
+        self.priced.append(shape)
         return Decimal(1), Decimal(2)
 
     def payer_for(
@@ -188,6 +195,7 @@ class Store:
             conflict = statement._post_values_clause
             assert isinstance(conflict, OnConflictDoNothing), "the stored row must stay"
             unique = {c.key for c in entity.__table__.c if c.primary_key or c.unique}
+            # SQLAlchemy keeps a target given by name as text: names meet names here.
             covered = set(conflict.inferred_target_elements or unique)
             for row in self.of(entity):
                 same = {k for k in unique & {*values} if getattr(row, k) == values[k]}

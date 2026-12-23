@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1485-ran-machine"
+  at: "2026-12-23T13:01:18.049891Z"
+  kind: reread
+  status: pass
+  method: "Reread the dated acceptance paragraph and decision 15 with its table against refinement_jobs.record_machine, refinement_ends._book and the client's _machine; did not reread the other decisions"
+  details: "A job is charged for the machine Google names; admission writes no usage line"
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1485-ran-machine"
+  at: "2026-12-23T13:01:19.529632Z"
+  kind: reread
+  status: pass
+  method: "Reread the refinement job paragraph against refinement_ends._book and record_machine; did not reread the rest"
+  details: "The worker writes a refinement job's attempt, for the machine Google names"
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1485-ran-machine"
+  at: "2026-12-23T13:01:21.005358Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-40's row against refinement_ends, _start_job and _not_the_apps_own; did not reread other rows"
+  details: "TM-40 names the charges, what is checked and what stays open"
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1485-ran-machine"
+  at: "2026-12-23T13:34:56.105095Z"
+  kind: reread
+  status: pass
+  method: "Reread decision 15 with its table after the review's edits, against refinement_jobs.record_machine, refinement_ends._book and the client's _machine; did not reread the other decisions"
+  details: "Says that a job of which Google names no machine has no line until it ends"
