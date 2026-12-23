@@ -357,6 +357,58 @@ async def test_operator_owns_partial_setup(
         assert any(cmd[:2] == ("image", "rm") for cmd in builds)
 
 
+async def test_done_record_names_the_verifier_images(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The finished phase inspects the grader's bases beside the sidecar."""
+    team = _package(tmp_path / "source")
+    sidecar = {sidecar_local_name(): "registry.example/guard@sha256:" + "d" * 64}
+    data = _manifest_data()
+    data.update(
+        team_execution=team.model_dump(mode="json"),
+        images=PINS | sidecar,
+        task_archive_digests=[team.task_digest],
+    )
+    data["harbor_job_config"]["tasks"] = [{"path": f"cas:{team.task_digest}"}]
+    payload = _secret_data()
+    payload["team_roles"]["contract_digest"] = team.contract_digest
+    named, storage = AsyncMock(), AsyncMock()
+    named.read.return_value = json.dumps(data).encode()
+
+    async def materialise(digest: str, target: Path) -> None:
+        """Supply the stamped package."""
+        shutil.copytree(tmp_path / "source", target, dirs_exist_ok=True)
+
+    async def submit(runner: LocalHarborRunner, spec: JobSpec) -> RunHandle:
+        """Finish at once, as a supervisor that already exited does."""
+        assert runner.on_supervisor_exit is not None
+        runner.on_supervisor_exit(JOB)
+        return RunHandle(job_id=JOB, status=RunStatus.SUCCEEDED)
+
+    storage.materialise_dir.side_effect = materialise
+    monkeypatch.setattr(TaskImageBuilder, "command", AsyncMock(return_value=LOCAL))
+    monkeypatch.setattr(operator_exec, "_docker", AsyncMock(return_value="e" * 64))
+    monkeypatch.setattr(LocalHarborRunner, "submit", submit)
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.runner.put_run_tree",
+        AsyncMock(return_value=Mock(digest="sha256:" + "a" * 64, size_bytes=1)),
+    )
+    inspected = Mock(return_value={})
+    await run_phase(
+        job_id=JOB,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=lambda _: storage,
+        work=tmp_path / "work",
+        secret=SecretPayload.model_validate(payload),
+        runner_image=RUNNER,
+        operator=runner_images.TeamOperatorBinding(team, RUNNER, OPERATOR),
+        stage=Mock(),
+        collect_image_digests=inspected,
+    )
+    assert inspected.call_args.args[1] == sidecar | {"grade:1": VERIFIER}
+
+
 async def _request(
     work: Path, monkeypatch: pytest.MonkeyPatch, extra_env: dict[str, str]
 ) -> str:

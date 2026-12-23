@@ -1510,6 +1510,7 @@ async def run_phase(
             await _operator_step(
                 shielded_thread(stage, image.verifier_images), stop, channel
             )
+            staged_images = staged_images | image.verifier_images
             container = operator_container(work, operator, spec, image)
             launch = await _operator_step(
                 resources.enter_async_context(container), stop, channel

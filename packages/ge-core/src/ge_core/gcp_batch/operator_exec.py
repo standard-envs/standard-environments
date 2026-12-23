@@ -151,6 +151,8 @@ def _judge_cli_env(judge: str) -> dict[str, str]:
     operator's verifier replaces the Harbor step that would blank them."""
     from harbor.verifier.verifier import JUDGE_PIN_ENV
 
+    # Review (pre-push), shown invalid: LITELLM_DROP_PARAMS is not missing here. The
+    # operator's verifier sets it itself on every judge's environment.
     env = {**dict.fromkeys(sorted(JUDGE_PIN_ENV), ""), **judge_minimum_env(judge)}
     for switch in UPDATE_OFF.values():
         env.update(switch)
