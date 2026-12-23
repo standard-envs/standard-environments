@@ -9,10 +9,35 @@ from datetime import datetime
 from typing import Any
 
 from ge_cli_core.claude_code_projection import (
+    MISSING_RESULT_KEY,
     SessionPiece,
     TracingPeriods,
     mark_aborted,
 )
+
+_FALLBACK_RESULT = "[no output recorded]"
+_ERROR_NOTE = "[error] tool reported failure"
+
+
+def _result(call_id: str, event: dict[str, Any]) -> dict[str, Any]:
+    """Format one paired GENERIC record as an ATIF observation result."""
+    text = event.get("content") if isinstance(event.get("content"), str) else ""
+    err = event.get("error") if isinstance(event.get("error"), str) else ""
+    code = event.get("exit_code")
+    failed = (
+        event.get("status") in ("ERROR", "FAILED")
+        or bool(err)
+        or (type(code) is int and code != 0)
+    )
+    extra = {k: event[k] for k in ("status", "error", "exit_code") if k in event}
+    if failed:
+        text = f"{text or err}\n\n{_ERROR_NOTE}" if (text or err) else _ERROR_NOTE
+        extra["tool_result_is_error"] = True
+    out: dict[str, Any] = {
+        "source_call_id": call_id,
+        "content": text or _FALLBACK_RESULT,
+    }
+    return {**out, "extra": extra} if extra else out
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -102,7 +127,7 @@ def project_antigravity_session(
 ) -> AntigravityPiece:
     """Replay records, switches and idle stops in order without persisting text."""
     # Privacy and idle wakes live in saved session state, not the carry-forward field.
-    del subagent, final, final_before, force, carried
+    del subagent, carried
     periods = periods or TracingPeriods()
     state = dict(
         privacy
@@ -123,6 +148,31 @@ def project_antigravity_session(
     tokens: int | None = None
     model: str | None = None
     interval = previous
+    pending: tuple[dict[str, Any], int, dict[int, dict[str, Any]]] | None = None
+    held_mark: Any = None
+
+    def emit(step: dict[str, Any] | None = None) -> None:
+        """Append *step*, or close the held tool-calling reply with missing marks."""
+        nonlocal next_step_id, tokens, model, pending
+        if step is None:
+            if pending is None:
+                return
+            step, _, results = pending
+            miss = {"content": _FALLBACK_RESULT, "extra": {MISSING_RESULT_KEY: True}}
+            step["observation"] = {
+                "results": [
+                    results.get(i) or {"source_call_id": c["tool_call_id"], **miss}
+                    for i, c in enumerate(step["tool_calls"])
+                ]
+            }
+            pending = None
+        step["step_id"] = next_step_id
+        if isinstance(step.get("model_name"), str):
+            model = step["model_name"]
+        if isinstance(m := step.get("metrics"), dict):
+            tokens = (tokens or 0) + m["prompt_tokens"] + m["completion_tokens"]
+        steps.append(step)
+        next_step_id += 1
 
     def switches_to(count: int, position: int) -> None:
         """Apply every unseen switch at the current record boundary."""
@@ -150,6 +200,7 @@ def project_antigravity_session(
     for raw in data.splitlines(keepends=True):
         if not raw.endswith(b"\n"):
             break
+        before = (dict(state), list(stops), list(history), interval, consumed)
         position = start_offset + consumed
         consumed += len(raw)
         try:
@@ -167,6 +218,7 @@ def project_antigravity_session(
             instant = None
             event = {}
         if current is None:
+            emit()
             state["last_record_start"] = position
             if not periods.boundaries:
                 continue
@@ -176,6 +228,7 @@ def project_antigravity_session(
             continue
         stops_to(position, current)
         if current < state["switches"]:
+            emit()
             state["last_record_start"] = position
             state["held"] = True
             continue
@@ -184,10 +237,24 @@ def project_antigravity_session(
             state["held"] = True
         interval = current
         if not advance_privacy(state, "record", position):
+            emit()
             continue
         kind = event.get("type")
         if kind not in ("USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "SYSTEM_MESSAGE"):
+            emit()
             continue
+        if pending is not None:
+            p_step, base, results = pending
+            idx, p_calls = event.get("step_index"), p_step["tool_calls"]
+            slot = idx - base - 1 if kind == "GENERIC" and type(idx) is int else -1
+            if 0 <= slot < len(p_calls) and slot not in results:
+                results[slot] = _result(p_calls[slot]["tool_call_id"], event)
+                if event.get("status") == "CANCELED":
+                    mark_aborted(p_step)
+                if len(results) == len(p_calls):
+                    emit()
+                continue
+            emit()
         source = {"USER_INPUT": "user", "PLANNER_RESPONSE": "agent"}.get(kind, "system")
         message = event.get("content")
         step: dict[str, Any] = {
@@ -199,8 +266,7 @@ def project_antigravity_session(
         if source == "agent":
             step["llm_call_count"] = 1
             if isinstance(event.get("model"), str):
-                model = event["model"]
-                step["model_name"] = model
+                step["model_name"] = event["model"]
             if isinstance(event.get("thinking"), str) and event["thinking"]:
                 step["reasoning_content"] = event["thinking"]
             calls = event.get("tool_calls")
@@ -234,7 +300,6 @@ def project_antigravity_session(
                 step["metrics"] = metrics
                 # Review note: the session total sums reported usage; replies with
                 # no usage do not add tokens, as in the Claude Code projector.
-                tokens = (tokens or 0) + prompt + completion
         elif source == "system":
             step["extra"] = {
                 key: event[key]
@@ -243,11 +308,31 @@ def project_antigravity_session(
             }
         if event.get("status") == "CANCELED":
             mark_aborted(step)
-        steps.append(step)
-        next_step_id += 1
+        if (
+            source == "agent"
+            and isinstance(raw_calls := event.get("tool_calls"), list)
+            and len(step.get("tool_calls", ())) == len(raw_calls) > 0
+            and type(idx := event.get("step_index")) is int
+        ):
+            pending, held_mark = (step, idx, {}), before
+            continue
+        emit(step)
     position = start_offset + consumed
+    at_idle = any(
+        s["boundary"] == position
+        and state["switches"] <= s["generation"] <= len(periods.boundaries)
+        for s in stops
+    )
+    stopped = final and (final_before is None or position <= final_before)
+    if pending is not None and (
+        force or (consumed == len(data) and (stopped or at_idle))
+    ):
+        emit()
     stops_to(position, len(periods.boundaries))
     switches_to(len(periods.boundaries), position)
+    is_held = state["held"]
+    if pending is not None:
+        state, stops, history, interval, consumed = held_mark
     return AntigravityPiece(
         steps,
         consumed,
@@ -257,5 +342,5 @@ def project_antigravity_session(
         None,
         interval,
         saved={"privacy": state, "idle_stops": stops, "idle_history": history},
-        held=state["held"],
+        held=is_held,
     )

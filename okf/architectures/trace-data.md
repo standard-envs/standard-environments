@@ -263,8 +263,25 @@ For Antigravity, `connect --cli antigravity` adds a named handler in
 `~/.gemini/config/hooks.json`. PostInvocation, PostToolUse and Stop name one
 conversation's transcript under `~/.gemini/antigravity-cli/brain`; only named
 files are read and links below the chosen root are refused. Children use the
-root conversation as their displayed parent. The log has no reliable call ID
-on its GENERIC results, so results are independent steps. Its prompt and session
+root conversation as their displayed parent. A visible `PLANNER_RESPONSE` with
+an integer `step_index` `P` and a non-empty list of valid `tool_calls` (every
+entry a dict with a string `name`) is held until all `N` results arrive, any
+record that is not one of its results is read, or the piece closes with `force`,
+a complete-line `final` (within `final_before`), or a complete-line idle Stop
+whose `boundary` equals the read end and whose `generation` is in
+`[state["switches"], len(periods.boundaries)]`; while held, `consumed` and the
+saved privacy state stay before the reply while `held` reflects the working
+state through the read end, so a running call shows once it finishes. Each
+visible `GENERIC` record with an integer `step_index` in `[P + 1, P + N]` whose
+slot `step_index - P - 1` is still empty attaches to that call in call order
+(`_result` marks failure when `status` is `ERROR` or `FAILED`, `error` is a
+non-empty string, or `exit_code` is a non-zero `int`, appending
+`[error] tool reported failure` and setting `extra.tool_result_is_error = True`
+alongside `status`, `error` and `exit_code`; `status == "CANCELED"` marks the
+reply aborted). Unanswered calls when a held reply closes get
+`[no output recorded]` with `extra.tool_result_missing = True`; private results
+are dropped without attaching, and any unmatched `GENERIC` record stays a
+separate system step. Its prompt and session
 token totals include reported cached input. Stop flushes but
 does not end the run. A canceled reply appears after the next prompt finishes; closing
 Antigravity right after canceling leaves that reply unsent. Without a named run, a new
@@ -836,7 +853,8 @@ prompt. A line whose `interruptedMessageId` names another message marks nothing:
 writes that for a next reply it never saved. A reply already sent keeps no mark, since an
 uploaded step is not changed. A line written while tracing was off marks nothing. Codex's log names no cancelled
 reply, so its reader marks the `<turn_aborted>` message, a system step. Antigravity's marks a
-record whose `status` is `CANCELED`. Pi's marks an assistant record whose `stopReason` is
+record whose `status` is `CANCELED`, and marks the held tool-calling reply when a paired
+`GENERIC` result has `status` `CANCELED`. Pi's marks an assistant record whose `stopReason` is
 `aborted`, never an `error` one. When the user stops a tool, or cancels a
 reply before it writes anything, Pi's record is empty. The reader keeps it as its own step, so the
 cancel shows; with zero usage that step is priced at 0. An empty record with no usage at all is
@@ -861,9 +879,10 @@ newest marked step. The diagnostics view (`trajectory-viewer`, on `/bench/[trial
 **Missing tool results (STA-1462).** A session reader writes `extra.tool_result_missing`
 true with its `[no output recorded]` placeholder only for a call whose result never arrived:
 Claude Code (`claude_code_projection.py`), Grok (`grok_session.py`), Codex's rollout projection
-(`codex_projection.py`, used by `codex_session.py` and the live sessions-dir tail), and Pi
-(`pi_session.py`). Antigravity emits no observation for a call without a result and already reads
-`no result`. Codex's `codex_exec_projection.py` fallback writes placeholders for finished items
+(`codex_projection.py`, used by `codex_session.py` and the live sessions-dir tail), Pi
+(`pi_session.py`), and Antigravity (`antigravity_session.py`) when a held tool-calling reply
+closes with unanswered calls (an unheld reply with a non-integer `step_index` or malformed
+`tool_calls` emits no observation and also reads `no result`). Codex's `codex_exec_projection.py` fallback writes placeholders for finished items
 that ran, so it is not flagged. Goose (`goose_projection.py`), the universal projection
 (`universal_projection.py`) and Grok Build (`grok_build_projection.py`) still write an unflagged
 placeholder for a call with no result and are outside the five workflow tools, so they are left

@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1490-agy-results"
+  at: "2026-12-23T15:08:37.320936Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/docs-authoring.md with rg for cli.json, antigravity, cli-workflow, appear separately, and tool_result; the only match is line 124 naming cli-workflow-pull (untouched by this diff, which only edits prose inside existing cli-workflow-cancelled and cli-workflow-antigravity blocks). Did not re-read the rest of docs-authoring.md."
+  details: "No guide schema, target binding, or seed contract changed."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1490-agy-results"
+  at: "2026-12-23T15:08:40.134795Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/architectures/trace-data.md lines 248-274, 818-824, and 843-855 against packages/ge-cli-core/src/ge_cli_core/antigravity_session.py lines 1-346 (read in full earlier in this turn); did not re-read unrelated sections of trace-data.md."
+  details: "Updated Antigravity tool-result pairing by step_index, hold-until-result/close rules, failure/cancel markers, and missing-result placeholder note."

@@ -1643,3 +1643,49 @@ def test_antigravity_idle_stop_arriving_during_post_invocation_wait_keeps_queued
         "VISIBLE_QUEUED_DURING_SLEEP_A",
     ]
     assert "private" not in json.dumps(agy.batches)
+
+
+def test_live_hooks_hold_call_on_post_tool_use_and_attach_on_post_invocation(
+    agy: FixtureSession,
+) -> None:
+    """PostToolUse holds a running call; PostInvocation sends it with its results."""
+    from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY
+
+    agy.write("USER_INPUT", "prompt", 90, step_index=0)
+    agy.write(
+        "PLANNER_RESPONSE",
+        "",
+        91,
+        step_index=1,
+        tool_calls=[
+            {"name": "run_command", "args": {"CommandLine": "sleep 2 && echo SLOW"}},
+            {"name": "run_command", "args": {"CommandLine": "exit 2"}},
+        ],
+    )
+    agy.hook("PostToolUse")
+    assert [step["source"] for b in agy.batches for step in b["steps"]] == ["user"]
+
+    agy.write("GENERIC", "SLOW\n", 91, step_index=2, exit_code=0)
+    agy.write("GENERIC", "BAD\n", 91, step_index=3, exit_code=2)
+    agy.hook("PostInvocation")
+    steps = [step for b in agy.batches for step in b["steps"]]
+    assert [step["source"] for step in steps] == ["user", "agent"]
+    results = steps[1]["observation"]["results"]
+    assert [r["source_call_id"] for r in results] == ["1-0", "1-1"]
+    assert results[0]["content"] == "SLOW\n"
+    assert results[1]["content"].endswith("\n\n[error] tool reported failure")
+    assert results[1]["extra"]["tool_result_is_error"] is True
+
+    agy.write(
+        "PLANNER_RESPONSE",
+        "",
+        95,
+        step_index=4,
+        tool_calls=[{"name": "run_command", "args": {"CommandLine": "sleep 30"}}],
+    )
+    agy.hook("Stop", fullyIdle=True)
+    all_steps = [step for b in agy.batches for step in b["steps"]]
+    assert [step["source"] for step in all_steps] == ["user", "agent", "agent"]
+    assert all_steps[2]["observation"]["results"][0]["extra"] == {
+        MISSING_RESULT_KEY: True
+    }
