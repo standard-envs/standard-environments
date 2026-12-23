@@ -415,6 +415,8 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
     const byCall = new Map<string, string>();
     const loose: string[] = [];
     for (const result of results) {
+      // Review #4501 (same-id calls): readers look results up by call id, so calls sharing an
+      // id are all flagged or all carry the same text; a flag never sits beside a recorded result.
       if (result.extra?.[MISSING_RESULT_KEY] === true) continue;
       if (result.source_call_id) byCall.set(result.source_call_id, result.content);
       else loose.push(result.content);
