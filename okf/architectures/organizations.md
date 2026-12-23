@@ -49,8 +49,6 @@ covers:
   - "packages/ge-core/tests/test_organizations_metering_label.py"
   - "services/worker/tests/test_organizations_metering.py"
   - "services/zero/tests/billing-organizations.test.ts"
-  - "web/src/app/(app)/settings/organizations.tsx"
-  - "web/src/app/(app)/settings/organizations.test.tsx"
   - "web/src/app/(app)/settings/balance-card.tsx"
   - "web/src/data/billing-client.ts"
   - "web/src/data/billing-hooks.ts"
@@ -671,11 +669,10 @@ there, a card's own failed members read shows on that card, and typed text stays
 target keys are `settings-organizations`, `-create`, `-invitations` and `-members`.
 
 **Reads.** Zero answers first: `useBillingOrganizations` merges `billingOrganizations.usable`
-(the viewer's role is their own member row) with `.received`, and each shared card's
-`useBillingMembers` reads `.detail` for that organization. REST (`GET /organizations`,
-`GET /organizations/{id}/members`) answers when no replica does, including through a
-disconnect and re-sync. A write that the replica has not shown after `PENDING_WRITE_MS`
-also triggers one REST read.
+(the viewer's role is their own member row) with `.received`. Public removes the Settings
+Organizations page, member/invitation hooks and `useZeroOrganizationDetail` /
+`useZeroOrganizationInvitations`; `useBillingOrganizations` and `fetchBillingOrganizations`
+(`GET /organizations`) stay for Evaluations and read REST when no replica answers.
 
 If Zero withdraws the detail while the card is open or on a return within the one-minute
 TTL, `useZeroRevocationReset` cancels the old read and clears the saved members.

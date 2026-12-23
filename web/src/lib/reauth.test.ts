@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { closeUsageMonth, ComputeUsageRequestError } from "@/data/compute-usage-client";
-import { PeopleRequestError, setPersonRole } from "@/data/people-client";
 import { executeRunPurge, RunPurgeRequestError } from "@/data/run-purge-client";
 import { isReauthenticationRequired, redirectOnReauthRequired } from "./reauth";
 
@@ -59,8 +58,8 @@ describe("reauthentication redirect", () => {
     );
   });
 
-  it("redirects and preserves detail.message on run purge, people role and compute close", async () => {
-    const assign = stubLocation("/settings", "?section=people");
+  it("redirects and preserves detail.message on run purge and compute close", async () => {
+    const assign = stubLocation("/settings", "?section=failed-runs");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(REAUTH_BODY, 403)));
 
     const purgeErr = await executeRunPurge("token-1").catch((err) => err);
@@ -71,13 +70,6 @@ describe("reauthentication redirect", () => {
       message: "Sign in again to complete this admin action.",
     });
 
-    const roleErr = await setPersonRole("user_amy", "dev").catch((err) => err);
-    expect(roleErr).toBeInstanceOf(PeopleRequestError);
-    expect(roleErr).toMatchObject({
-      status: 403,
-      message: "Sign in again to complete this admin action.",
-    });
-
     const closeErr = await closeUsageMonth("2026-09").catch((err) => err);
     expect(closeErr).toBeInstanceOf(ComputeUsageRequestError);
     expect(closeErr).toMatchObject({
@@ -85,10 +77,9 @@ describe("reauthentication redirect", () => {
       message: "Sign in again to complete this admin action.",
     });
 
-    const expectedHref = `/auth/sign-in?returnTo=${encodeURIComponent("/settings?section=people")}&reauth=1`;
-    expect(assign).toHaveBeenCalledTimes(3);
+    const expectedHref = `/auth/sign-in?returnTo=${encodeURIComponent("/settings?section=failed-runs")}&reauth=1`;
+    expect(assign).toHaveBeenCalledTimes(2);
     expect(assign).toHaveBeenNthCalledWith(1, expectedHref);
     expect(assign).toHaveBeenNthCalledWith(2, expectedHref);
-    expect(assign).toHaveBeenNthCalledWith(3, expectedHref);
   });
 });

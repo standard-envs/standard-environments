@@ -4,8 +4,6 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import * as api from "@/data/client";
 import { queryKeys, useAgentRoster, usePickerRoster, useVault } from "@/data/hooks";
-import * as organizationsApi from "@/data/organizations-client";
-import { billingOrganizationKeys, useBillingMembers } from "@/data/organizations-hooks";
 import { pluginCardsKey, usePluginCards } from "@/data/plugin-cards-hooks";
 import * as pluginSettingsApi from "@/data/plugin-settings-client";
 import * as runGroupsApi from "@/data/run-groups-client";
@@ -479,10 +477,6 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     zeroReads.useZeroGithubOrganizations(true);
     zeroReads.useZeroUsableOrganizations(true);
     zeroReads.useZeroReceivedInvitations(true);
-    zeroReads.useZeroOrganizationDetail("acme", true);
-    zeroReads.useZeroPeopleAccounts(true);
-    zeroReads.useZeroPeopleInvitations(true);
-    zeroReads.useZeroPeopleState(true);
     zeroReads.useZeroActivityInFlight(true);
     zeroReads.useZeroActivityInFlightDeltas(true);
     zeroReads.useZeroActivityLaunches(true);
@@ -709,9 +703,9 @@ it("marks useZeroDisplay reads withdrawn when a row is removed while unmounted w
   /** Report display-reader state for two distinct single-row Zero reads. */
   function DisplayProbe() {
     const trial = zeroReads.useZeroTrialDisplay(UUID, "agent/trajectory.json", true);
-    const org = zeroReads.useZeroOrganizationDetail(UUID, true);
+    const options = zeroReads.useZeroVaultOptions(true);
     const label = /** Classify one display answer for assertion. */ (value: unknown) => zeroReads.isZeroRevoked(value) ? "revoked" : value === "pending" ? "pending" : value ? "row" : "empty";
-    return <span data-testid="display-state">{`${label(trial)}:${label(org)}`}</span>;
+    return <span data-testid="display-state">{`${label(trial)}:${label(options)}`}</span>;
   }
   const page = /** Toggle DisplayProbe mount under one ZeroReadProvider. */ (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <DisplayProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
   const view = render(page(true), { wrapper: Wrapper });
@@ -719,14 +713,14 @@ it("marks useZeroDisplay reads withdrawn when a row is removed while unmounted w
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "trials.display")).toBe(true));
     act(() => {
       deliverComplete("trials.display", { trialId: UUID, state: "ready" }, undefined);
-      deliverComplete("billingOrganizations.detail", { organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1, members: [] }, undefined);
+      deliverComplete("vault.options", { id: "deployment", options: [], displayFacts: {} }, undefined);
     });
     expect(screen.getByTestId("display-state")).toHaveTextContent("row:row");
     view.rerender(page(false));
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     act(() => {
       deliverComplete("trials.display", undefined, undefined);
-      deliverComplete("billingOrganizations.detail", undefined, undefined);
+      deliverComplete("vault.options", undefined, undefined);
     });
     view.rerender(page(true));
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "trials.display")).toBe(true));
@@ -813,48 +807,6 @@ it("sets freshAfter on useZeroLeaderboardPage when a stored page is withdrawn wh
     view.rerender(page(true));
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "leaderboards.page")).toBe(true));
     expect(screen.getByTestId("board-state")).toHaveTextContent("none:withdrawn:warm");
-  } finally {
-    view.unmount();
-    client.clear();
-  }
-});
-
-it("masks cached REST members in useBillingMembers when billingOrganizations.detail is withdrawn while unmounted within the TTL", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
-  stubZeroToken();
-  installFakeEventSource();
-  let resolveMembers!: (value: organizationsApi.BillingMembers) => void;
-  const get = vi.spyOn(organizationsApi, "fetchBillingMembers").mockImplementation(() => new Promise((resolve) => { resolveMembers = resolve; }));
-  const { Wrapper, client } = liveWrapper();
-  client.setQueryData<organizationsApi.BillingMembers>(billingOrganizationKeys.members(UUID), {
-    members: [{ userId: "alice", displayName: "Cached Alice", role: "owner" }], invitations: [],
-  });
-  /** Render the first visible billing member's name. */
-  function MembersProbe() {
-    const { data } = useBillingMembers(UUID, true);
-    return <span data-testid="member-name">{data?.members[0]?.displayName ?? "empty"}</span>;
-  }
-  const page = /** Toggle MembersProbe mount under one ZeroReadProvider. */ (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <MembersProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
-  const view = render(page(true), { wrapper: Wrapper });
-  try {
-    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "billingOrganizations.detail")).toBe(true));
-    act(() => {
-      deliverComplete("billingOrganizations.detail", {
-        organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1,
-        members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
-      }, undefined);
-      deliverComplete("billingOrganizations.invitations", [], []);
-    });
-    expect(screen.getByTestId("member-name")).toHaveTextContent("Live Alice");
-    view.rerender(page(false));
-    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-    act(() => deliverComplete("billingOrganizations.detail", undefined, undefined));
-    view.rerender(page(true));
-    await waitFor(() => expect(get).toHaveBeenCalledTimes(1), { timeout: 250 });
-    expect(screen.getByTestId("member-name")).toHaveTextContent("empty");
-    act(() => resolveMembers({ members: [{ userId: "alice", displayName: "Fresh Alice", role: "owner" }], invitations: [] }));
-    await waitFor(() => expect(screen.getByTestId("member-name")).toHaveTextContent("Fresh Alice"));
   } finally {
     view.unmount();
     client.clear();
@@ -957,16 +909,13 @@ it("masks cached REST run groups in useRunGroups when runGroups.forSource is wit
   }
 });
 
-it.each(["mounted", "remounted", "still denied"])("rechecks a recorded 403 once when Zero restores members, plugins and groups (%s)", async (mode) => {
+it.each(["mounted", "remounted", "still denied"])("rechecks a recorded 403 once when Zero restores plugins and groups (%s)", async (mode) => {
   stubZeroToken();
   installFakeEventSource();
   const source = { kind: "custom", id: UUID } as const;
   const pageSpec = { limit: 50, offset: 0 };
   const groupId = "11111111-1111-4111-8111-111111111111";
   const denied = new api.ApiRequestError("Forbidden", 403);
-  const getMembers = vi.spyOn(organizationsApi, "fetchBillingMembers")
-    .mockRejectedValueOnce(denied)
-    .mockResolvedValue({ members: [{ userId: "alice", displayName: "Recovered Alice", role: "owner" }], invitations: [] });
   const getPlugins = vi.spyOn(pluginSettingsApi, "fetchPluginSettings")
     .mockRejectedValueOnce(denied)
     .mockResolvedValue([{
@@ -978,18 +927,16 @@ it.each(["mounted", "remounted", "still denied"])("rechecks a recorded 403 once 
     .mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
   const { Wrapper, client } = liveWrapper();
   if (mode === "still denied") {
-    getMembers.mockRejectedValue(denied);
     getPlugins.mockRejectedValue(denied);
     getGroups.mockRejectedValue(denied);
   }
   /** Show each consumer's visible answer throughout withdrawal and recovery. */
   function RecoveryProbe() {
-    const members = useBillingMembers(UUID, true);
     const plugins = usePluginCards(true);
     const groups = useRunGroups("alice", source, pageSpec, true);
     return (
       <span data-testid="recovery-state">
-        {`${members.data?.members[0]?.displayName ?? "empty"}|${plugins.data?.[0]?.title ?? "empty"}|${groups.data?.items[0]?.groupId ?? "empty"}`}
+        {`${plugins.data?.[0]?.title ?? "empty"}|${groups.data?.items[0]?.groupId ?? "empty"}`}
       </span>
     );
   }
@@ -1001,11 +948,6 @@ it.each(["mounted", "remounted", "still denied"])("rechecks a recorded 403 once 
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "runGroups.forSource")).toBe(true));
     /** Restore the same answers without changing any REST key. */
     const restoreRows = () => {
-      deliverComplete("billingOrganizations.detail", {
-        organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1,
-        members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
-      }, undefined);
-      deliverComplete("billingOrganizations.invitations", [], []);
       deliverComplete("plugins.cards", [{
         plugin: "run-analysis", launch: "everyone",
         card: {
@@ -1021,35 +963,32 @@ it.each(["mounted", "remounted", "still denied"])("rechecks a recorded 403 once 
       deliverComplete("runGroups.idsForSource", [{ groupId }], []);
     };
     act(restoreRows);
-    expect(screen.getByTestId("recovery-state")).toHaveTextContent(`Live Alice|Live Plugin|${groupId}`);
+    expect(screen.getByTestId("recovery-state")).toHaveTextContent(`Live Plugin|${groupId}`);
     act(() => {
-      deliverComplete("billingOrganizations.detail", undefined, undefined);
       deliverComplete("plugins.cards", [], []);
       deliverComplete("runGroups.forSource", [], []);
       deliverComplete("runGroups.idsForSource", [], []);
     });
     await waitFor(() => {
-      expect(getMembers).toHaveBeenCalledTimes(1);
       expect(getPlugins).toHaveBeenCalledTimes(1);
       expect(getGroups).toHaveBeenCalledTimes(1);
-      expect(isKeyAccessRefused(client, billingOrganizationKeys.members(UUID))).toBe(true);
       expect(isKeyAccessRefused(client, pluginCardsKey("alice", true))).toBe(true);
       expect(isKeyAccessRefused(client, runGroupsQuery("alice", source, pageSpec).queryKey)).toBe(true);
     });
-    expect(screen.getByTestId("recovery-state")).toHaveTextContent("empty|empty|empty");
+    expect(screen.getByTestId("recovery-state")).toHaveTextContent("empty|empty");
     if (mode === "remounted") view.rerender(page(false));
     act(restoreRows);
     if (mode === "remounted") view.rerender(page(true));
-    expect(screen.getByTestId("recovery-state")).toHaveTextContent("empty|empty|empty");
+    expect(screen.getByTestId("recovery-state")).toHaveTextContent("empty|empty");
     /** One withdrawal read and one restoration read for each key. */
-    const requestCounts = () => [getMembers.mock.calls.length, getPlugins.mock.calls.length, getGroups.mock.calls.length];
-    expect(requestCounts()).toEqual([2, 2, 2]);
+    const requestCounts = () => [getPlugins.mock.calls.length, getGroups.mock.calls.length];
+    expect(requestCounts()).toEqual([2, 2]);
     if (mode === "still denied") {
       await act(async () => restoreRows());
-      expect(screen.getByTestId("recovery-state")).toHaveTextContent("empty|empty|empty");
-      expect(requestCounts()).toEqual([2, 2, 2]);
+      expect(screen.getByTestId("recovery-state")).toHaveTextContent("empty|empty");
+      expect(requestCounts()).toEqual([2, 2]);
     } else {
-      await waitFor(() => expect(screen.getByTestId("recovery-state")).toHaveTextContent(`Live Alice|Live Plugin|${groupId}`), { timeout: 300 });
+      await waitFor(() => expect(screen.getByTestId("recovery-state")).toHaveTextContent(`Live Plugin|${groupId}`), { timeout: 300 });
     }
   } finally {
     view.unmount();
@@ -1099,11 +1038,11 @@ it("expires display, list and leaderboard history one minute after their last re
   const { Wrapper, client } = liveWrapper();
   /** Distinguish revocation from a cold empty answer in each reader. */
   function Probe() {
-    const org = zeroReads.useZeroOrganizationDetail(UUID, true);
+    const options = zeroReads.useZeroVaultOptions(true);
     const groups = zeroReads.useZeroRunGroupList({ kind: "custom", id: UUID }, true);
     const board = useZeroLeaderboardPage({ benchmarkId: UUID }, true);
     return <span data-testid="history">{[
-      zeroReads.isZeroRevoked(org) ? "withdrawn" : org === undefined ? "cold" : "present",
+      zeroReads.isZeroRevoked(options) ? "withdrawn" : options === undefined ? "cold" : "present",
       zeroReads.isZeroRevoked(groups) ? "withdrawn" : Array.isArray(groups) && !groups.length ? "cold" : "present",
       board.freshAfter > 0 ? "withdrawn" : board.coldNoRow ? "cold" : "present",
     ].join("|")}</span>;
@@ -1114,7 +1053,7 @@ it("expires display, list and leaderboard history one minute after their last re
   try {
     await waitFor(() => expect(harness.views.filter((v) => v.active && v.name === "leaderboards.page")).toHaveLength(2));
     act(() => {
-      deliverComplete("billingOrganizations.detail", { organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1, members: [] }, undefined);
+      deliverComplete("vault.options", { id: "deployment", options: [], displayFacts: {} }, undefined);
       deliverComplete("runGroups.forSource", [{ groupId: UUID, summary: storedRunGroupSummary(UUID) }], []);
       deliverComplete("runGroups.idsForSource", [{ groupId: UUID }], []);
       deliverComplete("leaderboards.page", pageRow({ benchmarkId: UUID, groupId: null, partitionId: null }), undefined);
@@ -1124,7 +1063,7 @@ it("expires display, list and leaderboard history one minute after their last re
     vi.setSystemTime(Date.now() + 60_001);
     view.rerender(page(0));
     vi.setSystemTime(Date.now() + 59_999);
-    deliverComplete("billingOrganizations.detail", undefined, undefined);
+    deliverComplete("vault.options", undefined, undefined);
     deliverComplete("runGroups.forSource", [], []);
     deliverComplete("runGroups.idsForSource", [], []);
     deliverComplete("leaderboards.page", undefined, undefined);
