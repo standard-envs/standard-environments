@@ -166,3 +166,10 @@
   status: pass
   method: "Read the opening, the day the address is set and the section on an event that doesn't arrive against run_end_events.py and gcp_worker_credentials. The statement that sends waiting events now was run on a scratch Postgres. The key steps and the table of the API's log lines were not re-read. No step was run against a deployed service."
   details: "Says what goes out on the day the address is set, how to read an event that doesn't arrive, and how to end its wait."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T11:50:33.321817Z"
+  kind: reread
+  status: pass
+  method: "Read the Status paragraph after its last edit, and decision 3 again, against RefinementSender and worker_identity in run_end_events.py and the read routes in routers/refinement.py. The rest was not re-read."
+  details: "Status names the run-ended event as built, and no longer says that nothing else is."

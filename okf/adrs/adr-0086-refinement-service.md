@@ -28,8 +28,8 @@ stays true of the app. Everything else in both stands.
 
 This records the target design. `infra/refinement` declares the service's cloud resources
 ([control plane](../architectures/gcp-control-plane.md#refinement-service-2026-12-22)), and the
-app's side of decision 3 is built for reads ([runbook](../runbooks/refinement-service.md)).
-Nothing else here is built yet.
+app's side of decision 3 is built for reads and for run-ended events
+([runbook](../runbooks/refinement-service.md)).
 
 ## Context
 
