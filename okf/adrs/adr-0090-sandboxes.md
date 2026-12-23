@@ -114,13 +114,14 @@ run sandboxes." when the server has no `/sandboxes` route.
 ### SSH
 
 `se sandbox setup ssh` writes `ssh/config` in the `se` configuration folder and puts one
-`Include` of it at the top of `~/.ssh/config`, so `ssh`, `scp` and SSH apps reach
-`NAME.sandbox`. It goes at the top because `ssh` takes the first value it reads. The rest
-of the person's file, its permissions and a symlink to it are kept. That configuration
-checks the host key strictly, turns agent and X11 forwarding off, and connects through
-`se sandbox ssh-connect`. `se sandbox ssh NAME [-- command]` runs the system `ssh` with
-that configuration alone, so it works before setup. When several sandboxes carry the name,
-it prints their ids and connects to none.
+`Include` of it at the top of `~/.ssh/config`, so `ssh` and SSH apps reach
+`NAME.sandbox`. `scp`, `sftp` and `rsync` do not work yet: they need a later change to
+the server. The `Include` goes at the top because `ssh` takes the first value it reads.
+The rest of the person's file, its permissions and a symlink to it are kept. That
+configuration checks the host key strictly, turns agent and X11 forwarding off, and
+connects through `se sandbox ssh-connect`. `se sandbox ssh NAME [-- command]` runs the
+system `ssh` with that configuration alone, so it works before setup. When several
+sandboxes carry the name, it prints their ids and connects to none.
 
 ### Sidebar
 
