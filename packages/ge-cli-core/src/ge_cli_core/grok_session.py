@@ -12,6 +12,7 @@ from ge_cli_core.claude_code_projection import (
     MISSING_RESULT_KEY,
     SessionPiece,
     TracingPeriods,
+    mark_aborted,
 )
 
 _FALLBACK_RESULT = "[no output recorded]"
@@ -27,11 +28,12 @@ class GrokToolResult:
 
 @dataclass(frozen=True, slots=True)
 class GrokTurnEntry:
-    """One prompt entry `[pos, prompt_ts, stop_ts]` (`stop_ts` is None while open)."""
+    """One `[pos, prompt_ts, stop_ts, prompt id?]` entry; `stop_ts` None while open."""
 
     pos: int
     prompt_ts: float
     stop_ts: float | None = None
+    prompt: str | None = None
 
 
 @dataclass(slots=True)
@@ -90,7 +92,7 @@ def format_grok_tool_result(tool_result: Any, *, error: Any = None) -> tuple[str
 
 
 def record_turn_event(row: dict[str, Any], wake: dict[str, Any]) -> bool:
-    """Record `[pos, prompt_ts, None]` per prompt; Stop closes latest earlier open."""
+    """Record an entry per prompt, plus its id if sent; Stop closes the latest open."""
     ts = wake.get("ts")
     if not isinstance(ts, (int, float)) or isinstance(ts, bool):
         return False
@@ -99,9 +101,10 @@ def record_turn_event(row: dict[str, Any], wake: dict[str, Any]) -> bool:
         # Review: Grok 2.0.25 omitted transcriptPath on the first prompt and after
         # /clear, both at byte zero. Second, queued and resumed prompts had a path.
         pos = wake.get("pos")
-        row.setdefault("turns", []).append(
-            [0 if pos is None else int(pos), float(ts), None]
-        )
+        entry: list[Any] = [0 if pos is None else int(pos), float(ts), None]
+        if isinstance(prompt := wake.get("prompt"), str) and prompt:
+            entry.append(prompt)
+        row.setdefault("turns", []).append(entry)
         return True
     if kind == "Stop":
         # Review #4409 (5023260586), invalid: Grok 2.0.25 fires stop(end_turn)
@@ -112,7 +115,7 @@ def record_turn_event(row: dict[str, Any], wake: dict[str, Any]) -> bool:
             for entry in reversed(turns):
                 if (
                     isinstance(entry, list)
-                    and len(entry) == 3
+                    and len(entry) in (3, 4)
                     and entry[2] is None
                     and float(entry[1]) < float(ts)
                 ):
@@ -171,6 +174,19 @@ def _entry_private(entry: GrokTurnEntry, periods: TracingPeriods) -> bool:
     return idx < len(boundaries) and (
         entry.stop_ts is None or boundaries[idx] <= entry.stop_ts
     )
+
+
+def _user_cancelled(entry: GrokTurnEntry, cancels: Mapping[str, float]) -> bool:
+    """True when the user cancelled this prompt and its turn had not stopped before."""
+    at = cancels.get(entry.prompt) if entry.prompt else None
+    return at is not None and (entry.stop_ts is None or entry.stop_ts >= at)
+
+
+def _cut_short(record: _Record, results: Mapping[str, GrokToolResult]) -> bool:
+    """True for a reply a cancel can cut: it calls no tool, or a call has no result."""
+    ids = _tool_call_ids(record.message)
+    unanswered = not ids or any(cid not in results for cid in ids)
+    return record.role == "assistant" and unanswered
 
 
 def _matching_entries(
@@ -376,10 +392,11 @@ def project_grok_session(
     results: Mapping[str, GrokToolResult] | None = None,
     turns: Sequence[GrokTurnEntry] = (),
     base_offset: int = 0,
+    cancels: Mapping[str, float] | None = None,
 ) -> SessionPiece:
     """Hold mutable records and unanswered calls until a later record and results
     arrive or a stop or forced flush covers them."""
-    # The Grok hooks store turns and pending results separately; carried holds marks.
+    # The hooks store turns, results and cancels separately; carried holds user marks.
     del subagent, previous
     known = dict(carried or {})
     if base_offset == 0:
@@ -464,8 +481,15 @@ def project_grok_session(
 
         if ready > 0:
             if visible:
+                cancelled = bool(matched) and _user_cancelled(
+                    matched[-1], cancels or {}
+                )
                 for rec in turn.records[:ready]:
                     if step := _step_from_record(rec, step_id=step_id, results=joined):
+                        # Grok writes no mark; only the turn's last record can be cut.
+                        last = cancelled and rec is turn.records[-1]
+                        if last and _cut_short(rec, joined):
+                            mark_aborted(step)
                         steps.append(step)
                         step_id += 1
             consumed = turn.records[ready - 1].stop

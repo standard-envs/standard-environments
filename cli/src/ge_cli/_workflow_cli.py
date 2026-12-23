@@ -960,6 +960,7 @@ def _grok_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
     }
     if wake_kind == "UserPromptSubmit":
         wake["pos"] = _grok_file_size(root, files.get(name))
+        wake["prompt"] = event.get("promptId")
     return AcceptedHook(
         root=root,
         file=root / files.get(name, ""),
@@ -968,19 +969,28 @@ def _grok_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
     )
 
 
-def _grok_result_path(session: Session, call_id: str) -> Path:
-    """Private disk path for one masked Grok tool result keyed by toolUseId."""
-    digest = hashlib.sha256(call_id.encode("utf-8")).hexdigest()
-    return session.path.with_suffix("") / "results" / f"{digest}.json"
+def _grok_result_path(session: Session, key: str, kind: str = "results") -> Path:
+    """Private disk path for one masked tool result, or one cancel, by its Grok id."""
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    return session.path.with_suffix("") / kind / f"{digest}.json"
 
 
 def _grok_record_hook(
     lead: Session, event: dict[str, Any], make_scrubber: Callable[[], Scrubber]
 ) -> None:
-    """Mask and privately save a Grok tool result before the wake is queued."""
+    """Save a masked tool result, or a user cancel, before the wake is queued."""
     from ge_cli import _workflow_state as state
 
     canonical = _grok_event_name(event)
+    if canonical == "StopCancelled":
+        # Only this hook says the user cancelled: keep the id and the time, no text.
+        prompt = event.get("promptId")
+        if event.get("cancelledBy") == "user" and isinstance(prompt, str) and prompt:
+            state.write_state(
+                _grok_result_path(lead, prompt, "cancels"),
+                {"id": prompt, "ts": _grok_event_ts(event)},
+            )
+        return
     if canonical not in ("PostToolUse", "PostToolUseFailure"):
         return
     call_id = event.get("toolUseId") or event.get("tool_use_id")
@@ -1042,25 +1052,37 @@ def _grok_load_results(session: Session) -> dict[str, GrokToolResult]:
     return loaded
 
 
+def _grok_load_cancels(session: Session) -> dict[str, float]:
+    """Read the time of every cancel the user made, by prompt id."""
+    loaded: dict[str, float] = {}
+    for item in (session.path.with_suffix("") / "cancels").glob("*.json"):
+        with suppress(OSError, ValueError, KeyError, TypeError):
+            data = json.loads(item.read_text())
+            loaded[str(data["id"])] = float(data["ts"])
+    return loaded
+
+
 def _grok_turns(raw: Any) -> list[GrokTurnEntry]:
-    """Decode stored `[pos, prompt_ts, stop_ts]` entries from session state."""
+    """Decode stored `[pos, prompt_ts, stop_ts, prompt id?]` entries from state."""
     if not isinstance(raw, list):
         return []
     entries: list[GrokTurnEntry] = []
     for item in raw:
         if (
             isinstance(item, list)
-            and len(item) == 3
+            and len(item) in (3, 4)
             and (
                 item[2] is None
                 or (isinstance(item[2], (int, float)) and not isinstance(item[2], bool))
             )
         ):
+            prompt = item[3] if len(item) == 4 else None
             entries.append(
                 GrokTurnEntry(
                     int(item[0]),
                     float(item[1]),
                     None if item[2] is None else float(item[2]),
+                    prompt if isinstance(prompt, str) and prompt else None,
                 )
             )
     return entries
@@ -1092,12 +1114,17 @@ def _grok_project_stateful(
     session: Session, data: bytes, options: dict[str, Any]
 ) -> SessionPiece:
     """Project unread Grok JSONL bytes with pending masked results and turn entries."""
+    row = session.row
+    # A batch still awaiting its receipt is rebuilt with the cancels it first had.
+    if not row.get("pending"):
+        row["cancels"] = _grok_load_cancels(session)
     return project_grok_session(
         data,
         **options,
         results=_grok_load_results(session),
         turns=_grok_turns(session.row.get("turns")),
         base_offset=session.row["offset"],
+        cancels=row.get("cancels"),
     )
 
 
@@ -1113,14 +1140,15 @@ def _grok_confirm_steps(session: Session, consumed_bytes: bytes) -> None:
 
 
 def _grok_cleanup_results(session: Session) -> None:
-    """Delete any leftover unjoined tool results once the session end is confirmed."""
-    folder = session.path.with_suffix("") / "results"
-    if not folder.is_dir():
-        return
-    for item in folder.glob("*.json"):
-        item.unlink(missing_ok=True)
-    with suppress(OSError):
-        folder.rmdir()
+    """Delete leftover tool results and cancels once the session end is confirmed."""
+    for kind in ("results", "cancels"):
+        folder = session.path.with_suffix("") / kind
+        if not folder.is_dir():
+            continue
+        for item in folder.glob("*.json"):
+            item.unlink(missing_ok=True)
+        with suppress(OSError):
+            folder.rmdir()
 
 
 def _grok_add_hooks() -> tuple[Path, str]:
