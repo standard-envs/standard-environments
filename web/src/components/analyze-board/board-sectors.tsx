@@ -161,13 +161,16 @@ export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; 
 export function RankedBars({ v, scope, metric, build, draw }: { v: View; scope: string; metric: string; build: (fit: Fit) => Built; draw: (built: Built) => ReactNode }) {
   const { values } = useContext(LaterValues);
   // A cell with no `value` was stored before cells held their aggregate (STA-1224), so its measure is worked out too.
+  // Review finding (a measure on 2 of 36 tasks waits for values that give it no chips) does not hold: a card offers a measure
+  // from half of some run group's tasks up, so at 2 or 17 of 36 it is listed as not offered and nothing here is drawn.
   const { axes, waits } = useMemo(() => {
     const own = mixAxes(v), stored = own.every((axis) => axis.cells.some((c) => c.key === metric && c.value !== undefined));
     return { axes: stored || !values ? own : own.map((axis) => foldedAxis(values, axis, metric)), waits: !stored && !values };
-  }, [v.m, values, metric]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [v, values, metric]);
   const { axis, term, picker } = useSectorPick(v, axes, metric, useDefinitions());
   /** The picked term's bars, checking the same term under All when the lineup has none. */
   const onTerm = useCallback((fit: Fit) => {
+    /** The term's bars for the *rows* scope. */
     const scores = (rows: string) => termScores(v, axis!, term!, metric, rows, fit, typicalLabel(v, metric));
     return scopedChart(v, scores(scope), () => scores("all"));
   }, [v, axis, term, metric, scope]);

@@ -30,6 +30,8 @@ export function foldedAxis(full: Model, axis: SectorAxis, metric: string): Secto
   // More of the measure gone than of reward is a loss no term's reward count would show.
   if (full.ids.some((id) => lost(metric, id) > lost("reward", id))) return { ...axis, cells };
   const middle = full.reg[metric]?.config_aggregate === "median";
+  // Review finding (these cells lack the 95% interval a stored one shows) does not hold: the build writes `lo` and `hi` for
+  // reward alone (`analyze_sectors.py`), which no ranking offers.
   return { ...axis, cells: [...cells, ...axis.terms.filter((term) => full.ids.every((id) => means("reward", id, term).length === scoredOn(axis, id, term.key)))
     .flatMap((term) => full.ids.flatMap((id) => {
       const xs = means(metric, id, term), mean = xs.reduce((sum, x) => sum + x, 0) / xs.length;
