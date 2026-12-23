@@ -1,0 +1,44 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-1242-history"
+  at: "2026-12-23T00:54:44.320889Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2280-2315 of okf/architectures/run-outcome-classification.md against services/api/src/ge_api/services/analyses.py (list_analyses, _merge_analysis_facts) and routers/analyses.py (readable_analyses, list_target_analyses); the rest of the note was not re-read."
+  details: "Documented list_analyses outer non-admin filter without shared_analysis, retained shared_analysis_job for job targets, single-pass batch analysis_facts reuse via _merge_analysis_facts, and cut-off row isolation."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-1242-history"
+  at: "2026-12-23T00:54:46.950393Z"
+  kind: reread
+  status: pass
+  method: "Read lines 4295-4330 of okf/architectures/run-submission.md against services/api/src/ge_api/services/run_group_visibility.py (_hidden_jobs, _hidden_jobs_probe, _hidden_trials_probe, _hidden_group_arms, _hidden_job_group_ids, trial_data_visible_to_group_list, group_trial_evidence_readable_to); the rest of the note was not re-read."
+  details: "Documented _hidden_jobs_probe correlated EXISTS (... OFFSET 0) when probe_each_trial=True while unprobed callers retain the join arm."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-1242-history"
+  at: "2026-12-23T00:54:49.625861Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for list_analyses, analysis_facts, AnalysisFacts, _hidden_jobs, _hidden_group_arms, _hidden_trials_probe, shared_analysis, group_trial_evidence_readable_to; read the one hit at lines 730-750 (analysis_facts sharing rules, unchanged by this PR). The rest of the note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-1242-history"
+  at: "2026-12-23T00:54:52.255781Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all four notes for list_analyses, analysis_facts, AnalysisFacts, _hidden_jobs, _hidden_group_arms, _hidden_trials_probe, shared_analysis, and group_trial_evidence_readable_to with zero matches; none of the four notes was otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent9/sta-1242-history"
+  at: "2026-12-23T00:54:52.255781Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all four notes for list_analyses, analysis_facts, AnalysisFacts, _hidden_jobs, _hidden_group_arms, _hidden_trials_probe, shared_analysis, and group_trial_evidence_readable_to with zero matches; none of the four notes was otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/sta-1242-history"
+  at: "2026-12-23T00:54:52.255781Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all four notes for list_analyses, analysis_facts, AnalysisFacts, _hidden_jobs, _hidden_group_arms, _hidden_trials_probe, shared_analysis, and group_trial_evidence_readable_to with zero matches; none of the four notes was otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-1242-history"
+  at: "2026-12-23T00:54:52.255781Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all four notes for list_analyses, analysis_facts, AnalysisFacts, _hidden_jobs, _hidden_group_arms, _hidden_trials_probe, shared_analysis, and group_trial_evidence_readable_to with zero matches; none of the four notes was otherwise re-read."

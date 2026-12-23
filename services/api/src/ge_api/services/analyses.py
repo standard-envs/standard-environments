@@ -896,6 +896,58 @@ def _benchmark_analyses_filter(
     return sa.or_(*arms)
 
 
+def _merge_analysis_facts(
+    batches: Sequence[tuple[Sequence[Analysis], AnalysisFacts]],
+) -> AnalysisFacts:
+    """Combine kept rows' facts across batches without leaking cut-off rows."""
+    job_ids: dict[UUID, list[UUID]] = {}
+    trial_ids: dict[UUID, list[UUID]] = {}
+    source_ids: dict[UUID, list[UUID]] = {}
+    current_revisions: dict[UUID, int] = {}
+    readable: set[UUID] = set()
+    cancellable: set[UUID] = set()
+    deletable: set[UUID] = set()
+    stale: set[UUID] = set()
+    kept_rows: list[Analysis] = []
+    for rows, batch in batches:
+        kept_ids = {row.analysis_id for row in rows}
+        kept_round_ids = {row.round_id for row in rows if row.round_id is not None}
+        kept_rows.extend(rows)
+        for aid in kept_ids:
+            if aid in batch.job_ids:
+                job_ids[aid] = batch.job_ids[aid]
+            if aid in batch.trial_ids:
+                trial_ids[aid] = batch.trial_ids[aid]
+            if aid in batch.source_ids:
+                source_ids[aid] = batch.source_ids[aid]
+        for rid in kept_round_ids:
+            if rid in batch.current_revisions:
+                rev = batch.current_revisions[rid]
+                current_revisions[rid] = max(current_revisions.get(rid, rev), rev)
+        readable.update(batch.readable & kept_ids)
+        cancellable.update(batch.cancellable & kept_ids)
+        deletable.update(batch.deletable & kept_ids)
+        stale.update(batch.stale & kept_ids)
+    for row in kept_rows:
+        if (
+            row.round_id is not None
+            and row.round_revision is not None
+            and current_revisions.get(row.round_id, row.round_revision)
+            > row.round_revision
+        ):
+            stale.add(row.analysis_id)
+    return AnalysisFacts(
+        job_ids=job_ids,
+        trial_ids=trial_ids,
+        current_revisions=current_revisions,
+        readable=frozenset(readable),
+        source_ids=source_ids,
+        stale=frozenset(stale),
+        cancellable=frozenset(cancellable),
+        deletable=frozenset(deletable),
+    )
+
+
 async def list_analyses(
     session: AsyncSession,
     spec: AnalysisTargetSpec | None,
@@ -907,18 +959,19 @@ async def list_analyses(
     dataset_id: UUID | None = None,
     custom_benchmark_id: UUID | None = None,
     before: tuple[datetime, UUID] | None = None,
-) -> list[tuple[Analysis, str | None]]:
-    """The target's or benchmark's newest *limit* analyses, all when None (of status
-    *only* if given), with publishers' names; for a job, only readable jobs'."""
+) -> tuple[list[tuple[Analysis, str | None]], AnalysisFacts]:
+    """The target's or benchmark's newest *limit* readable analyses and merged facts,
+    with publishers' names; for a job, only readable jobs'."""
     query = sa.select(Analysis, User.display_name).outerjoin(
         User, User.user_id == Analysis.submitted_by
     )
     if not principal.is_admin:
+        # Matches `analysis_facts`: non-admins never read another user's private-input
+        # report or a comparison backed by one; sharing is checked per batch there.
         query = query.where(
             sa.or_(
                 Analysis.public_inputs,
                 Analysis.submitted_by == principal.user_id,
-                shared_analysis(principal),
             )
         )
     if only is not None:
@@ -931,15 +984,6 @@ async def list_analyses(
         )
     elif spec is not None and spec.kind is AnalysisTarget.ROUND:
         query = query.where(Analysis.round_id == spec.round_id)
-        if not principal.is_admin:
-            # As `analysis_facts` reads it, filtered before the limit so a private
-            # report cannot push an older public one off the page.
-            query = query.where(
-                sa.or_(
-                    Analysis.public_inputs,
-                    Analysis.submitted_by == principal.user_id,
-                )
-            )
     elif spec is not None and spec.kind is AnalysisTarget.RUN_GROUP:
         query = query.where(Analysis.group_id == spec.group_id)
     else:
@@ -985,6 +1029,7 @@ async def list_analyses(
         )
     )
     result: list[tuple[Analysis, str | None]] = []
+    batches: list[tuple[list[Analysis], AnalysisFacts]] = []
     # Review (Sonnet first-push), shown unnecessary: filtering non-admins in SQL here
     # would duplicate analysis_facts and lag its visibility changes; the loop costs one
     # extra batch per 50 unreadable rows between readable ones, 194 reports exist in
@@ -1007,14 +1052,17 @@ async def list_analyses(
         if not rows:
             break
         facts = await analysis_facts(session, [row for row, _ in rows], principal)
-        result.extend(
-            (row, name) for row, name in rows if row.analysis_id in facts.readable
-        )
+        kept = [(row, name) for row, name in rows if row.analysis_id in facts.readable]
+        if limit is not None:
+            kept = kept[: limit - len(result)]
+        if kept:
+            result.extend(kept)
+            batches.append(([row for row, _ in kept], facts))
         if len(rows) < batch_size:
             break
         last = rows[-1][0]
         cursor = (last.created_at, last.analysis_id)
-    return result[:limit]
+    return result, _merge_analysis_facts(batches)
 
 
 async def require_comparison_metrics(

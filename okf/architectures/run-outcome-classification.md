@@ -2283,7 +2283,17 @@ target: a round analysis is open to every signed-in member while every run it re
 launcher's own (`analyses.public_inputs`, set at staging by `plugin_inputs.public_inputs`, since
 a job's row and files go only to its owner and admins). An admin's launch reads every member,
 and a report that read another member's run is read and listed only by admins and its launcher
-(`analysis_facts`, and `list_analyses` before its limit). A refinement report is
+(`analysis_facts`, and `list_analyses` before its limit). For non-admins, `list_analyses`
+filters candidates before the limit on `public_inputs` or `submitted_by == principal.user_id`
+(and `owner_only IS FALSE OR submitted_by == principal.user_id`), without running
+`shared_analysis` in the outer query, because `analysis_facts` rejects any non-admin report
+with `public_inputs = false` launched by someone else (including comparison sources); job
+targets keep `shared_analysis_job` before the limit. `list_analyses` runs `analysis_facts` once
+per 50-row batch, merges only kept rows' facts across batches (`_merge_analysis_facts`) so
+rows cut off by `limit` do not alter kept rows' facts, and returns those merged facts so both
+benchmark history (`GET /analyses?dataset_id=` / `?custom_benchmark_id=`) and target history
+(`GET /analyses?round_id=` / `?group_id=` / `?job_id=`, `POST /analyses/by-jobs`, and
+`GET /rounds/{round_id}/analyses`) reuse them without a second `analysis_facts` pass (STA-1242). A refinement report is
 private to its originating Task QA conversation owner. Report reads reauthorize
 its frozen source scope; other admins do not gain access. A report produced using
 a private skill override has the same owner-only source checks even on a public

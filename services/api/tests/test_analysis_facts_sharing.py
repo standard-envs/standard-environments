@@ -32,6 +32,7 @@ from ge_api.services.run_group_summaries import (
 from ge_api.services.run_group_visibility import (
     _contributing_trials,
     _hidden_group_arms,
+    _hidden_job_group_ids,
     _hidden_shared_group_ids,
     _trialless_jobs,
     group_trial_data_readable_to,
@@ -312,6 +313,27 @@ _PROBE_RE = re.compile(
     r"WHERE EXISTS \(SELECT 1 FROM (?P<inner_from>.+?) "
     r"WHERE (?P<inner_where>.+?) LIMIT ALL OFFSET 0\)",
 )
+_JOB_PROBE_RE = re.compile(
+    r"SELECT (?P<alias>[a-zA-Z_][a-zA-Z0-9_]*)\.group_id "
+    r"FROM \(.*?\) AS (?P=alias) "
+    r"WHERE EXISTS \(SELECT 1 FROM (?P<inner_from>job_submissions) "
+    r"WHERE (?P<inner_where>.+?) LIMIT ALL OFFSET 0\)",
+)
+
+
+def _extract_job_probe(sql: str) -> tuple[str, str, str]:
+    """Return `(jobs_alias, inner_from, inner_where)` for a valid job probe."""
+    flat = " ".join(sql.split())
+    match = _JOB_PROBE_RE.search(flat)
+    assert match is not None, "missing correlated job EXISTS (... LIMIT ALL OFFSET 0)"
+    alias = match.group("alias")
+    inner_from = match.group("inner_from").strip()
+    inner_where = match.group("inner_where").strip()
+    assert inner_from == "job_submissions"
+    assert f"job_submissions.job_id = {alias}.job_id" in inner_where
+    assert inner_where.endswith("IS NOT true")
+    assert f"AS {alias} JOIN LATERAL" not in flat
+    return alias, inner_from, inner_where
 
 
 def _compile_linted(statement: sa.ClauseElement) -> tuple[str, list[str]]:
@@ -370,11 +392,13 @@ def test_group_trial_evidence_probes_contributing_trials_without_warnings(
 
     assert lint_warnings == []
     alias, _inner_from, inner_where = _extract_evidence_probe(bound_sql)
+    _job_alias, _job_from, job_where = _extract_job_probe(bound_sql)
     assert f"AS {alias} JOIN LATERAL" not in bound_sql
     assert "run_groups.submitted_by = 'viewer'" in bound_sql
     assert "FROM job_submissions" in bound_sql
     assert "trials.owner_only IS false" in inner_where
     assert "job_submissions.harbor_job_config" in inner_where
+    assert "job_submissions.harbor_job_config ->> 'owner_only'" in job_where
 
 
 def test_evidence_probe_check_rejects_broken_correlation_wrong_key_and_no_offset() -> (
@@ -422,6 +446,49 @@ def test_evidence_probe_check_rejects_broken_correlation_wrong_key_and_no_offset
             _extract_evidence_probe(_sql(broken))
 
 
+def test_job_probe_check_rejects_broken_correlation_wrong_key_and_no_offset() -> None:
+    """Reintroducing a FROM table, using the wrong key, or dropping OFFSET 0 fails."""
+    principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    jobs = _trialless_jobs(group=RunGroup)
+
+    reintroduced_from = sa.select(jobs.c.group_id).where(
+        sa.select(1)
+        .select_from(JobSubmission)
+        .where(
+            JobSubmission.job_id == jobs.c.job_id,
+            job_visible_to(principal).is_not(True),
+        )
+        .correlate()
+        .offset(0)
+        .exists()
+    )
+    wrong_key = sa.select(jobs.c.group_id).where(
+        sa.select(1)
+        .select_from(JobSubmission)
+        .where(
+            JobSubmission.task_id == jobs.c.job_id,
+            job_visible_to(principal).is_not(True),
+        )
+        .correlate(jobs)
+        .offset(0)
+        .exists()
+    )
+    no_offset = sa.select(jobs.c.group_id).where(
+        sa.select(1)
+        .select_from(JobSubmission)
+        .where(
+            JobSubmission.job_id == jobs.c.job_id,
+            job_visible_to(principal).is_not(True),
+        )
+        .correlate(jobs)
+        .exists()
+    )
+
+    for broken in (reintroduced_from, wrong_key, no_offset):
+        with pytest.raises(AssertionError):
+            _extract_job_probe(_sql(broken))
+
+
 def test_group_trial_evidence_preserves_aliased_group_correlation_and_3vl() -> None:
     """An aliased RunGroup correlates cleanly with zero warnings and keeps 3VL."""
     principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
@@ -434,6 +501,7 @@ def test_group_trial_evidence_preserves_aliased_group_correlation_and_3vl() -> N
 
     assert lint_warnings == []
     _extract_evidence_probe(bound_sql)
+    _extract_job_probe(bound_sql)
     assert "rg_outer.submitted_by = 'viewer' OR NOT (EXISTS (" in bound_sql
     assert "run_group_attempt_executions.group_id = rg_outer.group_id" in bound_sql
 
@@ -478,7 +546,9 @@ async def test_untargeted_group_visibility_consumers_keep_join_arm_without_offse
             ).split()
         )
         assert _PROBE_RE.search(data_sql) is None
+        assert _JOB_PROBE_RE.search(data_sql) is None
         assert "JOIN trials ON trials.trial_id =" in data_sql
+        assert "JOIN job_submissions ON job_submissions.job_id =" in data_sql
 
     arms_trials, arms_jobs = _hidden_group_arms(
         _contributing_trials(group=RunGroup).subquery(),
@@ -488,7 +558,9 @@ async def test_untargeted_group_visibility_consumers_keep_join_arm_without_offse
     )
     arms_sql = " ".join(_sql(sa.union(arms_trials, arms_jobs)).split())
     assert _PROBE_RE.search(arms_sql) is None
+    assert _JOB_PROBE_RE.search(arms_sql) is None
     assert "JOIN trials ON trials.trial_id =" in arms_sql
+    assert "JOIN job_submissions ON job_submissions.job_id =" in arms_sql
 
     session = SimpleNamespace(
         scalar=AsyncMock(return_value=False),
@@ -497,13 +569,16 @@ async def test_untargeted_group_visibility_consumers_keep_join_arm_without_offse
     asked = cast(Any, session)
     assert await trial_data_visible_to_group_list(asked, group, principal=contrib)
     assert await _hidden_shared_group_ids(asked, (group,)) == set()
+    assert await _hidden_job_group_ids(asked, [group.group_id], contrib) == set()
     for captured in (
         session.scalar.await_args.args[0],
-        session.scalars.await_args.args[0],
+        session.scalars.await_args_list[0].args[0],
+        session.scalars.await_args_list[1].args[0],
     ):
         captured_sql = " ".join(_sql(captured).split())
         assert _PROBE_RE.search(captured_sql) is None
-        assert "JOIN trials ON trials.trial_id =" in captured_sql
+        assert _JOB_PROBE_RE.search(captured_sql) is None
+        assert "JOIN job_submissions ON job_submissions.job_id =" in captured_sql
 
 
 @pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
@@ -535,11 +610,13 @@ async def test_stored_group_reads_probe_each_contributing_trial(
     bound_sql, lint_warnings = _compile_linted(session.execute.await_args.args[0])
     assert lint_warnings == []
     _alias, _inner_from, inner_where = _extract_evidence_probe(bound_sql)
+    _job_alias, _job_from, job_where = _extract_job_probe(bound_sql)
     assert "run_groups.submitted_by = 'viewer' OR NOT (EXISTS (" in bound_sql
     assert "trials.owner_only IS false" in inner_where
     if role is Role.CONTRIBUTOR:
         # The trial-data rule's purge check, which the report evidence wrapper drops.
         assert "job_submissions.purged_at IS NOT NULL" in inner_where
+        assert "job_submissions.purged_at IS NULL" in job_where
 
 
 def test_probed_trial_data_check_keeps_the_purge_filters() -> None:

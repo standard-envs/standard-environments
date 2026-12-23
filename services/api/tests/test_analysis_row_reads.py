@@ -49,7 +49,6 @@ async def test_jobs_target_is_read_from_the_body(monkeypatch, app: FastAPI) -> N
     """362 job ids arrive in the body and all reach the list, with none in the URL."""
     job_ids = [uuid4() for _ in range(_ROW_JOBS)]
     row = _analysis()
-    listed = AsyncMock(return_value=[(row, "Contributor")])
     facts = AnalysisFacts(
         job_ids={row.analysis_id: job_ids},
         trial_ids={},
@@ -60,8 +59,10 @@ async def test_jobs_target_is_read_from_the_body(monkeypatch, app: FastAPI) -> N
         cancellable=frozenset(),
         deletable=frozenset(),
     )
+    listed = AsyncMock(return_value=([(row, "Contributor")], facts))
+    facts_spy = AsyncMock(return_value=facts)
     monkeypatch.setattr(analyses, "list_analyses", listed)
-    monkeypatch.setattr(analyses, "analysis_facts", AsyncMock(return_value=facts))
+    monkeypatch.setattr(analyses, "analysis_facts", facts_spy)
     monkeypatch.setattr(
         analyses, "_target", AsyncMock(return_value=[object() for _ in job_ids])
     )
@@ -84,6 +85,7 @@ async def test_jobs_target_is_read_from_the_body(monkeypatch, app: FastAPI) -> N
     spec = listed.await_args.args[1]
     assert spec.job_ids == tuple(job_ids)
     assert [item["analysis_id"] for item in response.json()] == [str(row.analysis_id)]
+    facts_spy.assert_not_awaited()
 
 
 @pytest.mark.asyncio

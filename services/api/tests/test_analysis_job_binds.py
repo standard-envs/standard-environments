@@ -152,7 +152,7 @@ async def test_history_limits_both_lineage_origins_to_report_jobs(
         limit=1,
         comparisons=comparisons,
     )
-    assert len(candidates) == 2
+    assert len(candidates) == 1
     for seed in candidates:
         assert isinstance(seed, sa.Select)
         assert seed.compare(sa.select(AnalysisJob.job_id).correlate(None))
