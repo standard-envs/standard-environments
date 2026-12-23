@@ -488,7 +488,6 @@ class EndTarget:
 
     run: str
     lane: str | None
-    named: bool
     leads: list[tuple[Path, dict[str, Any]]]
 
 
@@ -529,7 +528,6 @@ def _pick_group(
     return EndTarget(
         run=run,
         lane=wanted_lane or (None if lane_k == "default" else lane_k),
-        named=any(bool(r.get("named")) for _, r in items),
         leads=items,
     )
 
@@ -560,7 +558,7 @@ def select_run_to_end(
             if item[1].get("run") == named_run
             and _lane_key(item[1].get("lane")) == target_lane
         ]
-        return EndTarget(named_run, wanted_lane or None, True, matched)
+        return EndTarget(named_run, wanted_lane or None, matched)
 
     rows = [clis[cli]] if cli and cli in clis else list(clis.values())
     unknown = False
@@ -595,7 +593,7 @@ def select_run_to_end(
         if by_run:
             return _pick_group(by_run, wanted_lane)
         if len(env_matches) == 1 and not unknown:
-            return EndTarget(env_matches[0][1], wanted_lane or None, False, [])
+            return EndTarget(env_matches[0][1], wanted_lane or None, [])
 
     open_groups: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]] = {}
     routed = {path.name for path, _ in routes}
