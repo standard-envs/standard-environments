@@ -376,17 +376,22 @@ checks their hashes, retries one changed save, and reports when a run has not en
 not saved or is being saved again. New directories and files are private to your user.
 Existing directories keep their permissions.
 
-To send a finished run recorded elsewhere, run `se workflow push <folder> --run <name>`
-in a connected project. It takes folders or log files laid out as each CLI writes them
-(`--cli` names the agent of a file copied elsewhere), keeps the date of the first step,
-sends files whole, also what was said while tracing was off, and ends the run. It sends
-the run-ended event only with `--run-ended`; running it again stores nothing twice.
+To send a finished run recorded elsewhere, run `se workflow push <folder> --run <name>`.
+It goes to the workflow, address and key that `se workflow done` would use, from a
+connected project or a CLI default. It takes folders or log files laid out as each CLI
+writes them (`--cli` names the agent of a file copied elsewhere and, as for `done`, picks
+whose connection to use), keeps the date of the first step, sends files whole, also what
+was said while tracing was off, and ends the run. It sends the run-ended event only with
+`--run-ended`; running it again stores nothing twice.
 A Claude Code sub-agent's log goes with its lead's: give the lead's log or the folder
 that holds it, or the push stops and names the sub-agent's. Without `--seat`, a session
 traced here keeps the seat tracing saved.
 
 A session this computer traced into the same run, itself or a session above it, goes as
-tracing would send it instead, so what was said while tracing was off stays off. Where the
+tracing would send it instead, so what was said while tracing was off stays off, as does
+what a change to that CLI's `standardenvs.json` discarded, and nothing more of it goes
+while that file says `"enabled": false`. A session never traced here goes whole whatever
+that file says. Where the
 session that started one is not among the files and was not traced here, that one is sent
 whole and the command names it. Where tracing has been off, a sub-agent of a session
 traced here needs the log of the session that started it: without it nothing of the

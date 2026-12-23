@@ -1303,12 +1303,14 @@ characters of the lead session's id. The lead is the first batch's `parent_sessi
 `session` when it has none. The run's own id stands in when the lead's id has characters
 other than letters, digits and `-`, or when another run in the lane already has that folder.
 
-`se workflow push` (`_workflow_push`, STA-1382) sends a run recorded elsewhere. It finds each
+`se workflow push` (`_workflow_push`, STA-1382) sends a run recorded elsewhere, over the
+connection `done` would use. It finds each
 CLI's logs by their own folders, sends each session through the live uploader's
 `Session.send` from its start, so the server's counters decide what is still missing, and ends
 the run, with the run-ended event only under `--run-ended`. A session follows the saved state
 for this workflow, lane and run of itself or the nearest session above it, by the parent each
-pushed log names: it is read with that project's off periods, its own saved state copied into
+pushed log names: it is read with the periods tracing would count (that project's off periods
+and the CLI's `standardenvs.json`), its own saved state copied into
 a staging folder, and each parent before its sub-agents (ADR-0094, decision 4). One with no
 such state goes whole, with no tracing-off period, and is named in the output when the way up
 leaves the pushed logs. Where that history has off periods, a sub-agent whose parent was not

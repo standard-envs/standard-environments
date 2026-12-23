@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -107,7 +107,11 @@ def saved(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW)
-    for name in (*PROVIDER_CREDENTIAL_ENV_NAMES, "SE_WORKFLOW_RUN", "SE_WORKFLOW_LANE"):
+    # A push reads each CLI's `standardenvs.json`: never the developer's own.
+    homes = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR")
+    for name in (*PROVIDER_CREDENTIAL_ENV_NAMES, *homes):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("SE_WORKFLOW_RUN", "SE_WORKFLOW_LANE", "SE_WORKFLOW_SEAT"):
         monkeypatch.delenv(name, raising=False)
     _push.save_login(_push.Login(url="https://example.test/api", key="login-key"))
     key = state.key_path(WORKFLOW)
@@ -864,3 +868,88 @@ def test_a_sub_agent_named_before_its_parent_is_still_bounded_by_it(
     assert result.exit_code == 0, result.output
     assert _texts(server, "kid") == ["kid?", "kid."]
     assert "nothing of it" not in result.output
+
+
+def _defaults(home: Path, **fields: object) -> Path:
+    """A CLI's own `standardenvs.json` in this settings folder."""
+    path = home / "standardenvs.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"workflow_id": WORKFLOW, **fields}))
+    path.chmod(0o600)
+    return path
+
+
+def _turn_at(log: Path, asked: str, answered: str, stamp: float) -> None:
+    """Append one Claude turn at this time, against a settings file's own."""
+    with log.open("a") as file:
+        for kind, text, at in (("user", asked, stamp), ("assistant", answered, stamp)):
+            when = datetime.fromtimestamp(at, UTC).isoformat().replace("+00:00", "Z")
+            file.write(json.dumps(_claude(kind, text, when)) + "\n")
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_files_never_traced_here_go_whole_whatever_the_settings_files_say(
+    saved, server, tmp_path, enabled
+):
+    """A CLI's settings file bounds what its hooks send, not the files named here."""
+    for folder in (".claude", ".codex"):
+        _defaults(tmp_path / folder, enabled=enabled)
+
+    result = _push_run(saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert server.steps == EVERY_STEP_ONCE
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_a_traced_session_keeps_out_what_its_settings_file_discarded(
+    saved, server, monkeypatch, paused
+):
+    """Tracing sends nothing older than the file's last edit, and nothing while its
+    CLI is paused, so a push of a session it traced sends none of that either."""
+    settings = _defaults(saved / ".claude")
+    log = _lead(saved)
+    _turn_at(log, "traced", "yes", settings.stat().st_ctime + 1)
+    _hook(saved, monkeypatch, "Stop", LEAD, log)
+    assert _texts(server, LEAD) == ["traced", "yes"]
+    _defaults(saved / ".claude", enabled=not paused, agent_id="editor")
+    edited = settings.stat().st_ctime
+    _turn_at(log, "discarded", "gone", edited - 1)
+    _turn_at(log, "after", "sent", edited + 2)
+
+    result = _push_run(saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    later = [] if paused else ["after", "sent"]
+    assert _texts(server, LEAD) == ["traced", "yes", *later]
+    assert server.steps["codex", THREAD] == [1, 2]  # never traced, so whole
+
+
+def test_a_push_takes_the_connection_that_done_would(
+    saved, server, monkeypatch, tmp_path
+):
+    """A CLI default with its own key needs no variable, project file or sign-in."""
+    inline = "inline-fixture-credential"
+    monkeypatch.delenv("SE_WORKFLOW_ID")
+    monkeypatch.setattr(_push, "load_login", _signed_out)
+    state.key_path(WORKFLOW).unlink()
+    url = "https://example.test/api"
+    _defaults(tmp_path / ".claude", api_url=url, api_key=inline)
+    _turn(_lead(saved), f"the key is {inline}", "noted", 20)
+    used: set[str] = set()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Note the key each request carries."""
+        used.add(request.headers["Authorization"])
+        return server(request)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer))
+    )
+
+    result = _push_run(saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert used == {f"Bearer {inline}"}
+    assert server.steps["claude-code", LEAD] == [1, 2, 3, 4]
+    assert inline not in json.dumps(server.sent)

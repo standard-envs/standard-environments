@@ -31,6 +31,13 @@ class _Target(Destination):
     """A destination that keeps whether each batch it sent made the run."""
 
     made: list[bool] = field(default_factory=list)
+    traced: bool = False
+
+    def check_periods(self) -> None:
+        """A traced session is watched as tracing watches it. A log sent whole has no
+        switch to watch: the CLI's settings file bounds its hooks, not this command."""
+        if self.traced:
+            super().check_periods()
 
     def post(self, route: str, body: dict[str, Any]) -> httpx.Response:
         """Send as the live uploader does, noting the receipt's `new_run`."""
@@ -249,8 +256,7 @@ def _earliest(cli: str, group: list[tuple[Session, bytes]]) -> datetime | None:
 def _send(
     client: httpx.Client,
     url: str,
-    key: str,
-    login_key: str,
+    auth: state.Credentials,
     found: dict[tuple[str, str], list],
     workflow: str,
     run: dict[str, str],
@@ -260,7 +266,7 @@ def _send(
     name those sent whole that tracing may have bounded, and those it held back."""
     counts: dict[str, int] = {}
     made: list[bool] = []
-    mask = _build_scrubber(login_key, key)
+    mask = _build_scrubber(*auth.secrets)
     cache = Path.home() / ".cache" / "general-environments" / "tmp"
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(prefix="se-workflow-", dir=cache) as folder:
@@ -274,7 +280,7 @@ def _send(
             cli: _Target(
                 client,
                 url,
-                key,
+                auth.key,
                 mask,
                 staging,
                 dict(run),
@@ -305,11 +311,14 @@ def _send(
         traced = {}
         for one, row in histories.items():
             project = Path(row["project"])
-            periods = state.off_periods(project)
+            # As tracing counts them: the project's switches and the CLI's settings.
+            periods = state.Settings.read(WORKFLOW_CLIS[one[0]]).periods(project)
             if periods.damaged:
                 file = found[one][-1][1]
                 raise _push.PushRefused(f"{file}: {state.HISTORY_REPAIR}")
-            traced[one] = replace(targets[one[0]], project=project, periods=periods)
+            traced[one] = replace(
+                targets[one[0]], project=project, periods=periods, traced=True
+            )
         known = [at for at in starts.values() if at]
         if known:
             for target in targets.values():
@@ -381,27 +390,27 @@ def push(
     """Push a run recorded elsewhere and end it. Files named here are sent whole,
     also what was said while tracing was off, except a session that this computer
     traced into the same run, itself or one above it: that one goes as traced."""
-    from ge_cli._workflow import _connection, _workflow_endpoint
+    from ge_cli._workflow import _single_connection
 
     names = {"run": run, "lane": lane} if lane else {"run": run}
     try:
         if cli is not None and cli not in WORKFLOW_CLIS:
             raise _push.PushRefused(f"--cli is one of: {', '.join(WORKFLOW_CLIS)}")
-        _, workflow_id = _connection()
-        url, _ = _workflow_endpoint(workflow_id)
-        key = state.key_path(workflow_id).read_text().strip()
+        # The workflow, address and key `done` and `pull` would use.
+        connection, auth = _single_connection(cli)
+        workflow_id = connection.workflow
+        url = connection.endpoint(auth)
         found = _found(paths, cli)
         if not found:
             raise _push.PushRefused("no session logs found")
-        login_key = _push.load_login().key
         with _push.client() as client:
             counts, made, lost, held = _send(
-                client, url, key, login_key, found, workflow_id, names, seat
+                client, url, auth, found, workflow_id, names, seat
             )
             event = {"type": "workflow.run.ended", "version": 1} if run_ended else {}
             response = client.post(
                 f"{url}/end",
-                headers=state.workflow_headers(key),
+                headers=state.workflow_headers(auth.key),
                 json={**event, **names},
             )
         if response.status_code == 404 and not made:
