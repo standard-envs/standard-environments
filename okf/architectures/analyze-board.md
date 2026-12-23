@@ -3731,7 +3731,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   context or output limit and a refusal stay `agent`, since their rows count the reward. So do the
   `UNTOLD_CAUSE_TYPES`: a plain non-zero exit, an unknown provider error, a request the provider
   refused, and the two memory limits. A usage limit or cut stream that Harbor recorded as a plain exit
-  therefore still reads `agent` (6 of RandomBench's 34 on 2026-12-23). Rule 5 reads no exception name, so a
+  therefore still reads `agent` (5 of RandomBench's 34 on 2026-12-23). Rule 5 reads no exception name, so a
   harness that crashes before its first token is `system` too.
   Export CSV classes each trial it reads with the same function (`observability._project_trial`, STA-1228),
   but counts an `agent` failure as reward 0 ([export statistics](../strategy/ge-analyze-implementation.md)).
