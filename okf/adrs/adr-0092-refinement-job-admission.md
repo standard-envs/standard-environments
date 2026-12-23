@@ -16,6 +16,7 @@ sources:
   - "services/api/src/ge_api/services/refinement_access.py"
   - "services/api/src/ge_api/services/google_callers.py"
   - "services/api/src/ge_api/routers/internal_refinement.py"
+  - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/db/tables/refinement.py"
   - "web/src/app/api/internal/refinement/[...path]/route.ts"
 related:
@@ -23,11 +24,13 @@ related:
   - "okf/adrs/adr-0085-app-write-token.md"
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0088-workflow-repository-link.md"
+  - "okf/architectures/live-events.md"
   - "okf/architectures/repo-sources.md"
   - "okf/architectures/security-threat-model.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1381"
   - "https://linear.app/standard-environments/issue/STA-1435"
+  - "https://linear.app/standard-environments/issue/STA-1390"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
@@ -37,8 +40,11 @@ links:
 
 Accepted on 2026-12-22 for [STA-1381](https://linear.app/standard-environments/issue/STA-1381)
 and [STA-1435](https://linear.app/standard-environments/issue/STA-1435), which added
-decisions 10 to 12 and the end date in decision 7. The routes are built and off: both
-account settings are empty by default, and nothing calls them yet.
+decisions 10 to 12 and the end date in decision 7. Decision 13, the two notice routes,
+was added the same day for
+[STA-1390](https://linear.app/standard-environments/issue/STA-1390); no page listens yet.
+The routes are built and off: both account settings are empty by default, and nothing
+calls them yet.
 
 ## Context
 
@@ -80,6 +86,8 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
    | `POST /jobs/{id}/roles/{role}/sign-in`: send a renewed sign-in back | no | its own |
    | `POST /workflows/{id}/github-token`: read token that lists pull requests, no job | yes | no |
+   | `POST /notices`: something of a person's changed | yes | no |
+   | `POST /jobs/{id}/notices`: something the job works on changed | yes | its own |
 
    The service's account can act for every owner: it can start a job for any of them and
    get tokens for the repository they linked. That access is on trust; no approval by the
@@ -132,7 +140,7 @@ another: every job's machine runs as the same Google account.
    key works (`VIRTUAL_KEY_DAYS`). A GitHub token already given still works until GitHub
    ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
-   web app passes on these six routes and no other. It stops waiting when its caller
+   web app passes on these eight routes and no other. It stops waiting when its caller
    leaves, and sets no deadline of its own, since the API may ask GitHub up to nine times
    in one call. No session guards the routes. The check of the Google identity is the only
    door: Google's signature, its expiry, the app's own address as the audience, and one of
@@ -175,6 +183,20 @@ another: every job's machine runs as the same Google account.
     revokes them, as it does for other runs. It also ends the keys of a job that
     nobody finished in its 16 days. A key can't be minted past the end: both take a lock on
     the job's row, and the app checks the job and the account again under it.
+13. **Both callers can say that something changed, and no more than that.** Open pages
+    read again when they hear a [live notice](../architectures/live-events.md). A notice
+    holds ids only: a workflow, rounds of it, and whether one of the person's evals
+    changed. The service names the person and the workflow, which must belong together,
+    and rounds are refused without their workflow. A job names neither: both come from
+    its admission, so an agent's machine cannot reach anyone else's pages. A job that
+    has ended, or whose 16 days are over, is refused, and once its workflow is deleted a
+    job can tell only of evals. Whoever may read the workflow hears of it and its rounds.
+    The stream asks for that access again before each delivery, because that a workflow
+    changed is itself private once sharing has ended. Evals reach their owner alone. A 204
+    means the notice was committed; the app keeps no copy, so after any other answer it is
+    the caller's to send again. These two routes ignore a field they do not know, where the
+    others refuse it: a job keeps the version it started with for hours, and either side
+    may be the newer one.
 
 ## Alternatives considered
 
@@ -208,7 +230,7 @@ another: every job's machine runs as the same Google account.
   renewal the other role's refresh token no longer works.
 - Nothing limits what a job may spend on the owner's own provider account while it has
   access.
-- `web/src/proxy.ts` lists the same six routes, since they carry no session. A route added
+- `web/src/proxy.ts` lists the same eight routes, since they carry no session. A route added
   later needs a line there, in the relay and in the table above.
 - GitHub is asked during the request, so a job cannot start while GitHub is down. The
   service gets a 502 and may ask again.

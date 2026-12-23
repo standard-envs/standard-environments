@@ -36,7 +36,7 @@ it("passes a finish's empty answer on", async () => {
   expect(response.status).toBe(204);
 });
 
-it.each(["jobs", `jobs/${job}/github-token`, `jobs/${job}/finish`, `workflows/${job}/github-token`, `jobs/${job}/roles/some-role_2/access`, `jobs/${job}/roles/some-role_2/sign-in`])("passes on %s", async (path) => {
+it.each(["jobs", "notices", `jobs/${job}/github-token`, `jobs/${job}/finish`, `jobs/${job}/notices`, `workflows/${job}/github-token`, `jobs/${job}/roles/some-role_2/access`, `jobs/${job}/roles/some-role_2/sign-in`])("passes on %s", async (path) => {
   const fetch = vi.fn(async () => Response.json({}));
   await call(path.split("/"), fetch as never);
   expect(fetch.mock.calls).toEqual([[`http://127.0.0.1:8001/internal/refinement/${path}`, expect.anything()]]);
@@ -46,6 +46,7 @@ it.each([
   "../gateway/saved-keys", "gateway/saved-keys", "made-up", "jobs/", "jobs/..", `jobs/${job}`, `jobs/${job}/other`,
   `jobs/${job}/finish/more`, `jobs/${job}/finish?a=b`, "jobs/../github-token", `workflows/${job}/finish`, `x/jobs`,
   `jobs/${job}/roles/a`, `jobs/${job}/roles/a/other`, `jobs/${job}/roles/a/b/access`, `jobs/${job}/roles/../access`, `jobs/${job}/roles//access`,
+  "notices/", `notices/${job}`, "jobs/notices", `jobs/${job}/notices/more`, `workflows/${job}/notices`,
 ])("never calls the API for %s, which it does not list", async (path) => {
   const fetch = vi.fn();
   const response = await call(path.split("/"), fetch);

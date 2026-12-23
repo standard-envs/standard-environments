@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
-from typing import Any
 from uuid import UUID
 
 import jwt
@@ -31,13 +30,23 @@ def test_a_keys_id_is_the_one_the_service_works_out(example: dict[str, str]) -> 
     assert refinement_claim.key_id(key) == example["id"]
 
 
-@pytest.mark.parametrize("example", EXAMPLES["claims"], ids=lambda case: case["name"])
+# The app's kinds of claim. The file's other cases are for the service's own check.
+@pytest.mark.parametrize(
+    "name",
+    [
+        "the owner",
+        "someone the workflow is shared with",
+        "three workflows of one owner",
+    ],
+)
 def test_a_claim_has_the_fields_and_types_the_service_accepts(
-    example: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Break: a field left out or renamed, `aud` as a list, a time with a fraction, a
     viewer who may act on someone else's workflow, or another kind of signature."""
-    expected = dict(example["claims"])
+    [expected] = [
+        dict(case["claims"]) for case in EXAMPLES["cases"] if case["name"] == name
+    ]
     monkeypatch.setattr(refinement_claim.time, "time", lambda: expected["iat"] + 0.9)
     key = Ed25519PrivateKey.generate()
     workflows = OwnedWorkflows(

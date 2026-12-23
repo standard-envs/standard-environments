@@ -13,7 +13,7 @@ from uuid import UUID
 
 import anyio
 import sqlalchemy as sa
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +29,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.gateway_cleanup import end_refinement_routes
 from ge_api.services.launch_admission import admit_launch
+from ge_api.services.live_changes import notify_refinement
 from ge_api.services.plugin_runs import BALANCE_EXHAUSTED, parties_active
 from ge_api.services.refinement_roles import (
     RefinementRefused,
@@ -123,6 +124,29 @@ class RepositoryToken(BaseModel):
     token: str = Field(repr=False)
     repository: str
     default_branch: str
+
+
+class Changes(BaseModel):
+    """What changed, in ids only. A field this version does not know is ignored: a job
+    keeps the version it started with for hours, and either side may be the newer."""
+
+    rounds: list[Annotated[str, Field(pattern=r"^[a-z0-9-]+$")]] = []
+    #: Whether one of the person's evals changed; which one is not said.
+    evals: bool = False
+
+
+class ServiceChanges(Changes):
+    """What the service changed, and whose it is."""
+
+    user_id: Text
+    workflow_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def rounds_have_their_workflow(self) -> ServiceChanges:
+        """Refuse rounds with no workflow: a 204 would say they were told."""
+        if self.rounds and self.workflow_id is None:
+            raise ValueError("rounds are named with their workflow")
+        return self
 
 
 @dataclass(frozen=True)
@@ -295,14 +319,7 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
     """What *asked* rests on as stored now, or raise why the job may not start."""
     if not await parties_active(session, asked.user_id):
         raise RefinementRefused("user_inactive", "this account is not active")
-    owned = await session.scalar(
-        sa.select(TraceFolder.folder_id).where(
-            TraceFolder.folder_id == asked.workflow_id,
-            TraceFolder.owner_id == asked.user_id,
-        )
-    )
-    if owned is None:
-        raise RefinementRefused("workflow_missing", "this account has no such workflow")
+    await _check_owned(session, asked.workflow_id, asked.user_id)
     started = await session.get(RefinementRound, asked.round_id)
     if started is not None:
         _check_round(started, asked)
@@ -318,6 +335,17 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
     connection = _made_for(asked.user_id, source)
     credentials = await choose_credentials(session, asked.user_id, asked.roles)
     return _Admission(organization_id, started, connection, folder, credentials)
+
+
+async def _check_owned(session: AsyncSession, workflow_id: UUID, user_id: str) -> None:
+    """Refuse a workflow that is not this account's own."""
+    owned = await session.scalar(
+        sa.select(TraceFolder.folder_id).where(
+            TraceFolder.folder_id == workflow_id, TraceFolder.owner_id == user_id
+        )
+    )
+    if owned is None:
+        raise RefinementRefused("workflow_missing", "this account has no such workflow")
 
 
 async def _new_round(
@@ -590,6 +618,35 @@ async def finish_job(session: AsyncSession, job_id: UUID, key: str | None) -> No
     )
     # The update above waits for a key being minted, so this one sees its route.
     await end_refinement_routes(session, PluginRunGatewayRoute.run_id == job_id)
+
+
+async def tell_of_changes(session: AsyncSession, changed: ServiceChanges) -> None:
+    """Tell the open pages what the service changed for one person."""
+    if changed.workflow_id is not None:
+        await _check_owned(session, changed.workflow_id, changed.user_id)
+    await notify_refinement(
+        session,
+        changed.workflow_id,
+        rounds=changed.rounds,
+        evals_of=changed.user_id if changed.evals else None,
+    )
+
+
+async def tell_of_job_changes(
+    session: AsyncSession, job_id: UUID, key: str | None, changed: Changes
+) -> None:
+    """Tell the open pages what a running job changed; whose they are comes from its
+    admission."""
+    known = await job_for(session, job_id, key)
+    check_running(known.job)
+    if known.round.workflow_id is None and not changed.evals:
+        raise RefinementRefused("workflow_deleted", "this job's workflow was deleted")
+    await notify_refinement(
+        session,
+        known.round.workflow_id,
+        rounds=changed.rounds,
+        evals_of=known.round.user_id if changed.evals else None,
+    )
 
 
 async def _linked(session: AsyncSession, workflow_id: UUID) -> tuple[RepoSource, str]:
