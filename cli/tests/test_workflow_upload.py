@@ -2054,6 +2054,18 @@ def test_a_fork_without_a_usable_start_drops_nothing(transcript, sent, at):
     assert _messages(sent) == ALL
 
 
+def test_a_fork_prompted_in_the_millisecond_it_started_keeps_its_prompt(
+    transcript, sent
+):
+    """Claude Code cuts its times to the millisecond, so that prompt sorts earlier."""
+    from ge_cli._workflow_upload import upload
+
+    _start_fork(transcript, FORKED_AT + 0.0004)
+    transcript.write_text(_copied(transcript, "--fork-session") + _own_turn(10))
+    upload(_event(transcript, "Stop"))
+    assert _messages(sent) == OWN
+
+
 def test_a_fork_closed_without_a_prompt_sends_nothing(transcript, sent):
     """A log that holds only the copy starts no session and ends no run."""
     from ge_cli._workflow_upload import upload

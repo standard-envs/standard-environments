@@ -3651,6 +3651,20 @@ def test_a_fork_sends_only_its_own_steps(
     assert sent[-1] == ("end", {"run": OTHER_SID})
 
 
+def test_a_fork_made_during_a_turn_leaves_the_running_reply_out(
+    grok: Grok, sent: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """Grok 2.0.25 copied that reply with text its parent's log did not have."""
+    parent = grok.file()
+    grok.user(parent, "parent")
+    path = _fork(grok, parent)
+    call = {"type": "tool_use", "id": "call-1", "name": "Shell", "input": {}}
+    grok.assistant(parent, call)
+    grok.assistant(path, _text("running it"), call)
+    _turn(grok, path, "fork", OTHER_SID)
+    assert _forked_messages(sent) == ["fork", "fork done"]
+
+
 @pytest.mark.parametrize("missing", ["mark", "parent log"])
 def test_a_fork_that_cannot_be_compared_drops_nothing(
     grok: Grok, sent: list[tuple[str, dict[str, Any]]], missing: str

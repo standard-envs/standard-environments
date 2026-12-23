@@ -491,7 +491,9 @@ The parent's turns stay out whether or not `se` ever sent the parent session.
   is sent, the parent's turns included.
 - Grok (`_grok_copy_end`): `agent-host/sessions/<session>/grok-fork` names the parent.
   The copy is the whole lines at the start that both logs share, up to the size recorded
-  at the first prompt `se` saw. The fork waits for that prompt or its end. If the mark
+  at the first prompt `se` saw. A fork made during a turn also holds the reply the
+  parent was writing, which can differ from the parent's log; it is known by its tool
+  call ids. The fork waits for that prompt or its end. If the mark
   or the parent's log is missing or unreadable, the whole log is sent.
 
 A resume is not a fork and sends what it did before. State is kept per run and lane, so

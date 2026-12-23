@@ -268,7 +268,8 @@ def _claude_note_wake(lead: Session, event: dict[str, Any]) -> None:
 def _claude_copy_end(forked_at: float, data: bytes) -> int | None:
     """Where the first line dated since the fork began starts, or None before it is
     written. Copied lines keep their dates; `promptId` is rewritten to the fork's."""
-    periods, start = TracingPeriods((forked_at,)), 0
+    # The log cuts its times to the millisecond, so the start is cut to it as well.
+    periods, start = TracingPeriods((int(forked_at * 1000) / 1000,)), 0
     for line in data.splitlines(keepends=True):
         with suppress(ValueError, AttributeError):
             if periods.interval(json.loads(line).get("timestamp")):
@@ -1334,17 +1335,23 @@ def _grok_copy_end(session: Session, data: bytes) -> int | None:
     turns = row.get("turns")
     if not turns and not row.get("ending"):
         return None
-    same = 0
+    same, calls = 0, set[str]()
     # `/fork` can move to a worktree, whose logs are in another project folder.
     logs = f"agent-host/projects/*/agent-transcripts/{parent}/{parent}.jsonl"
     for log in session.root.glob(logs):
         with suppress(OSError), open_confined_bytes(log, root=session.root) as stream:
-            same = max(same, len(os.path.commonprefix([data, stream.read()])))
+            log_data = stream.read()
+            same = max(same, len(os.path.commonprefix([data, log_data])))
+            calls |= extract_grok_call_ids(log_data)
     # Review of a007fa73cb, invalid: a position turns None only in a read that also sent
     # the copied prompt, so the session is not unread by then. It is 0 only for a hook
     # that names no log, and all 12 forks recorded from Grok 2.0.25 named theirs.
     limit = turns[0][0] if turns else len(data)
     end = data.rfind(b"\n", 0, min(same, limit)) + 1
+    # A reply the parent was still writing can differ in its log, but not in its calls.
+    stop = data.find(b"\n", end, limit) + 1
+    if calls & extract_grok_call_ids(data[end:stop]):
+        end = stop
     return end if end < len(data) else None
 
 
