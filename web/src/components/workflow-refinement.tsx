@@ -70,6 +70,8 @@ export function useWorkflowRecords(workflowId: string, userId: string) {
     queryKey: key,
     queryFn: ({ signal }) => readWorkflow(workflowId, signal),
     // The list card may have cached the workflow with no runs or rounds, which this page shows.
+    // Review note: Infinity leaves no return visit stale. The page subscribes anew, and a newly ready stream
+    // re-reads what it newly hears (LiveEvents.onReady; the test "on coming back").
     staleTime: (query) => (query.state.data?.rounds === null ? 0 : Infinity),
   });
   useLiveSubjects([liveSubject.refinement(workflowId)], key);

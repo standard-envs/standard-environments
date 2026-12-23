@@ -10,7 +10,7 @@ import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import * as identityStore from "@/lib/identity-store";
-import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { WorkflowPageView } from "./workflow-page";
 
@@ -176,6 +176,25 @@ it("shows a building round's three steps, and the opened PR after a notice, with
   expect(await within(nightly).findByText("PR opened")).toBeInTheDocument();
   expect(steps(nightly)).toEqual(["Plan done 30m ago", "Build done 2m ago", "Pull request done 1m ago"]);
   expect(nightly).toBeInTheDocument();
+});
+
+it("shows what changed while the reader was away, with no notice, on coming back", async () => {
+  app();
+  const made = service(doc(refinedBy("building")));
+  const { Wrapper } = liveWrapper();
+  const view = render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+  expect(await within(await row("nightly")).findByText("Building")).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => markReady());
+
+  view.rerender(<></>);
+  await waitFor(() => expect(streamSubjects()).not.toContain(`refinement:${WF}`));
+  made.answer = doc(refinedBy("pr_opened"));
+  view.rerender(<WorkflowPageView workflowId={WF} />);
+
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => markReady());
+  expect(await within(await row("nightly")).findByText("PR opened")).toBeInTheDocument();
 });
 
 it("says the page was not found, and asks the service nothing, where refinement is not set up", async () => {

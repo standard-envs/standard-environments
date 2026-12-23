@@ -232,8 +232,8 @@ prompts behind `+ context`, and stream reconnection from the last received step.
 paragraphs (`tasks-agent-traces-run-ended-p` and `tasks-agent-traces-run-ended-answers-p`,
 STA-1364) and a request between them (`tasks-agent-traces-run-ended-example`, STA-1372) say
 when and how a workflow sends its run-ended event, and what each answer means.
-Its A workflow's page subsection (`tasks-agent-traces-workflow-page`, STA-1395) shows only where
-the refinement service is turned on. It covers opening the page from a workflow's name, the
+Its subsection "A workflow's page" (`tasks-agent-traces-workflow-page`, STA-1395) shows only
+where the refinement service is turned on. It covers opening the page from a workflow's name, the
 finished runs by lane, each status a run reads, its round's steps and grade counts, and what the
 page says when it holds nothing or the service does not answer.
 Its runs list and bounds paragraphs (`tasks-agent-traces-runs-p` and
