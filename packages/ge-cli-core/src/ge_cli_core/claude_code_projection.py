@@ -424,6 +424,15 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
                 self.subagent and reason == "tool_use" and bool(self.pending_call_ids)
             )
 
+    def _emit_user(
+        self, event: dict[str, Any], text: str, steps: list[dict[str, Any]]
+    ) -> None:
+        """Mark the reply still held when the line says the user cancelled it."""
+        if self.saw_content and text.startswith(_INTERRUPTED):
+            self._flush_pending(steps)
+            mark_aborted(steps[-1])
+        super()._emit_user(event, text, steps)
+
     def _consume_assistant(
         self, message: dict[str, Any], timestamp: object, steps: list[dict[str, Any]]
     ) -> None:
@@ -544,9 +553,11 @@ def _instant(timestamp: object) -> float | None:
     return None if instant.tzinfo is None else instant.timestamp()
 
 
+#: How Claude Code starts the line it writes when the user cancels.
+_INTERRUPTED = "[Request interrupted by user"
 #: How the text starts on user lines that Claude Code writes itself.
 _NOT_TYPED = (
-    "[Request interrupted by user",
+    _INTERRUPTED,
     "<bash-stdout>",
     "<bash-stderr>",
     "<command-name>",

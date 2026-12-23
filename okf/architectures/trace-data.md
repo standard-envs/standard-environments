@@ -770,6 +770,16 @@ cross-workflow IDs get 404.
 `estimated_cost_usd` (null while any session that stored a batch has no figure) across
 each run's sessions.
 
+**Cancelled replies (STA-1462).** A session reader sets `extra.stop_reason` to `aborted` on
+a step its log says the user cancelled, the value Harbor writes for a saved Pi run. Claude
+Code's reader marks the reply it still holds when a user line starts
+`[Request interrupted by user`: a cut reply, a cancelled tool or a rejected permission
+prompt. A line written while tracing was off marks nothing. Codex's log names no cancelled
+reply, so its reader marks the `<turn_aborted>` message, a system step. Antigravity's marks a
+record whose `status` is `CANCELED`. The run page and the trial page label a marked step
+cancelled, on live runs and saved Pi trials, and show no `Final answer` for a reply up to the
+newest marked step.
+
 **Cost (STA-1147).** The server prices a batch that names no cost of its own, in the
 off-loop step, and adds it to the session's `estimated_cost_usd` under the lock that
 advances the batch, so a batch stored twice adds nothing. Each agent step is priced by

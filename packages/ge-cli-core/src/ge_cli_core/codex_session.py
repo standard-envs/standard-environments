@@ -7,7 +7,11 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
-from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
+from ge_cli_core.claude_code_projection import (
+    SessionPiece,
+    TracingPeriods,
+    mark_aborted,
+)
 from ge_cli_core.codex_projection import IncrementalCodexProjector
 
 #: Event records Codex writes once a reply and its tool results are all in the log.
@@ -241,6 +245,8 @@ def project_codex_session(
                 made += projector.feed_line(record.raw)
                 replied = replied or projector.has_pending
             made += projector.feed([], finalize=True).steps
+            if group[-1].tells_of_stop:  # the log names no reply, so mark this step
+                mark_aborted(made[-1])
             step = made[-1] if made and made[-1]["source"] == "agent" else None
             if step and model:
                 step["model_name"] = model

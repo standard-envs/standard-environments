@@ -800,3 +800,78 @@ def test_a_repaired_history_keeps_the_open_turn_private() -> None:
         carried=first.carried,
     )
     assert [step["message"] for step in rest.steps] == ["next"]
+
+
+def _interrupt(text: str = "[Request interrupted by user]", **event: Any) -> bytes:
+    """The line Claude Code writes when the user cancels."""
+    return _line("user", {"content": [{"type": "text", "text": text}]}, **event)
+
+
+CUT = _line(
+    "assistant",
+    {"id": "msg-1", "content": [{"type": "text", "text": "word-001 word-00"}]},
+    isAbortedMidStream=True,
+)
+REFUSED = _line(
+    "user",
+    {
+        "content": [
+            {
+                "type": "tool_result",
+                "tool_use_id": "toolu-1",
+                "content": "The user doesn't want to proceed",
+                "is_error": True,
+            }
+        ]
+    },
+    toolDenialKind="user-rejected",
+)
+FOR_TOOL = "[Request interrupted by user for tool use]"
+
+
+@pytest.mark.parametrize("final", [False, True])
+@pytest.mark.parametrize(
+    "cancelled",
+    [
+        CUT + _interrupt(interruptedMessageId="msg-1"),
+        CALL + REFUSED + _interrupt(FOR_TOOL, interruptedMessageId="msg-1"),
+        CALL + REFUSED + _interrupt(FOR_TOOL),
+    ],
+    ids=["cut-reply", "cancelled-tool", "rejected-prompt"],
+)
+def test_an_interrupted_reply_is_marked_aborted(cancelled: bytes, final: bool) -> None:
+    """Only the reply the line ends is marked, however the file is cut."""
+    after = _assistant({"type": "text", "text": "after"}, "end_turn", msg_id="msg-2")
+    data = PROMPT + cancelled + PROMPT + after
+    steps = _whole(data).steps
+    mark = {"stop_reason": "aborted"}
+    assert [step.get("extra") for step in steps] == [None, mark, None, None, None]
+    ends = [at + 1 for at, byte in enumerate(data) if byte == ord("\n")]
+    for end in ends:
+        assert _in_pieces(data, [end], subagent=False, final=final) == steps, end
+    assert _in_pieces(data, ends, subagent=False, final=final) == steps
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        PROMPT + _interrupt(),
+        _line("user", {"content": "why [Request interrupted by user]?"}),
+    ],
+    ids=["no-reply-held", "quoted-in-a-prompt"],
+)
+def test_a_reply_nobody_cancelled_is_not_marked(rest: bytes) -> None:
+    """The line marks only a reply still held, and only when it starts with it."""
+    steps = _whole(PROMPT + ANSWER + rest).steps
+    assert [step.get("extra") for step in steps] == [None] * len(steps)
+
+
+def test_a_cancel_while_tracing_is_off_marks_nothing() -> None:
+    """Nothing written while off is told, so the earlier reply goes as it was."""
+    data = _at(0, PROMPT) + _at(1, CUT) + _at(3, _interrupt())
+    periods = TracingPeriods((2, 4))
+    piece = project_claude_session(data, force=True, periods=periods)
+    assert [(step["source"], step.get("extra")) for step in piece.steps] == [
+        ("user", None),
+        ("agent", None),
+    ]

@@ -90,8 +90,8 @@ class Log:
         """Append what Codex writes once the user stops a turn."""
         text = "<turn_aborted>\nThe user interrupted the turn.\n</turn_aborted>"
         content = [{"type": "input_text", "text": text}]
-        self.add("response_item", type="message", role="user", content=content)
-        return self.add("event_msg", type="turn_aborted")
+        self.add("response_item", type="message", role="developer", content=content)
+        return self.add("event_msg", type="turn_aborted", reason="interrupted")
 
 
 def _texts(steps: list[dict[str, Any]]) -> list[str]:
@@ -239,6 +239,22 @@ def test_a_prompt_that_quotes_the_stop_tag_stops_nothing(text: str) -> None:
     piece = project_codex_session(log.data)
     assert _texts(piece.steps) == ["one", "whole", text]
     assert "metrics" not in piece.steps[1]
+    assert not any("extra" in step for step in piece.steps)
+
+
+@pytest.mark.parametrize("ran_a_tool", [False, True], ids=["cut-reply", "tool"])
+def test_a_stopped_turn_marks_the_stop_step(ran_a_tool: bool) -> None:
+    """The log names no cancelled reply, so only Codex's stop message is marked."""
+    log = Log().meta().prompt("one")
+    if ran_a_tool:
+        log.message("assistant", "running").call("c1").usage(100, 5)
+        log.result("c1", "aborted by user after 5.5s")
+    log.close().stopped()
+    log.prompt("two").message("assistant", "after").usage(1, 1).close()
+    steps = project_codex_session(log.data).steps
+    [stop] = [step for step in steps if "extra" in step]
+    assert stop["message"].startswith("<turn_aborted>")
+    assert (stop["source"], stop["extra"]) == ("system", {"stop_reason": "aborted"})
 
 
 @pytest.mark.parametrize("total", [None, 300])
