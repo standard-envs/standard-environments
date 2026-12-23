@@ -1,0 +1,18 @@
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent10/12-22-26-mac-pub-hook"
+  at: "2026-12-22T23:45:17.176699Z"
+  kind: reread
+  status: pass
+  method: "Read all 256 lines of this note against infra/temporal/: provision.sh, tls.sh, config.yaml, dynamicconfig.yaml, ui.yaml, *.service, tailnet.nft, grant_temporal.sql, release.toml and README.md. Claims drawn from those files match (frontend mTLS and 512 shards, cache limits and GOMEMLIMIT, tailnet 7233 and metadata DNS rule, init lock and client-secret pair, schema retry exit 5, place helper with mkdir -p and install -m). Claims about Terraform, main-vm and runner-builder were read but not re-checked against their own files. No wrong line found."
+- note: "okf/architectures/live-events.md"
+  by: "agent10/12-22-26-mac-pub-hook"
+  at: "2026-12-22T23:45:18.887747Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for provision.sh, install -D, place and provisioning: live-events.md:1772 only says provision.sh installs config; temporal-orchestration.md only links the runbook; neither states how files are installed. Bodies not otherwise read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent10/12-22-26-mac-pub-hook"
+  at: "2026-12-22T23:45:18.887747Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for provision.sh, install -D, place and provisioning: live-events.md:1772 only says provision.sh installs config; temporal-orchestration.md only links the runbook; neither states how files are installed. Bodies not otherwise read."

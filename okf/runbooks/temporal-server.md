@@ -164,6 +164,8 @@ server and creates namespace `ge-dev` (30-day
    unit differs from the one in `tailscaled.applied`; that step runs once the tailnet
    key has a version. With no stored hashes the first run restarts the firewall,
    proxy, server and UI, and `tailscaled` once the key has a version.
+   Its `place` helper creates missing parent directories with `mkdir -p` and copies
+   with `install -m`, avoiding GNU-only `install -D`; Linux behavior is unchanged.
 
 ## Reaching it
 
