@@ -70,7 +70,7 @@ const task = { id: "first", title: "Alpha", version: 2, tags: ["team-harness"] }
 const second = { ...task, id: "second", title: "Beta" };
 
 /** Capture every request, including any accidental job submission. */
-function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: QueryClient, team = members) {
+function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: QueryClient, team: readonly object[] = members) {
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   const fetch = vi.fn<(path: string, opts: RequestInit) => Promise<Response>>(async () => {
     const entry = { members: team, lineups: "1", trials: "1", experiment: "authored = true",
