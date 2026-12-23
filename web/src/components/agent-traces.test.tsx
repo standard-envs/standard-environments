@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
 import * as apiKeysApi from "@/data/api-keys-client";
+import * as apiKeyHooks from "@/data/api-keys-hooks";
 import type { ApiKey, CreatedApiKey } from "@/data/api-keys-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import * as qaApi from "@/data/task-qa-client";
@@ -929,6 +930,29 @@ it("cuts a long name's first key label between characters, not through one", asy
   await waitFor(() => expect(createKey).toHaveBeenCalled());
 
   expect(createKey.mock.calls[0]![0]).toBe(`${"x".repeat(99)}😀`);
+});
+
+it("keeps no secret in the create hook once the notice is dismissed", async () => {
+  const realHook = apiKeyHooks.useCreateApiKey;
+  let held: string | undefined;
+  vi.spyOn(apiKeyHooks, "useCreateApiKey").mockImplementation(
+    /** The real hook, noting the secret it holds on each render. */ (userId, current) => {
+      const create = realHook(userId, current);
+      held = create.data?.key;
+      return create;
+    },
+  );
+  vi.spyOn(tracesApi, "createTraceFolder").mockResolvedValue(FOLDER);
+  vi.spyOn(apiKeysApi, "createApiKey").mockResolvedValue(createdKey("ge-sk-gone.secret"));
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
+
+  renderSection();
+  await submitWorkflow("Refactors");
+  const notice = await findKeyNotice("Refactors");
+  expect(held).toBe("ge-sk-gone.secret");
+  fireEvent.click(within(notice).getByRole("button", { name: "I have copied it" }));
+
+  await waitFor(() => expect(held).toBeUndefined());
 });
 
 it("refuses a key from another panel while a workflow is being created", async () => {

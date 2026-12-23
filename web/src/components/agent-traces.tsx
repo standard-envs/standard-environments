@@ -188,7 +188,7 @@ export function AgentTraces() {
       }
     >
       {/* Drawn here, not in a panel: a panel can close, and a row can go on a 404. */}
-      {slot.step === "shown" ? <OneTimeKeyNotice shownKey={slot.secret} onDismiss={freeSlot} /> : null}
+      {slot.step === "shown" ? <OneTimeKeyNotice shownKey={slot.secret} onDismiss={() => { createKey.reset(); freeSlot(); }} /> : null}
       {createdWorkflow ? (
         <div className="border-b border-border-soft px-4 pb-3 pt-1">
           {setupPanel(createdWorkflow, () => setCreatedWorkflow(null))}

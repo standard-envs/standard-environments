@@ -122,7 +122,7 @@ export function ApiKeys() {
             ) : shownKey.gatewayBaseUrl ? (
               <p className="text-err">This key works for the command line but could not be set up to call models. Revoke it and create another.</p>
             ) : null}
-            <Button size="sm" onClick={() => setShownKey(null)}>I have copied it</Button>
+            <Button size="sm" onClick={() => { create.reset(); setShownKey(null); }}>I have copied it</Button>
           </div>
         ) : null}
       </section>
