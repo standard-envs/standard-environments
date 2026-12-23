@@ -745,8 +745,10 @@ Shared readers and session stream state receive no gateway fields.
 Each directly matched session and each run with matches gets `gateway_cost`.
 `cost_usd` sums priced calls, with `cost_usd_known` priced out of `call_count`.
 Zero is a known amount. No priced calls or a nonfinite result gives null.
-The run counts distinct summaries once. An unmatched descendant of a match in
-the same run and CLI gets `gateway_cost_included_in_parent: true`. The run's
+The run counts distinct summaries once. For Claude Code and Codex, an unmatched
+descendant of a match in the same run and CLI gets `gateway_cost_included_in_parent: true`.
+The API assumes the ancestor's gateway row covers that helper, so calls billed
+on another key or without the session ID do not appear in the total. The run's
 `unmatched_session_count` and `unmatched_estimated_cost_usd` exclude those helpers
 and direct matches. The latter is null with no estimates, a nonfinite sum or
 an uncovered session that stored a batch without a price. The original

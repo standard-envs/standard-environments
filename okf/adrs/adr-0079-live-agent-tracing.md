@@ -226,10 +226,11 @@ and trace-to-skill without slowing the single-process API.
      other key. Reusing a session on the same key in two runs shows the same
      spend in both. Late calls count on the next read, even after the run ends.
    - A run counts each matching summary once and keeps estimates for uncovered
-     sessions separate. Follow parent links within the same run and CLI to avoid
-     adding a helper estimate to an ancestor's bill. This rule uses matches and
-     links without a CLI list. In local header checks Claude Code and Codex
-     helpers shared the lead's gateway session. Nested helpers were not measured.
+     sessions separate. In local header checks Claude Code and Codex helpers
+     shared the lead's gateway session. Nested helpers were not measured.
+     For these two tools we follow parent links within the same run and CLI.
+     We assume a matched ancestor's gateway row covers an unmatched helper,
+     so calls it bills on another key or without the session ID are omitted.
      Pi sent the lead alone and matched on openai-responses. Its openai-completions
      and anthropic-messages drivers, Antigravity and Grok sent no recognized
      session header, so those calls leave the estimate in place.

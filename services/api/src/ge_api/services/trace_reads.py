@@ -15,7 +15,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import in_arrays, text_array
-from ge_api.db.tables import GatewayKeyRun, TraceFolder, TraceRun, TraceSession
+from ge_api.db.tables import (
+    GatewayKeyRun,
+    TraceFolder,
+    TraceRun,
+    TraceSession,
+    TraceSource,
+)
 from ge_api.services.traces import (
     TraceNotFound,
     readable_trace_folders,
@@ -206,7 +212,12 @@ class _GatewayCosts:
         children: dict[tuple[str, str], list[_CostSession]] = defaultdict(list)
         pending = []
         for row in rows:
-            if row.parent_cli_session_id:
+            # Review P2: Claude Code 2.1.354 and Codex 0.179.0 helpers sent the
+            # lead's session header. Adding their estimates would count them twice.
+            if row.parent_cli_session_id and row.cli in (
+                TraceSource.CLAUDE_CODE,
+                TraceSource.CODEX,
+            ):
                 children[row.cli, row.parent_cli_session_id].append(row)
             key = keys.get(row.session_id)
             if key is not None and key in summaries:

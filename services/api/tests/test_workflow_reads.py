@@ -1097,6 +1097,32 @@ async def test_gateway_cost_one_lookup_per_page_and_no_helper_estimate(
             assert private not in json.dumps([body, first, second])
 
 
+@pytest.mark.parametrize(
+    ("cli", "covered", "remainder"),
+    [
+        ("codex", True, 0.5),
+        ("pi", None, 1.5),
+        ("antigravity", None, 1.5),
+        ("grok", None, 1.5),
+        ("custom", None, 1.5),
+    ],
+)
+async def test_gateway_cost_helper_needs_shared_session_headers(
+    cli: str, covered: bool | None, remainder: float
+) -> None:
+    """A parent match alone cannot hide helper estimates for other uploaders."""
+    db = _gateway_db()
+    for number in (711, 712):
+        db.sessions[UUID(int=number)].cli = cli
+    page = await trace_reads.list_workflow_runs(db, OWNER, WORKFLOW)
+    detail = await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, UUID(int=701))
+    for row in (page[0], detail):
+        assert row.gateway_cost is not None
+        assert row.gateway_cost.cost_usd == 2.4
+        assert row.gateway_cost.unmatched_estimated_cost_usd == remainder
+    assert detail.sessions[0].gateway_cost_included_in_parent is covered
+
+
 async def test_gateway_cost_hidden_on_shares_and_stream_state(tmp_path: Path) -> None:
     """Sharing grants estimates, including after an owner read, until revoked."""
     db = _gateway_db()
