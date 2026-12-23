@@ -1472,7 +1472,8 @@ async def run_phase(
     }
     if digest_aliases:
         spec.environment_kwargs["images"] = digest_aliases
-    # Task source dependencies are fetched only inside the isolated builder.
+    # Task source dependencies are fetched only inside the isolated builder; a hosted
+    # team's verifier images are staged below, once its task image is built.
     if operator is None:
         await asyncio.to_thread(stage, staged_images)
     else:
@@ -1504,6 +1505,10 @@ async def run_phase(
             )
             image = await _operator_step(
                 resources.enter_async_context(build), stop, channel
+            )
+            # The operator builds the grader on this daemon, from these local names.
+            await _operator_step(
+                shielded_thread(stage, image.verifier_images), stop, channel
             )
             container = operator_container(work, operator, spec, image)
             launch = await _operator_step(

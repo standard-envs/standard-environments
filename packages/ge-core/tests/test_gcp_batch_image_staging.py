@@ -94,6 +94,32 @@ def test_stage_images_logs_in_before_every_pull(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize("broken", ["pull", "tag"])
+def test_a_failed_pull_or_tag_stops_staging(tmp_path: Path, broken: str) -> None:
+    """A base that Docker refuses must not leave a later image to be staged."""
+    from ge_core.gcp_batch.runner import stage_images
+
+    log = tmp_path / "docker.log"
+    fake = tmp_path / "docker"
+    fake.write_text(f'#!/bin/sh\necho "$1" >> {log}\n[ "$1" != {broken} ]\n')
+    fake.chmod(0o755)
+    remote = "registry.example/grader@sha256:" + "a" * 64
+    with pytest.raises(subprocess.CalledProcessError):
+        stage_images({"ge-verifier:1": remote, "other:1": remote}, docker=str(fake))
+    assert log.read_text().split() == ["pull", "tag"][: 1 + (broken == "tag")]
+
+
+def test_staging_no_images_runs_nothing() -> None:
+    """A verifier without a base image needs neither a login nor Docker."""
+    from ge_core.gcp_batch.runner import stage_images
+
+    def login() -> None:
+        """Fail on a login that no pull needs."""
+        pytest.fail("logged in without an image to pull")
+
+    stage_images({}, docker="missing-docker", login=login)
+
+
 def test_the_runner_logs_in_when_it_stages_not_when_it_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

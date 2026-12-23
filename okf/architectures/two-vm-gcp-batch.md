@@ -1483,9 +1483,17 @@ keys, skill overlays, shared model routes and gateway channels. The operator
 digest cannot appear in the manifest's image map as a pin on either side.
 
 The VM stages the egress sidecar and pulls the operator separately.
+Once the task image is built, `run_phase` also stages the approved
+`verifier_images`. It pulls each one by digest and tags it with the name
+the verifier's Dockerfile uses, such as `ge-verifier:0.4.7`. A failed pull
+or tag ends the phase before the operator container exists. A name that
+already contains a digest is pulled but gets no tag.
 The source builder keeps any registry token on the VM. The operator
 receives the local task image ID, verifier pins and selectors in
-`request.json`. Separate `seats.json` and `judge.json` files hold the role
+`request.json`. Its `judge_cli_env` holds the selected CLI judge's pinned
+version and artifacts and the variables that stop a CLI updating itself.
+All of Harbor's judge pins are listed there, and an unset one is empty.
+Separate `seats.json` and `judge.json` files hold the role
 payloads. These owner-only files live outside the job and task trees.
 The VM mounts their directory at `/run/ge-operator` read-only. It also
 mounts the task read-only and gives the trusted operator access to the

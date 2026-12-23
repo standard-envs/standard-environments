@@ -139,6 +139,8 @@ The phase manifest freezes task archive digests, the skill overlays its agent in
 The VM validates those mappings against each materialized task before staging
 images. Its output includes `source-image-approvals.json`; build JSONL receipts
 include approved dependency images and resulting local image identities.
+A [hosted team](two-vm-gcp-batch.md#hosted-team-operator) also stages its verifier's
+approved images on the VM's own daemon, where the operator builds the verifier.
 
 Without a leading syntax directive, the builder uses the Dockerfile frontend
 bundled in the platform's pinned BuildKit image. A leading `# syntax=` frontend

@@ -13,12 +13,19 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from test_gcp_batch_team_wire import JOB, _descriptor, _manifest_data, _secret_data
+from test_gcp_batch_team_wire import (
+    JOB,
+    _descriptor,
+    _manifest_data,
+    _secret_data,
+    _spec,
+)
 from test_hosted_team_images import LOCAL, PINS, VERIFIER, _package
 
 from ge_core import runner_images
 from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeModelRoute
 from ge_core.bundle import bundle_path
+from ge_core.gcp_batch import operator_exec
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.manifest import BatchPhase, SecretPayload
 from ge_core.gcp_batch.operator_exec import (
@@ -26,8 +33,15 @@ from ge_core.gcp_batch.operator_exec import (
     pull_operator,
     recover_operator,
 )
-from ge_core.gcp_batch.runner import PhaseSetupError, _operator_submission, run_phase
+from ge_core.gcp_batch.runner import (
+    HostedTeamImage,
+    PhaseSetupError,
+    _operator_submission,
+    run_phase,
+)
 from ge_core.harbor.image_build import TaskImageBuilder
+from ge_core.harbor.image_sources import ImageSourceError
+from ge_core.pinned_clis import pinned_cli
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.storage import ObjectStorage
 from ge_core.source_token_channel import PullToken
@@ -153,7 +167,18 @@ async def test_manifest_cannot_redirect_the_operator(
 
 @pytest.mark.parametrize(
     "failure",
-    ["pull", "stop", "create", "submit", "cancel", "token", "relative", "symlink"],
+    [
+        "mismatch",
+        "pull",
+        "stop",
+        "verifier",
+        "create",
+        "submit",
+        "cancel",
+        "token",
+        "relative",
+        "symlink",
+    ],
 )
 async def test_operator_owns_partial_setup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
@@ -169,6 +194,8 @@ async def test_operator_owns_partial_setup(
         task_archive_digests=[team.task_digest],
     )
     data["harbor_job_config"]["tasks"] = [{"path": f"cas:{team.task_digest}"}]
+    if failure == "mismatch":
+        data["images"]["grade:1"] = VERIFIER[:-1] + "0"
     payload = _secret_data()
     payload["team_roles"]["contract_digest"] = team.contract_digest
     named = AsyncMock()
@@ -263,6 +290,7 @@ async def test_operator_owns_partial_setup(
             request = json.loads((private / "inputs/request.json").read_text())
             assert request["image_id"] == LOCAL
             assert request["verifier_images"] == {"grade:1": VERIFIER}
+            assert staged == [sidecar, {"grade:1": VERIFIER}]
             containers.add(new)
             output = new
         else:
@@ -272,6 +300,14 @@ async def test_operator_owns_partial_setup(
             return_value=(output.encode(), b"marker-stderr")
         )
         return process
+
+    def stage(images: dict[str, str]) -> None:
+        """Stage the grader's base only once the task image is built."""
+        built = any(cmd[:2] == ("buildx", "build") for cmd in builds)
+        assert built == ("grade:1" in images)
+        staged.append(images)
+        if failure == "verifier" and built:
+            raise RuntimeError("verifier pull failed")
 
     async def submit(runner: LocalHarborRunner, spec: JobSpec) -> RunHandle:
         """Fail after container creation and before the supervisor has a handle."""
@@ -288,9 +324,8 @@ async def test_operator_owns_partial_setup(
     monkeypatch.setattr(TaskImageBuilder, "command", build)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", docker)
     monkeypatch.setattr(LocalHarborRunner, "submit", submit)
-    with pytest.raises(
-        asyncio.CancelledError if failure == "cancel" else RuntimeError
-    ) as caught:
+    expected = {"cancel": asyncio.CancelledError, "mismatch": ImageSourceError}
+    with pytest.raises(expected.get(failure, RuntimeError)) as caught:
         await run_phase(
             job_id=JOB,
             phase=BatchPhase.AGENT,
@@ -300,24 +335,84 @@ async def test_operator_owns_partial_setup(
             secret=SecretPayload.model_validate(payload),
             runner_image=RUNNER,
             operator=runner_images.TeamOperatorBinding(team, RUNNER, OPERATOR),
-            stage=staged.append,
+            stage=stage,
             stop=stop,
             source_build_token_source=mint if failure == "token" else None,
         )
     assert "marker-" not in str(caught.value) and OPERATOR not in str(caught.value)
-    assert staged == [sidecar]
+    pulled = failure != "mismatch"
+    started_build = pulled and failure not in ("pull", "stop")
+    assert staged == [sidecar, {"grade:1": VERIFIER}][: pulled + started_build]
     assert not containers and not private.exists()
-    assert sum(args[0] == "pull" for args in commands) == 1
+    assert sum(args[0] == "pull" for args in commands) == int(pulled)
     if failure == "stop":
         assert isinstance(caught.value, PhaseSetupError) and not builds
     if failure == "token":
         assert len(tokens) == 1 and not tokens[0].exists()
-    started_build = failure not in ("pull", "stop")
-    assert sum(args[0] == "create" for args in commands) == int(started_build)
+    created = started_build and failure != "verifier"
+    assert sum(args[0] == "create" for args in commands) == int(created)
     assert not any(b"marker-" in p.read_bytes() for p in work.rglob("*") if p.is_file())
     if started_build:
         assert sum(cmd[:2] == ("buildx", "build") for cmd in builds) == 1
         assert any(cmd[:2] == ("image", "rm") for cmd in builds)
+
+
+async def _request(
+    work: Path, monkeypatch: pytest.MonkeyPatch, extra_env: dict[str, str]
+) -> str:
+    """Return the request.json that the operator container is created with."""
+    spec = _spec().model_copy(update={"extra_env": extra_env})
+    written: list[str] = []
+
+    async def docker(*args: str) -> str:
+        """Read the private inputs at the moment Docker would mount them."""
+        if args[0] == "create":
+            private = work / f".operator-{JOB}"
+            written.append((private / "inputs/request.json").read_text())
+            return "e" * 64
+        return ""
+
+    monkeypatch.setattr(operator_exec, "_docker", docker)
+    binding = runner_images.TeamOperatorBinding(_descriptor(), RUNNER, OPERATOR)
+    task = bundle_path(work / "bundles", _descriptor().task_digest)
+    task.mkdir(parents=True)
+    async with operator_exec.operator_container(
+        work, binding, spec, HostedTeamImage(LOCAL, {"grade:1": VERIFIER})
+    ):
+        pass
+    (text,) = written
+    return text
+
+
+@pytest.mark.parametrize("judge", ["codex", "openrouter/some-model", None])
+async def test_request_pins_the_judge_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge: str | None
+) -> None:
+    """The operator gets every judge pin, empty when unset, and no secret."""
+    extra_env = {"REWARDKIT_JUDGE": judge} if judge else {}
+    text = await _request(tmp_path, monkeypatch, extra_env)
+    assert "marker-" not in text
+    request = json.loads(text)
+    env = request.pop("judge_cli_env")
+    assert request == {
+        "job_id": str(JOB),
+        "team_execution": _descriptor().model_dump(mode="json"),
+        "image_id": LOCAL,
+        "verifier_images": {"grade:1": VERIFIER},
+        "extra_env": extra_env,
+    }
+    assert env.pop("DISABLE_AUTOUPDATER") == "1"
+    assert env.pop("AGY_CLI_DISABLE_AUTO_UPDATE") == "true"
+    assert env.pop("REWARDKIT_JUDGE_MIN_STAGED") == ""
+    version = env.pop("REWARDKIT_JUDGE_MIN_VERSION")
+    artifacts = env.pop("REWARDKIT_JUDGE_MIN_ARTIFACTS")
+    assert not env
+    if judge == "codex":
+        row = pinned_cli("codex")
+        assert row is not None and version == row.version
+        assert "x86_64" in json.loads(artifacts)
+    else:
+        assert version == artifacts == ""
 
 
 async def test_cancelled_pull_reaps_docker(monkeypatch: pytest.MonkeyPatch) -> None:
