@@ -1321,6 +1321,27 @@ describe("ownKeyRouteLacksModel on a route never read (STA-866)", () => {
   });
 });
 
+describe("an id-only own-key route and a model's two names (STA-1460)", () => {
+  /** An agent whose one key route lists bare or qualified ids and no model objects, as `GET /agents` sends it. */
+  const keyed = (provider: "openrouter" | "anthropic", choices: string[]) =>
+    agent({ modelRoutes: [{ provider, credentialId: "cred-a", gateway: "litellm",
+      catalog: { state: "gateway_proven", freshness: "fresh", choices } }] });
+
+  it.each(["vendor/m", "openrouter/vendor/m"])("lists %s on an OpenRouter key's bare choice", (id) => {
+    const row = keyed("openrouter", ["vendor/m"]);
+
+    expect(agentOffersByokModel(row, id, "cred-a")).toBe(true);
+    expect(ownKeyRouteLacksModel(row, id, "cred-a")).toBe(false);
+  });
+
+  it("strips no prefix on another provider's key, and still misses an absent model", () => {
+    const other = keyed("anthropic", ["anthropic/haiku"]);
+
+    expect(ownKeyRouteLacksModel(other, "openrouter/anthropic/haiku", "cred-a")).toBe(true);
+    expect(ownKeyRouteLacksModel(keyed("openrouter", ["vendor/m"]), "openrouter/vendor/gone", "cred-a")).toBe(true);
+  });
+});
+
 describe("saved own-key gateway names", () => {
   const credentialId = "44444444-4444-4444-8444-444444444444";
   /** A listing item carries both names regardless of its position on the card. */

@@ -47,6 +47,12 @@ export function agentOffersSelfHostedModel(
   );
 }
 
+/** The server's `gateway_selection_id`: the owner-keys provider's Harbor name goes bare, others stay whole. */
+function gatewaySelectionIdOf(model: string): string {
+  const prefix = `${OWNER_KEYS_PROVIDER}/`;
+  return model.startsWith(prefix) ? model.slice(prefix.length) : model;
+}
+
 /** A roster choice may use either the provider id or its Harbor name. */
 export function catalogModelMatchesId(model: AgentCatalogModel, id: string): boolean {
   return model.providerModelId === id || model.harborModelName === id;
@@ -574,11 +580,14 @@ function routeListsModel(
   route: NonNullable<AgentRosterEntry["modelRoutes"]>[number],
   providerModelId: string,
 ): boolean {
-  return route.catalog.models
-    ? route.catalog.models.some(
-        (model) => catalogModelMatchesId(model, providerModelId) && model.available,
-      )
-    : route.catalog.choices.includes(providerModelId);
+  if (route.catalog.models) {
+    return route.catalog.models.some(
+      (model) => catalogModelMatchesId(model, providerModelId) && model.available,
+    );
+  }
+  // An id-only list holds selection ids, so an OpenRouter key's also answers to the Harbor name.
+  return route.catalog.choices.includes(providerModelId) ||
+    (route.provider === OWNER_KEYS_PROVIDER && route.catalog.choices.includes(gatewaySelectionIdOf(providerModelId)));
 }
 
 /** The provider of the first own-key route offering this model, if any. */
@@ -657,8 +666,7 @@ export function agentUsesOrderedRoute(
 export function gatewayModelId(agent?: AgentRosterEntry): string | undefined {
   if (!agent?.routing.gatewaySmokeProven) return undefined;
   const smoke = agent.routing.gatewaySmokeModel;
-  const prefix = `${OWNER_KEYS_PROVIDER}/`;
-  return smoke?.startsWith(prefix) ? smoke.slice(prefix.length) : smoke;
+  return smoke && gatewaySelectionIdOf(smoke);
 }
 
 export function agentUsesGatewayRoute(
