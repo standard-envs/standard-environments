@@ -35,12 +35,14 @@ import {
   firstSelectableNativeModel,
   byokRouteLabel,
   isByokRoute,
+  keysBesideSignIn,
   nativeListIsFresh,
   OWNER_KEYS_PROVIDER,
   ownerKeysProviderLabel,
   ownerKeysRouteLabel,
   rosterObservedAt,
   rosterReadAfter,
+  needsKeyPick,
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
 import {
@@ -179,7 +181,7 @@ function targetFor(
     preferredModel && agentOffersModel(agent, preferredModel, gateway, credentialId);
   const fallback = preferred ? undefined : firstSelectableRoute(agent);
   const providerModelId = preferred ? preferredModel : fallback?.providerModelId;
-  if (agent.modelCatalog.models && !providerModelId && !pickVersionFirst) return null;
+  if (agent.modelCatalog.models && !providerModelId && !pickVersionFirst && !keysBesideSignIn(agent)) return null;
   gateway = gateway ?? fallback?.gateway;
   credentialId = credentialId ?? fallback?.credentialId;
   const gatewayRouted = agentUsesGatewayRoute(
@@ -340,7 +342,9 @@ function harnessReason(
   ) {
     return "different satisfying credential";
   }
-  if (row.modelCatalog.models && !firstSelectableModel(row) && !(pickHarnessVersions && needsExactRelease(row))) {
+  // Saved keys beside a sign-in keep its card when it lists no model, so a key can be picked (STA-1482).
+  const cardWithoutModel = keysBesideSignIn(row) || (pickHarnessVersions && needsExactRelease(row));
+  if (row.modelCatalog.models && !firstSelectableModel(row) && !cardWithoutModel) {
     return (
       catalogUnavailableReasonLabel(
         row.modelCatalog.reason,
@@ -1347,7 +1351,7 @@ export function AgentSelector({
           const routeChoices = routeCredentials(rosterAgent, credentials);
           const byokRoutes = (agent.modelRoutes ?? []).filter(isByokRoute);
           const choiceMissing =
-            Boolean(agent.credentialChoiceRequired) &&
+            (Boolean(agent.credentialChoiceRequired) || needsKeyPick(agent, target)) &&
             !target.gateway &&
             !target.credentialId;
           const routeRefusals = new Map(

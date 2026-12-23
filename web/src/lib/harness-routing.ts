@@ -651,6 +651,10 @@ export function agentUsesOrderedRoute(
   agent?: AgentRosterEntry,
   target?: RunTargetSelection,
 ): boolean {
+  // A key of another provider (OpenRouter beside a sign-in, STA-1482) brings its own provider and list.
+  // A key of the row's provider keeps the row's list, which is there before the key's own is read.
+  const onKey = agent && !target?.gateway ? agentForCredential(agent, target?.credentialId) : agent;
+  const seen = onKey?.credentialProvider === agent?.credentialProvider ? agent : onKey;
   return Boolean(
     agentUsesGatewayRoute(
       agent,
@@ -658,7 +662,7 @@ export function agentUsesOrderedRoute(
       target?.gateway,
       target?.credentialId,
     ) ||
-    (agent?.credentialProvider === "openrouter" && agent.modelCatalog.models),
+    (seen?.credentialProvider === "openrouter" && seen.modelCatalog.models),
   );
 }
 
@@ -691,11 +695,41 @@ export function agentUsesGatewayRoute(
   )
     return true;
   const model = gatewayModelId(agent);
-  return Boolean(
-    model &&
-    (providerModelId === undefined ||
-      (gateway === "litellm" && providerModelId === model)),
+  if (!agent || !model) return false;
+  if (providerModelId !== undefined) return gateway === "litellm" && providerModelId === model;
+  // STA-1482: beside a sign-in's saved keys, a card with no model stays on its pick unless marked for the gateway.
+  return gateway === "litellm" || !keysBesideSignIn(agent);
+}
+
+/** True when the row's own pick is a sign-in and saved OpenRouter keys sit beside it (STA-1482). It reads
+ *  the choices, so a row seen through one of them (`agentForCredential`) answers the same. A row that asks
+ *  for a pick has none: an unmarked only sign-in still reads preferred beside two keys with no default. */
+export function keysBesideSignIn(agent: AgentRosterEntry): boolean {
+  if (agent.credentialChoiceRequired) return false;
+  const choices = agent.credentialChoices ?? [];
+  return choices.some((choice) =>
+    choice.preferred && choice.kind === "oauth_subscription" && choice.provider !== OWNER_KEYS_PROVIDER) &&
+    choices.some((choice) => choice.kind === "api_key" && choice.provider === OWNER_KEYS_PROVIDER);
+}
+
+/** The saved OpenRouter keys that run a named model the card's own sign-in does not (STA-1482).
+ *  A sign-in's ids are bare or `xai/`; another `vendor/model`, `x-ai/` too, is OpenRouter's. */
+function openRouterKeysFor(agent: AgentRosterEntry, model: string | undefined) {
+  const own = agent.credentialProvider;
+  if (!model?.includes("/") || !own || own === OWNER_KEYS_PROVIDER) return [];
+  if (model.startsWith(`${own}/`) || nativeCatalogOffers(agent, model)) return [];
+  return (agent.credentialChoices ?? []).filter(
+    (choice) => choice.provider === OWNER_KEYS_PROVIDER && choice.kind === "api_key",
   );
+}
+
+/** Whether a named OpenRouter model has keys but no default among them, so the user picks. */
+export function needsKeyPick(agent: AgentRosterEntry, target: RunTargetSelection): boolean {
+  // A named credential is kept: the model picker never leaves an OpenRouter model on the
+  // sign-in's (a search hit drops it, and switching back to the sign-in drops the model).
+  if (target.credentialId || target.gateway) return false;
+  const keys = openRouterKeysFor(agent, target.providerModelId);
+  return keys.length > 0 && !keys.some((key) => key.preferred);
 }
 
 /** A native target names the roster's satisfying credential when it names
@@ -708,14 +742,16 @@ export function withSatisfyingCredential(
   // The effective route, not the optional `gateway` field: a self-hosted alias
   // is a gateway route without it (Codex, 488).
   if (agentUsesGatewayRoute(agent, target.providerModelId, target.gateway)) return target;
-  const credentialId = agent.satisfyingCredentialId;
+  // STA-1482: a named OpenRouter model takes the default or only key, never the sign-in.
+  const keys = openRouterKeysFor(agent, target.providerModelId);
+  const key = keys.find((choice) => choice.preferred);
+  const credentialId = keys.length > 0 ? key?.credentialId : agent.satisfyingCredentialId;
+  const source = keys.length > 0 ? key?.source : agent.satisfyingCredentialSource;
   if (!credentialId) return target;
   return {
     ...target,
     credentialId,
-    ...(target.credentialSource || !agent.satisfyingCredentialSource
-      ? {}
-      : { credentialSource: agent.satisfyingCredentialSource }),
+    ...(target.credentialSource || !source ? {} : { credentialSource: source }),
   };
 }
 

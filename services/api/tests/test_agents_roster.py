@@ -1316,7 +1316,7 @@ def _openrouter_key(n: int, **more):
 
 
 async def _roster_row(
-    monkeypatch, name: str, keys, *, listed=("openai/gpt-4.1",), **read
+    monkeypatch, name: str, keys, *, listed=("openai/gpt-4.1",), health=None, **read
 ):
     """One pinned Harbor harness's row, over a served OpenRouter list of `listed`."""
     from ge_core.ports.model_gateway import (
@@ -1365,7 +1365,9 @@ async def _roster_row(
     monkeypatch.setattr(agents_service, "list_credentials", saved)
     for module in (agents_service, catalogs_service):
         monkeypatch.setattr(
-            module, "credential_health", lambda ref: CredentialHealth.VALID
+            module,
+            "credential_health",
+            health or (lambda ref: CredentialHealth.VALID),
         )
     (row,) = await agents_service.list_agent_roster(
         Session(),
@@ -1476,7 +1478,224 @@ async def test_a_sign_in_stays_a_choice_beside_the_openrouter_keys(monkeypatch) 
         ("key_5", False),
         ("key_4", False),
     ]
-    assert row.satisfying_credential_id is None
+    # STA-1482: the default sign-in is the pick; no key is.
+    assert row.satisfying_credential_id == sign_in.credential_id
+
+
+def _xai_sign_in(**more):
+    """A saved xAI sign-in, default unless a case says otherwise."""
+    fields = {
+        "label": "xai_sign_in",
+        "provider": CredentialProvider.XAI,
+        "kind": CredentialKind.OAUTH_SUBSCRIPTION,
+        "is_default": True,
+    }
+    return _openrouter_key(1, **{**fields, **more})
+
+
+@pytest.mark.parametrize(
+    ("keys", "preferred_keys"),
+    [
+        ([_openrouter_key(4)], [("key_4", True)]),
+        (
+            [_openrouter_key(4), _openrouter_key(5)],
+            [("key_5", False), ("key_4", False)],
+        ),
+        (
+            [_openrouter_key(4, is_default=True), _openrouter_key(5)],
+            [("key_5", False), ("key_4", True)],
+        ),
+    ],
+    ids=["one key", "two keys", "two keys, one default"],
+)
+async def test_a_default_sign_in_wins_over_saved_openrouter_keys(
+    monkeypatch, keys, preferred_keys
+) -> None:
+    """STA-1482: a saved key was picked, or a pick asked, over the default sign-in."""
+    sign_in = _xai_sign_in()
+
+    row = await _roster_row(
+        monkeypatch, "grok-build", [sign_in, *keys], include_models=False
+    )
+
+    assert row.credential_provider is CredentialProvider.XAI
+    assert row.satisfying_credential_id == sign_in.credential_id
+    assert row.credential_choice_required is False
+    assert [(c.label, c.preferred) for c in row.credential_choices] == [
+        ("xai_sign_in", True),
+        *preferred_keys,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sign_ins", "keys", "picked", "asks"),
+    [
+        ([], [_openrouter_key(4)], 4, False),
+        ([], [_openrouter_key(4), _openrouter_key(5)], None, True),
+        (
+            [_xai_sign_in(revoked_at=datetime(2026, 9, 2, tzinfo=UTC))],
+            [_openrouter_key(4)],
+            4,
+            False,
+        ),
+        (
+            [
+                _xai_sign_in(is_default=False),
+                _openrouter_key(
+                    2,
+                    label="other_sign_in",
+                    provider=CredentialProvider.XAI,
+                    kind=CredentialKind.OAUTH_SUBSCRIPTION,
+                ),
+            ],
+            [_openrouter_key(4)],
+            4,
+            False,
+        ),
+        (
+            [_xai_sign_in(kind=CredentialKind.API_PROXY, label="xai_proxy")],
+            [_openrouter_key(4)],
+            4,
+            False,
+        ),
+    ],
+    ids=[
+        "no sign-in, one key",
+        "no sign-in, two keys",
+        "a revoked sign-in",
+        "two sign-ins, no default",
+        "a default CLI proxy is no sign-in",
+    ],
+)
+async def test_without_a_preferred_sign_in_the_openrouter_keys_still_lead(
+    monkeypatch, sign_ins, keys, picked, asks
+) -> None:
+    """STA-1482: only a sign-in the app would pick may move the row off the keys."""
+
+    def health(credential):
+        """Revoked rows are not runnable."""
+        return (
+            CredentialHealth.REVOKED
+            if credential.revoked_at
+            else CredentialHealth.VALID
+        )
+
+    row = await _roster_row(
+        monkeypatch,
+        "grok-build",
+        [*sign_ins, *keys],
+        health=health,
+        include_models=False,
+    )
+
+    assert row.credential_provider is CredentialProvider.OPENROUTER
+    assert row.satisfying_credential_id == (UUID(int=picked) if picked else None)
+    assert row.credential_choice_required is asks
+
+
+@pytest.mark.parametrize(
+    ("keys", "picked", "asks", "listed_keys"),
+    [
+        ([_openrouter_key(4)], 4, False, []),
+        ([_openrouter_key(4), _openrouter_key(5)], None, True, ["key_5", "key_4"]),
+        ([_openrouter_key(4, is_default=True), _openrouter_key(5)], 4, False, []),
+    ],
+    ids=["one key", "two keys", "two keys, one default"],
+)
+async def test_an_unmarked_sign_in_leaves_the_saved_keys_the_pick(
+    monkeypatch, keys, picked, asks, listed_keys
+) -> None:
+    """STA-1482: an upload is never marked default, and a sign-in's token goes into
+    the trial's machine, so only "Make default" puts it ahead of a key."""
+    row = await _roster_row(
+        monkeypatch,
+        "grok-build",
+        [_xai_sign_in(is_default=False), *keys],
+        include_models=False,
+    )
+
+    assert row.credential_provider is CredentialProvider.OPENROUTER
+    assert row.satisfying_credential_id == (UUID(int=picked) if picked else None)
+    assert row.credential_choice_required is asks
+    assert [(c.label, c.preferred) for c in row.credential_choices] == [
+        ("xai_sign_in", True),
+        *[(label, False) for label in listed_keys],
+    ]
+
+
+async def test_the_only_sign_in_is_the_pick_where_no_key_is_usable(monkeypatch) -> None:
+    """STA-1482: with nothing else to run on, the sign-in needs no mark."""
+    sign_in = _xai_sign_in(is_default=False)
+
+    def health(credential):
+        """The key has expired."""
+        return (
+            CredentialHealth.EXPIRED
+            if credential.provider is CredentialProvider.OPENROUTER
+            else CredentialHealth.VALID
+        )
+
+    row = await _roster_row(
+        monkeypatch,
+        "grok-build",
+        [sign_in, _openrouter_key(4)],
+        health=health,
+        include_models=False,
+    )
+
+    assert row.credential_provider is CredentialProvider.XAI
+    assert row.satisfying_credential_id == sign_in.credential_id
+    assert row.credential_choice_required is False
+
+
+async def test_the_preferred_key_beside_a_sign_in_comes_with_its_models(
+    monkeypatch,
+) -> None:
+    """STA-1482: a stored OpenRouter target is filled from the key that lists it."""
+
+    async def sign_in_list(selected, *, definition, **_):
+        """The sign-in's own stored list, which the database holds."""
+        return agents_service.AgentModelCatalogRead(
+            state=definition.model_catalog_state, choices=["xai/grok-4"]
+        )
+
+    monkeypatch.setattr(agents_service, "_native_catalog_for", sign_in_list)
+    keys = [_openrouter_key(4, is_default=True), _openrouter_key(5)]
+    listed = ["openrouter/openai/gpt-4.1"]
+
+    row = await _roster_row(monkeypatch, "grok-build", [_xai_sign_in(), *keys])
+
+    assert row.model_catalog.choices == ["xai/grok-4"]
+    assert [(c.label, c.model_catalog.choices) for c in row.credential_choices] == [
+        ("xai_sign_in", ["xai/grok-4"]),
+        ("key_5", []),
+        ("key_4", listed),
+    ]
+    named = await _roster_row(
+        monkeypatch,
+        "grok-build",
+        [_xai_sign_in(), *keys],
+        credential_ids=frozenset({keys[1].credential_id}),
+    )
+    assert [c.model_catalog.choices for c in named.credential_choices][1] == listed
+
+
+async def test_a_plugin_pick_with_a_sign_in_lists_no_openrouter_key(
+    monkeypatch,
+) -> None:
+    """STA-1482: the keys join a trial's sign-in only, never a saved plugin pick."""
+    sign_in = _xai_sign_in()
+
+    row = await _roster_row(
+        monkeypatch,
+        "grok-build",
+        [sign_in, _openrouter_key(4)],
+        plugin_picks=True,
+        include_models=False,
+    )
+
+    assert row.satisfying_credential_id == sign_in.credential_id
+    assert [c.label for c in row.credential_choices] == ["xai_sign_in"]
 
 
 async def test_a_plugin_read_still_offers_the_keys_of_a_harness_no_plugin_runs(

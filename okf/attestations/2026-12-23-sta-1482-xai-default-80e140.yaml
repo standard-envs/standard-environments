@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:42:57.426908Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-gate freshness passage against run-setup.tsx and harness-routing.ts on this branch. The rest of the note was not re-read."
+  details: "STA-1482: the launch-gate passage says a named OpenRouter model is filled from the default or only key and that several with no default ask."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:44:14.107650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
+  details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:44:14.107650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
+  details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:44:14.107650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
+  details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:44:14.107650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
+  details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T16:44:14.107650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for withSatisfyingCredential, runTargetRefusal, STA-1471 and grok-build sign-in or OpenRouter claims; no body passage is made wrong by this change. Not re-read otherwise."
+  details: "STA-1482: named through run-submission.md or the run-setup guide, which gained text about the credential Run setup picks for grok-build."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T17:14:15.474728Z"
+  kind: reread
+  status: pass
+  method: "Read lines 416-424 in full (line 423 holds the Run setup and STA-1471 sentences), every body sentence naming Grok, a preferred sign-in or a Run setup credential, and the new paragraph in run-setup.json. The rest of the note was not re-read."
+  details: "STA-1482: adds one sentence on the new Run setup paragraph run-setup-agent-grok-sign-in; no other sentence changes."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T19:38:01.557220Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Grok subscription section whole after round 2's edit, against agents.py and harness-routing.ts on this branch. The rest of the note was not re-read."
+  details: "STA-1482 round 2: only a sign-in marked default leads saved OpenRouter keys; an unmarked one is picked where no key is usable."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1482-xai-default"
+  at: "2026-12-23T19:38:05.847194Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited credential_choices passage after round 2's edit, against agents.py and test_agents_roster.py on this branch. The rest of the note was not re-read."
+  details: "STA-1482 round 2: a trial read picks a sign-in over saved OpenRouter keys only where it is marked default or no key is usable."

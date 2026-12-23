@@ -632,7 +632,9 @@ key the user picked (`asPicked`, PR 2707 r2), and it stores the selector's next 
 list proves that: an unreadable one gives its reason, and the smoke-only fallback says the list
 has not loaded (`routeLacksModelRefusal`, PR 2707 r2); with no list at all, the platform-funded gateway route is not offered to that caller (own keys may still route through the gateway), and a keyless pick is told the platform gateway is not available (PR 2707 r3). A launch checks no gateway list (`jobs.py` checks only that a registered provider qualifies the model), and Run claims no absence from a cut page either: a pick past it launches unless a live lookup confirms the gateway delisted it (`gatewayPickDelisted`, PR 2707 r1), and a keyless pick an own key lists is asked for that key (`missingOwnKeyProvider`), never told the gateway lacks it (PR 2707 r4). This holds on every lane, since Run refuses before submission. Both first fill a native target that names no credential
 with the roster's satisfying one (`withSatisfyingCredential`, 488), so a selection built
-before the roster could name one self-heals instead of being refused; the launcher
+before the roster could name one self-heals instead of being refused. A named OpenRouter
+model that the row's own credential does not run is filled from the default or only OpenRouter
+key instead (STA-1482); with several and no default, `runTargetRefusal` asks for one; the launcher
 derives the targets it hands the selector through the same fill, so listing discovery
 sees the credential too, and a target whose effective route is the gateway (a
 self-hosted alias) is left alone. The roster both launchers pass the gate comes from
