@@ -29,6 +29,7 @@ from ge_worker.metering import (
     JobUsageMeter,
     close_cloud_run,
     cloud_run_recorder,
+    plugin_run_attempt_key,
     record_cloud_run_start,
     record_missing_starts,
     record_start,
@@ -633,3 +634,25 @@ async def test_job_usage_meter_and_cloud_run_start_fail_open_on_db_error(caplog)
         await record_cloud_run_start(broken_sessions, "plugin_run:a1", NOW)  # type: ignore[arg-type]
     assert "ge-job-agent" in caplog.text
     assert "plugin_run:a1" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("execution", "key"),
+    [
+        (
+            "projects/p/locations/us-east1/jobs/ge-plugin-batch-abc",
+            "ge-plugin-batch-abc",
+        ),
+        ("ge-plugin-batch-abc", "ge-plugin-batch-abc"),
+        (
+            "projects/p/locations/us-east1/jobs/ge-plugin-run/executions/x-1",
+            "plugin_run:a1",
+        ),
+        (None, "plugin_run:a1"),
+    ],
+    ids=["batch-name", "batch-id", "cloud-run", "none"],
+)
+def test_a_batch_plugin_run_is_keyed_by_its_batch_job(execution, key) -> None:
+    """Batch labels its VM `batch-job-id` with the job's id, which bill lines match on,
+    as a trial's are; a Cloud Run execution keeps its run's key (PR 1773 review)."""
+    assert plugin_run_attempt_key("a1", execution) == key

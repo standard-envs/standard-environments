@@ -1654,7 +1654,8 @@ round reports discovered during staging rather than named at admission.
 
 The job is always called as the impersonated Batch worker account (`plugin_run_jobs`),
 which holds the executor role and `run.viewer` on it; the VM's own account holds neither,
-so the compute usage backfill reads the job's template through the same helper.
+so the usage rebuild of a build with a billing pass reads the job's template through the
+same helper.
 
 Task QA skill refinement uses this same workflow with a `refinement` target. Its
 execution instruction names the analysis ID; the candidate takes its distinct
@@ -1771,7 +1772,7 @@ views.
 The same reconcile's `activity_counts` step folds `activity_in_flight_deltas`
 and prunes 1 ms `activity_launch_buckets` past 30 days (one read, zero commits
 when idle). The `ge-billing` Cloud Run job imports the bill and prices the
-books. The Task QA close runs inside the finish guard so its secret is always deleted.
+books in a build that has a billing pass; since STA-1061 slice 1.10 this repository has none. The Task QA close runs inside the finish guard so its secret is always deleted.
 
 ## Run-ended events (2026-12-23)
 

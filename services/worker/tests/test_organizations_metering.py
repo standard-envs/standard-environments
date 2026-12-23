@@ -1,9 +1,9 @@
-"""Unit tests for `organization_id` across worker metering and allocation."""
+"""Unit tests for `organization_id` across worker metering."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,10 +11,8 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.dialects import postgresql
 
-from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose, JobSubmission
+from ge_api.db.tables import ComputeUsageAttempt, JobSubmission
 from ge_core.adapters.cloud_run_jobs import JobShape
-from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
-from ge_core.metering.usage import PLATFORM_COMPUTE_ACCOUNT, UsageSource
 from ge_core.ports.runner import LaunchRecord, RunHandle, RunStatus
 from ge_worker.metering import (
     JobUsageMeter,
@@ -22,8 +20,6 @@ from ge_worker.metering import (
     cloud_run_recorder,
     record_launch,
 )
-from ge_worker.usage_allocate import _Attempt
-from ge_worker.usage_backfill import backfill_analyses, backfill_jobs
 
 ORG_UUID = UUID("2a4e8c10-9b3d-4f6a-81c2-7d5e9f0a1b2c")
 ORG = str(ORG_UUID)
@@ -78,29 +74,6 @@ class _FakeMeterSession:
         """Record the executed SQLAlchemy statement."""
         self.executed.append(stmt)
         return MagicMock()
-
-
-def _attempt_row(
-    *, user_id: str | None = "alice", organization_id: str | None = ORG
-) -> ComputeUsageAttempt:
-    """Build an unsaved `ComputeUsageAttempt` ORM row for unit tests."""
-    return ComputeUsageAttempt(
-        attempt_id=uuid4(),
-        attempt_key="ge-job-agent",
-        source=UsageSource.LIVE,
-        user_id=user_id,
-        organization_id=organization_id,
-        feature="harbor_run",
-        lane="gcpbatch",
-        subject_kind="job",
-        subject_id=str(uuid4()),
-        machine_type="n2-standard-4",
-        region="us-east1",
-        provisioning_model="STANDARD",
-        cost_micros_per_second=Decimal("10000"),
-        charge_micros_per_second=Decimal("20000"),
-        started_at=NOW,
-    )
 
 
 async def test_record_launch_persists_organization_id() -> None:
@@ -248,115 +221,6 @@ async def test_launch_paths_forward_the_vms_public_address() -> None:
             )
 
     assert [launch.external_ip for launch in captured] == [True, True, False, False]
-
-
-def test_usage_allocate_attempt_account_uses_organization_or_fallback_or_platform() -> (
-    None
-):
-    """`_Attempt.account` picks `organization:<id>`, `user:<id>`, or platform."""
-    user_close = ComputeUsageClose(
-        attempt_id=uuid4(),
-        running_at=NOW,
-        ended_at=NOW + timedelta(seconds=60),
-        outcome=AttemptOutcome.COMPLETED,
-        payer=Payer.USER,
-        payer_rule_version=PAYER_RULE_VERSION,
-    )
-    platform_close = ComputeUsageClose(
-        attempt_id=uuid4(),
-        running_at=None,
-        ended_at=NOW,
-        outcome=AttemptOutcome.NEVER_STARTED,
-        payer=Payer.PLATFORM,
-        payer_rule_version=PAYER_RULE_VERSION,
-    )
-
-    assert _Attempt(
-        _attempt_row(user_id="alice", organization_id=ORG), user_close
-    ).account == (f"organization:{ORG}")
-    assert (
-        _Attempt(
-            _attempt_row(user_id="alice", organization_id=None), user_close
-        ).account
-        == "user:alice"
-    )
-    assert (
-        _Attempt(
-            _attempt_row(user_id="alice", organization_id=ORG), platform_close
-        ).account
-        == PLATFORM_COMPUTE_ACCOUNT
-    )
-    assert (
-        _Attempt(_attempt_row(user_id=None, organization_id=ORG), None).account
-        == PLATFORM_COMPUTE_ACCOUNT
-    )
-
-
-async def test_usage_backfill_forwards_organization_id_for_jobs_and_analyses() -> None:
-    """`backfill_jobs` and `backfill_analyses` copy `organization_id` onto `Launch`."""
-    captured: list[Launch] = []
-
-    async def capture(_session: object, launch: Launch, **_kw: object) -> None:
-        """Record each backfilled `Launch`."""
-        captured.append(launch)
-
-    job = SimpleNamespace(
-        job_id=uuid4(),
-        submitted_by="alice",
-        organization_id=ORG_UUID,
-        kind="harbor_run",
-        environment="gcpbatch",
-        status=RunStatus.SUCCEEDED,
-        failure_reason=None,
-        submitted_at=NOW,
-        finished_at=NOW + timedelta(seconds=60),
-        sandbox_machine_type="n2-standard-4",
-        sandbox_vcpus=4,
-        sandbox_memory_mib=16384,
-        sandbox_region="us-east1",
-        sandbox_provisioning_model="STANDARD",
-        sandbox_disk_gib=50,
-    )
-    phase = SimpleNamespace(
-        external_job_name="projects/p/locations/us-east1/jobs/ge-job-agent",
-        phase="agent",
-        machine_type="n2-standard-4",
-        created_at=NOW,
-        scheduled_at=NOW,
-        running_at=NOW,
-        ended_at=NOW + timedelta(seconds=60),
-        state="SUCCEEDED",
-    )
-    job_session = MagicMock()
-    job_result = MagicMock()
-    job_result.tuples.return_value = [(job, phase)]
-    job_session.execute = AsyncMock(return_value=job_result)
-
-    analysis = SimpleNamespace(
-        analysis_id=uuid4(),
-        submitted_by="alice",
-        organization_id=ORG_UUID,
-        producer="run-analysis@1.0.0",
-        status="ready",
-        execution="projects/p/locations/us-east1/jobs/ge-plugin-run/executions/e1",
-        started_at=NOW,
-        ended_at=NOW + timedelta(seconds=30),
-    )
-    analysis_session = MagicMock()
-    analysis_session.scalars = AsyncMock(return_value=[analysis])
-
-    with patch("ge_worker.usage_backfill._record", side_effect=capture):
-        assert await backfill_jobs(job_session, NOW - timedelta(days=1), NOW) == 1
-        assert (
-            await backfill_analyses(
-                analysis_session,
-                NOW - timedelta(days=1),
-                JobShape("ge-plugin-run", "us-east1", Decimal(2), 4096),
-            )
-            == 1
-        )
-
-    assert [launch.organization_id for launch in captured] == [ORG, ORG]
 
 
 async def test_plugin_run_launch_forwards_analysis_organization_id() -> None:

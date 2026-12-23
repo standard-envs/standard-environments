@@ -20,8 +20,6 @@ covers:
   - "services/api/src/ge_api/services/task_qa_commands.py"
   - "services/api/tests/test_task_qa_commands.py"
   - "services/api/migrations/versions/20261105_task_qa_commands.py"
-  - "services/worker/src/ge_worker/usage_backfill.py"
-  - "services/worker/tests/test_usage_backfill.py"
   - "services/api/src/ge_api/services/task_qa_prompt_discovery.py"
   - "services/api/src/ge_api/services/task_qa_prompt_types.py"
   - "services/api/src/ge_api/services/task_qa_prompt_reads.py"
@@ -447,7 +445,8 @@ and shutdown grace follow native start acceptance. The native turn cancels its
 interrupt subscription before checkpoint publication.
 
 A terminal session transition records `execution_ended_at`. A new generation clears that
-time and the previous generation's heartbeat. Task QA usage backfill requires execution
+time and the previous generation's heartbeat. The history rebuild of a build with a
+billing pass (none here since STA-1061 slice 1.10) requires execution
 or real broker activity; a terminal timestamp or pre-launch usage record alone is not
 runtime proof. It uses the current generation's recorded launch time when available and
 keeps the flagged session-creation fallback for legacy missing-attempt records. Terminal

@@ -7,7 +7,7 @@ adopted Batch job never records an attempt twice. Nothing here refuses a launch.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Container, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Container, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
@@ -21,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import (
     ComputeMonthClose,
     ComputeUsageActive,
-    ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageClose,
     ComputeUsageMeasurement,
@@ -46,9 +45,7 @@ from ge_core.metering.payer import AttemptOutcome
 from ge_core.metering.pricing import CLOUD_RUN_LANE
 from ge_core.metering.usage import (
     BILL_DAY,
-    AmountKind,
     month_of,
-    open_month,
 )
 from ge_core.ports.runner import LaunchRecord, PhaseEnding, RunStatus
 from ge_core.retry_policy import SystemErrorKind
@@ -57,46 +54,6 @@ logger = logging.getLogger(__name__)
 
 #: Why the runner re-created a phase's Batch job: its placement loop moved on.
 REPLACED_REASON = SystemErrorKind.CAPACITY_UNAVAILABLE.value
-
-
-def estimate_amount_row(
-    attempt_id: UUID,
-    *,
-    account: str,
-    cents: int,
-    started_at: datetime,
-    closed_months: Container[str],
-    price_ids: list[UUID] | None = None,
-) -> dict[str, Any]:
-    """One `estimate` row for `compute_usage_amounts`, booked to an open month."""
-    start_month = month_of(started_at.astimezone(BILL_DAY))
-    return {
-        "attempt_id": attempt_id,
-        "kind": AmountKind.ESTIMATE,
-        "account": account,
-        "cents": cents,
-        "booked_month": open_month(start_month, closed_months),
-        "price_ids": price_ids,
-    }
-
-
-async def insert_estimate_amounts(
-    session: AsyncSession, rows: Sequence[Mapping[str, Any]]
-) -> int:
-    """Insert `estimate` rows on the partial unique index; returns count inserted."""
-    if not rows:
-        return 0
-    added = await session.scalars(
-        pg_insert(ComputeUsageAmount)
-        .on_conflict_do_nothing(
-            index_elements=["attempt_id"],
-            index_where=sa.text("kind = 'estimate'"),
-        )
-        .returning(ComputeUsageAmount.amount_id),
-        list(rows),
-        execution_options={"render_nulls": True},
-    )
-    return len(added.all())
 
 
 async def load_closed_months(
@@ -649,7 +606,7 @@ def cloud_run_recorder(
         # A Batch VM goes under its job id (`plugin_run_attempt_key`).
         # Reviewed 2026-11-11 (PR 1773): `shape.job` is the bare id, and
         # rpartition keeps a name with no `/jobs/` whole, so both forms give
-        # one key (test_usage_backfill's keyed-by-its-batch-job params).
+        # one key (`test_a_batch_plugin_run_is_keyed_by_its_batch_job`).
         key = (
             plugin_run_attempt_key("", shape.job)
             if shape.lane and shape.lane != CLOUD_RUN_LANE
@@ -814,8 +771,6 @@ __all__ = [
     "JobUsageMeter",
     "Launch",
     "close_job_attempts",
-    "estimate_amount_row",
-    "insert_estimate_amounts",
     "load_closed_months",
     "record_close",
     "record_cloud_run_start",

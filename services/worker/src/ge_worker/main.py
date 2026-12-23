@@ -531,8 +531,6 @@ async def _consume(
 
 async def serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> None:
     """Bind admission and accounting before starting tasks for any queue scope."""
-    # Standalone `usage_backfill` stays public-only until STA-1049-PRIVATE's
-    # entrypoint binds its policy, per ADR-0062; `serve` covers worker tasks.
     with (
         admission_scope(options.get("launch_admission")),
         compute_accounting_scope(options.get("compute_accounting")),

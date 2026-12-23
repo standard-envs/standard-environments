@@ -69,5 +69,5 @@ the data, and the worker's database use is not tied to a user.
 ## Consequences
 
 Users see only what they are charged; our cost and the markup stay owner-only. Attempts priced
-after the fact from their stored shape (`write_estimates`) and the history backfill have no record
+after the fact from their stored shape and rebuilt history have no record
 of an address, so they price without it.

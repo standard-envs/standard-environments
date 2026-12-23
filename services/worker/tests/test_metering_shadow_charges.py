@@ -16,14 +16,13 @@ from sqlalchemy.dialects import postgresql
 from ge_api.db.tables import (
     ComputePrice,
     ComputeUsageAttempt,
-    ComputeUsageClose,
     JobSubmission,
 )
 from ge_api.services.compute_accounting import (
     PayerDecision,
     compute_accounting_scope,
 )
-from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
+from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.metering.usage import PriceSource, UsageSource
 from ge_core.ports.runner import RunStatus
 from ge_worker.metering import (
@@ -33,7 +32,6 @@ from ge_worker.metering import (
     record_close,
     record_launch,
 )
-from ge_worker.usage_allocate import write_estimates
 
 PG = postgresql.dialect()
 AUG = date(2026, 8, 1)
@@ -116,9 +114,6 @@ class _FakeSession:
     open_attempts_by_job: dict[str, list[ComputeUsageAttempt]] = field(
         default_factory=dict
     )
-    pending_rows: list[tuple[ComputeUsageAttempt, ComputeUsageClose]] = field(
-        default_factory=list
-    )
     closed_ids: set[UUID] = field(default_factory=set)
     inserts: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     bulk_inserts: list[tuple[str, str, list[dict[str, Any]]]] = field(
@@ -143,7 +138,7 @@ class _FakeSession:
         params: Any = None,
         execution_options: Any = None,
     ) -> Any:
-        """Capture inserts and serve pending attempt/close tuples for selects."""
+        """Capture inserts, and answer every select with no rows."""
         del execution_options
         sql, bound = self._compile(stmt)
         if sql.startswith("INSERT INTO "):
@@ -155,8 +150,6 @@ class _FakeSession:
             return _ExecuteResult([])
         self.selects.append(sql)
         self.select_params.append((sql, bound))
-        if "FROM compute_usage_attempts" in sql:
-            return _ExecuteResult(self.pending_rows)
         return _ExecuteResult([])
 
     async def scalar(self, stmt: Any) -> Any:
@@ -233,7 +226,7 @@ def _attempt_orm(
     gpu_type: str | None = None,
     gpu_count: int = 0,
 ) -> ComputeUsageAttempt:
-    """One recorded attempt ORM row ready for `record_close` or `write_estimates`."""
+    """One recorded attempt ORM row ready for `record_close`."""
     return ComputeUsageAttempt(
         attempt_id=uuid4(),
         attempt_key=attempt_key,
@@ -305,50 +298,6 @@ async def test_an_unbound_recorder_stores_the_facts_and_no_money() -> None:
     assert table == "compute_usage_closes"
     assert params["payer"] is Payer.USER
     assert closed.bulk_inserts == []
-
-
-async def test_write_estimates_prefers_stored_rate_and_backfills_legacy_attempts() -> (
-    None
-):
-    """Backfill uses a stored rate without reading prices, or prices legacy rows."""
-    rated = _attempt_orm(cost_rate=Decimal("10000"))
-    rated_close = ComputeUsageClose(
-        attempt_id=rated.attempt_id,
-        running_at=LAUNCH_AT,
-        ended_at=LAUNCH_AT + timedelta(seconds=30),
-        outcome=AttemptOutcome.COMPLETED,
-        payer=Payer.USER,
-        payer_rule_version=PAYER_RULE_VERSION,
-    )
-    rated_session = _FakeSession(pending_rows=[(rated, rated_close)])
-    assert await write_estimates(rated_session) == 1  # type: ignore[arg-type]
-    assert not any("compute_prices" in s for s in rated_session.selects)
-    sql, rows = _estimate_rows(rated_session)[0]
-    assert "ON CONFLICT (attempt_id) WHERE kind = 'estimate' DO NOTHING" in sql
-    assert rows[0]["cents"] == 60  # 30 s on Compute Engine -> 60 s minimum
-    assert rows[0]["price_ids"] is None
-
-    # Legacy attempt (no stored rate) with L4 GPU: 10,560 µ$/s * 60 s min = 63 cents.
-    legacy = _attempt_orm(cost_rate=None, gpu_type="L4", gpu_count=1)
-    legacy_close = ComputeUsageClose(
-        attempt_id=legacy.attempt_id,
-        running_at=LAUNCH_AT,
-        ended_at=LAUNCH_AT + timedelta(seconds=30),
-        outcome=AttemptOutcome.COMPLETED,
-        payer=Payer.USER,
-        payer_rule_version=PAYER_RULE_VERSION,
-    )
-    legacy_session = _FakeSession(
-        prices=BASE_PRICES, pending_rows=[(legacy, legacy_close)]
-    )
-    assert await write_estimates(legacy_session) == 1  # type: ignore[arg-type]
-    _, legacy_rows = _estimate_rows(legacy_session)[0]
-    assert legacy_rows[0]["cents"] == 63
-    assert legacy_rows[0]["price_ids"] == [
-        BASE_PRICES[0].price_id,
-        BASE_PRICES[1].price_id,
-        BASE_PRICES[3].price_id,
-    ]
 
 
 async def test_close_sweep_queries_closed_months_once() -> None:
@@ -611,54 +560,3 @@ async def test_record_launch_passes_rates_at_to_bound_policy() -> None:
     with_rates_at, plain = (params for _, _, params in session.inserts)
     assert with_rates_at["started_at"] == LAUNCH_AT
     assert plain["started_at"] == LAUNCH_AT
-
-
-async def test_write_estimates_preserves_compute_price_source_precedence() -> None:
-    """`write_estimates` keeps `p.source`: `catalog` wins over newer `bill_export`
-    rows while `bill_export` fills SKUs absent from the list."""
-    sep = date(2026, 9, 1)
-    mixed_prices = [
-        # Core & RAM in both sources: catalog ($0.72/$0.072 -> 1,120 µ$/s) must beat
-        # newer bill_export rows ($0.36/$0.036 -> 560 µ$/s).
-        _price_orm(
-            "N2 Instance Core running in Americas", "hour", "0.36", effective_from=sep
-        ),
-        _price_orm(
-            "N2 Instance Ram running in Americas",
-            "gibibyte hour",
-            "0.036",
-            effective_from=sep,
-        ),
-        _price_orm(
-            "N2 Instance Core running in Americas",
-            "hour",
-            "0.72",
-            source=PriceSource.CATALOG,
-        ),
-        _price_orm(
-            "N2 Instance Ram running in Americas",
-            "gibibyte hour",
-            "0.072",
-            source=PriceSource.CATALOG,
-        ),
-        # L4 GPU exists only in the bill ($36/h -> 10,000 µ$/s): the bill fills it.
-        _price_orm(
-            "Nvidia L4 GPU running in Americas", "hour", "36", effective_from=sep
-        ),
-    ]
-    legacy = _attempt_orm(cost_rate=None, gpu_type="L4", gpu_count=1)
-    legacy_close = ComputeUsageClose(
-        attempt_id=legacy.attempt_id,
-        running_at=LAUNCH_AT,
-        ended_at=LAUNCH_AT + timedelta(seconds=60),
-        outcome=AttemptOutcome.COMPLETED,
-        payer=Payer.USER,
-        payer_rule_version=PAYER_RULE_VERSION,
-    )
-    backfill_session = _FakeSession(
-        prices=mixed_prices, pending_rows=[(legacy, legacy_close)]
-    )
-    assert await write_estimates(backfill_session) == 1  # type: ignore[arg-type]
-    _, backfill_rows = _estimate_rows(backfill_session)[0]
-    # 11,120 µ$/s * 60 s = 66.72 c -> 67 cents (10,560 µ$/s would give 63 cents).
-    assert backfill_rows[0]["cents"] == 67
