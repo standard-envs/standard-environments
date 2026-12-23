@@ -2973,7 +2973,7 @@ class GcpBatchRunner:
         secret_id = secret_id_for(spec.job_id)
         await self._ensure_secret(
             secret_id,
-            payload.model_dump_json().encode(),
+            payload.stored(),
             runner_service_account=runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
@@ -3107,7 +3107,7 @@ class GcpBatchRunner:
         )
         await self._ensure_secret(
             secret_id,
-            payload.model_dump_json().encode(),
+            payload.stored(),
             runner_service_account=typed.runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )

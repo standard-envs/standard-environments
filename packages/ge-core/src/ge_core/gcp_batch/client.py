@@ -12,6 +12,7 @@ import contextlib
 import hmac
 import logging
 import re
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -24,6 +25,7 @@ from google.api_core.exceptions import AlreadyExists, NotFound
 from google.cloud import batch_v1, secretmanager
 
 from ge_core.gcp_batch.gpus import attached_shape, gpu_of, machine_of
+from ge_core.gcp_batch.manifest import COMPRESSED_PREFIX
 from ge_core.gcp_batch.metadata_guard import RUNNER_SLICE
 from ge_core.gcp_batch.transport import compute_rest_transport
 
@@ -661,7 +663,11 @@ def read_secret_version(version: str) -> str:
     client = secretmanager.SecretManagerServiceClient()
     try:
         response = client.access_secret_version(name=version)
-        return response.payload.data.decode("utf-8")
+        data = response.payload.data
+        # Only a plain team's payload is compressed (`SecretPayload.stored`).
+        if data.startswith(COMPRESSED_PREFIX):
+            data = zlib.decompress(data)
+        return data.decode("utf-8")
     finally:
         client.transport.close()
 

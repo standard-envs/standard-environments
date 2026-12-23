@@ -1,0 +1,28 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/team-plain-launch-runner"
+  at: "2026-12-23T22:48:07.053312Z"
+  kind: reread
+  status: pass
+  method: "Read the hosted team sections (wire format, image preparation, operator) and the new section against ports/runner.py (TeamRolePayload, JobSpec.plain_team), gcp_batch/manifest.py (SecretPayload), gcp_batch/client.py (read_secret_version), gcp_batch/runner.py (_build_spec, the operator gate in run_phase), adapters/gcp_batch_runner.py (submit) and adapters/local_runner.py (_render_config, _write_team_seats). The rest of the note was not re-read."
+  details: "New section: a team as an ordinary task."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/team-plain-launch-runner"
+  at: "2026-12-23T22:48:09.792864Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0080's hosted execution, wire format and implementation boundary, and ADR-0082's private seat transport and agent entry sections, against ports/runner.py, gcp_batch/manifest.py check_team and adapters/local_runner.py _write_team_seats. The other sections were not re-read."
+  details: "Both point to the new section for a team bound to a roster; ADR-0082 says who fills the key and the address there."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-plain-launch-runner"
+  at: "2026-12-23T22:48:09.792864Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0080's hosted execution, wire format and implementation boundary, and ADR-0082's private seat transport and agent entry sections, against ports/runner.py, gcp_batch/manifest.py check_team and adapters/local_runner.py _write_team_seats. The other sections were not re-read."
+  details: "Both point to the new section for a team bound to a roster; ADR-0082 says who fills the key and the address there."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/team-plain-launch-runner"
+  at: "2026-12-23T22:48:12.512618Z"
+  kind: reread
+  status: pass
+  method: "Read row TM-27 and its follow-up against gcp_batch/manifest.py (for_phase, stored), gcp_batch/client.py read_secret_version, gcp_batch/runner.py _build_spec and adapters/local_runner.py _write_team_seats. That the agents run as one user comes from the design of the private team class, not from code in this repository. The other rows were not re-read."
+  details: "New paragraph on the secret of a team that runs as an ordinary task."

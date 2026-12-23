@@ -1,25 +1,34 @@
 """A hosted team as one ordinary task: its secret, seats file, hosts and phases."""
 
 import json
+import random
 import stat
+import string
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 import yaml
+from google.cloud import secretmanager
 from pydantic import ValidationError
 
 from ge_core.adapters.gcp_batch_runner import GcpBatchRefused
 from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeModelRoute
 from ge_core.credentials.grok_session import GROK_ISSUER
 from ge_core.gcp_batch.manifest import (
+    SECRET_VERSION_ENV_NAME,
     BatchPhase,
     PhaseManifest,
     SecretPayload,
     manifest_object,
 )
-from ge_core.gcp_batch.runner import PhaseSetupError, _build_spec
+from ge_core.gcp_batch.runner import (
+    PhaseSetupError,
+    _build_spec,
+    _load_secret_from_env,
+)
 from ge_core.gcp_batch.testing import DIGEST, Harness
 from ge_core.harbor import provider_support as support
 from ge_core.models.credential import (
@@ -35,6 +44,7 @@ from ge_core.ports.runner import JobSpec, TeamRolePayload
 from ge_core.runner_code import CodeWheel, RunnerCode
 
 JOB = UUID(int=7)
+BASE64 = string.ascii_letters + string.digits + "-_"
 PROXY_URL = f"https://api.example.org/api/cli-proxy/{UUID(int=9)}"
 GATEWAY_URL = "https://gateway.example.org"
 KEY, LOGIN = CredentialKind.API_KEY, CredentialKind.OAUTH_SUBSCRIPTION
@@ -290,12 +300,58 @@ def _batch_spec(h: Harness, **kwargs: object) -> JobSpec:
 TEAM_WHEEL = "team_harness-0.4.0-py3-none-any.whl"
 
 
-async def test_batch_grades_a_team_on_a_second_machine(tmp_path: Path) -> None:
+def _read_on_the_vm(stored: bytes, monkeypatch: pytest.MonkeyPatch) -> SecretPayload:
+    """The payload a machine loads from these bytes in Secret Manager."""
+    version = SimpleNamespace(payload=SimpleNamespace(data=stored))
+    client = SimpleNamespace(
+        access_secret_version=lambda name: version,
+        transport=SimpleNamespace(close=lambda: None),
+    )
+    monkeypatch.setattr(secretmanager, "SecretManagerServiceClient", lambda: client)
+    payload = _load_secret_from_env({SECRET_VERSION_ENV_NAME: "versions/1"})
+    assert payload is not None
+    return payload
+
+
+async def test_eleven_logins_fit_one_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Secret Manager takes 65,536 bytes. A sign-in goes once per agent, compressed,
+    and the judge keeps both of the forms its own task may read."""
+    draw = random.Random(0)
+    texts = [_login("".join(draw.choices(BASE64, k=3900))) for _ in range(12)]
+    entry = _entry("codex", OPENAI, LOGIN, "gpt-5.6-sol")
+    logins = [env_for(OPENAI, LOGIN, text) for text in texts]
+    seats = {f"a{n}": {**entry, "credential": logins[n]} for n in range(11)}
+    h = _batch(tmp_path, TEAM_WHEEL)
+    changes = {"team_roles": _roles(seats), "judge_credential": logins[11]}
+    await h.runner.submit(_batch_spec(h).model_copy(update=changes))
+    [stored] = h.secrets.payloads.values()
+    assert len(stored) <= 65_536
+    secret = _read_on_the_vm(stored, monkeypatch)
+    assert secret.team_roles is not None and secret.judge_credential is not None
+    held = [secret.team_roles.seats[f"a{n}"].credential for n in range(11)]
+    assert [c.env for c in held if c] == [{"CODEX_AUTH_JSON": t} for t in texts[:11]]
+    assert secret.judge_credential.env == logins[11].env
+
+
+async def test_an_ordinary_secret_is_stored_as_it_was(tmp_path: Path) -> None:
+    """Only a team's secret is compressed, and an agent's sign-in keeps its copies."""
+    h = Harness(tmp_path)
+    login = env_for(OPENAI, LOGIN, _login("alone"))
+    await h.runner.submit(h.spec(JOB).model_copy(update={"credential": login}))
+    [stored] = h.secrets.payloads.values()
+    assert json.loads(stored)["credential"]["env"] == login.env
+
+
+async def test_batch_grades_a_team_on_a_second_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Both phases are ordinary, and only the first one's job holds the agents."""
     h = _batch(tmp_path, TEAM_WHEEL)
     await h.runner.submit(_batch_spec(h))
-    [raw] = h.secrets.payloads.values()
-    secret = SecretPayload.model_validate_json(raw)
+    [stored_secret] = h.secrets.payloads.values()
+    secret = _read_on_the_vm(stored_secret, monkeypatch)
     assert secret.team_roles == _roles(_seats())
     held = {}
     for phase in BatchPhase:

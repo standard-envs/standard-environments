@@ -1463,6 +1463,36 @@ retry and spend limits even if the failed attempt retained partial evidence.
 Zero retries leaves it failed. A standalone job has no group replacement.
 A duplicate terminal notice reads back the saved outcome.
 
+## A team as an ordinary task
+
+`TeamRolePayload` holds either an operator's contract digest or a `roster`, the
+launch's team in the form of `task.toml`'s `[metadata.team]`. A job with a roster
+(`JobSpec.plain_team`) runs and is graded as an ordinary task is, with manifest
+schema 1 and handle schema 9. The rules above for a descriptor or an operator do
+not apply to it. No launch builds such a job yet.
+
+- **When it is on.** `GcpBatchRunner.submit` takes the job when the release
+  carries a `team_harness-*` wheel. Without one it answers "hosted team
+  execution is not enabled", as it does for a hosted team with no operator.
+- **Grants.** The keys of `seats` are names from the roster. Each entry needs its
+  `run`. `picked` is true when the launch chose the agent's CLI in place of the
+  task's own command. The grading VM drops the agents' grants with the credential.
+- **The class.** `LocalHarborRunner` gives the job's one agent the import path
+  `team_harness.harbor:PlainTeam`, and the variable `TEAM_SEATS_FILE` names a
+  `0600` file on the runner's host. The file holds `team` (the roster) and `seats`
+  (`picked`, `name`, `model_name`, `kwargs` and `env` for each agent with a grant).
+- **Sign-ins.** The runner fills `{key}` and `{base_url}` for an agent behind the
+  gateway or a CLI proxy. A sign-in file goes in a folder of the agent's own,
+  since two agents on one CLI would write the same file name.
+- **Hosts.** Setup may reach the package hosts (`INSTALLER_HOSTS`) and every
+  agent's install hosts. The run may reach the model hosts of all agents. They
+  share one container, so each can reach the others' hosts.
+- **Secret size.** One secret holds every agent's sign-in, and Secret Manager
+  takes 65,536 bytes. `SecretPayload.for_phase` leaves out the base64 copy of a
+  Codex login, which only a verifier reads. `SecretPayload.stored` compresses the
+  payload with zlib, and `read_secret_version` expands it on the VM. All other
+  jobs' secrets are stored as before.
+
 ## Hosted team image preparation
 
 The API helper `jobs.hosted_team_images` takes a stored task, a hosted

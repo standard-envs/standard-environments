@@ -499,6 +499,12 @@ grant for every model seat, plus the judge's when it has one
 (`SecretPayload.for_phase`), so one such read can expose more credentials than
 a single-agent job's.
 
+[A team that runs as an ordinary task](two-vm-gcp-batch.md#a-team-as-an-ordinary-task)
+has the same kind of secret, compressed. Its agents share one container, and the
+runner hands all their sign-ins to the one class that starts them there. They run
+as the same user, so each agent can read the others' sign-ins. The grading VM reads the same
+secret and drops the agents' grants before it starts Harbor.
+
 A privileged task with control of a shared runner also has its CAS read and list
 access (`infra/gcpbatch/main.tf`, `runner_cas_reader`). That includes retained
 `se traces push` files and manifests under digest keys. The plugin-run account
