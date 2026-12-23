@@ -26,3 +26,10 @@
   status: pass
   method: "Read the team-cost and project_retained_job_metrics paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again. Checked the metered-run sentences against keep_gateway_source in results.py (ingest_job_result) and the at_least, gateway_cost and metered conditions in retained_job_metrics.py (project_retained_job_metrics). The section's other paragraphs and the rest of the note were not re-read this time."
   details: "A team job's whole gateway cost is kept over an equal Harbor sum, and an equal gateway reading becomes the job's cost (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T16:24:57.456426Z"
+  kind: reread
+  status: pass
+  method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades', rewritten in this change, against settled_cost, _project_team_run and project_retained_job_metrics in retained_job_metrics.py, ingest_trial_result and _backfill_replayed_usage in results.py, backfill_cost_metrics, with_known_trial_cost, parse_team_evidence and _worked in team_evidence.py, and task_history.read_attempt. The section's other paragraphs and the rest of the note were not re-read."
+  details: "One rule, settled_cost, now decides when a team trial's or run's cost is whole: the largest amount any source found, when a source that counted everything reports as much (STA-1077)."

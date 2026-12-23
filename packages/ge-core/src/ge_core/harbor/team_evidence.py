@@ -409,7 +409,7 @@ def parse_team_evidence(
     if total_usage is not None:
         total_usage = replace(
             total_usage,
-            covers_trial=bool(total_usage.requests)
+            covers_trial=bool(total_usage.requests and called)
             and total_usage.cost_usd is not None
             and total_usage.unpriced_requests == 0
             and worked | trajs.keys() <= called,

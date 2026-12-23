@@ -1278,6 +1278,7 @@ class _MockIngestSession:
                 harbor_step_costs=None,
                 harbor_step_count=0,
                 harbor_root_cost=None,
+                known_cost=None,
                 ledger_trial_id=tid if tid in self.costs else None,
             )
             return SimpleNamespace(one_or_none=lambda: prev)

@@ -785,3 +785,18 @@ def test_a_seat_that_worked_outside_the_hub_and_left_no_trace_is_missing(
     usage = parse_team_evidence(tmp_path, None).usage
     assert usage is not None
     assert (usage.covers_trial, usage.untraced_seats) == (not worked, int(worked))
+
+
+@pytest.mark.parametrize("caller", ["(unknown)", None], ids=["refused", "nobody"])
+def test_a_hub_total_that_names_no_seat_never_covers_a_trial(
+    tmp_path: Path, caller: str | None
+) -> None:
+    """With no other record of a seat, nothing shows that $0 is the whole cost."""
+    counted = {"requests": 3, "usd": 0.0, "unpriced": 0}
+    agents = {caller: counted} if caller else {}
+    _write_json(
+        tmp_path / "agent" / "hub" / "usage.json", {"total": counted, "agents": agents}
+    )
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert usage.covers_trial is False
