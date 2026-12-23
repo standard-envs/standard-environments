@@ -120,7 +120,8 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
   const [against, setAgainst] = useState<number | "nothing" | null>(null);
   const typed = useTypedComments(place.userId, place.roundId);
   const shown = data.versions.find((version) => version.version === picked) ?? newest;
-  const earlier = data.versions.filter((version) => version.version < shown.version);
+  // Only a version with text can be compared with; a kept-back one says why when it is shown.
+  const earlier = data.versions.filter((version) => version.version < shown.version && version.text !== null);
   const older = against === "nothing" ? undefined : (earlier.find((version) => version.version === against) ?? earlier.at(-1));
   const latest = shown === newest;
   let mode: CommentMode = "read";

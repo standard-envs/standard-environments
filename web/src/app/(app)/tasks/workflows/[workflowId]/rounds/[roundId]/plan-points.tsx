@@ -60,7 +60,6 @@ export function PlanPoints({
 
   return (
     <>
-      {older && older.text === null ? <p className="text-[11.5px] text-muted">{older.withheld}</p> : null}
       {comparison && comparison.changes.size === 0 && comparison.removed.length === 0 ? (
         <p className="text-[11.5px] text-muted">No text changes since version {older?.version}.</p>
       ) : null}

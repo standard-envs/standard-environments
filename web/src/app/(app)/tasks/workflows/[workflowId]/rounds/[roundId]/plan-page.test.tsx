@@ -405,6 +405,24 @@ it("says why a version has no text", async () => {
   expect(screen.queryByRole("button", { name: /^Comment/ })).not.toBeInTheDocument();
 });
 
+// Break: the plan on screen compared with a version nobody can read, so that version's reason reads as
+// the shown plan's, and nothing is marked.
+it("compares with the last version that can be read, not with a kept-back one", async () => {
+  const user = userEvent.setup();
+  const reason = "This version's text is kept back.";
+  app({ body: roundDoc({ texts: [planText("Old words."), "kept back", planText("New words.")], withheld: { 2: reason } }) });
+  renderPlan();
+
+  expect(within(await point("R2")).getByText("Changed")).toBeInTheDocument();
+  expect(within(await point("R2")).getByText("What version 1 said")).toBeInTheDocument();
+  expect(screen.queryByText(reason)).not.toBeInTheDocument();
+  const against = screen.getByRole("combobox", { name: "Compare with" });
+  expect(within(against).getAllByRole("option").map((option) => option.textContent)).toEqual(["Nothing", "Version 1"]);
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Show version" }), "2");
+  expect(screen.getByText(reason)).toBeInTheDocument();
+});
+
 // Break: a model's image link fetched, or a script or data link left clickable, or HTML run.
 it("fetches no image, links no script or data address and shows HTML as text", async () => {
   const text = [
