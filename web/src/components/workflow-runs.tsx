@@ -16,6 +16,9 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatWorkflowRunCostParts } from "@/lib/retained-metrics";
 import { formatRelative } from "@/lib/utils";
 
+import { hideable, HideOffLanes, LaneHeading } from "./workflow-lane-controls";
+import type { WorkflowRefinement } from "./workflow-refinement";
+
 /** How many runs one page asks for, matching the route's own default. */
 const PAGE_LIMIT = 50;
 
@@ -25,12 +28,15 @@ export function WorkflowRuns({
   userId,
   owned,
   onRuns,
+  refinement,
 }: {
   workflowId: string;
   userId: string;
   owned: boolean;
   /** Told how many runs the first page holds, so the row can drop "No uploads yet". */
   onRuns?: (count: number) => void;
+  /** What the refinement service holds of the workflow, where it is set up and has answered. */
+  refinement?: WorkflowRefinement | null;
 }) {
   const key = workflowKeys.runs(userId, workflowId);
   const list = useInfiniteQuery({
@@ -70,7 +76,19 @@ export function WorkflowRuns({
       readAtByRun.set(run.run_id, Math.max(readAtByRun.get(run.run_id) ?? 0, page.readAt));
     }
   }
-  if (runs.length === 0 && !list.isError) {
+  const records = refinement?.records;
+  const grouped = lanesOf(runs);
+  const ran = new Set(grouped.map((lane) => lane.name));
+  // A lane the service has a record of and no loaded run is listed after the rest.
+  const lanes = [
+    ...grouped,
+    ...(records?.lanes ?? []).filter((lane) => !ran.has(lane.name)).map((lane) => ({ name: lane.name, runs: [] })),
+  ];
+  const off = records && owned ? lanes.filter((lane) => hideable(lane, records)) : [];
+  const hideOff = owned && (records?.workflow?.hideOff ?? false);
+  // Nothing is hidden before the rounds are read: a plan waiting for review must stay in sight.
+  const shown = hideOff && records?.rounds ? lanes.filter((lane) => !off.includes(lane)) : lanes;
+  if (lanes.length === 0 && !list.isError) {
     return <p className="font-mono text-[11px] text-faint">No runs yet.</p>;
   }
   return (
@@ -83,9 +101,19 @@ export function WorkflowRuns({
           </button>
         </p>
       ) : null}
-      {lanesOf(runs).map((lane) => (
+      {hideOff || off.length > 0 ? (
+        <HideOffLanes workflowId={workflowId} userId={userId} hideOff={hideOff} count={off.length} />
+      ) : null}
+      {shown.length === 0 && off.length > 0 ? (
+        <p className="font-mono text-[11px] text-faint">Every lane is off: untick Hide to see them.</p>
+      ) : null}
+      {shown.map((lane) => (
         <section key={lane.name} aria-label={`${lane.name} lane`}>
-          <h4 className="font-mono text-[10.5px] text-muted">{lane.name}</h4>
+          {records ? (
+            <LaneHeading workflowId={workflowId} userId={userId} name={lane.name} records={records} owned={owned} />
+          ) : (
+            <h4 className="font-mono text-[10.5px] text-muted">{lane.name}</h4>
+          )}
           <ul className="space-y-1">
             {lane.runs.map((run) => (
               <WorkflowRunRow

@@ -1,0 +1,170 @@
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { Chip, type ChipProps } from "@/components/ui/chip";
+import {
+  isWorking,
+  recordsOf,
+  refinementKeys,
+  saveRefinementSetting,
+  switchLane,
+  type RefinementLane,
+  type WorkflowRecords,
+} from "@/data/refinement-client";
+
+import { counted, refusalOf } from "./workflow-refinement";
+
+/** A lane's status in its own color; an off lane has none, the switch says it. */
+const LANE_CHIPS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
+  no_runs: ["No runs yet", "neutral"],
+  skipped: ["Skipped", "neutral"],
+  saving: ["Being saved", "neutral"],
+  waiting: ["Waiting", "neutral"],
+  importing: ["Importing", "accent"],
+  working: ["Working", "accent"],
+  done: ["Done", "ok"],
+  failed: ["Failed", "err"],
+};
+
+/** The words of the local dashboard for how a lane's plan is grouped. */
+const GROUPING: Readonly<Record<string, string>> = { on: "Group", review: "Group after review", off: "Separate" };
+
+/** Whether "Hide the lanes that are off" leaves a lane out: it is off, and nothing of it runs or waits for its owner. */
+// Only the runs loaded so far are seen: a lane with an older one still going comes back once that page is loaded.
+export function hideable(
+  lane: { readonly name: string; readonly runs: readonly { readonly ended_at: string | null }[] },
+  records: WorkflowRecords,
+): boolean {
+  if (records.lanes.find((each) => each.name === lane.name)?.on) return false;
+  if (lane.runs.some((run) => run.ended_at === null)) return false;
+  return !(records.rounds ?? []).some(
+    (round) => round.lane === lane.name && (isWorking(round.status) || round.status === "plan_ready"),
+  );
+}
+
+/** What turning a lane on started, by the records the service answered that press with. */
+function started(records: WorkflowRecords, lane: string): string {
+  const working = new Set((records.rounds ?? []).filter((round) => isWorking(round.status)).map((round) => round.id));
+  const runs = (records.runs ?? []).filter((run) => run.lane === lane);
+  const starting = runs.find((run) => run.importing || (run.round !== null && working.has(run.round)));
+  if (starting) return `Starting on ${starting.name}.`;
+  const next = records.lanes.find((each) => each.name === lane)?.nextRun;
+  return runs.find((run) => run.name === next)?.waiting ?? "Nothing starts now. The next run that ends will.";
+}
+
+/** A lane's heading: its name, status and counts, and for the owner its grouping and On switch. */
+export function LaneHeading({ workflowId, userId, name, records, owned }: {
+  workflowId: string;
+  userId: string;
+  name: string;
+  records: WorkflowRecords;
+  owned: boolean;
+}) {
+  const record: RefinementLane | undefined = records.lanes.find((each) => each.name === name);
+  const client = useQueryClient();
+  const key = refinementKeys.workflow(userId, workflowId);
+  const flip = useMutation({
+    mutationFn: (on: boolean) => switchLane(workflowId, name, on),
+    /** The answer is the workflow as its read gives it, so it is what the page now holds. */
+    onSuccess: async (document) => {
+      await client.cancelQueries({ queryKey: key });
+      client.setQueryData(key, recordsOf([document], workflowId));
+    },
+  });
+  const group = useMutation({
+    mutationFn: (value: string) => saveRefinementSetting(workflowId, "group", value, name),
+    /** Stays "Saving…" until the workflow is read again. */
+    onSuccess: () => client.invalidateQueries({ queryKey: key }),
+  });
+  const on = record?.on ?? false;
+  const [label, tone] = record && record.status !== "off" ? (LANE_CHIPS[record.status] ?? [record.status, "neutral"]) : [];
+  // A lane the service has no record of has no buttons to offer, and its owner may still turn it on.
+  const switchable = owned && (!record || record.switchAction !== null);
+  const grouping = record?.groupAction;
+  const choices = grouping ? [...new Set([...grouping.choices, record.grouping])] : [];
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <h4 className="font-mono text-[10.5px] text-muted">{name}</h4>
+        {label ? <Chip tone={tone}>{label}</Chip> : null}
+        {record ? (
+          <span className="font-mono text-[10.5px] text-faint">
+            {counted(record.runs, "run")} · {record.open} not refined yet
+          </span>
+        ) : null}
+        <span className="ml-auto flex flex-wrap items-center gap-2 text-[12px]">
+          {owned && grouping ? (
+            <select
+              className="input text-[12px]"
+              aria-label="Grouping"
+              value={record.grouping}
+              disabled={group.isPending || !grouping.enabled}
+              onChange={(event) => {
+                // An earlier refusal is not about this change.
+                if (flip.isError) flip.reset();
+                group.mutate(event.target.value);
+              }}
+            >
+              {choices.map((choice) => (
+                <option key={choice} value={choice}>{GROUPING[choice] ?? choice}</option>
+              ))}
+            </select>
+          ) : record ? (
+            <span className="text-muted">{GROUPING[record.grouping] ?? record.grouping}</span>
+          ) : null}
+          {group.isPending ? <span className="text-muted">Saving…</span> : null}
+          {switchable ? (
+            <label className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={on}
+                disabled={flip.isPending || record?.switchAction?.enabled === false}
+                onChange={(event) => {
+                  if (group.isError) group.reset();
+                  flip.mutate(event.target.checked);
+                }}
+              />
+              {flip.isPending ? "Saving…" : "On"}
+            </label>
+          ) : (
+            <span className="text-muted">{on ? "On" : "Off"}</span>
+          )}
+        </span>
+      </div>
+      {flip.isSuccess && flip.variables && on ? (
+        <p className="text-[11px] text-muted">{started(recordsOf([flip.data], workflowId), name)}</p>
+      ) : null}
+      {owned && record?.switchAction?.whyNot ? <p className="text-[11px] text-faint">{record.switchAction.whyNot}</p> : null}
+      {owned && grouping?.whyNot ? <p className="text-[11px] text-faint">{grouping.whyNot}</p> : null}
+      {flip.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(flip.error)}</p> : null}
+      {group.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(group.error)}</p> : null}
+    </div>
+  );
+}
+
+/** The owner's "Hide the lanes that are off", saved for the workflow, with how many it hides. */
+export function HideOffLanes({ workflowId, userId, hideOff, count }: {
+  workflowId: string;
+  userId: string;
+  hideOff: boolean;
+  count: number;
+}) {
+  const client = useQueryClient();
+  const save = useMutation({
+    mutationFn: (hide: boolean) => saveRefinementSetting(workflowId, "hide_off", hide ? "on" : "off"),
+    /** Stays "Saving…" until the workflow is read again. */
+    onSuccess: () => client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) }),
+  });
+  const label = count === 0 ? "Hide the lanes that are off"
+    : count === 1 ? "Hide the 1 lane that is off" : `Hide the ${count} lanes that are off`;
+  return (
+    <div className="space-y-1">
+      <label className="flex items-center gap-1.5 text-[12px]">
+        <input type="checkbox" checked={hideOff} disabled={save.isPending} onChange={(event) => save.mutate(event.target.checked)} />
+        {save.isPending ? "Saving…" : label}
+      </label>
+      {save.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(save.error)}</p> : null}
+    </div>
+  );
+}

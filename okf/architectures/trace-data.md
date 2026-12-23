@@ -423,8 +423,17 @@ the service's documents as they came. A page of events is asked for by the id of
 it comes after (`before`) and a count (`limit`); one the service refuses answers 422. If
 the service fails, is slow or refuses anything else, all three answer 503 with one
 sentence, and the reason goes to the log; the list makes no further call. They answer 404
-while `GE_API_REFINEMENT_SERVICE_URL` is empty. No page calls them yet. The settings and
-the key are in [the runbook](../runbooks/refinement-service.md).
+while `GE_API_REFINEMENT_SERVICE_URL` is empty. The settings and the key are in
+[the runbook](../runbooks/refinement-service.md).
+
+Two routes press a button (STA-1393): `POST /refinement/workflows/{id}/switch` with a lane
+and `on`, and `POST /refinement/workflows/{id}/settings/{name}` with a value and, for a
+lane's own, the lane. Only a signed-in owner may: an API key, a workflow's own included,
+answers 403, and anyone else 404. A 409 or 422 of the service answers with its sentence, or
+one of the app's own where that holds a path, a stack trace or nothing; anything else but
+a 200 answers 503. After the call the app tells the open pages: `refinement:<id>` and one
+subject for each round the service's `X-Refinement-Changed` names, or the workflow's alone
+when no answer came.
 
 Creation and rename trim surrounding whitespace and reject an empty name.
 Sharing returns an empty 204 for an eligible recipient or an unknown account.
@@ -735,6 +744,15 @@ owner can link one, change it or unlink it; other readers see the names and no b
 connected repositories, then the files at the newest commit of the default branch
 (`GET /repo-sources/{id}/tree`), with a "Use folder" button on each folder. When GitHub
 cuts that list short, the picker says so and offers only the whole repository.
+
+The row also shows what the refinement service knows (STA-1393,
+`web/src/components/workflow-refinement.tsx`): the workflow's status and counts, and on
+each lane its status, counts, grouping and On switch. `web/src/data/refinement-client.ts`
+is the one place the service's records become front-end types. The list is read once for
+the page; each row then re-reads its own workflow on its `refinement:<id>` subject. Only
+the owner gets controls. "Hide the lanes that are off" keeps a lane with a run still
+going, a round still working or a plan waiting for review, and hides nothing before the
+rounds are read. While the service does not answer, no lane reads off and the runs stay.
 
 ## Live workflow runs (STA-1139)
 

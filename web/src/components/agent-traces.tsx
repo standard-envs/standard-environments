@@ -19,6 +19,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatRelative } from "@/lib/utils";
 
 import { TraceDropZone } from "./trace-drop-zone";
+import { RefinementNotice, useWorkflowRefinement, WorkflowRefinementLine } from "./workflow-refinement";
 import { WorkflowRepository } from "./workflow-repository";
 import { WorkflowRuns } from "./workflow-runs";
 
@@ -66,6 +67,7 @@ export function AgentTraces() {
         </p>
       ) : null}
       {folders.data ? <TraceDropZone folders={folders.data} userId={identity.userId} /> : null}
+      <RefinementNotice userId={identity.userId} />
       {folders.data?.length === 0 ? (
         <p className="px-4 py-3 font-mono text-[11px] text-faint">No trace folders yet.</p>
       ) : null}
@@ -89,11 +91,13 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
   // a folder's notice re-reads only that folder, and no incident has shown a caller with many folders.
   const detail = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolder(folder.folder_id, signal) });
   useLiveSubjects([liveSubject.traceFolder(folder.folder_id)], key);
+  const refinement = useWorkflowRefinement(folder.folder_id, userId, Boolean(detail.data?.refinement));
   // A deleted or unshared folder answers 404 before the list's re-read drops its row.
   if (detail.error instanceof DatasetRequestError && detail.error.status === 404) return null;
   return (
     <li aria-label={folder.name} className="px-4 py-3">
       <h3 className="mb-1.5 text-[13px] font-medium">{folder.name}</h3>
+      {refinement ? <WorkflowRefinementLine refinement={refinement} /> : null}
       {detail.isError ? (
         <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
           Could not load this folder.
@@ -119,6 +123,7 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
           userId={userId}
           owned={folder.owner_id === userId}
           onRuns={reportRuns}
+          refinement={refinement}
         />
       ) : null}
       {detail.data?.groups.length ? (

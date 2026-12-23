@@ -117,8 +117,8 @@ call then answers 503 until step 2 is done.
 
 ## When a page says "Refinement is unavailable"
 
-The API logs one line for each call that failed, with the owner's id and the reason. It
-never logs the address, a claim or the service's own text.
+The API logs one line for each call that failed, a button's press included, with the
+owner's id and the reason. It never logs the address, a claim or the service's own text.
 
 | The line ends with | What to look at |
 | -- | -- |

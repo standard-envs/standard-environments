@@ -1,14 +1,24 @@
-"""What the refinement service knows of the caller's workflows (ADR-0086), in calls no
-browser input can steer, and whose credentials its agents use, kept here (ADR-0092)."""
+"""What the refinement service knows of the caller's workflows and the buttons their
+owner presses (ADR-0086), each at an address and with headers its route builds itself,
+and whose credentials its agents use, kept here (ADR-0092)."""
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from pydantic import BaseModel, ConfigDict
 
-from ge_api.deps import CurrentUser, DbSession, Refinement, require_refinement
+from ge_api.deps import (
+    CurrentUser,
+    DbSession,
+    Refinement,
+    SessionUser,
+    require_refinement,
+)
+from ge_api.services.live_changes import notify_refinement
 from ge_api.services.refinement_claim import OwnedWorkflows, for_claims
 from ge_api.services.refinement_credentials import (
     CredentialChoiceWrite,
@@ -19,7 +29,11 @@ from ge_api.services.refinement_credentials import (
     save_choice,
 )
 from ge_api.services.refinement_roles import RefinementRefused
-from ge_api.services.traces import TraceNotFound, readable_workflow_owners
+from ge_api.services.traces import (
+    TraceNotFound,
+    readable_workflow_owners,
+    require_owned_folder,
+)
 
 router = APIRouter(
     prefix="/refinement",
@@ -146,3 +160,97 @@ async def put_workflow_credential(
         raise HTTPException(
             status.HTTP_409_CONFLICT, {"code": exc.code, "message": str(exc)}
         ) from exc
+
+
+class LaneSwitch(BaseModel):
+    """Which lane to turn on or off."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lane: str
+    on: bool
+
+
+class SettingValue(BaseModel):
+    """A setting's new value, of the workflow or of *lane*; empty text clears it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: int | str | dict[str, str] | None
+    lane: str | None = None
+
+
+#: One press: the service's action and its body, for the records it answers with.
+Press = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+async def _owner_press(
+    workflow_id: UUID,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> Press:
+    """The one way to press a button. It takes a signed-in browser, so every API key is
+    refused, a workflow's own included, and it takes the workflow's owner."""
+
+    async def tell(rounds: list[str]) -> None:
+        """Commit the notice, which is when it goes out."""
+        await notify_refinement(session, workflow_id, rounds=rounds)
+        await session.commit()
+
+    async def press(action: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Send one press for a workflow the caller owns, and tell its open pages."""
+        try:
+            await require_owned_folder(session, principal, workflow_id)
+        except TraceNotFound:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, "Workflow not found"
+            ) from None
+        # The folder's lock and the connection go back before the call. Two presses at
+        # once are safe: each sets one value, so the later one stands.
+        await session.commit()
+        return await refinement.write(
+            principal.user_id,
+            OwnedWorkflows(principal.user_id, (workflow_id,)),
+            f"/v1/workflows/{workflow_id}/{action}",
+            body,
+            tell,
+        )
+
+    return press
+
+
+OwnerPress = Annotated[Press, Depends(_owner_press)]
+
+
+#: A press the service refuses answers with its own sentence.
+_REFUSED: dict[int | str, dict[str, Any]] = {
+    409: {"description": "The service refuses this as things stand"}
+}
+
+
+@router.post(
+    "/workflows/{workflow_id}/switch",
+    response_model=dict[str, Any],
+    summary="Turn a lane's refinement on or off",
+    responses=_REFUSED,
+)
+async def switch_refinement_lane(sent: LaneSwitch, press: OwnerPress) -> dict[str, Any]:
+    """The workflow's records once the lane is switched."""
+    return await press("switch", sent.model_dump())
+
+
+@router.post(
+    "/workflows/{workflow_id}/settings/{name}",
+    response_model=dict[str, Any],
+    summary="Save one refinement setting of a workflow or lane",
+    responses=_REFUSED,
+)
+async def save_refinement_setting(
+    # A name the app need not know, and nothing that could name another address.
+    name: Annotated[str, Path(pattern=r"^[a-z_]+$")],
+    sent: SettingValue,
+    press: OwnerPress,
+) -> dict[str, Any]:
+    """The workflow's settings once saved."""
+    return await press(f"settings/{name}", sent.model_dump(exclude_unset=True))
