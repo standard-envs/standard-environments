@@ -217,7 +217,7 @@ it("returns the very chart it was given on a desktop card, before the card is me
 
 it("leaves a chart whose shape it does not know as it is", () => {
   const v = view();
-  const upright = CARDS.find((c) => c.id === "t-spread")!.upright!(v, { scope: "all", metric: "", tau: "0.5" }, (n, chars) => rowFit(n, PHONE, { ringed: false, chars }));
+  const upright = CARDS.find((c) => c.id === "t-rank")!.upright!(v, { scope: "all", metric: "wall_seconds", tau: "0.5" }, (n, chars) => rowFit(n, PHONE, { ringed: false, chars }));
   const ring = sectorPie(v, { axis: "domain", primaries: true, unlabelled: 0, terms: [{ key: "a", label: "A", tasks: 3, thin: false }], cells: [], marks: [], ranks: [], balanced: [] } as never, PHONE);
   for (const built of [upright, ring, card("c-frontier", v), card("k-diff", v), { h: 100, opt: {} }]) expect(narrowed(built, PHONE)).toBe(built);
 });

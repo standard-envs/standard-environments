@@ -1,5 +1,5 @@
 import { held, ranked, scopeIds, thinRow } from "./board-charts";
-import { bad, barUnit, coversHalf, fmt } from "./board-model";
+import { bad, barUnit, coversHalf, fmt, type Model } from "./board-model";
 import { empty, type Built, type Fit, type SectorAxis, type View } from "./chart-primitives";
 
 /** One term of a sector axis: its key, label, tasks and whether it is thin. */
@@ -13,9 +13,33 @@ const scoredOn = (axis: SectorAxis, config: string, term: string) => axis.cells.
 /** Whether *cell* covers at least half of the tasks its run group was scored on in that term, so its bar is drawn. */
 export const cellCovers = (axis: SectorAxis, cell: SectorAxis["cells"][number]) => coversHalf(cell.n_tasks, scoredOn(axis, cell.config, cell.term));
 
+/** The middle of *xs*, or the mean of the two middle ones, as the build's median is. */
+function median(xs: number[]): number {
+  const sorted = [...xs].sort((a, b) => a - b), half = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
+}
+
+/** *axis* with its cells of *metric* worked out from the task values of *full* as the build works out the ones it stores.
+    A term gets none when a value its stored figures count is missing, as one hidden from the reader is. */
+export function foldedAxis(full: Model, axis: SectorAxis, metric: string): SectorAxis {
+  const cells = axis.cells.filter((c) => c.key !== metric);
+  /** Run group *id*'s task means of *key* over *term*'s tasks. */
+  const means = (key: string, id: string, term: SectorTerm) => term.task_keys.flatMap((task) => full.cell(key, id, task)?.mean ?? []);
+  /** How many of the tasks run group *id*'s stored figure of *key* covers have no value here. */
+  const lost = (key: string, id: string) => (full.stored(key, id)?.n ?? 0) - full.cells(key, id).length;
+  // More of the measure gone than of reward is a loss no term's reward count would show.
+  if (full.ids.some((id) => lost(metric, id) > lost("reward", id))) return { ...axis, cells };
+  const middle = full.reg[metric]?.config_aggregate === "median";
+  return { ...axis, cells: [...cells, ...axis.terms.filter((term) => full.ids.every((id) => means("reward", id, term).length === scoredOn(axis, id, term.key)))
+    .flatMap((term) => full.ids.flatMap((id) => {
+      const xs = means(metric, id, term), mean = xs.reduce((sum, x) => sum + x, 0) / xs.length;
+      return xs.length ? [{ config: id, term: term.key, key: metric, value: middle ? median(xs) : mean, mean, n_tasks: xs.length, sd: null }] : [];
+    }))] };
+}
+
 /** *term*'s *metric* per run group in *scope* (the lineup or all) as upright bars sized by *fit*, from *axis*'s cells of that
-    measure, leaving out a run group with no cell, or the reason a thin term has none; a cell's tasks are given on hover. */
-export function termScores(v: View, axis: SectorAxis, term: SectorTerm, metric: string, scope: string, fit: Fit): Built {
+    measure, leaving out a run group with no cell, or the reason a thin term has none; hover gives a cell's tasks and *label*. */
+export function termScores(v: View, axis: SectorAxis, term: SectorTerm, metric: string, scope: string, fit: Fit, label?: string): Built {
   if (term.thin) return empty(v, `Only ${term.tasks} task${term.tasks === 1 ? "" : "s"}; a sector's scores need ${v.m.d.sectors!.gate.thin}`);
   const unit = barUnit(v.m, metric);
   const rows = scopeIds(v, scope).flatMap((id) => {
@@ -27,8 +51,12 @@ export function termScores(v: View, axis: SectorAxis, term: SectorTerm, metric: 
     return cell ? [{ config: id, value: cell.value ?? cell.mean, extra: [counted(metric, cell.n_tasks, term.tasks),
       ...(bad(cell.lo) ? [] : [["95% interval", `${fmt(unit, held(cell.lo))} to ${fmt(unit, held(cell.hi))}`]])] as [string, string][] }] : [];
   });
-  return ranked(v, rows, metric, { unit, upright: fit });
+  return ranked(v, rows, metric, { unit, upright: fit, label });
 }
+
+/** Whether the board's sector cells hold the registry's aggregate; a board stored before they did draws means there until its
+    rebuild (STA-1224). */
+export const storesAggregates = (v: View) => !!v.m.d.sectors?.axes.some((axis) => axis.cells.some((cell) => cell.value !== undefined));
 
 /** The All chip's bars: each run group's *metric* over the board in *scope*, by the registry's aggregate as a sector cell is,
     drawn as a term's bars are, with its tasks of the board's on hover. */
@@ -36,8 +64,8 @@ export function overallScores(v: View, metric: string, scope: string, fit: Fit):
   // `gate` comes with every `sectors`, so `of` is a number; with no rows, `ranked` gives the "No values recorded"
   // notice a term with no scores shows.
   const of = v.m.d.sectors?.gate.tasks;
-  // A board whose cells hold no `value` draws means on its terms, so All does too until the rebuild (STA-1224).
-  const rebuilt = v.m.d.sectors?.axes.some((axis) => axis.cells.some((cell) => cell.value !== undefined));
+  // All draws means wherever the board's terms do.
+  const rebuilt = storesAggregates(v);
   const rows = scopeIds(v, scope).flatMap((id) => {
     const r = v.m.row(metric, id);
     return r ? [{ config: id, value: rebuilt ? r.value : r.mean, extra: [counted(metric, r.n, of)] }] : thinRow(id, v.m.stored(metric, id)?.n, v.m.cfg[id].tasks);

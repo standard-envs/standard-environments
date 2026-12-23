@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState, type RefObject } from "react";
+import type { Model } from "./board-model";
 
 /** The box *el* scrolls up and down in, none when the window does; a frame that only scrolls sideways holds nothing taller than itself. */
 function scrollingBox(el: HTMLElement): HTMLElement | null {
@@ -27,8 +28,9 @@ export function useNearScreen(box: RefObject<HTMLElement | null>, ahead = 400): 
   return near;
 }
 
-/** How a card asks the drawn board for the parts loaded after its first view, and why they could not be read. */
-export const LaterValues = createContext<{ ask: () => void; error?: string }>({ ask: () => {} });
+/** How a card asks the drawn board for the parts loaded after its first view, why they could not be read, and the board
+    with its task *values* once they are here, for a card that drew its chart before them. */
+export const LaterValues = createContext<{ ask: () => void; error?: string; values?: Model }>({ ask: () => {} });
 
 /** How far ahead of the screen the values are asked for: at 1,000 px/s on the live page the line stood on screen for a median
     of 768 ms from 658 px ahead and not at all from 1,316 px (2026-12-23). In pixels, so a taller window asks no further ahead. */

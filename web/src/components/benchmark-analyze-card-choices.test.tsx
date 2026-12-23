@@ -22,10 +22,9 @@ function firstTokenRead(p90 = true) {
   return read;
 }
 
-/** The Time and speed section's By task card once the board has drawn it. */
+/** Time and speed's By task card once the board has drawn it. */
 async function byTask() {
-  const section = await screen.findByRole("region", { name: "Time and speed" });
-  return within(within(section).getByRole("heading", { name: /^By task/ }).closest("article")!);
+  return within((await screen.findByRole("heading", { name: /^Time and speed by task/ })).closest("article")!);
 }
 
 /** The By task card's pressed controls, its table's task search and its chart's task, as a viewer sees them. */
@@ -147,7 +146,7 @@ async function pickInChart(read = firstTokenRead()) {
 }
 
 /** The By task card's article as drawn now. */
-const byTaskArticle = () => within(screen.getByRole("region", { name: "Time and speed" })).getByRole("heading", { name: /^By task/ }).closest("article")!;
+const byTaskArticle = () => screen.getByRole("heading", { name: /^Time and speed by task/ }).closest("article")!;
 
 it("opens By task's chart on its opening task with no search after the same return, as either could name a task now hidden", async () => {
   const { replica, pages, first, chosen } = await pickInChart();

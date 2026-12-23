@@ -100,8 +100,8 @@ const opens = (query: unknown) => waitFor(() => listenerOf(query));
 /** Every card by its sector and title, as text. */
 const cards = () => Object.fromEntries([...document.querySelectorAll("article")].map((card) =>
   [`${card.closest("section")?.id ?? "fold"} ${card.querySelector("h3")!.firstChild!.textContent}`, card.textContent]));
-/** The By task card of *sector*. */
-const byTask = (sector = "Time and speed") => within(screen.getByRole("region", { name: sector })).getByRole("heading", { name: /^By task/ }).closest("article")!;
+/** Time and speed's By task card. */
+const byTask = () => screen.getByRole("heading", { name: /^Time and speed by task/ }).closest("article")!;
 /** Open the page on its first view alone. */
 async function openView(paths = serve(), first = VIEW, worth = false) {
   const client = fresh();
@@ -131,7 +131,7 @@ it("draws every other card from the first view as from the whole board, and open
   const before = await wholeCards();
   await openView();
   const now = cards(), waiting = Object.keys(now).filter((name) => Object.values(LOADING).some((text) => now[name]!.endsWith(text)));
-  expect(waiting.sort()).toEqual(["analyze-time By task", "fold Tools called"]);
+  expect(waiting.sort()).toEqual(["fold Time and speed by task", "fold Tools called"]);
   expect(Object.keys(now)).toEqual(Object.keys(before));
   for (const name of Object.keys(now)) if (!waiting.includes(name)) expect(now[name], name).toBe(before[name]);
   expect(opened("values")).toBe(false);
@@ -139,7 +139,7 @@ it("draws every other card from the first view as from the whole board, and open
 
 it("shows only the loading line in a waiting card: no measure, chart, note or figure", async () => {
   await openView();
-  expect(byTask().textContent).toBe(`By task${LOADING.By}`);
+  expect(byTask().textContent).toBe(`Time and speed by task${LOADING.By}`);
   expect(within(byTask()).queryAllByRole("button")).toEqual([]);
 });
 
@@ -170,7 +170,7 @@ it.each([
   const at = LATER.findIndex(({ part }) => part.startsWith(prefix));
   await deliver(values, LATER.map((p, i) => (i === at ? { ...p, digest: "f".repeat(64) } : p)));
   await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS - 500); });
-  expect(byTask().textContent).toBe(`By task${LOADING.By}`);
+  expect(byTask().textContent).toBe(`Time and speed by task${LOADING.By}`);
   expect(paths).not.toContain("board");
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
@@ -249,7 +249,7 @@ it("hides the board when the values' REST read is refused", async () => {
 it("reads a board stored before first views whole, with no loading line and no values read", async () => {
   const paths = serve();
   const drawn = await wholeCards();
-  expect(drawn["analyze-time By task"]).not.toContain(LOADING.By);
+  expect(drawn["fold Time and speed by task"]).not.toContain(LOADING.By);
   expect(paths).toEqual(["status"]);
   expect(opened("values")).toBe(false);
 });
