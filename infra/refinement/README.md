@@ -50,11 +50,15 @@ each one, or, once that is agreed, pass it in `-v left_open=<name>,<name>`.
 It accepts two starting states only: a new database, or exactly what an earlier run made.
 `check_roles.sql` lists that state: what each role may do, every membership to and from it, who owns
 the database, its schemas and the function, every grant on them, any other right these roles were
-given, and what the database holds outside people's own schemas. `public` must be empty. Whatever a
-person's schema holds must belong to that person, with no right to it for anyone else. On any
+given, and what the database holds outside people's own schemas. `public` must be empty. On any
 difference the script changes nothing and names each line that is unexpected or missing. Undo those
 lines and run it again. If roles with these names are left from something else, remove them all first.
 After its own changes it compares once more, and undoes them if anything differs.
+
+Whatever a person's schema holds must belong to that person, with no right to it for anyone else. The
+schema alone doesn't keep others out: `pg_stats` shows them a granted table's values, and a sequence
+or large object answers to its number. Only everyone's right to use a function or type may stay.
+Postgres gives it to each new one, and asks for the schema's right first.
 
 If the first run names something that nobody here made, in `public` or anywhere else, Cloud SQL may
 have put it there. Don't remove it. Find out what it is and who may use it; if it is harmless, add its

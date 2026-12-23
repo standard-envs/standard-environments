@@ -57,11 +57,8 @@ BEGIN
     UNION ALL SELECT format('%s: %s to %s, by %s%s', object, privilege_type, e.name, g.name,
         CASE WHEN is_grantable THEN ', who may pass it on' END)
       FROM acl, aclexplode(items) x JOIN who e ON e.oid = x.grantee JOIN who g ON g.oid = x.grantor
-    -- Everything in a person's schema belongs to that person, and only the owner has a right to it, whatever
-    -- its kind. The schema alone doesn't keep others out: pg_stats shows them a granted table's values, and a
-    -- sequence or large object answers to its number. Left out: everyone's right to use a function or type,
-    -- which Postgres gives to each new one and which nobody can use without the schema's; and the owner of
-    -- what Postgres itself makes as part of something else, such as a range type's functions.
+    -- Everything of a person's, whatever its kind, belongs to that person, and only its owner has a right to it.
+    -- Left out: everyone's right to a function or type (README.md), and the owner of parts Postgres itself makes.
     UNION ALL SELECT format('%s %s does not belong to %s', i.type, i.identity, person)
       FROM theirs, pg_identify_object(class, id, 0) i
      WHERE sub = 0 AND NOT EXISTS (SELECT FROM pg_shdepend
