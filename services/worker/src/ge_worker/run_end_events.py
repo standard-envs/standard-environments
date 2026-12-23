@@ -48,7 +48,8 @@ _ERRORS = {
     422: "not_understood",
     503: "try_later",
 }
-#: The service read the event and will never take it as it is.
+#: The service read the event and will never take it as it is. Not 404: that is no such
+#: path, never an unknown workflow, so the owner's later events would fail as well.
 _FINAL = (409, 422)
 
 
@@ -142,9 +143,8 @@ class RunEndEvents:
         self._sessions = sessions
         self._send = send
         self._clock = clock
-        #: Failures in a row by owner; a new worker starts at the first wait again. Not
-        #: the row's `attempts`: those count the early tries that new events cause too,
-        #: so a busy owner's wait would grow by days. The wait itself is in the row.
+        #: Failures in a row by owner, from 0 in a new worker (ADR-0093 decision 7). Not
+        #: the row's `attempts`, which count the early tries that new events cause too.
         self._failures: dict[str, int] = {}
         self._sending: dict[str, asyncio.Task[None]] = {}
 
