@@ -3160,7 +3160,7 @@ reading, a previous gateway cost with no partial marker, and the trials' sum whe
 and has a total can be the whole cost. Otherwise the job keeps the amount under
 `_ge_partial_trial_cost`: `run_group_retries._retained_group_spend` still counts it against the retry
 limit while pages read it as partial. Harbor's sum is left out when it copies the seats' token-price
-estimates (`copied_harness_estimate_cost`), and so is a previous cost that does, unless the gateway
+estimates (`copied_row_cost`), and so is a previous cost that does, unless the gateway
 metered it. A gateway reading of $0.00 is left out too, because the gateway logs $0 for a call it has no
 price for; a self-hosted trial stores its metered $0 itself, and the trials' sum carries it. A previous
 gateway cost of $0.00, which a run that lost its result keeps, is no total while a trial has no cost.
@@ -3170,6 +3170,9 @@ every trial was read, a gateway reading also counts as a reported cost, and Harb
 `_backfill_replayed_usage` makes the summary of a trial stored without one when its receipt is replayed,
 and leaves the row's cost as it is. For a team trial, `_beside_row_cost` weighs the traces, the hub's
 amount and the row's cost by the same rule, and a seat that worked and left no trace counts as unpriced.
+The row's cost is left out when `copied_row_cost` says it copies the estimates, as for a run, and a
+gateway $0.00 is no total, except for a self-hosted trial, whose metered cost stands whatever its traces
+say.
 The summary is whole only when the row's cost is the whole cost too, because pages then show that cost
 as the total. The job's summary follows the same rule, and takes a stored gateway total as whole only
 when its trials know of no more.

@@ -54,3 +54,10 @@
   status: pass
   method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against ingest_trial_result in results.py (the silent-seat count when files are withheld, copied_previous_partial, the known amount), and project_retained_job_metrics, _project_team_run and copied_harness_estimate_cost in retained_job_metrics.py. The section's other paragraphs and the rest of the note were not re-read."
   details: "A run's previous cost gets the checks a fresh one gets: a copy of the seats' estimates and a gateway zero beside a trial with no cost are left out. A replay without the trial's files still counts a silent seat (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T21:11:31.891782Z"
+  kind: reread
+  status: pass
+  method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against _beside_row_cost and _backfill_replayed_usage in results.py, and copied_row_cost and project_retained_job_metrics in retained_job_metrics.py. The section's other paragraphs and the rest of the note were not re-read."
+  details: "One check, copied_row_cost, now says whether a stored cost copies the seats' estimates, for a run and for the usage backfill. In that backfill a self-hosted trial keeps its metered cost, and a whole cost of zero counts as a total (STA-1077)."

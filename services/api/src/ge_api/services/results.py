@@ -204,6 +204,7 @@ from ge_api.services.retained_job_metrics import (
 from ge_api.services.retained_job_metrics import (
     PARTIAL_TRIAL_COST_KEY,
     copied_harness_estimate_cost,
+    copied_row_cost,
     harbor_inventory_matches,
     project_retained_job_metrics,
     settled_cost,
@@ -1338,6 +1339,7 @@ def _beside_row_cost(
     is no recorded cost when *copied* from estimates."""
     hub = hub or TeamUsageSummary()
     traced = summary or {}
+    # Not Harbor's sum: a row without a summary holds it, unless it copies estimates.
     most, _, whole = settled_cost(
         (
             atif_number(traced, "known_cost_usd"),
@@ -1347,14 +1349,14 @@ def _beside_row_cost(
         (hub.cost_usd, None, hub.covers_trial),
         (None if copied else row_cost, None, metered),
     )
-    if not most:
+    if most is None:
         return summary
     # Pages show the row's cost as the total once the summary says every seat is priced.
     row = (row_cost, None, not copied)
     held = row_cost is None or settled_cost(row, (most, None, False))[2]
     if summary is not None and whole and held:
         return with_measured_trial_cost(summary, most)
-    return with_known_trial_cost(summary, most)
+    return with_known_trial_cost(summary, most) if most else summary
 
 
 async def _backfill_replayed_usage(
@@ -1400,13 +1402,19 @@ async def _backfill_replayed_usage(
             catalog_cache=catalog_cache,
             provider=trial.model_provider,
         )
-        if team:
+        cost, source = trial.cost_usd, trial.cost_measurement_source
+        metered = source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        self_hosted = trial.model_provider == SELF_HOSTED_MODEL_PREFIX
+        if team and self_hosted and metered and cost is not None:
+            # As at ingest: its harness only guesses a price.
+            summary = with_measured_trial_cost(retained, cost)
+        elif team:
             summary = _beside_row_cost(
                 summary,
-                trial.cost_usd,
-                copied=copied_harness_estimate_cost(trial.cost_usd, [candidate], 1),
-                metered=trial.cost_measurement_source
-                is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+                cost,
+                copied=copied_row_cost(cost, source, [candidate], 1),
+                # The gateway also logs $0 for a call it has no price for.
+                metered=metered and bool(cost),
                 hub=hub,
             )
         owned: dict[str, Any] = {RETAINED_METRICS_KEY: summary}
@@ -1483,6 +1491,13 @@ async def _backfill_replayed_usage(
             reported_cost, candidates, job.n_total_trials or 0
         )
     )
+    if team_run := _any_team_trial(candidates):
+        copied_estimate = copied_row_cost(
+            job.cost_usd,
+            job.cost_measurement_source,
+            candidates,
+            job.n_total_trials or 0,
+        )
     if (
         job.cost_usd is not None
         and job.cost_usd > 0
@@ -1490,7 +1505,7 @@ async def _backfill_replayed_usage(
         and not job.harbor_payload.get(PARTIAL_TRIAL_COST_KEY)
         # A team's stored sum may miss seats, so its trials' coverage decides.
         and (
-            not _any_team_trial(candidates)
+            not team_run
             or settled_cost(
                 (
                     job.cost_usd,
@@ -1503,7 +1518,7 @@ async def _backfill_replayed_usage(
         )
     ):
         summary = with_recorded_job_cost(summary, job.cost_usd)
-    elif _any_team_trial(candidates):
+    elif team_run:
         summary = _beside_row_cost(summary, job.cost_usd, copied=copied_estimate)
     if summary is not None:
         await patch_payload(session, job, {RETAINED_METRICS_KEY: summary})
@@ -3304,7 +3319,9 @@ async def ingest_trial_result(
         if preserve_previous_cost:
             cost, cost_source = previous_trial_cost, previous_trial_source
     if harness == TEAM_HARNESS:
-        # Before the stored amount below: a run stores no small part the first time.
+        # Review finding shown invalid: this comes before the stored amount below on
+        # purpose. A run keeps a cost it stored; one it never stored stays out, since a
+        # retry would count that small part, not its estimate, and could spend more.
         context.team_costs[trial_id] = cost if cost is not None else team_known
         if previous_trial is not None and not (self_hosted or copied_previous_estimate):
             # A replay with fewer files still knows what an earlier one read, and one

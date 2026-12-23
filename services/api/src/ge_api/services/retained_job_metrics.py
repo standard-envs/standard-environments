@@ -130,6 +130,20 @@ def copied_harness_estimate_cost(
     )
 
 
+def copied_row_cost(
+    cost: float | None,
+    source: CostMeasurementSource | None,
+    candidates: Sequence[_TrialCandidate],
+    expected: int,
+) -> bool:
+    """Whether a cost read from *source* copies the harness's estimates: never one the
+    gateway charged, though it may equal them."""
+    return (
+        source is not CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        and copied_harness_estimate_cost(cost, candidates, expected)
+    )
+
+
 def _harbor_cost_evidence(
     record: Mapping[str, Any], retained: Mapping[str, Any] | None
 ) -> tuple[float | None, bool]:
@@ -314,6 +328,9 @@ async def _project_team_run(
         summary = with_recorded_job_cost(summary, cost)
     elif cost:
         summary = with_known_trial_cost(summary, cost)
+    # Review finding shown invalid: an earlier read's partial marker is never left here.
+    # `ingest_job_result`, the only caller, has just written the whole payload anew from
+    # Harbor's result, without any `_ge_*` key.
     owned = {RETAINED_METRICS_KEY: summary, PARTIAL_TRIAL_COST_KEY: partial or None}
     values: dict[str, Any] = {
         "cost_usd": cost if whole or partial else None,
@@ -384,8 +401,11 @@ async def project_retained_job_metrics(
         # A sum that copies the seats' token-price estimates is not a recorded cost, nor
         # is one stored before, unless the gateway charged it.
         copied, stored_copy = (
-            copied_harness_estimate_cost(cost, trial_candidates, expected_trials)
-            for cost in (reported_cost, None if previous_metered else previous_cost)
+            copied_row_cost(cost, source, trial_candidates, expected_trials)
+            for cost, source in (
+                (reported_cost, CostMeasurementSource.HARBOR_CONTEXT),
+                (previous_cost, previous_source),
+            )
         )
         await _project_team_run(
             session,
