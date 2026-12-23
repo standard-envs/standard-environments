@@ -687,6 +687,25 @@ def test_a_setup_list_without_a_github_companion_is_the_same_run(companion):
     assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) == expected
 
 
+def test_a_run_recorded_before_iojs_joined_matches_one_recorded_now():
+    """A list stored without iojs.org and the runner's current one give one result."""
+    from ge_core.harbor.harness_hosts import harness_hosts
+
+    stored = _payload("claude_code_byo_oauth")
+    assert {"iojs.org"}.isdisjoint(
+        stored["config"]["environment"]["extra_allowed_hosts"]
+    )
+    now = deepcopy(stored)
+    now["config"]["environment"]["extra_allowed_hosts"] = list(
+        harness_hosts("claude-code").setup
+    )
+    assert {"iojs.org"} <= {*now["config"]["environment"]["extra_allowed_hosts"]}
+
+    expected = _own_sign_in(stored, CredentialProvider.ANTHROPIC)
+    assert expected is not None
+    assert _own_sign_in(now, CredentialProvider.ANTHROPIC) == expected
+
+
 def test_a_setup_list_in_another_order_is_the_same_run():
     """A list recorded before a companion row reordered the runner's hosts resolves."""
     payload = _payload("claude_code_byo_oauth")
