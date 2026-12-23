@@ -85,7 +85,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
   const userId = identity.userId;
   // The viewer a mint must name: the server's scope fields, compared with the verified page's.
   const scope = viewerScope(identity);
-  // Invitations store their email in lower case.
+  // No query here reads it. A build whose queries sync invitations matches them by it, and they store it in lower case.
   // Review findings left as is. It cannot arrive late and restart the client: the server sends it with `userId`. Dropping the match
   // because `users.email` may differ would list other people's invitations, in a build whose queries sync them.
   const email = identity.email?.toLowerCase();

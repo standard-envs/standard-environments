@@ -36,7 +36,7 @@ function shownRows<T>(replica: T | undefined, rest: { isSuccess: boolean; isFetc
   return applyPending(base, held.length && fresh === undefined ? [...held, ...writes] : writes);
 }
 
-/** The page's organizations from the replica: the viewer's own member row decides the role, and no query here syncs invitations. */
+/** The page's organizations from the replica: the viewer's own member row decides the role. No invitations, as REST here lists none. */
 export function billingFromZero(
   usable: readonly ZeroBillingOrganization[],
   viewerId: string,

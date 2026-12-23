@@ -50,6 +50,7 @@ test('core schema tables, relationships and keyed queries have unique names and 
   }
 });
 
+// Review finding (name the queries that left) shown invalid: `composeQueries` throws when core holds a name a build adds.
 test('the public build declares no table, relationship or query of its own beyond core', /** A build that replaces the extension files then adds all of what it has. */ () => {
   const core = composeSchema();
   assert.deepEqual(Object.keys(schema.tables).sort(), Object.keys(core.tables).sort());
