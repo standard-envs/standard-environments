@@ -19,3 +19,10 @@
   status: pass
   method: "Read the 'Hosted team-harness evidence, rubric revisions, and withheld grades' section in full again. Checked its team-cost paragraphs against _worked and parse_team_evidence in team_evidence.py, ingest_trial_result in results.py, backfill_cost_metrics in cost_metrics_backfill.py and the harness's lifecycle record (team-harness ead3b14, harbor/agent.py). Its other paragraphs were read but not checked against code, and the rest of the note was not re-read."
   details: "A seat that worked outside the hub and left no trace keeps a team trial's cost partial, the hub's amount counts toward the known cost, and the cost backfill skips such a trial (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T15:02:04.501855Z"
+  kind: reread
+  status: pass
+  method: "Read the team-cost and project_retained_job_metrics paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again. Checked the metered-run sentences against keep_gateway_source in results.py (ingest_job_result) and the at_least, gateway_cost and metered conditions in retained_job_metrics.py (project_retained_job_metrics). The section's other paragraphs and the rest of the note were not re-read this time."
+  details: "A team job's whole gateway cost is kept over an equal Harbor sum, and an equal gateway reading becomes the job's cost (STA-1077)."
