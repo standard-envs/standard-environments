@@ -81,3 +81,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both for team, the moved roster and proxy helpers, TEAM_CLI and wire; the two wire protocol hits concern gateway admission, which did not change. The notes were not read in full."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:52:15.324604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for runner image, operator image, distinct and digest. runner_images.py gained a comment only, so no stated behavior changed. The note was not read in full."

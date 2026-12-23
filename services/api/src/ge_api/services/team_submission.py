@@ -862,6 +862,9 @@ async def _freeze_task(
     trusted = task.state is not ReviewState.ACCEPTED and _trusted_runtime(
         task, await _require_generated_validation(context.session, [task], storage)
     )
+    # Review finding (a job held on an image publish loses its approved images) shown
+    # invalid: `_admission_images` gives a source-built package no local references, so
+    # it is never held, and a package with no source build is refused here anyway.
     await hosted_team_images(
         storage,
         task,

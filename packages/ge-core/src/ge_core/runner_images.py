@@ -241,6 +241,9 @@ def installed_team_operator(batch: Any) -> InstalledTeamOperator | None:
     try:
         operator = InstalledTeamOperator.model_validate(raw)
         runner = getattr(batch, "runner_image", None)
+        # Review finding (check a runner tag's digest here too) not taken: launch pins
+        # the tag and `TeamOperatorBinding` refuses the operator's digest, and CLAUDE.md
+        # Code 14 adds no second check for a misconfigured deployment.
         if (
             runner
             and "@" in runner
