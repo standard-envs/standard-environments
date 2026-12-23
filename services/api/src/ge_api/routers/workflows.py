@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
-from typing import Annotated, Any
+from collections.abc import AsyncIterator, Iterator
+from pathlib import PurePosixPath
+from typing import Annotated, Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -15,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import iterate_in_threadpool
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import TraceFolder
@@ -29,6 +31,11 @@ from ge_api.deps import (
 )
 from ge_api.services import trace_ingest, trace_reads
 from ge_api.services.api_keys import key_opens_workflow
+from ge_api.services.local_transfer import (
+    PAYMENT_REQUIRED,
+    LocalTransfer,
+    paid_download,
+)
 from ge_api.services.repo_sources import RepoSourceNotFound
 from ge_api.services.task_qa_commands import command_listener_available
 from ge_api.services.trace_ingest import (
@@ -44,6 +51,7 @@ from ge_api.services.trace_reads import (
     WorkflowSessionRead,
 )
 from ge_api.services.traces import TraceNotFound
+from ge_api.services.transfer_metering import MeteredStreamingResponse
 from ge_api.services.trial_stream import (
     open_trial_stream_wakes,
     reauthenticate_stream,
@@ -54,7 +62,8 @@ from ge_api.services.workflow_repositories import (
     link_workflow_repository,
     unlink_workflow_repository,
 )
-from ge_core.live_relay import LiveRelayReader
+from ge_core.gcp_batch.objects import NamedObjectMissing, WorkflowSaveStore
+from ge_core.live_relay import LiveRelayReader, workflow_run_prefix
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES
 from ge_core.ports.identity import Principal
 
@@ -357,6 +366,74 @@ async def get_workflow_run(
         )
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
+
+
+def _saved_file_path(path: str) -> bool:
+    """Accept the manifest or one canonical ATIF path within this run."""
+    if path == "run.json":
+        return True
+    parts = PurePosixPath(path).parts
+    return (
+        len(parts) == 3
+        and parts[0] == "atif"
+        and str(PurePosixPath(path)) == path
+        and all(part not in {".", ".."} for part in parts)
+        and "\\" not in path
+        and "\x00" not in path
+    )
+
+
+@router.get(
+    "/{workflow_id}/runs/{run_id}/files/{path:path}",
+    response_class=StreamingResponse,
+    responses={402: PAYMENT_REQUIRED},
+    summary="Download a file from an ended workflow run",
+)
+async def download_workflow_run_file(
+    workflow_id: UUID,
+    run_id: UUID,
+    path: str,
+    principal: CurrentUser,
+    session: DbSession,
+    store: WorkflowTraceStore,
+) -> StreamingResponse:
+    """Stream run.json or an ATIF file in the run's folder to an authorized reader."""
+    try:
+        run = await trace_reads.resolve_saved_run(
+            session, principal, workflow_id, run_id
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
+    if run.ended_at is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "run has not ended")
+    if not _saved_file_path(path):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")
+    transfer = await paid_download(
+        session, principal.user_id, LocalTransfer.WORKFLOW_DOWNLOAD, run_id
+    )
+    prefix = workflow_run_prefix(run.owner_id, workflow_id, run.lane, run.folder)
+    await session.commit()
+    await session.close()
+    try:
+        handle = await asyncio.to_thread(
+            cast(WorkflowSaveStore, store).open_read, prefix + path
+        )
+    except NamedObjectMissing as exc:
+        if path == "run.json":
+            raise HTTPException(status.HTTP_409_CONFLICT, "run not saved") from exc
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file") from exc
+
+    def chunks() -> Iterator[bytes]:
+        """Read and close the file without blocking the event loop."""
+        with handle:
+            yield from iter(lambda: handle.read(1024 * 1024), b"")
+
+    return MeteredStreamingResponse(
+        iterate_in_threadpool(chunks()),
+        transfer=transfer,
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "private, no-store", "Vary": "X-Dev-User"},
+    )
 
 
 @router.get(

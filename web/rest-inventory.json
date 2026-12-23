@@ -493,6 +493,7 @@
     {"method":"DELETE","path":"/workflows/{workflow_id}/repository","tag":"workflows","summary":"Unlink the caller's workflow from its repository","kind":"write","files":["src/data/workflow-runs-client.ts"]},
     {"method":"GET","path":"/workflows/{workflow_id}/runs","tag":"workflows","summary":"List a workflow's live runs, newest start first","kind":"page-read","files":["src/data/workflow-runs-client.ts"]},
     {"method":"GET","path":"/workflows/{workflow_id}/runs/{run_id}","tag":"workflows","summary":"Read one live workflow run and its sessions","kind":"page-read","files":["src/data/workflow-runs-client.ts"]},
+    {"method":"GET","path":"/workflows/{workflow_id}/runs/{run_id}/files/{path}","tag":"workflows","summary":"Download a file from an ended workflow run","kind":"file-or-stream","files":["src/data/workflow-runs-client.ts"]},
     {"method":"GET","path":"/workflows/{workflow_id}/sessions/{session_id}/stream","tag":"workflows","summary":"Stream live ATIF steps and state for one workflow session","kind":"file-or-stream","files":["src/data/workflow-runs-client.ts"]}
   ],
   "unresolved": [

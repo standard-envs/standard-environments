@@ -265,6 +265,28 @@ def status() -> None:
 
 
 @app.command()
+def pull(
+    run_id: str,
+    root: Annotated[
+        Path, typer.Option(help="Directory to receive the saved run.")
+    ] = Path("."),
+) -> None:
+    """Download a finished run into its lane and dated folder."""
+    from ge_cli._workflow_pull import pull_run
+
+    try:
+        _, workflow_id = _connection()
+        run_id = str(UUID(run_id))
+        url, _ = _workflow_endpoint(workflow_id)
+        key = state.key_path(workflow_id).read_text().strip()
+        destination = pull_run(f"{url}/runs/{run_id}/files", key, root)
+    except (ValueError, OSError, httpx.HTTPError, httpx.InvalidURL) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Saved run: {destination}")
+
+
+@app.command()
 def done() -> None:
     """End the named run, or this project's most recently sent run."""
     try:

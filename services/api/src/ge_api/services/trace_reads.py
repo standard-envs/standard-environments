@@ -94,6 +94,36 @@ class ResolvedWorkflowSessionStream:
         return f"{run}live/"
 
 
+@dataclass(frozen=True, slots=True)
+class ResolvedSavedRun:
+    """An authorized run's private folder and current end state."""
+
+    owner_id: str
+    lane: str
+    folder: str
+    ended_at: datetime | None
+
+
+async def resolve_saved_run(
+    session: AsyncSession, principal: Principal, workflow_id: UUID, run_id: UUID
+) -> ResolvedSavedRun:
+    """Resolve a run only after applying the live workflow reader rule."""
+    await _require_workflow_read(session, principal, workflow_id)
+    row = (
+        await session.execute(
+            sa.select(
+                TraceFolder.owner_id, TraceRun.lane, TraceRun.folder, TraceRun.ended_at
+            )
+            .select_from(TraceRun)
+            .join(TraceFolder, TraceFolder.folder_id == TraceRun.workflow_id)
+            .where(TraceRun.workflow_id == workflow_id, TraceRun.run_id == run_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise TraceNotFound
+    return ResolvedSavedRun(*row)
+
+
 def _run_read(
     run: TraceRun,
     session_count: int,

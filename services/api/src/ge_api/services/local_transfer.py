@@ -34,6 +34,7 @@ class LocalTransfer(Enum):
     TASK_PULL = ("task_pull", "task")
     HARNESS_PULL = ("harness_pull", "harness_version")
     MCP_PULL = ("mcp_pull", "mcp_server")
+    WORKFLOW_DOWNLOAD = ("artifact_download", "upload_session")
     TRIAL_DOWNLOAD = ("artifact_download", "trial")
     CONVERSATION_DOWNLOAD = ("artifact_download", "attempt")
     TASK_PUSH = ("task_push", "task")
