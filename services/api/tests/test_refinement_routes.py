@@ -30,7 +30,7 @@ from ge_api.testing import test_database_url as database_url
 from ge_core.ports.identity import Principal, Role
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
-WORKFLOW, ADMINS_WORKFLOW, EVENT = UUID(int=1), UUID(int=2), UUID(int=3)
+WORKFLOW, ADMINS_WORKFLOW = UUID(int=1), UUID(int=2)
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 SHAREE = Principal(user_id="sharee", role=Role.CONTRIBUTOR)
 STRANGER = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
@@ -39,11 +39,9 @@ SERVICE_URL = "https://refinement.example.com"
 AUDIENCE = "https://audience.example.com"
 GOOGLES_TOKEN = "token-from-google"
 UNAVAILABLE = "Refinement is unavailable. Try again later."
-NO_SUCH_PAGE = "This page of events can't be opened. Go back to the newest events."
 ROUTES = {
     "/refinement/workflows": "/v1/workflows",
     f"/refinement/workflows/{WORKFLOW}": f"/v1/workflows/{WORKFLOW}",
-    f"/refinement/workflows/{WORKFLOW}/events": f"/v1/workflows/{WORKFLOW}/events",
     f"/refinement/workflows/{WORKFLOW}/settings": f"/v1/workflows/{WORKFLOW}/settings",
 }
 ONE = f"/refinement/workflows/{WORKFLOW}"
@@ -526,7 +524,7 @@ async def test_a_wrong_signing_key_is_unavailable_and_names_the_setting(
     assert world.calls == []
 
 
-@pytest.mark.parametrize("path", ROUTES, ids=ROUTES.values())
+@pytest.mark.parametrize("path", [*ROUTES, f"{ONE}/events"])
 async def test_without_an_address_the_routes_are_not_there(
     world: World, path: str
 ) -> None:
@@ -544,55 +542,6 @@ async def test_the_database_connection_goes_back_before_the_call(
     """Break: calling inside the transaction, so a slow service uses up the pool."""
     await world.get(OWNER, path)
     assert world.store.log == ["read", "commit", "call"]
-
-
-async def test_a_page_of_events_is_asked_for_by_its_event_and_count(
-    world: World,
-) -> None:
-    """Break: the event or the count left out, so every page is the first."""
-    answer = await world.get(
-        OWNER, f"{ONE}/events", params={"before": str(EVENT), "limit": 20}
-    )
-    (call,) = world.calls
-    assert answer.status_code == 200
-    assert call.url.path == f"/v1/workflows/{WORKFLOW}/events"
-    assert dict(call.url.params) == {"before": str(EVENT), "limit": "20"}
-
-
-@pytest.mark.parametrize(
-    "asked",
-    [
-        {"before": "nonsense"},
-        {"before": "a&limit=9/../../admin#x"},
-        {"limit": "0"},
-        {"limit": "many"},
-        {"limit": "9" * 4000},
-    ],
-    ids=["no id", "another path", "none", "no number", "too large for Postgres"],
-)
-async def test_a_page_that_cannot_exist_is_refused_without_a_call(
-    world: World, asked: dict[str, str]
-) -> None:
-    """Break: the values taken as any text or any number, and passed on."""
-    answer = await world.get(OWNER, f"{ONE}/events", params=asked)
-    assert (answer.status_code, world.calls) == (422, [])
-
-
-@pytest.mark.parametrize(
-    ("said", "told"), [(400, 422), (422, 422), (404, 503), (500, 503)]
-)
-async def test_a_page_the_service_refuses_is_not_an_outage(
-    world: World, caplog: pytest.LogCaptureFixture, said: int, told: int
-) -> None:
-    """Break: a refused page told as "unavailable" with an error line, which alerts the
-    operator, or an outage told as a wrong page."""
-    world.answer = _says(said, "private words")
-    answer = await world.get(OWNER, f"{ONE}/events", params={"before": str(EVENT)})
-    if told == 503:
-        _assert_unavailable(answer, caplog, f"status {said}")
-        return
-    assert (answer.status_code, answer.json()) == (told, {"detail": NO_SUCH_PAGE})
-    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
 async def test_an_address_that_is_not_one_is_unavailable(

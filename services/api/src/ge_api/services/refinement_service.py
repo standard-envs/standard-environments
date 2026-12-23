@@ -20,7 +20,6 @@ from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 logger = logging.getLogger(__name__)
 
 UNAVAILABLE = "Refinement is unavailable. Try again later."
-NO_SUCH_PAGE = "This page of events can't be opened. Go back to the newest events."
 #: For Google's token, then for the call, as `LiteLlmProxyClient` gives each of its two
 #: to the app's other private service.
 STEP_SECONDS = 10.0
@@ -63,14 +62,13 @@ class RefinementService:
         viewer_id: str,
         workflows: OwnedWorkflows,
         path: str,
-        params: dict[str, str | int] | None = None,
+        params: dict[str, str | int | list[str]] | None = None,
     ) -> dict[str, Any]:
-        """The records at *path* that *viewer_id* may see of *workflows*, 422 when the
-        service refuses the page *params* ask for, or 503; why goes to the log, without
-        the address, the claim or the service's own text."""
+        """The records at *path* that *viewer_id* may see of *workflows*, or 503; why
+        goes to the log, without the address, the claim or the service's own text."""
         try:
             headers = await self._headers(viewer_id, workflows)
-            return await self._get(path, params, headers)
+            return _records(await self._call("GET", path, headers, params=params))
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc) from None
 
@@ -142,19 +140,6 @@ class RefinementService:
                 raise _NoAnswer(f"Google's token: {type(exc).__name__}") from None
             headers["X-Serverless-Authorization"] = f"Bearer {token}"
         return headers
-
-    async def _get(
-        self, path: str, params: dict[str, str | int] | None, headers: dict[str, str]
-    ) -> dict[str, Any]:
-        """The JSON object at *path*; a redirect is an answer like any other refusal."""
-        reply = await self._call("GET", path, headers, params=params)
-        # Only for a page someone asked for: with no *params*, a 400 is the app's fault.
-        if params and reply.status_code in (
-            httpx.codes.BAD_REQUEST,
-            httpx.codes.UNPROCESSABLE_ENTITY,
-        ):
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, NO_SUCH_PAGE)
-        return _records(reply)
 
     async def _call(
         self, method: str, path: str, headers: dict[str, str], **sent: Any

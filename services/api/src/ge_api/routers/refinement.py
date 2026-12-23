@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
+from pydantic import AwareDatetime, BaseModel, ConfigDict, StrictInt, StrictStr
 
 from ge_api.deps import (
     CurrentUser,
@@ -33,6 +33,12 @@ from ge_api.services.traces import (
     TraceNotFound,
     readable_workflow_owners,
     require_owned_folder,
+)
+from ge_api.services.workflow_events import (
+    EventOutcome,
+    EventSearch,
+    WorkflowEventsRead,
+    read_events,
 )
 
 router = APIRouter(
@@ -122,27 +128,23 @@ async def get_refinement_settings(
 
 @router.get(
     "/workflows/{workflow_id}/events",
-    response_model=dict[str, Any],
-    summary="One workflow's refinement events, newest first",
+    summary="One workflow's run-ended events and what came of each, newest first",
 )
 async def list_refinement_events(
-    workflow_id: UUID,
     workflow: OneWorkflow,
     principal: CurrentUser,
+    session: DbSession,
     refinement: Refinement,
     before: UUID | None = None,
-    limit: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
-) -> dict[str, Any]:
-    """A page of the service's events: those older than the event *before*, as many as
-    the service chooses when *limit* is absent."""
-    # `limit` is any count Postgres takes, not a limit of ours.
-    asked = {"before": str(before) if before else None, "limit": limit}
-    return await refinement.read(
-        principal.user_id,
-        workflow,
-        f"/v1/workflows/{workflow_id}/events",
-        {name: value for name, value in asked.items() if value is not None},
-    )
+    run: str = "",
+    outcome: EventOutcome | None = None,
+    since: Annotated[AwareDatetime | None, Query(alias="from")] = None,
+    until: Annotated[AwareDatetime | None, Query(alias="to")] = None,
+) -> WorkflowEventsRead:
+    """Up to 50 events older than the event *before*: those of runs with *run* in their
+    lane or name, with that *outcome*, `from` one time on and before another."""
+    search = EventSearch(before, run, outcome, since, until)
+    return await read_events(session, refinement, principal.user_id, workflow, search)
 
 
 @router.get(

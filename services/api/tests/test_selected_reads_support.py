@@ -198,6 +198,8 @@ def test_passes_raises_on_two_rows_of_one_table() -> None:
         (DocRevision.parent_id.is_distinct_from(GUIDE), [LIVE, DRAFT]),
         (DocRevision.parent_id != OTHER, [LONE]),
         (sa.func.lower(DocRevision.slug) == sa.func.lower("OLD"), [LIVE]),
+        (DocRevision.slug.icontains("L", autoescape=True), [LIVE, LONE]),
+        (DocRevision.slug.icontains("l_", autoescape=True), []),
         (
             sa.not_((DocRevision.parent_id == OTHER) & (DocRevision.position == 2)),
             [LIVE, LONE],
@@ -209,8 +211,8 @@ def test_passes_raises_on_two_rows_of_one_table() -> None:
     ],
 )
 def test_a_filter_keeps_the_rows_sql_would(condition: Any, kept: list[UUID]) -> None:
-    """AND and OR groups, null-safe equality, `lower()`, and NULL in a comparison, a
-    negated group or a list."""
+    """AND and OR groups, null-safe equality, `lower()`, text in any case with no
+    wildcard, and NULL in a comparison, a negated group or a list."""
     rows = selected_rows(sa.select(DocRevision.id).where(condition), STORED)
 
     assert rows == [(revision_id,) for revision_id in kept]
@@ -607,6 +609,7 @@ def test_distinct_on_keeps_the_first_row_of_each_key_in_the_order_asked() -> Non
         sa.select(DocRevision.page_id).group_by(DocRevision.page_id),
         sa.select(DocRevision.page_id).having(DocRevision.position == 2),
         sa.select(DocRevision).where(sa.func.upper(DocRevision.slug) == "OLD"),
+        sa.select(DocRevision).where(DocRevision.slug.icontains("l_")),
         sa.select(DocRevision).where(sa.exists().where(DocPage.id == GUIDE)),
         sa.select(DocRevision).where(
             sa.exists().where(DocPage.revision_id == DocRevision.id).correlate(None)
@@ -779,6 +782,7 @@ def test_distinct_on_keeps_the_first_row_of_each_key_in_the_order_asked() -> Non
         "group by",
         "having",
         "unknown function",
+        "contains without autoescape",
         "uncorrelated exists",
         "exists correlate none",
         "exists correlate excluding outer",
