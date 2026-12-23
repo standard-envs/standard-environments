@@ -62,6 +62,7 @@ covers:
   - "services/api/tests/repo_import_pointer_support.py"
   - "services/api/tests/test_repo_imports_pointer_ownership.py"
   - "services/api/tests/test_repo_import_pointers_query.py"
+  - "services/api/tests/test_repo_import_package_secrets.py"
   - "services/worker/src/ge_worker/repo_imports.py"
   - "services/worker/src/ge_worker/workflows/repo_import.py"
   - "services/worker/tests/test_repo_import_workflow.py"
@@ -185,3 +186,5 @@ See [repository human review](repository-human-review.md) for the group workflow
 `test_repo_import_prefetch.py` checks prefetch, pointed-file scan, legacy naming, folder trust, blob copy and benchmark hold on synthetic rows: `selected_rows` (`selected_reads_support.py`) answers the pending-path statement from stored folder and import rows, judging its join, filter, order and limit, and the trust lock is the get's `with_for_update` argument, which a mock cannot prove PostgreSQL acquired.
 
 `test_repo_import_index_decisions.py` checks folder read/index short circuits, indexing decisions and review binding, benchmark linking and history reads. Its synthetic rows include unrelated sets, repositories and import states; selection applies the actual predicates, ordering and limits to them. Recorded lock arguments and call order show intent, not PostgreSQL lock acquisition.
+
+`test_repo_import_package_secrets.py` checks that a made-up credential in a team package's `start.sh` refuses the folder, naming `team/launcher/start.sh`.
