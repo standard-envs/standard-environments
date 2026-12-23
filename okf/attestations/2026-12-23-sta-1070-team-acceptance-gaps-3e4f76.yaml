@@ -1,0 +1,7 @@
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/sta-1070-team-acceptance-gaps"
+  at: "2026-12-23T14:24:07.009966Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against repo_imports.read_folder (folder_files with the package mapping, _flags, check_upload_secrets with source.allow) and the new test, which goes red when the check_upload_secrets call is deleted. Read the diffs of the two covered test files. The rest of the note was not re-read."
+  details: "Tests only: names the new package credential test; the covered test_repo_tasks.py and repo_import_pointer_support.py gained a plugin path and a package mapping."

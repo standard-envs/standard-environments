@@ -144,7 +144,7 @@ def test_float_schema_cannot_expand_collection_to_all_tasks(tmp_path):
 
 
 def test_committed_packages_round_trip_without_local_state(tmp_path):
-    """Exclude local staging output and secrets from a launcher package."""
+    """Keep the declared plugin, without local staging output or secrets."""
     import subprocess
 
     from ge_cli import _task_archive
@@ -159,6 +159,7 @@ def test_committed_packages_round_trip_without_local_state(tmp_path):
             '[task]\nname="a/b"\n[[metadata.team.plugins]]\nsource="team/plugins/x"'
         ),
         "task/runner/main.py": "run",
+        "task/team/plugins/x/se.toml": "schema = 2",
         "task/tests/docker-compose.yaml": "local",
         "start.sh": "start",
         "runtime/tool": "helper",
@@ -203,6 +204,7 @@ def test_committed_packages_round_trip_without_local_state(tmp_path):
     content.mkdir()
     _task_archive._extract_archive(archive, content)
     assert (content / "task.toml").is_file()
+    assert (content / "team/plugins/x/se.toml").is_file()
     assert not (content / "tests/docker-compose.yaml").exists()
     pulled = _task_archive._restore_package(content)
     assert {

@@ -508,6 +508,37 @@ def test_push_refuses_a_task_with_a_secret_and_uploads_the_rest(
     assert "auth.json: credential file name" in result.output
 
 
+def test_push_refuses_a_secret_in_a_package_launcher(tmp_path, monkeypatch, login):
+    """The scan reads the launcher a package uploads, not only its Harbor task."""
+    import subprocess
+
+    make_task(tmp_path / "cases/example/task")
+    made_up = "ghp_" + "a1B2c3D4e5F6g7H8" * 2
+    (tmp_path / "cases/example/start.sh").write_text(f"export GH_TOKEN={made_up}\n")
+    (tmp_path / "se.toml").write_text(
+        'schema=1\n[tasks]\nroot="cases"\nkind="team-package"'
+    )
+    for args in (
+        ["init", "-q"],
+        ["add", "."],
+        [
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+    ):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True)
+    seen = mock_platform(monkeypatch, lambda request: httpx.Response(500))
+    result = runner.invoke(app, ["push", str(tmp_path)])
+    assert result.exit_code == 1
+    assert "team/launcher/start.sh: looks like a credential" in result.output
+    assert seen.opens == []
+
+
 def test_a_push_the_platform_refuses_cancels_its_upload_and_a_good_one_does_not(
     tmp_path, monkeypatch, login
 ):

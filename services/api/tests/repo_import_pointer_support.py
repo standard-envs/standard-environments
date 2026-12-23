@@ -324,6 +324,7 @@ class FakeSession:
         drafts: Sequence[DraftRow] = (),
         revisions: Sequence[DraftRevisionRow] = (),
         kept_rows: Sequence[Any] = (),
+        package: Mapping[str, str] | None = None,
     ) -> None:
         """Bind fixtures for one repo-import folder read."""
         self.import_id = import_id
@@ -354,6 +355,7 @@ class FakeSession:
         self.drafts = list(drafts)
         self.revisions = list(revisions)
         self.kept_rows = list(kept_rows)
+        self._package = package
         self.compiled_queries: list[str] = []
         self.scalar_queries: list[str] = []
         self.commits = 0
@@ -373,11 +375,13 @@ class FakeSession:
         raise LookupError((model, ident))
 
     async def scalar(self, stmt: Any) -> Any:
-        """Serve the source owner's real role from `users.role`."""
+        """Serve the owner's role from `users.role` and the pinned package mapping."""
         sql, _ = compile_pg(stmt)
         self.scalar_queries.append(sql)
         if "from users" in sql.lower():
             return self._owner_role
+        if "from repo_import_trees" in sql.lower():
+            return self._package
         return None
 
     async def scalars(self, stmt: Any) -> list[Any]:
