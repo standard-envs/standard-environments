@@ -184,7 +184,8 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, open
     enabled: enabled && Boolean(benchmarkId && needsPage) && !resolvingGroup,
     queryFn: /** Resolve the current partition and any rows left pending by Metrics. */ ({ signal }): Promise<BenchmarkLeaderboardPage | ModelGroupPage> => models
       ? fetchEveryModelGroup("custom", benchmarkId!, "custom", signal) : fetchBenchmarkLeaderboard(benchmarkId!, { groupId: effectiveGroupId, partitionId: navigation.partitionId, revision: null, offset, signal }),
-    retry: false,
+    // Model groups keeps the client's one retry, for a page replaced between two of its reads.
+    ...(models ? {} : {retry: false}),
     refetchOnWindowFocus: false,
   });
   const resolvingDefault = resolvingGroup || Boolean(needsPage && (page.isPending || page.isFetching));

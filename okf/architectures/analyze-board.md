@@ -2059,7 +2059,10 @@ and a REST failure or refusal hides the board until REST answers. On a custom
 benchmark, [Task QA](task-qa.md) finishes a lineup left before the REST rows arrive, as it
 does under Standard. Analyze reads every saved model group: whole from Zero's stored page, and
 from REST in pages of 500 until it has `total` (`fetchEveryModelGroup`). If a rebuild replaces
-the page between two reads, the read starts over. The Leaderboard tab pages them 50 at a time.
+the page between two of those reads, the read fails and the query client's one retry reads the
+list again. A second replacement hides the board behind "The model groups changed while they were
+loading. Try again." until a Refresh or the next rebuild notice reads it again. Only a setup of
+more than 500 groups can meet this. The Leaderboard tab pages them 50 at a time.
 If a custom benchmark's saved lineup names a group the stored page lacks, "Load the remaining
 pages" shows until REST answers. In both groupings, custom
 SE Analyze shows a launch control to an operator or to the submitter of every run the row

@@ -110,13 +110,13 @@ export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: st
 }
 
 /** Read every saved group for Analyze and Task QA, following `total` in the API's largest pages (`max_page_size`).
- *  Pages of two calculations never mix: a page replaced between reads starts the read over. */
+ *  Pages of two calculations never mix: a page replaced between reads throws, and the query's own retry reads again. */
 export async function fetchEveryModelGroup(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, signal?: AbortSignal): Promise<ModelGroupPage> {
   const page = await fetchModelGroupPage(ownerKind, ownerId, audience, 0, [], signal, 500);
   const items = [...page.items];
   while (items.length < page.total) {
     const next = await fetchModelGroupPage(ownerKind, ownerId, audience, items.length, [], signal, 500);
-    if (next.revision !== page.revision || next.computed_at !== page.computed_at) return fetchEveryModelGroup(ownerKind, ownerId, audience, signal);
+    if (next.revision !== page.revision || next.computed_at !== page.computed_at) throw new Error("The model groups changed while they were loading. Try again.");
     if (!next.items.length) break;
     items.push(...next.items);
   }

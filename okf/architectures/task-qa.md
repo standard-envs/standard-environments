@@ -622,6 +622,11 @@ therefore resolves as the first does. The revision and every reserved
 group must match, and each group's attempts must be complete. A group not run
 yet stays in the handoff and adds no attempts. The rules above for an empty
 lineup, a failed read, a superseded selection and a hidden panel hold here too.
+The Model groups read is retried once, after about a second, unless the server
+refuses access. The Standard read is not retried. With more than 500 groups, a
+rebuild can replace the page between two reads. The retry then reads the list
+again, and a second replacement shows "The model groups changed while they were
+loading. Try again." beside Retry Analyze selection.
 
 A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them
 with that field. The other grouping's rows the URL keeps are no request either, and New starts a plain conversation until

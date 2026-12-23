@@ -14,6 +14,8 @@ import { PRESETS } from "@/lib/identity-store";
 import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { pageReplica } from "@/lib/zero-leaderboard-page.test-support";
 import { modelGroupKey, modelGroupScopes } from "@/data/leaderboard-model-groups";
+import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
+import { createQueryClient } from "@/lib/query-client";
 import { observeQueryCacheRefusals } from "@/lib/zero-revocation-gate";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
@@ -215,6 +217,38 @@ it("shows Standard, saying why, when Model groups is chosen but no group is save
   expect(await screen.findByText("No model groups are saved for this benchmark yet; showing Standard groups.")).toBeInTheDocument();
   expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
   expect(statusSources().every((source) => !("settingsId" in source))).toBe(true);
+});
+
+/** Open Analyze on both model groups under the app's own retry rule, one group to a page; *calculation* numbers each read's page. */
+function openPagedModels(calculation: (read: number) => number) {
+  remember("custom", "models");
+  window.history.replaceState(null, "", `/?view=analyze&${new URLSearchParams([EARLY, LATE].map((id) => [GROUPING_ROWS.models.field, GROUPING_ROWS.models.rowId(id)]))}`);
+  withSetup();
+  const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
+  const offsets: number[] = [];
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => {
+    if (!/\/leaderboard\/model-groups\?/.test(path)) return answered(path, init);
+    const offset = Number(new URLSearchParams(path.split("?")[1]).get("offset")), page = modelPage();
+    offsets.push(offset);
+    return { ...page, limit: 1, offset, computed_at: `2026-12-23T18:0${calculation(offsets.length)}:00Z`, items: page.items.slice(offset, offset + 1) };
+  });
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+  mount("custom", client);
+  return offsets;
+}
+
+it("hands over every model group on the one retry when a rebuild replaces the page between two reads", async () => {
+  const offsets = openPagedModels((read) => Math.min(read, 2));
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`, `group:${LATE}`] }));
+  expect(offsets).toEqual([0, 1, 0, 1]);
+});
+
+it("says the model groups changed, and stops reading, when rebuilds keep replacing the page", async () => {
+  const offsets = openPagedModels((read) => read);
+  expect(await screen.findByText("The model groups changed while they were loading. Try again.")).toHaveAttribute("role", "alert");
+  expect(offsets).toEqual([0, 1, 0, 1]);
+  expect(handoff()).toBeNull();
 });
 
 /** The fallback's Standard handoff records that Model groups was chosen, so Task QA keeps it under that grouping. */
