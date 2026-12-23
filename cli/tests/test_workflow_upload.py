@@ -28,12 +28,12 @@ def _line(kind, content, **fields):
     return json.dumps({"type": kind, "message": message, "version": "2.1.354"}) + "\n"
 
 
-def _answer(text):
+def _answer(text, name="msg-1"):
     """Build a complete assistant message with an independently countable usage."""
     return _line(
         "assistant",
         [{"type": "text", "text": text}],
-        id="msg-1",
+        id=name,
         model="claude-opus-5-6",
         stop_reason="end_turn",
         usage={"input_tokens": 3, "output_tokens": 2},
@@ -856,14 +856,17 @@ def test_off_periods_without_hooks(transcript, sent, monkeypatch):
             stream.write(_line("user", "undated"))
             stream.write(_dated(_line("user", "between"), 5))
             stream.write(_dated(_line("user", "private"), 8))
-            stream.write(_dated(_answer("after"), 10))
+            stream.write(_dated(_answer("late answer"), 10))
+            stream.write(_dated(_line("user", "next"), 11))
+            stream.write(_dated(_answer("after", "msg-2"), 12))
     upload(_event(transcript, "SessionEnd"))
     assert [route for route, _ in sent] == ["batches", "batches", "end"]
     for _, batch in sent[:2]:
         assert [(s["step_id"], s["message"]) for s in batch["steps"]] == [
             (1, "before"),
             (2, "between"),
-            (3, "after"),
+            (3, "next"),
+            (4, "after"),
         ]
         assert batch["total_tokens"] == 5
     assert "private" not in json.dumps(sent)
@@ -924,11 +927,14 @@ def test_off_replays_pending_before_new_turn(transcript, monkeypatch):
         stream.write(_dated(_line("user", "private"), 3))
     _switch(monkeypatch, 4, off=False)
     with transcript.open("a") as stream:
-        stream.write(_dated(_answer("after"), 5))
+        stream.write(_dated(_answer("private answer"), 5))
+        stream.write(_dated(_line("user", "next"), 6))
+        stream.write(_dated(_answer("after", "msg-2"), 7))
     upload(_event(transcript, "Stop"))
     assert requests[0] == requests[1]
     assert [(s["step_id"], s["message"]) for s in requests[2]["steps"]] == [
-        (2, "after")
+        (2, "next"),
+        (3, "after"),
     ]
     assert "private" not in json.dumps(requests)
 
@@ -972,12 +978,267 @@ def test_off_undated_across_checkpoint(transcript, sent, monkeypatch):
     )
     upload(_event(transcript, "PostToolUse"))
     with transcript.open("a") as stream:
-        stream.write(_line("user", "private again") + _dated(_answer("after"), 5))
+        stream.write(_line("user", "private again") + _dated(_answer("late"), 5))
+        stream.write(_dated(_line("user", "next"), 6))
+        stream.write(_dated(_answer("after", "msg-2"), 7))
     upload(_event(transcript, "SessionEnd"))
     assert [s["message"] for _, b in sent for s in b.get("steps", [])] == [
         "public",
+        "next",
         "after",
     ]
+
+
+def _texts_by_session(sent):
+    """Every step sent so far, under its session's name."""
+    texts: dict[str, list[str]] = {}
+    for route, body in sent:
+        if route == "batches":
+            steps = texts.setdefault(body["session"], [])
+            steps += [step["message"] for step in body["steps"]]
+    return texts
+
+
+def _subagents(transcript, **files):
+    """Write each sub-agent's log beside the call that started it."""
+    folder = transcript.with_suffix("") / "subagents"
+    folder.mkdir(parents=True)
+    for name, (call, text) in files.items():
+        (folder / f"agent-{name}.jsonl").write_text(text)
+        meta = json.dumps({"toolUseId": call})
+        (folder / f"agent-{name}.meta.json").write_text(meta)
+
+
+def test_subagents_of_a_private_turn_stay_private(transcript, sent, monkeypatch):
+    """Each starts after tracing came back, one of them once a new prompt was sent."""
+    from ge_cli._workflow_upload import upload
+
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    transcript.write_text(
+        _dated(_line("user", "private"), 3)
+        + _dated(_spawn("hidden"), 5)
+        + _dated(_line("user", "next"), 8)
+        + _dated(_spawn("shown"), 9)
+    )
+    # "inner" sorts before its parent, "outer", so its log is found first.
+    _subagents(
+        transcript,
+        outer=(
+            "hidden",
+            _dated(_line("user", "private outer"), 6) + _dated(_spawn("nested"), 10),
+        ),
+        inner=("nested", _dated(_line("user", "private inner"), 11)),
+        shown=("shown", _dated(_line("user", "public task"), 10)),
+    )
+    upload(_event(transcript, "SessionEnd"))
+    assert _texts_by_session(sent) == {
+        transcript.stem: ["next", ""],
+        "shown": ["public task"],
+    }
+
+
+def _fork(call, second):
+    """A fork's log: a copy of the call that started it, then its task and its work."""
+    ref = json.dumps({"type": "fork-context-ref", "agentId": "a1", "contextLength": 19})
+    result = {"type": "tool_result", "tool_use_id": call, "content": "Fork started"}
+    task = {"type": "text", "text": f"<fork-boilerplate> {call}"}
+    return (
+        ref
+        + "\n"
+        + _dated(_spawn(call), second)
+        + _dated(_line("user", [result, task]), second)
+        + _dated(_answer(f"work {call}", f"msg-work-{call}"), second)
+    )
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+def test_a_fork_shows_under_the_agent_that_started_it(
+    transcript, sent, monkeypatch, backwards
+):
+    """Two come from one reply, and a third from a helper, whichever log comes first."""
+    from ge_cli._workflow_upload import upload
+
+    found = Path.glob
+    monkeypatch.setattr(
+        Path, "glob", lambda *args: sorted(found(*args), reverse=backwards)
+    )
+    calls = [
+        {"type": "tool_use", "id": call, "name": "Agent", "input": {}}
+        for call in ("one", "two", "three")
+    ]
+    transcript.write_text(
+        _dated(_line("user", "ask"), 1)
+        + _dated(_line("assistant", calls, id="m", stop_reason="tool_use"), 1)
+    )
+    helper = _dated(_line("user", "task"), 1) + _dated(_spawn("nested"), 1)
+    _subagents(
+        transcript,
+        a=("one", _fork("one", 1)),
+        b=("nested", _fork("nested", 1)),
+        c=("three", helper),
+        d=("two", _fork("two", 1)),
+    )
+    upload(_event(transcript, "PostToolUse"))
+    parents = {body["session"]: body["parent_session"] for _, body in sent}
+    lead = transcript.stem
+    assert parents == {lead: None, "a": lead, "b": "c", "c": lead, "d": lead}
+    assert _texts_by_session(sent)["a"] == ["", "<fork-boilerplate> one"]
+
+
+@pytest.mark.parametrize(("asked", "expected"), [(3, None), (5, ["work one"])])
+def test_a_fork_after_a_switch_follows_its_parents_turn(
+    transcript, sent, monkeypatch, asked, expected
+):
+    """Its own log holds no turn of its parent's, only the call."""
+    from ge_cli._workflow_upload import upload
+
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    transcript.write_text(
+        _dated(_line("user", "ask"), asked) + _dated(_spawn("one"), 6)
+    )
+    _subagents(transcript, kid=("one", _fork("one", 6)))
+    upload(_event(transcript, "SessionEnd"))
+    assert _texts_by_session(sent).get("kid") == expected
+
+
+def test_a_fork_whose_own_call_was_saved_finds_its_parent(tmp_path):
+    """Saved calls are left out like those just read."""
+    from ge_cli._workflow_batches import Session
+    from ge_cli._workflow_cli import CLAUDE_CODE
+
+    def load(root, file, name):
+        """A session no batch was sent for, with the call an older read saved."""
+        saved = {} if name == "lead" else {"spawned": ["one"]}
+        row = {"session": name, "offset": 0, "last_batch": 0, "stopped": {}, **saved}
+        return Session(root / f"{name}.json", file, root, row)
+
+    file = tmp_path / "lead.jsonl"
+    file.write_text(_spawn("one"))
+    _subagents(file, kid=("one", _fork("one", 1)))
+    lead = load(tmp_path, file, "lead")
+    _, (kid, _) = CLAUDE_CODE.read_group(lead, None, load)
+    assert kid.row["parent_session"] == "lead"
+
+
+def _refusing(monkeypatch, code, refused):
+    """Answer *code* to the sessions in *refused* and accept the rest."""
+    requests: list[tuple[str, dict]] = []
+
+    def accept(request):
+        """Record each request, then refuse it or return its last step."""
+        body = json.loads(request.content)
+        requests.append((request.url.path.rsplit("/", 1)[-1], body))
+        if body.get("session") in refused:
+            return httpx.Response(code)
+        steps = body.get("steps")
+        return _receipt(body.get("batch", 0), steps[-1]["step_id"] if steps else 0)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    return requests
+
+
+@pytest.mark.parametrize("code", [413, 422])
+def test_subagent_of_a_refused_parent_stays_private(transcript, monkeypatch, code):
+    """The parent's turns are never saved, so nothing shows the prompt was public."""
+    from ge_cli._workflow_upload import upload
+
+    requests = _refusing(monkeypatch, code, {transcript.stem})
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    transcript.write_text(
+        _dated(_line("user", "public"), 1)
+        + _dated(_line("user", "private"), 3)
+        + _dated(_spawn("call"), 5)
+    )
+    _subagents(transcript, child=("call", _dated(_line("user", "private task"), 6)))
+    upload(_event(transcript, "PostToolUse"))
+    assert _texts_by_session(requests) == {transcript.stem: ["public"]}
+
+
+def test_subagent_of_a_parent_refused_later_stays_private(transcript, monkeypatch):
+    """The turns saved from the parent's first batch end before the private one."""
+    from ge_cli._workflow_upload import upload
+
+    refused: set[str] = set()
+    requests = _refusing(monkeypatch, 422, refused)
+    transcript.write_text(_dated(_line("user", "ask"), 0))
+    upload(_event(transcript, "UserPromptSubmit"))
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    refused.add(transcript.stem)
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "more"), 1))
+        stream.write(_dated(_line("user", "private"), 3))
+        stream.write(_dated(_spawn("call"), 5))
+    _subagents(transcript, child=("call", _dated(_line("user", "private task"), 6)))
+    upload(_event(transcript, "PostToolUse"))
+    assert _texts_by_session(requests) == {transcript.stem: ["ask", "more"]}
+
+
+def test_a_refusal_before_any_switch_does_not_hide_a_subagent(transcript, monkeypatch):
+    """It is sent at once, and after a switch once its parent's turns are known."""
+    from ge_cli._workflow_upload import upload
+
+    refused = {transcript.stem}
+    requests = _refusing(monkeypatch, 422, refused)
+    transcript.write_text(_dated(_line("user", "ask"), 0) + _dated(_spawn("call"), 0))
+    _subagents(transcript, child=("call", _dated(_line("user", "task"), 1)))
+    upload(_event(transcript, "PostToolUse"))
+    assert _texts_by_session(requests)["child"] == ["task"]
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    refused.clear()
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "next"), 5))
+    child = transcript.with_suffix("") / "subagents" / "agent-child.jsonl"
+    with child.open("a") as stream:
+        stream.write(_dated(_line("user", "message"), 6))
+    upload(_event(transcript, "PostToolUse"))
+    assert _texts_by_session(requests)["child"] == ["task", "message"]
+
+
+def test_a_rewound_subagent_keeps_its_private_turn(transcript, monkeypatch):
+    """The server lost its steps, so its log is read again from the first byte."""
+    from ge_cli._workflow_upload import upload
+
+    requests: list[tuple[str, dict]] = []
+    lost: list[bool] = []
+
+    def accept(request):
+        """Store each batch until told to answer that the sub-agent has none."""
+        body = json.loads(request.content)
+        requests.append((request.url.path.rsplit("/", 1)[-1], body))
+        if lost and body.get("session") == "child" and body.get("batch", 0) > 1:
+            lost.clear()
+            return httpx.Response(
+                409, json={"detail": {"last_batch": 0, "last_step_id": 0}}
+            )
+        steps = body.get("steps")
+        return _receipt(body.get("batch", 0), steps[-1]["step_id"] if steps else 0)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    transcript.write_text(_dated(_line("user", "ask"), 0) + _dated(_spawn("call"), 0))
+    _subagents(transcript, child=("call", _dated(_line("user", "task"), 1)))
+    child = transcript.with_suffix("") / "subagents" / "agent-child.jsonl"
+    upload(_event(transcript, "PostToolUse"))
+    with child.open("a") as stream:
+        stream.write(_dated(_answer("work"), 1))
+        stream.write(_dated(_line("user", "more"), 1))
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    with child.open("a") as stream:
+        stream.write(_dated(_line("user", "private message"), 5))
+    lost.append(True)
+    upload(_event(transcript, "PostToolUse"))
+    again = _texts_by_session(requests)["child"]
+    assert again[-3:] == ["task", "work", "more"]
+    assert "private" not in json.dumps(requests)
 
 
 @pytest.mark.parametrize("calls,results", [(1, 1), (2, 2), (1, 0), (2, 1)])
@@ -1074,6 +1335,39 @@ def test_prompt_and_end_in_one_burst(transcript, sent, end_first):
     upload(_event(transcript, second))
     assert sent[2][1]["reopen"]
     assert [route for route, _ in sent[3:]] == ([] if end_first else ["end"])
+
+
+def test_a_replayed_subagent_then_reads_its_parents_newer_turn(transcript, monkeypatch):
+    """The retry keeps what it first knew; the bytes after it must not."""
+    from ge_cli._workflow_upload import upload
+
+    requests: list[tuple[str, dict]] = []
+
+    def accept(request):
+        """Lose the first reply about the sub-agent and take everything else."""
+        body = json.loads(request.content)
+        first = all(sent.get("session") != "child" for _, sent in requests)
+        requests.append((request.url.path.rsplit("/", 1)[-1], body))
+        if body.get("session") == "child" and first:
+            raise httpx.ReadError("lost")
+        steps = body.get("steps")
+        return _receipt(body.get("batch", 0), steps[-1]["step_id"] if steps else 0)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    transcript.write_text(_dated(_line("user", "ask"), 0) + _dated(_spawn("call"), 0))
+    _subagents(transcript, child=("call", _dated(_line("user", "task"), 1)))
+    upload(_event(transcript, "PostToolUse"))
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "next"), 5))
+    child = transcript.with_suffix("") / "subagents" / "agent-child.jsonl"
+    with child.open("a") as stream:
+        stream.write(_dated(_line("user", "message"), 6))
+    upload(_event(transcript, "PostToolUse"))
+    assert _texts_by_session(requests)["child"] == ["task", "task", "message"]
 
 
 def test_off_during_read_never_submits_a_private_session(transcript, sent, monkeypatch):
@@ -1309,6 +1603,26 @@ def test_reset_history_discards_pending_retry(transcript, sent, monkeypatch):
         stream.write(_dated(_line("user", "public"), 3))
     upload(_event(transcript, "SessionEnd"))
     assert [s["message"] for _, b in sent for s in b.get("steps", [])] == ["public"]
+
+
+@pytest.mark.parametrize("undated", [False, True])
+def test_a_session_begun_after_a_reset_is_read_from_its_start(
+    transcript, sent, monkeypatch, undated
+):
+    """A hook woke it, so only its first work says when its turn began."""
+    from ge_cli._workflow_upload import upload
+
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 1, off=False)
+    woken = json.loads(_line("user", "<task-notification>made up"))
+    lines = [json.dumps({**woken, "promptSource": "system"}), _answer("work")]
+    lines = [_dated(line, 5) for line in lines]
+    if undated:
+        lines.insert(0, _line("user", "from before"))
+    transcript.write_text("".join(lines))
+    upload(_event(transcript, "SessionEnd"))
+    messages = [step["message"] for _, body in sent for step in body.get("steps", [])]
+    assert messages == ([] if undated else ["work"])
 
 
 def test_blank_run_and_lane_use_implicit_run(transcript, sent, monkeypatch):

@@ -30,6 +30,9 @@ class _Record:
     payload: dict[str, Any]
     stop: int
     interval: int | None
+    visible: bool = True
+    #: The turns known here, saved only once the read is done with this record.
+    turns: list[str | None] | None = None
 
     @property
     def is_input(self) -> bool:
@@ -51,13 +54,31 @@ class _Record:
     @property
     def tells_of_stop(self) -> bool:
         """Whether this is the message Codex adds once the user stops a turn."""
+        return self._holds("turn_aborted")
+
+    @property
+    def recaps(self) -> bool:
+        """Whether this is the message Codex adds once a sub-agent finishes."""
+        return self._holds("subagent_notification")
+
+    @property
+    def opens_turn(self) -> bool:
+        """Whether a turn starts here. A message typed during one starts none, since
+        its reply still answers the prompt before it."""
+        return (
+            self.event.get("type") == "event_msg"
+            and self.payload.get("type") == "task_started"
+        )
+
+    def _holds(self, tag: str) -> bool:
+        """Whether this is a message Codex wrote itself, wrapped in *tag*."""
         parts = self.payload.get("content") if self.is_input else None
         return any(
             isinstance(part, dict)
             and part.get("type") == "input_text"
             and isinstance(text := part.get("text"), str)
-            and text.strip().startswith("<turn_aborted>")
-            and text.strip().endswith("</turn_aborted>")
+            and text.strip().startswith(f"<{tag}>")
+            and text.strip().endswith(f"</{tag}>")
             for part in (parts if isinstance(parts, list) else ())
         )
 
@@ -179,14 +200,14 @@ def project_codex_session(
 ) -> SessionPiece:
     """Project a Codex log from the last piece's end. `final` also takes a finished
     newest reply; `force` takes it, and a last line with no newline, as they are."""
-    del subagent  # a child's file marks its own copied history
     periods = periods or TracingPeriods()
     projector = IncrementalCodexProjector(next_step_id=next_step_id)
     steps: list[dict[str, Any]] = []
     tokens: int | None = None
     consumed, interval = 0, previous
-    # The model of the turn and Codex's own token total, as far as `consumed`.
+    # The turn's model, Codex's own token total and the prompts, as far as `consumed`.
     known = dict(carried or {})
+    periods.begin(known, previous, subagent=subagent)
     group: list[_Record] = []
 
     def close(cut: bool = False) -> None:
@@ -200,6 +221,9 @@ def project_codex_session(
             named = record.payload.get("model")
             if kind == "session_meta":
                 before = known["tokens"] = 0
+                if not (record.interval or 0) % 2:
+                    # It names the version before any turn, and holds no work.
+                    projector.feed_line(record.raw)
             elif record.payload.get("type") == "token_count":
                 known["tokens"] = _total(record)
             elif kind == "turn_context" and isinstance(named, str):
@@ -207,10 +231,9 @@ def project_codex_session(
             elif kind == "token_usage_record" and isinstance(named, str):
                 model = named
         model = model or known.get("model")
-        kinds = {record.interval for record in group}
         if not periods.boundaries or (
-            len(kinds) == 1
-            and all(kind is not None and kind % 2 == 0 for kind in kinds)
+            len({record.interval for record in group}) == 1
+            and all(record.visible for record in group)
         ):
             made: list[dict[str, Any]] = []
             replied = False
@@ -231,6 +254,9 @@ def project_codex_session(
                     step["metrics"] = {**usage, **({"extra": extra} if extra else {})}
             steps.extend(made)
         consumed, interval = group[-1].stop, group[-1].interval
+        if group[-1].turns is not None:
+            known["turns"] = group[-1].turns
+            known.pop("unopened", None)
         group.clear()
 
     records = _own_records(list(_records(data, periods, previous, force)))
@@ -238,7 +264,16 @@ def project_codex_session(
     if records is None or (periods.boundaries and not dated):
         # Wait for the child's first own record, or a date that says on or off.
         records = []
+    reading = dict(known)  # ahead of `known` while a reply is held
     for index, record in enumerate(records):
+        if record.opens_turn:
+            now = record.event.get("timestamp")
+            periods.open_turn(reading, now, subagent=subagent)
+        elif "turns" not in reading and (record.recaps or record.ends_reply):
+            # Work before any turn: nothing says when it began.
+            periods.open_turn(reading, None, subagent=subagent)
+        record.visible = periods.shows(record.interval, reading, record.recaps)
+        record.turns = reading.get("turns")
         if record.is_input:
             close()
         group.append(record)

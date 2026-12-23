@@ -1,0 +1,91 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:14:00.537491Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:455-490 and adr-0079:120-136 against the whole diff of claude_code_projection.py, codex_session.py, _workflow_upload.py and _workflow_batches.py. The rest of each note was not read again."
+  details: "Once tracing is off at any point of a Claude Code or Codex turn, nothing more of it is sent, sub-agents included, and recaps written after a switch are never sent."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:14:00.537491Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:455-490 and adr-0079:120-136 against the whole diff of claude_code_projection.py, codex_session.py, _workflow_upload.py and _workflow_batches.py. The rest of each note was not read again."
+  details: "Once tracing is off at any point of a Claude Code or Codex turn, nothing more of it is sent, sub-agents included, and recaps written after a switch are never sent."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:15:10.296176Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md:130-146 against the switch sentences of cli-workflow-p in docs_seed/cli.json. The rest was not read again."
+  details: "The workflow tracing section says what a switch in the middle of a turn keeps back."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:25:43.105567Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:460-486 against TracingPeriods in claude_code_projection.py, Session.send in _workflow_batches.py and _flush in _workflow_upload.py. The rest was not read again."
+  details: "A sub-agent started in a private turn stays private, and a recap is held back when no prompt is known."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:33:17.980764Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:464-481 against TracingPeriods.open_turn and session_lines in claude_code_projection.py and one captured Claude Code 2.1.354 log. The rest was not read again."
+  details: "A prompt queued before tracing came back counts as typed while off."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:33:20.708056Z"
+  kind: reread
+  status: pass
+  method: "Read the tracing switch line of docs-authoring.md against the queued-prompt sentence in docs_seed/cli.json. The rest was not read again."
+  details: "The workflow tracing section says a Claude Code prompt queued while tracing is off is not sent."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:57:56.457265Z"
+  kind: reread
+  status: pass
+  method: "Read the two switch bullets (from 'Once tracing is off at any point' to 'repeat private work') against open_turn, session_lines and project_claude_session in claude_code_projection.py and the close and read loop of codex_session.py. The rest was not read again."
+  details: "carried.turns is saved as of the last consumed byte, and a sub-agent started while off stays private."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T23:32:36.116068Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:482-502 against open_turn, shows and session_lines in claude_code_projection.py and the read loop and close of codex_session.py. The rest was not read again."
+  details: "A prompt or line with no usable time is judged by the same turn rule as a dated one."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-23T00:47:35.156746Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:470-512 against _flush in _workflow_upload.py, open_turn and shows in claude_code_projection.py and _codex_read_group in _workflow_cli.py. The rest was not read again."
+  details: "With switch history, a sub-agent whose parent has no saved turns stays private."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-23T01:46:02.387316Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:470-518 against open_turn and shows in claude_code_projection.py, session_lines there, and one real Claude Code 2.1.354 fork log. The rest was not read again."
+  details: "With switch history, a sub-agent is shown only from its own first prompt on."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-23T01:49:50.705089Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:186-203 against _claude_calls, _claude_own_call and _claude_read_group in _workflow_cli.py. The rest was not read again."
+  details: "A child's own call never counts as one it made, so a fork shows under the agent that started it."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-23T02:28:38.007316Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:487-512 against shows, open_turn, _starts_work and session_lines in claude_code_projection.py and close in codex_session.py. The rest was not read again."
+  details: "Nothing is sent after a switch without a known turn; the first work of a lead log with no prompt opens its first turn."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-23T03:14:00.296939Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:500-546 against begin, open_turn, shows, _starts_work and session_lines in claude_code_projection.py, the turn loop in codex_session.py and reset_position in _workflow_batches.py. The rest was not read again."
+  details: "An unknown start of a log is saved as null, which lies in no interval, so its recaps are held; a session not read before a reset is read from its start."

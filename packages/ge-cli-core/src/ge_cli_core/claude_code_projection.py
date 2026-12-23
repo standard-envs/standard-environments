@@ -7,7 +7,7 @@ import logging
 from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from ge_cli_core.codex_projection import (
@@ -379,19 +379,7 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
             self._consume_assistant(
                 {"id": message.get("id"), "content": []}, None, steps
             )
-        elif (
-            event.get("type") == "user"
-            and not event.get("isMeta")
-            and (
-                isinstance(content, str)
-                or (
-                    isinstance(content, list)
-                    and any(
-                        isinstance(b, dict) and b.get("type") == "text" for b in content
-                    )
-                )
-            )
-        ):
+        elif _user_text(event) is not None:
             self._flush_pending(steps)
 
     def _consume_event(
@@ -474,14 +462,129 @@ class TracingPeriods:
 
     def interval(self, timestamp: object) -> int | None:
         """Return the interval of a Claude timestamp, odd while off."""
-        if isinstance(timestamp, str):
-            try:
-                instant = datetime.fromisoformat(timestamp)
-            except ValueError:
-                return None
-            if instant.tzinfo is not None:
-                return bisect_right(self.boundaries, instant.timestamp())
+        instant = _instant(timestamp)
+        return None if instant is None else bisect_right(self.boundaries, instant)
+
+    def begin(
+        self, known: dict[str, Any], previous: int | None, *, subagent: bool
+    ) -> None:
+        """Before a read, mark a log read from its start. In any other with no turn
+        saved, as an earlier build left it, the first one is unknown."""
+        if "turns" in known or "unopened" in known:
+            return
+        if previous is None:
+            known["unopened"] = True
+        else:
+            self.open_turn(known, None, subagent=subagent)
+
+    def open_turn(
+        self, known: dict[str, Any], now: Any, sent: Any = None, *, subagent: bool
+    ) -> None:
+        """Keep the first prompt of each interval in *known*. A sub-agent's counts only
+        after one of its parent's there, and never if its first was not seen public."""
+        here, at = self.interval(now), _instant(now)
+        if here and here % 2 == 0 and type(sent) in (int, float):
+            off, on = self.boundaries[here - 2 : here]
+            if 0 < sent < on * 1000:
+                # Queued before tracing came back: its turn belongs to the off period.
+                here, at = here - 1, max(sent / 1000, off)
+                now = datetime.fromtimestamp(at, UTC).isoformat()
+        parent = known.get("parent")
+        child = subagent or parent is not None
+        known.pop("unopened", None)
+        if child and "turns" in known and not any(known["turns"]):
+            return
+        turns = known.setdefault("turns", [])
+        if at is None:
+            # It may be from before a switch. As the first, None is in no interval.
+            known["turns"] = turns or [None]
+            return
+        if self._within(here, turns):
+            return
+        born = self.interval(turns[0]) if turns else here
+        if child and born and born % 2:
+            known["turns"] = []
+        elif parent is None or any(
+            (_instant(turn) or 0) <= at for turn in self._within(here, parent)
+        ):
+            if parent and not turns and not self._within(here, parent[:1]):
+                # A fork inherits the parent's earlier turns, so its own start is None.
+                turns = [None]
+            known["turns"] = [*turns, now]
+
+    def shows(self, interval: int | None, known: dict[str, Any], recap: bool) -> bool:
+        """Whether tracing is on and a known turn began since. A *recap* needs the
+        first prompt since then too."""
+        if not self.boundaries:
+            return True
+        turns = known.get("turns") or []
+        on = interval is not None and interval % 2 == 0
+        return on and bool(self._within(interval, turns[:1] if recap else turns))
+
+    def _within(
+        self, interval: int | None, turns: list[str | None] | None
+    ) -> list[str | None]:
+        """Those of *turns* that fall in *interval*."""
+        return [turn for turn in turns or () if self.interval(turn) == interval]
+
+
+def _instant(timestamp: object) -> float | None:
+    """The time a record gives, or None without a zone to place it by."""
+    if not isinstance(timestamp, str):
         return None
+    try:
+        instant = datetime.fromisoformat(timestamp)
+    except ValueError:
+        return None
+    return None if instant.tzinfo is None else instant.timestamp()
+
+
+#: How the text starts on user lines that Claude Code writes itself.
+_NOT_TYPED = (
+    "[Request interrupted by user",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "<command-name>",
+    "<local-command-",
+    "<task-notification>",
+)
+
+
+def _user_text(event: dict[str, Any]) -> str | None:
+    """The first text of a user line, or None for tool results and injected lines."""
+    message = event.get("message")
+    if event.get("type") != "user" or event.get("isMeta"):
+        return None
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return content
+    for block in content if isinstance(content, list) else ():
+        if isinstance(block, dict) and block.get("type") == "text":
+            return str(block.get("text") or "")
+    return None
+
+
+def _recaps(event: dict[str, Any]) -> bool:
+    """Whether Claude Code wrote this user line from earlier work: a compaction
+    summary, or the notice that a background task finished."""
+    text = _user_text(event) or ""
+    return bool(event.get("isCompactSummary")) or text.startswith("<task-notification>")
+
+
+def _opens_turn(event: dict[str, Any]) -> bool:
+    """Whether a person, or a sub-agent's parent, wrote this line as a prompt."""
+    text = (_user_text(event) or "").strip()
+    system = event.get("isCompactSummary") or event.get("promptSource") == "system"
+    return bool(text) and not system and not text.startswith(_NOT_TYPED)
+
+
+def _starts_work(event: dict[str, Any]) -> bool:
+    """Whether a lead works from here without a person's prompt: a program woke it, a
+    summary continues another log, or its reply is all there is."""
+    if event.get("isSidechain"):
+        return False
+    woken = event.get("promptSource") == "system" or event.get("isCompactSummary")
+    return event.get("type") == "assistant" or bool(woken and _user_text(event))
 
 
 @dataclass(slots=True)
@@ -500,9 +603,12 @@ def session_lines(
     *,
     previous: int | None = None,
     force: bool = False,
+    subagent: bool = False,
+    known: dict[str, Any],
 ) -> list[SessionLine]:
-    """Keep each message and its results together for live and saved traces."""
-    lines: list[SessionLine] = []
+    """Keep each message and its results together for live and saved traces, and add
+    the prompts that open turns to *known*."""
+    events: list[tuple[dict[str, Any], int]] = []
     start = 0
     while start < len(data):
         newline = data.find(b"\n", start)
@@ -515,23 +621,38 @@ def session_lines(
             event = {}
         if not isinstance(event, dict):
             event = {}
+        events.append((event, stop))
+        start = stop
+    periods.begin(known, previous, subagent=subagent)
+    if periods.boundaries and previous is None:
+        # Lines before the first date take its interval; without one, wait for it.
+        dates = (periods.interval(event.get("timestamp")) for event, _ in events)
+        previous = next((date for date in dates if date is not None), None)
+        if previous is None:
+            return []
+    lines: list[SessionLine] = []
+    for event, stop in events:
         interval = periods.interval(event.get("timestamp"))
         if interval is not None:
             previous = interval
-        lines.append(SessionLine(event, stop, previous))
-        start = stop
+        if _opens_turn(event) and (subagent or not event.get("isSidechain")):
+            sent = event.get("sentAtMs")
+            periods.open_turn(known, event.get("timestamp"), sent, subagent=subagent)
+        recap = _recaps(event)
+        # Judged first, as a recap that opens the log's turn may repeat work before it.
+        visible = recap and periods.shows(previous, known, recap)
+        if "turns" not in known and not subagent and _starts_work(event):
+            at = None if event.get("isCompactSummary") else event.get("timestamp")
+            periods.open_turn(known, at, subagent=False)
+        if not recap:
+            visible = periods.shows(previous, known, recap)
+        lines.append(SessionLine(event, stop, previous, visible))
     if not periods.boundaries:
         return lines
 
-    first = next((line.interval for line in lines if line.interval is not None), None)
-    if first is None:
-        return []  # Wait for the first date rather than guessing where the file starts.
-    turns: dict[str, list[SessionLine]] = {}
+    replies: dict[str, list[SessionLine]] = {}
     calls: dict[str, str] = {}
     for line in lines:
-        if line.interval is None:
-            line.interval = first
-        line.visible = line.interval % 2 == 0
         message = line.event.get("message")
         if not isinstance(message, dict):
             continue
@@ -539,7 +660,7 @@ def session_lines(
         if line.event.get("type") != "assistant" or not isinstance(msg_id, str):
             msg_id = None
         else:
-            turns.setdefault(msg_id, []).append(line)
+            replies.setdefault(msg_id, []).append(line)
         content = message.get("content")
         if not isinstance(content, list):
             continue
@@ -555,12 +676,14 @@ def session_lines(
             if block.get("type") == "tool_result":
                 call = block.get("tool_use_id")
                 if isinstance(call, str) and call in calls:
-                    turns[calls[call]].append(line)
+                    replies[calls[call]].append(line)
                 else:
                     line.visible = False
-    for turn in turns.values():
-        if any(line.interval != turn[0].interval or not line.visible for line in turn):
-            for line in turn:
+    for reply in replies.values():
+        if any(
+            line.interval != reply[0].interval or not line.visible for line in reply
+        ):
+            for line in reply:
                 line.visible = False
     return lines
 
@@ -595,7 +718,8 @@ def project_claude_session(
 ) -> SessionPiece:
     """Project a session file from the last piece's end. `final` also takes a finished
     newest turn, `batches` a reply whose calls they list, and `force` all as it is."""
-    sent_id = (carried or {}).get("sent_id")
+    known = dict(carried or {})
+    sent_id = known.pop("sent_id", None)
     projector = ClaudeSessionProjector(
         next_step_id=next_step_id, subagent=subagent, sent_id=sent_id
     )
@@ -603,7 +727,12 @@ def project_claude_session(
     consumed = start = 0
     interval = previous
     for line in session_lines(
-        data, periods or TracingPeriods(), previous=previous, force=force
+        data,
+        periods or TracingPeriods(),
+        previous=previous,
+        force=force,
+        subagent=subagent,
+        known=known,
     ):
         pending = projector.pending_id
         projector.consume_line(line, steps)
@@ -624,6 +753,9 @@ def project_claude_session(
     if force or batched or ended:
         steps.extend(projector.feed([], finalize=True).steps)
         consumed, interval = start, previous
+    # `known` holds the turns up to `consumed`: each prompt ends the reply before it.
+    if sent_id:
+        known["sent_id"] = sent_id
     version = projector.agent_version
     return SessionPiece(
         steps=steps,
@@ -637,7 +769,7 @@ def project_claude_session(
         model_name=projector.model_name,
         agent_version=None if version == "unknown" else version,
         interval=interval,
-        carried={"sent_id": sent_id} if sent_id else None,
+        carried=known or None,
     )
 
 
