@@ -47,3 +47,10 @@
   status: pass
   method: "Reread only the sentence on the 14 boards against the output of the old and new statistics over their saved rewards, which also compares each board's stored Coverage with the old code's. The rest of the note was not reread."
   details: "STA-1513: says that five stored figures were one task too low, where it said a recomputation moved five; the recomputation moves six, one of which the board already stores right."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/sta-1513-coverage-line-tolerance"
+  at: "2026-12-23T22:43:07.024397Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR in full. Checked only the pass line, precision, recall and ROC-AUC passages of Judge metrics against _pair_reference_metrics and its call in reference_agreement (analyze_judging.py). The pairing, agent metrics, hallucination and access passages were read but not checked against code; STA-1513 does not change them."
+  details: "STA-1513: the two judge metrics' pass class and ROC-AUC ties take the 1e-9 rounding tolerance, and the ADR now says so."

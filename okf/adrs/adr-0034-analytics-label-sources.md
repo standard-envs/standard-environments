@@ -115,14 +115,16 @@ candidate-score/reference-score pair, not one observation per regrade job.
 
 Use the board's existing `PASS_LINE` (0.5 inclusive) on the mean reference
 score to define the positive class, and the same line on the mean candidate
-score for its predicted class. Here "pass" is this analytics threshold, not
+score for its predicted class. Since 2026-12-23 (STA-1513) a mean up to 1e-9 under
+the line is on it, because of float rounding. Here "pass" is this analytics threshold, not
 the dataset's leaderboard solved rule.
 
 - Precision is TP / (TP + FP); recall is TP / (TP + FN). TP counts runs
   both judges pass, FP runs only the candidate passes, and FN runs only the
   reference passes.
 - ROC-AUC is the probability that the candidate ranks a reference-positive run
-  above a reference-negative run, with half credit for ties. Compute it from
+  above a reference-negative run, with half credit for ties, scores within 1e-9
+  included (STA-1513). Compute it from
   the paired candidate scores and reference classes using the pinned SciPy
   Mann-Whitney U statistic divided by the product of the two class counts.
   Do not threshold the candidate score for AUC.
