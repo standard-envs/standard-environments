@@ -273,9 +273,14 @@ under `$PI_CODING_AGENT_SESSION_DIR` or the agent folder's `sessions`, never
 through a link. A clone or fork header names its parent file, and records dated
 before that header are copied parent history and are skipped. `session_shutdown`
 ends the run, a resume or `--continue` reopens it, and Pi has no built-in
-sub-agent event. If a turn crosses a tracing switch, replies and tool results are
-skipped until the next prompt; a queued prompt or reply whose `message.timestamp`
-and outer record sit in different periods is skipped with its turn. Pi usage is
+sub-agent event. Pi uses the same turn rule: `carried.turns` holds the prompt times
+as of the last consumed byte, and a record is sent only when tracing is on in its
+interval and a prompt falls in that interval unless no prompt is known. A user
+message opens a turn at its `message.timestamp` when present, else its record time;
+without a usable time it opens none, so its reply stays private after a switch
+unless an earlier prompt shares its interval. A queued prompt or reply whose
+`message.timestamp` and outer record sit in different periods is skipped with its
+turn. Pi usage is
 sent in the metric names the server prices, with reasoning tokens under
 `extra.reasoning_tokens` (already inside `output`), the one-hour cache-write
 subset under `extra.cache_creation`, and positive finite `usage.cost.total`
@@ -500,12 +505,12 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
 - The worker checks lead and child timestamps against the project's off periods,
   including the start and excluding the end. Undated lines follow the previous
   dated line across reads. Leading undated lines take the first date's interval in
-  Claude Code, where the turn rule below judges them like dated ones, and are not
-  sent in Codex. With switch history and no date yet, the uploader waits. After a
-  history reset, in a log it had read from, it treats undated lines as private until a
-  new timestamp establishes their interval.
-- Once tracing is off at any point of a Claude Code or Codex turn, nothing more of
-  that turn is sent, sub-agents included, until the next prompt. The saved session's
+  Claude Code and Pi, where the turn rule below judges them like dated ones, and
+  are not sent in Codex. With switch history and no date yet, the uploader waits.
+  After a history reset, in a log it had read from, it treats undated lines as
+  private until a new timestamp establishes their interval.
+- Once tracing is off at any point of a Claude Code, Codex or Pi turn, nothing more
+  of that turn is sent, sub-agents included, until the next prompt. The saved session's
   `carried.turns` holds the time of the first prompt in each interval between
   switches, and a record is sent only if one of them is in its own interval. It is
   saved as of the last consumed byte, so a held reply is judged again without the

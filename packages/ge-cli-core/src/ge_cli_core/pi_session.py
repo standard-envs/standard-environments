@@ -19,13 +19,14 @@ _TERMINAL_TOOL_STOPS = ("aborted", "error")
 
 @dataclass(slots=True)
 class _Line:
-    """One parsed record, its byte offsets, tracing interval and fork status."""
+    """One parsed record, its byte offsets, interval, fork status and seen turns."""
 
     event: dict[str, Any]
     start: int
     stop: int
     interval: int | None
     dropped: bool = False
+    turns: list[str] | None = None
 
 
 def _instant(value: object) -> datetime | None:
@@ -84,9 +85,9 @@ def _lines(
         dropped = cutoff is not None and instant is not None and instant < cutoff
         interval = previous
         if not dropped:
-            interval = periods.interval(event.get("timestamp"))
-            if interval is not None:
-                previous = interval
+            dated = periods.interval(event.get("timestamp"))
+            if dated is not None:
+                interval = previous = dated
         lines.append(_Line(event, start, stop, interval, dropped))
     if not periods.boundaries:
         return lines, cutoff
@@ -106,13 +107,17 @@ def _lines(
     return lines, cutoff
 
 
-def _visible_group(intervals: list[int | None], periods: TracingPeriods) -> bool:
-    """Whether a turn's records share one enabled tracing interval."""
+def _visible_group(
+    intervals: list[int | None], periods: TracingPeriods, known: dict[str, Any]
+) -> bool:
+    """Whether a turn's records share one enabled interval opened by a prompt."""
     if not periods.boundaries:
         return True
-    return len(set(intervals)) == 1 and all(
+    if len(set(intervals)) != 1 or not all(
         interval is not None and interval % 2 == 0 for interval in intervals
-    )
+    ):
+        return False
+    return periods.shows(intervals[0], known, False)
 
 
 def _finite_float(value: object) -> float | None:
@@ -137,16 +142,13 @@ def _start_interval(message: dict[str, Any], periods: TracingPeriods) -> int | N
 
 
 def _reply_intervals(
-    turn_interval: int | None,
     start_interval: int | None,
     lines: list[_Line],
 ) -> list[int | None]:
-    """Intervals bound to one assistant reply: its turn, start, and lines."""
+    """Intervals bound to one reply: its start when it carries ms time, and lines."""
     intervals: list[int | None] = [line.interval for line in lines]
     if start_interval is not None:
         intervals.insert(0, start_interval)
-    if turn_interval is not None:
-        intervals.insert(0, turn_interval)
     return intervals
 
 
@@ -323,12 +325,11 @@ def _close_pending(
     steps: list[dict[str, Any]],
     periods: TracingPeriods,
     next_step_id: int,
+    known: dict[str, Any],
 ) -> bool:
     """Emit the held assistant step when its turn shares one enabled interval."""
-    intervals = _reply_intervals(
-        pending["turn_interval"], pending["start_interval"], pending["group"]
-    )
-    if not _visible_group(intervals, periods):
+    intervals = _reply_intervals(pending["start_interval"], pending["group"])
+    if not _visible_group(intervals, periods, known):
         return False
     results = [
         _observation(call, pending["results"], pending["errors"])
@@ -364,24 +365,25 @@ def project_pi_session(
 ) -> SessionPiece:
     """Project a Pi session file from the last piece's end. `force` takes a
     trailing unanswered tool call and a whole last line with no newline."""
-    # Carry fork cutoff and open turn timestamp across reads.
+    # Carry fork cutoff and prompt turns across reads.
     del subagent, final, final_before
     carried_cutoff = (
         _instant(carried.get("fork_cutoff")) if isinstance(carried, dict) else None
     )
-    raw_turn_ts = carried.get("turn_timestamp") if isinstance(carried, dict) else None
-    turn_timestamp = raw_turn_ts if isinstance(raw_turn_ts, str) else None
+    known: dict[str, Any] = {}
+    raw_turns = carried.get("turns") if isinstance(carried, dict) else None
+    if isinstance(raw_turns, list):
+        known["turns"] = [turn for turn in raw_turns if isinstance(turn, str)]
     periods = periods or TracingPeriods()
-    turn_interval = (
-        periods.interval(turn_timestamp) if turn_timestamp is not None else None
-    )
     lines, cutoff = _lines(data, periods, previous, force, carried_cutoff)
     steps: list[dict[str, Any]] = []
     consumed, interval = 0, previous
     model_name: str | None = None
     pending: dict[str, Any] | None = None
+    reading = dict(known)
 
     for index, line in enumerate(lines):
+        line.turns = reading.get("turns")
         event = {} if line.dropped else line.event
         message = event.get("message")
         if pending is not None:
@@ -398,13 +400,15 @@ def project_pi_session(
                         pending["errors"][call_id] = True
                     pending["group"].append(line)
                     if pending["call_ids"] <= pending["results"].keys():
-                        if _close_pending(pending, steps, periods, next_step_id):
+                        if _close_pending(
+                            pending, steps, periods, next_step_id, reading
+                        ):
                             model_name = pending["model"]
                         consumed, interval = line.stop, line.interval
                         pending = None
                 continue
             if event.get("type") == "message" and role in ("user", "assistant"):
-                if _close_pending(pending, steps, periods, next_step_id):
+                if _close_pending(pending, steps, periods, next_step_id, reading):
                     model_name = pending["model"]
                 consumed = line.start
                 interval = lines[index - 1].interval
@@ -420,13 +424,11 @@ def project_pi_session(
         timestamp = timestamp if isinstance(timestamp, str) else None
         if role == "user":
             start_interval = _start_interval(message, periods)
-            turn_timestamp = _ms_iso(message) or timestamp
-            turn_interval = (
-                start_interval if start_interval is not None else line.interval
-            )
+            periods.open_turn(reading, _ms_iso(message) or timestamp, subagent=False)
+            line.turns = reading.get("turns")
             text = _join_text(message.get("content"))
             if text is not None and _visible_group(
-                _reply_intervals(None, start_interval, [line]), periods
+                _reply_intervals(start_interval, [line]), periods, reading
             ):
                 step = _make_step(next_step_id + len(steps), "user", timestamp, text)
                 steps.append(step)
@@ -452,11 +454,10 @@ def project_pi_session(
                 "results": {},
                 "errors": {},
                 "group": [line],
-                "turn_interval": turn_interval,
                 "start_interval": start_interval,
             }
             if message.get("stopReason") in _TERMINAL_TOOL_STOPS:
-                if _close_pending(item, steps, periods, next_step_id):
+                if _close_pending(item, steps, periods, next_step_id, reading):
                     model_name = step_model
                 consumed, interval = line.stop, line.interval
                 continue
@@ -472,9 +473,7 @@ def project_pi_session(
         ):
             consumed, interval = line.stop, line.interval
             continue
-        if _visible_group(
-            _reply_intervals(turn_interval, start_interval, [line]), periods
-        ):
+        if _visible_group(_reply_intervals(start_interval, [line]), periods, reading):
             step = _make_step(
                 next_step_id + len(steps),
                 "agent",
@@ -489,10 +488,13 @@ def project_pi_session(
         consumed, interval = line.stop, line.interval
 
     if pending is not None and force:
-        if _close_pending(pending, steps, periods, next_step_id):
+        if _close_pending(pending, steps, periods, next_step_id, reading):
             model_name = pending["model"]
         consumed = lines[-1].stop
         interval = lines[-1].interval
+    for line in lines:
+        if line.stop <= consumed and line.turns is not None:
+            known["turns"] = line.turns
     with_metrics = [
         step["metrics"] for step in steps if isinstance(step.get("metrics"), dict)
     ]
@@ -507,8 +509,8 @@ def project_pi_session(
     next_carried: dict[str, Any] = {}
     if cutoff is not None:
         next_carried["fork_cutoff"] = cutoff.isoformat()
-    if turn_timestamp is not None:
-        next_carried["turn_timestamp"] = turn_timestamp
+    if "turns" in known:
+        next_carried["turns"] = known["turns"]
     return SessionPiece(
         steps=steps,
         consumed=consumed,

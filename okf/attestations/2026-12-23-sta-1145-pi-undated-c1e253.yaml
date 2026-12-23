@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent10/sta-1145-pi-undated"
+  at: "2026-12-23T00:50:08.524834Z"
+  kind: reread
+  status: pass
+  method: "Re-read trace-data.md:266-286 and 480-514 at the #4435 base d5e9df8e2 against pi_session.py and claude_code_projection.py TracingPeriods.open_turn/shows, then re-checked the edited Pi paragraph and two switch bullets against the whole diff. The rest of the note was not read again."
+  details: "Pi uses the shared carried.turns and turn rule; an undated prompt opens no turn, a record needs a prompt in its enabled interval, and carried.turns is saved as of the last consumed byte."

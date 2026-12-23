@@ -184,19 +184,69 @@ def _whole(data: bytes) -> SessionPiece:
     return project_pi_session(data, force=True)
 
 
-def _in_pieces(data: bytes, ends: list[int]) -> list[dict[str, Any]]:
+def _in_pieces(
+    data: bytes,
+    ends: list[int],
+    periods: TracingPeriods | None = None,
+) -> list[dict[str, Any]]:
     """Grow the file to each of *ends*, re-reading from the consumed byte."""
     steps: list[dict[str, Any]] = []
     offset, next_step_id = 0, 1
+    previous: int | None = None
+    carried: dict[str, Any] | None = None
     for end in ends:
         if end <= offset:
             continue
-        piece = project_pi_session(data[offset:end], next_step_id=next_step_id)
+        piece = project_pi_session(
+            data[offset:end],
+            next_step_id=next_step_id,
+            periods=periods,
+            previous=previous,
+            carried=carried,
+        )
         steps += piece.steps
         offset += piece.consumed
         next_step_id = piece.next_step_id
-    last = project_pi_session(data[offset:], next_step_id=next_step_id, force=True)
+        previous = piece.interval
+        carried = piece.carried
+    last = project_pi_session(
+        data[offset:],
+        next_step_id=next_step_id,
+        periods=periods,
+        previous=previous,
+        carried=carried,
+        force=True,
+    )
     return steps + last.steps
+
+
+def _undated_user(text: str) -> bytes:
+    """A user message record with no timestamp anywhere."""
+    return _line(
+        {
+            "type": "message",
+            "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+        }
+    )
+
+
+def _at_every_split(data: bytes, periods: TracingPeriods) -> list[dict[str, Any]]:
+    """The whole steps, with every byte split and line-by-line read checked."""
+    whole = project_pi_session(data, periods=periods, force=True).steps
+    for end in range(1, len(data)):
+        first = project_pi_session(data[:end], periods=periods)
+        rest = project_pi_session(
+            data[first.consumed :],
+            next_step_id=first.next_step_id,
+            periods=periods,
+            previous=first.interval,
+            carried=first.carried,
+            force=True,
+        )
+        assert first.steps + rest.steps == whole, end
+    line_ends = [index + 1 for index, byte in enumerate(data) if byte == ord("\n")]
+    assert _in_pieces(data, line_ends, periods) == whole
+    return whole
 
 
 def test_user_and_assistant_messages_project_to_ordered_steps() -> None:
@@ -429,7 +479,7 @@ def test_off_periods_drop_a_turn_touching_a_switch() -> None:
 
 
 def test_no_dated_record_waits_when_switches_exist() -> None:
-    """With switch history, an undated record is left unread until a date arrives."""
+    """With switch history, an undated prompt waits for a date but opens no turn."""
     undated = _line({"type": "message", "message": {"role": "user", "content": "x"}})
     periods = TracingPeriods((EPOCH + 3, EPOCH + 5))
     waiting = project_pi_session(undated, periods=periods)
@@ -443,7 +493,7 @@ def test_no_dated_record_waits_when_switches_exist() -> None:
         }
     )
     piece = project_pi_session(undated + dated, periods=periods)
-    assert _messages(piece) == ["x", "dated"]
+    assert _messages(piece) == ["dated"]
     assert piece.consumed == len(undated + dated)
 
 
@@ -638,7 +688,7 @@ def test_carried_state_is_accepted_and_ignored() -> None:
     log = Log().header().user("go", second=1).assistant("done", second=2)
     piece = project_pi_session(log.data, carried={"model": "stale", "usage": {}})
     assert _messages(piece) == ["go", "done"]
-    assert piece.carried == {"turn_timestamp": "2026-12-22T00:00:01.000Z"}
+    assert piece.carried == {"turns": ["2026-12-22T00:00:01.000Z"]}
     assert piece.model_name == "made-up-model"
     assert piece.steps[1]["metrics"] == METRICS
 
@@ -685,7 +735,11 @@ def test_fork_cutoff_carries_across_reads_and_through_switch() -> None:
     ]
     assert second.carried == {
         **first.carried,
-        "turn_timestamp": "2026-12-22T00:00:21.000Z",
+        "turns": [
+            "2026-12-22T00:00:11.000Z",
+            "2026-12-22T00:00:16.000Z",
+            "2026-12-22T00:00:21.000Z",
+        ],
     }
 
     third = project_pi_session(
@@ -969,3 +1023,36 @@ def test_reasoning_tokens_preserved_without_double_counting() -> None:
         "reasoning_tokens"
         not in project_pi_session(plain.data).steps[0]["metrics"]["extra"]
     )
+
+
+def test_undated_prompt_stays_private_after_a_switch_at_every_split() -> None:
+    """A private prompt then an undated prompt and reply send nothing at any split."""
+    periods = TracingPeriods((EPOCH + 2, EPOCH + 4))
+    log = Log().header(second=0).user("private", second=3)
+    log.data += _undated_user("undated")
+    log.assistant("reply", second=5)
+
+    steps = _at_every_split(log.data, periods)
+    assert [step["message"] for step in steps] == []
+
+
+def test_public_prompt_then_undated_prompt_matches_every_split() -> None:
+    """After a public prompt at 1, every split matches the whole read's steps."""
+    periods = TracingPeriods((EPOCH + 2, EPOCH + 4))
+    log = Log().header(second=0).user("public", second=1)
+    log.data += _undated_user("undated")
+    log.assistant("reply", second=5)
+
+    steps = _at_every_split(log.data, periods)
+    assert [step["message"] for step in steps] == ["public", "undated"]
+
+
+def test_undated_prompt_without_an_earlier_turn_stays_private_after_a_switch() -> None:
+    """An undated prompt opens no turn, so its reply stays private after a switch."""
+    periods = TracingPeriods((EPOCH + 2, EPOCH + 4))
+    log = Log().header(second=0)
+    log.data += _undated_user("undated")
+    log.assistant("reply", second=5)
+
+    steps = _at_every_split(log.data, periods)
+    assert [step["message"] for step in steps] == []
