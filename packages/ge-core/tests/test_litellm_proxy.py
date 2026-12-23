@@ -12,6 +12,7 @@ from uuid import UUID
 import httpx
 import pytest
 import yaml
+from litellm_gateway_replies import ModelRowGateway
 from pydantic import SecretStr
 
 from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
@@ -1121,6 +1122,7 @@ async def test_an_interrupted_rotation_finishes_without_recreating_the_row() -> 
     # metadata change outside the pricing stamp still lands.
     assert [path for path, _body in seen] == ["/model/update", "/model/delete"]
     assert seen[0][1]["model_info"]["id"] == target
+    assert seen[0][1]["litellm_params"]["input_cost_per_token"] == 0.000000085
     assert seen[1][1] == {"id": "cheaperinference/gpt-4.1-nano"}
 
 
@@ -1128,57 +1130,65 @@ async def test_an_applied_update_also_deletes_leftover_duplicate_rows() -> None:
     """Codex (PR 428): a duplicate left by an earlier interrupted rotation is
     removed once the update itself lands."""
     payload = _pricing_payload()
-    info = payload["model_info"]
-    seen: list[str] = []
+    row_id = "cheaperinference/gpt-4.1-nano"
+    leftover = f"{row_id}@deadbeefcafe"
+    gateway = ModelRowGateway()
 
-    def respond(request: httpx.Request) -> httpx.Response:
-        seen.append(request.url.path)
-        if request.url.path == "/model/update":
-            return httpx.Response(200, json={"model_info": dict(info)})  # type: ignore[arg-type]
-        return httpx.Response(200, json={"ok": True})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(gateway)) as http:
         proxy = LiteLlmProxyClient(
             base_url="https://gateway.test", master_key="sk-master", http=http
         )
+        await proxy.upsert_platform_model(payload)
+        gateway.rows[leftover] = gateway.rows[row_id]
+        gateway.calls.clear()
         outcome = await proxy.upsert_platform_model(
-            payload,
-            existing_ids=[
-                "cheaperinference/gpt-4.1-nano",
-                "cheaperinference/gpt-4.1-nano@deadbeefcafe",
-            ],
+            payload, existing_ids=[row_id, leftover]
         )
 
     assert outcome == "updated"
-    assert seen == ["/model/update", "/model/delete"]
+    assert gateway.calls == ["/model/update", "/model/delete"]
+    assert list(gateway.rows) == [row_id]
 
 
-async def test_a_kept_cache_rate_rotates_the_row() -> None:
-    """A kept cache rate the payload dropped does not count as applied."""
+@pytest.mark.parametrize(
+    ("dropped", "served"),
+    [
+        ("cache_read_input_token_cost", "input_cache_read_usd_per_token"),
+        ("cache_creation_input_token_cost", "input_cache_write_usd_per_token"),
+        ("input_cost_per_request", "request_usd"),
+    ],
+)
+async def test_a_kept_rate_the_catalog_dropped_rotates_the_row(
+    dropped: str, served: str
+) -> None:
+    """An update keeps a rate the payload left out, so only a new row loses it."""
     payload = _pricing_payload()
-    info = dict(payload["model_info"])  # type: ignore[arg-type]
-    seen: list[str] = []
+    info = payload["model_info"]
+    assert isinstance(info, dict)
+    info["pricing_checked_at"] = datetime.now(UTC).isoformat()
+    row_id = str(info["id"])
+    gateway = ModelRowGateway()
+    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
 
-    def respond(request: httpx.Request) -> httpx.Response:
-        """Echo the new base rates and a cache rate the payload no longer sends."""
-        seen.append(request.url.path)
-        if request.url.path == "/model/update":
-            return httpx.Response(
-                200,
-                json={"model_info": {**info, "cache_read_input_token_cost": 0.5}},
-            )
-        return httpx.Response(200, json={"ok": True})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(gateway)) as http:
         proxy = LiteLlmProxyClient(
             base_url="https://gateway.test", master_key="sk-master", http=http
         )
-        outcome = await proxy.upsert_platform_model(
-            payload, existing_ids=["cheaperinference/gpt-4.1-nano"]
+        await proxy.upsert_platform_model(
+            {**payload, "model_info": {**info, dropped: 0.000000005}}
         )
+        before = await proxy.platform_models(provider)
+        gateway.calls.clear()
+        outcome = await proxy.upsert_platform_model(payload, existing_ids=[row_id])
+        calls = list(gateway.calls)
+        after = await proxy.platform_models(provider)
 
+    assert before[0].price is not None and after[0].price is not None
+    assert getattr(before[0].price, served) == Decimal("0.000000005")
     assert outcome == "rotated"
-    assert seen == ["/model/update", "/model/new", "/model/delete"]
+    assert calls == ["/model/update", "/model/new", "/model/delete"]
+    assert getattr(after[0].price, served) is None
+    assert row_id not in gateway.rows and len(gateway.rows) == 1
 
 
 def _refusing_gateway(
@@ -1344,20 +1354,21 @@ async def test_a_failed_recreate_of_the_rotated_row_keeps_the_stale_row() -> Non
 
 
 async def test_a_platform_row_gone_from_the_gateway_is_created() -> None:
-    """A synced row deleted since it was listed is created again."""
-    seen: list[str] = []
-    respond = _refusing_gateway(seen, listed=[])
+    """A synced row deleted since it was listed is created again, with its price."""
+    row_id = "cheaperinference/gpt-4.1-nano"
+    gateway = ModelRowGateway()
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(gateway)) as http:
         proxy = LiteLlmProxyClient(
             base_url="https://gateway.test", master_key="sk-master", http=http
         )
         outcome = await proxy.upsert_platform_model(
-            _pricing_payload(), existing_ids=["cheaperinference/gpt-4.1-nano"]
+            _pricing_payload(), existing_ids=[row_id]
         )
 
     assert outcome == "created"
-    assert seen == ["/model/update", "/model/info", "/model/new"]
+    assert gateway.calls == ["/model/update", "/model/info", "/model/new"]
+    assert gateway.rows[row_id]["litellm_params"]["output_cost_per_token"] == 0.00000034
 
 
 async def test_an_http_failure_carries_the_gateways_reason_scrubbed() -> None:

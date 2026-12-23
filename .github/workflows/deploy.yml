@@ -724,9 +724,11 @@ jobs:
       deployments: write
     env:
       COMMIT: ${{ needs.pending.outputs.infra_commit }}
-      # The services Deploy updates in place with the files they mount; a fresh plan of the
-      # whole root afterwards fails the job on anything else (2026-12-01).
-      SERVICES: google_cloud_run_v2_service.gateway google_cloud_run_v2_service.runtime_proxy
+      # The services and jobs Deploy updates in place with the files they mount; a fresh plan
+      # of the whole root afterwards fails the job on anything else (2026-12-01).
+      SERVICES: >-
+        google_cloud_run_v2_service.gateway google_cloud_run_v2_service.runtime_proxy
+        google_cloud_run_v2_job.catalog_sync google_cloud_run_v2_job.openrouter_catalog_sync
       TF_IN_AUTOMATION: "true"
       # The owner's IAM identities live in secrets, not tfvars; the Mac's root .env holds the same TF_VAR_*.
       TF_VAR_control_plane_impersonator_members: ${{ secrets.TF_VAR_CONTROL_PLANE_IMPERSONATOR_MEMBERS }}

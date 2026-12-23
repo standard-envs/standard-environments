@@ -29,7 +29,7 @@ class SyncResult:
     provider_models: int
     upserted: int
     retired: int
-    #: Rows re-created under a new id because /model/update kept the old prices.
+    #: Rows re-created under a new id because /model/update kept an old value.
     rotated: int = 0
 
 

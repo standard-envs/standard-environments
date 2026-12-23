@@ -61,10 +61,8 @@ def _registration(model: CatalogModel) -> dict[str, object]:
         "pricing_checked_at": price.observed_at.isoformat(),
         "input_cost_per_token": float(price.input_usd_per_token),
         "output_cost_per_token": float(price.output_usd_per_token),
-        # Invalid review: LiteLLM 1.100.4 keeps these cache rates. ModelInfo
-        # includes them, and Router._deployment_model_cost_payload copies that
-        # model_info into the cost map. A deployment built from this row still
-        # carries both cache rates; litellm_params is not required for them.
+        # Review note: LiteLLM 1.109.0 keeps these cache rates only in
+        # litellm_params, where `upsert_platform_model` copies every token price.
         "cache_read_input_token_cost": (
             float(price.input_cache_read_usd_per_token)
             if price.input_cache_read_usd_per_token is not None

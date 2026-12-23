@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from litellm_gateway_replies import ModelRowGateway
 
 from ge_core.adapters.cheaperinference_catalog import (
     CheaperInferenceCatalog,
@@ -169,6 +170,10 @@ async def test_sync_upserts_live_models_and_retires_stale_db_rows() -> None:
         "model": "openai/gpt-4.1-nano",
         "api_base": "https://api.cheaperinference.com/v1",
         "api_key": "os.environ/CI_API_KEY",
+        "input_cost_per_token": 0.000000085,
+        "output_cost_per_token": 0.00000034,
+        "cache_read_input_token_cost": 0.0000000085,
+        "cache_creation_input_token_cost": 0.000000085,
     }
     assert registration["model_info"]["input_cost_per_token"] == 0.000000085
     assert registration["model_info"]["output_cost_per_token"] == 0.00000034
@@ -275,38 +280,23 @@ async def test_sync_rotates_a_row_whose_update_kept_the_old_prices() -> None:
 
 
 async def test_sync_leaves_a_row_alone_when_the_update_landed() -> None:
-    """The gateway that applies model_info gets no rotation: one update, no
+    """The gateway that applies the prices gets no rotation: one update, no
     /model/new, no delete."""
-    proxy_requests: list[httpx.Request] = []
+    row_id = "cheaperinference/gpt-4.1-nano"
+    gateway = ModelRowGateway()
+    gateway.rows[row_id] = {
+        "model_name": row_id,
+        "litellm_params": {"model": "openai/gpt-4.1-nano"},
+        "model_info": {"id": row_id, "ge_platform_provider": "cheaperinference"},
+    }
 
     def provider_response(request: httpx.Request) -> httpx.Response:
+        """The provider's catalog, listing the one model the gateway holds."""
         return httpx.Response(200, json=_catalog_page(["gpt-4.1-nano"]))
-
-    def proxy_response(request: httpx.Request) -> httpx.Response:
-        proxy_requests.append(request)
-        if request.url.path == "/model/info":
-            return httpx.Response(
-                200,
-                json={
-                    "data": [
-                        {
-                            "model_name": "cheaperinference/gpt-4.1-nano",
-                            "model_info": {
-                                "id": "cheaperinference/gpt-4.1-nano",
-                                "ge_platform_provider": "cheaperinference",
-                            },
-                        }
-                    ]
-                },
-            )
-        if request.url.path == "/model/update":
-            sent = json.loads(request.content)
-            return httpx.Response(200, json=sent)  # echoes what it stored
-        return httpx.Response(200, json={"ok": True})
 
     async with (
         httpx.AsyncClient(transport=httpx.MockTransport(provider_response)) as provider,
-        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+        httpx.AsyncClient(transport=httpx.MockTransport(gateway)) as proxy_http,
     ):
         proxy = LiteLlmProxyClient(
             base_url="https://gateway.test", master_key="sk-master", http=proxy_http
@@ -315,7 +305,7 @@ async def test_sync_leaves_a_row_alone_when_the_update_landed() -> None:
             proxy=proxy, api_key="ci-secret", http=provider
         )
 
-    assert [r.url.path for r in proxy_requests] == ["/model/info", "/model/update"]
+    assert gateway.calls == ["/model/info", "/model/update"]
     assert result.rotated == 0
 
 

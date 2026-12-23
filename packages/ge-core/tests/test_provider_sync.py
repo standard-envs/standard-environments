@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
+from decimal import Decimal
 from pathlib import Path
 from typing import Self
 
 import httpx
 import pytest
+from litellm_gateway_replies import ModelRowGateway
 
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.provider_sync import SyncResult, sync_provider_catalog
@@ -144,6 +147,9 @@ async def test_deepseek_sync_registers_the_recorded_models_at_the_rows_prices() 
         "model": "deepseek/deepseek-flash",
         "api_base": "https://api.deepseek.com",
         "api_key": "os.environ/DEEPSEEK_API_KEY",
+        "input_cost_per_token": pytest.approx(0.30e-6),
+        "output_cost_per_token": pytest.approx(1.20e-6),
+        "cache_read_input_token_cost": pytest.approx(0.006e-6),
     }
     assert flash["model_info"]["input_cost_per_token"] == pytest.approx(0.30e-6)
     assert flash["model_info"]["output_cost_per_token"] == pytest.approx(1.20e-6)
@@ -306,3 +312,88 @@ async def test_sync_provider_catalog_dispatches_openrouter() -> None:
     )
     assert qwen["litellm_params"]["cache_control_injection_points"]
     assert "openrouter-secret" not in json.dumps(writes)
+
+
+_OPENROUTER_MODELS = json.loads(
+    (
+        Path(__file__).parent
+        / "fixtures"
+        / "openrouter-models-cache-markers-2026-11-07.json"
+    ).read_text()
+)
+
+
+#: From the shipped row, so re-verifying a price moves this input, not a literal.
+_DEEPSEEK_RATES = (
+    *(MODEL_PROVIDERS["deepseek"].price_for_model("deepseek-v4-pro") or ()),
+    MODEL_PROVIDERS["deepseek"].cache_read_price_for_model("deepseek-v4-pro"),
+    None,
+)
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "document", "model", "rates"),
+    [
+        (
+            "cheaperinference",
+            _cheaperinference_catalog_page(),
+            "cheaperinference/gpt-4.1-nano",
+            (0.000000085, 0.00000034, 0.0000000085, 0.000000085),
+        ),
+        (
+            "deepseek",
+            DEEPSEEK_MODELS,
+            "deepseek/deepseek-v4-pro",
+            _DEEPSEEK_RATES,
+        ),
+        (
+            "openrouter",
+            _OPENROUTER_MODELS,
+            "openrouter/qwen/qwen3.7-flash",
+            (0.00000003, 0.00000013, 0.000000006, 0.000000038),
+        ),
+    ],
+)
+async def test_every_sync_serves_its_catalogs_prices_and_updates_rows_in_place(
+    provider_id: str,
+    document: dict,
+    model: str,
+    rates: tuple[float | Decimal | None, ...],
+) -> None:
+    """STA-1500: 1.109.0 drops prices sent in model_info, so rows listed no price and
+    every pass recreated them."""
+    gateway = ModelRowGateway()
+    stamped = {**document, "pricing_checked_at": datetime.now(UTC).isoformat()}
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=stamped))
+        ) as provider_http,
+        httpx.AsyncClient(transport=httpx.MockTransport(gateway)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
+        )
+        for _ in range(2):
+            gateway.calls.clear()
+            result = await sync_provider_catalog(
+                provider_id, proxy=proxy, api_key="provider-secret", http=provider_http
+            )
+        writes = set(gateway.calls)
+        listed = await proxy.platform_models(PLATFORM_GATEWAY_PROVIDERS[provider_id])
+
+    # A static price past its verification window reads cache_expired, still priced.
+    assert "invalid_response" not in {row.availability_reason for row in listed}
+    price = {row.provider_model_id: row.price for row in listed}[model]
+    assert price is not None
+    assert [
+        None if rate is None else float(rate)
+        for rate in (
+            price.input_usd_per_token,
+            price.output_usd_per_token,
+            price.input_cache_read_usd_per_token,
+            price.input_cache_write_usd_per_token,
+        )
+    ] == [None if rate is None else float(rate) for rate in rates]
+    assert writes == {"/model/info", "/model/update"}
+    assert result.rotated == 0

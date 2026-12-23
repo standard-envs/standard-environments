@@ -46,16 +46,20 @@ from ge_core.ports.model_gateway import (
 )
 
 logger = logging.getLogger(__name__)
-#: The model_info fields a sync must land for admission to stay fresh (420).
-_PRICING_INFO_KEYS = (
-    "pricing_checked_at",
-    "pricing_version",
+#: LiteLLM 1.109.0 drops these from a written model_info and keeps them in
+#: litellm_params, which its reply, /model/info and billing read (STA-1500).
+_TOKEN_PRICE_KEYS = (
     "input_cost_per_token",
     "output_cost_per_token",
     "cache_read_input_token_cost",
     "cache_creation_input_token_cost",
+)
+#: The model_info fields a sync must land for admission to stay fresh (420).
+_PRICING_INFO_KEYS = (
+    "pricing_checked_at",
+    "pricing_version",
     # Review finding answered (2026-11-27): this key stays in the tuple, and
-    # _model_info_applied compares every key. OpenRouter and CheaperInference
+    # _pricing_applied compares every key. OpenRouter and CheaperInference
     # drop None keys before send, so a payload that omits the fee does not match
     # a read-back that still has the old fee, and the row rotates.
     "input_cost_per_request",
@@ -559,11 +563,15 @@ class LiteLlmProxyClient:
         self, payload: Mapping[str, Any], *, existing_ids: Sequence[str] = ()
     ) -> str:
         """Upsert an operator provider row without placing its secret in the DB;
-        returns `created`, `updated` or `rotated` (420: see `_model_info_applied`)."""
-        requested = dict(payload)
+        returns `created`, `updated` or `rotated` (420: see `_pricing_applied`)."""
         info = dict(payload["model_info"])
+        prices = {key: info[key] for key in _TOKEN_PRICE_KEYS if key in info}
+        priced = {
+            **payload,
+            "litellm_params": {**payload["litellm_params"], **prices},
+        }
         if not existing_ids:
-            await self._request("POST", "/model/new", json=requested)
+            await self._request("POST", "/model/new", json=priced)
             return "created"
         target = rotated_model_id(info)
         if target in existing_ids:
@@ -571,23 +579,23 @@ class LiteLlmProxyClient:
             # non-pricing metadata lands, then finish its cleanup (428 r2).
             # A row gone since the listing is created first, so cleanup never
             # removes the alias's last row.
-            rotated = {**payload, "model_info": {**info, "id": target}}
+            rotated = {**priced, "model_info": {**info, "id": target}}
             if await self._update_unless_missing(rotated) is None:
                 await self._request("POST", "/model/new", json=rotated)
             await self._delete_others(existing_ids, keep=target)
             return "rotated"
-        # The live gateway's /model/update answers 200 and keeps the old
-        # model_info (prices, pricing_checked_at): apply it under the row's id
-        # and, when the answer still carries the old values, rotate the row.
-        requested["model_info"] = {**info, "id": existing_ids[0]}
+        # /model/update can answer 200 and keep an old value, such as a cache
+        # price this payload dropped: apply it under the row's id and, when the
+        # answer still carries the old values, rotate the row.
+        requested = {**priced, "model_info": {**info, "id": existing_ids[0]}}
         response = await self._update_unless_missing(requested)
         if response is None:
-            await self._request("POST", "/model/new", json=payload)
+            await self._request("POST", "/model/new", json=priced)
             return "created"
-        if self._model_info_applied(response, info):
+        if self._pricing_applied(response, info):
             await self._delete_others(existing_ids, keep=existing_ids[0])
             return "updated"
-        rotated = {**payload, "model_info": {**info, "id": target}}
+        rotated = {**priced, "model_info": {**info, "id": target}}
         await self._request("POST", "/model/new", json=rotated)
         await self._delete_others(existing_ids, keep=target)
         return "rotated"
@@ -599,16 +607,21 @@ class LiteLlmProxyClient:
                 await self.delete_model(row_id)
 
     @staticmethod
-    def _model_info_applied(response: httpx.Response, info: Mapping[str, Any]) -> bool:
-        """Whether the gateway's reply carries the pricing fields we sent."""
+    def _pricing_applied(response: httpx.Response, info: Mapping[str, Any]) -> bool:
+        """Whether the gateway's reply carries the pricing fields we sent, each read
+        from the part of the row LiteLLM keeps it in."""
         try:
-            payload = response.json()
+            row = response.json()
         except ValueError:
             return False
-        served = payload.get("model_info") if isinstance(payload, Mapping) else None
-        if not isinstance(served, Mapping):
+        if not isinstance(row, Mapping):
             return False
-        return all(served.get(key) == info.get(key) for key in _PRICING_INFO_KEYS)
+        params, served = row.get("litellm_params"), row.get("model_info")
+        if not isinstance(params, Mapping) or not isinstance(served, Mapping):
+            return False
+        return all(
+            params.get(key) == info.get(key) for key in _TOKEN_PRICE_KEYS
+        ) and all(served.get(key) == info.get(key) for key in _PRICING_INFO_KEYS)
 
     async def platform_model_names(self, provider: PlatformGatewayProvider) -> set[str]:
         return set(await self.platform_model_ids(provider))
