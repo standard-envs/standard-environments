@@ -1,10 +1,3 @@
-- note: "okf/architectures/compute-usage-metering.md"
-  by: "claude/sta-1061-remove-pricing"
-  at: "2026-12-23T17:31:01.620912Z"
-  kind: reread
-  status: pass
-  method: "read against the code"
-  details: "Read the pricing, bill, cost-class and charge-rule passages this change edits against the deleted pricing.py, cost_classes.py rows, charges.py and both adapters, against launch_records.py for the policy's launch_rates, and against what pricing.py and cost_classes.py keep. The rest of the note was not re-read."
 - note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
   by: "claude/sta-1061-remove-pricing"
   at: "2026-12-23T17:31:03.656615Z"
@@ -61,3 +54,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for billing, BigQuery, jobComplete and poll: no match. The note was not re-read."
   details: "live-events.md lost one sentence, on the billing export client's repeated BigQuery result requests, and its source row."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-remove-pricing"
+  at: "2026-12-23T19:41:49.547266Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the pricing, bill, cost-class and charge-rule passages this change edits against the deleted pricing.py, cost_classes.py rows, charges.py and both adapters, against launch_records.py for the policy's launch_rates, and against what pricing.py and cost_classes.py keep. The estimate, address, SKU, transfer-price and bill-import paragraphs are left as written: each section's opening says they describe a build that prices usage, and this repository has no code to check them against. The rest of the note was not re-read."

@@ -22,8 +22,6 @@ covers:
   - "services/api/src/ge_api/services/launch_records.py"
   - "services/worker/src/ge_worker/refinement_ends.py"
   - "packages/ge-core/src/ge_core/adapters/cloud_run_jobs.py"
-  - "packages/ge-core/tests/fixtures/billing_export/query-first-page.json"
-  - "packages/ge-core/tests/fixtures/billing_export/query-last-page.json"
   - "packages/ge-core/tests/fixtures/cloud_run_jobs/get-plugin-run-final.json"
   - "packages/ge-core/tests/fixtures/cloud_run_jobs/job-get.json"
   - "packages/ge-core/tests/test_cloud_run_jobs.py"
@@ -192,7 +190,7 @@ its reason: Cloud Run lanes (no VM), review runners (platform cost class, not at
 rebuilt history (no record of an address), and attempts a billing pass prices late
 (the attempt row has no address column).
 
-`SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
+In that build `SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
 for the estimate and for deciding which SKUs' prices are worth learning.
 `FAMILY_SKU["a2"]` is `A2`, so an `a2-ultragpu-Ng` attempt prices `A2 Instance Core`, `A2 Instance Ram` and, through `GPU_SKU`, `Nvidia Tesla A100 80GB GPU`, and an `a2-highgpu-Ng` attempt prices the same core and RAM SKUs with `Nvidia Tesla A100 GPU`. `machine_shape` reads both from `gpus._NAMED_SIZES`: 12 vCPUs per GPU, with 170 GiB (`a2-ultragpu`) or 85 GiB (`a2-highgpu`) per GPU. A prefix the bill does not use leaves the attempt unpriced. The 2026-10-18 probe names n1 and g2 only.
 A shared-core custom VM (`e2-custom-micro-<MB>`, `-small-` or `-medium-`) shows its guest 2 vCPUs, which `machine_shape` reads with the named memory, but Google bills 0.25, 0.5 or 1: `SHARED_CORE_CUSTOM_BILLED` (`gcp_batch/machine_types.py`) gives `_parts` and `part_uses` that core quantity at the `E2 Custom` SKUs, whatever count the attempt's row holds (a row with none stays unpriced) (Google's general-purpose VM pricing page, read 2026-12-22).
@@ -423,8 +421,8 @@ The import reads the detailed export through BigQuery REST,
 a day of export time per window, partition-filtered on export day (the partitions
 follow export day: the 2026-10-01 partition holds usage back to 2026-09-01). Money is
 summed as `NUMERIC`, since the `FLOAT64` cost column summed to 344.36599999999908
-for September's $344.366. Each line is classified by `COST_CLASS_ROWS`:
-run compute, platform, always-on or unattributed. A later line for
+for September's $344.366. Each line is classified by that
+build's `COST_CLASS_ROWS`: run compute, platform, always-on or unattributed. A later line for
 a held key is a restatement, booked into the next open month when its own is closed.
 Each window also learns unit prices for the SKUs an estimate prices, adding a row
 only when the price moves by more than the measured rounding jitter.

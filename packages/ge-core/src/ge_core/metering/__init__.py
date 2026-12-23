@@ -1,5 +1,5 @@
-"""Compute usage metering: who pays for each attempt and which bill lines are whose.
+"""Compute usage metering: who pays for each attempt, its machine and its transfer.
 
-The registries here are data, versioned so every stored close and bill line can
-name the rule that classified it (`okf/architectures/compute-usage-metering.md`).
+The payer rows are data, versioned so every stored close can name the rule that
+chose the payer (`okf/architectures/compute-usage-metering.md`).
 """
