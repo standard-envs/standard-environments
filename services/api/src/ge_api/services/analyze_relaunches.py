@@ -104,8 +104,8 @@ async def launches(session: AsyncSession, trials: Iterable[str]) -> dict[str, La
 
 
 async def run_access(session: AsyncSession, runs: Iterable[UUID]) -> dict[UUID, Access]:
-    """The `Access` of each run group among *runs*; everyone reads a public benchmark's
-    (`shared_group`), so there no organization limits one."""
+    """The `Access` of each run group among *runs*; on a public benchmark no
+    organization limits who reads one (`shared_group`)."""
     public = (
         sa.exists()
         .where(

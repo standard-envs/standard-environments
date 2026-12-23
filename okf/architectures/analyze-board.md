@@ -3777,8 +3777,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counted run's, or one closed in a way the counted one is not, since the board is refused whole to a
   viewer who cannot read all of it (below). `run_access` reads the ways, only for the run groups in
   question: owner-only, private (owner-only or a draft), awaiting security review, and not open to its organization (`open_group`).
-  On a live public benchmark every account reads its runs (`shared_group`), so neither the organization nor
-  `open_group` keeps one out there; the other three still do. A run group deleted during the build stays out.
+  On a live public benchmark every account reads each run that is neither private nor awaiting review
+  (`shared_group`), so there `run_access` drops the organization and `open_group`, and the other three still
+  apply. A run group deleted during the build has no row there, so it stays out, and so does a failure that
+  only a deleted run followed.
   A regrade that failed or was void leaves `OUTCOMES` on every lane; one that scored stays.
 - **An attempt a retry replaced changes only the failure figures too (STA-1226).** The rounds
   leave it out, so `_add_attempts` adds it after the errored attempts, on every lane, for custom
