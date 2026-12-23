@@ -96,9 +96,9 @@ function keyed(choices: string[], truncated = false): AgentRosterEntry {
 }
 
 /** Deliver the key's own list, holding these models, as the open seat picker reports it. */
-function readKeyList(ids: string[], observedAt = "2026-12-23T13:00:00Z") {
+function readKeyList(ids: string[], observedAt = "2026-12-23T13:00:00Z", freshness: "fresh" | "stale" = "fresh") {
   const listing: CredentialModelListing = {
-    items: ids.map((id) => ({ ...model(id), efforts: ["medium"] })), total: ids.length, freshness: "fresh", observedAt,
+    items: ids.map((id) => ({ ...model(id), efforts: ["medium"] })), total: ids.length, freshness, observedAt,
   };
   picker.read = [[key, listing]];
   fireEvent.click(screen.getByText("Read key list"));
@@ -133,6 +133,9 @@ it("judges a cut roster page only once the key's own list is read, and keeps tha
   expect(row).not.toHaveTextContent("does not offer");
   // A list older than the latest roster read is not applied, which leaves only the cut page.
   readKeyList(["vendor/other"], "2026-12-23T11:00:00Z");
+  expect(row).not.toHaveTextContent("does not offer");
+  // Nor is a stale one, so a model it holds is not called missing from the cut page.
+  readKeyList(["vendor/other", "vendor/model"], "2026-12-23T13:00:00Z", "stale");
   expect(row).not.toHaveTextContent("does not offer");
 });
 

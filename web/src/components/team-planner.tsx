@@ -9,7 +9,6 @@ import type { RunTargetSelection } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
 import { useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
-import { currentListing } from "@/lib/harness-routing";
 import { cardRow } from "@/lib/harness-versions";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
@@ -245,8 +244,8 @@ function SeatRefusal({ user, pick, keyLists, id }: {
   const { roster, pickRefusal } = useTargetPick(user, targets, keyLists, vault.resources.credentials);
   const row = cardRow(roster, pick);
   const route = row && ownKeyRoute(row, pick);
-  // A cut roster page proves no absence, so its "does not offer" waits for a current copy of the key's list.
-  const unproven = route?.catalog.truncated && !currentListing(route, keyLists.get(pick.credentialId ?? ""))
+  // A cut page proves no absence: "does not offer" waits until the key's own list has replaced it on the route.
+  const unproven = route?.catalog.truncated && !route.catalog.models
     && pickRefusal === routeLacksModelRefusal(row!, pick);
   return unproven || !pickRefusal ? null : <span id={id} className="mt-1 block break-words text-warn">{pickRefusal}</span>;
 }
