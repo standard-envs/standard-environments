@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/pins-021-install-se-0-2-1"
+  at: "2026-12-23T20:08:00.998225Z"
+  kind: reread
+  status: pass
+  method: "Read: adr-0030 lines 95-101 (changed lines 97, 98 and 100, with context 96 and 99). Checked against code: cli/pyproject.toml:3 (version 0.2.1) and :24 (standardenvs-core==0.2.1); packages/ge-cli-core/pyproject.toml:3 (version 0.2.1); git grep shows the 0.2.1 install line in README.md:26, landing/src/pages/docs/cli.astro:20,22 and services/api/src/ge_api/docs_seed/cli.json:10,12; uv tool run --isolated --from standardenvs==0.2.1 se --help exited 0 from PyPI. Not read: adr-0030 lines 1-94 and 102 to the end."
+  details: "Lines 97-98 (2026-12-22 entry) now say the install commands named 0.2.0 from 2026-12-23, the date #4489 moved them, instead of 'now'. Line 100 (2026-12-23 entry) now says the public and in-app install commands name 0.2.1, replacing 'stay on 0.2.0'."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/pins-021-install-se-0-2-1"
+  at: "2026-12-23T20:08:03.686141Z"
+  kind: reread
+  status: pass
+  method: "Read: docs-authoring lines 460-463 (changed line 462, with context). Checked against code: cli/pyproject.toml:24 pins standardenvs-core==0.2.1; the install lines in README.md:26, landing/src/pages/docs/cli.astro:20,22 and services/api/src/ge_api/docs_seed/cli.json:10,12 name standardenvs==0.2.1; uv tool run --isolated --from standardenvs==0.2.1 se --help exited 0 from PyPI. Not read: docs-authoring lines outside 460-463."
+  details: "Line 462 now names the verified standardenvs 0.2.1 release, replacing 0.2.0."

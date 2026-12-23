@@ -94,10 +94,10 @@ lists the four environments and both approvals for
 [STA-790](https://linear.app/standard-environments/issue/STA-790).
 
 On 2026-12-22 both distributions were set to version 0.2.0 in source, and `cli/pyproject.toml`
-pins `standardenvs-core==0.2.0`. The public and in-app install commands name 0.2.0 now that it is on PyPI
-and the smoke check has passed.
+pins `standardenvs-core==0.2.0`. The public and in-app install commands named 0.2.0 from 2026-12-23, once it was on PyPI
+and the smoke check had passed.
 On 2026-12-23 both distributions were set to 0.2.1 in source, `cli/pyproject.toml` pins `standardenvs-core==0.2.1`,
-and the install commands stay on 0.2.0 until 0.2.1 is on PyPI and the smoke check passes.
+and the public and in-app install commands name 0.2.1 now that it is on PyPI and the smoke check has passed.
 
 ## Status
 
