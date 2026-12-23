@@ -168,6 +168,8 @@ class _BothSides:
         self, params: dict[str, str | int | list[str]]
     ) -> dict[UUID, _Record]:
         """The service's records of the events *params* pick, in its order, or 503."""
+        # Review (pre-push), shown invalid: "a search it refuses reads as an outage".
+        # The route refuses what a caller can get wrong; the rest is the app's fault.
         answer = await self._refinement.read(
             self._viewer_id,
             self._workflow,
@@ -278,6 +280,10 @@ async def _by_result(
     kept = statement.where(WorkflowRunEvent.refused_at.is_(None))
     rows: list[_Row] = []
     records: dict[UUID, _Record] = {}
+    # Review (pre-push), shown invalid: "this can go on for ever, and out of order".
+    # Each answer is only of events older than the last one, so it ends where the log
+    # does. The service keeps the `at` and the id that the app sent, which never change,
+    # so its order is the app's.
     while True:
         said = await sides.records(asked)
         if said:
