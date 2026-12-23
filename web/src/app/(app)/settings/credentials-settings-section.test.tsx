@@ -1,13 +1,28 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { expect, it, vi } from "vitest";
+import { useState, type ReactNode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
 
+import { PRESETS, setIdentity } from "@/lib/identity-store";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 
+import type { CredentialPanelMeta } from "./credentials-panels";
+import type { SettingsAudience } from "./settings-sections";
+
 const vault = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
+const extensionPanels = vi.hoisted(() => ({ panels: [] as CredentialPanelMeta[] }));
 vi.mock("@/data/hooks", () => ({ useVault: () => vault.state }));
 vi.mock("@/lib/docs-context", () => ({ useDocs: () => ({ select: vi.fn() }) }));
+vi.mock("./credentials-panels", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./credentials-panels")>();
+  return {
+    ...actual,
+    /** Read mutable test panels without resetting module graphs. */
+    get CREDENTIAL_PANELS() {
+      return extensionPanels.panels;
+    },
+  };
+});
 vi.mock("@/modules/host", () => ({
   /** Draw the page's own notice for a missing servers read, else the modules. */
   ModuleHost: ({ missingResourceFallback }: { missingResourceFallback: (missing: string[]) => ReactNode }) => (
@@ -15,7 +30,13 @@ vi.mock("@/modules/host", () => ({
   ),
 }));
 
+import { composeCredentialPanels } from "./credentials-panels";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
+
+afterEach(() => {
+  extensionPanels.panels = [];
+  setIdentity(PRESETS.contributor);
+});
 
 /** What `useVault` returns once both reads have answered; each row changes the fields it names. */
 function answered(overrides: Record<string, unknown> = {}) {
@@ -76,80 +97,80 @@ it.each(markCases("settings-credentials"))("sends $marks page_load with $state",
   else expect(loads()).toEqual([]);
 });
 
-it("renders audience-gated extension panels below core content and outside loading/error states without changing empty markup", /** Verify extension slot gating, failure/loading persistence, and unchanged core markup when empty. */ async () => {
+it("rejects duplicate extension panel ids in composeCredentialPanels", () => {
+  const Body = /** Render synthetic panel. */ () => <p>panel</p>;
+  const unique: readonly CredentialPanelMeta[] = [
+    { id: "first", audience: "all", Body },
+    { id: "second", audience: "owner", Body },
+  ];
+  expect(composeCredentialPanels(unique)).toBe(unique);
+  expect(() =>
+    composeCredentialPanels([
+      { id: "dup", audience: "all", Body },
+      { id: "dup", audience: "owner", Body },
+    ]),
+  ).toThrow("Duplicate credential panel id: dup");
+});
+
+it.each<{ role: keyof typeof PRESETS; audience: SettingsAudience; visible: boolean }>([
+  { role: "dev", audience: "owner", visible: false },
+  { role: "admin", audience: "owner", visible: true },
+  { role: "dev", audience: "all", visible: true },
+])("gates $audience extension panel for $role without changing empty markup", ({ role, audience, visible }) => {
   vault.state = answered();
   const baseline = render(<CredentialsSettingsSection />);
   const emptyMarkup = baseline.container.innerHTML;
   baseline.unmount();
 
-  const ownerRender = vi.fn(/** Render synthetic owner panel. */ () => <p>owner extension panel</p>);
-  const allRender = vi.fn(/** Render synthetic general panel. */ () => <p>general extension panel</p>);
-  let currentIdentityStore: typeof import("@/lib/identity-store") | undefined;
+  const Body = vi.fn(/** Render panel owning its own hook state. */ () => {
+    const [label] = useState(`${audience} extension panel`);
+    return <p>{label}</p>;
+  });
+  extensionPanels.panels = [{ id: "ext-slot", audience, Body }];
+  setIdentity(PRESETS[role]);
 
-  try {
-    vi.resetModules();
-    vi.doMock("./credentials-extensions", /** Inject one owner-only panel. */ () => ({
-      EXTRA_CREDENTIAL_PANELS: [{ id: "ext-owner", audience: "owner", render: ownerRender }],
-    }));
-    currentIdentityStore = await import("@/lib/identity-store");
-    const { CredentialsSettingsSection: OwnerOnlySection } = await import("./credentials-settings-section");
-    act(() => currentIdentityStore!.setIdentity(currentIdentityStore!.PRESETS.dev));
-    const hiddenView = render(<OwnerOnlySection />);
-    expect(hiddenView.container.innerHTML).toBe(emptyMarkup);
-    expect(ownerRender).not.toHaveBeenCalled();
-    hiddenView.unmount();
-
-    vi.resetModules();
-    vi.doMock("./credentials-extensions", /** Inject owner and general panels. */ () => ({
-      EXTRA_CREDENTIAL_PANELS: [
-        { id: "ext-owner", audience: "owner", render: ownerRender },
-        { id: "ext-all", audience: "all", render: allRender },
-      ],
-    }));
-    currentIdentityStore = await import("@/lib/identity-store");
-    const { CredentialsSettingsSection: MixedSection } = await import("./credentials-settings-section");
-
-    act(() => currentIdentityStore!.setIdentity(currentIdentityStore!.PRESETS.dev));
-    const devView = render(<MixedSection />);
-    expect(screen.queryByText("owner extension panel")).toBeNull();
-    expect(screen.getByText("general extension panel")).toBeInTheDocument();
-    expect(ownerRender).not.toHaveBeenCalled();
-    devView.unmount();
-
-    act(() => currentIdentityStore!.setIdentity(currentIdentityStore!.PRESETS.admin));
-    const adminView = render(<MixedSection />);
-    const core = screen.getByText("credential modules");
-    const ownerPanel = screen.getByText("owner extension panel");
-    const allPanel = screen.getByText("general extension panel");
-    expect(core.compareDocumentPosition(ownerPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(core.compareDocumentPosition(allPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    adminView.unmount();
-
-    vault.state = answered({ error: new Error("Server error") });
-    const errorView = render(<MixedSection />);
-    expect(screen.getByText(/Failed to load credentials/)).toBeInTheDocument();
-    expect(screen.getByText("owner extension panel")).toBeInTheDocument();
-    expect(screen.getByText("general extension panel")).toBeInTheDocument();
-    errorView.unmount();
-
-    vault.state = answered({ isLoading: true });
-    const loadingView = render(<MixedSection />);
-    expect(screen.getByText("loading credentials…")).toBeInTheDocument();
-    expect(screen.getByText("owner extension panel")).toBeInTheDocument();
-    expect(screen.getByText("general extension panel")).toBeInTheDocument();
-    loadingView.unmount();
-
-    vi.resetModules();
-    vi.doMock("./credentials-extensions", /** Inject duplicate panel ids. */ () => ({
-      EXTRA_CREDENTIAL_PANELS: [
-        { id: "dup", audience: "all", render: allRender },
-        { id: "dup", audience: "owner", render: ownerRender },
-      ],
-    }));
-    await expect(import("./credentials-settings-section")).rejects.toThrow("Duplicate credential panel id: dup");
-  } finally {
-    currentIdentityStore?.setIdentity(currentIdentityStore.PRESETS.contributor);
-    vi.doUnmock("./credentials-extensions");
-    vi.resetModules();
+  const view = render(<CredentialsSettingsSection />);
+  if (visible) {
+    expect(screen.getByText(`${audience} extension panel`)).toBeInTheDocument();
+    expect(Body).toHaveBeenCalledTimes(1);
+  } else {
+    expect(screen.queryByText(`${audience} extension panel`)).toBeNull();
+    expect(view.container.innerHTML).toBe(emptyMarkup);
+    expect(Body).not.toHaveBeenCalled();
   }
+});
+
+it("renders extension panels below core content and keeps them across vault loading, error, and role switches", () => {
+  const OwnerBody = /** Render stateful owner panel. */ () => {
+    const [label] = useState("owner extension panel");
+    return <p>{label}</p>;
+  };
+  const GeneralBody = /** Render general panel. */ () => <p>general extension panel</p>;
+  extensionPanels.panels = [
+    { id: "ext-owner", audience: "owner", Body: OwnerBody },
+    { id: "ext-all", audience: "all", Body: GeneralBody },
+  ];
+  setIdentity(PRESETS.admin);
+  vault.state = answered();
+
+  const { rerender } = render(<CredentialsSettingsSection />);
+  const core = screen.getByText("credential modules");
+  const ownerPanel = screen.getByText("owner extension panel");
+  const allPanel = screen.getByText("general extension panel");
+  expect(core.compareDocumentPosition(ownerPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(core.compareDocumentPosition(allPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  act(() => setIdentity(PRESETS.dev));
+  expect(screen.queryByText("owner extension panel")).toBeNull();
+  expect(screen.getByText("general extension panel")).toBeInTheDocument();
+
+  vault.state = answered({ error: new Error("Server error") });
+  rerender(<CredentialsSettingsSection />);
+  expect(screen.getByText(/Failed to load credentials/)).toBeInTheDocument();
+  expect(screen.getByText("general extension panel")).toBeInTheDocument();
+
+  vault.state = answered({ isLoading: true });
+  rerender(<CredentialsSettingsSection />);
+  expect(screen.getByText("loading credentials…")).toBeInTheDocument();
+  expect(screen.getByText("general extension panel")).toBeInTheDocument();
 });

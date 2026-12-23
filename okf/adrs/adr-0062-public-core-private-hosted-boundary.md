@@ -160,11 +160,11 @@ running product or its data.
 
    Web and Zero build-time seams (STA-1046) keep core definitions in place and pair each
    surface with an extension module (`settings-extensions.ts`,
-   `settings-surface-extensions.tsx`, `credentials-extensions.tsx`,
-   `tasks-extensions.ts`, `tasks-surface-extensions.tsx`, `nav-extensions.ts`,
-   `schema-extensions.ts`, `queries-extensions.ts`, `publication-extensions.ts`) and pure compose helpers
-   (`composeSettingsSections`, `composeSectionBodies`, `composeCredentialPanels`, `composeTasksSections`,
-   `verifyTasksSectionBodies`, `composeNav`, `buildProxyMatcher`,
+   `settings-surface-extensions.tsx`, `credentials-extensions.tsx`, `tasks-extensions.ts`,
+   `tasks-surface-extensions.tsx`, `nav-extensions.ts`, `schema-extensions.ts`,
+   `queries-extensions.ts`, `publication-extensions.ts`) and pure compose helpers
+   (`composeSettingsSections`, `composeSectionBodies`, `composeCredentialPanels`,
+   `composeTasksSections`, `verifyTasksSectionBodies`, `composeNav`, `buildProxyMatcher`,
    `composeSchema`, `defineValidatedQuery`, `composeQueries`, `publicationDocument` options,
    and an optional schema-bound `QueryRegistry` built via `createQueryRegistry(schema, buildExtra)` on `handleRequest`). `web/src/proxy.ts` keeps its Next.js static
    `config.matcher` literal pinned to `buildProxyMatcher()`, `web/src/lib/zero-reads.tsx`

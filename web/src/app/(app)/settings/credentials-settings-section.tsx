@@ -7,24 +7,8 @@ import { useDocs } from "@/lib/docs-context";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
 
-import { EXTRA_CREDENTIAL_PANELS, type CredentialPanelMeta } from "./credentials-extensions";
+import { CREDENTIAL_PANELS } from "./credentials-panels";
 import { sectionVisibleTo } from "./settings-sections";
-
-/** Validate that registered credential extension panels use unique ids. */
-export function composeCredentialPanels(
-  extra: readonly CredentialPanelMeta[],
-): readonly CredentialPanelMeta[] {
-  const seen = new Set<string>();
-  for (const panel of extra) {
-    if (seen.has(panel.id)) {
-      throw new Error(`Duplicate credential panel id: ${panel.id}`);
-    }
-    seen.add(panel.id);
-  }
-  return extra;
-}
-
-const CREDENTIAL_PANELS = composeCredentialPanels(EXTRA_CREDENTIAL_PANELS);
 
 /** Render the Settings Credentials section and any visible extension panels. */
 export function CredentialsSettingsSection() {
@@ -99,7 +83,7 @@ export function CredentialsSettingsSection() {
       {extraPanels.map(
         /** Render each visible extension panel below the core content. */ (panel) => (
           <div key={panel.id} className="mt-4">
-            {panel.render()}
+            <panel.Body />
           </div>
         ),
       )}
