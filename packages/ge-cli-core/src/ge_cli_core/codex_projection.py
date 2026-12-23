@@ -23,6 +23,25 @@ PENDING_JOIN_PARTS = 4096
 #: Marks a placeholder result for a call whose tool result never arrived.
 MISSING_RESULT_KEY = "tool_result_missing"
 
+#: Content block types carrying plain text in Codex tool outputs (matching Harbor).
+_TEXT_PART_TYPES = frozenset({"text", "input_text"})
+
+
+def _tool_output_text(output: Any) -> str | None:
+    """Join a non-empty list of text tool-output parts with newlines, else None."""
+    if (
+        isinstance(output, list)
+        and output
+        and all(
+            isinstance(block, dict)
+            and block.get("type") in _TEXT_PART_TYPES
+            and isinstance(block.get("text"), str)
+            for block in output
+        )
+    ):
+        return "\n".join(block["text"] for block in output)
+    return None
+
 
 def estimate_cost(
     estimator: CostEstimator | None, model_name: str | None, usage: dict[str, Any]
@@ -282,12 +301,15 @@ class IncrementalCodexProjector:
         self.pending_call_by_id.setdefault(call_id, call)
 
     def _consume_tool_result(self, payload: dict[str, Any]) -> None:
+        """Store a tool result verbatim, as joined text for text-only lists, or JSON."""
         call_id = payload.get("call_id")
         output = payload.get("output")
         if not isinstance(call_id, str):
             return
         if isinstance(output, str):
             self.pending_tool_results[call_id] = output
+        elif (joined := _tool_output_text(output)) is not None:
+            self.pending_tool_results[call_id] = joined
         elif output is not None:
             self.pending_tool_results[call_id] = json.dumps(output, ensure_ascii=False)
 

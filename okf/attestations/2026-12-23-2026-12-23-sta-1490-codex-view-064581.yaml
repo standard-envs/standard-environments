@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent7/sta-1490-codex-view"
+  at: "2026-12-23T14:43:53.235431Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:228-248 against codex_projection.py:23-45,300-316 and codex_session.py:87-108,258-270; verified every predicate matches the code. The rest of trace-data.md was not re-read in this command."
+  details: "Added Codex list tool-output text joining (P3) and 0.179.0 content_item_kinds injected-context system-step rule (P4, workflow tracing only)."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent7/sta-1490-codex-view"
+  at: "2026-12-23T14:43:55.939975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched adr-0030-cli-pypi-packaging.md for codex_projection, input_text, content_item_kinds, environment_context, and tool_output; only line 46 (sources list) matched. Did not re-read the ADR body."
+  details: "No packaging change; codex_projection.py stays inside standardenvs-core."

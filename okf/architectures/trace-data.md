@@ -230,6 +230,18 @@ middle of a log gives the same steps as one read of it all.
 Usage that belongs to no step, such as a compaction's, counts in the session's total. With
 no step left to send, it goes in a batch with no steps.
 Usage without an input or output count is left out rather than read as zero.
+A list tool output whose items are all dicts with `type` `text` or `input_text` and a string
+`text` is joined with newlines in `codex_projection.py`, matching Harbor's converter
+(`harbor/agents/installed/codex.py`); empty lists and all other lists (such as images or
+non-string `text`) stay JSON so nothing is dropped. Uploaded traces go through Harbor's
+converter, not `codex_projection.py`.
+In workflow tracing (`codex_session.py`), a `response_item` message with `role` `"user"` (or
+absent) whose `internal_chat_message_metadata_passthrough.content_item_kinds` is a non-empty
+list of strings with no `user.*` or `unknown` entry (seen in Codex 0.179.0 as
+`["agents_md.instructions", "environments.environment_context"]`, absent in 0.147.0) becomes
+a `system` step with no cancel mark, without inspecting message text or changing `_holds`,
+switch handling, or turn starts. Live previews of Harbor trials (`codex_projection.py`
+directly) keep Harbor's `user` label.
 Only files under `sessions` in the hook's own Codex home are read, never through a link.
 Plain `codex` runs every terminal's hooks in one shared process with the variables of the
 terminal that started it. So before the uploader is detached, `_entry.py` asks `/bin/ps` about
