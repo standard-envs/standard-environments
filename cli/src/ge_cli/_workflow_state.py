@@ -140,6 +140,15 @@ class Settings:
         """Return the inline credential if the user supplied one."""
         return str(self.data.get("api_key", "")).strip()
 
+    def has_inline_key(self, workflow: str) -> bool:
+        """Whether this file supplies an inline key for *workflow* or an invalid ID."""
+        if not self.key:
+            return False
+        try:
+            return str(UUID(self.data["workflow_id"])) == workflow
+        except (KeyError, ValueError):
+            return True
+
     @property
     def seat(self) -> str | None:
         """A terminal seat overrides this CLI's default."""
@@ -341,7 +350,7 @@ def tracing_switch(project: Path, *, off: bool) -> Iterator[None]:
         write_state(path, {"boundaries": times})
 
 
-def _reset_from_boundaries(times: tuple[float, ...]) -> float | None:
+def reset_from_boundaries(times: tuple[float, ...]) -> float | None:
     """Return the end of a discarded history from raw switch boundaries."""
     return times[1] if len(times) > 1 and times[0] == _ALL_PAST else None
 
@@ -356,7 +365,7 @@ def _apply_settings_cutoff(
         return (_ALL_PAST,)
     # An off/on pair between hooks leaves only the final edit time.
     cutoff = math.nextafter(changed, math.inf)
-    if (reset := _reset_from_boundaries(times)) is not None and reset >= cutoff:
+    if (reset := reset_from_boundaries(times)) is not None and reset >= cutoff:
         return times
     remaining = tuple(t for t in times if t > cutoff)
     if (len(times) - len(remaining)) % 2:
@@ -366,7 +375,7 @@ def _apply_settings_cutoff(
 
 def reset_time(periods: TracingPeriods) -> float | None:
     """Return the end of a discarded history, if there was one."""
-    return _reset_from_boundaries(periods.boundaries)
+    return reset_from_boundaries(periods.boundaries)
 
 
 def key_path(workflow_id: str) -> Path:

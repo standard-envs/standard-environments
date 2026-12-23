@@ -18,7 +18,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
-from ge_cli._entry import POS_CAPTURE, cli_home, cli_transcript_rel, confined_file_size
+from ge_cli._entry import (
+    POS_CAPTURE,
+    cli_home,
+    cli_settings_home,
+    cli_transcript_rel,
+    confined_file_size,
+)
 from ge_cli_core.antigravity_session import (
     project_antigravity_session,
     reset_antigravity_saved,
@@ -560,7 +566,7 @@ def _antigravity_read_group(
 
 def _antigravity_home() -> Path:
     """Return the Antigravity user settings folder."""
-    return Path.home() / ".gemini/config"
+    return cli_settings_home("antigravity")
 
 
 def _antigravity_add_hooks() -> tuple[Path, str]:

@@ -455,6 +455,8 @@ def done(cli: str | None = None) -> None:
         connection, auth = _single_connection(cli)
         project, workflow_id = connection.project, connection.workflow
         rows = state.sessions(project, workflow_id)
+        if cli is not None:
+            rows = [row for row in rows if row[1].get("cli") == cli]
         sent = [row for row in rows if row[1].get("last_sent_at") and row[1].get("run")]
         latest = max(sent, key=lambda row: str(row[1]["last_sent_at"]), default=None)
         named_run = state.run_name()

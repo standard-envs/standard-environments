@@ -59,3 +59,10 @@
   status: pass
   method: "Read trace-data.md lines 200-220 and 330-355 beside _workflow.py lines 37-68, 335-355, 400-450 and _entry.py lines 160-180. Did not reread unrelated sections or run hosted services."
   details: "Updated status sending-off conditions, pull --cli parity, and Antigravity pre-detach generation reading Settings.read_home."
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1272-settings-file"
+  at: "2026-12-23T20:50:05.496765Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md lines 206-216 and 335-350 beside _workflow.py lines 450-466 and _entry.py lines 75-85, 165-185. Did not reread unrelated sections or run hosted services."
+  details: "Documented --cli session filter in done and --reset capture/validation in Antigravity pre-detach hook."

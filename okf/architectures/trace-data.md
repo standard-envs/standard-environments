@@ -207,7 +207,8 @@ to select one CLI or on `done` and `pull` to disambiguate connections.
 It shows sending off during an open interval or when the endpoint cannot be
 used (no key, signed out, invalid address or address mismatch). It reads the connected workflow and its saved session
 batch and error state. `done` ends the run named
-by `SE_WORKFLOW_RUN`, or the most recently sent session's run for that project.
+by `SE_WORKFLOW_RUN`, or the most recently sent session's run for that project
+(filtered to `--cli` when specified).
 It sends `SE_WORKFLOW_LANE` when set, or the selected session's lane when
 ending that session's run. A 404 means nothing to end.
 The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
@@ -335,13 +336,14 @@ A switch while work is open holds that session until its own idle Stop, even
 when the Stop arrives while tracing is off. On `Stop` with `fullyIdle` set to `true`,
 `_entry.py` reads the hook payload from stdin, resolves `event["cwd"]`, measures the
 confined transcript byte size via `POS_CAPTURE["antigravity"]`, reads that project's
-current switch count via `Settings.read_home("antigravity", ~/.gemini/config).boundaries(project)`
+current switch count and reset time via `Settings.read_home("antigravity", cli_settings_home("antigravity")).boundaries(project)`
 (or `state.off_boundaries(project)` when `settings_home` is unset, avoiding heavy imports), and
-pipes the payload with `--pos <n>` and `--generation <k>` before detaching
+pipes the payload with `--pos <n>`, `--generation <k>`, and (when a reset boundary is active) `--reset <t>` before detaching
 `ge_cli._workflow_upload`; non-idle Stops, unusable `"cwd"` values, missing files and
 refused links pass neither flag, and `_antigravity_accept_hook` adds `"idle_boundary"`
 only when `idle` is `True`. The worker applies `--pos` to `"idle_boundary"` and
-`--generation` (falling back to `len(periods.boundaries)` when omitted) before both
+`--generation` (falling back to `len(periods.boundaries)` when omitted, or `0` if `--reset`
+no longer matches `state.reset_time(periods)` after a later settings edit) before both
 off-period recording and enqueuing, so each idle Stop keeps the boundary and switch
 generation from when the hook ran and clears only work whose record started before that
 boundary; a delayed Stop behind already-read work is ignored. During `_take_wakes()`'s

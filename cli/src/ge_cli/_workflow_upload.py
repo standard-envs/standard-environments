@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -244,11 +245,13 @@ def _enqueue(
         periods = settings.periods(resolved)
         if periods.off:
             return
-        auth = connection.credentials()
+        auth: state.Credentials | None = None
         try:
+            auth = connection.credentials()
             url = connection.endpoint(auth)
         except _push.PushRefused as exc:
-            lead.error(UploadFailed(auth.redact(str(exc))))
+            message = auth.redact(str(exc)) if auth is not None else str(exc)
+            lead.error(UploadFailed(message))
             return
         with _push.client() as client:
             target = Destination(
@@ -281,11 +284,14 @@ def upload(
     wait: bool = False,
     pos: int | None = None,
     generation: int | None = None,
+    reset: float | None = None,
 ) -> None:
     """Accept a hook payload for a registered CLI and connected project."""
+    from ge_cli import _push
     from ge_cli import _workflow_cli as registry
     from ge_cli import _workflow_state as state
     from ge_cli._entry import POS_CAPTURE, hook_cwd
+    from ge_cli._workflow_batches import UploadFailed
 
     adapter = registry.WORKFLOW_CLIS.get(registry.DEFAULT_CLI if cli is None else cli)
     if adapter is None:
@@ -306,15 +312,19 @@ def upload(
     # Review #4333: ADR-0079 lets a clone name a workflow whose key the user saved.
     # Binding that key to one project would require reconnecting each checkout.
     # Code rule 14 reserves that new refusal for the principal.
-    if not settings.key and not state.key_path(workflow).is_file():
+    if not settings.has_inline_key(workflow) and not state.key_path(workflow).is_file():
         return
     periods = settings.periods(project)
     off = periods.off
     kind = accepted.wake["kind"]
     if adapter.note_wake is not None:
-        accepted.wake["generation"] = (
-            len(periods.boundaries) if generation is None else generation
-        )
+        if generation is None:
+            effective_gen = len(periods.boundaries)
+        elif reset is not None and reset != state.reset_time(periods):
+            effective_gen = 0
+        else:
+            effective_gen = generation
+        accepted.wake["generation"] = effective_gen
     if (
         off
         and kind != "SessionEnd"
@@ -346,9 +356,13 @@ def upload(
     # masked results across an off SessionEnd preserves unsent visible turns
     # (e.g., missing login with pending=None) until resumed with tracing on.
     if not off and adapter.record_hook is not None:
-        adapter.record_hook(
-            lead, event, lambda: _build_scrubber(*connection.credentials().secrets)
-        )
+        try:
+            adapter.record_hook(
+                lead, event, lambda: _build_scrubber(*connection.credentials().secrets)
+            )
+        except _push.PushRefused as exc:
+            lead.error(UploadFailed(str(exc)))
+            return
     _enqueue(
         adapter,
         lead,
@@ -366,23 +380,27 @@ def main(
     wait: bool = False,
     pos: int | None = None,
     generation: int | None = None,
+    reset: float | None = None,
 ) -> None:
     """Drain the inherited stdin before loading the CLI and ignore unusable hooks."""
     try:
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
             return
-        upload(event, cli=cli, wait=wait, pos=pos, generation=generation)
+        upload(event, cli=cli, wait=wait, pos=pos, generation=generation, reset=reset)
     except (OSError, ValueError, TypeError, KeyError):
         return
 
 
-def _parse_argv(argv: list[str]) -> tuple[str | None, bool, int | None, int | None]:
-    """Parse optional CLI name, `--wait`, `--pos`, and `--generation`."""
+def _parse_argv(
+    argv: list[str],
+) -> tuple[str | None, bool, int | None, int | None, float | None]:
+    """Parse optional CLI name, `--wait`, `--pos`, `--generation`, and `--reset`."""
     cli: str | None = None
     wait_flag = False
     pos: int | None = None
     generation: int | None = None
+    reset: float | None = None
     idx = 0
     while idx < len(argv):
         arg = argv[idx]
@@ -398,12 +416,26 @@ def _parse_argv(argv: list[str]) -> tuple[str | None, bool, int | None, int | No
             raw = argv[idx]
             if raw.isascii() and raw.isdigit():
                 generation = int(raw)
+        elif arg == "--reset" and idx + 1 < len(argv):
+            idx += 1
+            try:
+                parsed = float(argv[idx])
+                if math.isfinite(parsed):
+                    reset = parsed
+            except ValueError:
+                pass
         elif not arg.startswith("-") and cli is None:
             cli = arg
         idx += 1
-    return cli, wait_flag, pos, generation
+    return cli, wait_flag, pos, generation, reset
 
 
 if __name__ == "__main__":
-    cli_arg, wait_flag, pos_arg, generation_arg = _parse_argv(sys.argv[1:])
-    main(cli_arg, wait=wait_flag, pos=pos_arg, generation=generation_arg)
+    cli_arg, wait_flag, pos_arg, generation_arg, reset_arg = _parse_argv(sys.argv[1:])
+    main(
+        cli_arg,
+        wait=wait_flag,
+        pos=pos_arg,
+        generation=generation_arg,
+        reset=reset_arg,
+    )

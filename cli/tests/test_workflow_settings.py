@@ -1140,3 +1140,224 @@ def test_status_reports_sending_off_when_project_connection_refused(
     bad_url = runner.invoke(app, ["workflow", "status"])
     assert bad_url.exit_code == 0, bad_url.output
     assert "Sending: off (invalid API address) (default)" in bad_url.output
+
+
+def test_done_cli_filters_sessions_to_selected_cli(
+    settings: Path, calls: list[httpx.Request]
+) -> None:
+    """`se workflow done --cli X` ends X's latest run, not another CLI's newer run."""
+    state.write_state(Path(".se/workflow.json"), {"workflow_id": WORKFLOW})
+    _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+    saved = state.key_path(WORKFLOW)
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(SAVED)
+    settings.unlink()
+    project = str(Path.cwd().resolve())
+    for cli_name, run_name, sent_at in (
+        ("claude-code", "claude-run", "2026-12-23T10:00:00Z"),
+        ("codex", "codex-run", "2026-12-23T10:05:00Z"),
+    ):
+        state.write_state(
+            state.home() / "sessions" / f"{cli_name}.json",
+            {
+                "project": project,
+                "workflow_id": WORKFLOW,
+                "cli": cli_name,
+                "run": run_name,
+                "last_sent_at": sent_at,
+            },
+        )
+    result = CliRunner().invoke(app, ["workflow", "done", "--cli", "claude-code"])
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    assert json.loads(calls[0].content) == {"run": "claude-run"}
+
+
+def test_uploader_records_invalid_workflow_id_for_api_key(
+    settings: Path, calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Broken inline `workflow_id` records `last_error` in enqueue and Grok hook."""
+    state.write_state(Path(".se/workflow.json"), {"workflow_id": WORKFLOW})
+    bad = {"enabled": True, "api_key": INLINE, "api_url": URL}
+    state.write_state(settings, bad)
+    event = _event(settings)
+    Path(event["transcript_path"]).write_text(
+        _message("hi", settings.stat().st_ctime + 1)
+    )
+    upload(event)
+    assert not calls
+    claude_rows = [
+        row
+        for _, row in state.sessions(Path.cwd(), WORKFLOW)
+        if row.get("cli") == "claude-code"
+    ]
+    assert len(claude_rows) == 1
+    assert claude_rows[0]["last_error"]["message"] == "Invalid workflow_id for api_key"
+
+    grok_home = Path.home() / "grok"
+    monkeypatch.setenv("GROK_HOME", str(grok_home))
+    state.write_state(grok_home / "standardenvs.json", bad)
+    upload(
+        dict(
+            sessionId="grok-bad",
+            hookEventName="post_tool_use",
+            toolUseId="c1",
+            toolResult={"type": "ReadFile", "FileContent": {"content": "hello"}},
+        ),
+        cli="grok",
+    )
+    grok_rows = [
+        row
+        for _, row in state.sessions(Path.cwd(), WORKFLOW)
+        if row.get("cli") == "grok"
+    ]
+    assert len(grok_rows) == 1
+    assert grok_rows[0]["last_error"]["message"] == "Invalid workflow_id for api_key"
+
+
+def test_upload_skips_quietly_when_inline_key_names_another_workflow(
+    settings: Path, calls: list[httpx.Request]
+) -> None:
+    """An inline key for workflow A does not wake uploads for unconnected workflow B."""
+    codex_cfg = Path.home() / "codex" / "standardenvs.json"
+    state.write_state(
+        codex_cfg,
+        dict(enabled=True, workflow_id=OTHER, api_key=INLINE, api_url=URL),
+    )
+    state.write_state(Path(".se/workflow.json"), {"workflow_id": WORKFLOW})
+    sid = "66749dd3-84e3-4016-aa8f-c48cfe8ab500"
+    rollout = (
+        codex_cfg.parent
+        / "sessions/2026/12/23"
+        / f"rollout-2026-12-23T10-00-00-{sid}.jsonl"
+    )
+    rollout.parent.mkdir(parents=True)
+    rollout.write_text("{}\n")
+    upload(
+        dict(session_id=sid, hook_event_name="Stop", transcript_path=str(rollout)),
+        cli="codex",
+    )
+    assert not calls
+    assert state.sessions(Path.cwd(), WORKFLOW) == []
+
+
+def test_antigravity_delayed_stop_across_settings_edit_loses_stale_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Stop captured before a second settings edit cannot clear the post-edit hold."""
+    import io
+    import os
+    import subprocess
+    import sys
+
+    from ge_cli import _workflow_upload
+
+    project = tmp_path / "project"
+    project.mkdir()
+    agy_config = tmp_path / ".gemini" / "config"
+    agy_config.mkdir(parents=True)
+    cfg = agy_config / "standardenvs.json"
+    base_data = dict(
+        enabled=True,
+        agent_id="agy-1",
+        workflow_id=WORKFLOW,
+        api_url=URL,
+        api_key=INLINE,
+    )
+    cfg.write_text(json.dumps(base_data))
+    cfg.chmod(0o600)
+    t1 = cfg.stat().st_ctime
+
+    sid = "conv-repeat-edit"
+    transcript = (
+        tmp_path
+        / ".gemini/antigravity-cli/brain"
+        / sid
+        / ".system_generated/logs/transcript_full.jsonl"
+    )
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(
+        json.dumps(
+            dict(
+                type="USER_INPUT",
+                created_at=datetime.fromtimestamp(t1 + 0.1, UTC).isoformat(),
+                content="turn-1",
+                status="DONE",
+                step_index=1,
+                source="fixture",
+            )
+        )
+        + "\n"
+    )
+    payload = json.dumps(
+        dict(
+            hookEventName="Stop",
+            conversationId=sid,
+            rootConversationId=sid,
+            transcriptPath=str(transcript),
+            cwd=str(project),
+            fullyIdle=True,
+        )
+    ).encode("utf-8")
+    probe = "\n".join(
+        [
+            "import io, json, sys",
+            "import ge_cli._entry as e",
+            "seen, real = [], e.subprocess.Popen",
+            "class P:",
+            "    def __init__(self, a):",
+            "        self.a = a",
+            "        self.stdin = io.BytesIO()",
+            "def fake(a, **kw):",
+            "    if isinstance(a, list) and 'ge_cli._workflow_upload' in a:",
+            "        seen.append(a)",
+            "        return P(a)",
+            "    return real(a, **kw)",
+            "e.subprocess.Popen = fake",
+            "sys.argv = ['se', 'workflow', 'hook', 'antigravity', '--capture-pos']",
+            "e.main()",
+            "print(json.dumps({'argv': seen[0]}))",
+        ]
+    )
+    env = {
+        **os.environ,
+        "HOME": str(tmp_path),
+        "SE_CONFIG_HOME": str(tmp_path / "config"),
+    }
+    res = subprocess.run(
+        [sys.executable, "-P", "-c", probe],
+        input=payload,
+        cwd=agy_config,
+        env=env,
+        capture_output=True,
+        check=True,
+    )
+    argv = json.loads(res.stdout.decode("utf-8"))["argv"]
+    assert "--reset" in argv
+
+    # Edit standardenvs.json so ctime advances (still len == 2, different reset_time)
+    while time.time() <= t1 + 0.05:
+        time.sleep(0.01)
+    tmp_cfg = cfg.with_suffix(".tmp")
+    tmp_cfg.write_text(json.dumps({**base_data, "agent_id": "agy-2"}))
+    tmp_cfg.chmod(0o600)
+    tmp_cfg.replace(cfg)
+    assert cfg.stat().st_ctime > t1
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    captured: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        _workflow_upload,
+        "_enqueue",
+        lambda adapter, lead, wake, run, **kw: captured.append(dict(wake)),
+    )
+    cli_arg, wait_flag, pos_arg, gen_arg, reset_arg = _workflow_upload._parse_argv(
+        argv[argv.index("ge_cli._workflow_upload") + 1 :]
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO(payload.decode("utf-8")))
+    _workflow_upload.main(
+        cli_arg, wait=wait_flag, pos=pos_arg, generation=gen_arg, reset=reset_arg
+    )
+    assert len(captured) == 1
+    assert captured[0]["generation"] == 0
