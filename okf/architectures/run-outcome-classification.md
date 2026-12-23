@@ -3032,6 +3032,7 @@ traced seats (or `1` on trace-less runs).
 
 `trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
 against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe).
+`complete_grade` shares one bound parameter per status across its trial aliases.
 `score_projection.compute_family` projects withheld, errored, and incomplete `grade_status` trials
 as unscored (`score_reward = null`, `display_reward = null`, `solved = null`, `counted = false`),
 preserves `"withheld"`, `"errored"`, and `"incomplete"` in `_grade_status`, copies
