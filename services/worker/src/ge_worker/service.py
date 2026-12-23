@@ -3652,6 +3652,9 @@ class JobService:
             litellm_key=job.litellm_key,
             gateway_runtime=gateway_runtime,
             judge_gateway_runtime=judge_gateway_runtime,
+            # Review finding (a mixed team's owner-paid seats recorded as the user's)
+            # shown invalid: a job has one label and the user's side wins (ADR-0082).
+            # Nothing sums money by it, and a seat with a NULL credential is owner-paid.
             gateway_credential_source=(
                 CredentialSource.BYO_API_KEY
                 if job.gateway_route is not None and job.gateway_route.is_byok
