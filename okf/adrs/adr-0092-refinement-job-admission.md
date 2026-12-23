@@ -252,15 +252,16 @@ another: every job's machine runs as the same Google account.
     the [usage books](../architectures/compute-usage-metering.md) under the id of its Batch
     job, before the machine starts, and fixes the rates. The line goes by that id because
     Google's bill names the machine by it. Admission refuses a Batch id that is on another
-    launch's line, since this job's end would close that line and charge its owner.
+    launch's line, since this job's end would close that line and charge its owner. It also
+    refuses every id that starts with `ge-`, as those of the app's own launchers do: the
+    next phase of a trial has an id that can be known before its line is written.
     Otherwise the books never stop a job: if the line can't be written, the job is admitted
-    and the worker's check writes it. The worker
-    learns of an end in two ways: Google's message about the job, and a check at every
-    reconcile (5 minutes by default) of each job whose line is open or missing. The check
-    never goes by the job's own row, which may say that the job ended long ago. Both ask
-    Google Batch for the job and take the times from its own history, since a message may
-    be missing. One commit then closes the line, writes the charge and ends the job. A
-    line closes once, so a second message changes nothing.
+    and the worker's check writes it. The worker learns of an end in two ways: Google's
+    message about the job, and a check at every reconcile (5 minutes by default) of each job
+    whose line is open or missing. The check never goes by the job's own row, which may say
+    that the job ended long ago. Both ask Google Batch for the job and take the times from
+    its own history, since a message may be missing. One commit then closes the line, writes
+    the charge and ends the job. A line closes once, so a second message changes nothing.
 
     | How the job ends | Who pays | Who closes the line |
     | -- | -- | -- |
@@ -272,9 +273,10 @@ another: every job's machine runs as the same Google account.
     | Somebody called finish first | as above | as above: finish ends the access and writes no charge |
     | Nobody finished it in 16 days, and its line is still open | as above | the check; the access is over by then, the line is not |
 
-    When the history has no end, the job's last update is taken, so hours in which the worker
-    was down are not charged. When Google doesn't answer, nothing is closed. The message comes
-    again, and so does the check. The rule for who pays is the app's own for every machine
+    When the history has no start, the one the worker wrote while the job ran is taken. When
+    it has no end, the job's last update is taken, so hours in which the worker was down are
+    not charged. When Google doesn't answer, nothing is closed. The message comes again, and
+    so does the check. The rule for who pays is the app's own for every machine
     (`packages/ge-core/src/ge_core/metering/payer.py`).
 
 ## Alternatives considered

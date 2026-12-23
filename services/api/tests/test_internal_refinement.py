@@ -418,9 +418,9 @@ async def test_a_batch_job_belongs_to_one_job(store, call):
 
 async def test_a_batch_job_on_anothers_usage_line_is_refused(store, call):
     """The end of this job would close that line and charge its owner."""
-    theirs = {"attempt_id": UUID(int=31), "attempt_key": "ge-trial-agent"}
+    theirs = {"attempt_id": UUID(int=31), "attempt_key": "another-launch"}
     store.rows.append(ComputeUsageAttempt(**theirs, user_id=STRANGER))
-    refused = await call("/jobs", _asked(batch_job="ge-trial-agent"))
+    refused = await call("/jobs", _asked(batch_job="another-launch"))
     assert _code(refused) == (409, "job_taken")
     (line,) = store.of(ComputeUsageAttempt)
     assert (line.attempt_id, line.user_id) == (theirs["attempt_id"], STRANGER)
@@ -442,12 +442,16 @@ async def test_one_ask_sent_twice_at_once_does_not_meet_its_own_line(store, call
     [
         {"batch_job": ""},
         {"batch_job": "../jobs/another"},
+        {"batch_job": "a" * 64},
+        {"batch_job": "ends-with-"},
+        {"batch_job": f"ge-{SECOND}-grader"},
         {"region": "us-east1/jobs/another"},
         {"disk_gib": 0},
     ],
 )
 async def test_a_machine_that_cannot_be_named_is_no_ask(store, call, changed):
-    """The job's id and region go into the name Google is asked for."""
+    """The job's id and region go into the name Google is asked for, in the form Google
+    takes. A trial's next phase has a name anyone can work out before it starts."""
     assert (await call("/jobs", _asked(**changed))).status_code == 422
     assert store.of(RefinementJob) == []
 

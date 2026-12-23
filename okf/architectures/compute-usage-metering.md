@@ -280,7 +280,8 @@ failed write is logged and the job goes ahead. The worker writes the start and t
 (`ge_worker.refinement_ends`): `RefinementEnds.settle_named` for the jobs Batch's messages name,
 and `settle_open`, the reconcile's `refinement_close` step, for every admitted job without a
 close, which also writes an attempt that admission could not. Both read the job from Batch and
-take its times from its own events, or the end from the job's last update when no event has it.
+take its times from its own events. When no event has the start, the attempt's own is taken;
+when none has the end, the job's last update.
 A machine Google lost (exit code 50001, 50002, 50003 or 50006), and a job Batch no longer has,
 close as `preempted`; one that never ran as `never_started`.
 

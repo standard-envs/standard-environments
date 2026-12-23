@@ -61,3 +61,17 @@
   status: pass
   method: "Read decision 15's first paragraph after the last edit, against _start_job and record_machine in refinement_jobs.py, record_launch in launch_records.py and the bill match in usage_allocate.py. The rest of the note was not read again in this round."
   details: "STA-1415, review of PR 4500: admission refuses a Batch id that is on another launch's usage line."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1415-machine-time"
+  at: "2026-12-23T09:44:37.489898Z"
+  kind: reread
+  status: pass
+  method: "Read decision 15 whole after the last edit. Checked the sentences on ge- names, a refused Batch id, a missing start and a missing end against JobAdmission and _start_job in refinement_jobs.py, batch_job_id in gcp_batch/handle.py, JOB_PREFIX in batch_plugin_jobs.py and _book in refinement_ends.py. The rest of the note was not read again in this round."
+  details: "STA-1415, review of PR 4500: admission also refuses every Batch id that starts with ge-, and a start missing from Batch's history is taken from the usage line."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1415-machine-time"
+  at: "2026-12-23T09:44:39.399235Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement job paragraph after the last edit, against _book and _recorded_start in refinement_ends.py. The rest of the note was not read."
+  details: "STA-1415, review of PR 4500: when Batch's history has no start, the attempt's own is taken."

@@ -15,8 +15,8 @@ _LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '2s'"
 
 
 def upgrade() -> None:
-    """Add required columns to a table that nothing writes while the refinement
-    service's accounts are not set (ADR-0092)."""
+    """Add required columns to an empty table: rows come only from the refinement
+    service, which has not run yet (ADR-0092)."""
     # bounded: sets the transaction's lock_timeout, so a busy table fails the migration.
     op.execute(_LOCK_TIMEOUT_SQL)
     for column in (

@@ -15,7 +15,7 @@ from uuid import UUID
 
 import anyio
 import sqlalchemy as sa
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -99,8 +99,17 @@ _GONE = {
     ),
 }
 
-#: A Google Cloud id, which makes part of the Batch job's full name.
-CloudId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
+#: A Google Cloud id, part of the Batch job's full name, as Google takes it (jobId in
+#: docs.cloud.google.com/batch/docs/reference/rest/v1/projects.locations.jobs/create).
+CloudId = Annotated[str, Field(pattern=r"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")]
+
+
+def _not_the_apps_own(batch_job: str) -> str:
+    """Refuse the names the app's own launchers give. Anyone can work out that of a
+    trial's next phase before its usage line is written, and this job would end it."""
+    if batch_job.startswith("ge-"):
+        raise ValueError("names that start with ge- are the app's own jobs")
+    return batch_job
 
 
 class NamedRun(BaseModel):
@@ -127,7 +136,7 @@ class JobAdmission(BaseModel):
     lane: Annotated[str, Field(pattern=r"^[^\x00]*$")]
     machine_type: Text
     #: The Google Batch job the service will create, by its own id and region.
-    batch_job: CloudId
+    batch_job: Annotated[CloudId, AfterValidator(_not_the_apps_own)]
     region: CloudId
     #: What the machine costs besides its type: its disk and a public address.
     disk_gib: Annotated[int, Field(gt=0)]

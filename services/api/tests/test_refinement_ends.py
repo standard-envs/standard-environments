@@ -285,6 +285,21 @@ async def test_an_end_missing_from_the_history_is_the_jobs_last_update(
     assert world.booked() == [("job-1", *PAID)]
 
 
+@pytest.mark.parametrize("seen", [True, False])
+async def test_a_start_missing_from_the_final_history_is_the_one_written(
+    world: World, seen: bool
+) -> None:
+    """The worker saw the job run, and Batch's last answer leaves that out: the time is
+    still the person's. With no start anywhere, the machine never ran."""
+    await world.admit(view=RUNNING if seen else _view("SCHEDULED"))
+    await world.check()
+    world.batch["job-1"] = _view("SCHEDULED", "SUCCEEDED")
+    await world.check()
+    unstarted = (AttemptOutcome.NEVER_STARTED, Payer.PLATFORM, None, ENDED)
+    assert world.booked() == [("job-1", *(PAID if seen else unstarted))]
+    assert world.charges() == seen
+
+
 async def test_an_end_batch_gives_no_time_for_is_now(world: World) -> None:
     """Neither the history nor the job says when it ended; the line still closes."""
     await world.admit(view=replace(RUNNING, state="SUCCEEDED", update_time=None))

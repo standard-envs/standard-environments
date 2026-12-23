@@ -93,6 +93,9 @@ class RefinementEnds:
                     ).where(which)
                 )
             ).all()
+        # Review note (PR 4500): read at once, with no cap. There is one read for each
+        # admitted job whose line is open, and an outage of Batch starts no new ones.
+        # One after another, a pass in an outage would wait for each timeout in turn.
         views = await asyncio.gather(
             *(self._read(region, batch_job) for _, batch_job, region in jobs),
             return_exceptions=True,
@@ -144,6 +147,8 @@ class RefinementEnds:
                 if running_at is not None:
                     await record_start(session, key, running_at)
                 return
+            # The start may be gone from a history that had it while the job ran.
+            running_at = running_at or await _recorded_start(session, key)
             ended_at = ended or view.update_time or now
             outcome = (
                 AttemptOutcome.PREEMPTED
