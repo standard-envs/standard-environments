@@ -270,7 +270,7 @@ PRICE_TOLERANCE = Decimal("0.001")
 #: one exists (principal, STA-66, 2026-12-03); `bill_export` rows price the rest.
 # Review note (STA-66 pre-push review): an older `catalog` row still beats a newer bill
 # row, because the bill price is a net rate, never list; a failed Catalog sync is not
-# silent, as `billing_job.run_pass` logs it with `logger.exception`.
+# silent, as the billing pass logs it with `logger.exception`.
 PRICE_SOURCE_PRECEDENCE: tuple[PriceSource, ...] = (
     PriceSource.CATALOG,
     PriceSource.BILL_EXPORT,
