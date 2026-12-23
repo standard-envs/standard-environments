@@ -706,8 +706,10 @@ and no tracked file names its file name or that dotted name as a whole word
 (`_gone_unread` in `scripts/run_touched_tests.py`). The search skips Markdown and
 `okf/attestations/`, which describe a module without running it, and a search that errors
 admits nothing. Searching the file name catches a command that reaches the file by any
-path, `cd services/api && python src/pkg/name.py` included; the cost is that a module
-sharing its file name with one still named stays refused. Before that a module deleted together
+path, `cd services/api && python src/pkg/name.py` included. Since 2026-12-23, when another
+tracked Python file still has that file name, the search takes the folder with it
+(`routers/charges.py`), because the bare name points at the file that stays; a command that
+first changes into the module's own folder is then not seen. Before 2026-12-01 a module deleted together
 with its only tests could not be pushed through the hook at all, since no test can import
 a file that is gone. One that something still imports or names stays refused, as does the
 old side of a rename or copy, and any path of a legacy manifest, which records no status.

@@ -738,6 +738,33 @@ def test_a_deleted_module_outside_any_package_stays_refused(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize(
+    "script,unread",
+    [
+        ("python src/ge_api/tables/legacy.py\n", True),
+        ("python src/ge_api/routers/legacy.py\n", False),
+        ("python -m ge_api.routers.legacy\n", False),
+    ],
+)
+def test_a_deleted_module_sharing_its_file_name_is_searched_with_its_folder(
+    tmp_path: Path, script: str, unread: bool
+) -> None:
+    """Naming the module that still has the file name does not hold the deletion."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _write(
+        tmp_path,
+        {
+            "services/api/src/ge_api/__init__.py": "",
+            "services/api/src/ge_api/tables/__init__.py": "",
+            "services/api/src/ge_api/tables/legacy.py": "VALUE_1 = 1\n",
+            "infra/run.sh": script,
+        },
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
+    old = "services/api/src/ge_api/routers/legacy.py"
+    assert gate._gone_unread(str(tmp_path), old) is unread
+
+
+@pytest.mark.parametrize(
     "survivor,text",
     [
         ("services/api/src/ge_api/user.py", "from ge_api import legacy_ü\n"),

@@ -1438,7 +1438,11 @@ def _gone_unread(tree: str, path: str) -> bool:
         return False
     # The file name finds every path form, `cd pkg && python name.py` included; a name
     # built at run time is not seen, since its quoted stem also matches table names.
-    needles = [Path(path).name, *names]
+    gone = Path(path)
+    kept = (Path(other) for other in _tracked_python_files(tree) if other != path)
+    # A file name another module still has points at that one, so add the folder.
+    shared = any(other.name == gone.name for other in kept)
+    needles = ["/".join(gone.parts[-2:]) if shared else gone.name, *names]
     named = subprocess.run(
         [
             # Whole words only, so `pkg.foo` is not found inside `pkg.foo_bar`.

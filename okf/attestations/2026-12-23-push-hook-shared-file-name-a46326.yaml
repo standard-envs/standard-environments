@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/push-hook-shared-file-name"
+  at: "2026-12-23T15:45:22.321475Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deletion rule's paragraph after the edit against _gone_unread in scripts/run_touched_tests.py. The rest of the runbook was not re-read."
+  details: "The pre-push hook searches a deleted Python module with its folder when another tracked Python file still has its file name."
