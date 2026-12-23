@@ -62,6 +62,11 @@ from ge_core.harbor.provider_support import (
     recorded_gateway_channels,
 )
 from ge_core.harbor.source_approval import image_digest
+from ge_core.harbor.team_contract import (
+    PLAIN_TEAM_CLASS,
+    TEAM_SEATS_ENV,
+    TEAM_SEATS_FILE,
+)
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
     PROVIDER_CREDENTIAL_ENV_NAMES,
@@ -165,10 +170,10 @@ _DOCKER_IMPORTS = frozenset({_SOURCE_BUILD_IMPORT, _PINNED_IMPORT, _GUARDED_IMPO
 
 
 class TeamClasses(NamedTuple):
-    """The Harbor classes one team trial may name; None is Harbor's own verifier."""
+    """The Harbor classes one team trial may name; None is an ordinary task's own."""
 
     agent: str
-    environment: str
+    environment: str | None = None
     verifier: str | None = None
 
 
@@ -178,6 +183,10 @@ class TeamClasses(NamedTuple):
 _LOCAL_TEAM_CLASSES = TeamClasses(
     "team_harness.harbor:TeamAgent", "team_harness.harbor:TeamEnvironment"
 )
+#: A team the ordinary runner starts, in the task's own environment.
+_PLAIN_TEAM_CLASSES = TeamClasses(PLAIN_TEAM_CLASS)
+#: Every team's environment: one lineup is one setup, whichever classes ran it.
+_TEAM_ENVIRONMENT: dict[str, object] = {"type": "team", "source_build": False}
 #: The runner's Docker SSH request: `stream` in Harbor 0.25, `enable_ssh` in 0.28.
 _DOCKER_STREAM_KWARGS = (
     {"stream": False, "requested_docker_stream": False},
@@ -536,10 +545,15 @@ def _safe_runner_oauth_path(
         value == f"${{{name}}}" or _is_harbor_redacted_absolute_path(value)
     ):
         return True
+    return _is_job_secret(value, credential_file.filename)
+
+
+def _is_job_secret(value: str, filename: str) -> bool:
+    """Whether *value* is the runner's path for *filename* in a job's secrets folder."""
     path = PurePath(value)
     if not path.is_absolute() or ".." in path.parts or len(value) > 2048:
         return False
-    if path.name != credential_file.filename or path.parent.name != "secrets":
+    if path.name != filename or path.parent.name != "secrets":
         return False
     return _is_canonical_uuid(path.parent.parent.name)
 
@@ -678,7 +692,7 @@ def _safe_environment(
     if any(not isinstance(name, str) for name in environment):
         return None
     import_path = environment.get("import_path")
-    if team is not None and import_path == team.environment:
+    if team is not None and team.environment and import_path == team.environment:
         skip = {"type", "import_path", "kwargs"}
         env_def = {
             n: d for n, d in _ENVIRONMENT_CONTROL_DEFAULTS.items() if n not in skip
@@ -691,7 +705,7 @@ def _safe_environment(
             or bool(environment.get("kwargs"))
         ):
             return None
-        return {"type": "team", "source_build": False}
+        return dict(_TEAM_ENVIRONMENT)
     source_build = import_path == _SOURCE_BUILD_IMPORT
     pinned = import_path == _PINNED_IMPORT
     if import_path is not None and (
@@ -936,6 +950,51 @@ def _without_runner_hosts(
     }
 
 
+def _is_plain_team(config: Mapping[str, Any]) -> bool:
+    """Whether the ordinary runner started this trial's whole team with one class."""
+    agent = config.get("agent")
+    return (
+        isinstance(agent, Mapping)
+        and agent.get("import_path") == _PLAIN_TEAM_CLASSES.agent
+    )
+
+
+def _without_team_launch(config: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The config without what `local_runner` gives a plain team: its seats file and its
+    agents' hosts. A setup host no harness has stays, leaving the run unresolved."""
+    agent = config["agent"]
+    environment = config.get("environment")
+    env = agent.get("env")
+    if not isinstance(environment, Mapping) or not isinstance(env, Mapping):
+        return config
+    seats_file = env.get(TEAM_SEATS_ENV)
+    # The model hosts are read as the seats' own uncompared: only the runner writes
+    # them, over whatever the job named.
+    hosts = agent.get("extra_allowed_hosts", [])
+    setup = environment.get("extra_allowed_hosts", [])
+    if (
+        not isinstance(seats_file, str)
+        or not _is_job_secret(seats_file, TEAM_SEATS_FILE)
+        or any(
+            type(names) is not list or any(type(host) is not str for host in names)
+            for names in (hosts, setup)
+        )
+        or not set(without_companions(setup))
+        <= set(without_companions(offered_setup_hosts()))
+    ):
+        return config
+    return {
+        **config,
+        "agent": {
+            **{k: v for k, v in agent.items() if k != "extra_allowed_hosts"},
+            "env": {k: v for k, v in env.items() if k != TEAM_SEATS_ENV},
+        },
+        "environment": {
+            k: v for k, v in environment.items() if k != "extra_allowed_hosts"
+        },
+    }
+
+
 def _safe_options(
     harness: str,
     config: Mapping[str, Any],
@@ -965,10 +1024,17 @@ def _safe_options(
             type(config[name]) is not type(default) or config[name] != default
         ):
             return None
-    config = _without_runner_hosts(harness, config, routed=agent_routed)
+    plain_team = team is _PLAIN_TEAM_CLASSES
+    config = (
+        _without_team_launch(config)
+        if plain_team
+        else _without_runner_hosts(harness, config, routed=agent_routed)
+    )
     environment_identity = _safe_environment(config.get("environment", {}), team=team)
     if environment_identity is None:
         return None
+    if plain_team:
+        environment_identity = dict(_TEAM_ENVIRONMENT)
     agent_channel: GatewayChannel | None = None
     verifier_channel: GatewayChannel | None = None
     # A regrade's agent ran under its source job's route, its grader under its own.
@@ -1539,6 +1605,10 @@ def evaluate_configuration(
         )
         # The model keeps its own name; the provider keeps each role's pool apart.
         model_provider = f"{API_PROXY_PROVIDER}-{roles}-{model_provider}"
+    # A job that froze an operator ran on that operator's classes alone.
+    team_classes = team_operator or (
+        _PLAIN_TEAM_CLASSES if _is_plain_team(config) else _LOCAL_TEAM_CLASSES
+    )
     safe_options = _safe_options(
         harness,
         config,
@@ -1552,7 +1622,7 @@ def evaluate_configuration(
         agent_routed=agent_routed,
         judge_env=_grader_judge_env(config, judge_env or {}),
         judge_proxy=judge_proxy,
-        team=(team_operator or _LOCAL_TEAM_CLASSES) if is_team else None,
+        team=team_classes if is_team else None,
     )
     if safe_options is None:
         return UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED

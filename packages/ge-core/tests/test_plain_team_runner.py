@@ -12,6 +12,8 @@ from uuid import UUID
 import pytest
 import yaml
 from google.cloud import secretmanager
+from harbor.agents.factory import AgentFactory
+from harbor.models.trial.config import AgentConfig
 from pydantic import ValidationError
 
 from ge_core.adapters.gcp_batch_runner import GcpBatchRefused
@@ -228,7 +230,7 @@ def _routed() -> list[tuple[str, CredentialProvider, CredentialKind]]:
 def test_an_agents_entry_is_the_one_an_ordinary_run_gives_harbor(
     harness: str, provider: CredentialProvider, kind: CredentialKind, tmp_path: Path
 ) -> None:
-    """Name, model, options and variables match the local runner's for one pick."""
+    """Class, model, options and variables match the local runner's for one pick."""
     route = support.team_cli_route(harness, provider, kind)
     model, name = "some-model", route.catalog_provider.harbor_model_name("some-model")
     if route.mode == "byok":
@@ -251,9 +253,17 @@ def test_an_agents_entry_is_the_one_an_ordinary_run_gives_harbor(
     for variables in (env, entry["env"]):
         for path in variables.keys() & {f.path_env for f in AGENT_CREDENTIAL_FILES}:
             variables[path] = Path(variables[path]).read_text()
+    found = [
+        AgentFactory.get_agent_class_from_config(AgentConfig(**named))
+        for named in (
+            {"name": entry["name"]},
+            {"name": harness, "import_path": ordinary.get("import_path")},
+        )
+    ]
+    assert found[0] is found[1]
     assert entry == {
         "picked": False,
-        "name": harness,
+        "name": ordinary.get("import_path") or harness,
         "model_name": ordinary["model_name"],
         "kwargs": {**(ordinary.get("kwargs") or {}), **channel.kwargs},
         "env": env,

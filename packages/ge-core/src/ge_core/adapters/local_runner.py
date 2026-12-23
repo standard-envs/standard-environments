@@ -121,6 +121,11 @@ from ge_core.harbor.task_env import (
     job_required_host_vars,
     verifier_fills,
 )
+from ge_core.harbor.team_contract import (
+    PLAIN_TEAM_CLASS,
+    TEAM_SEATS_ENV,
+    TEAM_SEATS_FILE,
+)
 from ge_core.harbor.team_environment import (
     GE_GATEWAY_FILE_KWARG,
     TEAM_AGENT_NAME,
@@ -192,10 +197,6 @@ _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
 _SERVICE_CHANNEL_FILE = "service-channel.json"
 _TEAM_GATEWAY_FILE = "team-gateway.json"
-_TEAM_SEATS_FILE = "team-seats.json"
-#: The class that runs a whole team in one task, and the variable naming its file.
-_TEAM_CLASS = "team_harness.harbor:PlainTeam"
-_TEAM_SEATS_ENV = "TEAM_SEATS_FILE"
 
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 _RUNTIME_STATE_FILE = "runtime.json"
@@ -781,9 +782,9 @@ class LocalHarborRunner:
                 agent["import_path"] = team_agent_import_path(agent.get("kwargs"))
             elif spec.plain_team is not None:
                 seats_file = self.job_dir(spec.job_id) / _SECRETS_SUBDIR
-                seats_file = (seats_file / _TEAM_SEATS_FILE).resolve()
-                agent["import_path"] = _TEAM_CLASS
-                agent["env"] = {_TEAM_SEATS_ENV: str(seats_file)}
+                seats_file = (seats_file / TEAM_SEATS_FILE).resolve()
+                agent["import_path"] = PLAIN_TEAM_CLASS
+                agent["env"] = {TEAM_SEATS_ENV: str(seats_file)}
             else:
                 binding = custom_agent_binding(agent["name"])
                 if binding is not None:
@@ -1528,6 +1529,8 @@ class LocalHarborRunner:
     def _write_team_seats(self, roles: TeamRolePayload, job_dir: Path) -> None:
         """Write the `0600` file a plain team's class reads: the roster, and for each
         agent with a model the entry an ordinary run of its pick gives Harbor."""
+        from ge_core.harbor.custom_agent_loader import custom_agent_binding
+
         secrets_dir = job_dir / _SECRETS_SUBDIR
         secrets_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(secrets_dir, 0o700)
@@ -1547,15 +1550,17 @@ class LocalHarborRunner:
             entry = {"kwargs": seat.run.kwargs, "env": seat.run.env}
             if base_url is not None:
                 entry = _filled(entry, {"{base_url}": base_url, "{key}": key or ""})
+            # Harbor reads a name with a colon as the class to load.
+            own = custom_agent_binding(seat.run.name)
             seats[name] = {
                 "picked": seat.picked,
-                "name": seat.run.name,
+                "name": own.import_path if own else seat.run.name,
                 "model_name": seat.run.model_name,
                 "kwargs": entry["kwargs"],
                 "env": {**env, **entry["env"]},
             }
         self._write_private_file(
-            secrets_dir / _TEAM_SEATS_FILE,
+            secrets_dir / TEAM_SEATS_FILE,
             json.dumps({"team": _without_nulls(roles.roster), "seats": seats}).encode(),
         )
 
