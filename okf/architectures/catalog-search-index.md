@@ -122,8 +122,10 @@ suggests it (`is_continue_as_new_suggested`, gated per pass by `catalog-search-s
 On 2026-11-09 the production catalog of 203,095 tasks built in 28.5 s into 54.3 MB.
 
 `put_dir` stores the folder in the CAS, a row in `catalog_search_indexes` names it, and
-`catalog_search_index_ready` announces it. The worker keeps the newest two versions and deletes older
-rows and objects. An empty catalog builds byte-identical files, so a repeated digest refreshes its row.
+`catalog_search_index_ready` announces it. The worker keeps the newest two versions' rows and deletes
+older rows. Every version's file stays in the CAS, where the production worker's account has no delete
+right under `sha256/`: about 3.6 GB a day at 67 builds of 52 to 55 MB (2026-12-22).
+An empty catalog builds byte-identical files, so a repeated digest refreshes its row.
 
 ## Library word sets
 
