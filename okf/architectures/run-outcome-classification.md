@@ -3116,13 +3116,13 @@ metadata-only replays when rows already exist.
 A `team-harness` trial's input, cached and output tokens are stored together, from the first source
 that counted every seat (`_team_tokens`, STA-1077), because Harbor's sum leaves out seats whose CLI it
 does not count. The order is: the hub's totals when `TeamUsageSummary.counts_tokens` holds (its count
-names every seat that worked or left a trace, each with input or output tokens); the traces' totals
-when `untraced_seats` is 0; the gateway's when it metered the run. A source with a total below
-an amount already known is passed over. When none is left, all three columns are null and
-`_ge_retained_metrics.known_*` keeps the largest of the recorded, hub and trace amounts, so the trial
-page reads `X · partial`. The job stores the sum of its trials' totals when it read every trial and each
-has one, and no total otherwise. `backfill_cost_metrics` leaves a team trial's tokens as ingest stored
-them.
+names a seat, and every seat that worked or left a trace, each with input or output tokens); the
+traces' totals when `untraced_seats` is 0; the gateway's when it metered the run, which has no cached
+count. A source with a total below an amount already known is passed over. When none is left, all three
+columns are null and `_ge_retained_metrics.known_*` keeps the largest of the hub's, the traces' and the
+recorded amount (the gateway's where Harbor recorded none), so the trial page reads `X · partial`. The
+job stores the sum of its trials' totals when it read every trial and each has one, and no total
+otherwise. `backfill_cost_metrics` leaves a team trial's tokens as ingest stored them.
 Two limits: a successful call that reported no usage counts as 0 in the hub, which shows only when the
 seat's whole count is 0, and a replay that carries only `result.json` marks a whole count as partial,
 or as unknown when that file has no counts.

@@ -1854,10 +1854,7 @@ async def ingest_job_result(
             job_id,
             len(trial_candidates),
         )
-    has_team_candidate = any(
-        isinstance(candidate.result, dict) and _is_team_payload(candidate.result)
-        for candidate in trial_candidates
-    )
+    has_team_candidate = _any_team_trial(trial_candidates)
     job_team_seats: tuple[JobTeamSeat, ...] | object = _JOB_TEAM_SEATS_UNSET
     if has_team_candidate and (
         locked_job.source_agent_job_id is not None

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from ge_api.services.trial_policy import (
     agent_worked,
+    agent_worked_sql,
     no_answer_counts,
     timeout_grade_evidence,
 )
@@ -92,3 +94,13 @@ def test_a_teams_known_output_counts_as_work(
     }
     assert agent_worked(payload, None) is worked
     assert no_answer_counts({**payload, SCORE_REASON_KEY: "no_answer"}, None) is worked
+
+
+def test_the_sql_form_reads_known_output_for_a_team_alone() -> None:
+    """The boards' SQL names the harness beside the known output, as Python does."""
+    params = agent_worked_sql().compile(dialect=postgresql.dialect()).params
+    [path] = [value for value in params.values() if "agent_result" in str(value)]
+    assert (
+        '(@.agent_info.name == "team-harness"'
+        " && @._ge_retained_metrics.known_completion_tokens > 0)"
+    ) in path

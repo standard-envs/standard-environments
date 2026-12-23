@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: searched the note for read-a-trial, token and partial. The note body was not re-read."
   details: "The first paragraph of read-a-trial.json gains two sentences on when a team trial's token counts are totals; no block, target, slug or authoring rule changed (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-23T15:50:02.141990Z"
+  kind: reread
+  status: pass
+  method: "Read the team token, team cost and project_retained_job_metrics paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again. Checked the token paragraph and the changed cost sentences against every_seat in team_evidence.py, _team_tokens and the summary it keeps in results.py, and the retained_rows and gateway_cost conditions in retained_job_metrics.py. The rest of the note was not re-read."
+  details: "A hub count that names no seat is never whole, and a gateway total becomes the job's cost only when each trial has a usage summary (STA-1077)."

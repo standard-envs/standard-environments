@@ -833,3 +833,19 @@ def test_the_hubs_tokens_are_whole_only_when_each_seat_that_worked_has_some(
     usage = parse_team_evidence(tmp_path, None).usage
     assert usage is not None
     assert (usage.counts_tokens, usage.covers_trial) == (whole, False)
+
+
+@pytest.mark.parametrize("caller", ["(unknown)", None], ids=["refused", "nobody"])
+def test_a_hub_count_that_names_no_seat_is_never_whole(
+    tmp_path: Path, caller: str | None
+) -> None:
+    """With no other record of a seat, nothing shows that $0 and 0 tokens are all."""
+    tokens = {"input": 0, "output": 0, "cache_read": 0}
+    counted = {"requests": 3, "usd": 0.0, "unpriced": 0, "tokens": tokens}
+    agents = {caller: counted} if caller else {}
+    _write_json(
+        tmp_path / "agent" / "hub" / "usage.json", {"total": counted, "agents": agents}
+    )
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert (usage.covers_trial, usage.counts_tokens) == (False, False)

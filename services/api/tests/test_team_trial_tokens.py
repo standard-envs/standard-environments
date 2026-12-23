@@ -24,7 +24,9 @@ from test_team_trial_cost import (
 
 from ge_api.services import results
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
+from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.ports.gateway_route import GatewayUsage
 
 _FIELDS = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
 _KINDS = ("prompt_tokens", "cached_tokens", "completion_tokens")
@@ -48,7 +50,7 @@ def _candidate(
     *,
     counted: Collection[str] = ("orchestrator", "agent10"),
     hub: Collection[str] | None = tuple(_SEATS),
-    untraced: str | None = None,
+    untraced: Collection[str] = (),
     harbor: tuple[int, ...] | None = _SEATS["orchestrator"],
     without_tokens: str | None = None,
     idle: bool = False,
@@ -58,13 +60,14 @@ def _candidate(
     if idle:
         hub, harbor = None, (0, 0, 0)
     trial = root / "team" / "roll-call__t1"
+    trial.mkdir(parents=True)
     payload = _team_payload(
         seats={
             name: {
                 "cli": cli,
                 "model": "m",
                 "exit": 0,
-                "trajectory": None if name == untraced else f"{name}/trajectory.json",
+                "trajectory": None if name in untraced else f"{name}/trajectory.json",
             }
             for name, cli in _CLIS.items()
         }
@@ -73,7 +76,7 @@ def _candidate(
         zip(_FIELDS, harbor or (None, None, None), strict=True), cost_usd=None
     )
     payload["verifier_result"] = {"rewards": {"reward": 1.0}}
-    for name in _SEATS.keys() - {untraced}:
+    for name in _SEATS.keys() - set(untraced):
         seat = trial / "agent" / name
         seat.mkdir(parents=True)
         counts = {
@@ -125,8 +128,13 @@ def _tokens(row: dict[str, Any]) -> tuple[Any, tuple[Any, ...], set[Any]]:
         ({"counted": tuple(_SEATS), "hub": None}, _ALL, _ALL, 3),
         ({"hub": None}, None, _TRACED, 2),
         ({"hub": ("orchestrator", "agent10")}, None, _TRACED, 2),
-        ({"hub": ("orchestrator", "agent10"), "untraced": "agent8"}, None, _TRACED, 2),
-        ({"hub": None, "untraced": "agent8"}, None, _TRACED, 2),
+        (
+            {"hub": ("orchestrator", "agent10"), "untraced": ("agent8",)},
+            None,
+            _TRACED,
+            2,
+        ),
+        ({"hub": None, "untraced": ("agent8",)}, None, _TRACED, 2),
         ({"without_tokens": "agent8"}, None, _TRACED, 2),
         ({"counted": (), "hub": ("agent8",)}, None, _SEATS["orchestrator"], 0),
         ({"harbor": (900, 300, 60)}, None, (900, 410, 85), 2),
@@ -158,6 +166,27 @@ async def test_a_team_token_total_counts_every_seat_or_stays_known(
     row = await _ingest_row(_candidate(tmp_path, **trial))
     expected = total or (None, None, None)
     assert _tokens(row) == (expected, known, {(covered, 3)})
+
+
+@pytest.mark.parametrize(
+    ("metered", "total", "known"),
+    [
+        ((740, 85), (740, None, 85), (740, 310, 85)),
+        ((300, 30), (None, None, None), _TRACED),
+    ],
+    ids=["every-seat", "below-the-transcripts"],
+)
+async def test_a_gateways_count_is_a_team_total_only_from_the_known_amount_up(
+    tmp_path: Path,
+    metered: tuple[int, int],
+    total: tuple[int | None, ...],
+    known: tuple[int, ...],
+) -> None:
+    """The gateway reports no cached tokens, so those stay known and never a total."""
+    row = await _ingest_row(
+        _candidate(tmp_path, hub=None), gateway=GatewayUsage(9, *metered, 0.9)
+    )
+    assert _tokens(row)[:2] == (total, known)
 
 
 @pytest.mark.parametrize("files", [True, False], ids=["replay", "result-only"])
@@ -199,6 +228,15 @@ async def test_a_run_adds_up_its_trials_tokens_only_when_each_is_whole(
     assert tuple(job[field] for field in _FIELDS) == (_ALL if hub else (None,) * 3)
     summary = job[RETAINED_METRICS_KEY]
     assert tuple(summary[f"known_{kind}"] for kind in _KINDS) == known
+
+
+async def test_a_metered_run_without_transcripts_keeps_the_gateways_cost(
+    tmp_path: Path,
+) -> None:
+    """Its trial keeps a summary of the known tokens, so the run is not unpriced."""
+    candidate = _candidate(tmp_path, hub=None, untraced=tuple(_SEATS))
+    job = await _job_update(candidate, reported=None, gateway=0.9)
+    assert (job.get("cost_usd"), PARTIAL_TRIAL_COST_KEY in job) == (0.9, False)
 
 
 async def test_the_cost_backfill_leaves_a_teams_tokens_as_ingested(
