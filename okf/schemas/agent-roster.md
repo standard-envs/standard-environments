@@ -315,7 +315,9 @@ It reads the roster twice, both through `GET /agents` and one assembly
   read omits the field. This read fetches only the OpenRouter catalog, because
   OpenRouter-path verdicts depend on it. It skips every stored CLI list, the
   per-credential account catalogs, the BYOK catalogs and the platform gateway
-  probe. The stale-endpoint re-probe is still started beside the read, which
+  probe. An OpenRouter-path verdict asks only whether any listed model routes through
+  the harness, so this read stops checking at the first that does (STA-1492).
+  The stale-endpoint re-probe is still started beside the read, which
   never waits on it: a public self-hosted endpoint counts as live only while
   its probe is under 30 minutes old, and that liveness decides some rows'
   `state`. The roster and judge-catalog queries re-read on the owner's

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import islice
 from typing import Any
 from uuid import UUID
 
@@ -163,16 +164,18 @@ def _routing_facts(
 
 
 def _openrouter_compatible(
-    definition: Any, catalog: ModelCatalog | None
+    definition: Any, catalog: ModelCatalog | None, *, include_models: bool = True
 ) -> list[CatalogModel]:
-    """Models of a served OpenRouter catalog that route through this harness."""
+    """Models of a served OpenRouter catalog that route through this harness; a read
+    that lists no models stops at the first, which is all its verdict asks."""
     if catalog is None:
         return []
-    return [
+    routed = (
         model
         for model in catalog.models
         if routes_openrouter_model(definition, model.harbor_model_name)
-    ]
+    )
+    return list(routed if include_models else islice(routed, 1))
 
 
 async def _harness_versions(
@@ -705,7 +708,9 @@ async def list_agent_roster(
         )
         compatible_models: list[CatalogModel] = []
         if openrouter_path and openrouter_catalog is not None:
-            compatible_models = _openrouter_compatible(definition, openrouter_catalog)
+            compatible_models = _openrouter_compatible(
+                definition, openrouter_catalog, include_models=include_models
+            )
 
         gateway_model = (
             None
@@ -838,7 +843,9 @@ async def list_agent_roster(
                     reason = f"OpenRouter catalog unavailable ({reason_value})."
             elif openrouter_runnable and (
                 routed := _openrouter_compatible(
-                    definition, platform_openrouter_catalog
+                    definition,
+                    platform_openrouter_catalog,
+                    include_models=include_models,
                 )
             ):
                 # Several usable keys, no default: the caller picks one; the

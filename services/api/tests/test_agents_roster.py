@@ -1315,8 +1315,10 @@ def _openrouter_key(n: int, **more):
     return SimpleNamespace(**{**fields, **more})
 
 
-async def _roster_row(monkeypatch, name: str, keys, **read):
-    """One pinned Harbor harness's row, over a served OpenRouter list of one model."""
+async def _roster_row(
+    monkeypatch, name: str, keys, *, listed=("openai/gpt-4.1",), **read
+):
+    """One pinned Harbor harness's row, over a served OpenRouter list of `listed`."""
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
         CatalogModel,
@@ -1329,17 +1331,18 @@ async def _roster_row(monkeypatch, name: str, keys, **read):
         credential_id=None,
         endpoint="https://openrouter.example/api/v1",
         freshness=CatalogFreshness.FRESH,
-        models=(
+        models=tuple(
             CatalogModel(
-                provider_model_id="openai/gpt-4.1",
-                harbor_model_name="openrouter/openai/gpt-4.1",
-                display_name="GPT 4.1",
-            ),
+                provider_model_id=model,
+                harbor_model_name=f"openrouter/{model}",
+                display_name=model,
+            )
+            for model in listed
         ),
         observed_at=observed,
         fresh_until=observed + timedelta(seconds=300),
         stale_until=observed + timedelta(seconds=1800),
-        provider_total=1,
+        provider_total=len(listed),
     )
 
     class Session:
@@ -1486,6 +1489,95 @@ async def test_a_plugin_read_still_offers_the_keys_of_a_harness_no_plugin_runs(
 
     assert row.credential_provider is CredentialProvider.OPENROUTER
     assert [c.label for c in row.credential_choices] == ["key_5", "key_4"]
+
+
+_LISTED = ("a/unrouted", "b/first", "c/later")
+_ROUTED = ["openrouter/b/first", "openrouter/c/later"]
+_BOTH_ROUTES = pytest.mark.parametrize(
+    "keys",
+    [[_openrouter_key(4)], [_openrouter_key(4), _openrouter_key(5)]],
+    ids=["one key", "two keys, no default"],
+)
+
+
+def _routes_only(monkeypatch, fits) -> list[str]:
+    """Route the path probe and `fits`; returns each listed model asked about."""
+    asked: list[str] = []
+
+    def routes(definition, name: str) -> bool:
+        """Whether pinned Harbor routes `name`, as this test says."""
+        if name == "openrouter/__ge_catalog_probe__":
+            return True
+        asked.append(name)
+        return name in fits
+
+    monkeypatch.setattr(agents_service, "routes_openrouter_model", routes)
+    return asked
+
+
+@_BOTH_ROUTES
+async def test_a_list_with_no_models_stops_at_the_first_that_routes(
+    monkeypatch, keys
+) -> None:
+    """STA-1492: each harness's whole model list was built, then dropped."""
+    from ge_core.models.agent_roster import AgentAvailability
+
+    asked = _routes_only(monkeypatch, _ROUTED)
+
+    row = await _roster_row(
+        monkeypatch, "grok-build", keys, listed=_LISTED, include_models=False
+    )
+
+    assert asked == ["openrouter/a/unrouted", "openrouter/b/first"]
+    assert row.state is AgentAvailability.AVAILABLE
+    assert row.model_catalog.choices == []
+
+
+@pytest.mark.parametrize(
+    ("keys", "reason"),
+    [
+        ([_openrouter_key(4)], "No model in the served OpenRouter snapshot routes"),
+        (
+            [_openrouter_key(4), _openrouter_key(5)],
+            "More than one usable openrouter credential and no default",
+        ),
+    ],
+    ids=["one key", "two keys, no default"],
+)
+async def test_a_list_with_no_models_keeps_the_reason_when_none_routes(
+    monkeypatch, keys, reason
+) -> None:
+    """Every model is asked before the harness is refused."""
+    from ge_core.models.agent_roster import AgentAvailability
+
+    asked = _routes_only(monkeypatch, [])
+
+    row = await _roster_row(
+        monkeypatch, "grok-build", keys, listed=_LISTED, include_models=False
+    )
+
+    assert asked == [f"openrouter/{model}" for model in _LISTED]
+    assert row.state is AgentAvailability.UNAVAILABLE
+    assert row.reason.startswith(reason)
+
+
+@_BOTH_ROUTES
+async def test_a_read_with_models_lists_every_one_that_routes(
+    monkeypatch, keys
+) -> None:
+    """The early stop is for a list with no models only."""
+    _routes_only(monkeypatch, _ROUTED)
+
+    row = await _roster_row(
+        monkeypatch,
+        "grok-build",
+        keys,
+        listed=_LISTED,
+        credential_ids=frozenset(key.credential_id for key in keys),
+    )
+
+    lists = [choice.model_catalog.choices for choice in row.credential_choices]
+    assert (lists or [row.model_catalog.choices]) == [_ROUTED] * len(keys)
 
 
 def test_roster_launch_options_degrade_with_the_definition(monkeypatch) -> None:
