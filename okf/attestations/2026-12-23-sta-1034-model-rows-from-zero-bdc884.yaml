@@ -183,3 +183,17 @@
   status: pass
   method: "Read lines 2049-2075 after their last edit against fetchEveryModelGroup, the modelPage query, the query client's retry default, and retryFailed in live-events.tsx; a browser run showed the heartbeat re-read. The rest of the note was not re-read."
   details: "Adds that the live stream's heartbeat re-reads the failed list."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T21:03:46.893206Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2049-2075 after their last edit against fetchEveryModelGroup, model_group_page and answer_from_store on the API side, the modelPage subscription in benchmark-analyze.tsx, reread in live-events.tsx and the trigger in 20261107_live_leaderboard_pages.py. The rest of the note was not re-read."
+  details: "The list is accepted only when whole; a live answer's pages may hold scores from two moments."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T21:03:48.727174Z"
+  kind: reread
+  status: pass
+  method: "Read the hand-over passage (lines 598-632) after its last edit against useQaAnalyzeSelection, selectedTrials and fetchEveryModelGroup; searched workspace.tsx, analyze-selection.tsx and the task-qa data files for a live subscription and found none. The rest of the note was not re-read."
+  details: "A list that misses or repeats a group is never used, and what a live answer's two moments mean here."
