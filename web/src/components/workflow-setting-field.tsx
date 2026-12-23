@@ -174,6 +174,24 @@ export function SettingRow({ setting, inherited, place }: {
     }
   }
 
+  let origin = null;
+  if (!own) {
+    if (setting.set) origin = <Chip>{setting.inheritedFrom === "default" ? "Default" : "Workflow's"}</Chip>;
+  } else if (controlled && clearable) {
+    origin = (
+      <button
+        type="button"
+        className="button-secondary"
+        onClick={() => {
+          setDraft(null);
+          save.mutate("");
+        }}
+      >
+        {lane ? "Use the workflow's" : "Use the default"}
+      </button>
+    );
+  }
+
   return (
     <div role="group" aria-label={setting.label} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
       <div className="flex items-center gap-1.5 self-start text-[12px] text-muted">
@@ -182,24 +200,10 @@ export function SettingRow({ setting, inherited, place }: {
       </div>
       <div className="min-w-0 space-y-1">
         {control}
-        {own ? (
-          controlled && clearable ? (
-            <button
-              type="button"
-              className="button-secondary"
-              onClick={() => {
-                setDraft(null);
-                save.mutate("");
-              }}
-            >
-              {lane ? "Use the workflow's" : "Use the default"}
-            </button>
-          ) : null
-        ) : setting.set ? (
-          <Chip>{setting.inheritedFrom === "default" ? "Default" : "Workflow's"}</Chip>
-        ) : null}
+        {origin}
         {save.isPending ? <p role="status" className="text-[11px] text-muted">Saving…</p> : null}
-        {save.isSuccess ? <p role="status" className="text-[11px] text-ok">Saved.</p> : null}
+        {/* "Saved." is about the value sent, so it never sits beside something newer that isn't saved. */}
+        {save.isSuccess && draft === null ? <p role="status" className="text-[11px] text-ok">Saved.</p> : null}
         {save.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(save.error)}</p> : null}
       </div>
     </div>

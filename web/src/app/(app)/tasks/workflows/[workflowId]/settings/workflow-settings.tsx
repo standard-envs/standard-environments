@@ -11,6 +11,7 @@ import { fetchRefinementSettings, refinementKeys } from "@/data/refinement-clien
 import type { TraceFolderDetail } from "@/data/traces-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
+import { tasksSectionHref } from "../../../tasks-sections";
 import { workflowHref, workflowSettingsHref } from "../../workflow-addresses";
 import { Failure, WorkflowFolder } from "../workflow-page";
 
@@ -48,7 +49,7 @@ function LoopSettings({ folder, userId, lane, failed }: {
   return (
     <div className="mx-auto w-full max-w-4xl">
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Link className="button-secondary" href="/tasks?section=workflows">
+        <Link className="button-secondary" href={tasksSectionHref("workflows")}>
           Workflows
         </Link>
         <h1 className="min-w-0 break-words text-[15px] font-medium">

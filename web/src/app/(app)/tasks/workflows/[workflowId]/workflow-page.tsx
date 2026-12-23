@@ -12,6 +12,7 @@ import { fetchTraceFolder, type TraceFolderDetail, traceKeys } from "@/data/trac
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
+import { tasksSectionHref } from "../../tasks-sections";
 import { workflowSettingsHref } from "../workflow-addresses";
 import { WorkflowPageRun } from "./workflow-page-run";
 
@@ -69,7 +70,7 @@ export function WorkflowPageView({ workflowId }: { workflowId: string }) {
       {(folder, userId, failed) => (
         <div className="mx-auto w-full max-w-4xl">
           <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-            <Link className="button-secondary" href="/tasks?section=workflows">
+            <Link className="button-secondary" href={tasksSectionHref("workflows")}>
               Workflows
             </Link>
             <h1 className="min-w-0 break-words text-[15px] font-medium">{folder.name}</h1>

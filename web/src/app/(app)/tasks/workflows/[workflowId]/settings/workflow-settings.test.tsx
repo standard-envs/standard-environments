@@ -201,6 +201,79 @@ it("shows the service's sentence for a refused value and keeps what was typed", 
   expect(row.queryByText("Saved.")).toBeNull();
 });
 
+it("does not say Saved. beside text typed while the save ran, until that is saved too", async () => {
+  const user = userEvent.setup();
+  app();
+  const made = service([setting("helpers", "number", { value: 1, set: true, inherited_from: "workflow" })]);
+  let answer = () => {};
+  made.held = new Promise<void>((resolve) => { answer = resolve; });
+  renderPage();
+  const row = await field("helpers");
+  const box = row.getByRole("textbox");
+
+  await user.clear(box);
+  await user.type(box, "4{Enter}");
+  await user.type(box, "5");
+  made.held = null;
+  act(() => answer());
+
+  await waitFor(() => expect(row.queryByText("Saving…")).toBeNull());
+  expect(box).toHaveValue("45");
+  expect(row.queryByText("Saved.")).toBeNull();
+
+  await user.type(box, "{Enter}");
+  expect(await row.findByText("Saved.")).toBeInTheDocument();
+});
+
+it("does not say Saved. beside an agent half picked while the save ran", async () => {
+  const user = userEvent.setup();
+  app();
+  const made = service([agent()]);
+  let answer = () => {};
+  made.held = new Promise<void>((resolve) => { answer = resolve; });
+  renderPage();
+  const row = await field("agent");
+
+  await user.selectOptions(row.getByRole("combobox", { name: "Effort" }), "low");
+  await user.selectOptions(row.getByRole("combobox", { name: "Harness" }), "CLI B");
+  made.held = null;
+  act(() => answer());
+
+  await waitFor(() => expect(row.queryByText("Saving…")).toBeNull());
+  expect(row.getByRole("button", { name: "Model: Choose a model" })).toBeInTheDocument();
+  expect(row.queryByText("Saved.")).toBeNull();
+});
+
+it("marks a saved model the list lacks as picked and not offered", async () => {
+  const user = userEvent.setup();
+  app();
+  service([agent({ value: { cli: "cli-a", model: "model-gone", effort: "" } })]);
+  renderPage();
+  const row = await field("agent");
+
+  await user.click(row.getByRole("button", { name: "Model: model-gone" }));
+
+  const picked = within(row.getByRole("listbox", { name: "Model results" })).getByRole("option", { selected: true });
+  expect(picked).toHaveTextContent("model-gone");
+  expect(picked).toHaveTextContent("not offered");
+  expect(picked).toBeDisabled();
+});
+
+it("offers the default back for the workflow's own value, and marks a value that is only the default", async () => {
+  app();
+  service([
+    setting("helpers", "number", { value: 3, set: true, inherited_from: "workflow" }),
+    setting("limit", "number", { value: 2, set: true }),
+  ]);
+  renderPage();
+  const own = await field("helpers");
+  expect(own.getByRole("button", { name: "Use the default" })).toBeInTheDocument();
+  expect(own.queryByText("Default")).toBeNull();
+  const limit = await field("limit");
+  expect(limit.getByText("Default")).toBeInTheDocument();
+  expect(limit.queryByRole("button", { name: "Use the default" })).toBeNull();
+});
+
 it("keeps what is being typed when a notice brings a change from elsewhere", async () => {
   const user = userEvent.setup();
   app();

@@ -91,6 +91,9 @@ export function AgentSettingField({ setting, draft, onDraft, onPick }: {
       >
         <div role="listbox" aria-label="Model results" className="grid max-h-[50vh] min-w-0 gap-0.5 overflow-y-auto">
           <DropdownGroup title="Model">
+            {pick.model && !models.some((model) => model.value === pick.model) ? (
+              <DropdownRow label={pick.model} detail="not offered" selected disabled />
+            ) : null}
             {["", ...models.map((model) => model.value)].map((model) => (
               <DropdownRow
                 key={model}
