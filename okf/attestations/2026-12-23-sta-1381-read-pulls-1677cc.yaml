@@ -9,20 +9,41 @@
   by: "claude/sta-1381-read-pulls"
   at: "2026-12-23T02:36:37.438128Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the new pulls_token paragraph, the write token paragraph above it and the installation_token sentence against github_app.py, refinement_jobs.py and authorize_source_access in repo_sources.py. The other sections were not re-read against code."
-  details: "Names the read token that also lists pull requests and who hands it out."
+  details: "Names the read token that also lists pull requests and who hands it out.\nRetraction: Retracted: recorded before the new text was read back from the file."
 - note: "okf/adrs/adr-0092-refinement-job-admission.md"
   by: "claude/sta-1381-read-pulls"
   at: "2026-12-23T02:36:39.777648Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read decisions 5, 6 and 8 against workflow_read_token, _fresh_token and _token in refinement_jobs.py, pulls_token in github_app.py and internal_refinement.py. The other decisions were not re-read."
-  details: "The workflow token also lists pull requests; a job read token does not."
+  details: "The workflow token also lists pull requests; a job read token does not.\nRetraction: Retracted: recorded before the new text was read back from the file."
 - note: "okf/architectures/security-threat-model.md"
   by: "claude/sta-1381-read-pulls"
   at: "2026-12-23T02:36:42.280809Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read only the STA-1381 row about the refinement service against workflow_read_token and job_token in refinement_jobs.py. No other row was read."
+  details: "The row says the workflow token also reads pull requests.\nRetraction: Retracted: recorded before the new text was read back from the file."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1381-read-pulls"
+  at: "2026-12-23T02:45:37.289950Z"
+  kind: reread
+  status: pass
+  method: "Read the pulls_token paragraph back from the file, with the write token paragraph above it and the installation_token sentence, against github_app.py, refinement_jobs.py and authorize_source_access in repo_sources.py. The other sections were not re-read against code."
+  details: "Names the read token that also lists pull requests and who hands it out."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-read-pulls"
+  at: "2026-12-23T02:45:39.212408Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph of decision 6 back from the file, with decisions 5, 6 and 8, against workflow_read_token, _fresh_token and _token in refinement_jobs.py, pulls_token in github_app.py and internal_refinement.py. The other decisions were not re-read."
+  details: "The workflow token also lists pull requests; a job read token does not."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1381-read-pulls"
+  at: "2026-12-23T02:45:41.148659Z"
+  kind: reread
+  status: pass
+  method: "Read the end of the STA-1381 row back from the file, against workflow_read_token and job_token in refinement_jobs.py. No other row was read."
   details: "The row says the workflow token also reads pull requests."
