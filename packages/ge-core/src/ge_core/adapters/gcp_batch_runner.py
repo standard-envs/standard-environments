@@ -166,7 +166,7 @@ from ge_core.ports.runner import (
 )
 from ge_core.ports.runner_state import HandleStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.runner_code import CodeBundleUnavailable, RunnerCode
+from ge_core.runner_code import TEAM_WHEEL, CodeBundleUnavailable, RunnerCode
 from ge_core.runner_contract import (
     contract_mismatch_reason,
     image_contract_digest,
@@ -2910,14 +2910,17 @@ class GcpBatchRunner:
         if existing is not None:
             return self._run_handle(existing, RunStatus.RUNNING)
 
-        hosted = (
+        plain_team = spec.plain_team is not None
+        hosted = not plain_team and (
             spec.team_execution is not None
             or spec.team_roles is not None
             or spec.team_regrade
         )
         # Review finding (#4465, refuse a team on the shared account) not built: Batch
         # jobs share it today, an accepted scope (TM-27) that ADR-0036 step 3 closes.
-        if hosted and installed_team_operator(s) is None:
+        if (hosted and installed_team_operator(s) is None) or (
+            plain_team and not await self._code.carries(TEAM_WHEEL)
+        ):
             raise GcpBatchRefused("hosted team execution is not enabled")
 
         # The worker map enrolls new UUIDs. The rollout installs Terraform's
@@ -2970,7 +2973,7 @@ class GcpBatchRunner:
         secret_id = secret_id_for(spec.job_id)
         await self._ensure_secret(
             secret_id,
-            payload.model_dump_json().encode(),
+            payload.stored(),
             runner_service_account=runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
@@ -3104,7 +3107,7 @@ class GcpBatchRunner:
         )
         await self._ensure_secret(
             secret_id,
-            payload.model_dump_json().encode(),
+            payload.stored(),
             runner_service_account=typed.runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )

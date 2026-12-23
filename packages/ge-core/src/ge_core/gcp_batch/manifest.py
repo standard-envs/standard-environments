@@ -5,6 +5,7 @@ Up: PhaseDone next to the manifest; SecretPayload is fetched only by the trusted
 from __future__ import annotations
 
 import hashlib
+import zlib
 from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal, Self
@@ -12,7 +13,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ge_core.models.credential import CredentialMaterial
+from ge_core.models.credential import AGENT_CREDENTIAL_FILES, CredentialMaterial
 from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.runner import (
     JobSpec,
@@ -20,6 +21,7 @@ from ge_core.ports.runner import (
     TeamExecutionDescriptor,
     TeamRegrade,
     TeamRolePayload,
+    TeamSeatPayload,
 )
 
 if TYPE_CHECKING:
@@ -45,6 +47,8 @@ KEPT_BOOT_DISK = "kept_boot_disk_gb"
 #: Legacy inline payload accepted from older Batch launchers during rollout.
 SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
 SECRET_VERSION_ENV_NAME = "GE_BATCH_SECRET_VERSION"
+#: How `zlib.compress(..., 9)` begins, which no text payload does.
+COMPRESSED_PREFIX = b"x\xda"
 #: OCI label baked at build (233a): the built checkout's HEAD. Workers
 #: surface it (and warn on non-ancestry) but never refuse launch over it.
 SOURCE_COMMIT_LABEL = "ge.source_commit"
@@ -246,6 +250,20 @@ class OperatorApproval(BaseModel):
         )
 
 
+def _one_sign_in(seat: TeamSeatPayload) -> TeamSeatPayload:
+    """*seat* with its sign-in file once: the runner writes the file from one variable
+    and drops the copies, which only a verifier reads."""
+    if seat.credential is None:
+        return seat
+    env = dict(seat.credential.env)
+    for file in AGENT_CREDENTIAL_FILES:
+        if file.blob_env in env:
+            for copy in set(file.superseded_env) - {file.blob_env}:
+                env.pop(copy, None)
+    credential = seat.credential.model_copy(update={"env": env})
+    return seat.model_copy(update={"credential": credential})
+
+
 class SecretPayload(BaseModel):
     """Role credentials for one phase. Lives only in Secret Manager + VM env."""
 
@@ -275,8 +293,13 @@ class SecretPayload(BaseModel):
             or spec.team_roles is not None
             or spec.team_regrade
         )
+        roles = spec.team_roles if agent else None
+        if roles is not None and roles.roster is not None:
+            roles = roles.model_copy(
+                update={"seats": {n: _one_sign_in(s) for n, s in roles.seats.items()}}
+            )
         payload = cls(
-            team_roles=spec.team_roles if agent else None,
+            team_roles=roles,
             credential=spec.credential if agent else None,
             judge_credential=spec.judge_credential,
             litellm_key=spec.litellm_key if agent or not hosted else None,
@@ -287,17 +310,30 @@ class SecretPayload(BaseModel):
         payload.check_team(spec.job_id, spec.team_execution if agent else None)
         return payload
 
+    def stored(self) -> bytes:
+        """The bytes for Secret Manager. A plain team's are compressed: eleven sign-in
+        files would pass the 65,536 bytes a secret holds."""
+        raw = self.model_dump_json().encode()
+        plain = self.team_roles is not None and self.team_roles.roster is not None
+        return zlib.compress(raw, 9) if plain else raw
+
     def check_team(self, job_id: UUID, team: TeamExecutionDescriptor | None) -> None:
         """Check the private bindings against the public attempt in either direction."""
         roles = self.team_roles
         if roles is None and team is None:
             return
+        # A plain team has no public descriptor: its roster travels with its grants.
         if (
             roles is None
-            or team is None
             or roles.job_id != job_id
-            or roles.contract_digest != team.contract_digest
-            or len(roles.seats) > team.seat_count
+            or (team is None) != (roles.roster is not None)
+            or (
+                team is not None
+                and (
+                    roles.contract_digest != team.contract_digest
+                    or len(roles.seats) > team.seat_count
+                )
+            )
             or self.credential is not None
             or self.litellm_key is not None
             or self.gateway_runtime is not None

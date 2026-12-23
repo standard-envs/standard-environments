@@ -237,7 +237,7 @@ def _build_spec(
     if manifest.phase is BatchPhase.GRADER:
         # The regrade runs no agent: only the judge's credential may enter, and
         # an agent channel against an agent-less config is refused at launch.
-        payload = payload.model_copy(update={"credential": None})
+        payload = payload.model_copy(update={"credential": None, "team_roles": None})
     route = (
         _MODEL_ROUTE.validate_python(manifest.model_route)
         if manifest.model_route is not None
@@ -1393,7 +1393,7 @@ async def run_phase(
     if (
         operator is not None
         or team is not None
-        or (secret and secret.team_roles is not None)
+        or (secret and secret.team_roles and secret.team_roles.roster is None)
     ):
         if (
             operator is None

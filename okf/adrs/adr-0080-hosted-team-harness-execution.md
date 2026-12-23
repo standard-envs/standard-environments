@@ -140,6 +140,10 @@ trusted runner receives them through the job secret. The independent
 judge keeps its own credential and gateway fields. A separate regrade
 receives neither the execution descriptor nor the participant grants.
 
+Grants bound to a roster instead of a contract belong to
+[a team that runs as an ordinary task](../architectures/two-vm-gcp-batch.md#a-team-as-an-ordinary-task).
+Such a job has no descriptor and no operator, and this record's rules do not cover it.
+
 ## Implementation boundary
 
 The public interface defines the data and its validation. `JobSpec.team_execution`

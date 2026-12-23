@@ -253,6 +253,8 @@ and needs no table of its own.
   writes the seat's hub token and the hub's address. No key is in `run`.
 - The host lists are an ordinary run's (`run_hosts`), without the address that
   only the hub calls.
+- In [a team that runs as an ordinary task](../architectures/two-vm-gcp-batch.md#a-team-as-an-ordinary-task)
+  the runner fills `{key}` and `{base_url}` with the agent's own key and address.
 
 When a seat's own command has a `{model}` and no `{reasoning}`, the CLI asks for
 the name with its tier. The hub must accept that name, send the bare model

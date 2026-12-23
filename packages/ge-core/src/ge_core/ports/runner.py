@@ -260,8 +260,8 @@ class TeamSeatBinding(BaseModel):
 
 
 class TeamSeatRun(BaseModel):
-    """One seat as an ordinary run's agent entry, for Harbor's own agent class. The
-    operator fills the `{key}` and `{base_url}` in a hub seat's `env` and `kwargs`."""
+    """One seat as an ordinary run's agent entry, for Harbor's own agent class. Its
+    `{key}` and `{base_url}` are filled where the seat's grant is read."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
@@ -288,6 +288,8 @@ class TeamSeatPayload(BaseModel):
     run: TeamSeatRun | None = Field(
         default=None, repr=False, exclude_if=lambda value: value is None
     )
+    #: The launch chose this agent's CLI in place of the task's own command.
+    picked: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _one_grant(self) -> Self:
@@ -320,16 +322,37 @@ class TeamSeatPayload(BaseModel):
 
 
 class TeamRolePayload(BaseModel):
-    """Bind seat grants to one attempt independently of the judge channels."""
+    """Bind seat grants to one attempt independently of the judge channels: to an
+    operator's contract, or to the roster of a team that runs as an ordinary task."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     schema_version: int = Field(strict=True, ge=1, le=1)
     job_id: UUID
-    contract_digest: Digest
+    contract_digest: Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    #: The launch's team in the form of task.toml's `[metadata.team]`.
+    roster: dict[str, Any] | None = Field(
+        default=None, repr=False, exclude_if=lambda value: value is None
+    )
     seats: dict[Annotated[str, Field(min_length=1)], TeamSeatPayload] = Field(
         repr=False
     )
+
+    @model_validator(mode="after")
+    def _one_team(self) -> Self:
+        """A roster names every agent that has a grant, and each has its entry."""
+        if (self.contract_digest is None) == (self.roster is None):
+            raise ValueError("expected one team contract or roster")
+        if self.roster is None:
+            return self
+        members = {member["name"] for member in self.roster["members"]}
+        if self.seats.keys() - members:
+            raise ValueError("a seat grant names no team member")
+        if any(seat.run is None for seat in self.seats.values()):
+            raise ValueError("a team seat needs its agent entry")
+        return self
 
 
 class JobSpec(BaseModel):
@@ -398,6 +421,12 @@ class JobSpec(BaseModel):
 
     # A regrade has no descriptor or seats, but its judge still belongs to the team.
     team_regrade: bool = Field(default=False, repr=False, exclude=True)
+
+    @property
+    def plain_team(self) -> TeamRolePayload | None:
+        """The agents of a team that runs as one ordinary task, with no operator."""
+        roles = self.team_roles
+        return roles if roles is not None and roles.roster is not None else None
 
     @model_serializer(mode="wrap")
     def _public_job(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
