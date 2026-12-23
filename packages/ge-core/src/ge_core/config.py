@@ -577,8 +577,8 @@ class GcpBatchSettings(BaseModel):
     canary_runner_service_accounts: dict[UUID, str] = {}
     #: The in-VM runner image as a registry tag (resolved to its digest at
     #: every launch) or an explicit digest (principal ruling, 2026-09-03).
-    team_operator: dict[str, object] | None = Field(default=None, repr=False)
     runner_image: str | None = None
+    team_operator: dict[str, object] | None = Field(default=None, repr=False)
     #: Our build of Harbor's egress-control sidecar, staged on every VM under
     #: Harbor's content-addressed name so a no-network verifier never builds it.
     egress_sidecar_image: str | None = None

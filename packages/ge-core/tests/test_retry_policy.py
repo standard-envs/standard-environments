@@ -633,11 +633,15 @@ def test_a_provider_outage_in_the_agent_run_is_an_automatic_5xx_retry() -> None:
     assert row.automatic is True
 
 
-def test_only_a_provider_outage_retries_past_a_kept_trial() -> None:
-    """A rerun clears a provider outage; quotas, sign-ins and the rest stay manual."""
+def test_only_provider_outage_and_spot_preemption_retry_past_a_kept_trial() -> None:
+    """A provider outage or a lost Spot VM can leave partial trial evidence."""
     assert {
         reason for reason, row in RETRY_POLICY_REGISTRY.items() if row.after_trial
-    } == {"provider_unavailable"}
+    } == {"provider_unavailable", "spot_preempted"}
+    row = RETRY_POLICY_REGISTRY["spot_preempted"]
+    assert row.kind is SystemErrorKind.CAPACITY_UNAVAILABLE
+    assert row.stages == frozenset({"agent", "grader"})
+    assert row.automatic is True
 
 
 def test_retry_policy_row_is_stage_scoped() -> None:
