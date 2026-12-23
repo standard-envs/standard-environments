@@ -608,11 +608,9 @@ def _run_assemble_web_zero(
         hosted.profile,
         "--core-dir",
         str(REPO_ROOT),
-        *(
-            []
-            if hosted.allow_dirty
-            else ["--core-sha", source_commit, "--private-commit", hosted.sha]
-        ),
+        "--core-sha",
+        source_commit,
+        *(["--live"] if hosted.allow_dirty else ["--private-commit", hosted.sha]),
     ]
     subprocess.run(
         cmd,
