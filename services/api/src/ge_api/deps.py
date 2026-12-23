@@ -64,8 +64,8 @@ from ge_core.adapters.model_catalogs import (
 )
 from ge_core.config import IdentityBackend, Settings, StorageBackend, get_settings
 from ge_core.gcp_batch.objects import (
-    CreateOnlyObjectStore,
     GcsNamedObjectStore,
+    LendingObjectStore,
     LocalNamedObjectStore,
 )
 from ge_core.github_app import GithubApp
@@ -158,7 +158,7 @@ def get_live_relay_store(request: Request) -> LiveRelayStore:
     return live_relay_store
 
 
-def build_workflow_trace_store(settings: Settings) -> CreateOnlyObjectStore:
+def build_workflow_trace_store(settings: Settings) -> LendingObjectStore:
     """The store of live workflow batches: their own private bucket, or a data folder
     where the app keeps its files locally."""
     storage = settings.storage
@@ -175,16 +175,16 @@ def build_workflow_trace_store(settings: Settings) -> CreateOnlyObjectStore:
             )
 
 
-def get_workflow_trace_store(request: Request) -> CreateOnlyObjectStore:
+def get_workflow_trace_store(request: Request) -> LendingObjectStore:
     """The one store of live workflow batches, which the lifespan builds."""
     store = getattr(request.app.state, "workflow_trace_store", None)
     if store is None:
         store = build_workflow_trace_store(get_services(request).settings)
         request.app.state.workflow_trace_store = store
-    return cast(CreateOnlyObjectStore, store)
+    return cast(LendingObjectStore, store)
 
 
-WorkflowTraceStore = Annotated[CreateOnlyObjectStore, Depends(get_workflow_trace_store)]
+WorkflowTraceStore = Annotated[LendingObjectStore, Depends(get_workflow_trace_store)]
 
 
 def get_original_artifact_storage(request: Request) -> ObjectStorage:

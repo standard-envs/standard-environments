@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -25,6 +26,7 @@ from ge_api.db.tables import (
     RefinementRound,
     RepoSource,
     TraceFolder,
+    TraceRun,
     WorkflowRepository,
 )
 from ge_api.services.gateway_cleanup import end_refinement_routes
@@ -40,6 +42,7 @@ from ge_api.services.refinement_roles import (
     choose_credentials,
     role_refused,
 )
+from ge_api.services.refinement_runs import JobRun, StoredRun, stored_run
 from ge_api.services.repo_sources import (
     SourceUnavailable,
     authorize_source_access,
@@ -49,6 +52,7 @@ from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.gcp_batch.objects import LendingObjectStore
 from ge_core.github_app import (
     GithubApp,
     GithubFileMissing,
@@ -72,7 +76,7 @@ JOB_ACCESS = timedelta(days=VIRTUAL_KEY_DAYS)
 #: What a token is minted for: to read, to write, or to read and list pull requests.
 TokenAccess = Literal["read", "write", "pulls"]
 
-#: What the owner deleted while a round was being started, by the foreign key it broke.
+#: What the owner deleted while a job was being admitted, by the foreign key it broke.
 _GONE = {
     "fk_refinement_rounds_source_id": (
         "disconnected",
@@ -83,7 +87,20 @@ _GONE = {
         "this account has no such workflow",
     ),
     "fk_refinement_rounds_user_id": ("user_inactive", "this account is not active"),
+    "fk_refinement_jobs_trace_run_id": (
+        "run_missing",
+        "this workflow has no such run",
+    ),
 }
+
+
+class NamedRun(BaseModel):
+    """One run of a workflow, by the two names its files are kept under."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lane: Text
+    folder: Text
 
 
 class JobAdmission(BaseModel):
@@ -106,6 +123,8 @@ class JobAdmission(BaseModel):
     key_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     #: Every role that may ask for model access, with the CLI and model it runs.
     roles: dict[RoleName, RolePick]
+    #: The ended run whose steps the job reads; left out for a job that reads none.
+    run: NamedRun | None = None
 
 
 class AdmittedJob(BaseModel):
@@ -130,6 +149,8 @@ class Changes(BaseModel):
     """What changed, in ids only. A field this version does not know is ignored: a job
     keeps the version it started with for hours, and either side may be the newer."""
 
+    #: No maximum on purpose: a setting of the workflow changes every round's page, and
+    #: the web relay's body limit bounds the list already.
     rounds: list[Annotated[str, Field(pattern=r"^[a-z0-9-]+$")]] = []
     #: Whether one of the person's evals changed; which one is not said.
     evals: bool = False
@@ -169,6 +190,8 @@ class _Admission:
     folder: str
     #: The credential each role runs on, by the role's name.
     credentials: dict[str, UUID]
+    #: The run the job is to read, if any.
+    run_id: UUID | None
 
 
 @dataclass(frozen=True)
@@ -231,13 +254,14 @@ async def _look_ask_look[Seen, Answer](
     """What *look* finds once GitHub answered *ask*, and that answer; *fit* refuses what
     must not differ from the look before. Every token but the one handed out ends."""
     first = await look()
+    # No connection is held while GitHub answers, and the second look reads anew. What a
+    # caller wrote before this and did not commit is lost.
+    await session.close()
     app = OneCallApp(github, asked_for)
     try:
         token, answer = await ask(app, first)
         # Before the look that decides, so that no call to GitHub follows it.
         await app.end(but=token)
-        # A session gives back a row it read before for as long as anything holds it.
-        session.expire_all()
         second = await look()
         fit(first, second)
         if token is not None:
@@ -277,6 +301,8 @@ async def admit_job(
             asked.roles,
             seen.credentials,
         )
+        # The roles were read from the database again; GitHub is asked without it.
+        await session.close()
         token, repository = await _reading(seen.connection.source, app)
         if seen.started is not None:
             return None, (None, roles)
@@ -293,19 +319,21 @@ async def admit_job(
     )
     if new_round is not None:
         await _start_round(session, new_round)
-    stored = await session.scalar(
-        insert(RefinementJob)
-        .values(
-            job_id=asked.job_id,
-            round_id=asked.round_id,
-            organization_id=seen.organization_id,
-            machine_type=asked.machine_type,
-            may_write=asked.may_write,
-            key_sha256=asked.key_sha256,
+    with _naming_what_is_gone():
+        stored = await session.scalar(
+            insert(RefinementJob)
+            .values(
+                job_id=asked.job_id,
+                round_id=asked.round_id,
+                organization_id=seen.organization_id,
+                machine_type=asked.machine_type,
+                may_write=asked.may_write,
+                key_sha256=asked.key_sha256,
+                trace_run_id=seen.run_id,
+            )
+            .on_conflict_do_nothing(index_elements=["job_id"])
+            .returning(RefinementJob.job_id)
         )
-        .on_conflict_do_nothing(index_elements=["job_id"])
-        .returning(RefinementJob.job_id)
-    )
     if stored is not None:
         session.add_all(roles)
         await session.flush()
@@ -323,6 +351,7 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
     started = await session.get(RefinementRound, asked.round_id)
     if started is not None:
         _check_round(started, asked)
+    run_id = await _ended_run(session, asked)
     try:
         organization_id = await admit_launch(session, user_id=asked.user_id)
     except SpendRefused as exc:
@@ -334,7 +363,34 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
     )
     connection = _made_for(asked.user_id, source)
     credentials = await choose_credentials(session, asked.user_id, asked.roles)
-    return _Admission(organization_id, started, connection, folder, credentials)
+    return _Admission(organization_id, started, connection, folder, credentials, run_id)
+
+
+async def _ended_run(session: AsyncSession, asked: JobAdmission) -> UUID | None:
+    """The run *asked* names, refused before a machine starts when it is not there or
+    still going; None for a job that reads no run."""
+    if asked.run is None:
+        return None
+    run = await _named_run(session, asked.workflow_id, asked.run)
+    if run is None:
+        raise RefinementRefused("run_missing", "this workflow has no such run")
+    if run.ended_at is None:
+        raise RefinementRefused("run_not_ended", "this run has not ended yet")
+    return run.run_id
+
+
+async def _named_run(
+    session: AsyncSession, workflow_id: UUID, named: NamedRun
+) -> TraceRun | None:
+    """The one run of this workflow kept under these names."""
+    found: TraceRun | None = await session.scalar(
+        sa.select(TraceRun).where(
+            TraceRun.workflow_id == workflow_id,
+            TraceRun.lane == named.lane,
+            TraceRun.folder == named.folder,
+        )
+    )
+    return found
 
 
 async def _check_owned(session: AsyncSession, workflow_id: UUID, user_id: str) -> None:
@@ -384,12 +440,19 @@ async def _new_round(
 
 async def _start_round(session: AsyncSession, new_round: dict[str, Any]) -> None:
     """Store the round; of two jobs starting it at once, the first one's stays."""
-    try:
+    with _naming_what_is_gone():
         await session.execute(
             insert(RefinementRound)
             .values(**new_round)
             .on_conflict_do_nothing(index_elements=["round_id"])
         )
+
+
+@contextmanager
+def _naming_what_is_gone() -> Iterator[None]:
+    """Refuse a write by what the owner deleted a moment before."""
+    try:
+        yield
     except IntegrityError as exc:
         for key, (code, message) in _GONE.items():
             if key in str(exc.orig):
@@ -449,7 +512,7 @@ async def _repeated(
         asked.user_id,
         asked.lane,
         asked.roles,
-    ) or started.workflow_id not in (asked.workflow_id, None):
+    ) or not await _same_workflow_and_run(session, known, asked):
         raise RefinementRefused("job_taken", "this job was admitted with other details")
     check_running(job)
     return AdmittedJob(
@@ -459,6 +522,21 @@ async def _repeated(
         folder=started.folder,
         commit=started.commit_sha,
     )
+
+
+async def _same_workflow_and_run(
+    session: AsyncSession, known: KnownJob, asked: JobAdmission
+) -> bool:
+    """Whether *asked* names what the job was admitted for; a run that went on again is
+    the same run, and a deleted workflow leaves none to compare."""
+    if known.round.workflow_id is None:
+        return True
+    if known.round.workflow_id != asked.workflow_id:
+        return False
+    if asked.run is None:
+        return known.job.trace_run_id is None
+    run = await _named_run(session, asked.workflow_id, asked.run)
+    return run is not None and run.run_id == known.job.trace_run_id
 
 
 def access_ends(job: RefinementJob) -> datetime:
@@ -618,6 +696,42 @@ async def finish_job(session: AsyncSession, job_id: UUID, key: str | None) -> No
     )
     # The update above waits for a key being minted, so this one sees its route.
     await end_refinement_routes(session, PluginRunGatewayRoute.run_id == job_id)
+
+
+async def job_run(
+    session: AsyncSession, store: LendingObjectStore, job_id: UUID, key: str | None
+) -> JobRun:
+    """The run the job was admitted for, and a token that reads that run's steps and
+    nothing else, while the job runs and its workflow is there."""
+
+    async def look() -> StoredRun:
+        """The run as stored now, or raise why the job may not read it."""
+        known = await job_for(session, job_id, key)
+        check_running(known.job)
+        await check_owner(session, known)
+        run_id = known.job.trace_run_id
+        # A run is deleted only with its workflow, so here the job never had one.
+        if known.round.workflow_id is not None and run_id is None:
+            raise RefinementRefused("no_run", "this job was admitted without a run")
+        run = None if run_id is None else await stored_run(session, run_id)
+        if run is None:
+            raise RefinementRefused(
+                "workflow_deleted", "this job's workflow was deleted"
+            )
+        return run
+
+    steps = (await look()).steps
+    # No connection is held while Google answers, and nothing read before is kept.
+    await session.close()
+    lent = await store.lend(steps)
+    if lent is None:
+        raise RefinementRefused(
+            "no_bucket", "this app keeps runs on its own disk, where no job can read"
+        )
+    # Nothing can end the token, so it leaves the app only if all of that still holds.
+    # Both looks give the same steps: the job's run, and that run's owner, workflow,
+    # lane and folder, are written once and never changed.
+    return (await look()).lent(lent)
 
 
 async def tell_of_changes(session: AsyncSession, changed: ServiceChanges) -> None:

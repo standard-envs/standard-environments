@@ -298,7 +298,9 @@ policy. Make lasting changes in `workflow_traces.tf`.
 The bucket policy grants `geWorkflowTraces` (create, get, list and delete objects) to
 the main VM runtime when enabled and to each developer service account. The API,
 VM workers and billing job share that runtime identity. The policy grants nothing to
-the Batch worker, runner, plugin-run or gateway accounts.
+the Batch worker, runner, plugin-run or gateway accounts. A refinement job, whose account
+has no grant either, reads one run there with a token the API narrows for it
+([ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 14).
 
 Deploy needs to read and set bucket IAM on later releases. The policy keeps
 `roles/storage.legacyBucketOwner` for `projectOwner:<project>` and drops the default

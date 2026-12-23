@@ -10,14 +10,18 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import hashlib
+import json
 import os
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any, Protocol, cast, runtime_checkable
 from uuid import uuid4
 
 import google.auth
 from google.api_core.exceptions import NotFound, PreconditionFailed
+from google.auth import downscoped
 
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE, gcs_client
 from ge_core.storage_stream import run_blocking
@@ -56,6 +60,25 @@ class CreateOnlyObjectStore(NamedObjectStore, Protocol):
 
     async def write_new(self, name: str, data: bytes) -> bool:
         """Write *name* if it is free; False, leaving it as it was, when it is not."""
+        ...
+
+
+@dataclass(frozen=True)
+class FolderToken:
+    """A Google token that reads the objects of one folder of a bucket, by name."""
+
+    bucket: str
+    #: What each object's name starts with, up to and with its last slash.
+    folder: str
+    token: str = field(repr=False)
+    expires_at: datetime
+
+
+class LendingObjectStore(CreateOnlyObjectStore, Protocol):
+    """A create-only store that can let another program read one folder itself."""
+
+    async def lend(self, folder: str) -> FolderToken | None:
+        """A token for *folder* and nothing else; None when no bucket is behind it."""
         ...
 
 
@@ -244,6 +267,10 @@ class LocalNamedObjectStore:
         """Write *name* if it is free; False, leaving it as it was, when it is not."""
         return await asyncio.to_thread(self._write_new, name, data)
 
+    async def lend(self, folder: str) -> FolderToken | None:
+        """None: these files are on this machine's disk, which no token opens."""
+        return None
+
     def _write_new(self, name: str, data: bytes) -> bool:
         """The file work of `write_new`, for a worker thread."""
         path = self._path(name)
@@ -353,6 +380,25 @@ class LocalNamedObjectStore:
         return count
 
 
+def _reads_only(bucket: str, folder: str) -> downscoped.AccessBoundaryRule:
+    """Google's rule for reading the objects under *folder* and doing nothing else."""
+    # Without its last slash, run-1 would open run-10 too.
+    if not folder.endswith("/"):
+        raise ValueError(f"a folder's name ends with a slash: {folder!r}")
+    # People choose parts of the name, so it is quoted: a quote mark in one would
+    # otherwise end the text and let the rest of the name add to the rule.
+    start = json.dumps(
+        f"projects/_/buckets/{bucket}/objects/{folder}", ensure_ascii=False
+    )
+    return downscoped.AccessBoundaryRule(
+        available_resource=f"//storage.googleapis.com/projects/_/buckets/{bucket}",
+        available_permissions=["inRole:roles/storage.legacyObjectReader"],
+        availability_condition=downscoped.AvailabilityCondition(
+            f"resource.name.startsWith({start})"
+        ),
+    )
+
+
 class GcsNamedObjectStore:
     """Named GCS objects using a reusable HTTP connection pool."""
 
@@ -375,6 +421,7 @@ class GcsNamedObjectStore:
             )
         self._client: Any = client
         self._bucket: Any = client.bucket(bucket)
+        self._name = bucket
 
     async def close(self) -> None:
         await asyncio.to_thread(self._client.close)
@@ -420,6 +467,35 @@ class GcsNamedObjectStore:
         except PreconditionFailed:
             return False
         return True
+
+    async def lend(self, folder: str) -> FolderToken | None:
+        """A token that reads the objects under *folder*, for as long as this store's
+        own token has left; it lists nothing, and nothing can end it sooner."""
+        # Review, shown invalid: "limit or reuse a job's tokens". Only a running job
+        # with its own key gets here. `read` has no bound on this pool either, and a cap
+        # needs a dated incident (Code rule 12). A kept token is data held between
+        # requests (rule 13), and would outlast the check of the job's rows before it.
+        return await run_blocking(lambda: self._lend(folder))
+
+    def _lend(self, folder: str) -> FolderToken:
+        """The two calls to Google behind `lend`, for a worker thread."""
+        import requests
+        from google.auth.transport.requests import Request
+
+        credentials = downscoped.Credentials(
+            source_credentials=self._client._credentials,
+            credential_access_boundary=downscoped.CredentialAccessBoundary(
+                rules=[_reads_only(self._name, folder)]
+            ),
+        )
+        with requests.Session() as http:
+            credentials.refresh(Request(http))
+        token, ends = credentials.token, credentials.expiry
+        # Review, shown invalid: "raise here, or a missing end is a 500". With no end in
+        # Google's answer, google-auth takes the one of the token it was made from.
+        assert token is not None and ends is not None
+        # google-auth keeps the end in UTC, with no zone.
+        return FolderToken(self._name, folder, token, ends.replace(tzinfo=UTC))
 
     def open_read(self, name: str) -> IO[bytes]:
         """A reader downloading *name* in chunks; never the whole object at once."""

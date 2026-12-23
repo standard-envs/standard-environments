@@ -658,6 +658,19 @@ async def test_a_credential_changed_while_github_answers_is_not_used(app: App) -
     assert len(app.github.revoked) == 1
 
 
+async def test_no_connection_is_held_for_a_jobs_roles_while_github_answers(
+    app: App,
+) -> None:
+    """Admission reads each role's credential again before it asks GitHub."""
+    await app.api_key()
+    held = app.github.watch(app.store)
+    assert (await app.admit()).status_code == 200
+    assert app.github.asked
+    assert held == [False] * len(app.github.asked)
+    assert {row.role for row in app.store.of(RefinementJobRole)} == set(ROLES)
+    assert len(app.store.of(PluginRunGatewayRoute)) == len(ROLES)
+
+
 async def test_a_job_another_request_stored_first_keeps_its_own_roles(app: App) -> None:
     """Both asks got as far as storing; the one that lost adds no role of its own."""
     await app.codex()

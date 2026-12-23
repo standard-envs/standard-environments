@@ -42,6 +42,8 @@ class Store:
         self.broken: str | None = None
         #: What this request has read by key: like a session, it is not read again.
         self.loaded: dict[Any, Any] = {}
+        #: Whether this request holds one of the pool's connections, as any read does.
+        self.connected = False
         #: What another request commits while this one waits for a job's lock.
         self.meanwhile: Callable[[], None] | None = None
         #: What a commit asks for afterwards, as the real session's `info` holds it.
@@ -53,12 +55,18 @@ class Store:
         """Forget what was read, so the next look sees what others committed."""
         self.loaded.clear()
 
+    async def close(self) -> None:
+        """Give the connection back and forget what was read; a read takes one again."""
+        self.expire_all()
+        self.connected = False
+
     def of(self, entity: type) -> list[Any]:
         """Each stored row of one table."""
         return [row for row in self.rows if isinstance(row, entity)]
 
     async def get(self, entity: type, key: Any, **_locks: Any) -> Any:
         """The row with this primary key, the one read before when there is one."""
+        self.connected = True
         names = [column.key for column in sa.inspect(entity).primary_key]
         wanted = key if isinstance(key, tuple) else (key,)
         for row in self.of(entity):
@@ -68,6 +76,7 @@ class Store:
 
     async def scalar(self, statement: Any) -> Any:
         """The first value read, or the key of a row this insert stored."""
+        self.connected = True
         if isinstance(statement, sa.sql.dml.Insert):
             return await self.execute(statement)
         if statement._for_update_arg is not None and self.meanwhile is not None:
@@ -78,6 +87,7 @@ class Store:
 
     async def execute(self, statement: Any, _values: Any = None) -> Any:
         """The rows read, or a write's effect on the stored ones."""
+        self.connected = True
         if isinstance(statement, sa.Select) and "pg_notify" in str(statement):
             values = bound(statement)
             assert LIVE_CHANNEL in values
@@ -129,6 +139,7 @@ class Store:
 
     async def scalars(self, statement: Any) -> list[Any]:
         """The first value of every row read."""
+        self.connected = True
         return [row[0] for row in selected_rows(statement, self.rows, now=self.now)]
 
     def add_all(self, rows: list[Any]) -> None:
@@ -177,6 +188,19 @@ class GitHub:
         """The tokens made and not handed back; each still opens the repository."""
         ended = Counter(sent.removeprefix("Bearer ") for sent in self.revoked)
         return list((Counter(self.made) - ended).elements())
+
+    def watch(self, store: Store) -> list[bool]:
+        """Whether *store* holds a connection at each question asked from now on."""
+        held: list[bool] = []
+
+        def note() -> Callable[[], Any]:
+            """Write this question down, and stay for the next one."""
+            held.append(store.connected)
+            return note
+
+        self.asked.clear()
+        self.meanwhile = note
+        return held
 
     def app(self) -> Any:
         """The App over a transport that also notes each request."""

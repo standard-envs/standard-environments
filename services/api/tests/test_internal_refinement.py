@@ -45,6 +45,7 @@ from ge_api.routers import internal_refinement
 from ge_api.services import refinement_jobs
 from ge_api.services.launch_admission import admission_scope
 from ge_api.services.refinement_jobs import JOB_ACCESS
+from ge_core.gcp_batch.objects import FolderToken
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 
 WORKFLOW, SECOND_WORKFLOW, THEIRS, SOURCE, OTHER_SOURCE = (
@@ -139,9 +140,38 @@ def inactive(monkeypatch: pytest.MonkeyPatch) -> set[str]:
     return gone
 
 
+class Bucket:
+    """The bucket of runs' steps: each folder it lent, and what happens meanwhile."""
+
+    def __init__(self) -> None:
+        """Lend for an hour."""
+        self.lent: list[str] = []
+        self.on_disk = False
+        self.meanwhile: Callable[[], Any] = lambda: None
+
+    async def lend(self, folder: str) -> FolderToken | None:
+        """A token of its own for each ask, or None when the app keeps its own files."""
+        if self.on_disk:
+            return None
+        self.lent.append(folder)
+        self.meanwhile()
+        token = f"ya29.lent-{len(self.lent)}"
+        return FolderToken("runs-bucket", folder, token, NOW + timedelta(hours=1))
+
+
+@pytest.fixture
+def bucket() -> Bucket:
+    """A bucket that lends its folders."""
+    return Bucket()
+
+
 @pytest.fixture
 def call(
-    monkeypatch: pytest.MonkeyPatch, store: Store, github: GitHub, inactive: set[str]
+    monkeypatch: pytest.MonkeyPatch,
+    store: Store,
+    github: GitHub,
+    inactive: set[str],
+    bucket: Bucket,
 ) -> Call:
     """Send one request as the service, or as a job with *key*."""
     trust_google_key(monkeypatch)
@@ -169,6 +199,7 @@ def call(
         app.include_router(internal_refinement.router)
         app.dependency_overrides[deps.get_session] = lambda: store
         app.dependency_overrides[deps.get_github_app] = github.app
+        app.dependency_overrides[deps.get_workflow_trace_store] = lambda: bucket
         app.dependency_overrides[deps.get_api_config] = lambda: settings()
         for unused in (deps.get_services, deps.get_model_catalogs):
             app.dependency_overrides[unused] = lambda: None
@@ -639,6 +670,29 @@ async def test_what_changes_while_github_answers_decides(
     assert len(recorded_now) == len(recorded_before)
     assert github.made
     assert github.alive() == []
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/jobs", _asked()),
+        ("/jobs", SECOND_JOB),
+        (JOB_TOKEN, READ),
+        (JOB_TOKEN, WRITE),
+        (FLOW_TOKEN, None),
+    ],
+)
+async def test_no_connection_is_held_while_github_answers(
+    store, github, call, path, body
+):
+    """One call may ask GitHub nine times, which would otherwise take the pool from
+    every other request."""
+    if body != _asked():
+        assert (await call("/jobs", _asked())).status_code == 200
+    held = github.watch(store)
+    assert (await call(path, body)).status_code == 200
+    assert github.asked
+    assert held == [False] * len(github.asked)
 
 
 async def test_a_key_that_no_longer_fits_while_github_answers_gets_nothing(

@@ -4,6 +4,7 @@ its Google account, and a job also proves which job it is."""
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Literal
 from uuid import UUID
@@ -19,9 +20,17 @@ from fastapi import (
     Response,
     status,
 )
+from google.auth.exceptions import GoogleAuthError
 from pydantic import BaseModel, ConfigDict
 
-from ge_api.deps import ApiConfig, CoreServices, DbSession, Github, ModelCatalogs
+from ge_api.deps import (
+    ApiConfig,
+    CoreServices,
+    DbSession,
+    Github,
+    ModelCatalogs,
+    WorkflowTraceStore,
+)
 from ge_api.services.google_callers import RefinementCaller, refinement_caller
 from ge_api.services.plugin_runs import BALANCE_EXHAUSTED
 from ge_api.services.refinement_access import (
@@ -39,18 +48,24 @@ from ge_api.services.refinement_jobs import (
     ServiceChanges,
     admit_job,
     finish_job,
+    job_run,
     job_token,
     tell_of_changes,
     tell_of_job_changes,
     workflow_read_token,
 )
 from ge_api.services.refinement_roles import RefinementRefused, RoleName
+from ge_api.services.refinement_runs import JobRun
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/internal/refinement", tags=["internal"], include_in_schema=False
 )
 
 #: The status a refusal answers with, by its code; any other is a 409.
+#: Review, shown invalid: "map `run_missing` to 404, or its 409 reads as try again".
+#: A caller goes by the code: `round_taken` is a 409 that no second try changes either.
 _REFUSAL_STATUS = {
     BALANCE_EXHAUSTED: status.HTTP_402_PAYMENT_REQUIRED,
     "user_inactive": status.HTTP_403_FORBIDDEN,
@@ -61,6 +76,7 @@ _REFUSAL_STATUS = {
     "no_sign_in": status.HTTP_404_NOT_FOUND,
     "gateway_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
     "provider_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
+    "no_bucket": status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 
 
@@ -81,7 +97,7 @@ async def _service_only(caller: Caller) -> None:
 
 
 async def _job_only(caller: Caller) -> None:
-    """Refuse the service where a person's key or sign-in is handed out."""
+    """Refuse the service where a person's key, sign-in or run is handed out."""
     if caller is not RefinementCaller.JOB:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "only a job may ask this")
 
@@ -167,6 +183,27 @@ async def github_token(
     try:
         return await job_token(session, github, job_id, key, body.access, caller_left)
     except (RefinementRefused, RefinementJobMissing, httpx.HTTPError) as exc:
+        raise _answer(exc) from exc
+
+
+@router.post("/jobs/{job_id}/run", dependencies=[JobOnly])
+async def run_steps(
+    job_id: UUID,
+    key: JobKey,
+    session: DbSession,
+    store: WorkflowTraceStore,
+    response: Response,
+) -> JobRun:
+    """The run a running job was admitted for, and a token that reads its steps."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await job_run(session, store, job_id, key)
+    except GoogleAuthError as exc:
+        logger.warning("no storage token for refinement job %s: %s", job_id, exc)
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, "Google did not answer"
+        ) from exc
+    except (RefinementRefused, RefinementJobMissing) as exc:
         raise _answer(exc) from exc
 
 

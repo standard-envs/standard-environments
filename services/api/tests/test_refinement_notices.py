@@ -22,6 +22,7 @@ from test_internal_refinement import (
     _asked,
     _code,
 )
+from test_internal_refinement import bucket as bucket  # noqa: F401 -- fixture
 from test_internal_refinement import call as call  # noqa: F401 -- fixture
 from test_internal_refinement import github as github  # noqa: F401 -- fixture
 from test_internal_refinement import inactive as inactive  # noqa: F401 -- fixture
