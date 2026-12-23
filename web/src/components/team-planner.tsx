@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -19,7 +19,8 @@ import { TeamLaunch } from "./team-launch";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 
 type Version = { id: string; title: string; version: number | string; tags?: readonly string[] };
-type SeatRoster = ReturnType<typeof useTargetPick>;
+/** Run setup's refusal of each picked seat, keyed by the pick as JSON. */
+type Refusals = Readonly<Record<string, string>>;
 const input = "min-w-0 rounded border border-border bg-elev px-2 py-1 text-xs text-text";
 const caption = "font-mono text-[11px] text-muted";
 /** A seat is judged from its roster row alone, so the planner passes no key's own list.
@@ -55,13 +56,9 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const [launchLocked, setLaunchLocked] = useState(false);
   // A sweep or Refresh models is heard with no picker open too: re-read the seats' rows.
   useLiveSubjects([liveSubject.listings(user)], ["agents", user, "models"]);
-  // One roster read judges every picked seat; the preview shows only a plan that matches the draft.
+  // The draft's picks judge rows and preview alike: a preview shows only a plan that matches the draft.
   const picks = useMemo(() => harnessPicks(draft), [draft]);
-  const vault = useVault(user);
-  // Review (PR 4521), declined: the open picker's live list is not passed here. Holding it was built and taken out:
-  // the held copy outlived its source (a failed refresh, its deadline, a change with the picker closed) and the
-  // message went out of date. The launch reads the key's list itself and refuses a model it lacks.
-  const seatRoster = useTargetPick(user, picks, NO_KEY_LISTS, vault.resources.credentials);
+  const [refusals, setRefusals] = useState<Refusals>({});
   const query = (body: TeamRequest) => ({
     queryKey: ["team-plans", user, body],
     queryFn: ({ signal }: { signal: AbortSignal }) => preview(body, signal),
@@ -149,8 +146,8 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
         </div>
         {refusal && <p role="status" className="text-warn">{refusal}</p>}
       </div>
-      <Editor key={id} user={user} members={members} value={choices} change={update}
-        seatRoster={seatRoster} />
+      {picks.length > 0 && <SeatRefusalRead user={user} picks={picks} onRead={setRefusals} />}
+      <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals} />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
       <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
@@ -206,7 +203,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
                   return <div key={member.name} className="contents">
                     <dt>{member.name}</dt><dd className="text-muted">
                       {description(member, pick)}
-                      {pick && "harness" in pick && <SeatRefusal seatRoster={seatRoster} pick={pick} />}
+                      <SeatRefusal refusals={refusals} pick={pick} />
                     </dd>
                   </div>;
                 })}
@@ -247,22 +244,42 @@ function harnessPicks({ tasks }: TeamRequest): RunTargetSelection[] {
   return [...new Map(picks.flatMap((pick) => "harness" in pick ? [[JSON.stringify(pick), pick] as const] : [])).values()];
 }
 
-/** Run setup's refusal of this seat's harness pick, from its own rule; nothing here is blocked. */
-function SeatRefusal({ seatRoster: { roster, refusalFor }, pick }: {
-  seatRoster: SeatRoster; pick: RunTargetSelection;
+/** One roster read judges every picked seat, mounted only while a seat has a harness pick.
+ *  It hands up Run setup's own refusal of each pick; nothing here is blocked. */
+function SeatRefusalRead({ user, picks, onRead }: {
+  user: string; picks: RunTargetSelection[]; onRead: (refusals: Refusals) => void;
 }) {
-  const pickRefusal = refusalFor([pick]);
-  const row = cardRow(roster, pick);
-  const route = row && ownKeyRoute(row, pick);
-  // A cut page proves no absence, so "does not offer" is never said of one.
-  const unproven = route?.catalog.truncated && pickRefusal === routeLacksModelRefusal(row!, pick);
-  return unproven || !pickRefusal ? null : <span className="mt-1 block break-words text-warn">{pickRefusal}</span>;
+  const vault = useVault(user);
+  // Review (PR 4521), declined: the open picker's live list is not passed here. Holding it was built and taken out:
+  // the held copy outlived its source (a failed refresh, its deadline, a change with the picker closed) and the
+  // message went out of date. The launch reads the key's list itself and refuses a model it lacks.
+  const { roster, refusalFor } = useTargetPick(user, picks, NO_KEY_LISTS, vault.resources.credentials);
+  // Handed up as text, so the effect runs when a message changes, not when the roster's objects do.
+  const read = JSON.stringify(Object.fromEntries(picks.flatMap((pick) => {
+    const pickRefusal = refusalFor([pick]);
+    const row = cardRow(roster, pick);
+    const route = row && ownKeyRoute(row, pick);
+    // A cut page proves no absence, so "does not offer" is never said of one.
+    const unproven = route?.catalog.truncated && pickRefusal === routeLacksModelRefusal(row!, pick);
+    return unproven || !pickRefusal ? [] : [[JSON.stringify(pick), pickRefusal]];
+  })));
+  useEffect(() => {
+    onRead(JSON.parse(read) as Refusals);
+    return () => onRead({});
+  }, [onRead, read]);
+  return null;
+}
+
+/** The refusal of this seat's harness pick, once the roster read has one. */
+function SeatRefusal({ refusals, pick }: { refusals: Refusals; pick?: SeatPick }) {
+  const text = pick && refusals[JSON.stringify(pick)];
+  return text ? <span className="mt-1 block break-words text-warn">{text}</span> : null;
 }
 
 /** Keep the whole roster visible while editing just one member. */
-function Editor({ user, members, value, change, seatRoster }: {
+function Editor({ user, members, value, change, refusals }: {
   user: string; members: Seat[]; value: Choices; change: (next: Choices) => void;
-  seatRoster: SeatRoster;
+  refusals: Refusals;
 }) {
   const [selected, setSelected] = useState<string>();
   const active = members.find((member) => member.name === selected);
@@ -303,7 +320,7 @@ function Editor({ user, members, value, change, seatRoster }: {
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
               <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick)}</span>
-              <span id={refusalId}>{pick && "harness" in pick && <SeatRefusal seatRoster={seatRoster} pick={pick} />}</span>
+              <span id={refusalId}><SeatRefusal refusals={refusals} pick={pick} /></span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
               <span className={caption}>Credential</span>

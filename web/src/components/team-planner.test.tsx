@@ -20,6 +20,8 @@ const lanes = vi.hoisted(() => ({ supported: false }));
 const picker = vi.hoisted(() => ({
   rows: new Map<string, unknown>(), rowErrors: new Map<string, Error>(),
 }));
+/** Each call of the two hooks that start the roster and catalog reads. */
+const reads = vi.hoisted(() => ({ roster: vi.fn(), catalog: vi.fn() }));
 /** Each mounted instance of Run setup's roster hook, so a test can count them. */
 const rosterReads = vi.hoisted(() => new Set<string>());
 vi.mock("./run-setup", async (importOriginal) => {
@@ -47,9 +49,12 @@ vi.mock("@/data/hooks", () => ({
     defaultEffort: "medium", models: [{ slug: "gpt-5.4", efforts: ["medium", "high"] }],
   }] }),
   useVault: () => ({ resources: vault }),
-  usePickerRoster: () => ({ verdicts: [], unreadable: [], isPending: false, rows: picker.rows, rowErrors: picker.rowErrors }),
+  usePickerRoster: () => {
+    reads.roster();
+    return { verdicts: [], unreadable: [], isPending: false, rows: picker.rows, rowErrors: picker.rowErrors };
+  },
 }));
-vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => ({}) }));
+vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => { reads.catalog(); return {}; } }));
 vi.mock("./agent-selector", () => ({
   AgentSelector: ({ onTargetsChange }: { onTargetsChange: (value: object[]) => void }) => <>
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick alternate</button>
@@ -142,6 +147,25 @@ it("points each seat row's description only at elements on the page", async () =
   setup();
   const described = (await screen.findByLabelText("Configure lead")).getAttribute("aria-describedby")!.split(" ");
   expect(described.filter((id) => !document.getElementById(id))).toEqual([]);
+});
+
+it("starts no roster or catalog read until a seat has a pick, and keeps the open picker", async () => {
+  picker.rows = new Map([["other", keyed(["vendor/other"])]]);
+  reads.roster.mockClear();
+  reads.catalog.mockClear();
+  setup();
+  const row = await screen.findByLabelText("Configure lead");
+  expect([reads.roster.mock.calls.length, reads.catalog.mock.calls.length, rosterReads.size]).toEqual([0, 0, 0]);
+  fireEvent.click(row);
+  const choose = screen.getByText("Pick alternate");
+  expect(rosterReads.size).toBe(0);
+  fireEvent.click(choose);
+  expect(rosterReads.size).toBe(1);
+  expect(row).toHaveTextContent(lacks);
+  expect(screen.getByText("Pick alternate")).toBe(choose);
+  fireEvent.click(screen.getByRole("button", { name: "Use task default" }));
+  expect(row).not.toHaveTextContent("does not offer");
+  expect(screen.getByText("Pick alternate")).toBe(choose);
 });
 
 it("reads the roster once for every picked seat of every version", async () => {
