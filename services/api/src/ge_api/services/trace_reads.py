@@ -197,7 +197,7 @@ class _GatewayCosts:
     """Owner-only figures for the runs and sessions in this response."""
 
     runs: dict[UUID, WorkflowRunGatewayCost] = field(default_factory=dict)
-    sessions: dict[str, WorkflowGatewayCost] = field(default_factory=dict)
+    sessions: dict[str, _Summary] = field(default_factory=dict)
     helpers: set[str] = field(default_factory=set)
 
     def add_run(
@@ -222,8 +222,10 @@ class _GatewayCosts:
             key = keys.get(row.session_id)
             if key is not None and key in summaries:
                 matched[key] = summaries[key]
-                self.sessions[row.session_id] = summaries[key].read()
+                self.sessions[row.session_id] = summaries[key]
                 pending.append(row)
+        # Review #4476: with no match, estimated_cost_usd already covers the run.
+        # A gateway_cost with zero calls would suggest a bill where none was found.
         if not matched:
             return
         while pending:
@@ -339,6 +341,7 @@ def _session_read(
     costs: _GatewayCosts | None = None,
 ) -> WorkflowSessionRead:
     """Project one `TraceSession` row into wire shape without `se_key_prefix`."""
+    summary = costs.sessions.get(str(row.session_id)) if costs else None
     return WorkflowSessionRead(
         session_id=row.session_id,
         run_id=row.run_id,
@@ -351,7 +354,7 @@ def _session_read(
         step_count=row.step_count,
         total_tokens=row.total_tokens,
         estimated_cost_usd=row.estimated_cost_usd,
-        gateway_cost=costs.sessions.get(str(row.session_id)) if costs else None,
+        gateway_cost=summary.read() if summary is not None else None,
         gateway_cost_included_in_parent=True
         if costs and str(row.session_id) in costs.helpers
         else None,
@@ -418,6 +421,9 @@ async def list_workflow_runs(
     if not runs:
         return []
     run_ids = [run.run_id for run in runs]
+    # Review #4476 (2026-12-23): detail already loads every session in a run.
+    # At 50k sessions, tracemalloc peaked at 1,720 bytes/session on the list
+    # before deferring cost models, versus 3,301 on main detail. DB memory unmeasured.
     projection = []
     if owned:
         projection.append(

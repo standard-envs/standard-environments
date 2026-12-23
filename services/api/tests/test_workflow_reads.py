@@ -1212,9 +1212,11 @@ async def test_gateway_cost_opening_key_and_late_changes() -> None:
             assert cost and cost["cost_usd"] == float(dollars)
             assert cost["call_count"] == calls
     del db.gateway[_LEAD]
-    row = await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, UUID(int=701))
-    assert "gateway_cost" not in row.model_dump_json()
-    assert row.estimated_cost_usd == 3.5
+    page = await trace_reads.list_workflow_runs(db, OWNER, WORKFLOW)
+    detail = await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, UUID(int=701))
+    for row in (page[0], detail):
+        assert "gateway_cost" not in row.model_dump_json()
+        assert row.estimated_cost_usd == 3.5
 
 
 async def test_gateway_cost_nested_and_duplicate_matches_are_counted_once() -> None:
