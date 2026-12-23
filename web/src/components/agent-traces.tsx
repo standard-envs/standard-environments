@@ -96,7 +96,15 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
   if (detail.error instanceof DatasetRequestError && detail.error.status === 404) return null;
   return (
     <li aria-label={folder.name} className="px-4 py-3">
-      <h3 className="mb-1.5 text-[13px] font-medium">{folder.name}</h3>
+      <h3 className="mb-1.5 text-[13px] font-medium">
+        {detail.data?.refinement ? (
+          <Link className="text-accent hover:underline" href={`/tasks/workflows/${folder.folder_id}`}>
+            {folder.name}
+          </Link>
+        ) : (
+          folder.name
+        )}
+      </h3>
       {refinement ? <WorkflowRefinementLine refinement={refinement} /> : null}
       {detail.isError ? (
         <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">

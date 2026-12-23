@@ -17,7 +17,7 @@ import {
 import { counted, refusalOf } from "./workflow-refinement";
 
 /** A lane's status in its own color; an off lane has none, the switch says it. */
-const LANE_CHIPS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
+export const LANE_CHIPS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
   no_runs: ["No runs yet", "neutral"],
   skipped: ["Skipped", "neutral"],
   saving: ["Being saved", "neutral"],
@@ -45,7 +45,7 @@ export function hideable(
   if (isOn(records, lane.name)) return false;
   if (lane.runs.some((run) => run.ended_at === null)) return false;
   // An import runs before its round exists.
-  if ((records.runs ?? []).some((run) => run.lane === lane.name && run.importing)) return false;
+  if ((records.runs ?? []).some((run) => run.lane === lane.name && run.importingSince !== null)) return false;
   return (records.rounds ?? []).every((round) => round.lane !== lane.name || isOver(round.status));
 }
 
@@ -53,7 +53,7 @@ export function hideable(
 function doing(records: WorkflowRecords, lane: string): string {
   const working = new Set((records.rounds ?? []).filter((round) => isWorking(round.status)).map((round) => round.id));
   const runs = (records.runs ?? []).filter((run) => run.lane === lane);
-  const current = runs.find((run) => run.importing || (run.round !== null && working.has(run.round)));
+  const current = runs.find((run) => run.importingSince !== null || (run.round !== null && working.has(run.round)));
   if (current) return `Working on ${current.name}.`;
   const next = records.lanes.find((each) => each.name === lane)?.nextRun;
   return runs.find((run) => run.name === next)?.waiting ?? "Nothing starts now. The next run that ends will.";

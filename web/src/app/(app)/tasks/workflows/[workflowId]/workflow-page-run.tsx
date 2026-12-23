@@ -1,0 +1,129 @@
+import Link from "next/link";
+
+import { Chip } from "@/components/ui/chip";
+import { LANE_CHIPS } from "@/components/workflow-lane-controls";
+import { counted } from "@/components/workflow-refinement";
+import { RoundChip, WorkflowRound } from "@/components/workflow-round";
+import { runFigures } from "@/components/workflow-runs";
+import type { RefinementOutcomes, RefinementRound, RefinementRun, WorkflowRecords } from "@/data/refinement-client";
+import type { WorkflowRun } from "@/data/workflow-runs-client";
+import { formatRelative } from "@/lib/utils";
+
+/** The local dashboard's words for each graded event: one, many, and its column by seat. */
+const GRADES = [
+  ["outcome", "PR merged", "PRs merged", "PRs merged"],
+  ["round", "review round recorded", "review rounds recorded", "Review rounds"],
+  ["finding", "finding", "findings", "Findings"],
+  ["reopen", "reopen", "reopens", "Reopens"],
+  ["regression", "regression", "regressions", "Regressions"],
+  ["mistake", "mistake caught", "mistakes caught", "Mistakes"],
+  ["wrong", "call struck", "calls struck", "Calls struck"],
+] as const;
+
+/** One finished run: its figures, and what the service holds of it once *records* are read. */
+export function WorkflowPageRun({ run, records }: { run: WorkflowRun; records: WorkflowRecords | null }) {
+  const record = records?.runs?.find((each) => each.lane === run.lane && each.name === run.name);
+  const lane = records?.lanes.find((each) => each.name === run.lane);
+  // A workflow the service holds nothing of says so once, above; its runs then say nothing.
+  const unsent = !record && records !== null && (records.workflow !== null || records.lanes.length > 0);
+  const rounds = (records?.rounds ?? []).filter((round) => record?.rounds.includes(round.id));
+  const newest = rounds.find((round) => round.id === record?.round);
+  const earlier = rounds
+    .filter((round) => round !== newest)
+    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  return (
+    <li aria-label={run.name} className="space-y-1 py-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Link className="min-w-0 break-words text-[12.5px] font-medium" href={`/tasks/workflows/${run.workflow_id}/runs/${run.run_id}`}>
+          {run.name}
+        </Link>
+        {record ? <RunStatus record={record} round={newest} laneOff={lane?.on === false} /> : null}
+        {record && lane?.nextRun === run.name ? <Chip>Next to refine</Chip> : null}
+      </div>
+      <p className="font-mono text-[10.5px] text-faint">
+        {run.ended_at ? `ended ${formatRelative(run.ended_at)} · ` : ""}
+        {runFigures(run)}
+        {record && record.traceFiles > 0 ? ` · ${counted(record.traceFiles, "trace file")}` : ""}
+      </p>
+      {unsent ? <p className="text-[11px] text-muted">This run&apos;s end hasn&apos;t reached Trace to Skill yet.</p> : null}
+      {record?.waiting ? <p className="text-[11px] text-muted">{record.waiting}</p> : null}
+      {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
+      {record?.outcomes ? <Grades outcomes={record.outcomes} /> : null}
+      {newest ? <WorkflowRound round={newest} /> : null}
+      {earlier.length > 0 ? (
+        <details className="text-[11px]">
+          <summary className="cursor-pointer text-muted">{counted(earlier.length, "earlier round")}</summary>
+          <div className="mt-1 space-y-2">
+            {earlier.map((round) => <WorkflowRound key={round.id} round={round} withStatus />)}
+          </div>
+        </details>
+      ) : null}
+    </li>
+  );
+}
+
+/** Where the run stands, in the service's order: importing, then its round, then why it has none. */
+function RunStatus({ record, round, laneOff }: { record: RefinementRun; round?: RefinementRound; laneOff: boolean }) {
+  if (record.importingSince) {
+    return (
+      <>
+        <Chip tone="accent">Importing the run&apos;s traces</Chip>
+        <span className="font-mono text-[10.5px] text-faint">since {formatRelative(record.importingSince)}</span>
+      </>
+    );
+  }
+  // A run and its rounds come in one document, so this is never a round still to be read.
+  if (record.round) return round ? <RoundChip status={round.status} /> : null;
+  if (record.refinedBy === "start") return <Chip>Skipped: from before the lane was set up</Chip>;
+  if (record.refinedBy === "user") {
+    return (
+      <>
+        <Chip>Marked done</Chip>
+        {record.refinedAt ? (
+          <span className="font-mono text-[10.5px] text-faint">{formatRelative(record.refinedAt)}</span>
+        ) : null}
+      </>
+    );
+  }
+  if (!record.finished) return <Chip>{LANE_CHIPS.saving[0]}</Chip>;
+  return <Chip>{laneOff ? "Lane off" : LANE_CHIPS.waiting[0]}</Chip>;
+}
+
+/** A run's graded events in one line, opening to a table by seat; nothing where there is none. */
+function Grades({ outcomes }: { outcomes: RefinementOutcomes }) {
+  const counts = GRADES.flatMap(([op, one, many]) => {
+    const count = outcomes.counts[op];
+    return count ? [`${count} ${count === 1 ? one : many}`] : [];
+  });
+  if (counts.length === 0) return null;
+  const [merged, ...others] = GRADES;
+  return (
+    <details className="text-[11px]">
+      <summary className="cursor-pointer text-muted">{counts.join(" · ")}</summary>
+      <div className="overflow-x-auto">
+        <table className="mt-1 whitespace-nowrap text-left [&_td]:pr-3 [&_th]:pr-3 [&_th]:font-medium">
+          <thead>
+            <tr>
+              <th>Seat</th>
+              <th>Model</th>
+              <th>{merged[3]}</th>
+              <th>Rounds on them</th>
+              {others.map(([op, , , column]) => <th key={op}>{column}</th>)}
+            </tr>
+          </thead>
+          <tbody className="text-muted">
+            {outcomes.seats.map((seat) => (
+              <tr key={seat.seat}>
+                <td>{seat.seat}</td>
+                <td>{seat.models.join(", ") || "—"}</td>
+                <td>{seat[merged[0]]}</td>
+                <td>{seat.pr_rounds}</td>
+                {others.map(([op]) => <td key={op}>{seat[op]}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}

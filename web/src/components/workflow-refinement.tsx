@@ -14,7 +14,7 @@ import {
 import { DatasetRequestError } from "@/data/dataset-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
-const UNAVAILABLE = "Refinement is unavailable. Try again later.";
+export const UNAVAILABLE = "Refinement is unavailable. Try again later.";
 const STALE = "Could not refresh refinement results.";
 
 /** What a failed press says: the service's own sentence for a refusal, else that it is unavailable. */
@@ -39,6 +39,11 @@ function useRefinementList(userId: string, enabled: boolean) {
   });
 }
 
+/** One workflow's own read, in the shape both the list card and the workflow's page cache. */
+async function readWorkflow(workflowId: string, signal: AbortSignal): Promise<WorkflowRecords> {
+  return recordsOf([await fetchWorkflowRefinement(workflowId, signal)], workflowId);
+}
+
 /** The records of one workflow, seeded from the list and re-read on its own notices; null until there are some. */
 export function useWorkflowRefinement(workflowId: string, userId: string, setUp: boolean): WorkflowRefinement | null {
   const list = useRefinementList(userId, setUp);
@@ -46,7 +51,7 @@ export function useWorkflowRefinement(workflowId: string, userId: string, setUp:
   const key = refinementKeys.workflow(userId, workflowId);
   const one = useQuery({
     queryKey: key,
-    queryFn: async ({ signal }) => recordsOf([await fetchWorkflowRefinement(workflowId, signal)], workflowId),
+    queryFn: ({ signal }) => readWorkflow(workflowId, signal),
     enabled: setUp && seed !== undefined,
     initialData: seed,
     initialDataUpdatedAt: list.dataUpdatedAt,
@@ -56,6 +61,21 @@ export function useWorkflowRefinement(workflowId: string, userId: string, setUp:
   useLiveSubjects([setUp && liveSubject.refinement(workflowId)], key);
   if (!setUp || !one.data) return null;
   return { records: one.data, stale: one.isError, retry: () => void one.refetch() };
+}
+
+/** The records of one workflow for its own page, which reads no list, re-read on the workflow's notices. */
+export function useWorkflowRecords(workflowId: string, userId: string) {
+  const key = refinementKeys.workflow(userId, workflowId);
+  const one = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => readWorkflow(workflowId, signal),
+    // The list card may have cached the workflow with no runs or rounds, which this page shows.
+    // Review note: Infinity leaves no return visit stale. The page subscribes anew, and a newly ready stream
+    // re-reads what it newly hears (LiveEvents.onReady; the test "on coming back").
+    staleTime: (query) => (query.state.data?.rounds === null ? 0 : Infinity),
+  });
+  useLiveSubjects([liveSubject.refinement(workflowId)], key);
+  return one;
 }
 
 /** Said once for the whole card when the service does not answer the list; each row then shows its runs alone. */

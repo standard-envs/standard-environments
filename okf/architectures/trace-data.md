@@ -488,6 +488,14 @@ a 200 answers 503. After the call the app tells the open pages: `refinement:<id>
 subject for each round the service's `X-Refinement-Changed` names, or the workflow's alone
 when no answer came.
 
+Where the folder's `refinement` is set, its name on the list links to the workflow's own
+page, `/tasks/workflows/{id}` (STA-1395). The page lists the ended runs of
+`GET /workflows/{id}/runs` by lane and joins each to the service's record by lane and run
+name; a run with no record says its end hasn't reached the service, unless the service holds
+nothing about the workflow at all. It reads the folder, its runs and
+`GET /refinement/workflows/{id}`, each under the rules above, re-reads the last on
+`refinement:<id>` and the other two on `trace_folder:<id>`, and changes nothing.
+
 Creation and rename trim surrounding whitespace and reject an empty name.
 Sharing returns an empty 204 for an eligible recipient or an unknown account.
 An unknown account creates no grant. Sharing with the folder's owner, an admin

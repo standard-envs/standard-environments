@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-1395-workflow-page"
+  at: "2026-12-23T14:24:08.084507Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched it for AgentTraces and Workflows and read the Workflows section line: the section, its badge and its access stand as written. The rest was not re-read."
+  details: "Named only because agent-traces.tsx changed."

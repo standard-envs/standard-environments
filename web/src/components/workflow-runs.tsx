@@ -22,6 +22,26 @@ import type { WorkflowRefinement } from "./workflow-refinement";
 /** How many runs one page asks for, matching the route's own default. */
 const PAGE_LIMIT = 50;
 
+/** A workflow's runs a page at a time, re-read when a run starts or ends. The list and the workflow's page share it. */
+export function useRunPages(workflowId: string, userId: string, owned: boolean) {
+  const key = workflowKeys.runs(userId, workflowId);
+  const list = useInfiniteQuery({
+    queryKey: key,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => ({
+      runs: await fetchWorkflowRuns(workflowId, pageParam, signal),
+      readAt: Date.now(),
+    }),
+    getNextPageParam: (page) =>
+      page.runs.length === PAGE_LIMIT ? page.runs[page.runs.length - 1]?.run_id : undefined,
+  });
+  useLiveSubjects(
+    [liveSubject.traceFolder(workflowId), owned ? liveSubject.gatewayCalls(userId) : null],
+    key,
+  );
+  return list;
+}
+
 /** A workflow's runs, grouped by lane, newest first, re-read when a run starts or ends. */
 export function WorkflowRuns({
   workflowId,
@@ -38,21 +58,7 @@ export function WorkflowRuns({
   /** What the refinement service holds of the workflow, where it is set up and has answered. */
   refinement?: WorkflowRefinement | null;
 }) {
-  const key = workflowKeys.runs(userId, workflowId);
-  const list = useInfiniteQuery({
-    queryKey: key,
-    initialPageParam: undefined as string | undefined,
-    queryFn: async ({ pageParam, signal }) => ({
-      runs: await fetchWorkflowRuns(workflowId, pageParam, signal),
-      readAt: Date.now(),
-    }),
-    getNextPageParam: (page) =>
-      page.runs.length === PAGE_LIMIT ? page.runs[page.runs.length - 1]?.run_id : undefined,
-  });
-  useLiveSubjects(
-    [liveSubject.traceFolder(workflowId), owned ? liveSubject.gatewayCalls(userId) : null],
-    key,
-  );
+  const list = useRunPages(workflowId, userId, owned);
   const count = list.data?.pages[0]?.runs.length;
   useEffect(() => {
     if (count !== undefined) onRuns?.(count);
@@ -137,7 +143,7 @@ export function WorkflowRuns({
 }
 
 /** One lane and its runs, lanes ordered by their newest run. */
-function lanesOf(runs: readonly WorkflowRun[]): { name: string; runs: WorkflowRun[] }[] {
+export function lanesOf(runs: readonly WorkflowRun[]): { name: string; runs: WorkflowRun[] }[] {
   const byLane = new Map<string, WorkflowRun[]>();
   for (const run of runs) {
     const lane = byLane.get(run.lane) ?? [];
@@ -187,9 +193,7 @@ function WorkflowRunRow({
       </Link>
       <Chip tone={shown.ended_at ? "ok" : "accent"}>{shown.ended_at ? "ended" : "running"}</Chip>
       <span className="font-mono text-[10.5px] text-faint">
-        {shown.session_count === 1 ? "1 session" : `${shown.session_count} sessions`}
-        {shown.total_tokens !== null ? ` · ${shown.total_tokens.toLocaleString()} tokens` : ""}
-        {formatWorkflowRunCostParts(shown).map((part) => ` · ${part}`).join("")}
+        {runFigures(shown)}
         {` · ${shown.ended_at === null ? formatViewerTimestamp(shown.last_event_at) : formatRelative(shown.last_event_at)}`}
       </span>
       {owned && shown.ended_at === null ? (
@@ -197,6 +201,13 @@ function WorkflowRunRow({
       ) : null}
     </li>
   );
+}
+
+/** A run's sessions, tokens and cost, in the words every row uses. */
+export function runFigures(run: WorkflowRun): string {
+  const sessions = run.session_count === 1 ? "1 session" : `${run.session_count} sessions`;
+  const tokens = run.total_tokens !== null ? ` · ${run.total_tokens.toLocaleString()} tokens` : "";
+  return sessions + tokens + formatWorkflowRunCostParts(run).map((part) => ` · ${part}`).join("");
 }
 
 /** The list row or the single-run read, whichever was written later. */
