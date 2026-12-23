@@ -426,7 +426,7 @@ dropped row fails it. The selector reads shared-guard rows
 for test files and OKF notes too, which no row matched before. A Python test outside
 `services/api/tests` that reads a guide is not covered by the
 deleted guard, so a test edit in another package does not run the guard's `tools` shard
-(`test_ci_gate.py`). Before then, an edit to a guide alone ran none of its Python checks. The three
+(`test_ci_gate.py`). Before then, an edit to a guide alone ran none of its Python checks. The
 tests that load every guide (`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the
 manifest and `docs_seed/*.json` (`GUIDE_FILES`). STA-107 deleted `test_credentials.py`, which spelled
 its guide's path whole, and `test_docs_seed.py`, whose row also matched `docs_seed/media/*`, so an
