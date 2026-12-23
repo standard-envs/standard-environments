@@ -86,8 +86,6 @@ logger = logging.getLogger(__name__)
 
 # One version covers every harness, so raising it marks every stored projection stale
 # and the start pass re-extracts each one once, even where the extraction is unchanged.
-# 10 (2026-12-22, STA-1239): shell reads now cover a `|` inside quotes and a
-# print-only `sed -n`, so stored tool-mix shares recount on the next start pass.
 EXTRACTOR_VERSION = 10
 #: Incident 2026-11-22 (#2155): 300 KB of x/n/n grew to 100,000 steps and 22.4 MB heap.
 MAX_METRIC_FOLD_BYTES = 64 * 1024 * 1024

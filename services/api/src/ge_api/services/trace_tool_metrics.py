@@ -3,7 +3,6 @@
 import re
 from collections import Counter
 from collections.abc import Mapping
-from itertools import pairwise
 from typing import Any
 
 from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY
@@ -330,14 +329,16 @@ def tool_usage(
     return dict(tools), dict(commands)
 
 
-#: Per searching or reading program, the flags that make it write files or run other
-#: commands; a short one counts inside a bundle, up to a letter that takes a value.
+#: Per reading or searching program or launcher, the flags that make it write files or
+#: run other commands; a short one counts in a bundle, up to a letter with a value.
 _WRITING_FLAGS: dict[str, re.Pattern[str]] = {
     "find": re.compile(r"-(?:delete|exec(?:dir)?|ok(?:dir)?|fprint[0f]?|fls)"),
     "fd": re.compile(r"-[^-dtecjoES]*[xX].*|--exec(?:-batch)?(?:=.*)?", re.S),
     "less": re.compile(r"-[^-bhjkpPtTxyzD#\"]*[oO].*|--(?:log|LOG).*", re.S),
     "tree": re.compile(r"-[^-LPIHT]*o.*", re.S),
     "rg": re.compile(r"--pre(?:=.*)?", re.S),
+    "env": re.compile(r"-[^-uC]*S.*|--s.*", re.S),
+    "time": re.compile(r"-[^-f]*o.*|--o.*", re.S),
 }
 #: The pieces of a shell line this reader knows. Any other text (a substitution, a
 #: redirect into a file, a heredoc, a lone `&`, an open quote) matches none of them.
@@ -345,25 +346,31 @@ _SHELL_PIECE = re.compile(
     r"""
     (?P<gap>[ \t]+
         # Output sent to /dev/null or another descriptor, which writes no file.
-        |(?:\d*|&)>>?[ \t]*(?:/dev/null|&[ \t]*\d+)(?![^\s;&|)])
+        |(?:\d*|&)>>?[ \t]*(?:/dev/null|&[ \t]*\d+)(?![^ \t\n;&|)])
         # Input read from a file.
-        |\d*<[ \t]*[^\s'"\\`$;&|<>()\#]+(?=[\s;&|)]|$))
+        |\d*<[ \t]*(?:[^ \t\n'"\\`$;&|<>()\#]|\$(?![('"])|'[^']*'
+            |"(?:[^"\\`$]|\\[^\n]|\$(?!\())*")+(?![^ \t\n;&|)]))
     |(?P<end>&&|\|\|?|[;\n()])
     |(?P<joined_line>\\\n)
     |'(?P<single>[^']*)'
     |"(?P<double>(?:[^"\\`$]|\\[^\n]|\$(?!\())*)"
     |\\(?P<escaped>[^\n])
-    |(?P<plain>[^\s'"\\`$;&|<>()]+|\$(?![('"]))
+    |(?P<plain>[^ \t\n'"\\`$;&|<>()]+|\$(?![('"]))
     """,
     re.X,
 )
 #: One line or `/regex/` address of a sed script, and a script that only prints. A
 #: `w`, `e`, `s` or any other command fails it, so the call stays a run.
-_SED_ADDRESS = r"(?:\d+(?:~\d+)?|\$|/(?:[^/\\\n]|\\[^\n])*/)"
-_SED_PRINT = rf"(?:{_SED_ADDRESS}(?:,(?:{_SED_ADDRESS}|[+~]\d+))?)?[ \t]*[plq=]"
+_SED_ADDRESS = r"(?:\d+(?:~\d+)?|\$|/(?:[^/\\\n]|\\[^\n])*/[IM]*)"
+_SED_PRINT = (
+    rf"(?:{_SED_ADDRESS}(?:,[ \t]*(?:{_SED_ADDRESS}|[+~]\d+))?[ \t]*!?)?[ \t]*[plq=]"
+)
 _SED_PRINTS = re.compile(rf"[\s;]*{_SED_PRINT}(?:[ \t]*[;\n][\s;]*{_SED_PRINT})*[\s;]*")
-#: sed's short options that neither edit nor write, then `e` with its script, if any.
+#: sed's options that neither edit nor write; after the short ones, `e` and its script.
 _SED_OPTIONS = re.compile(r"-([nErsuz]*)(?:e(.*))?", re.S)
+_SED_LONG_OPTIONS = frozenset(
+    ("--posix", "--regexp-extended", "--separate", "--unbuffered", "--null-data")
+)
 
 
 def command_words(line: str) -> list[list[str]] | None:
@@ -407,6 +414,8 @@ def _sed_prints_only(arguments: list[str]) -> bool:
             operands.extend(rest)
         elif word in ("--quiet", "--silent"):
             quiet = True
+        elif word in _SED_LONG_OPTIONS:
+            continue
         elif word == "--expression":
             scripts.append(next(rest, ""))
         elif word.startswith("--expression="):
@@ -422,6 +431,12 @@ def _sed_prints_only(arguments: list[str]) -> bool:
     # With no script option, sed takes its first operand as the script.
     scripts = scripts or operands[:1]
     return quiet and bool(scripts) and all(map(_SED_PRINTS.fullmatch, scripts))
+
+
+def _writes(program: str, arguments: list[str]) -> bool:
+    """Whether a flag among *arguments* makes *program* write or run a command."""
+    flags = _WRITING_FLAGS.get(program)
+    return flags is not None and any(map(flags.fullmatch, arguments))
 
 
 def _runs_nothing(words: list[str]) -> bool:
@@ -445,15 +460,8 @@ def shell_class(line: str) -> str | None:
                 return None
             continue
         program, at = found
-        # `env -S` runs its value and `time -o` writes a file.
-        if any(
-            launcher in ("env", "time") and option.startswith("-")
-            for launcher, option in pairwise(words[:at])
-        ):
-            return None
-        arguments = words[at + 1 :]
-        writing = _WRITING_FLAGS.get(program)
-        if writing and any(map(writing.fullmatch, arguments)):
+        launch, arguments = words[:at], words[at + 1 :]
+        if _writes(program, arguments) or any(_writes(w, launch) for w in launch):
             return None
         if program == "sed" and _sed_prints_only(arguments):
             classes.add("read")

@@ -1,0 +1,21 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T13:06:26.632222Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2022-2062 and 2076-2092, and 2036-2045 again after the last edit, against shell_class, command_words, _sed_prints_only, _WRITING_FLAGS and find_program in trace_tool_metrics.py and EXTRACTOR_VERSION in trace_metrics.py. The rest of the note was not read."
+  details: "States when a shell call counts as a read or search, and what EXTRACTOR_VERSION 10 changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T13:06:29.291726Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-behaviour-p line (166) after editing it, against that paragraph in docs_seed/analyze.json. The rest of the note was not read."
+  details: "The paragraph now says when a shell command counts as a read or a search."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T13:06:31.916439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for trace_metrics, EXTRACTOR_VERSION, trace_tool_metrics and shell. The note was not read."
+  details: "Named only because trace_metrics.py changed: EXTRACTOR_VERSION 9 to 10."
