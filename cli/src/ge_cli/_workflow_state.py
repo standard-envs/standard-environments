@@ -104,14 +104,19 @@ class Settings:
     @classmethod
     def read(cls, row: WorkflowCli) -> Settings:
         """Use the configured home, refusing links below it and malformed files."""
-        root = resolve_chosen_root(row.home())
+        return cls.read_home(row.name, row.home())
+
+    @classmethod
+    def read_home(cls, cli: str, home_dir: Path) -> Settings:
+        """Read *cli*'s `standardenvs.json` from *home_dir* without the CLI registry."""
+        root = resolve_chosen_root(home_dir)
         path = root / "standardenvs.json"
         try:
             with open_confined_bytes(path, root=root) as stream:
                 info = os.fstat(stream.fileno())
                 data = json.load(stream)
         except FileNotFoundError:
-            return cls(row.name, path, {})
+            return cls(cli, path, {})
         except (ValueError, RecursionError) as exc:
             from ge_cli import _push
 
@@ -128,7 +133,7 @@ class Settings:
             from ge_cli import _push
 
             raise _push.PushRefused(f"Invalid settings in {path}")
-        return cls(row.name, path, data, info.st_ctime, bool(info.st_mode & 0o044))
+        return cls(cli, path, data, info.st_ctime, bool(info.st_mode & 0o044))
 
     @property
     def key(self) -> str:
@@ -140,24 +145,27 @@ class Settings:
         """A terminal seat overrides this CLI's default."""
         return os.environ.get("SE_WORKFLOW_SEAT") or self.data.get("agent_id") or None
 
+    def boundaries(self, project: Path) -> tuple[tuple[float, ...], bool]:
+        """Compute switch boundaries for *project* without importing projections."""
+        times, damaged = off_boundaries(project)
+        return _apply_settings_cutoff(
+            self.changed, self.data.get("enabled", True), times, damaged
+        ), damaged
+
     def periods(self, project: Path) -> TracingPeriods:
         """Discard unsent work through the latest edit, retaining project off spans."""
         from ge_cli_core.claude_code_projection import TracingPeriods
 
         history = off_periods(project)
-        if self.changed is None or history.damaged:
+        times = _apply_settings_cutoff(
+            self.changed,
+            self.data.get("enabled", True),
+            history.boundaries,
+            history.damaged,
+        )
+        if times == history.boundaries:
             return history
-        if not self.data.get("enabled", True):
-            return TracingPeriods((_ALL_PAST,))
-        # An off/on pair between hooks leaves only the final edit time.
-        cutoff = math.nextafter(self.changed, math.inf)
-        times = history.boundaries
-        if (reset := reset_time(history)) is not None and reset >= cutoff:
-            return history
-        remaining = tuple(t for t in times if t > cutoff)
-        if (len(times) - len(remaining)) % 2:
-            remaining = (cutoff, *remaining)
-        return TracingPeriods((_ALL_PAST, cutoff, *remaining))
+        return TracingPeriods(times)
 
 
 class Connection(NamedTuple):
@@ -333,10 +341,32 @@ def tracing_switch(project: Path, *, off: bool) -> Iterator[None]:
         write_state(path, {"boundaries": times})
 
 
+def _reset_from_boundaries(times: tuple[float, ...]) -> float | None:
+    """Return the end of a discarded history from raw switch boundaries."""
+    return times[1] if len(times) > 1 and times[0] == _ALL_PAST else None
+
+
+def _apply_settings_cutoff(
+    changed: float | None, enabled: bool, times: tuple[float, ...], damaged: bool
+) -> tuple[float, ...]:
+    """Fold a settings file edit or pause into *times* using pure stdlib math."""
+    if changed is None or damaged:
+        return times
+    if not enabled:
+        return (_ALL_PAST,)
+    # An off/on pair between hooks leaves only the final edit time.
+    cutoff = math.nextafter(changed, math.inf)
+    if (reset := _reset_from_boundaries(times)) is not None and reset >= cutoff:
+        return times
+    remaining = tuple(t for t in times if t > cutoff)
+    if (len(times) - len(remaining)) % 2:
+        remaining = (cutoff, *remaining)
+    return (_ALL_PAST, cutoff, *remaining)
+
+
 def reset_time(periods: TracingPeriods) -> float | None:
     """Return the end of a discarded history, if there was one."""
-    times = periods.boundaries
-    return times[1] if len(times) > 1 and times[0] == _ALL_PAST else None
+    return _reset_from_boundaries(periods.boundaries)
 
 
 def key_path(workflow_id: str) -> Path:

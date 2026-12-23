@@ -409,10 +409,12 @@ def test_edit_skips_private_work_across_projects(
     data = json.loads(settings.read_text())
     event = _event(settings)
     path = Path(event["transcript_path"])
-    child = path.with_suffix("") / "subagents" / "agent-helper.jsonl"
-    child.parent.mkdir(parents=True)
+    subagents = path.with_suffix("") / "subagents"
+    subagents.mkdir(parents=True)
+    private_child = subagents / "agent-private.jsonl"
+    child = subagents / "agent-helper.jsonl"
     settings.write_text(json.dumps({**data, "enabled": False}))
-    for log in (path, child):
+    for log in (path, private_child):
         log.write_text(_message("private", settings.stat().st_ctime - 1))
     if hook_while_off:
         upload(event)
@@ -428,6 +430,8 @@ def test_edit_skips_private_work_across_projects(
     for log in (path, child):
         with log.open("a") as stream:
             stream.write(_message("visible", stamp + 1))
+    with private_child.open("a") as stream:
+        stream.write(_message("private-later", stamp + 1))
     upload({**event, "hook_event_name": "SessionEnd"})
     batches = [json.loads(r.content) for r in calls if r.url.path.endswith("/batches")]
     assert {b["session"] for b in batches} == {"session", "helper"}
@@ -747,7 +751,12 @@ def test_each_cli_session(
         Path(event["transcript_path"]).write_text(_message("hello", stamp))
         deliver(**event)
     elif cli == "grok":
-        deliver(sessionId=sid, hookEventName="user_prompt_submit", timestamp=now)
+        deliver(
+            sessionId=sid,
+            hookEventName="user_prompt_submit",
+            prompt="hello",
+            timestamp=now,
+        )
         path = home / "agent-host/projects/p/agent-transcripts" / sid / f"{sid}.jsonl"
         path.parent.mkdir(parents=True)
         message = dict(content=[dict(type="text", text="hello")])
@@ -781,6 +790,7 @@ def test_each_cli_session(
             rootConversationId=sid,
             hookEventName="PostInvocation",
             transcriptPath=str(path),
+            cwd=str(Path.cwd()),
         )
     elif cli == "pi":
         path = Path.home() / "logs" / f"2026-12-22T10-52-09-957Z_{sid}.jsonl"
@@ -804,14 +814,18 @@ def test_each_cli_session(
         item = dict(
             type="message",
             role="user",
-            content=[dict(type="output_text", text="hello")],
+            content=[dict(type="input_text", text="hello")],
         )
         path.write_text(
             "".join(
                 json.dumps(dict(timestamp=now, ordinal=i, type=kind, payload=data))
                 + "\n"
                 for i, (kind, data) in enumerate(
-                    [("session_meta", meta), ("response_item", item)]
+                    [
+                        ("session_meta", meta),
+                        ("event_msg", {"type": "task_started"}),
+                        ("response_item", item),
+                    ]
                 )
             )
         )
@@ -856,3 +870,180 @@ def test_grok_masks_cli_and_saved_keys_before_writing(
     [result] = state.home().glob("sessions/*/results/*.json")
     text = json.loads(result.read_text())["content"]
     assert "before" in text and INLINE not in text and SAVED not in text
+
+
+def test_antigravity_capture_generation_reads_settings_file_without_heavy_imports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Antigravity capture matches settings.periods() with no heavy imports."""
+    import os
+    import subprocess
+    import sys
+
+    project = tmp_path / "project"
+    project.mkdir()
+    agy_config = tmp_path / ".gemini" / "config"
+    agy_config.mkdir(parents=True)
+    settings_file = agy_config / "standardenvs.json"
+    settings_file.write_text(
+        json.dumps(
+            dict(
+                enabled=True,
+                agent_id="agy-seat",
+                workflow_id=WORKFLOW,
+                api_url=URL,
+                api_key=INLINE,
+            )
+        )
+    )
+    settings_file.chmod(0o600)
+    sid = "conv-settings-gen"
+    transcript = (
+        tmp_path
+        / ".gemini"
+        / "antigravity-cli"
+        / "brain"
+        / sid
+        / ".system_generated"
+        / "logs"
+        / "transcript_full.jsonl"
+    )
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(
+        json.dumps(
+            dict(
+                type="USER_INPUT",
+                created_at=datetime.fromtimestamp(
+                    math.ceil(settings_file.stat().st_ctime) + 1, UTC
+                ).isoformat(),
+                content="hello",
+                status="DONE",
+                step_index=1,
+                source="fixture",
+            )
+        )
+        + "\n"
+    )
+    payload = json.dumps(
+        dict(
+            hookEventName="Stop",
+            conversationId=sid,
+            rootConversationId=sid,
+            transcriptPath=str(transcript),
+            cwd=str(project),
+            fullyIdle=True,
+        )
+    ).encode("utf-8")
+    probe = "\n".join(
+        [
+            "import io, json, sys",
+            "import ge_cli._entry as e",
+            "seen, real = [], e.subprocess.Popen",
+            "class P:",
+            "    def __init__(self, a):",
+            "        self.a = a",
+            "        self.stdin = io.BytesIO()",
+            "def fake(a, **kw):",
+            "    if isinstance(a, list) and 'ge_cli._workflow_upload' in a:",
+            "        seen.append(a)",
+            "        return P(a)",
+            "    return real(a, **kw)",
+            "e.subprocess.Popen = fake",
+            "sys.argv = ['se', 'workflow', 'hook', 'antigravity', '--capture-pos']",
+            "e.main()",
+            "heavy = sorted(m for m in ('httpx', 'pydantic', 'typer', "
+            "'ge_cli._workflow_cli', 'ge_cli._push') if m in sys.modules)",
+            "print(json.dumps({'argv': seen[0], 'heavy': heavy}))",
+        ]
+    )
+    env = {
+        **os.environ,
+        "HOME": str(tmp_path),
+        "SE_CONFIG_HOME": str(tmp_path / "config"),
+    }
+    result = subprocess.run(
+        [sys.executable, "-P", "-c", probe],
+        input=payload,
+        cwd=agy_config,
+        env=env,
+        capture_output=True,
+        check=True,
+    )
+    report = json.loads(result.stdout.decode("utf-8"))
+    assert report["heavy"] == []
+    assert report["argv"][report["argv"].index("--generation") + 1] == "2"
+
+
+def test_pull_command_uses_cli_default_and_disambiguates(
+    settings: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`se workflow pull` uses CLI defaults and honors `--cli` when CLIs differ."""
+    import hashlib
+
+    run_id = "12345678-1234-4234-8234-123456789abd"
+    content = b'{"steps":[]}'
+    manifest = json.dumps(
+        {
+            "lane": "review",
+            "folder": "2026-12-23-120000-12345678",
+            "seats": [
+                {
+                    "sessions": [
+                        {
+                            "atif": "atif/codex/session.json",
+                            "sha256": hashlib.sha256(content).hexdigest(),
+                        }
+                    ]
+                }
+            ],
+        }
+    ).encode()
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Serve the saved manifest and ATIF file."""
+        seen.append(request)
+        return httpx.Response(
+            200,
+            content=manifest if request.url.path.endswith("run.json") else content,
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(respond))
+    )
+    runner = CliRunner()
+    out_one = tmp_path / "out-one"
+    res_one = runner.invoke(app, ["workflow", "pull", run_id, "--root", str(out_one)])
+    assert res_one.exit_code == 0, res_one.output
+    assert seen[0].headers["Authorization"] == f"Bearer {INLINE}"
+    assert (
+        str(seen[0].url) == f"{URL}/workflows/{WORKFLOW}/runs/{run_id}/files/run.json"
+    )
+
+    codex = Path.home() / "codex" / "standardenvs.json"
+    state.write_state(
+        codex,
+        dict(
+            enabled=True,
+            workflow_id=OTHER,
+            api_key=SAVED,
+            api_url=URL + "/other",
+        ),
+    )
+    ambiguous = runner.invoke(
+        app, ["workflow", "pull", run_id, "--root", str(tmp_path / "out-ambig")]
+    )
+    assert ambiguous.exit_code == 1 and "--cli" in ambiguous.output
+
+    seen.clear()
+    out_two = tmp_path / "out-two"
+    res_two = runner.invoke(
+        app,
+        ["workflow", "pull", run_id, "--root", str(out_two), "--cli", "codex"],
+    )
+    assert res_two.exit_code == 0, res_two.output
+    assert seen[0].headers["Authorization"] == f"Bearer {SAVED}"
+    assert (
+        str(seen[0].url)
+        == f"{URL}/other/workflows/{OTHER}/runs/{run_id}/files/run.json"
+    )

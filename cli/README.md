@@ -325,7 +325,7 @@ Run `se workflow status --cli <cli>` to see where each value came from.
 Status warns if others can read the file's key. Without
 `--cli`, status reports a broken file under its CLI name, shows the other
 configurations and exits 1. Use the same selector with `se workflow done`
-if the CLIs have different connections.
+or `se workflow pull` if the CLIs have different connections.
 
 Set `enabled` to `false` to pause this CLI in every project, even with an
 environment override. Leave the file in place and set it to `true` to resume.

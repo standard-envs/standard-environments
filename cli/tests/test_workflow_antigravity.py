@@ -1210,7 +1210,7 @@ def test_capture_generation_in_subdir_and_symlink_cwd_matches_worker_project(
     )
     assert child_argv[child_argv.index("--pos") + 1] == str(expected_pos)
     assert child_argv[child_argv.index("--generation") + 1] == "3"
-    resolved, _ = state.connection(link_cwd)
+    resolved = state.connection(link_cwd).project
     assert resolved == agy.project.resolve()
     assert len(state.off_periods(resolved).boundaries) == 3
 

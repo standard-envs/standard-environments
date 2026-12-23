@@ -52,6 +52,7 @@ POS_CAPTURE: dict[str, dict[str, Any]] = {
         "cwd_key": "cwd",
         "home_env": None,
         "default_home": (".gemini", "antigravity-cli"),
+        "settings_home": (".gemini", "config"),
         "pattern": (
             "brain",
             "{id}",
@@ -157,13 +158,18 @@ def hook_cwd(event: dict[str, Any], cwd_key: str | None) -> Path | None:
     return path if path.is_absolute() else None
 
 
-def _capture_generation(project_cwd: Path) -> int | None:
+def _capture_generation(cli: str, project_cwd: Path) -> int | None:
     """Read *project_cwd*'s current switch count before detaching the worker."""
+    from pathlib import Path
+
     from ge_cli import _workflow_state as state
 
     try:
         state.require_supported()
         project = state.project_for(state.project_config(project_cwd))
+        if parts := POS_CAPTURE.get(cli, {}).get("settings_home"):
+            settings = state.Settings.read_home(cli, Path.home().joinpath(*parts))
+            return len(settings.boundaries(project)[0])
         return len(state.off_boundaries(project)[0])
     except (OSError, ValueError):
         return None
@@ -222,7 +228,7 @@ def _capture_hook(cli: str, raw: bytes) -> tuple[int | None, int | None]:
     generation = None
     if spec.get("capture_generation"):
         gen_cwd = project_cwd if project_cwd is not None else hook_cwd(event, None)
-        generation = _capture_generation(gen_cwd) if gen_cwd is not None else None
+        generation = _capture_generation(cli, gen_cwd) if gen_cwd is not None else None
     return pos, generation
 
 

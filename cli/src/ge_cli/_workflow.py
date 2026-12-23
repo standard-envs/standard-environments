@@ -394,22 +394,37 @@ def _status(connection: state.Connection) -> None:
         typer.echo("Last error: none")
 
 
+def _single_connection(cli: str | None) -> tuple[state.Connection, state.Credentials]:
+    """Resolve one unambiguous connection for commands targeting a single endpoint."""
+    connections = _connections(cli)
+    connection = connections[0]
+    auth = connection.credentials()
+    if any(
+        other.workflow != connection.workflow
+        or other.credentials() != auth
+        or other.endpoint(auth) != connection.endpoint(auth)
+        for other in connections[1:]
+    ):
+        raise _push.PushRefused("Choose --cli to select the workflow connection")
+    return connection, auth
+
+
 @app.command()
 def pull(
     run_id: str,
     root: Annotated[
         Path, typer.Option(help="Directory to receive the saved run.")
     ] = Path("."),
+    cli: str | None = None,
 ) -> None:
     """Download a finished run into its lane and dated folder."""
     from ge_cli._workflow_pull import pull_run
 
     try:
-        workflow_id = _connections()[0].workflow
+        connection, auth = _single_connection(cli)
         run_id = str(UUID(run_id))
-        url, _ = _workflow_endpoint(workflow_id)
-        key = state.key_path(workflow_id).read_text().strip()
-        destination = pull_run(f"{url}/runs/{run_id}/files", key, root)
+        url = connection.endpoint(auth)
+        destination = pull_run(f"{url}/runs/{run_id}/files", auth.key, root)
     except (ValueError, OSError, httpx.HTTPError, httpx.InvalidURL) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
@@ -420,16 +435,7 @@ def pull(
 def done(cli: str | None = None) -> None:
     """End the named run, or this project's most recently sent run."""
     try:
-        connections = _connections(cli)
-        connection = connections[0]
-        auth = connection.credentials()
-        if any(
-            other.workflow != connection.workflow
-            or other.credentials() != auth
-            or other.endpoint(auth) != connection.endpoint(auth)
-            for other in connections[1:]
-        ):
-            raise _push.PushRefused("Choose --cli to select the workflow connection")
+        connection, auth = _single_connection(cli)
         project, workflow_id = connection.project, connection.workflow
         rows = state.sessions(project, workflow_id)
         sent = [row for row in rows if row[1].get("last_sent_at") and row[1].get("run")]

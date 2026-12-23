@@ -203,7 +203,7 @@ Without another hook, the owner can end the run on the page.
 `status` reports the sources of the workflow ID, API address, seat, key and
 sending state without printing keys or contacting the server. It warns about
 group or other read permission on a file with a key. Use `--cli` on `status`
-to select one CLI or on `done` to disambiguate connections.
+to select one CLI or on `done` and `pull` to disambiguate connections.
 It shows sending off during an open interval or if the user's workflow
 key is absent. It reads the connected workflow and its saved session
 batch and error state. `done` ends the run named
@@ -335,7 +335,8 @@ A switch while work is open holds that session until its own idle Stop, even
 when the Stop arrives while tracing is off. On `Stop` with `fullyIdle` set to `true`,
 `_entry.py` reads the hook payload from stdin, resolves `event["cwd"]`, measures the
 confined transcript byte size via `POS_CAPTURE["antigravity"]`, reads that project's
-current switch count via `state.off_boundaries(project)` (avoiding heavy imports), and
+current switch count via `Settings.read_home("antigravity", ~/.gemini/config).boundaries(project)`
+(or `state.off_boundaries(project)` when `settings_home` is unset, avoiding heavy imports), and
 pipes the payload with `--pos <n>` and `--generation <k>` before detaching
 `ge_cli._workflow_upload`; non-idle Stops, unusable `"cwd"` values, missing files and
 refused links pass neither flag, and `_antigravity_accept_hook` adds `"idle_boundary"`
