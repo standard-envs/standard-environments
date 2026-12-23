@@ -86,6 +86,8 @@ def _verify_workflow(url: str, address: str, workflow_id: str, key: str) -> str:
             "or expired."
         )
     if status == 403:
+        # Review #4437: "Settings > API keys" is the page. Its form sends no
+        # workflow ID; only a direct API call can set one.
         raise _push.PushRefused(
             "The workflow is missing or the key does not match it. Check the "
             "workflow ID and create a new key for that workflow. A key made under "
@@ -319,10 +321,19 @@ def done() -> None:
         if response.status_code != 200:
             message = f"platform refused end ({response.status_code})"
             raise _push.PushRefused(message)
+        try:
+            returned_run_id = UUID(response.json().get("run_id"))
+        except (AttributeError, TypeError, ValueError):
+            returned_run_id = None
     except (_push.PushRefused, OSError, httpx.HTTPError, httpx.InvalidURL) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Ended run {run}")
+    if returned_run_id is not None:
+        typer.echo(
+            "Once the site has saved it, download it with: "
+            f"se workflow pull {returned_run_id}"
+        )
 
 
 @app.command()
