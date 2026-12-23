@@ -213,10 +213,15 @@ def team_operator_classes(
     *installed*'s while its contract is that operator's; any other job has none."""
     record = config.get(TEAM_OPERATOR_CONFIG_KEY)
     if record is None and installed is not None:
-        execution = config.get("team_execution") or {}
-        if execution.get("contract_id") == str(installed.contract_id):
+        execution = config.get("team_execution")
+        contract = execution.get("contract_id") if isinstance(execution, dict) else None
+        if contract == str(installed.contract_id):
             record = team_operator_record(installed)
-    return TeamClasses(**record) if record is not None else None
+    # An import stores its uploader's config, so the record can have any shape.
+    match record:
+        case {"agent": str(agent), "environment": str(env), "verifier": str(verifier)}:
+            return TeamClasses(agent, env, verifier)
+    return None
 
 
 async def load_job_team_seat_rows(

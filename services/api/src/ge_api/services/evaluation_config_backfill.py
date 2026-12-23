@@ -41,7 +41,7 @@ from ge_api.services.evaluation_config_lineage import (
     team_seat_config_map,
 )
 from ge_cli_core.team import TEAM_HARNESS
-from ge_core.gcp_batch.manifest import InstalledTeamOperator
+from ge_core.config import get_settings
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -49,6 +49,7 @@ from ge_core.models.credential import (
     credential_source_for,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.runner_images import installed_team_operator
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,10 +84,10 @@ async def backfill_evaluation_configs(
     dry_run: bool = False,
     after: UUID | None = None,
     trial_id: UUID | None = None,
-    installed: InstalledTeamOperator | None = None,
 ) -> EvaluationConfigBackfillReport:
     """Populate missing trial configuration identities, and re-prove a misstamped
     regrade or a proxied record under the old `proxy-` model name, in stable pages."""
+    installed = installed_team_operator(get_settings().gcpbatch)
     regrade, source = sa.orm.aliased(JobSubmission), sa.orm.aliased(JobSubmission)
     # Asked to clear a selected regrade that fails re-proof (PR 1441): none can.
     # Ingest now writes a regrade under this same source, so only rows from before

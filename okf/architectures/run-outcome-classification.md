@@ -3077,7 +3077,8 @@ configuration document keyed by `round_identity_digest` without altering other h
 A hosted team trial (GCP Batch) names the classes of its deployment's operator, which hold the
 place of team-harness's own two (2026-12-23). `team_submission._freeze_task` stores the operator's
 agent, environment and verifier paths in each job's `harbor_job_config["team_operator"]`, and
-retries and regrades copy that config. `evaluation_config_lineage.team_operator_classes` reads
+retries and regrades copy that config. The duplicate-submission compare leaves the key out, as it
+follows from the contract there. `evaluation_config_lineage.team_operator_classes` reads
 them for ingest and the backfill, and `evaluate_configuration` takes them as `team_operator`;
 without them it expects team-harness's own (`_LOCAL_TEAM_CLASSES`). The stored document holds no
 class name, so a hosted and a local trial with the same seats, judge and payment share a digest.
@@ -3086,9 +3087,11 @@ names another class, or its environment names one that is neither the team's nor
 runner's own Docker ones.
 
 A hosted job from before that has no `team_operator` key, so ingest refuses its trials with that
-label. `evaluation-config-backfill` resolves them from the installed operator
-(`GE_GCPBATCH__TEAM_OPERATOR`) while its `contract_id` is the one in the job's `team_execution`.
-Run it before that `contract_id` changes, and again after such a trial is ingested again.
+label. `evaluation-config-backfill`, and the soft-refusal repair that calls it, resolve them from
+the installed operator (`GE_GCPBATCH__TEAM_OPERATOR`) while its `contract_id` is the one in the
+job's `team_execution`. Run the backfill before that `contract_id` changes, and again after such a
+trial is ingested again. A `team_operator` of another shape, which an imported job's config can
+hold, counts as none.
 
 `evaluation_config_lineage.load_job_team_seat_rows` and `team_seat_config_map` load frozen
 `JobTeamSeat` rows for both `results.py` ingest (`ingest_job_result` / `ingest_trial_result`) and

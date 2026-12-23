@@ -120,6 +120,7 @@ from ge_api.services.evaluation_config import (
     reasoning_effort_kwarg,
     same_judge_selectors,
 )
+from ge_api.services.evaluation_config_lineage import TEAM_OPERATOR_CONFIG_KEY
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.launch_admission import admit_launch
@@ -4576,6 +4577,8 @@ def _fanout_config(
             "gateway_compaction",
             "n_concurrent_trials",
             CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
+            # Follows from the contract in `team_execution`, which is compared.
+            TEAM_OPERATOR_CONFIG_KEY,
         )
     }
     if gateway_model is None or upstream_model is None:

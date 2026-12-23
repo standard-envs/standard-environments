@@ -44,7 +44,9 @@ from ge_api.services.evaluation_config import (
     UnrecordedReason,
     evaluate_configuration,
 )
+from ge_api.services.evaluation_config_lineage import team_operator_classes
 from ge_cli_core.team import TEAM_HARNESS
+from ge_core.config import GcpBatchSettings, Settings
 from ge_core.gcp_batch.manifest import InstalledTeamOperator
 from ge_core.gcp_batch.operator_exec import OperatorLaunch
 from ge_core.harbor.reward_details import parse_reward_details
@@ -708,13 +710,17 @@ async def test_backfill_answers_for_the_operator_that_ran_the_trial(
 
     async def projected(contract_id: UUID | None) -> set[UUID]:
         """The jobs whose trial resolves with this operator installed, if any."""
-        operator = contract_id and InstalledTeamOperator(
-            contract_id=contract_id,
-            image="registry.example/operator@sha256:" + "d" * 64,
+        operator = contract_id and {
+            "contract_id": str(contract_id),
+            "image": "registry.example/operator@sha256:" + "d" * 64,
             **OPERATOR_CLASSES,
+        }
+        settings = Settings(gcpbatch=GcpBatchSettings(team_operator=operator))
+        monkeypatch.setattr(
+            evaluation_config_backfill, "get_settings", lambda: settings
         )
         report = await evaluation_config_backfill.backfill_evaluation_configs(
-            session, dry_run=True, installed=operator
+            session, dry_run=True
         )
         assert report.unresolved_reasons.keys() <= {"agent_option_not_accepted"}
         done = set(report.projected_trial_ids)
@@ -723,6 +729,27 @@ async def test_backfill_answers_for_the_operator_that_ran_the_trial(
     assert await projected(UUID(contract)) == {froze, before, regrade}
     assert await projected(later) == {froze}
     assert await projected(None) == {froze}
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"team_operator": "example:Agent"},
+        {"team_operator": {"agent": "example:Agent"}},
+        {"team_operator": {**OPERATOR_CLASSES, "verifier": None}},
+        {"team_execution": "a contract"},
+    ],
+)
+def test_an_imported_config_of_another_shape_names_no_operator(
+    config: dict[str, Any],
+) -> None:
+    """An import stores its uploader's config, and a wrong one must not end the read."""
+    installed = InstalledTeamOperator(
+        contract_id=UUID(int=42),
+        image="registry.example/operator@sha256:" + "d" * 64,
+        **OPERATOR_CLASSES,
+    )
+    assert team_operator_classes(config, installed) is None
 
 
 def test_single_agent_golden_digest_unchanged() -> None:

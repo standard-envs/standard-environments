@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: named because test_team_jobs.py, one of its sources, gained an assertion that a submitted job carries the installed operator's classes. Searched the note for team_operator, import path, class, harbor_job_config, team_execution, evaluation config and freeze; no passage was read against the change."
   details: "STA-1072: no credential behavior changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1072-team-eval-setup"
+  at: "2026-12-23T16:11:26.564111Z"
+  kind: reread
+  status: pass
+  method: "reread the two paragraphs on hosted team classes after the review fixes, against team_operator_classes, backfill_evaluation_configs (which now reads the installed operator itself), soft_refusal_backfill.py:238 and jobs._fanout_config. cli.py, named in the earlier record, no longer changes. The rest of the note was not reread."
+  details: "STA-1072: the soft-refusal repair resolves such trials too; a record of another shape counts as none; the duplicate-submission compare leaves the key out."
