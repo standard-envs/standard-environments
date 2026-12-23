@@ -103,7 +103,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("owns its scroll container because the app shell clips overflow", async () => {
+it("scrolls in itself, as the app shell clips what overflows", async () => {
   app();
   service([setting("example_limit", "number")]);
   const { container } = renderPage();

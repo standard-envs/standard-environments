@@ -45,59 +45,56 @@ function LoopSettings({ folder, userId, lane, failed }: {
   const place: SettingPlace = { workflowId, userId, workflowName: folder.name, lane, owned: folder.owner_id === userId };
   const rows = (lane ? settings.data?.lane : settings.data?.workflow) ?? [];
   const heading = lane ? `Loop settings · ${lane}` : "Loop settings";
-  // The app shell clips overflow, so the page scrolls itself.
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-4xl">
-        <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-          <Link className="button-secondary" href="/tasks?section=workflows">
-            Workflows
+    <div className="mx-auto w-full max-w-4xl">
+      <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+        <Link className="button-secondary" href="/tasks?section=workflows">
+          Workflows
+        </Link>
+        <h1 className="min-w-0 break-words text-[15px] font-medium">
+          <Link href={workflowHref(workflowId)}>{folder.name}</Link>
+        </h1>
+        {lane ? (
+          <Link className="button-secondary ml-auto" href={workflowSettingsHref(workflowId)}>
+            Workflow&apos;s settings
           </Link>
-          <h1 className="min-w-0 break-words text-[15px] font-medium">
-            <Link href={workflowHref(workflowId)}>{folder.name}</Link>
-          </h1>
-          {lane ? (
-            <Link className="button-secondary ml-auto" href={workflowSettingsHref(workflowId)}>
-              Workflow&apos;s settings
-            </Link>
-          ) : null}
-        </header>
-        <div className="space-y-3 p-4">
-          {failed}
-          <section aria-label={heading} className="surface-card">
-            <h2 className="min-w-0 break-words rounded-t-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5 font-mono text-[11.5px] font-medium">
-              {heading}
-            </h2>
-            <div className="px-4 py-3">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <WorkflowRepository
-                  workflowId={workflowId}
-                  userId={userId}
-                  repository={folder.refinement?.repository ?? null}
-                  owned={place.owned && !lane}
-                />
-                {lane ? <Chip>Workflow&apos;s</Chip> : null}
-              </div>
-              {settings.isError ? <Failure text={UNAVAILABLE} onRetry={() => void settings.refetch()} /> : null}
-              {!settings.data && !settings.isError ? (
-                <p role="status" className="font-mono text-[11px] text-faint">Loading settings…</p>
-              ) : null}
-              <div className="divide-y divide-border-soft">
-                {rows
-                  .filter((setting) => !drawnElsewhere(setting.name, lane))
-                  .map((setting) => (
-                    <SettingRow
-                      // A box half typed for one lane is not carried to another.
-                      key={`${lane ?? ""} ${setting.name}`}
-                      setting={setting}
-                      inherited={lane ? settings.data?.workflow.find((each) => each.name === setting.name) : undefined}
-                      place={place}
-                    />
-                  ))}
-              </div>
+        ) : null}
+      </header>
+      <div className="space-y-3 p-4">
+        {failed}
+        <section aria-label={heading} className="surface-card">
+          <h2 className="min-w-0 break-words rounded-t-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5 font-mono text-[11.5px] font-medium">
+            {heading}
+          </h2>
+          <div className="px-4 py-3">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <WorkflowRepository
+                workflowId={workflowId}
+                userId={userId}
+                repository={folder.refinement?.repository ?? null}
+                owned={place.owned && !lane}
+              />
+              {lane ? <Chip>Workflow&apos;s</Chip> : null}
             </div>
-          </section>
-        </div>
+            {settings.isError ? <Failure text={UNAVAILABLE} onRetry={() => void settings.refetch()} /> : null}
+            {!settings.data && !settings.isError ? (
+              <p role="status" className="font-mono text-[11px] text-faint">Loading settings…</p>
+            ) : null}
+            <div className="divide-y divide-border-soft">
+              {rows
+                .filter((setting) => !drawnElsewhere(setting.name, lane))
+                .map((setting) => (
+                  <SettingRow
+                    // A box half typed for one lane is not carried to another.
+                    key={`${lane ?? ""} ${setting.name}`}
+                    setting={setting}
+                    inherited={lane ? settings.data?.workflow.find((each) => each.name === setting.name) : undefined}
+                    place={place}
+                  />
+                ))}
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   );
