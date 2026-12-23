@@ -4906,7 +4906,7 @@ def task_job_config(
 
 async def hosted_team_images(
     storage: ObjectStorage,
-    task: Task,
+    task: Task | DraftRunSubject,
     team: TeamExecutionDescriptor,
     selected: dict[str, str],
     *,

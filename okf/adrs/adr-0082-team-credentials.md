@@ -159,7 +159,9 @@ protocol operations (including explicit native Gemini
 
 Team preview uses stored prices
 and leaves self-hosted seats and judges unpriced. It cannot prove access.
-[ADR-0080](adr-0080-hosted-team-harness-execution.md) keeps hosted execution disabled.
+[ADR-0080](adr-0080-hosted-team-harness-execution.md) defines when Batch admits a team.
+A Spot replacement receives a new job ID and resolves its grants again.
+Regrading retained output uses the judge alone.
 
 ## Private seat transport
 

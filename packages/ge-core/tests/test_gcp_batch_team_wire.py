@@ -623,3 +623,261 @@ def test_script_only_provenance_uses_the_judge_when_present() -> None:
     assert spec.credential_source is CredentialSource.BYO_OAUTH
     spec.judge_credential = None
     assert spec.credential_source is CredentialSource.UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "outcome", ["success", "missing", "failed", "spot", "cancel", "early", "regrade"]
+)
+async def test_installed_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """A single VM owns grading, including settlement after a duplicate notification."""
+    from ge_core.gcp_batch.client import GoogleBatchClient
+    from ge_core.gcp_batch.testing import batch_settings
+    from ge_core.ports.runner import RunStatus
+
+    settings = batch_settings(
+        team_operator=dict(
+            contract_id=str(UUID(int=4)),
+            image="registry.example/operator@sha256:" + "d" * 64,
+            agent="example:Agent",
+            environment="example:Environment",
+            verifier="example:Verifier",
+        )
+    )
+    h = Harness(tmp_path, settings)
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files",
+        AsyncMock(
+            return_value={"task.toml": b"[environment]\ncpus=2\nmemory_mb=4096\n"}
+        ),
+    )
+    spec = _spec()
+    spec.environment = "gcpbatch"
+    spec.environment_kwargs = h.spec(provisioning_model="SPOT").environment_kwargs
+    spec.harbor_job_config["tasks"] = h.spec().harbor_job_config["tasks"]
+    spec.harbor_job_config["credential_run_seconds"] = 123
+    phase = BatchPhase.AGENT
+    if outcome == "regrade":
+        phase = BatchPhase.GRADER
+        spec.team_roles = spec.team_execution = None
+        spec.team_regrade = True
+        spec.harbor_job_config.pop("agents")
+        spec.harbor_job_config["source_jobs"] = [
+            {
+                "action": "regrade",
+                "type": "cas",
+                "path": f"cas:{DIGEST}:{UUID(int=9)}",
+                "trial": "selected",
+            }
+        ]
+    else:
+        [contract] = team_execution_contracts(
+            {
+                "members": [
+                    {"name": "lead", "cli": "codex"},
+                    {"name": "worker", "cli": "codex", "start": "on_message"},
+                ]
+            },
+            Experiment(),
+            contract_id=UUID(int=4),
+            task_digest=DIGEST,
+            package_fingerprint="b" * 64,
+        )
+        spec = spec.model_copy(update={"team_contract": contract.canonical_bytes()})
+    handle = await h.runner.submit(spec)
+    if outcome == "early":
+        await h.runner.cancel(handle)
+        assert not h.batch.requests and len(h.secrets.deleted) == 1
+        return
+    running = await h.runner.status(handle)
+    [request] = h.batch.requests
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    task = client._build(request).task_groups[0].task_spec
+    assert task.max_retry_count == 0 and not task.lifecycle_policies
+    raw = await h.named.read(manifest_object(JOB, phase))
+    public = raw.decode() + h.handles.rows[JOB]
+    assert "marker-" not in public and "example:Verifier" not in public
+    manifest = PhaseManifest.model_validate_json(raw)
+    assert manifest.n_concurrent_trials == 1
+    assert "credential_run_seconds" not in manifest.harbor_job_config
+    [private] = h.secrets.payloads.values()
+    assert b"marker-judge" in private and b"example:Verifier" in private
+    assert (b"marker-lead" in private) == (phase is BatchPhase.AGENT)
+    assert ("team_execution" in manifest.model_dump()) == (phase is BatchPhase.AGENT)
+    [name] = h.batch.jobs
+    if outcome == "cancel":
+        await h.runner.cancel(running)
+        h.batch.set_state(name, "CANCELLED")
+        expected = RunStatus.CANCELLED
+    elif outcome in {"failed", "spot"}:
+        h.batch.set_state(name, "FAILED")
+        check = AsyncMock(return_value=outcome == "spot")
+        monkeypatch.setattr(h.batch, "spot_preempted", check, raising=False)
+        expected = RunStatus.FAILED
+    else:
+        if outcome != "missing":
+            await h.ship_done(JOB, phase)
+        h.batch.set_state(name, "SUCCEEDED")
+        expected = RunStatus.FAILED if outcome == "missing" else RunStatus.SUCCEEDED
+    for _ in range(2):
+        result = await h.runner.status(running)
+        assert result.status is expected
+        if outcome == "spot":
+            assert (
+                result.failure_reason == "spot_preempted" and result.failure_retryable
+            )
+        elif outcome == "failed":
+            assert result.failure_retryable is False
+    if outcome in {"failed", "spot"}:
+        check.assert_awaited_once()
+    assert len(h.secrets.deleted) == 1 and len(h.batch.requests) == 1
+
+
+@pytest.mark.parametrize("regrade", [True, False])
+async def test_installed_vm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, regrade: bool
+) -> None:
+    """Resolve trusted entry points and create the phase’s own role files."""
+    from ge_core.gcp_batch.manifest import (
+        SOURCE_PATH_PLACEHOLDER,
+        InstalledTeamOperator,
+        OperatorApproval,
+    )
+    from ge_core.gcp_batch.operator_exec import operator_container
+    from ge_core.gcp_batch.runner import HostedTeamImage, resolve_job_config
+
+    runner = "registry.example/runner@sha256:" + "a" * 64
+    installed = InstalledTeamOperator(
+        contract_id=UUID(int=4),
+        image="registry.example/operator@sha256:" + "b" * 64,
+        agent="example:Agent",
+        environment="example:Environment",
+        verifier="example:Verifier",
+    )
+    data = _manifest_data()
+    secret = SecretPayload.model_validate(_secret_data())
+    raw = None
+    if regrade:
+        data.update(
+            schema_version=3,
+            team_execution=None,
+            team_regrade=dict(contract_id=str(UUID(int=4)), task_digest=DIGEST),
+            phase="grader",
+            source_job_id=str(UUID(int=9)),
+            source_output_digest=DIGEST,
+            source_trial_name="chosen",
+            harbor_job_config={
+                "tasks": _config()["tasks"],
+                "source_jobs": [
+                    {
+                        "type": "local",
+                        "action": "regrade",
+                        "path": SOURCE_PATH_PLACEHOLDER,
+                    }
+                ],
+            },
+        )
+        secret.team_roles = None
+    else:
+        [contract] = team_execution_contracts(
+            {
+                "members": [
+                    {"name": "lead", "cli": "codex"},
+                    {"name": "worker", "cli": "codex", "start": "on_message"},
+                ]
+            },
+            Experiment(),
+            contract_id=UUID(int=4),
+            task_digest=DIGEST,
+            package_fingerprint="b" * 64,
+        )
+        raw = contract.canonical_bytes()
+    manifest = PhaseManifest.model_validate(data)
+    approval = OperatorApproval(
+        installed=installed,
+        runner_image=runner,
+        manifest_digest=manifest.digest(),
+        contract=raw,
+    )
+    secret.approval = approval
+    named = AsyncMock()
+    named.read.return_value = manifest.model_dump_json().encode()
+    options: dict[str, Any] = dict(
+        job_id=JOB,
+        phase=manifest.phase,
+        named=named,
+        task_cas_for=lambda _: (_ for _ in ()).throw(LookupError("approved")),
+        work=tmp_path,
+        secret=secret,
+        runner_image=runner,
+    )
+    with pytest.raises(LookupError, match="approved"):
+        await run_phase(**options)
+    manifest.extra_env["EXTRA"] = "unauthorized"
+    named.read.return_value = manifest.model_dump_json().encode()
+    with pytest.raises(PhaseSetupError):
+        await run_phase(**options)
+    manifest.extra_env.clear()
+    config = resolve_job_config(
+        manifest, bundle_root=tmp_path / "bundles", source_root=tmp_path / "source"
+    )
+    spec = _build_spec(manifest, config, secret)
+    docker = AsyncMock(side_effect=["a" * 64, ""])
+    monkeypatch.setattr("ge_core.gcp_batch.operator_exec._docker", docker)
+    async with operator_container(
+        tmp_path, approval.bind(manifest), spec, HostedTeamImage("local", {})
+    ) as launch:
+        rendered = launch.config(spec)
+        assert rendered["environment"]["import_path"] == "example:Environment"
+        assert rendered["verifier"]["import_path"] == "example:Verifier"
+        inputs = tmp_path / f".operator-{JOB}" / "inputs"
+        assert "marker-judge" in (inputs / "judge.json").read_text()
+        assert "marker-lead" not in (inputs / "judge.json").read_text()
+        if regrade:
+            assert not (inputs / "seats.json").exists()
+            assert "agents" not in rendered
+            assert rendered["source_jobs"] == config["source_jobs"]
+            assert (
+                f"type=bind,src={tmp_path}/source,dst={tmp_path}/source,readonly"
+                in docker.await_args_list[0].args
+            )
+        else:
+            assert "marker-lead" in (inputs / "seats.json").read_text()
+            assert rendered["agents"] == [{"import_path": "example:Agent"}]
+            assert (
+                json.loads((inputs / "request.json").read_text())["contract"]["seats"][
+                    "worker"
+                ]["start"]
+                == "on_message"
+            )
+
+
+@pytest.mark.parametrize("code", [1, 50001])
+async def test_operator_spot_exit_code(code: int) -> None:
+    """Trust a structured event on the provider's actual task group."""
+    from unittest.mock import Mock
+
+    from google.cloud import batch_v1
+
+    from ge_core.gcp_batch.client import GoogleBatchClient, _view
+
+    group = "projects/project/locations/region/jobs/failed/taskGroups/group01"
+    view = _view(
+        batch_v1.Job(task_groups=[{"name": group}], status={"state": "FAILED"})
+    )
+    assert view.task_group == group
+    task = batch_v1.Task(
+        status={
+            "status_events": [
+                {"description": "50001"},
+                {"task_execution": {"exit_code": code}},
+            ]
+        }
+    )
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    mock = Mock()
+    client._client = mock
+    mock.get_task.return_value = task
+    assert await client.spot_preempted(view.task_group) == (code == 50001)
+    mock.get_task.assert_called_once_with(name=group + "/tasks/0")

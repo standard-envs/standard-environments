@@ -5738,10 +5738,15 @@ Each distinct lineup is one target, and each task, lineup and round is one job w
 and `max_concurrency`, pause and cancel act on those jobs as on any others. The judge comes from `env` and
 `judge_credential_id`. `services/team_submission.py` plans, checks and writes the launch.
 
-**No lane runs one yet.** `ExecutionLane.supports_team_harness` is false for `docker` and `gcpbatch`, and
-`GET /run-groups/readiness` returns it. `require_team_lane` refuses a new team launch with 409 before the route
+`GET /run-groups/readiness` reports `supports_team_harness` for GCP Batch when the
+[installed operator](../adrs/adr-0080-hosted-team-harness-execution.md#implementation-boundary)
+is configured. It defaults to false and stays false on Docker. On an unsupported lane,
+`require_team_lane` refuses a new team launch with 409 before the route
 refreshes a picked harness version, selects tasks, checks a key or creates a group or job. A replay is still
-answered. STA-1072 and STA-1073 turn lanes on.
+answered. Each new task must have a stored team package stamp and admitted source images.
+The API persists one descriptor per target and archive in `harbor_job_config.team_execution`.
+The private roster stays in `JobTeamLineup.effective_team`. Both submission routes set
+`sandbox_graded_in_place` so the trial and isolated verifier share one VM.
 
 `se task team-run` submits an experiment for one task version and one benchmark
 source. It uses a deterministic key for the request, with an override for a new
@@ -5845,7 +5850,7 @@ on an OpenAI-compatible proxy passes here without that proof.
 
 `POST /jobs` takes `team_lineup` and `profile_credentials` with the run group's names, types and rules for one
 stored task. It makes one job with one trial (`team_submission.submit_team_job`). The route refuses it with 409
-on a lane whose `supports_team_harness` is false, so today on every lane, before it refreshes a picked harness
+on a lane whose `supports_team_harness` is false, before it refreshes a picked harness
 version, reads the task, checks a key or writes a row. With no `sandbox`, that lane is the runner's configured
 default, which can be `gke`. A launch is also refused when:
 

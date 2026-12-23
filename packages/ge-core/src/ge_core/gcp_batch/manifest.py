@@ -4,9 +4,10 @@ Up: PhaseDone next to the manifest; SecretPayload is fetched only by the trusted
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -17,8 +18,12 @@ from ge_core.ports.runner import (
     JobSpec,
     RunStatus,
     TeamExecutionDescriptor,
+    TeamRegrade,
     TeamRolePayload,
 )
+
+if TYPE_CHECKING:
+    from ge_core.runner_images import TeamOperatorBinding
 
 #: Placeholder scheme for a task bundle path inside a manifest's job config.
 #: The VM resolves it by materialising the digest from the task CAS bucket.
@@ -75,7 +80,10 @@ class PhaseManifest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    schema_version: Literal[1, 2] = 1
+    schema_version: Literal[1, 2, 3] = 1
+    team_regrade: TeamRegrade | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     team_execution: TeamExecutionDescriptor | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -128,6 +136,18 @@ class PhaseManifest(BaseModel):
     def _team_phase(self) -> Self:
         """Only a team's single agent phase can carry a v2 descriptor."""
         team = self.team_execution
+        if self.team_regrade is not None:
+            if (
+                self.schema_version != 3
+                or team is not None
+                or self.phase is not BatchPhase.GRADER
+                or not self.source_output_digest
+                or self.source_job_id is None
+                or self.n_concurrent_trials != 1
+                or self.task_archive_digests != [self.team_regrade.task_digest]
+            ):
+                raise ValueError("invalid team regrade")
+            return self
         if team is None:
             if self.schema_version != 1:
                 raise ValueError("missing team descriptor")
@@ -143,6 +163,10 @@ class PhaseManifest(BaseModel):
         ):
             raise ValueError("invalid team phase")
         return self
+
+    def digest(self) -> str:
+        """Bind the worker and VM to identical paths, source trial, images and roles."""
+        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
 
     @field_validator("images")
     @classmethod
@@ -161,11 +185,75 @@ class PhaseManifest(BaseModel):
         return value
 
 
+class InstalledTeamOperator(BaseModel):
+    """Deployment-owned identity and Harbor entry points for one operator revision."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    contract_id: UUID
+    image: str
+    agent: str
+    environment: str
+    verifier: str
+
+    @field_validator("agent", "environment", "verifier")
+    @classmethod
+    def _entry_point(cls, path: str) -> str:
+        """Require an importable module and class name."""
+        module, _, name = path.partition(":")
+        if not name.isidentifier() or not all(
+            p.isidentifier() for p in module.split(".")
+        ):
+            raise ValueError("expected module:class")
+        return path
+
+    @field_validator("image")
+    @classmethod
+    def _pin(cls, image: str) -> str:
+        """An installation names an immutable canonical image."""
+        from ge_core.harbor.source_approval import image_digest, pinned_image
+
+        image_digest(image)
+        if pinned_image(image) != image:
+            raise ValueError("expected a canonical registry digest reference")
+        return image
+
+
+class OperatorApproval(BaseModel):
+    """Independent worker approval of the exact manifest and operator inputs."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    installed: InstalledTeamOperator = Field(repr=False)
+    runner_image: str
+    manifest_digest: str
+    contract: bytes | None = Field(
+        default=None, repr=False, exclude_if=lambda value: value is None
+    )
+
+    def bind(self, manifest: PhaseManifest) -> TeamOperatorBinding:
+        """Check the exact public phase against its worker-owned secret before CAS."""
+        from ge_core.harbor.team_contract import TeamExecutionContract
+        from ge_core.runner_images import TeamOperatorBinding
+
+        descriptor = manifest.team_execution or manifest.team_regrade
+        if descriptor is None or self.manifest_digest != manifest.digest():
+            raise ValueError("operator phase differs from approved manifest")
+        if manifest.team_execution is not None:
+            TeamExecutionContract.verify(self.contract or b"", manifest.team_execution)
+        elif self.contract is not None:
+            raise ValueError("regrade cannot carry a roster")
+        return TeamOperatorBinding(
+            descriptor, self.runner_image, self.installed.image, self.installed
+        )
+
+
 class SecretPayload(BaseModel):
     """Role credentials for one phase. Lives only in Secret Manager + VM env."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
+    approval: OperatorApproval | None = Field(
+        default=None, repr=False, exclude_if=lambda value: value is None
+    )
     team_roles: TeamRolePayload | None = Field(
         default=None, repr=False, exclude_if=lambda value: value is None
     )
@@ -182,7 +270,11 @@ class SecretPayload(BaseModel):
     def for_phase(cls, spec: JobSpec, phase: BatchPhase) -> Self:
         """Strip participants before encoding a regrade, preserving legacy gateways."""
         agent = phase is BatchPhase.AGENT
-        hosted = spec.team_execution is not None or spec.team_roles is not None
+        hosted = (
+            spec.team_execution is not None
+            or spec.team_roles is not None
+            or spec.team_regrade
+        )
         payload = cls(
             team_roles=spec.team_roles if agent else None,
             credential=spec.credential if agent else None,

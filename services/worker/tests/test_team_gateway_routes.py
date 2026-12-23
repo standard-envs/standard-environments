@@ -1080,3 +1080,72 @@ async def test_team_judge_keeps_the_admitted_pair(
     assert not lookup.called
     assert not attempt.gateway.prepared and not attempt.runner.submit.called
     assert attempt.service._nack.called or attempt.fail.called
+
+
+@pytest.mark.parametrize("changed", [True, False])
+async def test_installed_slot_recovers_roster(
+    monkeypatch: pytest.MonkeyPatch, changed: bool
+) -> None:
+    """Verify the stored roster before minting grants on an unassisted claim."""
+    from ge_cli_core.team import Experiment
+    from ge_core.config import GcpBatchSettings
+    from ge_core.harbor.team_contract import team_execution_contracts
+
+    attempt = Launch(monkeypatch)
+    revision = uuid4()
+    attempt.service._require_job_compose = AsyncMock()
+    attempt.service._services.settings.meter.cloud_unreachable_host = lambda _: None
+    attempt.job.environment = "gcpbatch"
+    attempt.job.harbor_job_config["tasks"] = [
+        {"path": "cas:" + attempt.lineup.source_task_digest}
+    ]
+    attempt.service._services.settings.gcpbatch = GcpBatchSettings(
+        team_operator=dict(
+            contract_id=str(revision),
+            image="registry.example/operator@sha256:" + "d" * 64,
+            agent="example:Agent",
+            environment="example:Environment",
+            verifier="example:Verifier",
+        )
+    )
+    [contract] = team_execution_contracts(
+        attempt.lineup.effective_team,
+        Experiment(),
+        contract_id=revision,
+        task_digest=attempt.lineup.source_task_digest,
+        package_fingerprint="c" * 64,
+    )
+    attempt.lineup.lineup_digest = contract.lineup_digest
+    attempt.job.harbor_job_config["team_execution"] = contract.descriptor().model_dump(
+        mode="json"
+    )
+    if changed:
+        attempt.lineup.effective_team["members"][0]["prompt"] = "changed"
+        await attempt.launch(approved=False)
+        assert not attempt.gateway.prepared
+        attempt.runner.submit.assert_not_awaited()
+        return
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch(approved=False)
+    spec = attempt.runner.submit.await_args.args[0]
+    assert spec.team_contract == contract.canonical_bytes()
+    assert set(spec.team_roles.seats) == {"a", "b", "c"}
+
+
+@pytest.mark.parametrize("lane", ["gcpbatch", "docker"])
+async def test_unavailable_installed_regrade_does_not_activate_judge(
+    monkeypatch: pytest.MonkeyPatch, lane: str
+) -> None:
+    """A hosted source cannot use an uninstalled judge runtime on a replacement."""
+    attempt = Launch(monkeypatch)
+    _add_proxy_judge(attempt, monkeypatch)
+    attempt.job.source_agent_job_id = attempt.lineup.job_id
+    attempt.job.job_id = uuid4()
+    attempt.job.environment = lane
+    attempt.job.harbor_job_config = {
+        "team_execution": {"contract_id": str(uuid4())},
+        "source_jobs": [{"action": "regrade", "type": "cas", "path": "cas:retained"}],
+    }
+    await attempt.launch(approved=False)
+    attempt.runner.submit.assert_not_awaited()
+    attempt.service._services.secrets.get.assert_not_awaited()

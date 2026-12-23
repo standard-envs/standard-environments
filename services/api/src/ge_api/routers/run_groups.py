@@ -612,10 +612,11 @@ async def create_run_group(
     image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
+    batch = getattr(services.settings, "gcpbatch", None)
     if body.run.team_lineup is not None:
         # An unready lane refuses here: a refresh may fetch a release feed and commit.
         with http_refusals():
-            await can_price_run_groups(session, principal, [body])
+            await can_price_run_groups(session, principal, [body], batch)
     await refresh_missing_picks(
         session,
         [selected_launch_picks(body.run)],
@@ -629,7 +630,7 @@ async def create_run_group(
             user_id=principal.user_id,
             runs=[body.run],
             before_own_key_read=partial(
-                can_price_run_groups, session, principal, [body]
+                can_price_run_groups, session, principal, [body], batch
             ),
         )
         return await submit_group(
@@ -669,7 +670,7 @@ async def submit_group(
     )
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
-    require_team_lane(body.run)
+    require_team_lane(body.run, getattr(services.settings, "gcpbatch", None))
     # Filed under the organization read, so a switch mid-request cannot move the bill.
     organization_id = await admit_launch(
         session, user_id=principal.user_id, organization_id=organization_id
@@ -809,7 +810,10 @@ async def create_run_group_comparison(
     async def authorize_prices() -> bool:
         """Preview the comparison's shared source and its owned launch keys."""
         return await can_price_run_groups(
-            session, principal, _comparison_siblings(body)
+            session,
+            principal,
+            _comparison_siblings(body),
+            getattr(services.settings, "gcpbatch", None),
         )
 
     with http_refusals():

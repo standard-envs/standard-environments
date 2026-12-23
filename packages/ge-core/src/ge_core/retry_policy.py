@@ -316,6 +316,12 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
     "bundle_unavailable": RetryPolicyRow(
         SystemErrorKind.SANDBOX_STARTUP_LOSS, frozenset({"agent"}), automatic=True
     ),
+    "spot_preempted": RetryPolicyRow(
+        SystemErrorKind.CAPACITY_UNAVAILABLE,
+        frozenset({"agent", "grader"}),
+        automatic=True,
+        after_trial=True,
+    ),
     # 182: capacity timeouts, agent or grader phase (2026-09-05 launch 14e197cc).
     "capacity_unavailable": RetryPolicyRow(
         SystemErrorKind.CAPACITY_UNAVAILABLE,

@@ -323,7 +323,9 @@ async def create_job(
     if body.team_lineup is not None:
         runner = services.settings.runner
         lane = body.sandbox.provider if body.sandbox else runner.environment.value
-        if refusal := team_lane_refusal(lane):
+        if refusal := team_lane_refusal(
+            lane, getattr(services.settings, "gcpbatch", None)
+        ):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
     # Review finding shown invalid (2026-12-07): authenticated roster reads can
     # already refresh a pick; launch refresh must finish before any locks or writes.

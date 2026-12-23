@@ -1345,3 +1345,169 @@ async def test_a_target_read_lists_its_seats_without_keys_or_commands(
     ]
     text = read.model_dump_json()
     assert "claude --model" not in text and str(LEAD_KEY) not in text
+
+
+@pytest.mark.parametrize(
+    "image, runner, enabled",
+    [
+        (None, None, False),
+        ("repo:tag", None, False),
+        ("registry.example/operator@sha256:" + "a" * 64, None, True),
+        ("registry.example/operator@sha256:" + "a" * 64, "b", True),
+        ("registry.example/operator@sha256:" + "a" * 64, "a", False),
+    ],
+)
+async def test_installed_team_lane(
+    image: str | None, runner: str | None, enabled: bool
+) -> None:
+    """Readiness and admission require a pinned operator that is not the runner."""
+    from ge_api.services.run_group_lanes import lane_readiness
+    from ge_core.config import GcpBatchSettings
+
+    runtime = dict(
+        contract_id=str(TASK_ID),
+        image=image,
+        agent="example:Agent",
+        environment="example:Environment",
+        verifier="example:Verifier",
+    )
+    batch = GcpBatchSettings.model_validate(
+        {
+            "team_operator": runtime if image else None,
+            "runner_image": runner and "registry.example/runner@sha256:" + runner * 64,
+        }
+    )
+    services = MagicMock()
+    services.settings.gcpbatch = batch
+    services.settings.runner.lane_refusal.return_value = "other readiness condition"
+    lanes = await lane_readiness(services, MagicMock())
+    assert [s.lane.provider for s in lanes if s.lane.supports_team_harness] == (
+        ["gcpbatch"] if enabled else []
+    )
+    assert (team_lane_refusal("gcpbatch", batch) is None) == enabled
+    assert team_lane_refusal("docker", batch)
+
+
+async def test_an_installed_lane_admits_the_own_key_price_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A price lookup rechecks the lane with the same operator that admitted it."""
+    from ge_core.config import GcpBatchSettings
+
+    services = MagicMock()
+    services.settings.gcpbatch = GcpBatchSettings(
+        team_operator=dict(
+            contract_id=str(TASK_ID),
+            image="registry.example/operator@sha256:" + "d" * 64,
+            agent="example:Agent",
+            environment="example:Environment",
+            verifier="example:Verifier",
+        )
+    )
+
+    async def prime(*_: Any, before_own_key_read: Any, **__: Any) -> None:
+        """Read an own-key price, which asks for the source check first."""
+        assert await before_own_key_read()
+
+    monkeypatch.setattr(router, "refresh_missing_picks", AsyncMock())
+    monkeypatch.setattr(run_groups, "select_tasks", AsyncMock())
+    monkeypatch.setattr(router.ModelAdmission, "prime", prime)
+    monkeypatch.setattr(router, "submit_group", AsyncMock(return_value="read"))
+    session = MagicMock(scalar=AsyncMock(return_value=False))
+    body = _body(GRID, sandbox={"provider": "gcpbatch"})
+    arguments: Any = (ALICE, session, services, *([MagicMock()] * 3), body, None, None)
+    assert await router.create_run_group(*arguments) == "read"
+
+
+async def test_installed_group_keeps_individual_contracts(
+    monkeypatch: pytest.MonkeyPatch, listed: Any
+) -> None:
+    """Every target retains its own digest across repeated rounds of the same task."""
+    from ge_core.config import GcpBatchSettings
+    from ge_core.harbor.continuation import TaskContinuation
+    from ge_core.models.review import ReviewState
+
+    context = _keyed(monkeypatch)
+    context.services.settings.gcpbatch = GcpBatchSettings(
+        team_operator=dict(
+            contract_id=str(TASK_ID),
+            image="registry.example/operator@sha256:" + "d" * 64,
+            agent="example:Agent",
+            environment="example:Environment",
+            verifier="example:Verifier",
+        )
+    )
+    prepared = _prepared()
+    task: Any = prepared.tasks[0].ran
+    task.state = ReviewState.ACCEPTED
+    raw = TEAM + b"\n# se-team-package-sha256=" + b"b" * 64 + b"\n"
+    monkeypatch.setattr(
+        team_submission, "read_bundle_files", AsyncMock(return_value={"task.toml": raw})
+    )
+    approved = AsyncMock(return_value={})
+    monkeypatch.setattr(team_submission, "hosted_team_images", approved)
+    monkeypatch.setattr(team_submission, "require_judge_key", MagicMock())
+    jobs, targets = await team_submission.submit_team_jobs(
+        context,
+        _body(GRID, n_attempts=2, profile_credentials=KEYS).run,
+        prepared,
+        [team_submission.ChildSandbox("gcpbatch", {})],
+        {task.archive_digest: TaskContinuation(default=False)},
+        None,
+    )
+    assert len(targets) == 6 and len(jobs) == 12
+    assert all(job.sandbox_graded_in_place for job in jobs)
+    assert (
+        len(
+            {job.harbor_job_config["team_execution"]["contract_digest"] for job in jobs}
+        )
+        == 6
+    )
+    assert [
+        job.harbor_job_config["team_execution"]["lineup_digest"] for job in jobs
+    ] == [t.lineup_digest for t in targets for _ in range(2)]
+    approved.assert_awaited_once()
+
+
+@pytest.mark.parametrize("stage", ["agent", "grader"])
+def test_operator_spot_replacement_budget(stage: str) -> None:
+    """Partial output remains eligible in a single slot within its retry budget."""
+    from datetime import timedelta
+
+    from ge_core.retry_policy import RetryScheduleReason, decide_retry_schedule
+
+    source = JobSubmission(
+        job_id=uuid4(),
+        failure_reason="spot_preempted",
+        failure_stage=stage,
+        failure_retryable=True,
+        retained_output_ref="cas:retained",
+        sandbox_graded_in_place=stage == "agent",
+        harbor_job_config={"source_jobs": [{"type": "cas", "action": "regrade"}]}
+        if stage == "grader"
+        else {"agents": [{"name": "team-harness"}]},
+    )
+    assert retries._is_grader_regrade(source) == (stage == "grader")
+    partial = retries._RetainedTrial(
+        source.job_id, 1, 1, "Interrupted", "withheld", True, True
+    )
+    assert not partial.blocks_retry(source)
+    assert partial._replace(executions=2).blocks_retry(source)
+    classification = retries._retained_retry_classification(source)
+    for budget, expected in [
+        (0, RetryScheduleReason.RETRY_COUNT_EXHAUSTED),
+        (1, RetryScheduleReason.SCHEDULED),
+    ]:
+        decision = decide_retry_schedule(
+            classification,
+            retry_attempt_count=0,
+            max_retries=budget,
+            cumulative_spend_usd=Decimal(1),
+            estimated_next_spend_usd=Decimal(1),
+            spend_ceiling_usd=Decimal(2),
+            base_delay=timedelta(seconds=1),
+            max_delay=timedelta(seconds=2),
+            jitter=timedelta(0),
+            now=datetime.now(UTC),
+        )
+        assert decision.reason is expected

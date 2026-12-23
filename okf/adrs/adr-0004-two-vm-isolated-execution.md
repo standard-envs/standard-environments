@@ -93,3 +93,7 @@ Both phases now select verified provider-specific runner publications through th
 ## Multi-sandbox team runs (2026-12-07, STA-571)
 
 Like `[[steps]]` and shared-verifier tasks (`two-vm-gcp-batch.md`), multi-sandbox team runs (`team-agent`) grade the hub's repository and board state in place (`graded_in_place=True`, `at_once=1`) on the agent VM, using `ge-docker` per-container egress-sidecar network namespaces and per-agent `--internal` hub links so agents remain isolated from peers, host gateways, metadata, and hub secrets. Standard single-agent tasks remain strictly two-VM isolated.
+
+## Hosted team trials (2026-12-23, STA-1072)
+
+A `team-harness` trial with an [installed operator](adr-0080-hosted-team-harness-execution.md#implementation-boundary) also grades on its agent VM. Batch places no grader VM for it, and its secret carries both the seat grants and the judge credential. A later regrade places one verifier-only VM and receives the judge credential without seats.

@@ -216,8 +216,7 @@ The last stream releases its lease and an idle node disconnects after a minute.
 The worker prepares a separate `kind="team"` grant for each proxy seat
 (`ProxyUse.team_seat`) and the proxy judge (`ProxyUse.team_judge`).
 Both private tailnet and public HTTPS proxy keys stay behind
-`/api/cli-proxy/<credential_id>`. All lanes still set `supports_team_harness`
-to `False` ([ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md)).
+`/api/cli-proxy/<credential_id>`. Batch enables `supports_team_harness` with an installed operator ([ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md)).
 Public proxy rows reject tokens not claiming `kind="team"` before
 reading the secret store; public team hops resolve via `public_address`, refuse
 non-public or mixed DNS answers, and pin the checked IP with `Host` and TLS SNI

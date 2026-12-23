@@ -151,7 +151,9 @@ registration in `build_services` (`packages/ge-core/src/ge_core/adapters/factory
 The [hosted team operator](two-vm-gcp-batch.md#hosted-team-operator)
 uses the Batch VM's existing supervisor and phase receipts. A trusted
 runtime must supply a separate operator binding for `team-harness`.
-The Batch CLI leaves it unset. The default local Docker runner refuses a
+The worker puts the binding in the job secret. A configured Batch lane
+runs one trial per VM with an isolated verifier. A later regrade runs the
+verifier alone on the selected evidence. The default local Docker runner refuses a
 typed hosted team descriptor or seat grants. Neither path changes how
 Bespoke teams or sequential roles run.
 

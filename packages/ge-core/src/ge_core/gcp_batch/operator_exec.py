@@ -17,12 +17,17 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from ge_core.bundle import bundle_path
-from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME, PhaseManifest
+from ge_core.gcp_batch.manifest import (
+    SOURCE_PATH_PLACEHOLDER,
+    TASK_PATH_SCHEME,
+    PhaseManifest,
+)
 from ge_core.harbor.evidence import LOCAL_EVIDENCE_SUBDIR, LOCAL_JOBS_SUBDIR
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.source_approval import image_digest
 from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
+from ge_core.ports.runner import TeamRegrade
 from ge_core.thread_work import joined
 
 if TYPE_CHECKING:
@@ -44,17 +49,35 @@ class OperatorLaunch:
 
     def config(self, spec: JobSpec) -> dict[str, Any]:
         """Give the installed entry point one task and no host extension hooks."""
-        if spec.job_id != self.job_id or spec.team_execution != self.binding.descriptor:
+        team = self.binding.descriptor
+        installed = self.binding.installed
+        grader = isinstance(team, TeamRegrade)
+        if (
+            spec.job_id != self.job_id
+            or spec.team_regrade != grader
+            or (not grader and spec.team_execution != team)
+        ):
             raise ValueError("operator launch does not match this job")
-        return {
+        config: dict[str, Any] = {
             "job_name": str(self.job_id),
             "jobs_dir": LOCAL_JOBS_SUBDIR,
             "tasks": [{"path": str(self.task)}],
-            "agents": [{"name": self.binding.descriptor.harness}],
             "environment": {"type": "docker"},
             "n_attempts": 1,
             "n_concurrent_trials": 1,
         }
+        if installed:
+            config["environment"] = {"import_path": installed.environment}
+            config["verifier"] = {"import_path": installed.verifier}
+        if isinstance(team, TeamRegrade):
+            config["source_jobs"] = spec.harbor_job_config["source_jobs"]
+        else:
+            config["agents"] = [
+                {"import_path": installed.agent}
+                if installed
+                else {"name": team.harness}
+            ]
+        return config
 
 
 def matches_operator(manifest: PhaseManifest, binding: TeamOperatorBinding) -> bool:
@@ -62,20 +85,31 @@ def matches_operator(manifest: PhaseManifest, binding: TeamOperatorBinding) -> b
     team = binding.descriptor
     config = manifest.harbor_job_config
     digest = image_digest(binding.operator_image)
+    if isinstance(team, TeamRegrade):
+        valid = manifest.team_regrade == team and config == {
+            "tasks": [{"path": TASK_PATH_SCHEME + team.task_digest}],
+            "source_jobs": [
+                {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+            ],
+        }
+    else:
+        valid = (
+            manifest.team_execution == team
+            and not (
+                config.keys()
+                - {"tasks", "agents", "n_attempts", "debug", "n_concurrent_trials"}
+            )
+            and config.get("tasks") == [{"path": TASK_PATH_SCHEME + team.task_digest}]
+            and config.get("agents") == [{"name": team.harness}]
+            and config.get("n_attempts", 1) == 1
+            and config.get("n_concurrent_trials", 1) == 1
+        )
     return (
-        manifest.team_execution == team
+        valid
         and manifest.source_build_protocol == 3
         and not manifest.skill_overlay_digests
         and manifest.gateway_channel is None
         and manifest.model_route is None
-        and not (
-            config.keys()
-            - {"tasks", "agents", "n_attempts", "debug", "n_concurrent_trials"}
-        )
-        and config.get("tasks") == [{"path": TASK_PATH_SCHEME + team.task_digest}]
-        and config.get("agents") == [{"name": team.harness}]
-        and config.get("n_attempts", 1) == 1
-        and config.get("n_concurrent_trials", 1) == 1
         and not any(
             ref.endswith("@sha256:" + digest)
             for ref in (*manifest.images, *manifest.images.values())
@@ -177,25 +211,34 @@ async def _create(
     inputs = private / "inputs"
     inputs.mkdir(mode=0o700)
     roles = spec.team_roles
-    assert roles is not None
+    if (roles is None) != spec.team_regrade:
+        raise ValueError("operator role files do not match phase")
     judge = SecretPayload.for_phase(spec, BatchPhase.GRADER)
-    request = {
+    request: dict[str, Any] = {
         "job_id": str(job_id),
-        "team_execution": binding.descriptor.model_dump(mode="json"),
-        "image_id": image.image_id,
         "verifier_images": image.verifier_images,
         "extra_env": spec.extra_env,
         "judge_cli_env": _judge_cli_env(spec.extra_env.get("REWARDKIT_JUDGE", "")),
     }
+    if spec.team_regrade:
+        request["team_regrade"] = binding.descriptor.model_dump(mode="json")
+    else:
+        request["team_execution"] = binding.descriptor.model_dump(mode="json")
+        request["image_id"] = image.image_id
+        if spec.team_contract:
+            request["contract"] = json.loads(spec.team_contract)
     write = LocalHarborRunner._write_private_file
     write(inputs / "request.json", json.dumps(request).encode())
-    write(inputs / "seats.json", roles.model_dump_json().encode())
+    if roles is not None:
+        write(inputs / "seats.json", roles.model_dump_json().encode())
     write(inputs / "judge.json", judge.model_dump_json().encode())
     mounts = [
         _mount(task, readonly=True),
         _mount(inputs, target="/run/ge-operator", readonly=True),
         "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock,readonly",
     ]
+    if spec.team_regrade:
+        mounts.append(_mount(work / "source", readonly=True))
     for subdir in (LOCAL_JOBS_SUBDIR, LOCAL_EVIDENCE_SUBDIR):
         target = job / subdir
         target.mkdir(mode=0o700, parents=True, exist_ok=True)

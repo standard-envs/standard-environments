@@ -149,20 +149,27 @@ nor a Harbor agent name establishes operator approval. Existing Bespoke
 `team-agent` routing is unchanged. The worker accepts an explicit descriptor for
 sizing and [seat credentials](adr-0082-team-credentials.md#worker-launch).
 A grader-only retry uses the source lineup to identify a team when its
-Harbor config omits the agents. `POST /run-groups` and `POST /jobs` refuse a team launch today,
-because `ExecutionLane.supports_team_harness` is false on every lane (STA-1076). On a
-lane that sets it, each route checks the stored `task.toml` with `authored_workflow`,
-the same validation the contract runs, then stores each job's lineup and seat keys.
-Neither creates a contract.
-Batch refuses a fresh hosted team submission before writing a manifest or
-secret. A worker can recover the handle but cannot place a hosted team VM.
+Harbor config omits the agents.
 
-The VM entry point `run_phase` takes an optional `TeamOperatorBinding`
-from the installed runtime. It binds the full descriptor to the runner
-image and a different operator image. Both references must name canonical
-registry digests. Before accessing the CAS, the VM checks the supplied
-runner reference, descriptor, trial configuration and private grants.
-The Batch CLI supplies no binding, so hosted execution remains disabled.
+For STA-1072, configure the same `GE_GCPBATCH__TEAM_OPERATOR` JSON object
+on the API and worker. Set `contract_id` to the installed revision's UUID
+and `image` to its canonical registry digest. Set `agent`, `environment`
+and `verifier` to trusted Harbor import paths in `module:Class` form. Assign
+a new UUID whenever the image or entry points change. The deployment owns
+these values. Tasks cannot supply them.
+
+Batch advertises `supports_team_harness` when this object validates and
+its digest differs from any pinned runner digest. The default is off.
+The API checks the same capability before new submissions. It freezes a
+descriptor from the selected lineup, package stamp and admitted archive.
+The worker reconstructs the roster for sizing and launch and checks it
+against the descriptor and installed revision before activating seats.
+
+The phase secret binds the resolved runner and operator pins to a digest
+of the public manifest. The VM reconstructs `TeamOperatorBinding` and checks
+the runner reference, phase, private grants and operator configuration
+before accessing the CAS. A regrade binds the chosen archive and retained
+source through its own manifest. It receives the judge without seats.
 
 The VM [supervises the attached operator](../architectures/two-vm-gcp-batch.md#hosted-team-operator)
 through a dedicated `LocalHarborRunner`. Keep the operator image, Docker

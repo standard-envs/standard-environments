@@ -162,6 +162,8 @@ class BatchJobView:
     #: The last time Batch changed the job; for one in an end state, about its end.
     update_time: datetime | None = None
 
+    task_group: str | None = None
+
     def last_description(self) -> str | None:
         return self.events[-1].description if self.events else None
 
@@ -212,6 +214,7 @@ class BatchJobRequest:
     #: Harbor and Batch plugin runners launch containers over the Docker socket and
     #: isolate workload traffic in a separate cgroup slice.
     isolate_workload_metadata: bool = False
+    team_operator: bool = False
 
 
 #: Batch's task exit code when the Spot VM was preempted.
@@ -234,6 +237,10 @@ class BatchClient(Protocol):
     async def create_job(self, request: BatchJobRequest) -> BatchJobView: ...
 
     async def get_job(self, name: str) -> BatchJobView: ...
+
+    async def spot_preempted(self, name: str) -> bool:
+        """Read the one failed Spot task for its structured exit code."""
+        ...
 
     async def cancel_job(self, name: str) -> None: ...
 
@@ -345,6 +352,9 @@ def _view(job: Any) -> BatchJobView:
         events=tuple(_event(e) for e in job.status.status_events),
         region=region_of(name),
         update_time=_time(job, "update_time"),
+        task_group=job.task_groups[0].name
+        if getattr(job, "task_groups", None)
+        else None,
     )
 
 
@@ -427,7 +437,7 @@ class GoogleBatchClient:
             variables=dict(request.plain_env),
             secret_variables=dict(request.secret_env),
         )
-        spot = request.provisioning_model == "SPOT"
+        spot = request.provisioning_model == "SPOT" and not request.team_operator
         task = batch_v1.TaskSpec(
             runnables=runnables,
             environment=environment,
@@ -537,6 +547,19 @@ class GoogleBatchClient:
                 raise BatchJobMissing(name) from exc
 
         return _view(await asyncio.to_thread(_run))
+
+    async def spot_preempted(self, name: str) -> bool:
+        """Only a task status event, not free-form job text, identifies exit 50001."""
+        try:
+            task = await asyncio.to_thread(
+                self._client.get_task, name=f"{name}/tasks/0"
+            )
+        except NotFound:
+            return False
+        return any(
+            event.task_execution.exit_code == PREEMPTION_EXIT_CODE
+            for event in task.status.status_events
+        )
 
     async def cancel_job(self, name: str) -> None:
         def _run() -> None:

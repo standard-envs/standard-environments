@@ -55,6 +55,7 @@ from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of, gpu_requests
 from ge_core.gcp_batch.handle import (
     HANDLE_SCHEMA_VERSION,
     TEAM_HANDLE_SCHEMA_VERSION,
+    TEAM_REGRADE_SCHEMA_VERSION,
     AdvanceTarget,
     GcpBatchHandle,
     PhaseRecord,
@@ -77,6 +78,7 @@ from ge_core.gcp_batch.manifest import (
     BatchPhase,
     CasLocation,
     ContainerLimits,
+    OperatorApproval,
     PhaseDone,
     PhaseManifest,
     SecretPayload,
@@ -160,6 +162,7 @@ from ge_core.ports.runner import (
     RunStatus,
     RuntimeState,
     SettledPlacement,
+    TeamRegrade,
 )
 from ge_core.ports.runner_state import HandleStore
 from ge_core.ports.storage import ObjectStorage
@@ -178,6 +181,7 @@ from ge_core.runner_images import (
     build_request,
     checkpoint_runner_preparation,
     compatible_publication,
+    installed_team_operator,
     prepare_before_launch,
     provider_reason,
     repository_of,
@@ -1339,11 +1343,38 @@ class GcpBatchRunner:
         assert self._task_cas is not None
         agent = phase is BatchPhase.AGENT
         team = spec.team_execution if agent else None
-        single = team is not None or (
-            regrade is None and is_team_job_config(spec.harbor_job_config)
+        grader = None
+        if spec.team_regrade:
+            installed = installed_team_operator(self._settings)
+            if installed is None or regrade is None or len(digests) != 1:
+                raise GcpBatchRefused("hosted team regrade requires one approved task")
+            grader = TeamRegrade(
+                contract_id=installed.contract_id, task_digest=digests[0]
+            )
+            config = {
+                "tasks": [{"path": TASK_PATH_SCHEME + digests[0]}],
+                "source_jobs": config["source_jobs"],
+            }
+        elif team is not None:
+            if config.get("agents") != [{"name": team.harness}] or digests != [
+                team.task_digest
+            ]:
+                raise GcpBatchRefused(
+                    "hosted team requires one matching task and agent"
+                )
+            config = {
+                "tasks": [{"path": TASK_PATH_SCHEME + team.task_digest}],
+                "agents": config["agents"],
+                "n_attempts": 1,
+            }
+        single = (
+            grader is not None
+            or team is not None
+            or (regrade is None and is_team_job_config(spec.harbor_job_config))
         )
         return PhaseManifest(
-            schema_version=2 if team is not None else 1,
+            schema_version=3 if grader else 2 if team is not None else 1,
+            team_regrade=grader,
             team_execution=team,
             job_id=spec.job_id,
             phase=phase,
@@ -1367,12 +1398,35 @@ class GcpBatchRunner:
             n_concurrent_trials=1 if single else self._n_concurrent_trials,
         )
 
+    def _operator_payload(
+        self, spec: JobSpec, manifest: PhaseManifest, runner_image: str
+    ) -> SecretPayload:
+        """Approve a single public phase through its separate per-job secret."""
+        payload = SecretPayload.for_phase(spec, manifest.phase)
+        if manifest.team_execution is not None or manifest.team_regrade is not None:
+            installed = installed_team_operator(self._settings)
+            if installed is None:
+                raise GcpBatchRefused("hosted team execution is not enabled")
+            approval = OperatorApproval(
+                installed=installed,
+                runner_image=runner_image,
+                manifest_digest=manifest.digest(),
+                contract=spec.team_contract,
+            )
+            try:
+                approval.bind(manifest)
+            except ValueError:
+                raise GcpBatchRefused("invalid hosted team operator binding") from None
+            payload.approval = approval
+        return payload
+
     def _job_request(
         self,
         job_id: UUID,
         phase: BatchPhase,
         *,
         secret_version: str,
+        team_operator: bool = False,
         machine_type: str,
         boot_image: str,
         provisioning_model: str,
@@ -1441,6 +1495,7 @@ class GcpBatchRunner:
             network=_network_path(s.network),
             external_ip=s.external_ip,
             isolate_workload_metadata=True,
+            team_operator=team_operator,
             # The home subnetwork exists in the home region only (Devin r10).
             subnetwork=_subnetwork_path(
                 subnetwork or (s.subnetwork if region == s.region else None), region
@@ -1716,8 +1771,10 @@ class GcpBatchRunner:
         self, typed: GcpBatchHandle, observer: PlacementObserver | None
     ) -> RunHandle:
         """Reserving -> Creating for the live phase; every insert is budget-checked."""
-        if typed.team_execution is not None:
-            raise GcpBatchRefused("hosted team execution is not enabled")
+        if typed.operator_id is not None and not typed.cancel_requested:
+            installed = installed_team_operator(self._settings)
+            if installed is None or installed.contract_id != typed.operator_id:
+                raise GcpBatchRefused("hosted team execution is not enabled")
         clients = await self._c()
         s = self._placement_settings(typed)
         record = typed.live()
@@ -2565,6 +2622,7 @@ class GcpBatchRunner:
             code_env=code_env,
             limits_env=_limits_env(typed),
             secret_version=await self._secret_version(typed),
+            team_operator=typed.operator_id is not None,
             runner_service_account=typed.runner_service_account,
             machine_type=machine_type,
             boot_image=self._boot_image_of(typed),
@@ -2852,7 +2910,14 @@ class GcpBatchRunner:
         if existing is not None:
             return self._run_handle(existing, RunStatus.RUNNING)
 
-        if spec.team_execution is not None or spec.team_roles is not None:
+        hosted = (
+            spec.team_execution is not None
+            or spec.team_roles is not None
+            or spec.team_regrade
+        )
+        # Review finding (#4465, refuse a team on the shared account) not built: Batch
+        # jobs share it today, an accepted scope (TM-27) that ADR-0036 step 3 closes.
+        if hosted and installed_team_operator(s) is None:
             raise GcpBatchRefused("hosted team execution is not enabled")
 
         # The worker map enrolls new UUIDs. The rollout installs Terraform's
@@ -2860,13 +2925,20 @@ class GcpBatchRunner:
         runner_service_account = s.canary_runner_service_accounts.get(spec.job_id)
         # A stale toolchain is refused before any manifest is written or Batch
         # job created; `_create` repeats the check for every later phase.
-        await self._runner_image()
+        runner_image = await self._runner_image()
 
         regrade = _foreign_regrade_reference(spec.harbor_job_config)
+        if hosted and (
+            (regrade is not None) != spec.team_regrade
+            or (spec.team_execution is None) != spec.team_regrade
+            or (spec.team_roles is None) != spec.team_regrade
+        ):
+            raise GcpBatchRefused("hosted team roles do not match phase")
         if regrade is not None:
             return await self._submit_grading_only(
                 spec,
                 regrade,
+                runner_image=runner_image,
                 kwargs=kwargs,
                 candidate_index=candidate_index,
                 runner_service_account=runner_service_account,
@@ -2884,12 +2956,13 @@ class GcpBatchRunner:
         images = await self._launch_images(kwargs)
         # Refused before anything durable is written, so nothing needs cleaning.
         shape = await self._submit_shape(spec, digests, images, kwargs)
-        payload = SecretPayload.for_phase(spec, BatchPhase.AGENT)
         phases = [(BatchPhase.AGENT, agent_config)]
         if not graded_in_place:
             phases.append((BatchPhase.GRADER, self._grader_config(agent_config)))
         for phase, config in phases:
             manifest = self._phase_manifest(spec, phase, config, digests, images)
+            if phase is BatchPhase.AGENT:
+                payload = self._operator_payload(spec, manifest, runner_image)
             await self._write_named(
                 manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()
             )
@@ -2944,6 +3017,7 @@ class GcpBatchRunner:
         spec: JobSpec,
         regrade: _RegradeReference,
         *,
+        runner_image: str,
         kwargs: dict[str, Any],
         candidate_index: int,
         runner_service_account: str | None,
@@ -2977,9 +3051,15 @@ class GcpBatchRunner:
         manifest = self._phase_manifest(
             spec, BatchPhase.GRADER, config, digests, images, regrade=regrade
         )
-        payload = SecretPayload.for_phase(spec, BatchPhase.GRADER)
+        payload = self._operator_payload(spec, manifest, runner_image)
         secret_id = secret_id_for(spec.job_id)
         typed = GcpBatchHandle(
+            schema_version=TEAM_REGRADE_SCHEMA_VERSION
+            if manifest.team_regrade
+            else HANDLE_SCHEMA_VERSION,
+            team_regrade_id=manifest.team_regrade.contract_id
+            if manifest.team_regrade
+            else None,
             job_id=spec.job_id,
             project=s.project,
             region=s.region,
@@ -4173,6 +4253,8 @@ class GcpBatchRunner:
         """One poll of *typed*: settle, advance a phase, or report it running."""
         if observer is not None and _chosen(typed)[1]:
             observer = _SizedSiblingObserver(observer, self._machine_type_of(typed))
+        if typed.operator_id is not None and typed.terminal_status is not None:
+            return self._settled(typed)
         record = typed.live()
         if record.job_name is None:
             if typed.terminal_status is not None:
@@ -4391,6 +4473,22 @@ class GcpBatchRunner:
                     typed,
                     RunStatus.CANCELLED,
                     f"batch {typed.phase.value} job failed: {detail}",
+                )
+            group = view.task_group
+            if (
+                typed.operator_id is not None
+                and self._provisioning_of(typed) == "SPOT"
+                and group is not None
+                and await self._provider_read(
+                    "batch.get_task",
+                    lambda clients: clients.batch.spot_preempted(group),
+                )
+            ):
+                return await self._terminal(
+                    typed,
+                    RunStatus.FAILED,
+                    "Batch Spot VM preempted",
+                    failure=(typed.phase.value, "spot_preempted", True),
                 )
             # The failed phase is the stage: a crashed grader regrades retained output.
             return await self._terminal(
@@ -5419,7 +5517,9 @@ def _parse_handle(raw: str, source: str) -> GcpBatchHandle:
     except (ValueError, AttributeError):
         raise GcpBatchRefused(f"{source} is not a gcpbatch handle") from None
     reader = (
-        TEAM_HANDLE_SCHEMA_VERSION
+        TEAM_REGRADE_SCHEMA_VERSION
+        if data.get("team_regrade_id") is not None
+        else TEAM_HANDLE_SCHEMA_VERSION
         if data.get("team_execution") is not None
         else HANDLE_SCHEMA_VERSION
     )
