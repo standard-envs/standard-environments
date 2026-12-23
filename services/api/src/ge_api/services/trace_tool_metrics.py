@@ -383,7 +383,11 @@ def command_words(line: str) -> Iterator[list[str] | None]:
             i = len(line) if newline < 0 else newline
             continue
         piece = _SHELL_PIECE.match(line, i)
-        if piece is None:
+        # A `(` opens a subshell only where a command may start; elsewhere it fills
+        # an array (`a=(rg x)`) or defines a function (`cat () (rg x)`).
+        if piece is None or (
+            line[i] == "(" and (word or any(w not in _LEAD_WORDS for w in words))
+        ):
             yield None
             return
         i, kind = piece.end(), piece.lastgroup

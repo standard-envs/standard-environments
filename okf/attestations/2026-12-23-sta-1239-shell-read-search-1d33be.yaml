@@ -61,3 +61,10 @@
   status: pass
   method: "Read the analyze-behaviour-p line against that paragraph in docs_seed/analyze.json after its launcher clause was added. The rest was not read."
   details: "The guide names launcher options as runs; the note's line needed no change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T16:13:08.423178Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraph and the skills bullet after editing them, against command_words, shell_class and reads_skill_file in trace_tool_metrics.py. The rest was not read again."
+  details: "Says where a ( opens a subshell, and that a read behind a launcher's option no longer loads a skill."

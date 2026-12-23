@@ -564,7 +564,7 @@ def test_a_long_shell_word_keeps_no_backtracking_state(line):
         tracemalloc.stop()
 
 
-@pytest.mark.parametrize("piece", ["()", ";", "&&", "\n ", "cat a;"])
+@pytest.mark.parametrize("piece", [";()", ";", "&&", "\n ", "cat a;"])
 def test_a_line_of_many_commands_is_read_one_at_a_time(piece):
     """4 MB of parentheses took 277 MiB when each one kept an empty command."""
     import tracemalloc
@@ -813,6 +813,12 @@ def test_a_backslash_that_hides_a_command_stays_a_run(hidden):
         "less --log-file=log a.py",
         "cat <<EOF",
         "source 'a.py; cat'",
+        # An array or a function definition runs nothing.
+        "cmd=(rg needle)",
+        "cmd=(cat file)",
+        "cat()(rg x)",
+        "cat () (rg x)",
+        "cat ()\n(rg x)",
     ],
 )
 def test_a_write_the_line_hides_stays_a_run(command):
@@ -863,6 +869,10 @@ def test_a_sed_outside_the_one_shape_read_stays_a_run(command):
         ("time cat a.py", "read"),
         ("A='x; rm y' cat a.py", "read"),
         ("((cat a.py));;\n(cat b.py)", "read"),
+        ("cat a.py;(cat b.py)", "read"),
+        ("! (cat a.py)", "read"),
+        ("if (cat a.py); then cat b.py; fi", "read"),
+        ("case $x in a) cat a.py;; esac", "read"),
         ("cat ''a.py", "read"),
         ("sed -n '1~2p\n5,+3p' a.py", "read"),
         ("sed -n ' 1 ! p ; $p; ' a.py", "read"),

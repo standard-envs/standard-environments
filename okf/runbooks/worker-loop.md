@@ -2047,6 +2047,8 @@ reads the line once, and text it does not know keeps the call a run: a substitut
 heredoc, a lone `&`, `$'…'` or an open quote. So does a flag in `_WRITING_FLAGS`
 (`find -delete`, `fd -x`, `less -o`), a word that starts with `-` between a launcher and its
 program (`env -S rm cat`, `time -o FILE cat`), and a word after `done`, `fi`, `esac` or `}`.
+A `(` opens a subshell only where a command may start; an array (`a=(rg x)`) or a function
+definition (`cat () (rg x)`) keeps the call a run.
 
 A `sed` is a read in one shape: `-n`, `--quiet` or `--silent` first, then the script, then only
 words that do not start with `-`. The script needs a `p` or `l` at line or `/regex/` addresses, and
@@ -2064,7 +2066,7 @@ to drop. Each one's source is a data row, so the next harness is a row:
   from a harness's MCP tool names (`MCP_TOOL_NAMES`: Claude Code, Hermes and Codex
   `mcp__server__tool`, Goose, Grok Build and Cline `server__tool`), or from a shell line that prints
   `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or one
-  lone `sed` with a `-n`, no `-i` and no `;`, `|` or newline, whatever its script; listing, searching, writing, staging or moving the file is not a load). Skill metrics stay unknown for a harness that is
+  lone `sed` with a `-n`, no `-i` and no `;`, `|` or newline, whatever its script; listing, searching, writing, staging or moving the file is not a load; since version 10 neither is a read behind a launcher's option, `env -u PAGER cat`). Skill metrics stay unknown for a harness that is
   neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
   name longer than the key limit is shortened (`label_key`) and never refuses the
   projection.
