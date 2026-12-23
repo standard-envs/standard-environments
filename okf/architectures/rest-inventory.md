@@ -54,6 +54,9 @@ A literal ending in a glued `${...}` (`/settings${path}`) reaches every operatio
 
 STA-280 adds ten operations tagged `traces`. Since STA-284 (2026-12-04) `web/src/data/traces-client.ts` reads the four GET operations, so they are `page-read`; the six mutations stay `write`. The scan matches path literals regardless of method, so it also lists that file under the mutations that share a read's path, which the client never sends. Since STA-284-DROP (2026-12-05) `web/src/data/traces-client.ts` also drives the five `/uploads` session routes (`POST /uploads`, `GET /uploads/{session_id}/targets`, `PUT /uploads/{session_id}/files/{ordinal}`, `POST /uploads/{session_id}/finalize`, `DELETE /uploads/{session_id}`), moving `GET /uploads/{session_id}/targets` from `api-read` to `page-read`. [Trace data model](trace-data.md)
 
+Since STA-1421 (2026-12-23) `web/src/data/refinement-client.ts` reads
+`GET /refinement/workflows/{workflow_id}/events`, so it is `page-read`.
+
 STA-1243 (2026-12-22) adds `GET /workflows/{workflow_id}` (`api-read`) so `se workflow connect` can check the workflow key before saving the connection.
 
 STA-1279 adds `GET /workflows/{workflow_id}/runs/{run_id}/files/{path}` (`file-or-stream`) for `se workflow pull`. The inventory lists `workflow-runs-client.ts` because its run-detail path ends in an expression; that client does not call this download route.

@@ -10,10 +10,11 @@ const SECTIONS = [
 /** Library, the published suites, or Community, the custom benchmarks an admin published. */
 export type BenchmarkSection = (typeof SECTIONS)[number]["key"];
 
-const FRAME = "inline-flex rounded-md border border-border bg-panel p-0.5";
+/** The box around a row of sections, here and on a workflow's page. */
+export const SECTION_FRAME = "inline-flex rounded-md border border-border bg-panel p-0.5";
 
 /** One section's look, picked or not; the page links and the in-place switch share it. */
-function sectionClass(picked: boolean) {
+export function sectionClass(picked: boolean) {
   return cn(
     "rounded px-3 py-1 font-mono text-[11.5px]",
     picked ? "bg-accent-dim text-accent" : "text-faint hover:bg-elev hover:text-muted",
@@ -24,7 +25,7 @@ function sectionClass(picked: boolean) {
     custom benchmarks an admin published. */
 export function BenchmarkSections({ current }: { current: BenchmarkSection }) {
   return (
-    <nav aria-label="Benchmark sections" className={FRAME}>
+    <nav aria-label="Benchmark sections" className={SECTION_FRAME}>
       {SECTIONS.map(({ key, href, label }) => (
         <Link key={key} href={href} aria-current={current === key ? "page" : undefined} className={sectionClass(current === key)}>
           {label}
@@ -45,7 +46,7 @@ export function BenchmarkSectionSwitch({
   disabled?: boolean;
 }) {
   return (
-    <div role="group" aria-label="Benchmark section" className={FRAME}>
+    <div role="group" aria-label="Benchmark section" className={SECTION_FRAME}>
       {SECTIONS.map(({ key, label }) => (
         <button
           key={key}

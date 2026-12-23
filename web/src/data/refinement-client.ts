@@ -110,6 +110,38 @@ const settingsSchema = z.object({
   setting_texts: z.array(z.object({ lane: z.string().nullable(), field: z.string(), value: z.string() })),
 });
 
+// The app's own read of a workflow's event log (ADR-0093): its rows, with what the service says came of each.
+const eventsSchema = z.object({
+  events: z.array(
+    z.object({
+      id: z.string(),
+      at: z.string(),
+      run: z.object({ id: z.string(), lane: z.string(), name: z.string() }),
+      delivery: z.object({
+        state: z.enum(["waiting", "retrying", "delivered", "refused"]),
+        attempts: z.number(),
+        next_attempt_at: z.string().nullable(),
+        delivered_at: z.string().nullable(),
+        problem: z.string().nullable(),
+      }),
+      result: z.object({ outcome: z.string(), summary: z.string() }).nullable(),
+    }),
+  ),
+  next: z.string().nullable(),
+  results: z.enum(["ok", "unavailable"]),
+});
+
+export type WorkflowEventPage = z.infer<typeof eventsSchema>;
+export type WorkflowEvent = WorkflowEventPage["events"][number];
+
+/** What the event log is searched by; "" leaves a field out, and `from` and `to` are days such as `2026-12-20`. */
+export interface EventSearch {
+  readonly run: string;
+  readonly outcome: string;
+  readonly from: string;
+  readonly to: string;
+}
+
 export type RefinementDocument = z.infer<typeof documentSchema>;
 
 export type SettingChoice = NonNullable<z.infer<typeof settingSchema>["choices"]>[number];
@@ -318,7 +350,35 @@ export const refinementKeys = {
   workflow: (userId: string, workflowId: string) => ["refinement-workflow", userId, workflowId] as const,
   /** Every level's settings of one workflow, so a save re-reads the lanes that inherit it too. */
   settings: (userId: string, workflowId: string) => ["refinement-settings", userId, workflowId] as const,
+  /** Every search of one workflow's event log, so one notice re-reads whichever is shown. */
+  events: (userId: string, workflowId: string) => ["refinement-events", userId, workflowId] as const,
 };
+
+/** When *day* starts where the reader is, or the day *later* days after it. */
+function startOfDay(day: string, later = 0): string {
+  const start = new Date(`${day}T00:00:00`);
+  start.setDate(start.getDate() + later);
+  return start.toISOString();
+}
+
+/** A page of a workflow's events, newest first: those *search* finds that are older than the event *before*. */
+export async function fetchWorkflowEvents(
+  workflowId: string,
+  search: EventSearch,
+  before?: string,
+  signal?: AbortSignal,
+): Promise<WorkflowEventPage> {
+  const query = new URLSearchParams();
+  if (before) query.set("before", before);
+  if (search.run) query.set("run", search.run);
+  if (search.outcome) query.set("outcome", search.outcome);
+  if (search.from) query.set("from", startOfDay(search.from));
+  // The read stops before `to`, and the reader's last day counts whole.
+  if (search.to) query.set("to", startOfDay(search.to, 1));
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/events`;
+  const asked = query.toString();
+  return eventsSchema.parse(await datasetJson(asked ? `${path}?${asked}` : path, signal));
+}
 
 /** The settings of *workflowId*, and those of *lane* when one is asked for. */
 export async function fetchRefinementSettings(workflowId: string, lane?: string, signal?: AbortSignal): Promise<RefinementSettings> {

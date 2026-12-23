@@ -1,7 +1,13 @@
 import { WorkflowPageView } from "./workflow-page";
 
-/** One workflow's page: its finished runs, their rounds and each round's steps. */
-export default async function WorkflowPage({ params }: { params: Promise<{ workflowId: string }> }) {
-  const { workflowId } = await params;
-  return <WorkflowPageView workflowId={workflowId} />;
+/** One workflow's page: its finished runs, or with `?view=log` the log of their end events. */
+export default async function WorkflowPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ workflowId: string }>;
+  searchParams: Promise<{ view?: string }>;
+}) {
+  const [{ workflowId }, { view }] = await Promise.all([params, searchParams]);
+  return <WorkflowPageView workflowId={workflowId} log={view === "log"} />;
 }

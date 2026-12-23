@@ -550,6 +550,14 @@ nothing about the workflow at all. It reads the folder, its runs and
 `GET /refinement/workflows/{id}`, each under the rules above, re-reads the last on
 `refinement:<id>` and the other two on `trace_folder:<id>`, and changes nothing.
 
+The page's second view, Event log (`?view=log`, STA-1421), reads
+`GET /refinement/workflows/{id}/events` with the search fields the reader picks, `from` as
+the start of their first day and `to` as the start of the day after their last, and asks on
+with the answer's `next`. It says an event's result is unknown only where `results` is
+`unavailable` and the delivery was tried. It re-reads on `refinement:<id>` and
+`trace_folder:<id>`. Its search and loaded pages are not kept in the page's address, as the
+runs list's are not.
+
 A fourth read, `GET /refinement/workflows/{id}/settings` with an optional `lane` (STA-1396),
 passes on the service's settings records under the same rules as the other three. Only the
 owner is sent the models in an agent's choices: the app drops them from anyone else's answer.
