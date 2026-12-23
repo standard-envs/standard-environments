@@ -24,12 +24,14 @@ export function agentText(setting: RefinementSetting, pick: AgentDraft, effort =
 export function AgentSettingField({ setting, draft, onDraft, onPick }: {
   setting: RefinementSetting;
   draft: AgentDraft | null;
-  /** A choice that saves nothing yet. */
-  onDraft: (draft: AgentDraft) => void;
+  /** A choice that saves nothing yet; null drops it. */
+  onDraft: (draft: AgentDraft | null) => void;
   /** A whole agent, to save. */
   onPick: (pick: AgentPick) => void;
 }) {
-  const pick = draft ?? (setting.value as AgentPick);
+  // The service's format makes an agent's value an object, never null.
+  const saved = setting.value as AgentPick;
+  const pick = draft ?? saved;
   const models = setting.choices.find((choice) => choice.value === pick.cli)?.models ?? [];
   const everyEffort = [...new Set(models.flatMap((model) => model.efforts))];
   /** The efforts *model* takes; the CLI's own default model may be any of them. */
@@ -61,9 +63,10 @@ export function AgentSettingField({ setting, draft, onDraft, onPick }: {
               key={choice.value}
               label={choice.label}
               selected={choice.value === pick.cli}
-              // A model and its effort mean something only to their own CLI, so both are picked again.
+              // Another CLI takes neither the model nor the effort; the saved one brings back the saved agent.
               onPick={() => {
-                if (choice.value !== pick.cli) onDraft({ cli: choice.value, model: null, effort: "" });
+                if (choice.value === pick.cli) return;
+                onDraft(choice.value === saved.cli ? null : { cli: choice.value, model: null, effort: "" });
               }}
             />
           ))}

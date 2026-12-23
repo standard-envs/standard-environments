@@ -240,6 +240,25 @@ it("shows a text that is not sent as set, and saves nothing until Save", async (
   await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/brief`, body: { value: "Look at the tests." } }]));
 });
 
+it("shows a short text that is not sent as set, not as an empty box", async () => {
+  const user = userEvent.setup();
+  app();
+  const made = service([
+    setting("word", "text", {
+      set: true, inherited_from: "workflow", withheld: { code: "made_up", summary: "This word is not shown here." },
+    }),
+  ]);
+  renderPage();
+  const word = await field("word");
+  expect(word.getByText("This word is not shown here.")).toBeInTheDocument();
+  expect(word.queryByRole("textbox")).toBeNull();
+
+  await user.click(word.getByRole("button", { name: "Replace" }));
+  await user.type(word.getByRole("textbox"), "heron{Enter}");
+
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/word`, body: { value: "heron" } }]));
+});
+
 it("saves an agent once its model is picked, and nothing for its CLI alone", async () => {
   const user = userEvent.setup();
   app();
@@ -258,6 +277,22 @@ it("saves an agent once its model is picked, and nothing for its CLI alone", asy
   await waitFor(() => expect(made.saves).toEqual([
     { path: `${SAVE}/agent`, body: { value: { cli: "cli-b", model: "model-b1", effort: "" } } },
   ]));
+});
+
+it("goes back to the saved agent, effort and all, when its CLI is picked again", async () => {
+  const user = userEvent.setup();
+  app();
+  const made = service([agent()]);
+  renderPage();
+  const row = await field("agent");
+  await user.click(row.getByRole("button", { name: "Agent: CLI A · model-a1" }));
+  await user.click(row.getByRole("option", { name: /CLI B/ }));
+
+  await user.click(row.getByRole("option", { name: /CLI A/ }));
+
+  expect(row.getByRole("button", { name: "Agent: CLI A · model-a1" })).toBeInTheDocument();
+  expect(row.getByRole("combobox", { name: "Effort" })).toHaveValue("high");
+  expect(made.saves).toEqual([]);
 });
 
 it("drops an effort the newly picked model does not take", async () => {

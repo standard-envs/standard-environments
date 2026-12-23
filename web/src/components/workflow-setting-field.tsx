@@ -111,7 +111,17 @@ export function SettingRow({ setting, inherited, place }: {
       if (number) placeholder = String(setting.value);
       else placeholder = text ?? (setting.set && setting.inheritedFrom === "default" ? "Default" : "");
     }
-    if (number || setting.type === "text") {
+    if (setting.withheld !== null && typed === null) {
+      control = (
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <span>Set</span>
+          <span className="text-muted">{setting.withheld}</span>
+          <button type="button" className="button-secondary" onClick={() => change("")}>
+            Replace
+          </button>
+        </div>
+      );
+    } else if (number || setting.type === "text") {
       /** Save a changed box; one left as it was drops back to the stored value. */
       const commit = () => {
         if (typed === null) return;
@@ -135,16 +145,6 @@ export function SettingRow({ setting, inherited, place }: {
             if (event.key === "Enter") commit();
           }}
         />
-      );
-    } else if (setting.withheld !== null && typed === null) {
-      control = (
-        <div className="flex flex-wrap items-center gap-2 text-[12px]">
-          <span>Set</span>
-          <span className="text-muted">{setting.withheld}</span>
-          <button type="button" className="button-secondary" onClick={() => change("")}>
-            Replace
-          </button>
-        </div>
       );
     } else {
       // Saved only by the button, so a half-typed text never reaches a round.
