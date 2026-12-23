@@ -8,7 +8,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
+from ge_cli_core.claude_code_projection import (
+    SessionPiece,
+    TracingPeriods,
+    mark_aborted,
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -237,6 +241,8 @@ def project_antigravity_session(
                 for key in ("status", "error", "exit_code")
                 if key in event
             }
+        if event.get("status") == "CANCELED":
+            mark_aborted(step)
         steps.append(step)
         next_step_id += 1
     position = start_offset + consumed

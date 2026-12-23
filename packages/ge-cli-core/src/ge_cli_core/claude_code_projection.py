@@ -29,6 +29,11 @@ _STREAM_KEYS = ("stdout", "stderr", "exitCode", "exit_code", "interrupted")
 _FINAL_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens", "refusal"})
 
 
+def mark_aborted(step: dict[str, Any]) -> None:
+    """Mark a cancelled step with the value Harbor writes for saved Pi runs."""
+    step.setdefault("extra", {})["stop_reason"] = "aborted"
+
+
 class ClaudeCodeProjector:
     """Project the ATIF preview subset from a claude-code stream-json transcript."""
 

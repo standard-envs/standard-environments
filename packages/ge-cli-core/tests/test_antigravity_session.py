@@ -565,3 +565,22 @@ def test_replay_from_zero_after_two_off_on_cycles_matches_first_pass() -> None:
     assert [(s["step_id"], s["message"]) for s in replay.steps] == pass1_steps
     assert replay.total_tokens == pass1_tokens
     assert reset_antigravity_saved(saved, keep_stops=False) == {}
+
+
+def test_a_canceled_record_is_marked_aborted() -> None:
+    """A cut reply and a cancelled tool carry the mark; no other record does."""
+    log = b"".join(
+        [
+            record("USER_INPUT", "question"),
+            record("PLANNER_RESPONSE", "cut", status="CANCELED"),
+            record("GENERIC", "Step was canceled", status="CANCELED"),
+            record("PLANNER_RESPONSE", "whole"),
+        ]
+    )
+    steps = project_antigravity_session(log).steps
+    assert [step.get("extra") for step in steps] == [
+        None,
+        {"stop_reason": "aborted"},
+        {"status": "CANCELED", "stop_reason": "aborted"},
+        None,
+    ]
