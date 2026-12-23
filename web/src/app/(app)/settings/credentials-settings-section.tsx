@@ -7,9 +7,17 @@ import { useDocs } from "@/lib/docs-context";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
 
+import { CREDENTIAL_PANELS } from "./credentials-panels";
+import { sectionVisibleTo } from "./settings-sections";
+
+/** Render the Settings Credentials section and any visible extension panels. */
 export function CredentialsSettingsSection() {
   const { identity, capabilities } = useIdentity();
   const docs = useDocs();
+  const extraPanels = CREDENTIAL_PANELS.filter(
+    /** Keep only extension panels whose audience gate allows this viewer. */ (panel) =>
+      sectionVisibleTo(panel.audience, capabilities),
+  );
   const {
     resources,
     actions,
@@ -71,6 +79,13 @@ export function CredentialsSettingsSection() {
             />
           </div>
         </>
+      )}
+      {extraPanels.map(
+        /** Render each visible extension panel below the core content. */ (panel) => (
+          <div key={panel.id} className="mt-4">
+            <panel.Body />
+          </div>
+        ),
       )}
     </div>
   );

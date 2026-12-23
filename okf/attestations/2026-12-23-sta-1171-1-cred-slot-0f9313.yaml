@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "agy/sta-1171-1-cred-slot"
+  at: "2026-12-23T17:02:31.319926Z"
+  kind: reread
+  status: pass
+  method: "Read lines 158-175 of adr-0062-public-core-private-hosted-boundary.md against credentials-extensions.tsx, credentials-panels.ts, credentials-settings-section.tsx, and credentials-settings-section.test.tsx; rest of ADR-0062 was not re-read."
+  details: "Added credentials-extensions.tsx and composeCredentialPanels to the web build-time seam list."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agy/sta-1171-1-cred-slot"
+  at: "2026-12-23T17:02:32.981282Z"
+  kind: reread
+  status: pass
+  method: "Read lines 295-312 of oidc-byok-vaulting.md against credentials-settings-section.tsx, credentials-panels.ts, credentials-extensions.tsx, and settings-sections.ts; rest of note was not re-read after the edit."
+  details: "Documented EXTRA_CREDENTIAL_PANELS, composeCredentialPanels, Body component rendering outside loading/error and page_load mark, and sectionVisibleTo audience values."

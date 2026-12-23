@@ -298,6 +298,12 @@ response falls back to REST. When an older writer leaves health pending, the
 page waits for the repair up to the Zero deadline before falling back. Settings
 Credentials waits for requested options and saved usage on its initial load,
 including when REST answers after fallback. A ready empty list completes the read.
+Build-time panels registered in `EXTRA_CREDENTIAL_PANELS` (`credentials-extensions.tsx`,
+validated for unique ids by `composeCredentialPanels` in `credentials-panels.ts`)
+render each panel's `Body` component below the core card, outside the vault
+loading/error branch and `page_load` mark, leaving empty markup unchanged when none are
+visible. Panels are filtered by `sectionVisibleTo` against viewer capabilities using
+`SettingsAudience` (`all`, `write`, `admin`, `owner`).
 
 **Saved key names (2026-11-09).** A saved key's `label` is its address on the gateway
 (`/k/<name>`, `platform-gateway.md`), so `POST` and `PATCH` refuse anything but lowercase letters,
