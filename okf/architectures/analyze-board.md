@@ -3766,8 +3766,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   becomes "hidden case N" in the tasks' `case` fields only, since a case is any author's
   string; another org's visible task of the same name keeps its name. Each hidden family
   and each hidden case gets one number, whatever versions the board combines, so the
-  count of hidden versions stays hidden. This matches the
-  trial-set read, which omits such tasks' identities. Its values still count.
+  count of hidden versions stays hidden. Its values still count. The trial-set read gives no
+  stand-in: `indexed_snapshot` leaves such a task out of its `tasks` map, while each of its trial
+  rows still carries `task_name` and `trial_name` (`trial_read` clears neither).
 - **A live published benchmark names its own history.** Since STA-1039 (2026-12-21)
   `_hidden_tasks` (`analyze_stats.py`) gives no alias to a covered task for which
   `public_history(benchmark_id)` in `visibility.py` holds: `Task.case_key IS NULL`, `~unapproved_origin(Task.task_id)`

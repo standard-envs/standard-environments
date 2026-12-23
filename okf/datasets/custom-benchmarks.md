@@ -580,14 +580,14 @@ job's pass), moving only with a pass another event asks, and a gate-failed listi
 a run is going: its `updating` says scores are still being stored (the score queue holds a change or the board carries
 a mark), which can be false through most of a run.
 
-A domain carries its task count only, never a mean, and a pair under five tasks is not listed. A model's mean covers only the
+A pair under five tasks is not listed. A model's mean covers only the
 pair's tasks it scored, given as its `scored`, so it can rest on fewer than five. The stranger's pool counts a run in
 the benchmark's groups whatever its task version's visibility, as the leaderboard does, so a round run on a member's
 private newer version moves the means as it moves the leaderboard, but that version's labels are never read: the task
 stays in its member's domain and pairs. A pinned version never classified under the registry shows its legacy label
 (written by `task_taxonomy.resolve_taxonomies`, which `resolve_taxonomy` calls for one task) in the task list and counts in `unlabelled` in the charts, which group by
-registry keys alone; a family run in the groups that is no longer a member counts in `unlabelled` too. The app's `_trim_hidden_sectors` is not applied: the part reads no hidden version's
-label and carries no figure per term and no pair under five. The part is absent while the app's
+registry keys alone; a family run in the groups that is no longer a member counts in `unlabelled` too. The app's `_trim_hidden_sectors` is not applied, so a term of fewer than three tasks keeps its means here; the part
+reads no hidden version's label and lists no pair under five. The part is absent while the app's
 sector gate fails (fewer than 30 tasks with a domain, or fewer than 3 domains of 5 or more) or the domain axis is not
 offered. A pass that finds this stores `none:<digest>` in `source_digests`, so the next pass over the same source does
 no sector work. These rules hold on every lane alike.
