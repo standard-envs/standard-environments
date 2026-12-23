@@ -771,25 +771,41 @@ def test_a_direct_key_seat_names_openrouters_model_and_reaches_only_it():
 
 
 @pytest.mark.parametrize(
-    "cli,harness",
+    "cli,model,harnesses",
     [
-        ("claude", "claude-code"),
-        ("junie", "junie"),
-        ("cursor-agent", None),
-        ("kimi", None),
-        ("unknown", None),
+        ("claude", "claude-opus-5-5", ("claude-code",)),
+        ("grok", "grok-4.7", ("grok-build",)),
+        ("junie", None, ("junie",)),
+        ("cursor-agent", "grok-4.7-high", ("grok-build", "cursor-cli")),
+        ("cursor-agent", "grok-4.7-{reasoning}", ("grok-build", "cursor-cli")),
+        ("cursor-agent", "xai/grok-4.7", ("grok-build", "cursor-cli")),
+        ("cursor-agent", "composer-2", ("cursor-cli", "grok-build")),
+        ("cursor-agent", "claude-opus-5-5", ("cursor-cli", "grok-build")),
+        ("cursor-agent", "grokking-1", ("cursor-cli", "grok-build")),
+        ("cursor-agent", None, ("cursor-cli", "grok-build")),
+        ("kimi", "kimi-k3", ("kimi-code", "kimi-cli")),
+        ("unknown", "grok-4.7", ()),
     ],
 )
-def test_a_cli_means_a_harness_only_when_one_goes_by_it(cli, harness):
-    """A program two harnesses install says neither, so no sign-in is picked for it."""
-    assert support.seat_harness(cli) == harness
+def test_a_program_means_the_harness_its_model_names_first(cli, model, harnesses):
+    """Then the one whose main program it is: Grok Build only also goes by Cursor's."""
+    assert support.seat_harnesses(cli, model) == harnesses
 
 
-def test_a_program_two_harnesses_install_must_be_named():
-    """Both Kimi harnesses run `kimi`, and no credential says which one is meant."""
-    with pytest.raises(ValueError, match="kimi-code, kimi-cli"):
-        support.team_cli_route("kimi", OPENAI, KEY)
-    assert support.team_cli_route("kimi-cli", OPENAI, KEY).mode == "byok"
+def test_a_programs_main_harness_leads_wherever_its_row_is(monkeypatch):
+    """Today Cursor's row also comes first, which must not be what decides."""
+    rows = dict(reversed(support.PINNED_HARNESS_PROVIDER_SUPPORT.items()))
+    monkeypatch.setattr(support, "PINNED_HARNESS_PROVIDER_SUPPORT", rows)
+    assert support.seat_harnesses("cursor-agent", "composer-2")[0] == "cursor-cli"
+
+
+@pytest.mark.parametrize("provider", ["openai", "deepseek", "openrouter"])
+def test_a_program_no_credential_settles_runs_its_first_harness(provider):
+    """Both Kimi harnesses run `kimi`, and an untouched seat runs like a normal run."""
+    provider = CredentialProvider(provider)
+    named = support.team_cli_route("kimi-code", provider, KEY)
+    assert support.team_cli_route("kimi", provider, KEY) == named
+    assert support.team_cli_route("kimi-cli", provider, KEY).harness == "kimi-cli"
 
 
 def test_the_harnesses_no_saved_credential_runs():

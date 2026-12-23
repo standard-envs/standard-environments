@@ -65,7 +65,7 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
-from ge_core.ports.model_gateway import ModelPrice
+from ge_core.ports.model_gateway import ModelCatalog, ModelPrice
 from ge_core.ports.runner import RunStatus
 
 ORGANIZATION = UUID(int=31)
@@ -375,6 +375,129 @@ async def test_a_seat_no_sign_in_can_be_chosen_for_is_refused_by_name(
         await launch.submit(_body(profile_credentials={}))
     assert refused.value.status_code == 409
     assert launch.session.rows == []
+
+
+GROK, CURSOR, DEEPSEEK_KEY, OTHER_KEY = (UUID(int=n) for n in range(41, 45))
+API_KEY = CredentialKind.API_KEY
+
+
+async def _chosen(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    cli: str,
+    model: str,
+    keys: dict[UserCredential, tuple[str, ...]],
+) -> team_submission.TeamTargetSeat:
+    """An untouched *cli* seat as admitted, with each saved key's own model list."""
+    lists = {key.credential_id: dict.fromkeys(names, ()) for key, names in keys.items()}
+
+    async def read(
+        _session: Any, _source: Any, key: UserCredential, **_: Any
+    ) -> ModelCatalog:
+        """The list this key's provider answers with."""
+        return listing(key, lists[key.credential_id])
+
+    monkeypatch.setattr(team_submission, "user_listed_catalog", read)
+    monkeypatch.setattr(team_submission, "credential_models_catalog", read)
+    monkeypatch.setattr(
+        jobs_service, "list_credentials", AsyncMock(return_value=list(keys))
+    )
+    seat = team_submission.TeamTargetSeat(
+        "s", None, cli, model, None, True, False, False, False
+    )
+    context = team_submission.TeamLaunch(
+        launch.session,
+        ALICE,
+        launch.services,
+        MagicMock(),
+        MagicMock(),
+        MagicMock(),
+        jobs_service.ModelAdmission(),
+    )
+    target = team_submission.TeamTarget("d", "d", (seat,))
+    [admitted] = await context.admit(_body(), [target])
+    return admitted.seats[0]
+
+
+@pytest.mark.parametrize(
+    "model, grok, cursor, harness",
+    [
+        ("grok-4.7", ("grok-4.7",), ("grok-4.7",), "grok-build"),
+        ("grok-4.7", None, ("grok-4.7",), "cursor-cli"),
+        ("grok-4.7", ("grok-4",), ("grok-4.7",), "cursor-cli"),
+        ("composer-2", ("grok-4.7",), ("composer-2",), "cursor-cli"),
+    ],
+    ids=["both", "only Cursor's", "only Cursor's lists it", "a Cursor model"],
+)
+async def test_an_untouched_cursor_agent_seat_gets_a_key_that_runs_it(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    model: str,
+    grok: tuple[str, ...] | None,
+    cursor: tuple[str, ...],
+    harness: str,
+) -> None:
+    """Two harnesses install `cursor-agent`: the one the model names goes first, and
+    the other runs the seat when the first has no key whose list has the model."""
+    keys = {saved(CURSOR, "cursor", API_KEY): cursor}
+    if grok is not None:
+        keys[saved(GROK, "xai")] = grok
+    seat = await _chosen(monkeypatch, launch, "cursor-agent", model, keys)
+    want = GROK if harness == "grok-build" else CURSOR
+    assert (seat.credential_id, (seat.binding or {})["harness"]) == (want, harness)
+
+
+@pytest.mark.parametrize(
+    "cli, harness, default",
+    [("pi", "pi", False), ("pi", "pi", True), ("kimi", "kimi-code", False)],
+)
+async def test_a_harness_with_no_provider_of_its_own_gets_a_key_listing_its_model(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    cli: str,
+    harness: str,
+    default: bool,
+) -> None:
+    """The default key or the only one whose list has the model, never one that
+    lacks it, has expired or is the judge's."""
+    past = datetime(2026, 1, 1, tzinfo=UTC)
+    keys = {
+        saved(DEEPSEEK_KEY, "deepseek", API_KEY, is_default=default): ("flash",),
+        saved(OTHER_KEY, "openai", API_KEY, is_default=True): ("sol",),
+        saved(SPARE_KEY, "openai", API_KEY, expires_at=past): ("flash",),
+        saved(JUDGE_KEY, "openai", API_KEY): ("flash",),
+    }
+    if default:
+        keys[saved(LEAD_KEY, "cheaperinference", API_KEY)] = ("flash",)
+    seat = await _chosen(monkeypatch, launch, cli, "flash", keys)
+    binding = seat.binding or {}
+    assert (seat.credential_id, binding["harness"]) == (DEEPSEEK_KEY, harness)
+
+
+@pytest.mark.parametrize(
+    "cli, keys, message",
+    [
+        ("cursor-agent", {(CURSOR, "cursor"): ("sol",)}, "needs a saved credential"),
+        ("pi", {(JUDGE_KEY, "openai"): ("flash",)}, "needs a saved credential"),
+        (
+            "pi",
+            {(DEEPSEEK_KEY, "deepseek"): ("flash",), (OTHER_KEY, "openai"): ("flash",)},
+            "more than one stored credential .*'deepseek', 'openai'",
+        ),
+    ],
+    ids=["a list without the model", "only the judge's", "two and no default"],
+)
+async def test_a_seat_no_listed_key_can_be_chosen_for_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    cli: str,
+    keys: dict[tuple[UUID, str], tuple[str, ...]],
+    message: str,
+) -> None:
+    """No key that runs the seat, or two with nothing between them, names the seat."""
+    rows = {saved(*key, API_KEY): names for key, names in keys.items()}
+    with pytest.raises(team_submission.RunGroupRefused, match=f"'s': .*{message}"):
+        await _chosen(monkeypatch, launch, cli, "flash", rows)
 
 
 async def test_a_judge_on_the_platform_gateway_is_refused(launch: Launch) -> None:

@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import inspect
+import re
 import textwrap
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -76,7 +77,7 @@ __all__ = [
     "supports_proxy",
     "resolve_team_judge",
     "resolve_team_seat",
-    "seat_harness",
+    "seat_harnesses",
     "team_cli_route",
     "team_owner_route",
     "team_seat_run",
@@ -329,21 +330,23 @@ class TeamCliRoute:
     protocol: str
 
 
-def _team_harnesses(cli: str) -> tuple[str, ...]:
-    """The harnesses a member's `cli` names: itself, else those running that program."""
+def seat_harnesses(cli: str, model: str | None = None) -> tuple[str, ...]:
+    """The harnesses a member's `cli` names, itself or those running that program: first
+    one whose provider *model* starts with, then one whose main program it is."""
     if cli in PINNED_HARNESS_PROVIDER_SUPPORT:
         return (cli,)
+    maker = re.split("[/-]", model or "")[0]
+
+    def rank(row: HarnessProviderSupport) -> tuple[bool, bool]:
+        """Sorts the likeliest harness first; equal ones keep the registry's order."""
+        own = provider_for_harness(row.harness)
+        named = own is not None and maker in (own.id, own.harbor_model_prefix)
+        return not named, row.programs[0] != cli
+
+    rows = PINNED_HARNESS_PROVIDER_SUPPORT.values()
     return tuple(
-        row.harness
-        for row in PINNED_HARNESS_PROVIDER_SUPPORT.values()
-        if cli in row.programs
+        row.harness for row in sorted((r for r in rows if cli in r.programs), key=rank)
     )
-
-
-def seat_harness(cli: str) -> str | None:
-    """The one harness a member's `cli` means, or None when it names several or none."""
-    harnesses = _team_harnesses(cli)
-    return harnesses[0] if len(harnesses) == 1 else None
 
 
 def _team_wire(harness: str) -> str | None:
@@ -403,18 +406,12 @@ def team_cli_route(
     cli: str, provider: CredentialProvider, kind: CredentialKind
 ) -> TeamCliRoute:
     """The one way *cli* runs on a credential of this provider and kind. A program
-    several harnesses install means the one whose own provider the credential is of."""
-    harnesses = _team_harnesses(cli)
+    several harnesses install means the credential's own one, else the first of them."""
+    harnesses = seat_harnesses(cli)
     if not harnesses:
         raise ValueError(f"{cli} is not a harness or a program one installs")
-    if len(harnesses) > 1:
-        named = ", ".join(harnesses)
-        harnesses = tuple(
-            name for name in harnesses if native_credential_provider(name) is provider
-        )
-        if len(harnesses) != 1:
-            raise ValueError(f"{cli} is the program of {named}; name one of them")
-    route = _harness_route(harnesses[0], provider, kind)
+    own = [name for name in harnesses if native_credential_provider(name) is provider]
+    route = _harness_route((own or harnesses)[0], provider, kind)
     if route is None:
         raise ValueError(f"{cli} has no team route for {provider} {kind}")
     return route
@@ -423,7 +420,7 @@ def team_cli_route(
 def team_owner_route(cli: str, model: str) -> TeamCliRoute:
     """How *cli* runs *model* on the platform's gateway, with no saved credential: the
     model's name gives the provider, and the harness's own provider changes nothing."""
-    harness = seat_harness(cli)
+    harness = next(iter(seat_harnesses(cli, model)), None)
     wire = _team_wire(harness) if harness else None
     if harness is None or wire is None:
         raise ValueError(f"{cli} has no team route on the platform gateway")

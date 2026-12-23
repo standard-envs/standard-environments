@@ -5796,8 +5796,9 @@ names with the same runtime as one, so they must share a key; in any other launc
 runnable; when Harbor knows the CLI and no gateway is used, its provider and kind must fit too. A gateway seat
 with no key whose model is not self-hosted is refused to anyone but the owner as the owner's spend. The seat
 check below then refuses a gateway seat with no key whose model is self-hosted, the owner's too. Any other seat
-that names no key gets the one an ordinary run would, stored on the seat and refreshed before any row is written,
-as a named one is.
+that names no key gets the one an ordinary run would, or a saved one that can run it where an ordinary run has no
+default ("Seat and judge credentials" below). It is stored on the seat and refreshed before any row is written, as
+a named one is.
 
 `run_group_targets.lineup_digest` and `run_group_team_target_seats` hold the group's lineups;
 `job_team_lineups`, `job_team_seats` and `job_seat_credentials` hold each job's. Rows hold credential IDs, never
@@ -5819,13 +5820,13 @@ Round completion skips team jobs, and a campaign refuses a team launch.
 that starts on a message is checked like the others. `_seat_binding` picks the one route the CLI has for the
 key's provider and kind, reads that key's own model list, and refuses with 409 and the seat's name when:
 
-- the seat has a model, names no saved key and none can be chosen for it: the launcher has no live key of the
-  harness's own provider besides the judge's, or several and no default, or several harnesses install the seat's
-  program ([ADR-0082](../adrs/adr-0082-team-credentials.md)). There is no host login to fall back to. A gateway
-  seat gets no default key, so one on a self-hosted model is refused here;
+- the seat has a model, names no saved key and none can be chosen for it: besides the judge's, the launcher has no
+  live key of the harness's own provider, or several and no default. When the harness has no provider of its own, or
+  several harnesses install the seat's program, the keys that count are those with a route whose own list has the
+  seat's model (`_listed_key`, [ADR-0082](../adrs/adr-0082-team-credentials.md)). There is no host login to fall
+  back to. A gateway seat gets no default key, so one on a self-hosted model is refused here;
 - the CLI is not a harness or a program one installs, or an ordinary run of it could not use that provider and
   kind (`team_cli_route`);
-- several harnesses install that program and the key's provider does not say which one is meant;
 - a picked Codex or Antigravity release has no list of its own on a sign-in or native key. A catalog seat with
   no pick freezes the harness's newest release, whatever release its list was read at, and stores it as
   `harness_version`. A seat that keeps the task's own command freezes its list's release, or none, as nothing
