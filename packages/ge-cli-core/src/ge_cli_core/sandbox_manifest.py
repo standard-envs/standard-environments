@@ -6,7 +6,7 @@ import re
 import tomllib
 from datetime import timedelta
 from io import BytesIO
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -27,6 +27,7 @@ _VARIABLES = {key: "SE_" + key.upper() for key in ("name", "repo", "branch", "pr
 _PLATFORM = platform_key(DEFAULT_KEY_PREFIX)
 _INVALID_TEXT = re.compile(r"[\x00\ud800-\udfff]")
 _RepoPath = Annotated[str, AfterValidator(relative_repo_path)]
+_RULES: dict[str, str] = {}
 
 
 class SandboxInvalid(ValueError):
@@ -41,6 +42,58 @@ def duration(value: str) -> timedelta:
         return timedelta(minutes=int(value[:-1]) * (60 if value.endswith("h") else 1))
     except (ValueError, OverflowError):
         raise SandboxInvalid("duration cannot be represented as a timedelta") from None
+
+
+def _matching(pattern: str, rule: str) -> Any:
+    """Constrain text to *pattern* and keep the words an error says for it."""
+    _RULES[pattern] = rule
+    return Field(pattern=pattern)
+
+
+_Name = Annotated[
+    str,
+    _matching(
+        r"^[a-z0-9][a-z0-9-]*$",
+        "use lowercase ASCII letters, digits and hyphens, "
+        "starting with a letter or digit",
+    ),
+]
+_Repo = Annotated[
+    str,
+    _matching(
+        r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+        "write owner/name with ASCII letters, digits, dots, "
+        "underscores or hyphens in each part",
+    ),
+]
+_Branch = Annotated[
+    str,
+    _matching(
+        r"^[^\s-]\S*$",
+        "use a nonempty name without whitespace that does not start with a hyphen",
+    ),
+]
+_SecretName = Annotated[
+    str,
+    _matching(
+        r"^[A-Za-z_][A-Za-z0-9_]*$",
+        "use a nonempty name of ASCII letters, digits and underscores "
+        "that does not start with a digit",
+    ),
+]
+_McpName = Annotated[
+    str,
+    _matching(
+        r"^[A-Za-z0-9_-]+$",
+        "use a nonempty name of ASCII letters, digits, underscores and hyphens",
+    ),
+]
+_Tailnet = Annotated[
+    str, _matching(r"^[^\s=]+$", "use a nonempty name without whitespace or =")
+]
+_Host = Annotated[
+    str, _matching(r"^[^\s/]+$", "use a nonempty host without whitespace or /")
+]
 
 
 class _Table(BaseModel):
@@ -101,17 +154,11 @@ class SandboxFinish(_Table):
 class SandboxAccess(_Table):
     """Connections and network permissions requested by name."""
 
-    secrets: list[Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]] = Field(
-        default_factory=list
-    )
-    mcp: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$")]] = Field(
-        default_factory=list
-    )
-    tailnet: Annotated[str, Field(pattern=r"^[^\s=]+$")] | None = None
+    secrets: list[_SecretName] = Field(default_factory=list)
+    mcp: list[_McpName] = Field(default_factory=list)
+    tailnet: _Tailnet | None = None
     network: Literal["open", "list", "off"] = "open"
-    hosts: list[Annotated[str, Field(pattern=r"^[^\s/]+$")]] = Field(
-        default_factory=list
-    )
+    hosts: list[_Host] = Field(default_factory=list)
 
 
 class SandboxSection(_Table):
@@ -119,15 +166,13 @@ class SandboxSection(_Table):
 
     # Review #4452: ADR-0090's on_timeout waits for stop support (STA-1186).
     # Accepting "stop" now would promise retention when expiry saves and deletes.
-    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+    name: _Name
     dockerfile: _RepoPath = "Dockerfile"
-    repo: Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")] | None = (
-        None
-    )
-    branch: Annotated[str, Field(pattern=r"^[^\s-]\S*$")] | None = None
+    repo: _Repo | None = None
+    branch: _Branch | None = None
     size: Literal["micro", "small", "medium", "large", "xl"]
-    # Review #4452: Pydantic skips this data-dependent factory when size fails
-    # validation. The CLI reports sandbox.size for both missing and invalid sizes.
+    # Review #4452: Pydantic skips this factory when an earlier field fails.
+    # validate_sandbox drops that skip error and keeps the field at fault.
     disk_gb: int = Field(default_factory=lambda data: _DISKS[data["size"]])
     stop_after: str = "1h"
     privileged: bool = True
@@ -202,6 +247,9 @@ def validate_sandbox(table: object) -> SandboxSection:
     except ValidationError as exc:
         problems = []
         for error in exc.errors(include_input=False, include_url=False):
+            # Pydantic reports the skipped disk_gb default beside the real fault.
+            if error["type"] == "default_factory_not_called":
+                continue
             path = ["sandbox"]
             for part in error["loc"]:
                 if isinstance(part, str) and (
@@ -209,7 +257,13 @@ def validate_sandbox(table: object) -> SandboxSection:
                 ):
                     break
                 path.append(str(part))
-            problems.append(f"{'.'.join(path)}: {error['msg']}")
+            context = error.get("ctx", {})
+            if error["type"] == "value_error":
+                # A validator's own words, without pydantic's "Value error" label.
+                message = str(context["error"])
+            else:
+                message = _RULES.get(context.get("pattern", ""), error["msg"])
+            problems.append(f"{'.'.join(path)}: {message}")
         raise SandboxInvalid("; ".join(problems)) from None
     _check_text(section.model_dump(), "sandbox")
     return section
