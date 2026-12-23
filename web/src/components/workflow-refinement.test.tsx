@@ -61,7 +61,7 @@ interface Service {
   list: Answer;
   /** A promise holds a read back until the test answers it. */
   one: Record<string, Answer | Promise<Answer>>;
-  post: (path: string, body: unknown) => Answer;
+  post: (path: string, body: unknown) => Answer | Promise<Answer>;
   calls: { method: string; path: string; body?: unknown }[];
 }
 
@@ -100,6 +100,17 @@ function answering(records: { workflows?: unknown[]; lanes?: unknown[]; runs?: u
   });
 }
 
+/** `answering`, with a press the service takes: it answers *after*, and so does every later read. */
+function pressed(before: Parameters<typeof answering>[0], after: object): Service {
+  const made = answering(before, {
+    post: () => {
+      made.one[FIRST] = { body: after };
+      return { body: after };
+    },
+  });
+  return made;
+}
+
 /** One folder per id, each with refinement set up unless told otherwise, and its runs. */
 function folders(ids: string[] = [FIRST], { owner = USER, runs = [] as WorkflowRun[], setUp = true } = {}) {
   const made = ids.map((folder_id, index) => ({
@@ -136,16 +147,12 @@ afterEach(() => {
 
 it("gives the owner an unticked On for a lane the service has no record of, and shows what turning it on answered", async () => {
   folders([FIRST], { runs: [run("mac", "nightly")] });
-  const made = answering({ workflows: [] }, {
-    post: () => ({
-      body: {
-        format: 1,
-        workflows: [workflow({ lanes_on: 1, open: 1, status: "working" })],
-        lanes: [lane("mac", { on: true, status: "waiting", runs: 1, open: 1 })],
-        runs: [record("nightly", { importing_since: "2026-12-22T01:00:00Z" })],
-        rounds: [],
-      },
-    }),
+  const made = pressed({ workflows: [] }, {
+    format: 1,
+    workflows: [workflow({ lanes_on: 1, open: 1, status: "working" })],
+    lanes: [lane("mac", { on: true, status: "waiting", runs: 1, open: 1 })],
+    runs: [record("nightly", { importing_since: "2026-12-22T01:00:00Z" })],
+    rounds: [],
   });
 
   renderSection();
@@ -373,10 +380,9 @@ it.each([
   ["nothing to start", { runs: [record("nightly")] }, "Nothing starts now. The next run that ends will."],
 ])("says after the press what started, given %s", async (_case, records, line) => {
   folders([FIRST], { runs: [run("mac", "nightly")] });
-  answering({ lanes: [lane("mac")] }, {
-    post: () => ({
-      body: { format: 1, workflows: [workflow()], lanes: [lane("mac", { on: true, status: "waiting", next_run: "nightly" })], rounds: [], ...records },
-    }),
+  pressed({ lanes: [lane("mac")] }, {
+    format: 1, workflows: [workflow()], lanes: [lane("mac", { on: true, status: "waiting", next_run: "nightly" })], rounds: [],
+    ...records,
   });
 
   renderSection();
@@ -392,7 +398,7 @@ it("keeps the line after a press only while the records still say it", async () 
     format: 1, workflows: [workflow()], lanes: [lane("mac", { on: true, status: "done" })], runs: [record("nightly")],
     rounds: [],
   };
-  const made = answering({ lanes: [lane("mac")] }, { post: () => ({ body: records }) });
+  const made = pressed({ lanes: [lane("mac")] }, records);
   const line = "Nothing starts now. The next run that ends will.";
 
   renderSection();
@@ -462,6 +468,34 @@ it("drops an earlier refusal when another change to the lane is pressed", async 
 
   await waitFor(() => expect(within(mac).getByRole("combobox", { name: "Grouping" })).toHaveDisplayValue("Separate"));
   expect(within(mac).queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("ends with both switches on when the answer to the first press arrives last", async () => {
+  folders([FIRST], { runs: [run("mac", "nightly"), run("web", "drafted")] });
+  const after = (lanes: unknown[]) => ({ format: 1, workflows: [workflow()], lanes, runs: [], rounds: [] });
+  // The service takes mac's press first, so its answer knows nothing of web's.
+  const older = after([lane("mac", { on: true }), lane("web")]);
+  const newer = after([lane("mac", { on: true }), lane("web", { on: true })]);
+  let answerMac!: (answer: Answer) => void;
+  const held = new Promise<Answer>((resolve) => { answerMac = resolve; });
+  const made = answering({ lanes: [lane("mac"), lane("web")] }, {
+    post: (_path, body) => {
+      made.one[FIRST] = { body: newer };
+      return (body as { lane: string }).lane === "mac" ? held : { body: newer };
+    },
+  });
+
+  renderSection();
+  const mac = await laneSection("mac");
+  const web = await laneSection("web");
+  await userEvent.click(await within(mac).findByRole("checkbox", { name: "On" }));
+  await userEvent.click(await within(web).findByRole("checkbox", { name: "On" }));
+  await waitFor(() => expect(within(web).getByRole("checkbox", { name: "On" })).toBeChecked());
+  act(() => answerMac({ body: older }));
+
+  // "On" is the box's name again once mac's answer has been taken in.
+  expect(await within(mac).findByRole("checkbox", { name: "On" })).toBeChecked();
+  await waitFor(() => expect(within(web).getByRole("checkbox", { name: "On" })).toBeChecked());
 });
 
 it("keeps what it showed when a re-read fails, and reads again on Retry", async () => {

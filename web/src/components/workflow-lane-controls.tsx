@@ -71,11 +71,8 @@ export function LaneHeading({ workflowId, userId, name, records, owned }: {
   const key = refinementKeys.workflow(userId, workflowId);
   const flip = useMutation({
     mutationFn: (on: boolean) => switchLane(workflowId, name, on),
-    /** The answer is the workflow as its read gives it, so it is what the page now holds. */
-    onSuccess: async (document) => {
-      await client.cancelQueries({ queryKey: key });
-      client.setQueryData(key, recordsOf([document], workflowId));
-    },
+    /** Read again, not kept: this answer may be older than what the page holds, another press having answered first. */
+    onSuccess: () => client.invalidateQueries({ queryKey: key }),
   });
   const group = useMutation({
     mutationFn: (value: string) => saveRefinementSetting(workflowId, "group", value, name),
