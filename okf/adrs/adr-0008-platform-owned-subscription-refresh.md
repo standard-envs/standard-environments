@@ -111,7 +111,8 @@ operations do not ask the subscription worker to refresh an OAuth token.
    plugin runs refuse a sign-in still due after refresh, and Task QA calls its
    refresher directly. While a refinement job's request has this sign-in renewed
    (decision 1's `take_back`), a launch that would refresh it is told what an
-   outage tells it, and does the same: the saved token is spent already.
+   outage tells it, and does the same: the saved token is spent already. A model
+   listing does not start then, even when its token is not due.
    No clock refreshes
    an idle sign-in; one unused long enough may require a new login.
 3. **The login is dedicated.** The operator signs the platform in once and

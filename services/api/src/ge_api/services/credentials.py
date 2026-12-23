@@ -709,9 +709,9 @@ async def renewal_left(session: AsyncSession, credential_id: UUID) -> timedelta 
 
 async def claim_renewal(session: AsyncSession, credential_id: UUID) -> UUID:
     """Claim this sign-in's renewal, from the caller's commit on. `RenewalBusy` at once
-    while another is under way; waits only for one being saved past its claim's time."""
-    # A refresh in flight holds this lock and writes no claim. It takes the lock before
-    # it looks for one, so of the two, one always sees the other.
+    while another is under way or being saved."""
+    # A refresh in flight holds this lock and writes no claim, and a save holds it past
+    # its claim's time. Each looks for a claim under the lock, so one sees the other.
     key = sa.func.hashtextextended(refresh_lock_key(credential_id), 0)
     if not await session.scalar(sa.select(sa.func.pg_try_advisory_xact_lock(key))):
         raise RenewalBusy(RENEWAL_CLAIM)

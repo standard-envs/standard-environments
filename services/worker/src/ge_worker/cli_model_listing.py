@@ -26,6 +26,7 @@ from ge_api.services.credentials import (
     read_current_secret,
     refresh_lock_key,
     refresh_subscription_credential_if_due,
+    renewal_left,
 )
 from ge_api.services.user_cli_models import (
     UNVERSIONED,
@@ -514,6 +515,14 @@ async def _attempt(
         else contextlib.nullcontext()
     )
     async with lock:
+        if refreshable and await _being_renewed(sessions, credential_id):
+            # A refinement job's request spent the saved sign-in and saves the next one.
+            return _Attempt(
+                credential_id,
+                _failed(CatalogUnavailableReason.PROVIDER_UNAVAILABLE),
+                fingerprint=login,
+                detail="another renewal of this sign-in is under way",
+            )
         started = await _read_sign_in(sessions, deps.store, claim, credential_id)
         if started is None:
             # Revoked meanwhile, or live with a secret the vault no longer holds;
@@ -608,6 +617,15 @@ async def _list_gateway_account(
         and ref.health in RUNNABLE_HEALTH
         else None,
     )
+
+
+async def _being_renewed(
+    sessions: async_sessionmaker[AsyncSession], credential_id: UUID
+) -> bool:
+    """Whether a claim on this sign-in's renewal stands. Asked under the refresh lock,
+    which a claim is made under too, so none is missed."""
+    async with sessions() as session:
+        return await renewal_left(session, credential_id) is not None
 
 
 async def _read_sign_in(

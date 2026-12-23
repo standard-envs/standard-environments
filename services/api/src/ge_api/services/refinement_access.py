@@ -23,6 +23,7 @@ from ge_api.services.credentials import (
     claim_credential_use,
     claim_renewal,
     end_renewal,
+    lock_credential_refresh,
     publish_rotated_sign_in,
     read_current_secret,
     refresh_due_sign_ins,
@@ -161,8 +162,9 @@ async def keep_sign_in(
             if renewed is None:
                 await end_renewal(session, claim)
                 return
-            # The claim's row first: from here on another ask waits for this commit, so
-            # a claim that runs out while this one waits for the job loses no answer.
+            # Every refresh's lock, before anything else is waited for: a claim that
+            # runs out while this waits for the job lets nobody spend the old token.
+            await lock_credential_refresh(session, credential_id)
             if not await end_renewal(session, claim):
                 session.expire_all()
                 # A job or sign-in that is gone for good is not called busy.

@@ -93,6 +93,10 @@ class Store:
         #: Whether a launch holds the renewal lock, and each key it was tried by.
         self.launch_renews = False
         self.tried: list[str] = []
+        #: What a launch that has that lock commits while this one waits for it.
+        self.launch_lands: Callable[[], None] | None = None
+        #: Each lock and row that another request can make this one wait for, in order.
+        self.taken: list[str] = []
         #: What a commit asks for afterwards, as the real session's `info` holds it.
         self.sync_session = SimpleNamespace(info={})
         #: Each subject a commit sends to the open pages.
@@ -169,6 +173,7 @@ class Store:
             return await self.execute(statement)
         if isinstance(statement, sa.sql.dml.Delete):
             entity = statement.entity_description["entity"]
+            self.taken.append(entity.__tablename__)
             gone = [r for r in self.of(entity) if passes(r, statement, now=self.now)]
             self.rows = [row for row in self.rows if row not in gone]
             ((_, column),) = ((c, c.key) for c in statement._returning)
@@ -176,9 +181,11 @@ class Store:
         if "pg_try_advisory_xact_lock" in str(statement):
             self.tried.append(bound(statement)[0])
             return not self.launch_renews
-        if statement._for_update_arg is not None and self.meanwhile is not None:
-            landed, self.meanwhile = self.meanwhile, None
-            landed()
+        if statement._for_update_arg is not None:
+            self.taken.append(statement.get_final_froms()[0].name)
+            if self.meanwhile is not None:
+                landed, self.meanwhile = self.meanwhile, None
+                landed()
         found = selected_rows(statement, self.rows, now=self.now)
         return found[0][0] if found else None
 
@@ -244,7 +251,12 @@ class Store:
                     setattr(row, column.key, self.now)
             return SimpleNamespace(rowcount=len(hit))
         if isinstance(statement, sa.TextClause):
-            return None  # an advisory lock, which one session never waits for
+            # An advisory lock: only a launch that renews makes this one wait.
+            if _values and _values.get("k", "").startswith("ge:credential-refresh:"):
+                self.taken.append(_values["k"])
+                if self.launch_lands is not None:
+                    self.launch_lands()
+            return None
         found = selected_rows(statement, self.rows, now=self.now)
         return SimpleNamespace(
             one_or_none=lambda: found[0] if found else None, all=lambda: found

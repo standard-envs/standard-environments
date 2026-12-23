@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T17:08:59.763841Z"
+  kind: reread
+  status: pass
+  method: "Read decision 5 against _attempt, _being_renewed and _list_one in cli_model_listing.py, and what a failed listing keeps (decision 3) against record_listing; test_a_list_put_off_by_a_job_keeps_the_models_and_is_asked_for_again. The other decisions were not re-read."
+  details: "STA-1475: a list is not run with a sign-in that a refinement job's request is renewing."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T17:09:01.692203Z"
+  kind: reread
+  status: pass
+  method: "Read decision 11 again against keep_sign_in, claim_renewal and renewal_left as they are now. The other decisions were not re-read."
+  details: "STA-1475: the save takes the sign-in's refresh lock before it waits for the job's row."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T17:09:03.533343Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 again against _attempt in cli_model_listing.py. The other decisions were not re-read."
+  details: "STA-1475: a model listing looks for a renewal claim, even when its token is not due."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T17:09:05.247219Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for listing, refresh lock, credential_renewals, provider_unavailable and OAuthRefresh, and read the passage on the listing consumer. It says nothing this change makes untrue. The note was not read otherwise."
+  details: "STA-1475: a model listing does not run with a sign-in whose renewal is claimed."

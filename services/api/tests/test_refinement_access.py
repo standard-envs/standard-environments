@@ -1147,18 +1147,38 @@ async def test_an_answer_whose_claim_is_gone_hears_what_ended_it(app: App) -> No
     assert answer == ((404, "no_sign_in"), None)
 
 
-async def test_an_answer_has_its_claim_before_it_waits_for_the_job(app: App) -> None:
-    """The job's row can be held past the claim's time. Another ask would then take the
-    claim over, and the only token that still works would be thrown away."""
+async def test_an_answer_keeps_every_renewal_out_before_it_waits_for_the_job(
+    app: App,
+) -> None:
+    """The job's row can be held past the claim's time. A launch or another ask would
+    then spend the old token, and the only one that still works would be lost. The claim
+    comes after the lock, as another ask takes them, so the two never wait in a ring."""
     saved = await app.codex()
     await app.admit()
     await app.access()
-    left: list[int] = []
-    app.store.meanwhile = lambda: left.append(len(app.store.of(CredentialRenewal)))
+    app.openai.meanwhile = app.store.taken.clear
     assert (await app.send_back(_login("rt-2"))).status_code == 204
-    assert left == [0]
+    assert app.store.taken[:3] == [
+        f"ge:credential-refresh:{saved.credential_id}",
+        "credential_renewals",
+        "refinement_jobs",
+    ]
     kept = json.loads(await app.secrets.get(saved.secret_ref))
     assert kept["tokens"]["refresh_token"] == "rt-2-next"
+
+
+async def test_an_answer_that_waited_for_a_launch_does_not_replace_what_it_saved(
+    app: App,
+) -> None:
+    """A launch may renew the sign-in once the claim ran out; its answer came later, so
+    it is the one that still works."""
+    saved = await app.codex()
+    app.newer = await app.secrets.put(_login("rt-launch"))
+    await app.admit()
+    await app.access()
+    app.store.launch_lands = lambda: app.store.lands(lambda: _signed_in_again(app))
+    assert _code(await app.send_back(_login("rt-2"))) == (409, "sign_in_replaced")
+    assert saved.secret_ref == app.newer
 
 
 async def test_a_sign_in_that_a_launch_is_renewing_is_not_renewed_again(
