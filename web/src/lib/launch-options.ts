@@ -62,6 +62,7 @@ export function offeredLaunchOptions(
     if (!model?.provider) return [];
     return (agent.launchOptions ?? []).flatMap((option): readonly LaunchOption[] => {
       if (!option.gatewayProviders?.includes(model.provider!)) return [];
+      // Review finding (the model may not take every level), kept: its list names none to narrow by.
       if (agent.ownLevels && !model.efforts.length && !option.catalogField && option.choices.length) {
         return [{ ...option, default: undefined, required: false }];
       }

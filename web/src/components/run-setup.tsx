@@ -596,9 +596,8 @@ export function useDelistedTargetConfirmation(
   return confirmedDelisted;
 }
 
-/** The picker's roster, its one resolved target and why that pick cannot run, as the run
- *  form reads them; the plugin settings page passes `pluginPicks` for a plugin run's roster,
- *  and `ownLevels` where the plugin, not Harbor, starts the CLI. */
+/** The picker's roster, its one resolved target and why that pick cannot run. The plugin settings
+ *  page passes `pluginPicks` for a plugin run's roster, `ownLevels` where the plugin starts the CLI. */
 export function useTargetPick(
   devUserId: string,
   chosenTargets: readonly RunTargetSelection[] | null,

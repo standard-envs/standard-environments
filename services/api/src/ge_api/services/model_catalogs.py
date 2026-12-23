@@ -323,6 +323,8 @@ class StoredAccountCatalogs:
             catalog = await listed_catalog(
                 self._session, provider, row, stored, version=None
             )
+        # Review finding (`user_listed_catalog` keeps None), shown invalid: it serves
+        # CLI sign-ins, and only a gateway pick, read here, is matched by provider.
         return replace(
             catalog,
             models=tuple(
