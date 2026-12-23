@@ -1,0 +1,57 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T20:47:22.468307Z"
+  kind: reread
+  status: pass
+  method: "Read lines 5776-5912 (team launch, seat and judge credentials, agent retry) against plan_lineups, admit, _seat_binding, _owner_binding, require_seat_bindings and require_retry_seats in team_submission.py, freeze in plugin_runs.py and the worker's gateway_credential_source. The rest of the note was not re-read."
+  details: "Gateway seats with no saved key: admission, the self-hosted refusal, retry and the owner_keys label."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T20:47:28.464586Z"
+  kind: reread
+  status: pass
+  method: "Read 'Hosted team seat keys' (lines 2087-2150) against freeze and owner_seat_route in plugin_runs.py, _saved_key, _check_seat_route and activate_gateway in gateway_activation.py, and _resolve_team_route_pricing in the worker. The rest of the note was not re-read."
+  details: "Seat routes with no saved key; self-hosted models are not among them."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T20:47:31.986723Z"
+  kind: reread
+  status: pass
+  method: "Read lines 100-300. Checked the admission bullet, the label sentences and 'Seats with no saved credential' against admit, _owner_binding, _frozen_runtime and require_seat_bindings in team_submission.py, team_owner_route in provider_support.py, JobSpec.credential_source in runner.py, and _used_lanes_by_endpoint and _candidate_endpoint_ids in the worker's studio_admission.py. The other sections in that range were read, not checked again."
+  details: "Seats with no saved credential, why self-hosted models are not in yet, the owner_keys label and its mixed-team limit."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T20:48:47.622088Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, gateway seat, job_seat_cred, seat's credential, owner_keys, owner-paid and no saved; the one hit, in task-qa.md, is about saved analyses. Not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T20:48:47.622088Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, gateway seat, job_seat_cred, seat's credential, owner_keys, owner-paid and no saved; the one hit, in task-qa.md, is about saved analyses. Not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T20:48:47.622088Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, gateway seat, job_seat_cred, seat's credential, owner_keys, owner-paid and no saved; the one hit, in task-qa.md, is about saved analyses. Not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T20:48:47.622088Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, gateway seat, job_seat_cred, seat's credential, owner_keys, owner-paid and no saved; the one hit, in task-qa.md, is about saved analyses. Not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T20:48:47.622088Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, gateway seat, job_seat_cred, seat's credential, owner_keys, owner-paid and no saved; the one hit, in task-qa.md, is about saved analyses. Not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T20:48:53.427152Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the custom-benchmarks guide changed. Searched the body for custom-benchmarks and team; no hit names the team-launch paragraph this diff changes. Not re-read."

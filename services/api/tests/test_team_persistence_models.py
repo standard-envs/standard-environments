@@ -30,6 +30,7 @@ _GRADE_STATUSES = frozenset({"complete", "incomplete", "withheld", "errored"})
 
 #: Added to a table of `_MIGRATION` by its own later migration (STA-1073).
 _BINDING_MIGRATION = _MIGRATION.with_name("20261222_job_seat_binding.py")
+_OWNER_PAID_MIGRATION = _MIGRATION.with_name("20261223_owner_paid_team_seats.py")
 _BINDING_CHECK = "ck_job_seat_credentials_binding_is_object"
 
 
@@ -396,6 +397,17 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
     )
 
     module.upgrade()
+    # The seat's key turned nullable later (STA-1072); its migration runs on *scratch*.
+    monkeypatch.setattr(
+        alembic.op,
+        "alter_column",
+        lambda table, name, **kw: (
+            setattr(scratch.tables[table].columns[name], "nullable", kw["nullable"])
+            if table in scratch.tables
+            else None
+        ),
+    )
+    _load_migration(_OWNER_PAID_MIGRATION).upgrade()
     assert created_tables == [
         "run_group_team_target_seats",
         "job_team_lineups",
@@ -554,3 +566,41 @@ def test_the_binding_migration_matches_the_orm_and_scans_without_a_lock(
     steps.clear()
     module.downgrade()
     assert steps == [("drop", _BINDING_CHECK), ("drop", "binding")]
+
+
+def test_a_seat_with_no_saved_key_can_be_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The columns the migration loosens are the ORM's nullable key columns, and a
+    downgrade tightens the same ones."""
+    from ge_api.db.tables import JobSeatCredential, PluginRunGatewayRoute
+
+    changed: dict[tuple[str, str], bool] = {}
+
+    def alter(table: str, column: str, *, existing_type: Any, nullable: bool) -> None:
+        """Compare the column's type with the ORM's and keep its new nullability."""
+        model = {
+            "job_seat_credentials": JobSeatCredential,
+            "plugin_run_gateway_routes": PluginRunGatewayRoute,
+        }[table]
+        assert isinstance(_table(model).columns[column].type, type(existing_type))
+        changed[table, column] = nullable
+
+    monkeypatch.setattr(alembic.op, "alter_column", alter)
+    module = _load_migration(_OWNER_PAID_MIGRATION)
+    module.upgrade()
+    assert changed == {
+        (model.__tablename__, name): bool(_table(model).columns[name].nullable)
+        for model, names in (
+            (JobSeatCredential, ["credential_id"]),
+            (
+                PluginRunGatewayRoute,
+                ["credential_id", "credential_secret_ref", "catalog_observed_at"],
+            ),
+        )
+        for name in names
+    }
+    assert set(changed.values()) == {True}
+    loosened = set(changed)
+    module.downgrade()
+    assert changed == dict.fromkeys(loosened, False)

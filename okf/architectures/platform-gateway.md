@@ -2087,20 +2087,24 @@ switch is the one way. A provider key, an SE key, and any `api_key`, `api_base` 
 ## Hosted team seat keys
 
 [Hosted team admission](run-submission.md#seat-and-judge-credentials-2026-12-22-sta-1073)
-writes a `plugin_run_gateway_routes` row for each BYOK seat. The reviewed
-combinations are Antigravity with an OpenAI key and Pi with a DeepSeek key.
-Both use the OpenAI-compatible wire. The table also supports Anthropic-compatible
-traffic. Native keys, Gemini, sign-ins, CLI proxies and scripts get no seat route.
+writes a `plugin_run_gateway_routes` row for each seat whose binding's route is
+`byok`: a saved key the gateway serves, or no saved key at all. A seat with none
+([ADR-0082](../adrs/adr-0082-team-credentials.md#seats-with-no-saved-credential))
+runs on the platform's own entry for the model, and never on a self-hosted one. Its
+row has a NULL credential, secret reference and catalog time. Native keys, Gemini,
+sign-ins, CLI proxies and scripts get no seat route.
 
 `role_route_id(job_id, "seat/<seat_name>")` names the virtual key
 (`ge-job-<route_id>`), its vault reference and its served model
 (`ge-seat-<route_id>`). That model maps to the private deployment for the
-credential and upstream model. Each row stores the admitted rates, which can
-be unknown. The submitter pays through the credential bound to that seat.
+credential and upstream model, or to the platform's entry for the model when the
+seat has no saved key. A saved key's row stores the admitted rates, which can be unknown,
+and the submitter pays through that key. A seat with no saved key stores none: the
+worker reads its price at launch with `_resolve_team_route_pricing`.
 
 `JobService.team_gateway_runtimes` locks the job, checks the workflow owner
-and locks the routes for its BYOK bindings. It checks the gateway switch,
-lane reachability, saved key owner, health and secret revision, and matches
+and locks the routes for its BYOK bindings. It checks lane reachability, and
+for a saved key the own-key switch, its owner, health and secret revision. It matches
 the route, aliases, model and protocol to the binding. A missing, ended,
 released or expired route cannot supply a key. A live token loads from the
 vault. A fresh route gets a new key. The method returns each seat's alias

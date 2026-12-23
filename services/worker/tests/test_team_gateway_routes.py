@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -34,6 +35,7 @@ from ge_cli_core.scrubber import Scrubber, scrub_materials
 from ge_core.gcp_batch.manifest import BatchPhase, SecretPayload
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.models.market import CredentialSource, is_delivery_eligible
+from ge_core.ports.model_gateway import ModelPrice
 from ge_core.ports.runner import RunStatus, TeamExecutionDescriptor
 from ge_core.run_plugins import DEFAULT_ROLE, JUDGE_ROLE, role_route_id
 from ge_core.runner_images import RunnerPreparationFailed
@@ -129,6 +131,48 @@ class Attempt:
                 output_cost_per_token=4e-6,
                 request_cost_known=True,
                 catalog_observed_at=datetime.now(UTC),
+            )
+        )
+
+    def owner_paid(self, name: str, model: str, **binding: Any) -> None:
+        """Store a Pi seat the platform's gateway serves with no saved key, as a launch
+        writes it."""
+        provider = CredentialProvider(model.partition("/")[0])
+        role = f"seat/{name}"
+        route_id = uuid5(self.job.job_id, role)
+        self.grants.append(
+            JobSeatCredential(
+                job_id=self.job.job_id,
+                seat_name=name,
+                credential_id=None,
+                binding={
+                    "provider": provider.value,
+                    "kind": None,
+                    "route": "byok",
+                    "protocol": "chat_completions",
+                    "harness": "pi",
+                    "version": "1.10.0",
+                    "model": model,
+                    "effort": None,
+                    **binding,
+                },
+            )
+        )
+        self.routes.append(
+            PluginRunGatewayRoute(
+                run_id=self.job.job_id,
+                role=role,
+                route_id=route_id,
+                gateway_id=self.gateway.gateway_id,
+                key_alias=f"ge-job-{route_id}",
+                model=model,
+                cli_model=f"ge-seat-{route_id}",
+                protocol="openai_compatible",
+                secret_ref=self.gateway.secret_ref(route_id),
+                provider=provider,
+                upstream_model=model,
+                deployment_alias=model,
+                request_cost_known=False,
             )
         )
 
@@ -439,12 +483,123 @@ async def test_pause_allows_fresh_mint_after_old_keys_expire(
     assert len(attempt.gateway.prepared) == 5
 
 
+OWNER_MODEL = "openrouter/inclusionai/ling-3.0-flash"
+#: A Codex sign-in's binding, where it differs from a gateway key's.
+LOGIN = {
+    "provider": "openai",
+    "kind": "oauth_subscription",
+    "route": "login",
+    "protocol": "responses",
+    "harness": "codex",
+    "version": "0.178.0",
+    "model": "gpt-6-luna",
+}
+DEEPSEEK_MODEL = "deepseek/deepseek-v4-flash"
+
+
+def _only_owner_paid(attempt: Attempt) -> None:
+    """Leave *attempt* two seats on two providers' models, neither on a saved key."""
+    attempt.grants.clear()
+    attempt.routes.clear()
+    attempt.owner_paid("open", OWNER_MODEL)
+    attempt.owner_paid("deep", DEEPSEEK_MODEL)
+    now = datetime.now(UTC)
+    listed = [
+        SimpleNamespace(
+            provider_model_id=model.partition("/")[2],
+            harbor_model_name=model,
+            price=ModelPrice(Decimal(cost) / 10**6, Decimal(cost + 2) / 10**6, now),
+        )
+        for model, cost in ((OWNER_MODEL, 3), (DEEPSEEK_MODEL, 1))
+    ]
+    attempt.service._model_catalogs = SimpleNamespace(
+        catalog=AsyncMock(return_value=SimpleNamespace(models=listed))
+    )
+
+
+async def test_an_owner_paid_seat_mints_on_the_gateways_own_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No saved key is read or registered, so its switch being off stops nothing, and
+    each key names the entry an ordinary run's names at today's price."""
+    attempt = Attempt(monkeypatch)
+    _only_owner_paid(attempt)
+    attempt.service._services.settings.cheaperinference_byok_enabled = False
+    first = await attempt.activate()
+    assert await attempt.activate() == first
+    assert [
+        (request.job_id, request.user_id, request.deployment_alias)
+        for request in attempt.gateway.prepared
+    ] == [
+        (uuid5(attempt.job.job_id, "seat/open"), "alice", OWNER_MODEL),
+        (uuid5(attempt.job.job_id, "seat/deep"), "alice", DEEPSEEK_MODEL),
+    ]
+    assert {name: runtime.model_pricing for name, (_, runtime) in first.items()} == {
+        "open": {"input": 3, "output": 5},
+        "deep": {"input": 1, "output": 3},
+    }
+    attempt.register.assert_not_awaited()
+    attempt.service._services.secrets.get.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "column, value",
+    [
+        ("credential_id", UUID(int=1)),
+        ("model", "openrouter/other"),
+        ("upstream_model", "openrouter/other"),
+        ("deployment_alias", "openrouter/other"),
+        ("provider", CredentialProvider.DEEPSEEK),
+        ("protocol", "anthropic_compatible"),
+        ("cli_model", "ge-seat-other"),
+    ],
+)
+async def test_an_owner_paid_route_that_is_not_its_seats_does_not_mint(
+    monkeypatch: pytest.MonkeyPatch, column: str, value: Any
+) -> None:
+    """The seat's frozen binding decides what the owner's keys are spent on."""
+    attempt = Attempt(monkeypatch)
+    _only_owner_paid(attempt)
+    setattr(attempt.routes[0], column, value)
+    with pytest.raises(plugin_runs.PluginRunUnavailable):
+        await attempt.activate()
+    assert attempt.gateway.prepared == []
+
+
+async def test_a_saved_keys_seat_never_mints_on_the_owners_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A binding frozen on a user's key stops the seat when its row names no key, even
+    beside a route that otherwise fits the owner's."""
+    attempt = Attempt(monkeypatch)
+    _only_owner_paid(attempt)
+    attempt.grants[0].binding = {**(attempt.grants[0].binding or {}), "kind": "api_key"}
+    with pytest.raises(plugin_runs.PluginRunUnavailable):
+        await attempt.activate()
+    assert attempt.gateway.prepared == []
+
+
+async def test_a_failed_launch_releases_an_owner_paid_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The key minted before a later seat fails is revoked, as a saved key's is."""
+    attempt = Attempt(monkeypatch)
+    _only_owner_paid(attempt)
+    attempt.routes[1].model = "deepseek/other"
+    with pytest.raises(plugin_runs.PluginRunUnavailable):
+        await attempt.activate()
+    first = uuid5(attempt.job.job_id, "seat/open")
+    assert [route.job_id for route in attempt.gateway.released] == [first]
+
+
 class Launch(Attempt):
     """Capture a typed team launch at the worker's runner boundary."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Leave credential resolution and activation real and isolate external I/O."""
         super().__init__(monkeypatch)
+        #: The saved keys the sign-in refresh asked for.
+        self.looked_up: set[UUID] = set()
         #: What the release catalog recorded for a picked version.
         self.artifact: dict[str, Any] | None = None
         self.job.kind = "harbor_run"
@@ -525,7 +680,10 @@ class Launch(Attempt):
         if kind is JobTeamSeat:
             return self.seats
         if kind is UserCredential:
-            return self.keys
+            self.looked_up = set(
+                next(iter(statement.whereclause.get_children())).right.value
+            )
+            return [key for key in self.keys if key.credential_id in self.looked_up]
         return super().rows(statement)
 
     def credential(self, statement: Any) -> Any:
@@ -637,6 +795,78 @@ async def test_launch_delivers_minted_seats_without_a_shared_key(
     )
     assert source is CredentialSource.BYO_API_KEY
     assert is_delivery_eligible(source)
+
+
+def _seat_rows(attempt: Launch, *names: str) -> None:
+    """Give the named owner-paid grants their roster rows and members."""
+    bindings = {grant.seat_name: grant.binding or {} for grant in attempt.grants}
+    attempt.seats = [seat for seat in attempt.seats if seat.seat_name in bindings]
+    attempt.seats += [
+        JobTeamSeat(
+            job_id=attempt.job.job_id,
+            seat_name=name,
+            cli="pi",
+            model=bindings[name]["model"],
+            gateway="litellm",
+            options={},
+            is_scripted=False,
+        )
+        for name in names
+    ]
+    attempt.lineup.n_seats = len(attempt.seats)
+    attempt.lineup.effective_team["members"] = [
+        {"name": seat.seat_name, "cli": seat.cli, "model": seat.model}
+        for seat in attempt.seats
+    ]
+
+
+@pytest.mark.parametrize(
+    "user, source",
+    [
+        (None, CredentialSource.OWNER_KEYS),
+        ("key", CredentialSource.BYO_API_KEY),
+        ("login", CredentialSource.BYO_OAUTH),
+    ],
+    ids=["owner only", "with a key", "with a sign-in"],
+)
+async def test_a_launch_delivers_owner_paid_seats_and_names_who_pays(
+    monkeypatch: pytest.MonkeyPatch, user: str | None, source: CredentialSource
+) -> None:
+    """The job is the owner's only when they pay for every model seat. A user's seat
+    beside them is looked up for refresh and hidden from the log, and only it is."""
+    attempt = Launch(monkeypatch)
+    user_seats, user_routes = attempt.grants[:1], attempt.routes[:1]
+    _only_owner_paid(attempt)
+    if user == "key":
+        attempt.grants += user_seats
+        attempt.routes += user_routes
+    _seat_rows(attempt, "open", "deep")
+    if user == "login":
+        binding = {**(user_seats[0].binding or {}), **LOGIN}
+        attempt.seat(1, "a", binding)
+        attempt.keys = attempt.keys[-1:]
+        members = attempt.lineup.effective_team["members"]
+        members.append({"name": "a", "cli": "codex", "model": LOGIN["model"]})
+    refresh = AsyncMock(return_value={})
+    monkeypatch.setattr("ge_worker.service.refresh_due_sign_ins", refresh)
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch()
+    spec = attempt.runner.submit.await_args.args[0]
+    seats = spec.team_roles.seats
+    assert set(seats) == {"open", "deep"} | ({"a"} if user else set())
+    for name, model in (("open", OWNER_MODEL), ("deep", DEEPSEEK_MODEL)):
+        seat = seats[name]
+        assert seat.credential is None
+        assert (
+            seat.gateway_runtime.key
+            == f"sk-{uuid5(attempt.job.job_id, 'seat/' + name)}"
+        )
+        assert seat.binding.allowed_model == model.partition("/")[2]
+    assert spec.credential_source is attempt.job.credential_source is source
+    injected = attempt.service._capture_log_redaction_context.await_args.args[-1]
+    assert injected == attempt.looked_up == ({UUID(int=1)} if user else set())
+    refreshed = [call.args[2] for call in refresh.await_args_list]
+    assert refreshed == ([{UUID(int=1): "alice"}] if user == "login" else [])
 
 
 async def test_openai_gateway_seat_keeps_client_model_and_lane_root(

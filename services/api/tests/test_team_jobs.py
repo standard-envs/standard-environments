@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
+from test_harness_route_matrix import registry_view  # noqa: F401
 from test_team_run_groups import (
     ALICE,
     GRID,
@@ -116,6 +117,7 @@ class Launch:
         )
         self.catalogs: Any = SimpleNamespace(provider_for_harness=lambda _name: None)
         self.preflight = AsyncMock()
+        self.registry: Any = MagicMock()
         self.services: Any = SimpleNamespace(
             settings=SimpleNamespace(
                 harness_versions_enabled=False,
@@ -176,7 +178,7 @@ class Launch:
                 job_blended_usd_per_million_tokens=2.0,
             ),
             catalogs=self.catalogs,
-            harness_registry=MagicMock(),
+            harness_registry=self.registry,
             body=body,
             image_publisher=MagicMock(),
             image_liveness=MagicMock(),
@@ -719,7 +721,7 @@ def test_a_seat_keeps_its_tier_where_its_command_can_pass_it(
     member = {"name": "a", "cli": "x", "command": command}
     member |= {"model": model, "reasoning": reasoning}
     frozen = team_submission._frozen_runtime(
-        member, {"model": granted, "effort": "high"}
+        member, {"kind": "api_key", "model": granted, "effort": "high"}
     )
     assert (frozen["model"], frozen["reasoning"]) == runs
 
@@ -1571,3 +1573,180 @@ async def test_installed_slot_freezes_archive(
     launch.ceiling.reset_mock()
     assert await launch.submit(_body()) is job
     launch.ceiling.assert_not_awaited()
+
+
+OWNER_MODEL = "openrouter/inclusionai/ling-3.0-flash"
+
+
+@pytest.fixture
+def owner_launch(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    relist: Callable[[str], None],
+    registry_view: Any,  # noqa: F811
+) -> Launch:
+    """The owner launches, on a gateway whose harness runs are all proven, with the
+    switch for saved keys on the gateway off."""
+    owner = Principal(user_id="alice", role=Role.ADMIN)
+    monkeypatch.setattr(sys.modules[__name__], "ALICE", owner)
+    launch.registry = replace(
+        registry_view,
+        rows=tuple(
+            replace(row, gateway_smoke_proven=True, self_hosted_smoke_proven=True)
+            for row in registry_view.rows
+        ),
+    )
+    launch.services.model_gateway = None
+    launch.services.gateway_route_lifecycle = SimpleNamespace(
+        gateway_id="gateway", secret_ref=lambda route_id: f"vault/{route_id}"
+    )
+    monkeypatch.setattr(jobs_service, "get_settings", lambda: launch.services.settings)
+    return launch
+
+
+def _owner_seats(model: str = OWNER_MODEL, harness: str = "codex") -> dict[str, Any]:
+    """A lead on the platform's gateway, beside two workers on their own sign-in."""
+    lead = {"harness": harness, "provider_model_id": model, "gateway": "litellm"}
+    return {"seats": {"lead": lead, **WORKERS}}
+
+
+async def test_an_owner_paid_seat_freezes_its_binding_and_route(
+    owner_launch: Launch,
+) -> None:
+    """The seat names no key, and its route names the gateway entry that serves the
+    model."""
+    job = await owner_launch.submit(_body(_owner_seats()))
+    [grant] = [
+        row
+        for row in owner_launch.session.of(JobSeatCredential)
+        if row.seat_name == "lead"
+    ]
+    assert grant.credential_id is None
+    assert grant.binding == {
+        "provider": "openrouter",
+        "kind": None,
+        "route": "byok",
+        "protocol": "responses",
+        "harness": "codex",
+        "version": "9.9.9",
+        "model": OWNER_MODEL,
+        "effort": None,
+    }
+    [route] = owner_launch.session.of(PluginRunGatewayRoute)
+    assert (route.run_id, route.role) == (job.job_id, "seat/lead")
+    assert (route.credential_id, route.credential_secret_ref) == (None, None)
+    assert (route.model, route.upstream_model) == (OWNER_MODEL, OWNER_MODEL)
+    assert route.deployment_alias == OWNER_MODEL
+    assert route.provider.value == "openrouter"
+    [seat] = [s for s in owner_launch.session.of(JobTeamSeat) if s.seat_name == "lead"]
+    assert (seat.model, seat.gateway) == (OWNER_MODEL, "litellm")
+    [lineup] = owner_launch.session.of(JobTeamLineup)
+    members = {m["name"]: m["model"] for m in lineup.effective_team["members"]}
+    assert members["lead"] == OWNER_MODEL
+
+
+async def test_a_self_hosted_seat_with_no_key_is_refused(owner_launch: Launch) -> None:
+    """The worker would neither load the model nor count its lanes for a team, so even
+    the owner is refused before a row is written."""
+    with pytest.raises(HTTPException, match="seat 'lead': .*needs a saved credential"):
+        await owner_launch.submit(_body(_owner_seats(SELF_HOSTED)))
+    assert owner_launch.session.rows == []
+
+
+async def test_only_the_owner_launches_a_seat_on_their_keys(
+    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
+) -> None:
+    """A dev, who operates as an admin, is refused the owner's keys."""
+    other = Principal(user_id="alice", role=Role.DEV)
+    monkeypatch.setattr(sys.modules[__name__], "ALICE", other)
+    with pytest.raises(HTTPException, match="seat 'lead': .*the owner's own"):
+        await owner_launch.submit(_body(_owner_seats()))
+    assert owner_launch.session.rows == []
+
+
+async def test_an_owner_paid_seat_replays_and_retries_as_launched(
+    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
+) -> None:
+    """The same launch answers with its job, and a retry freezes a new route on the
+    same entry with every seat unchanged."""
+    body = _body(_owner_seats())
+    source = await owner_launch.submit(body)
+    [old] = owner_launch.session.of(PluginRunGatewayRoute)
+    session = _retried(monkeypatch, owner_launch, source)
+    new = await _retry(owner_launch, session, source)
+    for kind in (JobTeamSeat, JobSeatCredential):
+        assert [_columns(row, "job_id") for row in session.of(kind)] == [
+            _columns(row, "job_id") for row in owner_launch.session.of(kind)
+        ]
+    [route] = session.of(PluginRunGatewayRoute)
+    assert route.run_id == new.job_id
+    assert route.cli_model != old.cli_model
+    assert (route.credential_id, route.deployment_alias) == (None, OWNER_MODEL)
+    source.status = RunStatus.PENDING
+    _replay(owner_launch, source)
+    assert await owner_launch.submit(body) is source
+
+
+async def test_a_retry_on_the_owners_keys_needs_the_owner(
+    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
+) -> None:
+    """Whoever presses Retry spends, so another person's retry is refused."""
+    source = await owner_launch.submit(_body(_owner_seats()))
+    session = _retried(monkeypatch, owner_launch, source)
+    other = Principal(user_id="alice", role=Role.DEV)
+    monkeypatch.setattr(sys.modules[__name__], "ALICE", other)
+    with pytest.raises(HTTPException, match="the owner's own") as refused:
+        await _retry(owner_launch, session, source)
+    assert refused.value.status_code == 409
+    assert session.rows == []
+
+
+async def test_a_model_typed_like_a_self_hosted_one_still_needs_the_owner(
+    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
+) -> None:
+    """OpenRouter serves a typed `self-hosted/x`, so the seat stores the model its keys
+    are spent on, and another person's retry is refused."""
+    source = await owner_launch.submit(_body(_owner_seats("self-hosted/x")))
+    [seat] = [s for s in owner_launch.session.of(JobTeamSeat) if s.seat_name == "lead"]
+    assert seat.model == "openrouter/self-hosted/x"
+    session = _retried(monkeypatch, owner_launch, source)
+    other = Principal(user_id="alice", role=Role.DEV)
+    monkeypatch.setattr(sys.modules[__name__], "ALICE", other)
+    with pytest.raises(HTTPException, match="the owner's own"):
+        await _retry(owner_launch, session, source)
+    assert session.rows == []
+
+
+@pytest.mark.parametrize("gone", ["revoked", "row deleted", "key cleared"])
+async def test_a_seat_whose_key_was_deleted_never_moves_to_the_owners_keys(
+    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch, gone: str
+) -> None:
+    """Even the owner's retry is refused when a gateway seat's saved key is gone, by
+    whichever trace the deletion left."""
+    owner = Principal(user_id="alice", role=Role.ADMIN)
+    monkeypatch.setattr(sys.modules[__name__], "ALICE", owner)
+    source = await pi_launch.submit(_body())
+    pi_launch.services.model_gateway = None
+    session = _retried(monkeypatch, pi_launch, source)
+    rows = pi_launch.session.rows
+    [grant] = [
+        r for r in pi_launch.session.of(JobSeatCredential) if r.seat_name == "worker-1"
+    ]
+    [seat] = [r for r in pi_launch.session.of(JobTeamSeat) if r.seat_name == "worker-1"]
+    seat.gateway = "litellm"
+    if gone == "revoked":
+
+        async def reresolve(*_: Any, bindings: Any, **__: Any) -> None:
+            """Refuse the worker's key, as its revoked row does."""
+            if any(key == WORKER_KEY for _, key in bindings):
+                raise CredentialUnusable("agent credential is revoked")
+
+        monkeypatch.setattr(team_submission, "reresolve_for_retry", reresolve)
+    elif gone == "row deleted":
+        rows.remove(grant)
+    else:
+        grant.credential_id = None
+    with pytest.raises(HTTPException, match="seat 'worker-1'") as refused:
+        await _retry(pi_launch, session, source)
+    assert refused.value.status_code == 409
+    assert session.rows == []

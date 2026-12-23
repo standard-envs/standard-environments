@@ -118,6 +118,7 @@ from ge_core.harbor.provider_support import (
     resolve_team_seat,
     seat_harness,
     team_cli_route,
+    team_owner_route,
 )
 from ge_core.harbor.team_contract import authored_workflow, effective_contract
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialRole
@@ -164,8 +165,8 @@ class TeamTargetSeat:
         )
 
 
-#: A seat's saved key and the binding it was admitted with.
-SeatGrant = tuple[UUID, dict[str, Any] | None]
+#: A model seat's saved key, or None on the platform's gateway, and its binding.
+SeatGrant = tuple[UUID | None, dict[str, Any] | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -474,11 +475,10 @@ class TeamLaunch:
     def seat_gateway(self) -> SeatGateway:
         """Use the launch's gateway switch and reuse its catalog listings."""
         return SeatGateway(
-            self.services.gateway_route_lifecycle
-            if self.services.settings.cheaperinference_byok_enabled
-            else None,
+            self.services.gateway_route_lifecycle,
             self.catalogs,
             self.admission,
+            own_keys=self.services.settings.cheaperinference_byok_enabled,
         )
 
     async def _own_key(
@@ -564,6 +564,31 @@ class TeamLaunch:
             raise JobSubmissionRefused(OWNER_KEYS_SPEND_REFUSAL)
         return model
 
+    async def _owner_binding(
+        self, seat: TeamTargetSeat, choice: SeatTarget, versions: Mapping[str, str]
+    ) -> dict[str, Any]:
+        """What *seat* runs on the platform's gateway: `_seat_binding`'s record with no
+        kind of saved key."""
+        if choice.compaction is not None:
+            raise JobSubmissionRefused("unsupported team seat option")
+        model = await self._gateway_model(seat, own_key=False)
+        try:
+            route = team_owner_route(seat.cli, model)
+        except ValueError as exc:
+            raise JobSubmissionRefused(str(exc)) from exc
+        provider = route.catalog_provider.credential_provider
+        assert provider is not None
+        return {
+            "provider": provider.value,
+            "kind": None,
+            "route": route.mode,
+            "protocol": route.protocol,
+            "harness": route.harness,
+            "version": versions.get(route.harness) or self.versions.get(route.harness),
+            "model": model,
+            "effort": seat.reasoning,
+        }
+
     async def _catalog_options(
         self, seat: TeamTargetSeat, selected: dict[CredentialRole, Any]
     ) -> dict[str, Any]:
@@ -636,19 +661,30 @@ class TeamLaunch:
             choice = choices.get(seat.seat_name)
             try:
                 selected = await self._own_key(seat, launch)
+                own = selected.get(CredentialRole.AGENT)
                 options = (
                     await self._catalog_options(seat, selected)
                     if isinstance(choice, SeatTarget)
                     else {}
                 )
-                binding = await _seat_binding(
-                    self.session,
-                    self.catalogs,
-                    seat,
-                    selected.get(CredentialRole.AGENT),
-                    versions=launch.harness_versions,
-                    frozen=self.versions if isinstance(choice, SeatTarget) else None,
-                    selection=choice,
+                binding = (
+                    await self._owner_binding(seat, choice, launch.harness_versions)
+                    if isinstance(choice, SeatTarget)
+                    and seat.gateway
+                    and own is None
+                    # Not yet: the worker loads and counts self-hosted models by job.
+                    and not is_self_hosted_alias(seat.model or "")
+                    else await _seat_binding(
+                        self.session,
+                        self.catalogs,
+                        seat,
+                        own,
+                        versions=launch.harness_versions,
+                        frozen=self.versions
+                        if isinstance(choice, SeatTarget)
+                        else None,
+                        selection=choice,
+                    )
                 )
             except (
                 JobSubmissionRefused,
@@ -657,7 +693,7 @@ class TeamLaunch:
             ) as exc:
                 raise RunGroupRefused(f"seat {seat.seat_name!r}: {exc}") from exc
             admitted[key] = {"options": options, "binding": binding}
-            if own := selected.get(CredentialRole.AGENT):
+            if own is not None:
                 admitted[key]["credential_id"] = own.credential_id
             if isinstance(choice, SeatTarget) and binding is not None:
                 admitted[key]["harness_version"] = binding["version"]
@@ -675,10 +711,15 @@ def _frozen_runtime(
 ) -> dict[str, Any]:
     """The model and effort *member* runs as admitted. A tier in its model's name moves
     to its effort, unless its own command line has no other place for one."""
-    effort = (binding or {}).get("effort")
-    if binding is None or effort is None:
+    if binding is None:
         return {}
-    model = member["model"]
+    model, effort = member["model"], binding["effort"]
+    if binding["kind"] is None:
+        # As on an ordinary run, the model the gateway serves; a retry reads this name
+        # to tell whose keys pay.
+        return {"model": binding["model"], "reasoning": effort}
+    if effort is None:
+        return {}
     if not member.get("command") or command_inputs(dict(member))[1]:
         base = model.replace("{reasoning}", effort).removesuffix(f"-{effort}")
         if base.rpartition("/")[2] == binding["model"].rpartition("/")[2]:
@@ -731,10 +772,12 @@ async def hold_seat_keys(
     named = {
         key: name
         for name, (key, binding) in grants
+        if key is not None
         # Review finding (hold sign-in and native seats too) shown invalid: revoke
         # reads gateway routes, and those seats freeze none. A native login is checked
         # at launch by design, as in `submit_task_job`.
-        if binding and binding.get("route") == "byok"
+        and binding
+        and binding.get("route") == "byok"
     }
     for credential_id in sorted(named):
         await lock_credential_admission_scope(session, credential_id=credential_id)
@@ -828,11 +871,11 @@ async def _write_team_jobs(
 
 
 def _seat_grants(target: TeamTarget) -> dict[str, SeatGrant]:
-    """Seat name -> its saved key and binding, for the seats that name a key."""
+    """Seat name -> its saved key, if any, and binding, for every model seat."""
     return {
         seat.seat_name: (seat.credential_id, seat.binding)
         for seat in target.seats
-        if seat.credential_id is not None
+        if seat.binding is not None
     }
 
 
@@ -1184,7 +1227,8 @@ async def _job_seats(session: AsyncSession, job_id: UUID) -> list[JobTeamSeat]:
 
 
 async def _job_seat_grants(session: AsyncSession, job_id: UUID) -> dict[str, SeatGrant]:
-    """Seat name -> the saved key and binding a stored job runs it on, in seat order."""
+    """Seat name -> the saved key, if any, and binding a stored job runs it on, in seat
+    order."""
     rows = await session.scalars(
         sa.select(JobSeatCredential)
         .where(JobSeatCredential.job_id == job_id)
@@ -1233,8 +1277,13 @@ async def require_seat_bindings(
         name = seat.seat_name
         key_id, frozen = grants.get(name, (None, None))
         try:
-            if key_id != keys.get(name):
+            paid_by_key = frozen is not None and frozen["kind"] is not None
+            if key_id != keys.get(name) or (key_id is None and paid_by_key):
                 raise JobSubmissionRefused("its original credential is gone")
+            if key_id is None and frozen is not None:
+                # The platform paid, so no key's list is read again, as on an ordinary
+                # retry; a seat with no stored grant never gets here.
+                continue
             key = await session.get(UserCredential, key_id) if key_id else None
             versions = {frozen["harness"]: frozen["version"]} if frozen else {}
             binding = await _seat_binding(
@@ -1262,7 +1311,7 @@ async def require_retry_seats(
     """Refuse an ungrouped team job's retry unless every seat still runs as launched.
     A deleted key is only revoked, so its row still names the seat it refuses."""
     grants = await _job_seat_grants(session, source_id)
-    keys = {name: key for name, (key, _) in grants.items()}
+    keys = {name: key for name, (key, _) in grants.items() if key is not None}
     # Team seats have no shared agent route. Check owner spend for each seat.
     if not may_spend_owner_keys and any(
         seat.gateway
@@ -1316,7 +1365,7 @@ async def clone_team(
             for name, grant in (await _job_seat_grants(session, source_id)).items()
         },
         SeatGateway(
-            lifecycle if _own_key_routing(lifecycle) else None, catalogs, admission
+            lifecycle, catalogs, admission, own_keys=_own_key_routing(lifecycle)
         ),
         refusal=refusal,
     )
