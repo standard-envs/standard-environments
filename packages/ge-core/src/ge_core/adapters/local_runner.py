@@ -95,12 +95,13 @@ from ge_core.harbor.evidence import (
     gc_plugin_state_pass,
 )
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
-from ge_core.harbor.harness_hosts import run_hosts
+from ge_core.harbor.harness_hosts import INSTALLER_HOSTS, run_hosts
 from ge_core.harbor.harness_releases import (
     admits_release_digests,
     harness_release,
     pinned_version,
 )
+from ge_core.harbor.host_companions import with_companions
 from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_options
 from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
@@ -150,7 +151,14 @@ from ge_core.ports.gateway_route import (
     GatewayProtocol,
     gateway_protocol_definition,
 )
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.ports.runner import (
+    JobSpec,
+    RunHandle,
+    RunStatus,
+    RuntimeState,
+    TeamRolePayload,
+    TeamSeatPayload,
+)
 
 if TYPE_CHECKING:
     from ge_core.gcp_batch.operator_exec import OperatorLaunch
@@ -184,9 +192,42 @@ _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
 _SERVICE_CHANNEL_FILE = "service-channel.json"
 _TEAM_GATEWAY_FILE = "team-gateway.json"
+_TEAM_SEATS_FILE = "team-seats.json"
+#: The class that runs a whole team in one task, and the variable naming its file.
+_TEAM_CLASS = "team_harness.harbor:PlainTeam"
+_TEAM_SEATS_ENV = "TEAM_SEATS_FILE"
 
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 _RUNTIME_STATE_FILE = "runtime.json"
+
+
+def _seat_route(seat: TeamSeatPayload) -> tuple[str | None, str | None]:
+    """The key and address of an agent behind our gateway or a CLI proxy; neither for
+    one that signs in to its provider itself."""
+    if seat.gateway_runtime is not None:
+        return seat.gateway_runtime.key, seat.gateway_runtime.base_url
+    material = seat.credential
+    if material is None or material.proxy_url is None:
+        return None, None
+    return material.env[material.proxy_key_env or ""], material.proxy_url
+
+
+def _filled(node: Any, values: Mapping[str, str]) -> Any:
+    """*node* with each blank replaced in every string, at any depth."""
+    if isinstance(node, str):
+        for blank, value in values.items():
+            node = node.replace(blank, value)
+        return node
+    if isinstance(node, dict):
+        return {_filled(k, values): _filled(v, values) for k, v in node.items()}
+    return [_filled(v, values) for v in node] if isinstance(node, list) else node
+
+
+def _without_nulls(node: Any) -> Any:
+    """*node* without its null fields: task.toml, whose form this is, has none."""
+    if isinstance(node, dict):
+        return {k: _without_nulls(v) for k, v in node.items() if v is not None}
+    return [_without_nulls(v) for v in node] if isinstance(node, list) else node
 
 
 def _runner_state_event(job_dir: Path, path: Path) -> bool:
@@ -738,6 +779,11 @@ class LocalHarborRunner:
                 raise UnsafeModelRoute("User-supplied agent imports are not permitted")
             if agent["name"] == TEAM_AGENT_NAME:
                 agent["import_path"] = team_agent_import_path(agent.get("kwargs"))
+            elif spec.plain_team is not None:
+                seats_file = self.job_dir(spec.job_id) / _SECRETS_SUBDIR
+                seats_file = (seats_file / _TEAM_SEATS_FILE).resolve()
+                agent["import_path"] = _TEAM_CLASS
+                agent["env"] = {_TEAM_SEATS_ENV: str(seats_file)}
             else:
                 binding = custom_agent_binding(agent["name"])
                 if binding is not None:
@@ -791,8 +837,19 @@ class LocalHarborRunner:
             *([spec.gateway_runtime.base_url] if spec.gateway_runtime else []),
             *([spec.model_route.runtime.base_url] if spec.model_route else []),
         )
+        if spec.plain_team is not None:
+            # The hub is installed in the task too, whatever its agents install.
+            setup_hosts.extend(with_companions(INSTALLER_HOSTS))
+            for seat in spec.plain_team.seats.values():
+                assert seat.run is not None
+                setup_hosts.extend(seat.run.setup_hosts)
+                model_hosts.update(seat.run.extra_allowed_hosts)
+                if host := urlparse(_seat_route(seat)[1] or "").hostname:
+                    model_hosts.add(host)
+            [team] = agents
+            team["extra_allowed_hosts"] = sorted(model_hosts)
         for agent in agents:
-            if agent["name"] in {"oracle", "nop"}:
+            if agent["name"] in {"oracle", "nop"} or spec.plain_team is not None:
                 continue
             host_agent = (
                 team_inner_harness(agent)
@@ -1214,7 +1271,11 @@ class LocalHarborRunner:
         if spec.credential is not None:
             agent_env = spec.credential.apply({} if spec.gateway_runtime else agent_env)
             agent_unset = spec.credential.unset
-            agent_env = self._materialise_agent_credential_files(agent_env, job_dir)
+            agent_env = self._materialise_agent_credential_files(
+                agent_env, job_dir / _SECRETS_SUBDIR
+            )
+        if spec.plain_team is not None:
+            self._write_team_seats(spec.plain_team, job_dir)
         entries = spec.harbor_job_config.get("agents") or []
         material = spec.credential
         if (
@@ -1409,7 +1470,7 @@ class LocalHarborRunner:
         return next(iter(channels)), next(iter(models))
 
     def _materialise_agent_credential_files(
-        self, env: dict[str, str], job_dir: Path
+        self, env: dict[str, str], secrets_dir: Path
     ) -> dict[str, str]:
         """Write files required by an agent-side credential.
 
@@ -1450,7 +1511,6 @@ class LocalHarborRunner:
             blob = env.get(credential_file.blob_env)
             if not blob:
                 continue
-            secrets_dir = job_dir / _SECRETS_SUBDIR
             secrets_dir.mkdir(parents=True, exist_ok=True)
             os.chmod(secrets_dir, 0o700)  # mkdir's mode is masked by the umask
             path = secrets_dir / credential_file.filename
@@ -1464,6 +1524,37 @@ class LocalHarborRunner:
                 composed.pop(name, None)
             composed[credential_file.path_env] = str(path)
         return composed
+
+    def _write_team_seats(self, roles: TeamRolePayload, job_dir: Path) -> None:
+        """Write the `0600` file a plain team's class reads: the roster, and for each
+        agent with a model the entry an ordinary run of its pick gives Harbor."""
+        secrets_dir = job_dir / _SECRETS_SUBDIR
+        secrets_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(secrets_dir, 0o700)
+        seats = {}
+        for index, (name, seat) in enumerate(roles.seats.items()):
+            assert seat.run is not None
+            key, base_url = _seat_route(seat)
+            env: dict[str, str] = {}
+            if seat.credential is not None and base_url is None:
+                # Two sign-ins of one CLI share a file name, so each has a folder.
+                env = self._materialise_agent_credential_files(
+                    seat.credential.apply({}), secrets_dir / f"seat-{index}"
+                )
+            entry = {"kwargs": seat.run.kwargs, "env": seat.run.env}
+            if base_url is not None:
+                entry = _filled(entry, {"{base_url}": base_url, "{key}": key or ""})
+            seats[name] = {
+                "picked": seat.picked,
+                "name": seat.run.name,
+                "model_name": seat.run.model_name,
+                "kwargs": entry["kwargs"],
+                "env": {**env, **entry["env"]},
+            }
+        self._write_private_file(
+            secrets_dir / _TEAM_SEATS_FILE,
+            json.dumps({"team": _without_nulls(roles.roster), "seats": seats}).encode(),
+        )
 
     def _write_team_gateway_file(
         self,
@@ -1695,7 +1786,8 @@ class LocalHarborRunner:
         # contributor-controlled job fields. Neither resolution input comes
         # from `spec`, and later ambient PATH changes cannot alter this runner.
         if self._operator is None and (
-            spec.team_execution is not None or spec.team_roles is not None
+            spec.team_execution is not None
+            or (spec.team_roles is not None and spec.plain_team is None)
         ):
             raise UnsafeModelRoute("hosted team execution requires an operator")
         harbor_bin, _ = self._runtime()

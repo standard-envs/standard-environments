@@ -36,6 +36,10 @@ REQUIREMENTS_EXPORT_ARGS: tuple[str, ...] = (
 )
 
 
+#: The package that runs a team inside its task; a release that carries it runs teams.
+TEAM_WHEEL = "team_harness"
+
+
 class CodeBundleUnavailable(RuntimeError):
     """This process cannot build the wheels a batch VM would install."""
 
@@ -215,6 +219,11 @@ class RunnerCode:
         self._wheels = wheels
         self._shipped: set[tuple[str, str]] = set()
         self._lock = asyncio.Lock()
+
+    async def carries(self, package: str) -> bool:
+        """Whether the VM of a job from this release gets *package*'s wheel."""
+        wheels = await asyncio.to_thread(self._wheels)
+        return any(wheel.filename.startswith(f"{package}-") for wheel in wheels)
 
     async def env(self, storage: ObjectStorage, store_url: str) -> dict[str, str]:
         async with self._lock:

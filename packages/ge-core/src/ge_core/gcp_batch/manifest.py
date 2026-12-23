@@ -292,12 +292,18 @@ class SecretPayload(BaseModel):
         roles = self.team_roles
         if roles is None and team is None:
             return
+        # A plain team has no public descriptor: its roster travels with its grants.
         if (
             roles is None
-            or team is None
             or roles.job_id != job_id
-            or roles.contract_digest != team.contract_digest
-            or len(roles.seats) > team.seat_count
+            or (team is None) != (roles.roster is not None)
+            or (
+                team is not None
+                and (
+                    roles.contract_digest != team.contract_digest
+                    or len(roles.seats) > team.seat_count
+                )
+            )
             or self.credential is not None
             or self.litellm_key is not None
             or self.gateway_runtime is not None
