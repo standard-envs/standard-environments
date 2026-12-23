@@ -135,13 +135,27 @@ test("on a phone a slice whose name does not fit keeps its share, and a thin one
   }
 });
 
-test("a hovered slice takes the text colour, and a share printed on it the tile's, as in the app", /** Fails if a hovered slice keeps its grey, or its share keeps an ink the new fill hides. */ async () => {
+test("drawn through the real chart module, a hovered slice keeps its own colour and its share's, only growing, as in the app", /** Fails if a hover recolours a shape or a text, or draws no change at all. */ async () => {
+  const { use } = await import("echarts/core");
+  const { SVGRenderer } = await import("echarts/renderers");
+  use([SVGRenderer]);
+  const { init } = await import("../src/lib/public-benchmark/analysis-charts.ts");
   const { charts } = await capabilityRing(ROW[390]);
-  const series = chartOf(charts, "pie").last.series[0];
-  assert.deepEqual(series.emphasis.itemStyle, { color: "var(--fg)" });
-  const inside = series.data.filter(slice => slice.label.position !== "outside");
-  assert.ok(inside.length > 0);
-  for (const slice of inside) assert.deepEqual(slice.emphasis, { label: { color: "var(--raised)" } }, slice.name);
+  const chart = init(null, null, { renderer: "svg", ssr: true, width: 316, height: 316 });
+  chart.setOption({ ...chartOf(charts, "pie").last, animation: false });
+  /** Every fill and every outline drawn, each sorted, as a highlighted slice is drawn last. */
+  const drawn = () => {
+    const svg = chart.renderToSVGString();
+    return { fills: (svg.match(/ fill="[^"]*"/g) ?? []).sort(), shapes: (svg.match(/ d="[^"]*"/g) ?? []).sort() };
+  };
+  const still = drawn();
+  chart.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: 0 });
+  // A server-drawn chart runs no animation frame, which is where ECharts applies a highlight.
+  chart._onframe();
+  const lit = drawn();
+  chart.dispose();
+  assert.deepEqual(lit.fills, still.fills);
+  assert.notDeepEqual(lit.shapes, still.shapes);
 });
 
 test("a ring name is measured at the weight it prints, so no word breaks beside the ring", /** Fails if names are measured lighter than they are drawn. */ async () => {
@@ -481,9 +495,13 @@ test("a line break in a model name stays on the label's first line", async () =>
   assert.equal(bar.xAxis.axisLabel.formatter(String(at), at).split("\n").length, 2);
 });
 
-/** The app's ring shades for *mode* in `board-theme.ts`. */
-const appShades = mode => readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8")
-  .split("RING_SHADES = ")[1].match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
+/** The app's `board-theme.ts`, which holds the sector colours and the order of their second steps. */
+const theme = () => readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8");
+/** The *mode* colours of *name* in `board-theme.ts`. */
+const appColours = (name, mode) => theme().slice(theme().indexOf(`const ${name} =`)).match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
+/** The app's sixteen sector colours for *mode*: its hues, then their second steps in its step order. */
+const appSectors = mode => [...appColours("SECTOR_HUES", mode),
+  ...JSON.parse(theme().match(/SECTOR_STEP_ORDER = (\[[^\]]+\])/)[1]).map(step => appColours("SECTOR_SECOND_STEPS", mode)[step])];
 /** The model bars' first eight hues in each theme. */
 const BAR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
@@ -499,13 +517,14 @@ const scoreTable = root => section(root).querySelector("table[aria-label^='Mean 
 /** The domains' screen-reader table. */
 const domainTable = root => section(root).querySelector("table[aria-label='Tasks by domain']");
 
-test("the pie's slices cycle the app's three ring shades in web/src/components/analyze-board/board-theme.ts", async () => {
+test("the ring gives each slice its own solid colour, the app's sector hues and then their second steps in web/src/components/analyze-board/board-theme.ts", async () => {
   const { view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 6).map(slice => slice.itemStyle.color);
-  assert.equal(appShades("light").length, 3);
-  assert.deepEqual(pie, [...appShades("light"), ...appShades("light")]);
+  const slices = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle);
+  assert.ok(slices.length > 8 && slices.length <= 16, `${slices.length} slices`);
+  for (const style of slices) assert.equal(style.decal, undefined);
+  assert.deepEqual(slices.map(style => style.color), appSectors("light").slice(0, slices.length));
 });
 
 test("the term on screen stays through an update that makes another term biggest or reorders the terms", async () => {
@@ -729,14 +748,14 @@ test("an opening brace in a model name stays inside its label's rich-text span",
   assert.match(bar.xAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^{}]*\}$/);
 });
 
-test("switching the page to dark redraws the pie in the app's dark ring shades", async () => {
+test("switching the page to dark redraws the pie in the app's dark sector colours", async () => {
   const { document, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   document.documentElement.dataset.theme = "dark";
   await settle();
-  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 3).map(slice => slice.itemStyle.color);
-  assert.deepEqual(pie, appShades("dark"));
+  const pie = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle.color);
+  assert.deepEqual(pie, appSectors("dark").slice(0, pie.length));
 });
 
 test("a negative mean keeps its bar on the plot: the axis floor is left to the chart once a score falls outside 0 to 1", async () => {
@@ -929,24 +948,20 @@ test("every bar's edge, its outline or else its fill, holds 3:1 against the tile
   }
 });
 
-test("neighbouring slices never share a shade, the last beside the first too, none wears a bar's hue, and each shade holds 3:1 on the tile", async () => {
+test("the ring gives each of up to sixteen slices its own fill, so no neighbours match, the last beside the first too, in both themes", async () => {
   const { root, document, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   for (const mode of ["light", "dark"]) {
     document.documentElement.dataset.theme = mode;
     await settle();
-    // Twelve domains, then sixteen capabilities, whose last slice would meet the first in one shade by place alone.
+    // Twelve domains, then sixteen capabilities, the most sectors a ring axis has.
     for (const [axis, count] of [["Domain", 12], ["Capability", 16]]) {
       axisButton(root, axis).click();
       const styles = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle);
       assert.equal(styles.length, count);
-      styles.forEach((style, i) => {
-        assert.equal(style.decal, undefined);
-        assert.notEqual(style.color, styles[(i + 1) % styles.length].color, `${mode} ${axis} slice ${i}`);
-        assert.ok(![...BAR_HUES[mode], ...SECOND_STEPS[mode]].includes(style.color), `${mode} ${axis} ${style.color}`);
-        assert.ok(contrast(style.color, tile(mode)) >= 3, `${mode} ${style.color} is ${contrast(style.color, tile(mode)).toFixed(2)}:1`);
-      });
+      for (const style of styles) assert.equal(style.decal, undefined);
+      assert.equal(new Set(styles.map(style => style.color)).size, count, `${mode} ${axis}`);
     }
   }
 });

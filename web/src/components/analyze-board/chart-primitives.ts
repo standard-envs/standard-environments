@@ -1,5 +1,5 @@
 import { bad, fmt, say, type Model } from "./board-model";
-import { darkest, inkOn, isDark, RING_SHADES, type Theme } from "./board-theme";
+import { darkest, inkOn, isDark, SECTOR_HUES, SECTOR_SECOND_STEPS, SECTOR_STEP_ORDER, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
@@ -424,13 +424,13 @@ export interface SectorSlice { key: string; name: string; tasks: number; color: 
     unlabelled tasks in grey; each takes its registry definition from *definitions*, keyed `axis|key`, for the hover card. */
 // The ring reads `axis.terms` unfiltered by the lineup, so its slices keep the stored most-tasks-first order.
 export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): SectorSlice[] {
-  const shades = RING_SHADES[isDark(v.T) ? "dark" : "light"];
+  const theme = isDark(v.T) ? "dark" : "light";
+  // Colour by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06), and the
+  // second steps cover the 16 capabilities, the taxonomy's largest ring axis; a longer axis would repeat them by place.
+  const colours = [...SECTOR_HUES[theme], ...SECTOR_STEP_ORDER.map((step) => SECTOR_SECOND_STEPS[theme][step])];
   return [
-    ...axis.terms.map(/** *t*'s slice in the grey of its place. */ (t, i) => {
-      // Shades cycle by place; a last slice that would meet the first in one shade takes the second.
-      const meets = !axis.unlabelled && i > 0 && i === axis.terms.length - 1 && i % shades.length === 0;
-      return { key: t.key, name: t.label, tasks: t.tasks, color: shades[meets ? 1 : i % shades.length], definition: definitions?.get(`${axis.axis}|${t.key}`) };
-    }),
+    ...axis.terms.map(/** *t*'s slice in the colour of its place. */ (t, i) => ({ key: t.key, name: t.label, tasks: t.tasks,
+      color: colours[i % colours.length], definition: definitions?.get(`${axis.axis}|${t.key}`) })),
     ...(axis.unlabelled ? [{ key: "", name: "No label", tasks: axis.unlabelled, color: v.T.grey }] : []),
   ];
 }
@@ -468,8 +468,7 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
         label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), distanceToLabelLine: 2, color: v.T.ink, width: room, overflow: "none",
           formatter: () => lines.join("\n") } };
     }
-    return { ...slice, label: { show: (s.tasks / total) * 360 >= least, color: inkOn(s.color, [darkest([v.T.panel, v.T.bg]), v.T.ink], v.T.panel) },
-      emphasis: { label: { color: v.T.panel } } };
+    return { ...slice, label: { show: (s.tasks / total) * 360 >= least, color: inkOn(s.color, [darkest([v.T.panel, v.T.bg]), v.T.ink], v.T.panel) } };
   });
   /** A slice's hover card: the sector, what it means, then its tasks and share. */
   const card = (p: Params) => {
@@ -482,6 +481,6 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
     series: [{ type: "pie", radius: [inner, outer], center: ["50%", "50%"], startAngle: 90, labelLayout: { hideOverlap: true },
       label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), fontSize: 11, lineHeight: 12, fontWeight: 600 },
       labelLine: { show: false, length: 4, length2: 4, lineStyle: { color: v.T.muted } }, itemStyle: { borderColor: v.T.panel, borderWidth: 2 },
-      // The slice hovered or picked takes the text colour, which no grey of the ring is.
-      emphasis: { scale: true, scaleSize: 6, itemStyle: { color: v.T.ink } }, data }] } };
+      // The slice hovered or picked keeps its colour and grows; with no colour named here ECharts would lighten it.
+      emphasis: { scale: true, scaleSize: 6, itemStyle: { color: "inherit" } }, data }] } };
 }
