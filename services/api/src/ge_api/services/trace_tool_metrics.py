@@ -359,13 +359,13 @@ _SHELL_PIECE = re.compile(
     """,
     re.X,
 )
-#: One line or `/regex/` address of a sed script, and a script that only prints. A
+#: One line or `/regex/` address of a sed command, and a command that only prints.
 #: `w`, `e`, `s` or any other command fails it, so the call stays a run.
 _SED_ADDRESS = r"(?:\d+(?:~\d+)?|\$|/(?:[^/\\\n]|\\[^\n])*/[IM]*)"
-_SED_PRINT = (
-    rf"(?:{_SED_ADDRESS}(?:,[ \t]*(?:{_SED_ADDRESS}|[+~]\d+))?[ \t]*!?)?[ \t]*[plq=]"
+_SED_PRINT = re.compile(
+    rf"(?:{_SED_ADDRESS}(?:,[ \t]*(?:{_SED_ADDRESS}|[+~]\d+))?"
+    r"[ \t]*(?:![ \t]*)?)?[plq=]"
 )
-_SED_PRINTS = re.compile(rf"[\s;]*{_SED_PRINT}(?:[ \t]*[;\n][\s;]*{_SED_PRINT})*[\s;]*")
 #: sed's options that neither edit nor write; after the short ones, `e` and its script.
 _SED_OPTIONS = re.compile(r"-([nErsuz]*)(?:e(.*))?", re.S)
 _SED_LONG_OPTIONS = frozenset(
@@ -403,6 +403,13 @@ def command_words(line: str) -> list[list[str]] | None:
     return [words for words in commands if words]
 
 
+def _script_prints(script: str) -> bool:
+    """Whether every command of a sed script prints. A `;` or newline always ends one,
+    so an address holding either fails and the call stays a run."""
+    commands = [part.strip(" \t") for part in re.split(r"[;\n]", script)]
+    return any(commands) and all(_SED_PRINT.fullmatch(c) for c in commands if c)
+
+
 def _sed_prints_only(arguments: list[str]) -> bool:
     """`sed -n` whose script only prints, so it reads; one that can write does not."""
     quiet = False
@@ -430,7 +437,7 @@ def _sed_prints_only(arguments: list[str]) -> bool:
             return False
     # With no script option, sed takes its first operand as the script.
     scripts = scripts or operands[:1]
-    return quiet and bool(scripts) and all(map(_SED_PRINTS.fullmatch, scripts))
+    return quiet and bool(scripts) and all(map(_script_prints, scripts))
 
 
 def _writes(program: str, arguments: list[str]) -> bool:
@@ -442,7 +449,8 @@ def _writes(program: str, arguments: list[str]) -> bool:
 def _runs_nothing(words: list[str]) -> bool:
     """A loop or case header, a closing word, or bare assignments: no program runs."""
     if words[0] in _CLAUSE_WORDS:
-        return len(words) == 1 or words[2:3] == ["in"]
+        # `for f` with no list loops over the arguments, as `for f in "$@"` does.
+        return words[2:3] in ([], ["in"])
     return all(_ASSIGNMENT.match(word) or word in _LEAD_WORDS for word in words)
 
 

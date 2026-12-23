@@ -549,6 +549,8 @@ def test_a_long_digit_run_classifies_in_linear_time():
     shell_class("cat " + "1" * 40_000)
     shell_class("sed -n '" + "1p;\n" * 10_000 + "x' a.py")
     shell_class("sed -n '1p" + "\n" * 40_000 + "x' a.py")
+    for before in ("", "1", "1p;"):
+        shell_class(f"sed -n '{before}" + " " * 40_000 + "x' a.py")
     assert time.perf_counter() - started < 0.5
 
 
@@ -763,12 +765,15 @@ def test_a_write_the_line_hides_stays_a_run(command):
     ("command", "expected"),
     [
         ('for f in a b; do cat "$f"; done', "read"),
+        ('for f; do cat "$f"; done', "read"),
+        ('select f; do cat "$f"; done', "read"),
         ("FOO=1; cat a.py", "read"),
         ("cat a.py # don't rm it", "read"),
         ("cat a.py \\\n  b.py", "read"),
         ("(cd src && cat < a.py)", "read"),
         ("sed -ne '1p;/a\\/b/,$p' a.py", "read"),
         ("sed -n '1~2p\n5,+3p' a.py", "read"),
+        ("sed -n ' 1 ! p ; $p; ' a.py", "read"),
         ("rg '#include' src", "search"),
         ("rg '|' src", "search"),
         ("rg 'a => `b` & $(c)' src", "search"),

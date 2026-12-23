@@ -2046,7 +2046,7 @@ trace projection). This holds for every harness with `TOOL_CLASSES` rows. `comma
 reads the line once, and text it does not know keeps the call a run: a substitution, a
 heredoc, a lone `&`, `$'…'` or an open quote. So does a flag in `_WRITING_FLAGS`
 (`find -delete`, `fd -x`, `less -o`, `env -S`, `time -o`). A `sed` is a read when it has `-n` and its script only prints (`p`, `l`, `q`, `=`) at line or `/regex/` addresses;
-`s/a/b/p`, `{p}`, `\cREc` and an address held in a variable stay runs. A variable's value is
+`s/a/b/p`, `{p}`, `\cREc`, an address holding a `;` and one held in a variable stay runs. A variable's value is
 not in the line, so a write flag held in one is not seen.
 
 Since 2026-10-21 (`EXTRACTOR_VERSION` 6) the trace projection also keeps facts it used

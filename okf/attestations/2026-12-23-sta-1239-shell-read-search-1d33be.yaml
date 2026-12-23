@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for trace_metrics, EXTRACTOR_VERSION, trace_tool_metrics and shell. The note was not read."
   details: "Named only because trace_metrics.py changed: EXTRACTOR_VERSION 9 to 10."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T13:52:42.593024Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2028-2064 and 2074-2094 after editing the sed sentence, against _script_prints, _sed_prints_only, _runs_nothing and _writes in trace_tool_metrics.py. The rest of the note was not read."
+  details: "A sed address holding a semicolon keeps the call a run."
