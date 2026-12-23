@@ -373,11 +373,12 @@ for live owner balance reads since `STA-951`:
 - **Reversals.** `uq_ledger_entries_reverses_entry_id` lets an entry be reversed once, and
   `trg_ledger_entries_reversal` refuses one that is not its mirror (same kind and amount,
   accounts swapped) or that reverses a reversal.
-- **Who reads it.** Zero's `charges.balance` (`billingOwnedBy`: `kind IN ('personal', 'shared')`
-  and `role = 'owner'`) answers an owner of a personal or shared organization with its plan and
-  balance. A plain member, anyone asking about the internal organization and someone outside get
-  no row. This repository has no page that reads it since STA-1061 slice 1.1, and no
-  `GET /organizations/{organization_id}/balance` route since slice 1.7.
+- **Who reads it.** In a build that serves charges, Zero's `charges.balance` answers an owner
+  (`role = 'owner'`) of a personal or shared organization with its plan and balance. A plain
+  member, anyone asking about the internal organization and someone outside get no row. This
+  repository has no page that reads it since STA-1061 slice 1.1, no
+  `GET /organizations/{organization_id}/balance` route since slice 1.7, and neither publishes
+  `organization_billing` nor declares that query since slice 1.14.
 
 ## Stripe Checkout (STA-937)
 
@@ -557,9 +558,9 @@ Sending an invitation to someone in another organization is not refused.
 and lowercased email. `people_invitations` cannot hold them, because its sync deletes
 accepted rows. Joining and withdrawing both delete the row, so only one of them can take it.
 
-**An invitation expires 7 days after it is sent** (`ORGANIZATION_INVITATION_MS` in
-`services/zero/src/queries.ts`, which the API of a build that accepts them must match), which
-is how long WorkOS's own last. From then on:
+**An invitation expires 7 days after it is sent**, which is how long WorkOS's own last. A build
+that accepts invitations sets that number for both its API and its Zero queries, and the two must
+match. From then on:
 
 - Accepting or declining it answers 404.
 - Neither the person invited nor the organization's members see it, over REST or Zero.
@@ -616,11 +617,10 @@ Withdrawing the organization's invitation leaves any WorkOS invitation open. Peo
 
 ## Live reads (step 3, STA-65)
 
-Zero publishes named columns of `organizations`, `organization_members` and
-`organization_invitations`. Four queries give the same rows as the two REST reads of a build
-that manages organizations.
-`usable` and `detail` are in `services/zero/src/queries.ts`, `invitations` and `received` in
-`services/zero/src/queries-extensions.ts`:
+Zero publishes named columns of `organizations` and `organization_members`, and `usable` and
+`detail` in `services/zero/src/queries.ts` read them. Since STA-1061 slice 1.14, only a build that
+manages organizations publishes `organization_invitations` and declares `invitations` and
+`received`. There, the four queries give the same rows as that build's two REST reads:
 
 | Query | Who gets rows | What it returns |
 | --- | --- | --- |
@@ -637,7 +637,7 @@ That build's page takes members from `detail` and pending invitations from `invi
 either cannot answer or is withdrawn, REST gives both. A tab opened before `invitations` shipped reads them from `detail`,
 which no longer returns them, so it lists none until it is reloaded (STA-1061).
 
-`invitations` and `received` leave out expired invitations by `ORGANIZATION_INVITATION_MS`.
+`invitations` and `received` leave out invitations sent more than 7 days ago.
 
 For `received`, the query server reads the viewer's own `users.email`, which is in no
 publication and only ever stores a verified email on new writes (`email_verified` literally `true` from the signed token or WorkOS user profile; pre-existing rows from invite-only accounts update on the next verified token or WorkOS refresh, with no backfill migration). The browser runs the same query with its session's email, so when the two
@@ -651,14 +651,15 @@ readers. `useBillingOrganizations` and `fetchBillingOrganizations` (`GET /organi
 remain for Evaluations (`tasks/organization-work.tsx`), the one page in this repository
 that calls them since STA-1061 slice 1.1.
 
-**Reads.** Zero answers first: `useBillingOrganizations` merges `billingOrganizations.usable`
-(the viewer's role is their own member row) with `useZeroReceivedInvitations`
-(`billingOrganizations.received`), and reads `GET /organizations` when no replica answers.
-The browser opens `usable` and `received` only when the identity carries an email; local
-`dev_header` sign-in has none, so there the list reads `GET /organizations`.
+**Reads.** Zero answers first: `useBillingOrganizations` reads `billingOrganizations.usable`
+(the viewer's role is their own member row), and `GET /organizations` when no replica answers.
+Its `invitations` list is always empty from Zero, because this repository syncs none since slice
+1.14. A build with an Organizations page brings its own hook for the invitations its accounts
+received. `usable` needs no email, so since slice 1.14 it also answers a local `dev_header`
+sign-in, which has none.
 
-`GET /organizations` and the `billingOrganizations.*` Zero queries stay. Slice 1.12
-removed the other `/organizations` routes.
+`GET /organizations`, `billingOrganizations.usable` and `billingOrganizations.detail` stay.
+Slice 1.12 removed the other `/organizations` routes.
 
 ## Rollout boundary
 
@@ -666,6 +667,6 @@ Launches are filed under the launcher's shared organization. Its members use its
 and benchmarks and see each other's runs
 ([ADR-0014](../adrs/adr-0014-private-means-organization.md)).
 The owner-only compute usage reads group attempts by the organization stored on them
-([compute usage](compute-usage-metering.md)). An organization's owners can read what it is charged
-through Zero, and plain members cannot
+([compute usage](compute-usage-metering.md)). In a build that serves charges, an organization's
+owners can read what it is charged through Zero, and plain members cannot
 ([charges](compute-usage-metering.md#what-accounts-are-charged-sta-65)). This repository has no charges page since STA-1061 slice 1.1 and no charges route since slice 1.7. Per-user invoice line items are still to come.

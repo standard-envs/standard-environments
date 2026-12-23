@@ -598,64 +598,6 @@ test('the stored role reaches the org queries, so a lab viewer gets none', /** T
     condition.type === 'correlatedSubquery' && condition.related?.subquery.table === 'org_members'), 'a contributor must get the membership query');
 });
 
-/** A dev's stored list does not hold `audience:owner`, so the directory queries match nothing for them. */
-test('the people directory opens only through the owner key', async () => {
-  const owner = ['audience:evidence', 'audience:owner', `user:${ACCOUNT}`];
-  const dev = ['audience:evidence', `user:${ACCOUNT}`];
-  const asked = ['people.accounts', 'people.invitations', 'people.state'].map(
-    /** One People query with no arguments. */ name => ({name, args: {}}),
-  );
-  for (const keys of [owner, dev]) {
-    const {asts} = await runsAsts(asked, keys);
-    for (const ast of asts) requireScalar(ast, 'owner_key', 'IN', keys);
-  }
-});
-
-/** A dev's stored list does not hold `audience:owner`, so no billing projection row reaches them. */
-test('every compute usage projection opens only through the owner key', async () => {
-  const owner = ['audience:evidence', 'audience:owner', `user:${ACCOUNT}`];
-  const dev = ['audience:evidence', `user:${ACCOUNT}`];
-  const asked = [
-    {name: 'computeUsage.index', args: {}},
-    {name: 'computeUsage.month', args: {month: '2026-11'}},
-    {name: 'computeUsage.markups', args: {}},
-    {name: 'computeUsage.pendingMonths', args: {month: '2026-11'}},
-    {name: 'computeUsage.pendingViews', args: {month: '2026-11'}},
-    {name: 'computeUsage.attempts', args: {month: '2026-11', userId: 'alice', feature: 'runs', sort: 'estimate', limit: 50}},
-  ];
-  const tables = ['compute_usage_view_state', 'compute_usage_month_views', 'compute_usage_markup_views',
-    'compute_usage_month_asks', 'compute_usage_view_asks', 'compute_usage_attempt_views'];
-  for (const keys of [owner, dev]) {
-    const {asts} = await runsAsts(asked, keys);
-    assert.deepEqual(asts.map(ast => ast.table), tables);
-    for (const ast of asts) requireScalar(ast, 'owner_key', 'IN', keys);
-    requireScalar(asts[1], 'month', '=', '2026-11');
-    requireScalar(asts[3], 'month', '=', '2026-11');
-    // A view ask with no month rebuilds every month, so it holds this one too.
-    const either = conjuncts(asts[4].where).find(condition => condition.type === 'or');
-    assert.deepEqual(either?.conditions, [
-      {type: 'simple', op: '=', left: {type: 'column', name: 'month'}, right: {type: 'literal', value: '2026-11'}},
-      {type: 'simple', op: 'IS', left: {type: 'column', name: 'month'}, right: {type: 'literal', value: null}},
-    ]);
-    // The probes ask whether a rebuild waits, so one row answers and no queue is copied whole.
-    for (const ast of asts.slice(3, 5)) assert.equal(ast.limit, 1);
-    requireScalar(asts[5], 'month', '=', '2026-11');
-    requireScalar(asts[5], 'user_id', '=', 'alice');
-    requireScalar(asts[5], 'feature', '=', 'runs');
-    assert.equal(asts[5].limit, 50);
-  }
-});
-
-// Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
-test('a compute usage month read refuses a malformed month', async () => {
-  const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`},
-    body: JSON.stringify(['transform', [{id: 'q0', name: 'computeUsage.month', args: [{month: '2026-13'}]}]])}), access(KEYS));
-  assert.equal(response.status, 400);
-  const badAttempts = await handleRequest(new Request('http://localhost/query', {method: 'POST', headers: {Authorization: `Bearer ${TOKEN}`},
-    body: JSON.stringify(['transform', [{id: 'q1', name: 'computeUsage.attempts', args: [{month: '2026-11', userId: '', sort: 'started', limit: 0}]}]])}), access(KEYS));
-  assert.equal(badAttempts.status, 400);
-});
-
 /** The stored list is the whole grant: no runs query opens a row by anything else. */
 test('a runs query is open to the viewer\'s stored keys and nothing else', async () => {
   const keys = ['audience:public', `user:${ACCOUNT}`, `bench:${benchmarkId}`];
@@ -685,13 +627,8 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'campaigns.comparison', args: {campaignId: taskId}}, {name: 'campaigns.list', args: {}},
     {name: 'people.names', args: {userIds: [ACCOUNT]}},
     {name: 'organizations.named', args: {}}, {name: 'organizations.github', args: {}}, {name: 'githubOrganizations.own', args: {}},
-    {name: 'billingOrganizations.usable', args: {}}, {name: 'billingOrganizations.detail', args: {organizationId: taskId}}, {name: 'billingOrganizations.invitations', args: {organizationId: taskId}}, {name: 'billingOrganizations.received', args: {}},
-    {name: 'people.accounts', args: {}}, {name: 'people.invitations', args: {}}, {name: 'people.state', args: {}},
+    {name: 'billingOrganizations.usable', args: {}}, {name: 'billingOrganizations.detail', args: {organizationId: taskId}},
     {name: 'activity.inFlight', args: {}}, {name: 'activity.inFlightDeltas', args: {}}, {name: 'activity.launches', args: {}},
-    {name: 'computeUsage.index', args: {}}, {name: 'computeUsage.month', args: {month: '2026-11'}}, {name: 'computeUsage.markups', args: {}},
-    {name: 'computeUsage.pendingMonths', args: {month: '2026-11'}}, {name: 'computeUsage.pendingViews', args: {month: '2026-11'}},
-    {name: 'computeUsage.attempts', args: {month: '2026-11', userId: 'alice', sort: 'started', limit: 50}},
-    {name: 'charges.mine', args: {}}, {name: 'charges.organization', args: {organizationId: taskId}}, {name: 'charges.runs', args: {month: '2026-12', limit: 50}}, {name: 'charges.balance', args: {organizationId: taskId}},
     {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
@@ -709,17 +646,14 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'canonicalBenchmarks.membersByOrdinals', args: {datasetId: taskId, ordinals: [1]}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
-  // The People, Activity and compute usage tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
+  // The Activity tables filter `owner_key` directly; that test is elsewhere, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'apiKeys.runs', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.sources', 'plugins.cards', 'plugins.picks', 'plugins.settings', 'plugins.roleSettings',
     'plugins.runs', 'plugins.conversations', 'harnesses.catalog', 'datasets.list', 'datasets.get',
     'datasets.facets', 'datasets.facetSummaries', 'datasets.facetCounts', 'datasets.facetState', 'datasets.searchWord', 'datasets.rounds',
     'organizations.named', 'organizations.github', 'githubOrganizations.own',
-    'billingOrganizations.usable', 'billingOrganizations.detail', 'billingOrganizations.invitations', 'billingOrganizations.received',
-    'people.accounts', 'people.invitations', 'people.state',
+    'billingOrganizations.usable', 'billingOrganizations.detail',
     'activity.inFlight', 'activity.inFlightDeltas', 'activity.launches',
-    'computeUsage.index', 'computeUsage.month', 'computeUsage.markups', 'computeUsage.pendingMonths', 'computeUsage.pendingViews', 'computeUsage.attempts',
-    'charges.mine', 'charges.organization', 'charges.runs', 'charges.balance',
     'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
   const dualKeyQueries = new Set(['customBenchmarks.members', 'customBenchmarks.memberCount', 'customBenchmarks.memberDocuments']);
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
