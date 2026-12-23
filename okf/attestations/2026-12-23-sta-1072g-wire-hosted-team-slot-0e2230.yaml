@@ -126,3 +126,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1072g"
+  at: "2026-12-23T12:52:35.133528Z"
+  kind: reread
+  status: pass
+  method: "Read the Hosted team operator section and the first paragraph of Hosted team sizing against operator_exec._create, runner.run_phase, runner.hosted_team_image and GcpBatchRunner.submit after the rebase onto 325fce77e. Other sections and any live deployment not verified."
+  details: "Join the judge CLI pins with the contract and regrade inputs, say a regrade stages verifier images, and say a fresh submission is refused only with no installed operator."
