@@ -92,6 +92,9 @@ measures. A line cut short ends its file and keeps the calls before it.
 A `-wal` file's committed pages are put into the database in memory, because the control plane writes no
 file to disk.
 
+The run writes that database, so it is read only when SQLite's own check calls it sound and it holds no
+view, trigger or generated column. Any other leaves the trial without a session value.
+
 ## Alternatives considered
 
 - A trial header from each agent CLI: a harbor-patches change for every installed agent, and the
