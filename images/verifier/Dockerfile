@@ -9,8 +9,8 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
-# TAG 0.4.8 -- pypdf 7.3.1 (GHSA-vxwm-8m4v-3m2w, 6.x advisories) and the RewardKit commit ge-core
-#   pins at the build; 0.4.7 stays as published.
+# TAG 0.4.8 -- pypdf 7.3.1 (GHSA-vxwm-8m4v-3m2w, 6.x advisories), standardenvs-core for the credential
+#   policy, and the RewardKit commit ge-core pins at the build; 0.4.7 stays as published.
 # TAG 0.4.7 -- pydantic 2.14.4, the workspace lock's pin (STA-376), and the RewardKit pinned for Harbor 0.28;
 #   0.4.6 stays as published.
 # TAG 0.4.6 -- each CLI judge from its digest-checked pinned_clis.toml artifact (asserted

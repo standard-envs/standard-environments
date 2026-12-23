@@ -121,7 +121,7 @@ Two layers, both deliberate:
   validate` fails a task that bases on `:latest`.
 
 `/etc/ge-verifier.json` inside the image records the image version, the Python
-version, the resolved version of all 22 recorded packages, and — from 0.4.0 — the
+version, the resolved version of each recorded package (22 in 0.4.8, 21 in 0.4.7), and — from 0.4.0 — the
 RewardKit commit, the baked `agy` version (from 0.4.6, every baked judge CLI's
 version as `judge_clis`), and the judge registry, so a stored
 grade can be traced to exactly what produced it without the registry still

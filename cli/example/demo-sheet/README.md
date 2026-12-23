@@ -4,14 +4,19 @@ A minimal, end-to-end-validated reference task. It exercises the whole loop:
 `se task init` scaffolding, ge-criteria against a CSV artifact, the platform
 verifier image, and both reward bounds of the §3.4 validity gate.
 
-Verified with harbor 0.21.0 and `ge-verifier:0.4.0`:
+Verified with harbor 0.28.0 and `ge-verifier:0.4.8` (the structure, profile and canary
+checks, all `PASS`, are cut here):
 
 ```
 $ se task validate . --skip-quality
 Reward bounds
-  PASS  nop scores 0.0: scored 0.0 (a task doing nothing must not pass)
-  PASS  oracle scores 1.0: scored 1.0 (the reference solution must pass)
-All checks passed -- task is submittable.
+  0.00  nop: ok
+  1.00  oracle: ok
+
+Quality
+  SKIP  LLM quality check (--skip-quality) -- not established, so the outcome below cannot be `passing`
+
+checks_failed: both rungs are clean; quality was skipped, and a skipped check is not a passed one
 ```
 
 ## The three wiring details that make it work

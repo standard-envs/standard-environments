@@ -137,7 +137,7 @@ The orjson alerts stay open because GitHub reads the locks: `infra/litellm/uv.lo
 
 - A merged fix changes future installs and builds, not running containers.
 - The two gateway images change when the merge's `deploy.yml` run rolls `variables.tf` to Cloud Run.
-- `ge-verifier:0.4.8`, with pypdf 7.3.1, was built on 2026-12-23 from `4d9ea6fc22`, pushed as `sha256:f8e90d789cd7…` and recorded in `environment_images`. `DEFAULT_VERIFIER_IMAGE` names it, so new tasks are graded on it. A task whose `tests/Dockerfile` says `FROM ge-verifier:0.4.7` keeps that image and pypdf 6.19.0 until the line changes and its verifier is rebuilt. Rollback target: `ge-verifier@sha256:aaf98eb220f7…` (0.4.7).
+- `ge-verifier:0.4.8`, with pypdf 7.3.1, was built on 2026-12-23 from `4d9ea6fc22` with `--image-version 0.4.8` (the Dockerfile has since changed only its header comment and default `IMAGE_VERSION`), pushed as `sha256:f8e90d789cd7…` and recorded in `environment_images`. `DEFAULT_VERIFIER_IMAGE` names it, so new tasks are graded on it. A task whose `tests/Dockerfile` says `FROM ge-verifier:0.4.7` keeps that image and pypdf 6.19.0 until the line changes and its verifier is rebuilt. Rollback target: `ge-verifier@sha256:aaf98eb220f7…` (0.4.7).
 - `landing` deploys through `deploy-landing.yml` on merge.
 - No `.nvmrc` change.
 
