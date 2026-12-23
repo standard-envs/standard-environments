@@ -131,3 +131,10 @@
   status: pass
   method: "Read docs-authoring.md:135-145 and docs_seed/cli.json:48 in full without truncation; the rest of docs-authoring.md was not reread."
   details: "Added one sentence to cli-workflow-grok stating that a Grok session ending while tracing is off or killed before confirmation keeps its masked results on disk until resumed with tracing on."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-23T05:14:12.285676Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:305-330 against grok_session.py:360-505, _workflow_cli.py:1090-1125, and _workflow_batches.py:170-220,400-414 without truncation; the rest of trace-data.md was not reread."
+  details: "Updated Grok paragraph: last_user_pos and the last user_run [start, end, count] across its replies are stored inside carried so cursor and marks save atomically in _advance, pending, and reset_position; _grok_confirm_steps only unlinks confirmed results."

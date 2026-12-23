@@ -11,7 +11,6 @@ from ge_cli_core.grok_session import (
     GrokToolResult,
     GrokTurnEntry,
     format_grok_tool_result,
-    last_grok_user_run,
     last_grok_user_start,
     project_grok_session,
     record_turn_event,
@@ -203,7 +202,7 @@ def test_earlier_stop_does_not_finalize_open_queued_turn() -> None:
         results={"c2": GrokToolResult("real c2 output")},
         turns=[GrokTurnEntry(0, 10.0, 20.0), GrokTurnEntry(t2_pos, 21.0, 30.0)],
         base_offset=piece.consumed,
-        last_user_pos=t2_pos,
+        carried=piece.carried,
     )
     assert _texts(rest.steps) == ["calling", "done 2"]
     assert rest.steps[0]["observation"]["results"] == [
@@ -648,6 +647,30 @@ def test_adjacent_unmarked_user_1f_and_mirror_do_not_borrow_mark() -> None:
         turns=[GrokTurnEntry(sep_end, 12.0, None)],
     )
     assert _texts(got.steps) == ["u2"]
+    assert got.carried is not None and "turns" not in got.carried
+
+    # Consuming 0 bytes returns carried marks and extra keys unchanged; offset 0 drops
+    # stale marks while preserving other keys.
+    kept = project_grok_session(
+        mirror.data[u1_end:],
+        periods=periods,
+        base_offset=u1_end,
+        carried={"last_user_pos": 0, "user_run": [0, u1_end, 1], "other": "keep"},
+    )
+    assert kept.consumed == 0
+    assert kept.carried == {
+        "last_user_pos": 0,
+        "user_run": [0, u1_end, 1],
+        "other": "keep",
+    }
+    fresh = project_grok_session(
+        mirror.data[:u1_end],
+        periods=periods,
+        base_offset=0,
+        carried={"last_user_pos": 99, "user_run": [0, 99, 2], "other": "keep"},
+    )
+    assert fresh.consumed == 0
+    assert fresh.carried == {"other": "keep"}
 
 
 def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
@@ -719,8 +742,7 @@ def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
         turn_stop_ts: dict[str, float | None] = {}
         cur_turn: str | None = None
         live_off = 0
-        live_last_user: int | None = None
-        live_run: tuple[int, int, int] | None = None
+        live_carried: dict[str, Any] | None = None
         live_step = 1
         t = 0.0
         n_turn = 0
@@ -781,8 +803,7 @@ def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
                     periods=TracingPeriods(cur_bounds),
                     turns=decode(row.get("turns", [])),
                     base_offset=live_off,
-                    last_user_pos=live_last_user,
-                    user_run=live_run,
+                    carried=live_carried,
                 )
                 if cur_bounds:
                     for st in piece.steps:
@@ -791,12 +812,8 @@ def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
                             f"live leaked missing-hook {m} in {seq}"
                         )
                 if piece.consumed:
-                    sl = log.data[live_off : live_off + piece.consumed]
-                    rel = last_grok_user_start(sl)
-                    if rel is not None:
-                        live_last_user = live_off + rel
-                    live_run = last_grok_user_run(sl, live_off, live_run)
                     live_off += piece.consumed
+                    live_carried = piece.carried
                     live_step = piece.next_step_id
 
         if not recs:
@@ -831,8 +848,7 @@ def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
 
         split_msgs: list[str] = []
         off_s = 0
-        last_u: int | None = None
-        run_s: tuple[int, int, int] | None = None
+        carried_s: dict[str, Any] | None = None
         step_s = 1
         acc = b""
         for idx, line in enumerate(log.lines):
@@ -849,17 +865,12 @@ def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
                 periods=periods,
                 turns=turns_now,
                 base_offset=off_s,
-                last_user_pos=last_u,
-                user_run=run_s,
+                carried=carried_s,
             )
             split_msgs.extend(s["message"] for s in piece.steps)
             if piece.consumed:
-                sl = acc[off_s : off_s + piece.consumed]
-                rel = last_grok_user_start(sl)
-                if rel is not None:
-                    last_u = off_s + rel
-                run_s = last_grok_user_run(sl, off_s, run_s)
                 off_s += piece.consumed
+                carried_s = piece.carried
                 step_s = piece.next_step_id
         if "p_miss" not in seq:
             assert split_msgs == whole_msgs, (
@@ -880,9 +891,6 @@ def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
                     turns=pre_turns,
                 )
                 off_p = p1.consumed
-                sl1 = pre_bytes[:off_p]
-                rel1 = last_grok_user_start(sl1) if off_p else None
-                run1 = last_grok_user_run(sl1, 0, None) if off_p else None
                 p2 = project_grok_session(
                     log.data[off_p:],
                     next_step_id=p1.next_step_id,
@@ -890,8 +898,7 @@ def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
                     periods=periods,
                     turns=final_turns,
                     base_offset=off_p,
-                    last_user_pos=rel1,
-                    user_run=run1,
+                    carried=p1.carried,
                 )
                 for st in p2.steps:
                     m = st["message"]

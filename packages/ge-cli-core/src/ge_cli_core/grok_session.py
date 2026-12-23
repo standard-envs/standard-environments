@@ -355,6 +355,13 @@ def _user_runs(
     return runs
 
 
+def _decode_user_run(raw: Any) -> tuple[int, int, int] | None:
+    """Decode saved `[start, end, count]` last user-record run state."""
+    if isinstance(raw, list) and len(raw) == 3 and all(type(v) is int for v in raw):
+        return (raw[0], raw[1], raw[2])
+    return None
+
+
 def project_grok_session(
     data: bytes,
     *,
@@ -369,13 +376,18 @@ def project_grok_session(
     results: Mapping[str, GrokToolResult] | None = None,
     turns: Sequence[GrokTurnEntry] = (),
     base_offset: int = 0,
-    last_user_pos: int | None = None,
-    user_run: tuple[int, int, int] | None = None,
 ) -> SessionPiece:
     """Hold mutable records and unanswered calls until a later record and results
     arrive or a stop or forced flush covers them."""
-    # The Grok hooks store turns and pending results separately between reads.
-    del subagent, previous, carried
+    # The Grok hooks store turns and pending results separately; carried holds marks.
+    del subagent, previous
+    known = dict(carried or {})
+    if base_offset == 0:
+        known.pop("last_user_pos", None)
+        known.pop("user_run", None)
+    raw_lu = known.get("last_user_pos")
+    last_user_pos = raw_lu if type(raw_lu) is int else None
+    user_run = _decode_user_run(known.get("user_run"))
     periods, joined = periods or TracingPeriods(), results or {}
     records, complete_end, has_partial = _parse_records(data, force=force)
     groups: list[_Turn] = []
@@ -464,6 +476,16 @@ def project_grok_session(
     if all_ready and complete_end > consumed:
         consumed = complete_end
 
+    if consumed:
+        sl = data[:consumed]
+        if (rel := last_grok_user_start(sl)) is not None:
+            known["last_user_pos"] = base_offset + rel
+        run = last_grok_user_run(sl, base_offset, user_run)
+        if run is not None:
+            known["user_run"] = list(run)
+        else:
+            known.pop("user_run", None)
+
     return SessionPiece(
         steps=steps,
         consumed=consumed,
@@ -472,4 +494,5 @@ def project_grok_session(
         model_name=None,
         agent_version=None,
         interval=None,
+        carried=known or None,
     )

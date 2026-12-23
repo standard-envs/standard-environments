@@ -1869,6 +1869,7 @@ def test_history_reset_with_pending_batch_ending_in_unanswered_prompt(
             "final_before": None,
             "force": False,
             "switches": 0,
+            "carried": {"last_user_pos": 0, "user_run": [0, u1_len, 1]},
         },
         "reset": None,
         "stopped": {},
@@ -2023,3 +2024,317 @@ def test_reply_read_after_switch_to_unmarked_prompt_in_run_is_not_sent(
         "a2_1",
         "a2_2",
     ]
+
+
+def test_kill_after_cursor_save_keeps_marks_atomic_at_all_three_sites(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Killing right after offset saves (on_confirmed raises) at batch confirm,
+    zero-step advance, or history-reset discard must not leak a later unmarked line."""
+    from dataclasses import replace
+
+    from ge_cli._workflow_batches import Destination, Session, UploadFailed
+    from ge_cli._workflow_cli import GROK
+    from ge_cli_core.scrubber import Scrubber
+
+    class _KillAfterSave(RuntimeError):
+        """Stand-in for a process kill between offset save and on_confirmed."""
+
+    def boom(_session: Session, _consumed: bytes) -> None:
+        """Abort immediately after the cursor save."""
+        raise _KillAfterSave("killed before on_confirmed")
+
+    killer_cli = replace(GROK, on_confirmed=boom)
+
+    def make_session(sid: str, path: Path, row: dict[str, Any]) -> tuple[Path, Session]:
+        """Persist *row* and return `(state_path, Session)`."""
+        spath = state.home() / "sessions" / f"{sid}.json"
+        state.write_state(spath, row)
+        return spath, Session(spath, path, grok.home, row)
+
+    def reload_session(spath: Path, path: Path) -> Session:
+        """Reload the persisted session row from disk after a simulated kill."""
+        return Session(spath, path, grok.home, json.loads(spath.read_text()))
+
+    def base_row(sid: str, path: Path, **extra: Any) -> dict[str, Any]:
+        """Minimal session row matching production defaults."""
+        return {
+            "cli": "grok",
+            "session": sid,
+            "seat": None,
+            "offset": 0,
+            "last_batch": 0,
+            "last_step_id": 0,
+            "base_step": 0,
+            "base_tokens": 0,
+            "interval": None,
+            "carried": None,
+            "pending": None,
+            "reset": None,
+            "stopped": {},
+            "files": {sid: str(path.relative_to(grok.home))},
+            "started": False,
+            "ended": False,
+            **extra,
+        }
+
+    # Site 1: normal batch confirm (_advance -> on_confirmed).
+    sent.clear()
+    state.marker(Path.cwd()).unlink(missing_ok=True)
+    p1 = grok.file("kill-site-1")
+    grok.user(p1, "u1")
+    u1_end = len(p1.read_bytes())
+    sp1, s1 = make_session(
+        "kill-site-1", p1, base_row("kill-site-1", p1, turns=[[u1_end, 1.0, 2.0]])
+    )
+    with _push.client() as client:
+        dest1 = Destination(
+            client,
+            f"https://example.test/api/workflows/{WORKFLOW}",
+            KEY,
+            Scrubber(()),
+            Path.cwd(),
+            {"run": "run-kill-1"},
+            state.off_periods(Path.cwd()),
+            killer_cli,
+        )
+        with pytest.raises(_KillAfterSave):
+            s1.send(dest1, s1.read(), final_at=None, force=False, batches=[])
+        assert [s["message"] for s in _steps(sent)] == ["u1"]
+
+        # Off, private U2 without hook, on, next wake from reloaded state.
+        state.write_state(state.marker(Path.cwd()), {"boundaries": [5.0, 10.0]})
+        grok.user(p1, "secret-u2-site1")
+        reloaded1 = reload_session(sp1, p1)
+        dest1_after = replace(dest1, periods=state.off_periods(Path.cwd()), cli=GROK)
+        reloaded1.send(
+            dest1_after, reloaded1.read(), final_at=None, force=False, batches=[]
+        )
+    assert [s["message"] for s in _steps(sent)] == ["u1"]
+
+    # Site 2: zero-step advance without a batch (_advance -> on_confirmed).
+    sent.clear()
+    state.marker(Path.cwd()).unlink(missing_ok=True)
+    p2 = grok.file("kill-site-2")
+    grok.user(p2, "u0")
+    grok.assistant(p2, _text("a0"))
+    u0_end = len(p2.read_bytes())
+    # Empty user record produces 0 steps so send() takes the zero-step advance path.
+    p2.write_bytes(p2.read_bytes() + b'{"role":"user","message":{"content":""}}\n')
+    empty_u1_end = len(p2.read_bytes())
+    sp2, s2 = make_session(
+        "kill-site-2",
+        p2,
+        base_row(
+            "kill-site-2",
+            p2,
+            offset=u0_end,
+            last_batch=1,
+            last_step_id=2,
+            base_step=2,
+            started=True,
+            turns=[[0, 0.5, 0.8], [empty_u1_end, 1.0, 2.0]],
+        ),
+    )
+    with _push.client() as client:
+        dest2 = Destination(
+            client,
+            f"https://example.test/api/workflows/{WORKFLOW}",
+            KEY,
+            Scrubber(()),
+            Path.cwd(),
+            {"run": "run-kill-2"},
+            state.off_periods(Path.cwd()),
+            killer_cli,
+        )
+        with pytest.raises(_KillAfterSave):
+            s2.send(dest2, s2.read(), final_at=None, force=False, batches=[])
+        assert _steps(sent) == []
+
+        state.write_state(state.marker(Path.cwd()), {"boundaries": [5.0, 10.0]})
+        p2.write_bytes(
+            p2.read_bytes()
+            + b'{"role":"user","message":{"content":"secret-u2-site2"}}\n'
+        )
+        reloaded2 = reload_session(sp2, p2)
+        dest2_after = replace(dest2, periods=state.off_periods(Path.cwd()), cli=GROK)
+        reloaded2.send(
+            dest2_after, reloaded2.read(), final_at=None, force=False, batches=[]
+        )
+    assert _steps(sent) == []
+
+    # Site 3: history reset drops a pending piece (reset_position -> on_confirmed).
+    sent.clear()
+    state.marker(Path.cwd()).unlink(missing_ok=True)
+    p3 = grok.file("kill-site-3")
+    grok.user(p3, "u1")
+    u1_len = len(p3.read_bytes())
+    sp3, s3 = make_session(
+        "kill-site-3", p3, base_row("kill-site-3", p3, turns=[[u1_len, 210.0, 215.0]])
+    )
+
+    # First attempt fails on transport after saving real pending request on disk.
+    def fail_post(_request: httpx.Request) -> httpx.Response:
+        """Simulate network drop after pending is saved."""
+        raise httpx.ConnectError("down")
+
+    with httpx.Client(transport=httpx.MockTransport(fail_post)) as bad_client:
+        dest3_fail = Destination(
+            bad_client,
+            f"https://example.test/api/workflows/{WORKFLOW}",
+            KEY,
+            Scrubber(()),
+            Path.cwd(),
+            {"run": "run-kill-3"},
+            state.off_periods(Path.cwd()),
+            GROK,
+        )
+        with pytest.raises(UploadFailed):
+            s3.send(dest3_fail, s3.read(), final_at=None, force=False, batches=[])
+    assert json.loads(sp3.read_text())["pending"] is not None
+
+    # History reset discards pending; kill right before on_confirmed.
+    state.write_state(
+        state.marker(Path.cwd()), {"boundaries": [state._ALL_PAST, 200.0]}
+    )
+    grok.user(p3, "secret-u2-site3")
+    s3_reset = reload_session(sp3, p3)
+    with _push.client() as client:
+        dest3_kill = Destination(
+            client,
+            f"https://example.test/api/workflows/{WORKFLOW}",
+            KEY,
+            Scrubber(()),
+            Path.cwd(),
+            {"run": "run-kill-3"},
+            state.off_periods(Path.cwd()),
+            killer_cli,
+        )
+        with pytest.raises(_KillAfterSave):
+            s3_reset.send(
+                dest3_kill, s3_reset.read(), final_at=None, force=False, batches=[]
+            )
+
+        reloaded3 = reload_session(sp3, p3)
+        dest3_after = replace(dest3_kill, cli=GROK)
+        reloaded3.send(
+            dest3_after, reloaded3.read(), final_at=None, force=False, batches=[]
+        )
+    assert _steps(sent) == []
+
+
+def test_kill_after_post_before_receipt_and_server_rewind_match_offset(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Marks stay aligned with offset after a lost POST reply and after a 409 rewind."""
+    from ge_cli._workflow_batches import Destination, Session, UploadFailed
+    from ge_cli._workflow_cli import GROK
+    from ge_cli_core.scrubber import Scrubber
+
+    state.marker(Path.cwd()).unlink(missing_ok=True)
+    path = grok.file("post-kill-rewind")
+    grok.user(path, "u1")
+    u1_end = len(path.read_bytes())
+
+    server_batch = 0
+    server_step = 0
+    drop_reply = True
+    force_rewind = False
+    received: list[list[str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Accept POST, drop first reply, and later rewind to 0 once."""
+        nonlocal server_batch, server_step, drop_reply, force_rewind
+        body = json.loads(request.content)
+        if force_rewind:
+            force_rewind = False
+            server_batch = 0
+            server_step = 0
+            return httpx.Response(
+                409, json={"detail": {"last_batch": 0, "last_step_id": 0}}
+            )
+        if body["batch"] <= server_batch:
+            return httpx.Response(
+                409,
+                json={
+                    "detail": {"last_batch": server_batch, "last_step_id": server_step}
+                },
+            )
+        server_batch = body["batch"]
+        server_step += len(body["steps"])
+        received.append([s["message"] for s in body["steps"]])
+        if drop_reply:
+            drop_reply = False
+            raise httpx.ReadTimeout("killed before receipt saved")
+        return httpx.Response(
+            200,
+            json={
+                "stored": True,
+                "last_batch": server_batch,
+                "last_step_id": server_step,
+            },
+        )
+
+    spath = state.home() / "sessions" / "post-kill-rewind.json"
+    row: dict[str, Any] = {
+        "cli": "grok",
+        "session": "post-kill-rewind",
+        "seat": None,
+        "offset": 0,
+        "last_batch": 0,
+        "last_step_id": 0,
+        "base_step": 0,
+        "base_tokens": 0,
+        "interval": None,
+        "carried": None,
+        "pending": None,
+        "reset": None,
+        "stopped": {},
+        "files": {"post-kill-rewind": str(path.relative_to(grok.home))},
+        "started": False,
+        "ended": False,
+        "turns": [[u1_end, 1.0, 2.0]],
+    }
+    state.write_state(spath, row)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        dest = Destination(
+            client,
+            f"https://example.test/api/workflows/{WORKFLOW}",
+            KEY,
+            Scrubber(()),
+            Path.cwd(),
+            {"run": "run-pkr"},
+            state.off_periods(Path.cwd()),
+            GROK,
+        )
+        # 1. Kill after POST before receipt saves: offset stays 0, carried stays None.
+        s = Session(spath, path, grok.home, row)
+        with pytest.raises(UploadFailed):
+            s.send(dest, s.read(), final_at=None, force=False, batches=[])
+        disk = json.loads(spath.read_text())
+        assert disk["offset"] == 0
+        assert disk["carried"] is None
+        assert disk["pending"]["carried"] == {
+            "last_user_pos": 0,
+            "user_run": [0, u1_end, 1],
+        }
+
+        # Retry recovers via 409 receipt and advances offset + carried together.
+        s2 = Session(spath, path, grok.home, disk)
+        s2.send(dest, s2.read(), final_at=None, force=False, batches=[])
+        disk2 = json.loads(spath.read_text())
+        assert disk2["offset"] == u1_end
+        assert disk2["carried"] == {"last_user_pos": 0, "user_run": [0, u1_end, 1]}
+
+        # 2. Server rewind to 0 resets offset and carried to 0/None, then replays.
+        grok.user(path, "u2")
+        u2_end = len(path.read_bytes())
+        disk2["turns"].append([u2_end, 3.0, 4.0])
+        state.write_state(spath, disk2)
+        force_rewind = True
+        s3 = Session(spath, path, grok.home, disk2)
+        s3.send(dest, s3.read(), final_at=None, force=False, batches=[])
+        disk3 = json.loads(spath.read_text())
+        assert disk3["offset"] == u2_end
+        assert disk3["carried"] == {"last_user_pos": u1_end, "user_run": [0, u2_end, 2]}
+    assert received[-1] == ["u1", "u2"]

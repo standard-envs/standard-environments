@@ -34,8 +34,6 @@ from ge_cli_core.grok_session import (
     GrokTurnEntry,
     extract_grok_call_ids,
     format_grok_tool_result,
-    last_grok_user_run,
-    last_grok_user_start,
     project_grok_session,
     record_turn_event,
 )
@@ -1091,31 +1089,21 @@ def _grok_read_group(
     return [(lead, data)]
 
 
-def _grok_user_run(raw: Any) -> tuple[int, int, int] | None:
-    """Decode saved `[start, end, count]` last user-record run state."""
-    if isinstance(raw, list) and len(raw) == 3 and all(type(v) is int for v in raw):
-        return (raw[0], raw[1], raw[2])
-    return None
-
-
 def _grok_project_stateful(
     session: Session, data: bytes, options: dict[str, Any]
 ) -> SessionPiece:
     """Project unread Grok JSONL bytes with pending masked results and turn entries."""
-    offset = session.row["offset"]
     return project_grok_session(
         data,
         **options,
         results=_grok_load_results(session),
         turns=_grok_turns(session.row.get("turns")),
-        base_offset=offset,
-        last_user_pos=None if offset == 0 else session.row.get("last_user_pos"),
-        user_run=None if offset == 0 else _grok_user_run(session.row.get("user_run")),
+        base_offset=session.row["offset"],
     )
 
 
 def _grok_confirm_steps(session: Session, consumed_bytes: bytes) -> None:
-    """Delete confirmed/dropped results and keep turn entries for rewind recovery."""
+    """Delete confirmed/dropped results; marks advance atomically via `carried`."""
     if not consumed_bytes:
         return
     # Review (SETTINGS-FILE): confirmed results are deleted on confirm rather than
@@ -1123,23 +1111,6 @@ def _grok_confirm_steps(session: Session, consumed_bytes: bytes) -> None:
     # [no output recorded] while kept turn entries preserve off-period privacy.
     for call_id in extract_grok_call_ids(consumed_bytes):
         _grok_result_path(session, call_id).unlink(missing_ok=True)
-    slice_base = session.row["offset"] - len(consumed_bytes)
-    dirty = False
-    rel_user = last_grok_user_start(consumed_bytes)
-    if rel_user is not None:
-        pos = slice_base + rel_user
-        if session.row.get("last_user_pos") != pos:
-            session.row["last_user_pos"] = pos
-            dirty = True
-    prior = None if slice_base == 0 else _grok_user_run(session.row.get("user_run"))
-    run = last_grok_user_run(consumed_bytes, slice_base, prior)
-    if run is None:
-        dirty = session.row.pop("user_run", None) is not None or dirty
-    elif session.row.get("user_run") != list(run):
-        session.row["user_run"] = list(run)
-        dirty = True
-    if dirty:
-        session.save()
 
 
 def _grok_cleanup_results(session: Session) -> None:
