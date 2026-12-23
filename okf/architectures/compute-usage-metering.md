@@ -666,9 +666,9 @@ rides into the first post-`stripe_usage_from` whole-cent debit). The launch
 must meet both `charges_from` and `stripe_usage_from`, including on a recovery
 close or backfill. `stripe_usage_from` defaults to NULL, accepts a future time
 for billable organizations, and excludes attempts launched before that time.
-The control worker sends the ledger's whole cents to the configured Stripe
-meter. It records delivery and failures in the private outbox. Settings →
-Charges continues to read the local usage books and wallet.
+A build that registers usage delivery sends the ledger's whole cents to the configured
+Stripe meter from its control worker and records delivery and failures in the private
+outbox. This repository has no sender since STA-1061 slice 1.5, so its rows stay pending.
 
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
 unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them (`VIEWS_VERSION = 5` in STA-957 adds transfer charges and the owner-only `transfer` reconciliation summary; `VIEWS_VERSION = 6` in STA-993 recomputes stored owner month views after Cloud NAT processing classification, and the shared attempt projection version moves with it). Both leave out launches before

@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0045-stripe-prepaid-checkout.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:37:27.389476Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole ADR after the edit; searched services, web and openapi.json for billing/checkout and stripe/webhook (no hits), and checked db/tables/stripe_billing.py still holds the Checkout and ledger-event tables. The Stripe behavior it describes was not exercised."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:37:32.343675Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole ADR after the edit; checked that metering.py and transfer_metering.py still write deliveries and notify STRIPE_USAGE_SUBJECT, and that registration.py, main.py and activities.py run only registered consumers and steps. Delivery to Stripe was not exercised."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:37:37.703403Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stripe usage enrollment paragraph after the edit against metering.py and transfer_metering.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:37:43.126337Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stripe usage consumer paragraph and the Checkout bullet after the edit against main.py's consumer list and activities.py's reconcile steps. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:37:47.879565Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stripe Checkout section after the edit; searched services/api for the three routes (no hits). The rest of the note was not re-read."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:37:50.662422Z"
+  kind: reread
+  status: pass
+  method: "Re-read the STA-937 paragraph after the edit against the regenerated openapi.json and web/rest-inventory.json, which hold neither path. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:37:52.917554Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stripe Checkout bullet after the edit; searched services/api and web/src for the routes, relay and proxy exemption (no hits). The rest of the note was not re-read."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:37:54.782884Z"
+  kind: reread
+  status: pass
+  method: "Re-read the WorkerRegistration paragraph after the edit against JobActivities._reconcile_steps, where registered delivery steps sit before remote_lanes. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:37:57.424998Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stripe secrets paragraph after the edit against env.example and compose.yaml, which keep the four Stripe rows. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:37:59.710817Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registration paragraphs after the edit against registration.py and the control tasks in main.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:38:01.810222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md changed; searched this note for stripe and usage delivery (no hits). The note was not re-read."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1061-remove-stripe-api"
+  at: "2026-12-23T14:38:04.926270Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because temporal-orchestration.md changed; searched this note for stripe, usage_delivery and reconcile_remote_lanes (no hits). The note was not re-read."
+  details: "STA-1061 slice 1.5: this repository no longer has the Stripe Checkout, confirmation and webhook routes, their services and client, or the worker's built-in usage delivery and wake."

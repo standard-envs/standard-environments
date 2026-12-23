@@ -315,7 +315,7 @@ re-mints every client.
   with Customers and Checkout Sessions write access (including Session reads)
   and read access to list Refunds. Verify those permissions in Stripe test mode.
   Register the public `/api/stripe/webhook` endpoint (served by a web build that takes payments;
-  this repository's web has no relay since STA-1061 slice 1.1) for `checkout.session.completed`,
+  this repository has no web relay since STA-1061 slice 1.1 and no Checkout or webhook route since slice 1.5) for `checkout.session.completed`,
   `checkout.session.async_payment_succeeded`, `checkout.session.expired`,
   `charge.refunded`, `refund.updated`, `refund.failed` and
   `charge.dispute.funds_withdrawn`. Checkout answers
@@ -327,8 +327,8 @@ re-mints every client.
   Billing Meter Events write access in the same Stripe account and mode as
   Checkout. Compose masks it in the API, score and finish workers. Configure
   the meter to sum integer USD cents from `value` for the customer in
-  `stripe_customer_id`. The main worker leaves delivery off until both settings
-  are set. Enroll a billable organization with a future `stripe_usage_from`
+  `stripe_customer_id`. The build that registers usage delivery leaves it off until both
+  settings are set; this repository's worker has none since STA-1061 slice 1.5. Enroll a billable organization with a future `stripe_usage_from`
   after the key and meter are ready. Attempts must also meet `charges_from`.
   The worker logs permanent failures with their ledger entry ID. Read
   `stripe_usage_deliveries` for that ID to see the outcome and retry deadline.

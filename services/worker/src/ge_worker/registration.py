@@ -60,11 +60,11 @@ class WorkerRegistration:
     invitation_expiries: (
         tuple[tuple[str, Callable[[asyncio.Event], Awaitable[None]]], ...] | None
     ) = None
-    #: None keeps the built-in usage drain; a tuple, including (), replaces it.
+    #: Usage delivery loops a build registers; this repository has none.
     usage_delivery_consumers: (
         tuple[tuple[str, Callable[[asyncio.Event], Awaitable[None]]], ...] | None
     ) = None
-    #: None keeps the built-in usage wake; a tuple, including (), replaces it.
+    #: Usage delivery recovery steps a build registers; this repository has none.
     usage_delivery_recovery: tuple[RecoveryStep, ...] | None = None
     #: None keeps the built-in stored views loop; a tuple, including (), replaces it.
     compute_usage_stored: (

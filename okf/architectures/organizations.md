@@ -388,7 +388,11 @@ for live owner balance reads since `STA-951`:
 
 ## Stripe Checkout (STA-937)
 
-[ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md) adds two owner-only browser
+This repository has no Checkout, confirmation or signed webhook route since STA-1061 slice 1.5, and no
+Balance card or Add credit control since slice 1.1, so in a public-only build all three routes answer 404
+and an owner cannot add credit. A build that takes payments registers the routes below and its own page.
+
+[ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md) gives that build two owner-only browser
 session calls for personal and shared organizations. Create a Checkout with
 `POST /organizations/{organization_id}/billing/checkout` and `amount_usd_cents`
 as an integer of at least 500. Follow the returned Stripe URL. A caller can
@@ -397,10 +401,7 @@ A plain member gets 403. Unknown organizations and Checkouts
 outside the requested organization get 404. Checkout needs the Stripe API key
 and a configured return origin. A payment with mismatched Stripe details gets 409.
 
-This repository has no Balance card or Add credit control since STA-1061 slice 1.1, so a public-only build's owners
-cannot start a Checkout from the web. The API still returns Stripe's success and cancel links to
-`/settings?section=charges&org=<id>&checkout=...` (`services/stripe_billing.py`), which opens Credentials there; a build
-that offers Charges supplies that page.
+Stripe's success and cancel links return to `/settings?section=charges&org=<id>&checkout=...`.
 
 Stripe's signed deliveries to the API's `POST /stripe/webhook` apply payment, expiry, refund and
 dispute events. An open Checkout can expire and a paid Checkout is credited once.
@@ -410,7 +411,7 @@ dispute win is handled manually. The Stripe payment records stay private to the 
 
 [Stripe usage delivery](../adrs/adr-0047-stripe-usage-meter-delivery.md) has its
 own organization enrollment, `stripe_usage_from`. Billable organizations can
-enroll from a future date. The worker sends the ledger cents for launches
+enroll from a future date. A build that registers usage delivery sends the ledger cents for launches
 covered by both charge and Stripe enrollment. Enrollment and the delivery log
 stay outside Zero.
 

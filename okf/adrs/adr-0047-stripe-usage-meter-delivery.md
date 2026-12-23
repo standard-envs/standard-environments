@@ -2,7 +2,7 @@
 type: adr
 title: "ADR-0047: Send enrolled compute ledger charges to Stripe Billing Meter Events"
 description: "A compute close queues its ledger charge for Stripe when both organization enrollments cover the launch. The control worker delivers it from a private Postgres outbox."
-resource: "services/worker/src/ge_worker/stripe_usage.py"
+resource: "services/worker/src/ge_worker/metering.py"
 tags: [adr, billing, organizations, ledger, stripe]
 timestamp: "2026-12-14"
 status: stable
@@ -10,12 +10,11 @@ sources:
   - "services/api/migrations/versions/20261214_stripe_usage_delivery.py"
   - "services/api/migrations/versions/20261215_stripe_transfer_deliveries.py"
   - "services/api/src/ge_api/db/tables/stripe_billing.py"
-  - "services/api/src/ge_api/services/stripe_billing.py"
-  - "services/api/src/ge_api/services/stripe_client.py"
   - "services/api/src/ge_api/services/transfer_metering.py"
   - "services/worker/src/ge_worker/metering.py"
   - "services/worker/src/ge_worker/main.py"
   - "services/worker/src/ge_worker/service.py"
+  - "services/worker/src/ge_worker/registration.py"
   - "infra/main-vm/compose.yaml"
 related:
   - "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
@@ -65,15 +64,17 @@ idempotent customer create that Checkout uses.
 
 An outbox insert sends `queue:stripe-usage` on commit. The worker subscribes
 before it reads on startup and reads again on notifications and reconnect.
-The built-in worker sends pending retries whose deadlines have arrived, earliest
+The worker sends pending retries whose deadlines have arrived, earliest
 deadline first, before pending deliveries with no deadline. It uses creation
 time to order rows with equal deadlines and rows with no deadline. When no
 delivery is due, it waits for a wake or the earliest future retry, without a
 timer if no retry is scheduled. The deployment's existing reconcile resends
-the wake when pending work is due. A deployment's `WorkerRegistration` can
-replace the built-in control-queue consumer (`usage_delivery_consumers`) and
-reconcile wake (`usage_delivery_recovery`) while keeping the same lease,
-outbox, and wake contract (STA-1053).
+the wake when pending work is due. A build that delivers
+usage registers the control-queue consumer (`usage_delivery_consumers`) and the
+reconcile wake (`usage_delivery_recovery`) through `WorkerRegistration`, under the
+same lease, outbox and wake contract (STA-1053). This repository has neither since
+STA-1061 slice 1.5: a public-only build still writes an enrolled organization's
+rows, and they stay pending with nothing to send them.
 
 The request uses `ge:attempt:{attempt_id}` (compute) or `ge:transfer:{event_id}`
 (transfer) as its identifier and
