@@ -122,17 +122,17 @@ def test_own_organizations_follow_a_viewer_named_by_a_column() -> None:
 
 
 def test_an_account_holds_a_key_for_each_shared_organization_it_is_in() -> None:
-    """Accounts that are no operators hold the member key, and joining or leaving a
-    shared organization rewrites it; an operator's list needs none."""
+    """Joining or leaving rewrites shared membership keys for operators too."""
     keys = " ".join(permission_sql()[0].split())
-    operator, others = keys.split("THEN ARRAY[]::text[] ELSE ARRAY['bench:open']", 1)
 
     assert (
-        "ARRAY(SELECT 'org_member:' || m.organization_id FROM organization_members m "
+        "END || ARRAY(SELECT 'org_member:' || m.organization_id "
+        "FROM organization_members m "
         "JOIN organizations o ON o.organization_id = m.organization_id "
-        "WHERE m.user_id = u.user_id AND o.kind = 'shared' ORDER BY 1)"
-    ) in others
-    assert "org_member:" not in operator
+        "WHERE m.user_id = u.user_id AND o.kind = 'shared' ORDER BY 1) "
+        "END FROM users u WHERE u.user_id = target"
+    ) in keys
+    assert keys.count("org_member:") == 1
     joins = next(
         " ".join(statement.split())
         for statement in permission_sql()
