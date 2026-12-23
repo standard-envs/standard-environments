@@ -63,6 +63,7 @@ _MODULES = (
     "ge_cli_core.native_projection_registry",
     "ge_cli_core.pi_session",
     "ge_cli_core.repo_manifest",
+    "ge_cli_core.sandbox_manifest",
     "ge_cli_core.scrub_cuts",
     "ge_cli_core.scrubber",
     "ge_cli_core.secret_scan",
