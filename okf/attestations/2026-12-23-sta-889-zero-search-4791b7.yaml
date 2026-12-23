@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-889-zero-search"
+  at: "2026-12-23T15:22:10.979373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed one sentence on how long Library searches are read. Searched both notes with rg -i for searchWord, ZERO_SEARCH, keyword search, library search, zero-reads, 20 words and twenty words: no match. The bodies were not otherwise read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-889-zero-search"
+  at: "2026-12-23T15:22:10.979373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed one sentence on how long Library searches are read. Searched both notes with rg -i for searchWord, ZERO_SEARCH, keyword search, library search, zero-reads, 20 words and twenty words: no match. The bodies were not otherwise read."
