@@ -59,6 +59,8 @@ PASSWORD, NETWORK_KEY = "made-up-password", "tskey-auth-made-up"
 PUBLIC = {"host": "db.example.com", "database": "evals", "login": "reader"}
 #: A DNS name of 253 characters, the most one can have (RFC 1035, 2.3.4).
 LONGEST = f"{'a' * 63}.{'b' * 63}.{'c' * 63}.{'d' * 57}.com"
+#: A block in PEM form that holds no certificate.
+BROKEN = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
 PRIVATE = PUBLIC | {"host": "box.tail1234.ts.net", "tailnet_id": str(NETWORK)}
 OF_JOB = f"/{FIRST}/database"
 #: Where libpq says it was, before its reason.
@@ -590,6 +592,7 @@ async def test_a_removed_connection_gives_up_its_password(world):
         {"host": "box.tail1234.ts.net"},
         {"tailnet_id": str(NETWORK)},
         {"ca_certificate": "made-up"},
+        {"ca_certificate": Path(certifi.where()).read_text() + BROKEN},
         PRIVATE | {"ca_certificate": Path(certifi.where()).read_text()[:6000]},
         {"sslmode": "disable"},
     ],
@@ -606,6 +609,7 @@ async def test_a_removed_connection_gives_up_its_password(world):
         "a Tailscale name without its key",
         "a key for a public name",
         "no certificate in the CA",
+        "a broken certificate after good ones",
         "a CA for a Tailscale name",
         "an unknown field",
     ],

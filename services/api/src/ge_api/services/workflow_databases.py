@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from ipaddress import IPv6Network, ip_address
+from math import isqrt
 from typing import Annotated
 from uuid import UUID
 
@@ -135,12 +136,17 @@ def _one_name(value: str) -> str:
 def _certificates(value: str) -> str:
     """The certificates in *value* and nothing else, or ValueError when none is there
     that can be read."""
-    found = "\n".join(_CERTIFICATE.findall(value))
+    found = _CERTIFICATE.findall(value)
+    # In groups: OpenSSL sorts a store at each certificate, and each store takes time.
+    size = isqrt(len(found)) or 1
     try:
-        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=found)
+        for at in range(0, len(found) or 1, size):
+            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(
+                cadata="\n".join(found[at : at + size])
+            )
     except (ValueError, ssl.SSLError):
         raise ValueError("paste a certificate in PEM form") from None
-    return found + "\n"
+    return "\n".join(found) + "\n"
 
 
 def _lane(value: str) -> str:
