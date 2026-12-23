@@ -164,10 +164,10 @@ def exception_detail(kind: str, info: object, prefix: str = "") -> str:
     return bounded_message(prefix + (f"{kind}: {message}" if message else kind))
 
 
-#: What `exception_detail` wrote, between a step's prefix and the count of failed steps:
-#: the kind, then for a failed agent command the exit code Harbor puts first.
-# Review finding (a kind followed by other text, `ApiRateLimitError: x`, is missed) does
-# not hold: the exit code part is optional, so the kind is read whatever follows it.
+#: What `exception_detail` wrote after a step's prefix: a kind, maybe an exit code.
+# Reviews do not hold: other text may follow the kind (`ApiRateLimitError: x`); Harbor
+# refuses ':' in a step name since 2ea3920d4 (2026-10-13), none was seen in stored step
+# failures on 2026-12-23, and only an admin's import of an older run could bring one.
 _RECORDED_EXCEPTION = re.compile(
     r"(?:step .*?: )?(\w+)"
     r"(?:: (?:Command failed \(exit (\d+)\))?|(?: \(\d+ steps failed\))?$)"
