@@ -7,7 +7,7 @@ import { ApiRequestError } from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { TrialStreamError } from "@/data/trial-stream";
 
-import { LiveEvents, LiveEventsProvider, readUntil, useBuildingWake, useLiveSubjects } from "./live-events";
+import { LiveEvents, LiveEventsProvider, liveSubject, readUntil, useBuildingWake, useLiveSubjects } from "./live-events";
 import * as liveEvents from "./live-events";
 import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "./live-events.test-support";
 
@@ -891,5 +891,35 @@ describe("useBuildingWake", () => {
     emitChange(["leaderboard:b1"]);
     await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(streamSubjects()).toEqual([]));
+  });
+});
+
+describe("a workflow's refinement", () => {
+  const workflow = "0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10";
+  const round = "run-00000000000000a1";
+  beforeEach(() => installFakeEventSource());
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("re-reads a round's page for that round alone, and the workflow's page for the workflow", async () => {
+    const live = new LiveEvents(new QueryClient());
+    const [onWorkflow, onRound, onEvals] = [vi.fn(), vi.fn(), vi.fn()];
+    live.add([liveSubject.refinement(workflow)!], onWorkflow, undefined, false);
+    live.add([liveSubject.refinementRound(workflow, round)!], onRound, undefined, false);
+    live.add([liveSubject.refinementEvals("me")!], onEvals, undefined, false);
+    await waitFor(() => expect(streamSubjects()).toHaveLength(3));
+    markReady();
+    // The names the API sends, as test_refinement_notices.py pins them there.
+    emitChange([`refinement:${workflow}`, `refinement:${workflow}:run-00000000000000b2`]);
+    expect([onWorkflow, onRound, onEvals].map((read) => read.mock.calls.length)).toEqual([1, 0, 0]);
+    emitChange([`refinement:${workflow}`, `refinement:${workflow}:${round}`]);
+    expect([onWorkflow, onRound, onEvals].map((read) => read.mock.calls.length)).toEqual([2, 1, 0]);
+    emitChange(["refinement_evals:me"]);
+    expect([onWorkflow, onRound, onEvals].map((read) => read.mock.calls.length)).toEqual([2, 1, 1]);
+    live.close();
+  });
+
+  it("names nothing until its ids are known", () => {
+    expect([liveSubject.refinement(null), liveSubject.refinementRound(workflow, null), liveSubject.refinementRound(undefined, round), liveSubject.refinementEvals("")])
+      .toEqual([null, null, null, null]);
   });
 });

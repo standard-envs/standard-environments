@@ -32,12 +32,16 @@ from ge_api.services.refinement_access import (
 )
 from ge_api.services.refinement_jobs import (
     AdmittedJob,
+    Changes,
     JobAdmission,
     RefinementJobMissing,
     RepositoryToken,
+    ServiceChanges,
     admit_job,
     finish_job,
     job_token,
+    tell_of_changes,
+    tell_of_job_changes,
     workflow_read_token,
 )
 from ge_api.services.refinement_roles import RefinementRefused, RoleName
@@ -231,6 +235,30 @@ async def workflow_token(
         return await workflow_read_token(session, github, workflow_id, caller_left)
     except (RefinementRefused, httpx.HTTPError) as exc:
         raise _answer(exc) from exc
+
+
+@router.post(
+    "/notices", dependencies=[ServiceOnly], status_code=status.HTTP_204_NO_CONTENT
+)
+async def service_notice(body: ServiceChanges, session: DbSession) -> Response:
+    """Have the open pages read again what the service changed for one person."""
+    try:
+        await tell_of_changes(session, body)
+    except RefinementRefused as exc:
+        raise _answer(exc) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/jobs/{job_id}/notices", status_code=status.HTTP_204_NO_CONTENT)
+async def job_notice(
+    job_id: UUID, body: Changes, key: JobKey, session: DbSession
+) -> Response:
+    """Have the open pages read again what a running job changed."""
+    try:
+        await tell_of_job_changes(session, job_id, key, body)
+    except (RefinementRefused, RefinementJobMissing) as exc:
+        raise _answer(exc) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def _answer(exc: Exception) -> HTTPException:

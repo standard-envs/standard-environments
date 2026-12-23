@@ -234,10 +234,11 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   the other failed queries.
 - A stream carries only subject names ("this changed"), never data. Resource access is
   checked when the tab subscribes, with the read rules Zero and REST use (`sync_reads`).
-  `benchmark_groups` (kind `guarded`) is checked again before each delivery. Until the
-  check answers, it waits with the viewer's own notice for the same benchmark, and the
-  tab's other changes go out
-  ([ADR-0081](../adrs/adr-0081-benchmark-group-notice-readers.md)).
+  `benchmark_groups` and `refinement` (kind `guarded`) are checked again before each
+  delivery. Until the check answers, the change waits, a benchmark's with the viewer's own
+  notice for the same benchmark, and the tab's other changes go out
+  ([ADR-0081](../adrs/adr-0081-benchmark-group-notice-readers.md)). So someone whose share
+  of a workflow ended stops hearing that its refinement changed, with the page still open.
   Operator subjects also revalidate before ready, changed batches and reconnect resyncs;
   demotion removes them from the open stream. An operator-bearing stream whose identity
   becomes inactive, deleted or tombstoned loses all subscriptions. The re-check
@@ -626,6 +627,8 @@ writes send neither subject.
 | `harbor_checks` | task id or draft id | the REST read from `REST_READS` (2026-11-11): `visible_to` for a task version, the draft read rule for a draft (`authoring.readable_drafts`): one set-based query on `task_drafts` drops unknown ids and admits the viewer's own drafts (any, for an operator), so only another author's draft takes the per-draft base-task check. `harbor_check_runs` sends it when a run is queued or deleted and when its `passed` or `recorded_at` moves; a draft's subject is its draft id, so one subscription covers every revision |
 | `trace_folder` | trace folder id | the REST read from `REST_READS` (2026-12-04, STA-284): `readable_trace_folders`, which checks access at subscription time for owners in every role and shared readers who are neither admins nor devs. Sent by `notify_trace_folder` when the owner creates, renames, shares, unshares or deletes the folder, deletes a group in it, or links or unlinks its repository, and when a linked repository is removed (2026-12-22, STA-1419). Upload finalize and the conversion worker also send it when they add a group or change its status. See `trace-data.md` |
 | `trace_run` | live workflow run id | the REST read from `REST_READS` (2026-12-22, STA-1139): `readable_trace_runs`, the `trace_folder` rule applied to the run's workflow. Sent by `notify_trace_run` when a run or one of its sessions starts, ends or reopens and on each stored batch. See `trace-data.md` |
+| `refinement` | workflow id, optionally followed by a round id | whoever may read the workflow, by `readable_trace_folders` (`guarded` kind; `PARTED` in `live_changes.py` reads the workflow out of a round's key). The first form changes with anything in the workflow's refinement, the second with that round. Sent by `notify_refinement` when the refinement service or one of its jobs says so through `/internal/refinement` (2026-12-22, STA-1390, [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)); no page subscribes yet |
+| `refinement_evals` | user id | that user (`self` kind): one of their evals changed, without saying which; sent like `refinement` |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
 | `gateway_call_deletion` | user id | that user: changes to their call-record deletion status, including completion or requeue, when the Settings page falls back from Zero, and immediate cutoff wakes for open Settings > API keys run-calls panels (STA-510) |
@@ -948,8 +951,8 @@ through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` 
 subjects it kept, then one `data:` frame per batch of changed subjects. Operator and owner membership
 come from that registry, and `refresh_privileged_subjects` reauthenticates the copied request
 headers before ready and each changed batch or resync. The same call checks a
-`benchmark_groups` subject (`guarded_subjects`) in a changed batch only, since the subscribe
-just checked it. The viewer's own notice for the same benchmark waits with it
+`benchmark_groups` or `refinement` subject (`guarded_subjects`) in a changed batch only, since the
+subscribe just checked it. The viewer's own notice for the same benchmark waits with it
 (`held_with_guarded`), so an owner sent both notices of one save re-reads once, and the
 batch's other public subjects go out at once. One credential check runs at a time;
 additional private wakes coalesce and are checked again before delivery.

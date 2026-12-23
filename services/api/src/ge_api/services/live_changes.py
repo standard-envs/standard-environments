@@ -89,6 +89,8 @@ LIVE_KINDS: dict[
     # this subject's name, never its data, until it reconnects; REST refuses the read.
     "trace_folder": "rest",
     "trace_run": "rest",
+    "refinement": "guarded",
+    "refinement_evals": "self",
     "user": "self",
     "user_runs": "self",
     "gateway_call_deletion": "self",
@@ -365,6 +367,23 @@ async def notify_trace_run(
         await notify_trace_folder(session, workflow_id)
 
 
+async def notify_refinement(
+    session: AsyncSession,
+    workflow_id: UUID | None = None,
+    *,
+    rounds: Iterable[str] = (),
+    evals_of: str | None = None,
+) -> None:
+    """Queue `refinement:<workflow>`, `refinement:<workflow>:<round>` for each of its
+    *rounds* and `refinement_evals:<user>` for *evals_of*; they go out on commit."""
+    subjects = [f"refinement_evals:{evals_of}"] if evals_of is not None else []
+    if workflow_id is not None:
+        about = f"refinement:{workflow_id}"
+        subjects += [about, *(f"{about}:{name}" for name in rounds)]
+    changed = sa.func.unnest(text_array(subjects)).column_valued("subject")
+    await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, changed)))
+
+
 async def _rest_readable_analyses(
     session: AsyncSession, principal: Principal, ids: set[UUID]
 ) -> set[UUID]:
@@ -447,7 +466,12 @@ REST_READS: dict[
     "harbor_checks": _rest_readable_harbor_checks,
     "trace_folder": _rest_readable_trace_folders,
     "trace_run": _rest_readable_trace_runs,
+    "refinement": _rest_readable_trace_folders,
 }
+
+#: Kinds whose key may name a part after the id (`refinement:<workflow>:<round>`), which
+#: is as readable as the whole.
+PARTED = frozenset({"refinement"})
 
 
 #: Kinds decided by another kind's read rule: `job_stage:` is readable when its job is,
@@ -480,7 +504,8 @@ async def readable_subjects(
     allowed: set[str] = set()
     asked: list[SyncResource] = []
     rest: dict[str, set[UUID]] = defaultdict(set)
-    # The subjects each asked resource grants; `job_stage:` is granted with its job.
+    # The subjects each asked resource grants; `job_stage:` is granted with its job, a
+    # round with its workflow.
     named: dict[str, set[str]] = defaultdict(set)
     for subject in subjects:
         kind, _, key = subject.partition(":")
@@ -503,19 +528,21 @@ async def readable_subjects(
         ):
             allowed.add(subject)
         elif rule in ("sync", "rest", "guarded"):
+            whole = key.partition(":")[0] if kind in PARTED else key
             try:
-                resource_id = UUID(key)
+                resource_id = UUID(whole)
             except ValueError:
                 continue
             if rule != "sync":
                 rest[kind].add(resource_id)
+                granted = f"{kind}:{resource_id}"
+                named[granted].add(granted + key.removeprefix(whole))
             elif _is_resource_kind(decided := SAME_RULE.get(kind, kind)):
                 asked.append(SyncResource(kind=decided, id=resource_id))
                 named[f"{decided}:{resource_id}"].add(subject)
     for kind, ids in rest.items():
-        allowed.update(
-            f"{kind}:{i}" for i in await REST_READS[kind](session, principal, ids)
-        )
+        for i in await REST_READS[kind](session, principal, ids):
+            allowed.update(named[f"{kind}:{i}"])
     if asked:
         for resource in await readable_resources(session, principal, asked):
             allowed.update(named.get(f"{resource.kind}:{resource.id}", ()))

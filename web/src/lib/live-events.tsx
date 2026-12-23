@@ -684,6 +684,14 @@ export const liveSubject = {
   traceRun: (id: string | null | undefined) => (id ? `trace_run:${id}` : null),
   /** The viewer's trace folder list: a folder created, renamed, deleted, shared or unshared. */
   traceFolders: (id: string | null | undefined) => (id ? `trace_folders:${id}` : null),
+  /** Anything in a workflow's refinement changed: a setting, a switch, an event or one of its rounds, for
+   *  whoever may read the workflow; the server checks at each delivery. */
+  refinement: (workflowId: string | null | undefined) => (workflowId ? `refinement:${workflowId}` : null),
+  /** One round of that workflow changed, or something its page shows beside it. */
+  refinementRound: (workflowId: string | null | undefined, round: string | null | undefined) =>
+    workflowId && round ? `refinement:${workflowId}:${round}` : null,
+  /** One of the viewer's own evals changed; which one is not said. */
+  refinementEvals: (id: string | null | undefined) => (id ? `refinement_evals:${id}` : null),
   /** Fires when a benchmark's or dataset's leaderboard page is stored, or a held score mark is
    *  written on a dataset's rounds header mid-run; a Building page waits on it. */
   leaderboard: (id: string | null | undefined) => (id ? `leaderboard:${id}` : null),

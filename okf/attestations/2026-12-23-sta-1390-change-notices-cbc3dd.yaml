@@ -1,0 +1,35 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1390-change-notices"
+  at: "2026-12-23T02:11:43.358884Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages on guarded kinds, the rows for refinement and refinement_evals, and the stream route's paragraph, against LIVE_KINDS, REST_READS, PARTED, readable_subjects, guarded_subjects, held_with_guarded and notify_refinement in live_changes.py. The rest was not re-read."
+  details: "Two new subjects: a workflow's refinement or one round of it, checked again at each delivery, and a person's own evals."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1390-change-notices"
+  at: "2026-12-23T02:11:48.353957Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for live stream, live-events, live_changes, subject, SSE, /internal, proxy, matcher, AuthKit, refinement and notice, and read every matching line and the section Live subjects. None says anything this change makes untrue. The rest was not read."
+  details: "STA-1390 adds the live subjects refinement and refinement_evals and two routes that send them; the docs subjects are unchanged."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1390-change-notices"
+  at: "2026-12-23T04:42:28.371424Z"
+  kind: reread
+  status: pass
+  method: "Read whole after the move onto STA-1435; decisions 5, 8 and 13 and the end date in 7 against internal_refinement.py, tell_of_changes, tell_of_job_changes and check_running in refinement_jobs.py, notify_refinement and readable_subjects in live_changes.py, the web relay and proxy.ts. Decisions 1 to 4, 6 and 9 to 12 were read, not checked against the code again."
+  details: "STA-1390 adds two notice routes, for the service and for a running job, that make open pages read again, as decision 13. Eight routes in all."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1390-change-notices"
+  at: "2026-12-23T04:42:30.089993Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement service's control row against internal_refinement.py, tell_of_job_changes in refinement_jobs.py, the web relay and proxy.ts. The rest was not re-read."
+  details: "Eight routes with no session face the internet; the two new ones return nothing, and a job's reach only what it was admitted for."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1390-change-notices"
+  at: "2026-12-23T04:42:31.903012Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraph on the refinement routes that skip AuthKit against web/src/proxy.ts, proxy-matcher.ts and the relay. The rest was not re-read."
+  details: "Lists the two notice routes among the eight that skip AuthKit."

@@ -14,10 +14,11 @@ from uuid import UUID
 import httpx
 import sqlalchemy as sa
 from repo_sources_api_support import INSTALLATION, github_app, recorded
-from selected_reads_support import passes, selected_rows
+from selected_reads_support import bound, passes, selected_rows
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoNothing
 
 from ge_api.db.tables import RefinementJob, RepoSource
+from ge_api.services.live_changes import LIVE_CHANNEL
 
 #: The real time, since a job's access ends a number of days after its admission.
 NOW = datetime.now(UTC)
@@ -45,6 +46,8 @@ class Store:
         self.meanwhile: Callable[[], None] | None = None
         #: What a commit asks for afterwards, as the real session's `info` holds it.
         self.sync_session = SimpleNamespace(info={})
+        #: Each subject a commit sends to the open pages.
+        self.told: list[str] = []
 
     def expire_all(self) -> None:
         """Forget what was read, so the next look sees what others committed."""
@@ -75,6 +78,11 @@ class Store:
 
     async def execute(self, statement: Any, _values: Any = None) -> Any:
         """The rows read, or a write's effect on the stored ones."""
+        if isinstance(statement, sa.Select) and "pg_notify" in str(statement):
+            values = bound(statement)
+            assert LIVE_CHANNEL in values
+            self.told += next(value for value in values if isinstance(value, list))
+            return None
         if isinstance(statement, sa.sql.dml.Insert):
             self.rows += self.rivals
             self.rivals = []
