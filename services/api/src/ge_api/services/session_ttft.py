@@ -129,14 +129,14 @@ def _claude(data: bytes) -> Iterator[Call]:
         kind, message = row.get("type"), mapping(row.get("message"))
         if kind == "fork-context-ref":
             # The parent's call that started this fork comes next, then its own task.
-            copied = True
+            copied, sent, requested = True, None, None
+        elif copied and kind != "user":
+            continue
         elif kind in ("user", "attachment"):
             copied = False
             sent = _ms(row.get("timestamp")) or sent
         elif kind == "api-request":
             requested = _ms(row.get("timestamp"))
-        elif copied:
-            continue
         elif kind == "assistant" and (name := str(message.get("id"))) not in seen:
             seen.add(name)
             ended = _ms(row.get("timestamp"))

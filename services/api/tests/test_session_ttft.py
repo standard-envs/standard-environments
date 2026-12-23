@@ -355,6 +355,32 @@ def test_the_call_a_claude_fork_copies_counts_once(tmp_path):
     assert _ttft(_metrics(tmp_path, "claude-code", files)) == (700.0, 860.0, 3, 4)
 
 
+def test_nothing_before_a_forks_own_task_times_its_call(tmp_path):
+    """The parent's request and input were taken for the fork's when it logged none."""
+
+    def fork(task: dict[str, Any]) -> bytes:
+        """A log cut into by a fork, whose own call logs no request."""
+        parent = _claude(100).splitlines(keepends=True)
+        said = {"id": "own", "model": "claude-haiku-5-5"}
+        own = {"type": "assistant", "timestamp": _at(9_300), "message": said}
+        return b"".join(
+            [
+                *parent[:2],
+                _lines({"type": "fork-context-ref"}),
+                parent[1],
+                _lines({"type": "attachment", "timestamp": _at(200)}),
+                *parent[2:],
+                _lines({"type": "user", **task}, {**own, "thinkingDurationMs": 700}),
+            ]
+        )
+
+    files = {
+        f"agent/{CLAUDE}": fork({"timestamp": _at(8_000)}),
+        f"agent/{CLAUDE.replace('/a.', '/b.')}": fork({}),
+    }
+    assert _ttft(_metrics(tmp_path, "claude-code", files)) == (600.0, 600.0, 1, 2)
+
+
 def _failed(ms: int) -> bytes:
     """The row Claude Code writes for a request the API refused."""
     said = {"id": "s", "model": "<synthetic>", "content": [{"type": "text"}]}
