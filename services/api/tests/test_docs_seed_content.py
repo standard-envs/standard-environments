@@ -800,6 +800,13 @@ def test_cli_guide_covers_sandbox_settings_and_has_a_valid_example() -> None:
                 assert re.search(rf"\b{field}\b", text), field
 
 
+def test_cli_guide_tells_a_refused_workflow_key_to_get_a_new_one():
+    """The in-app guide says a refused workflow key needs a new key, not a copy."""
+    text = _inline(_block("cli", "cli-workflow-p")["content"])
+    assert "create a new key for it on the workflow page" in text
+    assert "copy both the ID and key" not in text
+
+
 def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
     """Check both PyPI install commands and the checkout setup."""
     declared = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text())
