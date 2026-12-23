@@ -1,4 +1,4 @@
-"""Sharing lookups only inspect reports whose read gate can use their result."""
+"""Sharing lookups inspect only reports whose read gate can use their result."""
 
 import re
 import warnings
@@ -24,7 +24,6 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services.analyses import analysis_facts
-from ge_api.services.benchmark_access import shared_group, shared_job
 from ge_api.services.run_group_summaries import (
     list_run_groups,
     read_stored_run_group,
@@ -36,8 +35,7 @@ from ge_api.services.run_group_visibility import (
     _hidden_shared_group_ids,
     _trialless_jobs,
     group_trial_data_readable_to,
-    group_trial_evidence_readable_to,
-    shared_analysis,
+    shared_analysis_grants_query,
     trial_data_visible_to_group_list,
 )
 from ge_api.services.run_groups import RunGroupNotFound
@@ -46,12 +44,16 @@ from ge_api.services.visibility import trial_readable_to, trial_visible_to
 from ge_core.ports.identity import Principal, Role
 
 
-def _analysis(target_kind: str) -> Analysis:
+def _analysis(target_kind: str, *, group_id: UUID | None = None) -> Analysis:
     """Build the fields analysis_facts reads from a stored report."""
     return Analysis(
         analysis_id=uuid4(),
         target_kind=target_kind,
-        group_id=uuid4() if target_kind == "run_group" else None,
+        group_id=(
+            group_id
+            if group_id is not None
+            else (uuid4() if target_kind == "run_group" else None)
+        ),
         round_id=uuid4() if target_kind == "round" else None,
         round_revision=1 if target_kind == "round" else None,
         owner_only=False,
@@ -71,53 +73,72 @@ def _sql(statement: sa.ClauseElement) -> str:
     )
 
 
-def _group_sharing(principal: Principal) -> sa.ColumnElement[bool]:
-    """Build the existing group grant without any named-job arm."""
-    return (
-        sa.select(1)
-        .where(
-            RunGroup.group_id == Analysis.group_id,
-            shared_group(principal),
-            group_trial_evidence_readable_to(principal),
-        )
-        .correlate_except(RunGroup)
-        .exists()
-    )
+def _is_grants_query(statement: sa.Executable) -> bool:
+    """Identify the unified `shared_analysis_grants` query by its tagged columns."""
+    cols = getattr(statement, "selected_columns", None)
+    return cols is not None and list(cols.keys()) == ["kind", "id"]
 
 
 def _session(
     *,
-    shared: set[UUID] | None = None,
+    open_ids: set[UUID] | None = None,
+    shared_groups: set[UUID] | None = None,
+    shared_jobs: set[UUID] | None = None,
     groups: list[SimpleNamespace] | None = None,
     jobs: list[tuple[UUID, UUID]] | None = None,
+    job_owners: dict[UUID, str] | None = None,
+    private_jobs: set[UUID] | None = None,
     trials: list[tuple[UUID, UUID]] | None = None,
-) -> tuple[AsyncMock, list[sa.Select]]:
-    """Mock batched facts with explicit sharing grants and target evidence."""
-    sharing_queries = []
+) -> tuple[AsyncMock, list[sa.Executable], list[str]]:
+    """Mock batched facts with explicit sharing grants, owners and call order."""
+    sharing_queries: list[sa.Executable] = []
+    call_order: list[str] = []
 
     async def scalars(statement):
         """Dispatch scalar reads by their selected mapped entity."""
         entity = statement.column_descriptions[0]["entity"]
-        if entity is Analysis:
-            sharing_queries.append(statement)
-            return shared or set()
         if entity is RunGroup:
+            call_order.append("run_groups")
             return groups or []
+        if entity is JobSubmission:
+            call_order.append("private_jobs")
+            return list(private_jobs or ())
+        call_order.append(f"scalars:{entity.__name__ if entity else 'other'}")
         return []
 
     async def execute(statement):
-        """Return named jobs and trials, foreign owners and current round revisions."""
-        entity = statement.column_descriptions[0]["entity"]
+        """Return grants, named jobs/trials, owners and current round revisions."""
         found: list[tuple] = []
-        if entity is AnalysisJob:
-            found = jobs or []
-        elif entity is AnalysisTrial:
-            found = trials or []
-        elif entity is JobSubmission:
-            found = [(job_id, "another-user") for _, job_id in jobs or []]
-        elif entity is CompletedRound:
-            round_ids = statement.compile().params["round_id_1"]
-            found = [(round_id, 2) for round_id in round_ids]
+        if _is_grants_query(statement):
+            call_order.append("shared_grants")
+            sharing_queries.append(statement)
+            for aid in open_ids or ():
+                found.append(("open", aid))
+            for gid in shared_groups or ():
+                found.append(("group", gid))
+            for jid in shared_jobs or ():
+                found.append(("job", jid))
+        else:
+            entity = statement.column_descriptions[0]["entity"]
+            if entity is AnalysisJob:
+                call_order.append("analysis_jobs")
+                found = jobs or []
+            elif entity is AnalysisTrial:
+                call_order.append("analysis_trials")
+                found = trials or []
+            elif entity is JobSubmission:
+                call_order.append("job_owners")
+                owners = job_owners or {}
+                found = [
+                    (job_id, owners.get(job_id, "another-user"))
+                    for _, job_id in jobs or []
+                ]
+            elif entity is CompletedRound:
+                call_order.append("completed_rounds")
+                round_ids = statement.compile().params["round_id_1"]
+                found = [(round_id, 2) for round_id in round_ids]
+            elif entity is AnalysisSource:
+                call_order.append("analysis_sources")
         result = MagicMock()
         result.all.return_value = found
         result.__iter__.return_value = iter(found)
@@ -129,6 +150,7 @@ def _session(
             execute=AsyncMock(side_effect=execute),
         ),
         sharing_queries,
+        call_order,
     )
 
 
@@ -149,7 +171,7 @@ async def test_read_paths_that_ignore_sharing_skip_its_query(role, target, reada
     """Admin fallback and dedicated target gates need no sharing SQL."""
     principal = Principal(user_id="viewer", role=role)
     row = _analysis(target)
-    session, sharing_queries = _session()
+    session, sharing_queries, _order = _session()
 
     facts = await analysis_facts(session, [row], principal)
 
@@ -168,7 +190,7 @@ async def test_read_paths_that_ignore_sharing_skip_its_query(role, target, reada
 
 
 async def test_contributor_queries_only_targets_whose_read_gate_uses_sharing():
-    """Mixed batches retain the canonical sharing rule for jobs and legacy groups."""
+    """Mixed batches send only sharing candidates to the unified grants query."""
     principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
     jobs, group, denied, round_report, refinement = [
         _analysis(target)
@@ -177,8 +199,10 @@ async def test_contributor_queries_only_targets_whose_read_gate_uses_sharing():
     rows = [jobs, group, denied, round_report, refinement]
     job_pairs = [(row.analysis_id, uuid4()) for row in (jobs, group, denied)]
     trial_id = uuid4()
-    session, sharing_queries = _session(
-        shared={jobs.analysis_id, group.analysis_id},
+    session, sharing_queries, _order = _session(
+        open_ids={jobs.analysis_id, group.analysis_id, denied.analysis_id},
+        shared_groups={group.group_id},
+        shared_jobs={job_pairs[0][1]},
         jobs=job_pairs,
         trials=[(jobs.analysis_id, trial_id)],
     )
@@ -196,11 +220,11 @@ async def test_contributor_queries_only_targets_whose_read_gate_uses_sharing():
     assert facts.cancellable == frozenset()
     assert facts.deletable == frozenset()
     assert len(sharing_queries) == 1
-    expected = sa.select(Analysis.analysis_id).where(
-        Analysis.analysis_id.in_(
-            [jobs.analysis_id, group.analysis_id, denied.analysis_id]
-        ),
-        shared_analysis(principal),
+    expected = shared_analysis_grants_query(
+        principal,
+        analysis_ids=[jobs.analysis_id, group.analysis_id, denied.analysis_id],
+        group_ids=[group.group_id, denied.group_id],
+        job_ids=[job_id for _, job_id in job_pairs],
     )
     assert _sql(sharing_queries[0]) == _sql(expected)
 
@@ -218,10 +242,13 @@ async def test_admin_legacy_group_sharing_still_grants_only_shared_reports(
         )
         for row in (shared, denied)
     ]
-    session, sharing_queries = _session(
-        shared={shared.analysis_id},
+    job_pairs = [(row.analysis_id, uuid4()) for row in (shared, denied)]
+    session, sharing_queries, _order = _session(
+        open_ids={shared.analysis_id, denied.analysis_id},
+        shared_groups=set(),
+        shared_jobs={job_pairs[0][1]},
         groups=[] if missing_group else groups,
-        jobs=[(row.analysis_id, uuid4()) for row in (shared, denied)],
+        jobs=job_pairs,
     )
 
     facts = await analysis_facts(session, [shared, denied], principal)
@@ -229,24 +256,27 @@ async def test_admin_legacy_group_sharing_still_grants_only_shared_reports(
     assert facts.readable == frozenset({shared.analysis_id})
     assert len(sharing_queries) == 1
     assert _sql(sharing_queries[0]) == _sql(
-        sa.select(Analysis.analysis_id).where(
-            Analysis.analysis_id.in_([shared.analysis_id, denied.analysis_id]),
-            shared_analysis(principal),
+        shared_analysis_grants_query(
+            principal,
+            analysis_ids=[shared.analysis_id, denied.analysis_id],
+            group_ids=[shared.group_id, denied.group_id],
+            job_ids=[job_id for _, job_id in job_pairs],
         )
     )
 
 
 @pytest.mark.parametrize("named_round", [False, True])
 async def test_group_sharing_omits_named_jobs_when_no_candidate_names_one(named_round):
-    """Group grants survive without compiling the unused named-job predicate."""
+    """Group grants omit the named-job arm when no sharing candidate names a job."""
     principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
     shared, denied, round_report = [
         _analysis(target) for target in ("run_group", "run_group", "round")
     ]
     rows = [shared, denied, round_report] if named_round else [shared, denied]
     job_pairs = [(round_report.analysis_id, uuid4())] if named_round else []
-    session, sharing_queries = _session(
-        shared={shared.analysis_id},
+    session, sharing_queries, _order = _session(
+        open_ids={shared.analysis_id, denied.analysis_id},
+        shared_groups={shared.group_id},
         jobs=job_pairs,
         groups=[
             SimpleNamespace(
@@ -265,46 +295,77 @@ async def test_group_sharing_omits_named_jobs_when_no_candidate_names_one(named_
     )
     assert facts.job_ids == {key: [value] for key, value in job_pairs}
     assert len(sharing_queries) == 1
-    assert "analysis_jobs" not in _sql(sharing_queries[0])
-    assert _sql(sharing_queries[0]) == _sql(
-        sa.select(Analysis.analysis_id).where(
-            Analysis.analysis_id.in_([shared.analysis_id, denied.analysis_id]),
-            Analysis.owner_only.is_(False),
-            _group_sharing(principal),
+    compiled = _sql(sharing_queries[0])
+    assert "analysis_jobs" not in compiled
+    assert "'job' AS kind" not in compiled
+    assert compiled == _sql(
+        shared_analysis_grants_query(
+            principal,
+            analysis_ids=[shared.analysis_id, denied.analysis_id],
+            group_ids=[shared.group_id, denied.group_id],
+            job_ids=[],
         )
     )
 
 
-def test_default_sharing_keeps_both_canonical_grant_arms():
-    """Other callers retain the existing group OR every-named-job predicate."""
+def test_unified_grants_query_keeps_all_canonical_grant_arms_with_one_shared_cte():
+    """Mixed grants check open owner_only, distinct groups and named jobs in one SQL."""
     principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
-    named = (
-        sa.select(1)
-        .where(AnalysisJob.analysis_id == Analysis.analysis_id)
-        .correlate_except(AnalysisJob)
-        .exists()
+    aid, gid, jid = uuid4(), uuid4(), uuid4()
+    stmt = shared_analysis_grants_query(
+        principal, analysis_ids=[aid], group_ids=[gid], job_ids=[jid]
     )
-    foreign = (
-        sa.select(1)
-        .where(
-            AnalysisJob.analysis_id == Analysis.analysis_id,
-            ~shared_job(
-                principal,
-                AnalysisJob.job_id,
-                candidate_job_ids=sa.select(AnalysisJob.job_id).correlate(None),
-            ),
-        )
-        .correlate_except(AnalysisJob)
-        .exists()
-    )
-    expected = sa.and_(
-        Analysis.owner_only.is_(False),
-        sa.or_(_group_sharing(principal), sa.and_(named, ~foreign)),
-    )
+    sql, lint_warnings = _compile_linted(stmt)
 
-    assert _sql(
-        sa.select(Analysis.analysis_id).where(shared_analysis(principal))
-    ) == _sql(sa.select(Analysis.analysis_id).where(expected))
+    assert lint_warnings == []
+    assert "analyses.owner_only IS false" in sql
+    assert "'open' AS kind" in sql
+    assert "'group' AS kind" in sql
+    assert "'job' AS kind" in sql
+    assert "analysis_group_trials AS MATERIALIZED" in sql
+    assert "analysis_trialless_jobs AS MATERIALIZED" in sql
+    assert "shared_report_jobs AS MATERIALIZED" in sql
+    assert sql.count("AS shared_source_trial") == 1
+    assert sql.count("WITH RECURSIVE") == 1
+    assert "analysis_jobs" not in sql
+    assert str(jid) in sql
+
+
+def test_shared_analysis_grants_jobs_only_omits_group_ctes_and_probes():
+    """Jobs-only batches skip group, contributing-trial and trial-less CTEs."""
+    principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    aid, jid = uuid4(), uuid4()
+    stmt = shared_analysis_grants_query(
+        principal, analysis_ids=[aid], group_ids=[], job_ids=[jid]
+    )
+    sql, lint_warnings = _compile_linted(stmt)
+
+    assert lint_warnings == []
+    assert "'open' AS kind" in sql
+    assert "'job' AS kind" in sql
+    assert "'group' AS kind" not in sql
+    assert "analysis_group_trials" not in sql
+    assert "analysis_trialless_jobs" not in sql
+    assert "shared_report_jobs AS MATERIALIZED" in sql
+    assert sql.count("AS shared_source_trial") == 1
+    assert sql.count("WITH RECURSIVE") == 1
+    assert "analysis_jobs" not in sql
+
+
+def test_shared_analysis_grants_admin_group_only_skips_shared_job_cte():
+    """Admin group-only checks need evidence privacy only, never _shared_job_ids."""
+    principal = Principal(user_id="viewer", role=Role.ADMIN)
+    aid, gid = uuid4(), uuid4()
+    stmt = shared_analysis_grants_query(
+        principal, analysis_ids=[aid], group_ids=[gid], job_ids=[]
+    )
+    sql, lint_warnings = _compile_linted(stmt)
+
+    assert lint_warnings == []
+    assert "'group' AS kind" in sql
+    assert "'job' AS kind" not in sql
+    assert "shared_report_jobs" not in sql
+    assert "shared_source_trial" not in sql
 
 
 _PROBE_RE = re.compile(
@@ -348,8 +409,9 @@ def _compile_linted(statement: sa.ClauseElement) -> tuple[str, list[str]]:
             compile_kwargs={"literal_binds": True},
         )
         sql = " ".join(str(compiled).split())
-        if compiled.from_linter is not None:
-            compiled.from_linter.warn()
+        linter = getattr(compiled, "from_linter", None)
+        if linter is not None:
+            linter.warn()
     return sql, [f"{item.category.__name__}: {item.message}" for item in caught]
 
 
@@ -368,25 +430,19 @@ def _extract_evidence_probe(sql: str) -> tuple[str, str, str]:
 
 
 @pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
-@pytest.mark.parametrize("entry", ["evidence", "shared_group_only", "shared_mixed"])
+@pytest.mark.parametrize("entry", ["group_only", "mixed"])
 def test_group_trial_evidence_probes_contributing_trials_without_warnings(
     role: Role, entry: str
 ) -> None:
-    """Shared report evidence probes each contributing trial with `OFFSET 0` and
-    zero FromLinter warnings for both contributors and non-submitter admins."""
+    """Shared report evidence probes each contributing trial and materialized
+    trial-less job with `OFFSET 0` and zero FromLinter warnings."""
     principal = Principal(user_id="viewer", role=role)
-    if entry == "evidence":
-        statement = sa.select(RunGroup.group_id).where(
-            group_trial_evidence_readable_to(principal)
-        )
-    elif entry == "shared_group_only":
-        statement = sa.select(Analysis.analysis_id).where(
-            shared_analysis(principal, include_named_jobs=False)
-        )
-    else:
-        statement = sa.select(Analysis.analysis_id).where(
-            shared_analysis(principal, include_named_jobs=True)
-        )
+    statement = shared_analysis_grants_query(
+        principal,
+        analysis_ids=[uuid4()],
+        group_ids=[uuid4()],
+        job_ids=[uuid4()] if entry == "mixed" else [],
+    )
 
     bound_sql, lint_warnings = _compile_linted(statement)
 
@@ -394,11 +450,16 @@ def test_group_trial_evidence_probes_contributing_trials_without_warnings(
     alias, _inner_from, inner_where = _extract_evidence_probe(bound_sql)
     _job_alias, _job_from, job_where = _extract_job_probe(bound_sql)
     assert f"AS {alias} JOIN LATERAL" not in bound_sql
+    assert "analysis_group_trials AS MATERIALIZED" in bound_sql
+    assert "analysis_trialless_jobs AS MATERIALIZED" in bound_sql
     assert "run_groups.submitted_by = 'viewer'" in bound_sql
     assert "FROM job_submissions" in bound_sql
     assert "trials.owner_only IS false" in inner_where
     assert "job_submissions.harbor_job_config" in inner_where
     assert "job_submissions.harbor_job_config ->> 'owner_only'" in job_where
+    expected_lineage = 0 if (role is Role.ADMIN and entry == "group_only") else 1
+    assert bound_sql.count("AS shared_source_trial") == expected_lineage
+    assert bound_sql.count("WITH RECURSIVE") == expected_lineage
 
 
 def test_evidence_probe_check_rejects_broken_correlation_wrong_key_and_no_offset() -> (
@@ -489,16 +550,26 @@ def test_job_probe_check_rejects_broken_correlation_wrong_key_and_no_offset() ->
             _extract_job_probe(_sql(broken))
 
 
-def test_group_trial_evidence_preserves_aliased_group_correlation_and_3vl() -> None:
-    """An aliased RunGroup correlates cleanly with zero warnings and keeps 3VL."""
+def test_group_trial_evidence_preserves_correlation_and_3vl() -> None:
+    """Grants group arm and aliased probed trial-data checks keep 0 warnings and 3VL."""
     principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    grants_sql, grants_warnings = _compile_linted(
+        shared_analysis_grants_query(
+            principal, analysis_ids=[uuid4()], group_ids=[uuid4()], job_ids=[]
+        )
+    )
+    assert grants_warnings == []
+    _extract_evidence_probe(grants_sql)
+    _extract_job_probe(grants_sql)
+    assert "run_groups.submitted_by = 'viewer' OR NOT (EXISTS (" in grants_sql
+    assert "analysis_group_trials.group_id = run_groups.group_id" in grants_sql
+    assert "analysis_trialless_jobs.group_id = run_groups.group_id" in grants_sql
+
     outer = sa.orm.aliased(RunGroup, name="rg_outer")
     statement = sa.select(outer.group_id).where(
-        group_trial_evidence_readable_to(principal, group=outer)
+        group_trial_data_readable_to(principal, group=outer, probe_each_trial=True)
     )
-
     bound_sql, lint_warnings = _compile_linted(statement)
-
     assert lint_warnings == []
     _extract_evidence_probe(bound_sql)
     _extract_job_probe(bound_sql)
@@ -512,9 +583,12 @@ def test_group_trial_evidence_adds_no_purge_filter_beyond_contributing_regrades(
     """Report evidence keeps only the contributing-regrade purge clause, unlike
     group trial-data reads which also filter purged source trials and jobs."""
     principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
-    contributing_sql = _sql(_contributing_trials(group=RunGroup))
+    gid = uuid4()
+    contributing_sql = _sql(_contributing_trials(group_ids=[gid]))
     evidence_sql = _sql(
-        sa.select(RunGroup.group_id).where(group_trial_evidence_readable_to(principal))
+        shared_analysis_grants_query(
+            principal, analysis_ids=[uuid4()], group_ids=[gid], job_ids=[]
+        )
     )
     data_sql = _sql(
         sa.select(RunGroup.group_id).where(group_trial_data_readable_to(principal))
@@ -632,21 +706,124 @@ def test_probed_trial_data_check_keeps_the_purge_filters() -> None:
 
     probed = count(group_trial_data_readable_to(principal, probe_each_trial=True))
     assert probed == count(group_trial_data_readable_to(principal))
-    assert probed > count(group_trial_evidence_readable_to(principal))
+    evidence_count = _sql(
+        shared_analysis_grants_query(
+            principal, analysis_ids=[uuid4()], group_ids=[uuid4()], job_ids=[]
+        )
+    ).count("purged_at")
+    assert probed > evidence_count
 
 
 async def test_named_report_loses_and_regains_its_share():
-    """Sharing is checked again on the next read of the same named report."""
+    """Sharing is checked again on the next read and anchored to report jobs only."""
     viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
     report = _analysis("jobs")
-    grants = {report.analysis_id}
-    session, lookups = _session(shared=grants, jobs=[(report.analysis_id, uuid4())])
-    assert (await analysis_facts(session, [report], viewer)).readable == grants
-    grants.clear()
+    job_id = uuid4()
+    shared_jobs = {job_id}
+    session, lookups, _order = _session(
+        open_ids={report.analysis_id},
+        shared_jobs=shared_jobs,
+        jobs=[(report.analysis_id, job_id)],
+    )
+    assert (await analysis_facts(session, [report], viewer)).readable == {
+        report.analysis_id
+    }
+    shared_jobs.clear()
     assert not (await analysis_facts(session, [report], viewer)).readable
-    grants.add(report.analysis_id)
-    assert (await analysis_facts(session, [report], viewer)).readable == grants
+    shared_jobs.add(job_id)
+    assert (await analysis_facts(session, [report], viewer)).readable == {
+        report.analysis_id
+    }
     assert len(lookups) == 3
     for lookup in lookups:
         sql = " ".join(_sql(lookup).split())
-        assert ".job_id IN (SELECT analysis_jobs.job_id FROM analysis_jobs)" in sql
+        assert "FROM analysis_jobs" not in sql
+        assert "unnest(" in sql
+        assert str(job_id) in sql
+
+
+async def test_analysis_facts_deduplicates_groups_and_checks_denials_after_sharing():
+    """Distinct groups are checked once; `run_groups` and `private_jobs` stay after
+    sharing; immutable owned jobs skip sharing while admin groups do not."""
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    shared_group_id, other_group_id = uuid4(), uuid4()
+    rg1 = _analysis("run_group", group_id=shared_group_id)
+    rg2 = _analysis("run_group", group_id=shared_group_id)
+    rg3 = _analysis("run_group", group_id=other_group_id)
+    foreign_jobs_report = _analysis("jobs")
+    owned_jobs_report = _analysis("jobs")
+    foreign_j1, foreign_j2, owned_j = uuid4(), uuid4(), uuid4()
+
+    session, lookups, order = _session(
+        open_ids={
+            rg1.analysis_id,
+            rg2.analysis_id,
+            rg3.analysis_id,
+            foreign_jobs_report.analysis_id,
+        },
+        shared_groups={shared_group_id},
+        shared_jobs={foreign_j1, foreign_j2},
+        jobs=[
+            (foreign_jobs_report.analysis_id, foreign_j1),
+            (foreign_jobs_report.analysis_id, foreign_j2),
+            (owned_jobs_report.analysis_id, owned_j),
+        ],
+        job_owners={owned_j: viewer.user_id},
+    )
+
+    facts = await analysis_facts(
+        session, [rg1, rg2, rg3, foreign_jobs_report, owned_jobs_report], viewer
+    )
+
+    assert facts.readable == frozenset(
+        {
+            rg1.analysis_id,
+            rg2.analysis_id,
+            foreign_jobs_report.analysis_id,
+            owned_jobs_report.analysis_id,
+        }
+    )
+    assert len(lookups) == 1
+    sql = _sql(lookups[0])
+    # Distinct groups only: shared_group_id appears once in the group array bind.
+    assert sql == _sql(
+        shared_analysis_grants_query(
+            viewer,
+            analysis_ids=[
+                rg1.analysis_id,
+                rg2.analysis_id,
+                rg3.analysis_id,
+                foreign_jobs_report.analysis_id,
+            ],
+            group_ids=[shared_group_id, other_group_id],
+            job_ids=[foreign_j1, foreign_j2],
+        )
+    )
+    assert str(owned_j) not in sql
+    # Every denial read stays strictly after the sharing read.
+    assert order.index("shared_grants") < order.index("run_groups")
+    assert order.index("shared_grants") < order.index("private_jobs")
+
+
+async def test_analysis_facts_legacy_group_and_jobs_and_owner_only_recheck():
+    """Legacy row with group + jobs passes via either arm, and fails when closed."""
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    by_group = _analysis("run_group")
+    by_jobs = _analysis("run_group")
+    closed_in_db = _analysis("run_group")
+    j_group, j_jobs, j_closed = uuid4(), uuid4(), uuid4()
+    job_pairs = [
+        (by_group.analysis_id, j_group),
+        (by_jobs.analysis_id, j_jobs),
+        (closed_in_db.analysis_id, j_closed),
+    ]
+    session, _lookups, _order = _session(
+        open_ids={by_group.analysis_id, by_jobs.analysis_id},
+        shared_groups={by_group.group_id, closed_in_db.group_id},
+        shared_jobs={j_jobs, j_closed},
+        jobs=job_pairs,
+    )
+
+    facts = await analysis_facts(session, [by_group, by_jobs, closed_in_db], viewer)
+
+    assert facts.readable == frozenset({by_group.analysis_id, by_jobs.analysis_id})

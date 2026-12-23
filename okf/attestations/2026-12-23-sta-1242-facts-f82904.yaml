@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-1242-facts"
+  at: "2026-12-23T04:52:41.891887Z"
+  kind: reread
+  status: pass
+  method: "Read changed sections (run-outcome-classification.md:2280-2315, run-submission.md:4310-4345, custom-benchmarks.md:1050-1065) against services/analyses.py (analysis_facts), services/run_group_visibility.py (shared_analysis_grants_query, shared_analysis_grants), and services/run_visibility.py (_job_visible_with, job_visible_to); the rest of each note was not re-read."
+  details: "Updated report-sharing docs for STA-1242-FACTS: replaced removed shared_analysis/group_trial_evidence_readable_to with unified shared_analysis_grants (distinct groups, MATERIALIZED analysis_group_trials/analysis_trialless_jobs/shared_report_jobs CTEs, OFFSET 0 probes, denial reads after sharing)."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-1242-facts"
+  at: "2026-12-23T04:52:41.891887Z"
+  kind: reread
+  status: pass
+  method: "Read changed sections (run-outcome-classification.md:2280-2315, run-submission.md:4310-4345, custom-benchmarks.md:1050-1065) against services/analyses.py (analysis_facts), services/run_group_visibility.py (shared_analysis_grants_query, shared_analysis_grants), and services/run_visibility.py (_job_visible_with, job_visible_to); the rest of each note was not re-read."
+  details: "Updated report-sharing docs for STA-1242-FACTS: replaced removed shared_analysis/group_trial_evidence_readable_to with unified shared_analysis_grants (distinct groups, MATERIALIZED analysis_group_trials/analysis_trialless_jobs/shared_report_jobs CTEs, OFFSET 0 probes, denial reads after sharing)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/sta-1242-facts"
+  at: "2026-12-23T04:52:41.891887Z"
+  kind: reread
+  status: pass
+  method: "Read changed sections (run-outcome-classification.md:2280-2315, run-submission.md:4310-4345, custom-benchmarks.md:1050-1065) against services/analyses.py (analysis_facts), services/run_group_visibility.py (shared_analysis_grants_query, shared_analysis_grants), and services/run_visibility.py (_job_visible_with, job_visible_to); the rest of each note was not re-read."
+  details: "Updated report-sharing docs for STA-1242-FACTS: replaced removed shared_analysis/group_trial_evidence_readable_to with unified shared_analysis_grants (distinct groups, MATERIALIZED analysis_group_trials/analysis_trialless_jobs/shared_report_jobs CTEs, OFFSET 0 probes, denial reads after sharing)."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-1242-facts"
+  at: "2026-12-23T04:52:44.565015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 downstream notes for shared_analysis, group_trial_evidence_readable_to, analysis_facts, and job_visible_to (0 matches for removed helpers; checked task-qa.md:735-745 and analyze-board.md matches, whose analysis_facts and job_visible_to contracts are unchanged). Rest of each note not re-read."
+  details: "Downstream notes unaffected by internal sharing-query consolidation inside analysis_facts."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent9/sta-1242-facts"
+  at: "2026-12-23T04:52:44.565015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 downstream notes for shared_analysis, group_trial_evidence_readable_to, analysis_facts, and job_visible_to (0 matches for removed helpers; checked task-qa.md:735-745 and analyze-board.md matches, whose analysis_facts and job_visible_to contracts are unchanged). Rest of each note not re-read."
+  details: "Downstream notes unaffected by internal sharing-query consolidation inside analysis_facts."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-1242-facts"
+  at: "2026-12-23T04:52:44.565015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 downstream notes for shared_analysis, group_trial_evidence_readable_to, analysis_facts, and job_visible_to (0 matches for removed helpers; checked task-qa.md:735-745 and analyze-board.md matches, whose analysis_facts and job_visible_to contracts are unchanged). Rest of each note not re-read."
+  details: "Downstream notes unaffected by internal sharing-query consolidation inside analysis_facts."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/sta-1242-facts"
+  at: "2026-12-23T04:52:44.565015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 downstream notes for shared_analysis, group_trial_evidence_readable_to, analysis_facts, and job_visible_to (0 matches for removed helpers; checked task-qa.md:735-745 and analyze-board.md matches, whose analysis_facts and job_visible_to contracts are unchanged). Rest of each note not re-read."
+  details: "Downstream notes unaffected by internal sharing-query consolidation inside analysis_facts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-1242-facts"
+  at: "2026-12-23T04:52:44.565015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 downstream notes for shared_analysis, group_trial_evidence_readable_to, analysis_facts, and job_visible_to (0 matches for removed helpers; checked task-qa.md:735-745 and analyze-board.md matches, whose analysis_facts and job_visible_to contracts are unchanged). Rest of each note not re-read."
+  details: "Downstream notes unaffected by internal sharing-query consolidation inside analysis_facts."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-1242-facts"
+  at: "2026-12-23T04:52:44.565015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 downstream notes for shared_analysis, group_trial_evidence_readable_to, analysis_facts, and job_visible_to (0 matches for removed helpers; checked task-qa.md:735-745 and analyze-board.md matches, whose analysis_facts and job_visible_to contracts are unchanged). Rest of each note not re-read."
+  details: "Downstream notes unaffected by internal sharing-query consolidation inside analysis_facts."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent9/sta-1242-facts"
+  at: "2026-12-23T04:52:44.565015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 downstream notes for shared_analysis, group_trial_evidence_readable_to, analysis_facts, and job_visible_to (0 matches for removed helpers; checked task-qa.md:735-745 and analyze-board.md matches, whose analysis_facts and job_visible_to contracts are unchanged). Rest of each note not re-read."
+  details: "Downstream notes unaffected by internal sharing-query consolidation inside analysis_facts."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent9/sta-1242-facts"
+  at: "2026-12-23T04:52:44.565015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 downstream notes for shared_analysis, group_trial_evidence_readable_to, analysis_facts, and job_visible_to (0 matches for removed helpers; checked task-qa.md:735-745 and analyze-board.md matches, whose analysis_facts and job_visible_to contracts are unchanged). Rest of each note not re-read."
+  details: "Downstream notes unaffected by internal sharing-query consolidation inside analysis_facts."

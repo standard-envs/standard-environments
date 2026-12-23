@@ -2286,9 +2286,18 @@ and a report that read another member's run is read and listed only by admins an
 (`analysis_facts`, and `list_analyses` before its limit). For non-admins, `list_analyses`
 filters candidates before the limit on `public_inputs` or `submitted_by == principal.user_id`
 (and `owner_only IS FALSE OR submitted_by == principal.user_id`), without running
-`shared_analysis` in the outer query, because `analysis_facts` rejects any non-admin report
+group or report sharing in the outer query, because `analysis_facts` rejects any non-admin report
 with `public_inputs = false` launched by someone else (including comparison sources); job
-targets keep `shared_analysis_job` before the limit. `list_analyses` runs `analysis_facts` once
+targets keep `shared_analysis_job` before the limit. Inside `analysis_facts`, sharing runs in
+one `shared_analysis_grants` statement (`run_group_visibility.shared_analysis_grants_query`)
+that checks `analyses.owner_only IS FALSE`, each distinct candidate `run_group` once (using
+`MATERIALIZED` CTEs for contributing trials and trial-less jobs with `OFFSET 0` probes so
+groups with zero trial-less jobs never execute the job probe), and each distinct candidate
+named job against one candidate-anchored `MATERIALIZED` `_shared_job_ids` CTE
+(`shared_report_jobs`); `analysis_facts` skips sharing early only for rows refused by their
+own loaded columns or non-admin `jobs` reports whose immutable `job_submissions.submitted_by`
+belongs to the caller, while keeping denial reads (`run_groups` and `private_jobs`) after the
+sharing statement. `list_analyses` runs `analysis_facts` once
 per 50-row batch, merges only kept rows' facts across batches (`_merge_analysis_facts`) so
 rows cut off by `limit` do not alter kept rows' facts, and returns those merged facts so both
 benchmark history (`GET /analyses?dataset_id=` / `?custom_benchmark_id=`) and target history

@@ -49,7 +49,10 @@ from ge_api.services.bundle_stream import (
     store_streamed_bundle,
 )
 from ge_api.services.run_group_membership import credited_membership
-from ge_api.services.run_group_visibility import shared_analysis, shared_analysis_job
+from ge_api.services.run_group_visibility import (
+    shared_analysis_grants,
+    shared_analysis_job,
+)
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
@@ -575,17 +578,6 @@ async def analysis_facts(
     """Each row's jobs, its round's current revision and whether the caller may read
     it; reads follow the target, while round summaries can be public."""
     ids = [row.analysis_id for row in rows]
-    shared_candidate_ids = [
-        row.analysis_id
-        for row in rows
-        if row.target_kind
-        not in (
-            AnalysisTarget.ROUND,
-            AnalysisTarget.COMPARISON,
-            AnalysisTarget.REFINEMENT,
-        )
-        and (not principal.is_admin or row.target_kind == AnalysisTarget.RUN_GROUP)
-    ]
     job_ids: dict[UUID, list[UUID]] = {}
     if ids:
         pairs = await session.execute(
@@ -595,24 +587,74 @@ async def analysis_facts(
         )
         for analysis_id, job_id in pairs.all():
             job_ids.setdefault(analysis_id, []).append(job_id)
-    shared_ids = (
-        set(
-            await session.scalars(
-                sa.select(Analysis.analysis_id).where(
-                    Analysis.analysis_id.in_(shared_candidate_ids),
-                    shared_analysis(
-                        principal,
-                        include_named_jobs=any(
-                            analysis_id in job_ids
-                            for analysis_id in shared_candidate_ids
-                        ),
-                    ),
+    every_job = {job_id for named in job_ids.values() for job_id in named}
+    owners: dict[UUID, str | None] = {}
+    if every_job:
+        found_owners = await session.execute(
+            sa.select(JobSubmission.job_id, JobSubmission.submitted_by).where(
+                JobSubmission.job_id.in_(every_job)
+            )
+        )
+        owners = {job_id: owner for job_id, owner in found_owners.all()}
+    shared_candidates = [
+        row
+        for row in rows
+        if row.target_kind
+        not in (
+            AnalysisTarget.ROUND,
+            AnalysisTarget.COMPARISON,
+            AnalysisTarget.REFINEMENT,
+        )
+        and not row.owner_only
+        and (
+            row.public_inputs
+            or principal.is_admin
+            or row.submitted_by == principal.user_id
+        )
+        and (
+            row.target_kind == AnalysisTarget.RUN_GROUP
+            or (
+                not principal.is_admin
+                and (
+                    row.group_id is not None
+                    or (
+                        bool(job_ids.get(row.analysis_id))
+                        and not all(
+                            owners.get(job_id) == principal.user_id
+                            for job_id in job_ids[row.analysis_id]
+                        )
+                    )
                 )
             )
         )
-        if shared_candidate_ids
-        else set()
+    ]
+    candidate_group_ids = [
+        row.group_id for row in shared_candidates if row.group_id is not None
+    ]
+    candidate_job_ids = [
+        job_id
+        for row in shared_candidates
+        for job_id in job_ids.get(row.analysis_id, ())
+    ]
+    open_ids, shared_group_ids, shared_job_ids = await shared_analysis_grants(
+        session,
+        principal,
+        analysis_ids=[row.analysis_id for row in shared_candidates],
+        group_ids=candidate_group_ids,
+        job_ids=candidate_job_ids,
     )
+    shared_ids = {
+        row.analysis_id
+        for row in shared_candidates
+        if row.analysis_id in open_ids
+        and (
+            (row.group_id is not None and row.group_id in shared_group_ids)
+            or (
+                bool(job_ids.get(row.analysis_id))
+                and all(job_id in shared_job_ids for job_id in job_ids[row.analysis_id])
+            )
+        )
+    }
     trial_ids: dict[UUID, list[UUID]] = {}
     if job_ids:
         pairs = await session.execute(
@@ -642,16 +684,8 @@ async def analysis_facts(
         if group_ids
         else {}
     )
-    every_job = {job_id for named in job_ids.values() for job_id in named}
-    owners: dict[UUID, str | None] = {}
     private_jobs: set[UUID] = set()
     if every_job:
-        found_owners = await session.execute(
-            sa.select(JobSubmission.job_id, JobSubmission.submitted_by).where(
-                JobSubmission.job_id.in_(every_job)
-            )
-        )
-        owners = {job_id: owner for job_id, owner in found_owners.all()}
         from ge_api.services.visibility import job_evidence_allowed
 
         private_jobs = set(

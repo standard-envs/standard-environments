@@ -197,13 +197,19 @@ async def test_target_history_routes_run_analysis_facts_once(
 async def test_list_analyses_drops_dead_shared_analysis_arm_and_keeps_jobs_filter(
     monkeypatch: pytest.MonkeyPatch, mode: str, comparisons: bool
 ) -> None:
-    """`list_analyses` drops `shared_analysis` and keeps `shared_analysis_job`."""
+    """`list_analyses` omits sharing in its outer query and keeps
+    `shared_analysis_job`."""
+    from ge_api.services import run_group_visibility
+
     principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
     job_share_calls: list[sa.Select] = []
 
-    def forbid_shared_analysis(*args, **kwargs):
-        """Fail if `list_analyses` compiles the dead `shared_analysis` arm."""
-        raise AssertionError("list_analyses must not call shared_analysis")
+    assert not hasattr(run_group_visibility, "shared_analysis")
+    assert not hasattr(run_group_visibility, "group_trial_evidence_readable_to")
+
+    async def forbid_grants(*args, **kwargs):
+        """Fail if `list_analyses` invokes `shared_analysis_grants` on empty pages."""
+        raise AssertionError("list_analyses must not call shared_analysis_grants")
 
     original_shared_analysis_job = analyses_service.shared_analysis_job
 
@@ -212,7 +218,7 @@ async def test_list_analyses_drops_dead_shared_analysis_arm_and_keeps_jobs_filte
         job_share_calls.append(sa.select(AnalysisJob.job_id))
         return original_shared_analysis_job(caller, job_id)
 
-    monkeypatch.setattr(analyses_service, "shared_analysis", forbid_shared_analysis)
+    monkeypatch.setattr(analyses_service, "shared_analysis_grants", forbid_grants)
     monkeypatch.setattr(analyses_service, "shared_analysis_job", record_shared_job)
 
     session = _BatchSession([[]])
