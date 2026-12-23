@@ -90,7 +90,7 @@ class Session:
     #: Files the session filled before `file`; the byte cursor runs through them all.
     earlier: tuple[Path, ...] = ()
     #: When the parent's turns began, which a sub-agent's own log never says.
-    parent_turns: list[str] | None = None
+    parent_turns: list[str | None] | None = None
     #: Zero-cursor fields shared by a new session and a rewind to the start.
     INITIAL_CURSOR: ClassVar[dict[str, Any]] = {
         "offset": 0,
@@ -187,7 +187,8 @@ class Session:
             if rewind
             else dict(
                 reset=reset,
-                interval=1,
+                # With nothing read yet, a reader takes no interval as the log's start.
+                interval=1 if self.row["offset"] else None,
                 pending=None,
                 base_step=self.row["last_step_id"],
             )

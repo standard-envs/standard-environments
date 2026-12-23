@@ -255,7 +255,7 @@ def test_children_are_live_under_their_real_parent(
     ]
 
 
-def test_grandchild_with_private_work_first_keeps_its_parent(
+def test_grandchild_first_read_while_off_keeps_its_parent(
     codex: Codex, sent: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The log names the parent on its first line, read long before the first send."""
@@ -264,7 +264,7 @@ def test_grandchild_with_private_work_first_keeps_its_parent(
     monkeypatch.setattr(state, "off_periods", lambda project: periods)
     grand = codex.file(GRANDCHILD)
     codex.open(grand, GRANDCHILD, CHILD)
-    codex.turn(grand, "private", "private")
+    codex.write(grand, ("event_msg", {"type": "thread_settings_applied"}))
     codex.hook("PostToolUse", grand, GRANDCHILD)
     assert not sent
     codex.second = 45

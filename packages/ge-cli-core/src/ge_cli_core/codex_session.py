@@ -32,7 +32,7 @@ class _Record:
     interval: int | None
     visible: bool = True
     #: The turns known here, saved only once the read is done with this record.
-    turns: list[str] | None = None
+    turns: list[str | None] | None = None
 
     @property
     def is_input(self) -> bool:
@@ -207,6 +207,7 @@ def project_codex_session(
     consumed, interval = 0, previous
     # The turn's model, Codex's own token total and the prompts, as far as `consumed`.
     known = dict(carried or {})
+    periods.begin(known, previous, subagent=subagent)
     group: list[_Record] = []
 
     def close(cut: bool = False) -> None:
@@ -255,6 +256,7 @@ def project_codex_session(
         consumed, interval = group[-1].stop, group[-1].interval
         if group[-1].turns is not None:
             known["turns"] = group[-1].turns
+            known.pop("unopened", None)
         group.clear()
 
     records = _own_records(list(_records(data, periods, previous, force)))
@@ -267,6 +269,9 @@ def project_codex_session(
         if record.opens_turn:
             now = record.event.get("timestamp")
             periods.open_turn(reading, now, subagent=subagent)
+        elif "turns" not in reading and (record.recaps or record.ends_reply):
+            # Work before any turn: nothing says when it began.
+            periods.open_turn(reading, None, subagent=subagent)
         record.visible = periods.shows(record.interval, reading, record.recaps)
         record.turns = reading.get("turns")
         if record.is_input:

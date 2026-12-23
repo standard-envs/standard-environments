@@ -250,7 +250,7 @@ def test_usage_that_no_total_confirms_stays_unknown(total: int | None) -> None:
     piece = project_codex_session(log.data, carried=carried)
     assert "metrics" not in piece.steps[0]
     assert piece.total_tokens is None
-    assert piece.carried == {"tokens": 300}
+    assert piece.carried == {"tokens": 300, "turns": [None]}
 
 
 def test_partial_last_line_is_read_again() -> None:
@@ -471,6 +471,28 @@ def test_a_subagent_shows_only_what_its_parents_turn_does(
     _at(log, 7).message("assistant", "work").close()
     known = [f"2026-12-22T00:00:{at:02d}.000Z" for at in parent]
     assert _shown(log, 2, 4, parent=known) == expected
+
+
+@pytest.mark.parametrize("parent", [[5], [3, 5], [None, 5]])
+def test_a_subagent_that_may_inherit_private_work_sends_no_recap(
+    parent: list[int | None],
+) -> None:
+    """A fork takes over its parent's conversation, and hands it to its own fork."""
+    notice = "<subagent_notification>\n{}\n</subagent_notification>"
+    log = _message(_at(Log().meta("child"), 6).prompt("task"), "user", notice)
+    log.message("assistant", "work").close()
+    known = [at and f"2026-12-22T00:00:{at:02d}.000Z" for at in parent]
+    recaps = [notice] if parent == [5] else []
+    for _ in ("child", "grandchild"):
+        shown = _shown(log, 2, 4, subagent=True, parent=known)
+        assert shown == ["task", *recaps, "work"]
+        piece = project_codex_session(
+            log.data,
+            subagent=True,
+            periods=TracingPeriods((START + 2, START + 4)),
+            carried={"parent": known},
+        )
+        known = (piece.carried or {})["turns"]
 
 
 @pytest.mark.parametrize("parent", [[3, 6], None], ids=["known", "unknown"])

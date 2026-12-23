@@ -584,6 +584,48 @@ def test_a_woken_session_read_before_the_switch_stays_private_after() -> None:
     assert [step["message"] for step in rest.steps] == ["next"]
 
 
+@pytest.mark.parametrize("parent", [[5], [3, 5], [None, 5]])
+def test_a_subagent_that_may_inherit_private_work_sends_no_recap(
+    parent: list[int | None],
+) -> None:
+    """A fork takes over its parent's conversation, and hands it to its own fork."""
+    known = [at and f"1970-01-01T00:00:{at:02}.000Z" for at in parent]
+    lines = [
+        _said("task", 6),
+        _said("sum", 7, isCompactSummary=True),
+        _said(NOTICE, 7),
+        _reply("work", 8),
+    ]
+    recaps = ["sum", NOTICE] if parent == [5] else []
+    expected = ["task", *recaps, "work"]
+    carried: dict[str, Any] = {"parent": known}
+    for _ in ("child", "grandchild"):
+        assert _shown(lines, 2, 4, subagent=True, carried=carried) == expected
+        piece = project_claude_session(
+            b"".join(lines),
+            subagent=True,
+            periods=TracingPeriods((2, 4)),
+            carried=carried,
+        )
+        carried = {"parent": (piece.carried or {})["turns"]}
+
+
+@pytest.mark.parametrize("carried", [None, {"parent": ["1970-01-01T00:00:05.000Z"]}])
+def test_a_subagent_whose_start_was_not_saved_stays_private(
+    carried: dict[str, Any] | None,
+) -> None:
+    """An earlier build read its first prompt and saved nothing about it."""
+    piece = project_claude_session(
+        _said("more", 6) + _reply("late", 7),
+        subagent=True,
+        force=True,
+        periods=TracingPeriods((2, 4)),
+        previous=0,
+        carried=carried,
+    )
+    assert piece.steps == []
+
+
 @pytest.mark.parametrize(
     ("parent", "expected"),
     [([1, 3], []), ([3, 6], []), ([4], ["task", "work"]), (None, ["task", "work"])],

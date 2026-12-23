@@ -465,11 +465,23 @@ class TracingPeriods:
         instant = _instant(timestamp)
         return None if instant is None else bisect_right(self.boundaries, instant)
 
+    def begin(
+        self, known: dict[str, Any], previous: int | None, *, subagent: bool
+    ) -> None:
+        """Before a read, mark a log read from its start. In any other with no turn
+        saved, as an earlier build left it, the first one is unknown."""
+        if "turns" in known or "unopened" in known:
+            return
+        if previous is None:
+            known["unopened"] = True
+        else:
+            self.open_turn(known, None, subagent=subagent)
+
     def open_turn(
         self, known: dict[str, Any], now: Any, sent: Any = None, *, subagent: bool
     ) -> None:
         """Keep the first prompt of each interval in *known*. A sub-agent's counts only
-        after one of its parent's there, and never if its first one was private."""
+        after one of its parent's there, and never if its first was not seen public."""
         here, at = self.interval(now), _instant(now)
         if here and here % 2 == 0 and type(sent) in (int, float):
             off, on = self.boundaries[here - 2 : here]
@@ -479,11 +491,15 @@ class TracingPeriods:
                 now = datetime.fromtimestamp(at, UTC).isoformat()
         parent = known.get("parent")
         child = subagent or parent is not None
-        if child and known.get("turns") == []:
+        known.pop("unopened", None)
+        if child and "turns" in known and not any(known["turns"]):
             return
         turns = known.setdefault("turns", [])
-        # Without a time it may be from before a switch, so it opens nothing.
-        if at is None or self._within(here, turns):
+        if at is None:
+            # It may be from before a switch. As the first, None is in no interval.
+            known["turns"] = turns or [None]
+            return
+        if self._within(here, turns):
             return
         born = self.interval(turns[0]) if turns else here
         if child and born and born % 2:
@@ -491,6 +507,9 @@ class TracingPeriods:
         elif parent is None or any(
             (_instant(turn) or 0) <= at for turn in self._within(here, parent)
         ):
+            if parent and not turns and not self._within(here, parent[:1]):
+                # A fork inherits the parent's earlier turns, so its own start is None.
+                turns = [None]
             known["turns"] = [*turns, now]
 
     def shows(self, interval: int | None, known: dict[str, Any], recap: bool) -> bool:
@@ -502,7 +521,9 @@ class TracingPeriods:
         on = interval is not None and interval % 2 == 0
         return on and bool(self._within(interval, turns[:1] if recap else turns))
 
-    def _within(self, interval: int | None, turns: list[str] | None) -> list[str]:
+    def _within(
+        self, interval: int | None, turns: list[str | None] | None
+    ) -> list[str | None]:
         """Those of *turns* that fall in *interval*."""
         return [turn for turn in turns or () if self.interval(turn) == interval]
 
@@ -602,9 +623,7 @@ def session_lines(
             event = {}
         events.append((event, stop))
         start = stop
-    if previous is None and not subagent and "turns" not in known:
-        # Saved, as a later read or an old checkpoint cannot tell where the log began.
-        known["unopened"] = True
+    periods.begin(known, previous, subagent=subagent)
     if periods.boundaries and previous is None:
         # Lines before the first date take its interval; without one, wait for it.
         dates = (periods.interval(event.get("timestamp")) for event, _ in events)
@@ -622,11 +641,9 @@ def session_lines(
         recap = _recaps(event)
         # Judged first, as a recap that opens the log's turn may repeat work before it.
         visible = recap and periods.shows(previous, known, recap)
-        if known.get("unopened") and ("turns" in known or _starts_work(event)):
-            del known["unopened"]
-            if "turns" not in known:
-                at = None if event.get("isCompactSummary") else event.get("timestamp")
-                periods.open_turn(known, at, subagent=False)
+        if "turns" not in known and not subagent and _starts_work(event):
+            at = None if event.get("isCompactSummary") else event.get("timestamp")
+            periods.open_turn(known, at, subagent=False)
         if not recap:
             visible = periods.shows(previous, known, recap)
         lines.append(SessionLine(event, stop, previous, visible))

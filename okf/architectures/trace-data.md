@@ -502,8 +502,8 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   dated line across reads. Leading undated lines take the first date's interval in
   Claude Code, where the turn rule below judges them like dated ones, and are not
   sent in Codex. With switch history and no date yet, the uploader waits. After a
-  history reset it treats undated lines as private until a new timestamp establishes
-  their interval.
+  history reset, in a log it had read from, it treats undated lines as private until a
+  new timestamp establishes their interval.
 - Once tracing is off at any point of a Claude Code or Codex turn, nothing more of
   that turn is sent, sub-agents included, until the next prompt. The saved session's
   `carried.turns` holds the time of the first prompt in each interval between
@@ -513,15 +513,20 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   own first prompt on, so one with no prompt sends nothing. A Claude Code lead that a
   hook woke has no typed prompt, so its log's first work (a reply, or a line with
   `promptSource: system`) opens its first turn. `carried.unopened` marks a log read
-  from its start with no work yet. A log that opens with a compaction summary, and a
-  checkpoint with neither key, send nothing before the next prompt. So a session that
-  only hooks wake, running at a switch, sends nothing more until a person types in it. The
-  Codex version comes from `session_meta`, read whenever tracing was on. A Claude Code fork's log opens with a
+  from its start with no work yet.
+  When it is not known where a log's work began, the first entry of `carried.turns` is
+  null, which lies in no interval: the first prompt has no usable time, a Claude Code
+  log opens with a compaction summary, a Codex log has work before any `task_started`,
+  or a checkpoint has neither key. Such a lead sends nothing before its next dated
+  prompt. So a session that only hooks wake, running at a switch, sends nothing more
+  until a person types in it. A sub-agent with `[null]` stays private for good, as with
+  `[]`, which says its first prompt was private or followed no public one of its
+  parent. A session not read before a history reset is read from its start.
+  The Codex version comes from `session_meta`, read whenever tracing was on. A Claude Code fork's log opens with a
   copy of its parent's call, so that call and the task on its result's line are not
   sent there; the parent's own call holds the task.
   A prompt with no usable time opens no turn: with switch history, its reply is held
-  back unless an earlier prompt shares its interval, and a sub-agent whose first
-  prompt has no time stays private.
+  back unless an earlier prompt shares its interval.
   A person's text line opens a Claude Code turn. Tool results, `isMeta` lines,
   compaction summaries, interrupt markers, local commands, command output and lines
   with `promptSource: system` do not. A prompt queued before tracing came back
@@ -533,10 +538,12 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   whatever it is sent later. With switch history, a sub-agent whose parent has no saved
   turns stays private too: no hook has named the parent's log, or the server refused
   the parent's first batch.
-- After a switch that follows a session's first prompt, or with switch history and no
-  known prompt, a compaction summary (Claude Code) and a finished task's notice
-  (`<task-notification>`, Codex `<subagent_notification>`) are never sent, as they can
-  repeat private work. A later reply can still mention it.
+- With switch history, a compaction summary (Claude Code) and a finished task's notice
+  (`<task-notification>`, Codex `<subagent_notification>`) are sent only in the
+  interval of the first entry of `carried.turns`, as they can repeat earlier private
+  work. A sub-agent's turns start with null if its parent's first turn is not in the
+  same interval, since a fork inherits the conversation. A later reply can still
+  mention private work.
 - A message and its tool results are omitted together if any part is. Omitted
   bytes consume no step numbers or tokens. A wholly private session sends neither
   batches nor an end. Retries use the original switch history unless it was reset. After a reset, a retry

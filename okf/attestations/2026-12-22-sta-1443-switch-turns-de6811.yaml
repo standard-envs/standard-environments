@@ -82,3 +82,10 @@
   status: pass
   method: "Read trace-data.md:487-512 against shows, open_turn, _starts_work and session_lines in claude_code_projection.py and close in codex_session.py. The rest was not read again."
   details: "Nothing is sent after a switch without a known turn; the first work of a lead log with no prompt opens its first turn."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-23T03:14:00.296939Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:500-546 against begin, open_turn, shows, _starts_work and session_lines in claude_code_projection.py, the turn loop in codex_session.py and reset_position in _workflow_batches.py. The rest was not read again."
+  details: "An unknown start of a log is saved as null, which lies in no interval, so its recaps are held; a session not read before a reset is read from its start."

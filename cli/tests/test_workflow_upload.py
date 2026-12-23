@@ -1605,6 +1605,26 @@ def test_reset_history_discards_pending_retry(transcript, sent, monkeypatch):
     assert [s["message"] for _, b in sent for s in b.get("steps", [])] == ["public"]
 
 
+@pytest.mark.parametrize("undated", [False, True])
+def test_a_session_begun_after_a_reset_is_read_from_its_start(
+    transcript, sent, monkeypatch, undated
+):
+    """A hook woke it, so only its first work says when its turn began."""
+    from ge_cli._workflow_upload import upload
+
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 1, off=False)
+    woken = json.loads(_line("user", "<task-notification>made up"))
+    lines = [json.dumps({**woken, "promptSource": "system"}), _answer("work")]
+    lines = [_dated(line, 5) for line in lines]
+    if undated:
+        lines.insert(0, _line("user", "from before"))
+    transcript.write_text("".join(lines))
+    upload(_event(transcript, "SessionEnd"))
+    messages = [step["message"] for _, body in sent for step in body.get("steps", [])]
+    assert messages == ([] if undated else ["work"])
+
+
 def test_blank_run_and_lane_use_implicit_run(transcript, sent, monkeypatch):
     """Blank overrides leave the default session run and whole-run end intact."""
     from typer.testing import CliRunner
