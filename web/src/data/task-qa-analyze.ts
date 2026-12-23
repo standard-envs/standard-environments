@@ -5,6 +5,7 @@ import { useCallback, useContext, useEffect, useMemo, useSyncExternalStore } fro
 import { qaRequest, type QaAnalyzeSelection, type QaContext } from "./task-qa-client";
 import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary, type BenchmarkLeaderboardPage } from "./custom-benchmark-leaderboard";
+import { fetchModelGroupPage, modelGroupKey, modelGroupScopes, type ModelGroupPage } from "./leaderboard-model-groups";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { ViewShown } from "@/lib/page-reads";
@@ -123,12 +124,15 @@ export function forgetQaAnalyzeSelection(userId: string, benchmarkId: string) {
 }
 
 /** Take every graded attempt from a matching complete page, or leave the whole selection unresolved. */
-function selectedTrials(page: BenchmarkLeaderboardPage | undefined, selection: Selectors) {
+function selectedTrials(page: BenchmarkLeaderboardPage | ModelGroupPage | undefined, selection: Selectors) {
+  const models = selection.grouping === "models";
   if (!page || page.building || page.offset !== (selection.metricsOffset ?? 0)
-    || page.group_id !== selection.group_id || (page.partition_id ?? null) !== selection.partition_id
+    || (page.group_id ?? null) !== selection.group_id || (page.partition_id ?? null) !== selection.partition_id
     || page.revision !== selection.revision) return;
-  const rows = [...page.items, ...page.incomplete].filter(row => selection.candidate_ids.includes(GROUPING_ROWS.standard.rowId(row.configuration_id)));
-  if (rows.length !== selection.candidate_ids.length || rows.some(row => !row.evidence.length
+  // A Model groups page repeats its unfinished groups in `incomplete`; one not run yet stays selected and adds no attempts.
+  const rows = models ? (page as ModelGroupPage).items.filter(row => selection.candidate_ids.includes(GROUPING_ROWS.models.rowId(row.model_group_id)))
+    : [...page.items, ...page.incomplete].filter(row => selection.candidate_ids.includes(GROUPING_ROWS.standard.rowId(row.configuration_id)));
+  if (rows.length !== selection.candidate_ids.length || rows.some(row => (!models && !row.evidence.length)
     || (row.evidence_count !== undefined && row.evidence_count !== row.evidence.length))) return;
   return rows.flatMap(row => row.evidence.map(trial => trial.trial_id));
 }
@@ -167,22 +171,24 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, open
   // With no group chosen, a handoff's own group stands while it is listed if Analyze opened it, else the first does.
   const openedGroup = selection?.opened ? catalog.data?.groups.find((group) => group.group_id === selection.group_id) : undefined;
   const effectiveGroupId = navigation.groupId ?? (openedGroup ?? catalog.data?.groups[0])?.group_id;
-  const needsPage = Boolean(selection && !models && effectiveGroupId && (draft || !navigation.partitionId));
+  const needsPage = Boolean(selection && (models ? draft : effectiveGroupId && (draft || !navigation.partitionId)));
   const offset = selection?.metricsOffset ?? 0;
   // Give each draft its own read, then keep that read when confirmation still needs the default partition.
   const metricsRead = selection?.pending ?? selection?.metricsRead;
   const page = useQuery({
-    queryKey: [...customBenchmarkKeys.leaderboard(userId, benchmarkId ?? ""), effectiveGroupId, navigation.partitionId, null, offset,
+    queryKey: models ? [...modelGroupScopes.page(modelGroupKey("custom", userId, benchmarkId ?? "", "custom")), {metricsRead}]
+      : [...customBenchmarkKeys.leaderboard(userId, benchmarkId ?? ""), effectiveGroupId, navigation.partitionId, null, offset,
       ...(selection?.metricsPage ? [{evidencePage: selection.metricsPage}] : []), ...(metricsRead ? [{metricsRead}] : [])],
     // The same revision can gain attempts. A pending selection needs a current answer before publishing its checksum.
     ...(draft ? {staleTime: 0} : {}),
     enabled: enabled && Boolean(benchmarkId && needsPage) && !resolvingGroup,
-    queryFn: /** Resolve the current partition and any rows left pending by Metrics. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId!, { groupId: effectiveGroupId, partitionId: navigation.partitionId, revision: null, offset, signal }),
+    queryFn: /** Resolve the current partition and any rows left pending by Metrics. */ ({ signal }): Promise<BenchmarkLeaderboardPage | ModelGroupPage> => models
+      ? fetchModelGroupPage("custom", benchmarkId!, "custom", 0, [], signal) : fetchBenchmarkLeaderboard(benchmarkId!, { groupId: effectiveGroupId, partitionId: navigation.partitionId, revision: null, offset, signal }),
     retry: false,
     refetchOnWindowFocus: false,
   });
   const resolvingDefault = resolvingGroup || Boolean(needsPage && (page.isPending || page.isFetching));
-  const resolutionError = !models && ((!navigation.groupId && catalog.error) || (needsPage && page.error));
+  const resolutionError = (!models && !navigation.groupId && catalog.error) || (needsPage && page.error);
   const effectivePartitionId = navigation.partitionId ?? page.data?.partition_id ?? null;
   const params = new URLSearchParams(saved === null || typeof window === "undefined" ? "" : window.location.search);
   const listed = params.getAll(field).filter(Boolean);

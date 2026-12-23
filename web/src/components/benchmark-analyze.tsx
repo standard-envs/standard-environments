@@ -663,7 +663,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Review finding (`modelPage.data` readers go empty while the board shows) shown invalid: Metrics reads it
   // for the Task QA handoff, which must wait, and the group list's effort names, which waited before too.
   const storedRefused = useQueryScopeAccessRefused(modelGroupScopes.page(modelOwnerKey));
-  const modelSplit = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: custom ? "benchmark" : "dataset" },
+  const modelSplit: ModelGroupPage | undefined = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: custom ? "benchmark" : "dataset" },
     modelBoardShown && modelPage.isPending && !modelPage.errorUpdateCount && !storedRefused).page;
   // Subscribed with the summary, so the ready that releases the summary already covers this page.
   // Completion can arrive before the definition read's Building response.
@@ -764,6 +764,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   let asked: string[];
   if (params.has(rowField)) asked = askedRows;
   else if (splitRows) asked = splitRows.slice(0, 1);
+  else if (modelSplit) asked = modelSplit.items.filter((row) => row.evidence_count ?? row.evidence.length).slice(0, 1).map((row) => GROUPING_ROWS.models.rowId(row.model_group_id));
   else if (datasetCandidatesPending) asked = [];
   else asked = (candidates ?? []).slice(0, 1).map((c) => c.id);
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
@@ -873,7 +874,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const metricsOffset = split?.offset && split.items.some(row => selected.includes(GROUPING_ROWS.standard.rowId(row.configuration_id)))
     ? split.offset : undefined;
   const draft = split ? JSON.stringify({ grouping: "standard", group_id: standardGroup,
-    partition_id: split.partition_id ?? null, revision: split.revision, candidate_ids: selected, analysis_ids: [], urlRows, opened, metricsPage: group.live.row?.pageId, metricsOffset }) : null;
+    partition_id: split.partition_id ?? null, revision: split.revision, candidate_ids: selected, analysis_ids: [], urlRows, opened, metricsPage: group.live.row?.pageId, metricsOffset })
+    : custom && modelSplit ? JSON.stringify({ grouping: "models", group_id: null, partition_id: null, revision: modelSplit.revision, candidate_ids: selected, analysis_ids: [] }) : null;
   const reserved = useRef<{key: string; value?: string} | null>(null);
   useEffect(/** Reserve early picks for Task QA, then publish attempts only if this selection still owns the handoff. */ () => {
     if (draft) {

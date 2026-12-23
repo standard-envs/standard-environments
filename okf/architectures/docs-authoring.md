@@ -168,7 +168,7 @@ The `analyze-metrics-export-figures` paragraph after it says which tasks each su
 The Analyze guide's `analyze-behaviour-p` paragraph says what Tool calls and MCP calls count, which attempts count as 0 there (STA-1306), that they and Tools called average by task (STA-1307), when two spellings of an MCP server share a row in Tools called, which measures a board that mixes harnesses leaves out, and that Tool mix keeps the lineup's order there (STA-1232).
 `analyze-time-p` also says that By task opens on a task whose bars differ, and `analyze-behaviour-p` and `analyze-time-first-token` say which measures the drawn run groups leave out (STA-1302).
 `analyze-metrics-sections` says that By task, Tools called and the tasks under Where to look load as the reader reaches them (STA-1392).
-`analyze-standard-lineup` says that charts under Model groups open while trial details load, and what to do after leaving early with a changed lineup (STA-1034).
+`analyze-standard-lineup` says that charts under Model groups open while trial details load, and what Task QA uses when you open it before they arrive (STA-1034).
 The Campaigns guide explains when an expired pledge quote is checked again,
 that the quote includes the token bound plus one request fee for each trial and
 that model calls inside a trial sit outside that bound, that an older pledge

@@ -174,8 +174,11 @@ trials for Task QA, SE Analyze and launches. A viewer with no stored page waits
 for REST as before. If the REST read fails or is refused, the board goes, and
 only a REST answer brings it back.
 
-Unlike Standard, a lineup changed before the REST rows arrive is not finished by
-Task QA. It reaches Task QA once Analyze has the rows.
+On a custom benchmark, a lineup left before the REST rows arrive reaches Task QA
+as it does under Standard. Metrics reserves the groups with the stored page's
+revision. If Analyze closes first, Task QA reads the model page over REST and
+takes the reserved groups only when the revision matches. Dataset Analyze has no
+Task QA handoff, so it reserves nothing.
 
 ## The stored row's first delivery (2026-12-17)
 

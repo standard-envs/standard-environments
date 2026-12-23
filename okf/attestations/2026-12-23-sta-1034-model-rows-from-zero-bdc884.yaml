@@ -52,3 +52,43 @@
   status: pass
   method: "Read the split page and hidden-scope passages (about lines 526-545) after the last edit, against modelSplit and storedRefused in benchmark-analyze.tsx. The rest of the note was not re-read."
   details: "The stored model page is not read while a refusal hides the setup's pages."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:01:12.534382Z"
+  kind: reread
+  status: pass
+  method: "Read the 'viewer's stored leaderboard page' and 'SE Analyze tab of a custom benchmark' passages (about lines 2034-2066) after the last edit, against modelSplit, the lineup default and the draft in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Task QA finishes a Model groups lineup left before the REST rows arrive, on custom benchmarks."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:01:15.743513Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze handoff passages (about lines 590-628) against useQaAnalyzeSelection, selectedTrials and deferQaAnalyzeSelection in task-qa-analyze.ts and _model_rows in task_qa_analyze.py. The rest of the note was not re-read."
+  details: "Adds how Task QA finishes a Model groups lineup Analyze reserved from the stored page."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:01:18.817281Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Model groups Metrics' section after the last edit, against the draft in benchmark-analyze.tsx and useQaAnalyzeSelection. The other sections were not re-read."
+  details: "A lineup left before the REST rows arrive reaches Task QA on custom benchmarks."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:01:22.090524Z"
+  kind: reread
+  status: pass
+  method: "Read the changed line against docs_seed/analyze.json paragraph analyze-standard-lineup. The rest of the note was not re-read."
+  details: "The Analyze guide says what Task QA uses when opened before the details arrive."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:02:14.137431Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because task-qa.md changed for STA-1034. Searched this note with grep -i for analyze-context, useQaAnalyzeSelection, handoff, hand-off, lineup, Analyze Metrics and model_lineup: no match. The note was not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T17:02:17.624675Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because task-qa.md changed for STA-1034. Searched this note with grep -i for analyze-context, useQaAnalyzeSelection, handoff, hand-off, lineup, Analyze Metrics and model_lineup: no match. The note was not read."

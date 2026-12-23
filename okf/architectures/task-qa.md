@@ -614,6 +614,14 @@ still names a run picked before Metrics switched to whole rows, the browser
 compares that original pick and sends the row. The preview request omits the
 grouping preference, opening mark, URL pick, offset, page version and draft UUID.
 
+Model groups Metrics reserves its lineup the same way while its REST rows are
+pending (STA-1034). Before the viewer chooses, it reserves the first group with
+graded attempts. If Analyze closes first, Task QA reads the first page of the
+saved model groups, keyed by the draft's UUID. The revision and every reserved
+group must match, and each group's attempts must be complete. A group not run
+yet stays in the handoff and adds no attempts. The rules above for an empty
+lineup, a failed read, a superseded selection and a hidden panel hold here too.
+
 A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them
 with that field. The other grouping's rows the URL keeps are no request either, and New starts a plain conversation until
 Analyze publishes a selection again. A changed Model groups lineup asks the user to resolve the selected model groups.
