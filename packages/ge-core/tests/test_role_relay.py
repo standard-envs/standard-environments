@@ -793,7 +793,7 @@ async def test_collect_survives_a_push_its_role_sent_earlier(
     def fifo(name: str, text: str = "") -> None:
         """Wait for a hook's signal, or release a hook, within a one-shot deadline."""
         step = f"echo {text} > {root / name}" if text else f"cat {root / name}"
-        subprocess.run(["timeout", "10", "sh", "-c", step], check=True)
+        subprocess.run(["sh", "-c", step], check=True, timeout=10)
 
     def seat_exec(command: str, **kwargs: object) -> object:
         """Run only the collect; while its push waits, release the earlier push."""
