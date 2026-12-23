@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 NO_SUCH_PAGE = "This page of events can't be opened. Go back to the newest events."
 #: As many as a page of the workflow's runs has (`trace_reads.list_workflow_runs`).
 PAGE = 50
-#: The most events the refinement service's own search gives in one answer.
+#: The refinement service's `LONGEST_PAGE`: the most events its search gives at once.
 SERVICE_PAGE = 500
 _ERROR = "Refinement answered with an error."
 _REFUSED = "Refinement refused this end event."

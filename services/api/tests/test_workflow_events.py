@@ -272,11 +272,14 @@ async def test_a_refused_event_is_never_given_another_events_result(log: Log) ->
     facts (its 409), shown or found as what came of this one."""
     log.event(1, **FINAL, led_to="started")
     log.event(2, led_to="started")
-    first, second = (await log.page())["events"]
+    log.event(3, **FINAL, led_to="refused")
+    first, second, _third = (await log.page())["events"]
     assert (first["delivery"]["state"], first["result"]) == ("refused", None)
     assert second["result"]["outcome"] == "started"
     assert await log.numbers(outcome="started") == [2]
-    assert await log.numbers(outcome="refused") == [1]
+    # This search has the service's own refused records at hand, event 3's among them.
+    refused = (await log.page(outcome="refused"))["events"]
+    assert [(UUID(e["id"]).int, e["result"]) for e in refused] == [(1, None), (3, None)]
 
 
 @pytest.mark.parametrize(
@@ -333,7 +336,8 @@ async def test_refused_events_of_both_sides_are_one_list(log: Log) -> None:
     """Break: one side left out, the two not merged by time, or a page's edge given to
     the service as an event it never heard of."""
     for number in range(1, 131):
-        log.event(number, **(FINAL if number % 2 else {"led_to": "refused"}))
+        # The service has no record of event 50 and 100, where a page ends.
+        log.event(number, **({"led_to": "refused"} if number % 2 else FINAL))
     log.event(131, led_to="started")
     assert await log.numbers(outcome="refused") == list(range(1, 131))
 
@@ -375,7 +379,8 @@ async def test_a_run_is_found_by_part_of_its_name_or_lane(
 async def test_a_time_search_has_its_first_moment_and_not_its_last(
     log: Log, outcome: str | None
 ) -> None:
-    """Break: either end a moment off, an offset dropped, or one side not told."""
+    """Break: either end a moment off, an offset dropped, or the service not told, so
+    that it reads the whole log for the app to throw away."""
     for number in range(1, 6):
         log.event(number, **(FINAL if outcome == "refused" else {"led_to": "started"}))
     east = "+05:30"
@@ -383,6 +388,25 @@ async def test_a_time_search_has_its_first_moment_and_not_its_last(
     if outcome:
         asked["outcome"] = outcome
     assert await log.numbers(**asked) == [3, 4]
+    if outcome:
+        told = log.service.asked[0]
+        assert [datetime.fromisoformat(told[name]) for name in ("from", "to")] == [
+            NOW - timedelta(minutes=4),
+            NOW - timedelta(minutes=2),
+        ]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "found"), [(None, [1, 2]), ("not_delivered", [1]), ("refused", [2])]
+)
+async def test_a_log_has_only_its_own_workflows_events(
+    log: Log, outcome: str | None, found: list[int]
+) -> None:
+    """Break: another workflow's events in the list, which its viewer may not read."""
+    for number, workflow in enumerate([WORKFLOW, ADMINS_WORKFLOW]):
+        log.event(2 * number + 1, workflow=workflow, **FAILING)
+        log.event(2 * number + 2, workflow=workflow, **FINAL)
+    assert await log.numbers(**({"outcome": outcome} if outcome else {})) == found
 
 
 @pytest.mark.parametrize("viewer", [STRANGER, ADMIN], ids=["stranger", "admin"])
