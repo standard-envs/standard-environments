@@ -27,6 +27,9 @@ import type {
    Observation normalisation
    ───────────────────────────────────────────────────────────────────────── */
 
+/** Result extra flag a reader sets for a call whose result never arrived. */
+export const MISSING_RESULT_KEY = "tool_result_missing";
+
 /**
  * Both real encodings of `observation`, flattened to one array.
  *
@@ -87,9 +90,17 @@ function fromList(list: unknown): readonly AtifObservationResult[] | null {
       continue;
     }
     if (item && typeof item === "object") {
-      const { source_call_id: id, content } = item as Record<string, unknown>;
+      const { source_call_id: id, content, extra: flags } = item as Record<string, unknown>;
       if (typeof content === "string") {
-        out.push({ source_call_id: typeof id === "string" ? id : "", content });
+        const extra =
+          flags !== null && typeof flags === "object" && !Array.isArray(flags)
+            ? (flags as Readonly<Record<string, unknown>>)
+            : undefined;
+        out.push({
+          source_call_id: typeof id === "string" ? id : "",
+          content,
+          ...(extra ? { extra } : {}),
+        });
         continue;
       }
     }
@@ -404,6 +415,9 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
     const byCall = new Map<string, string>();
     const loose: string[] = [];
     for (const result of results) {
+      // Review #4501 (same-id calls): readers look results up by call id, so calls sharing an
+      // id are all flagged or all carry the same text; a flag never sits beside a recorded result.
+      if (result.extra?.[MISSING_RESULT_KEY] === true) continue;
       if (result.source_call_id) byCall.set(result.source_call_id, result.content);
       else loose.push(result.content);
     }

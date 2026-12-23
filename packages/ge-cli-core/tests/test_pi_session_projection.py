@@ -8,7 +8,11 @@ from typing import Any
 
 import pytest
 
-from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
+from ge_cli_core.claude_code_projection import (
+    MISSING_RESULT_KEY,
+    SessionPiece,
+    TracingPeriods,
+)
 from ge_cli_core.pi_session import project_pi_session
 
 USAGE = {
@@ -437,7 +441,11 @@ def test_only_later_user_or_assistant_message_closes_unanswered_tool_call() -> N
     closed = project_pi_session(closing.data)
     assert _messages(closed) == ["go", "looking", "next"]
     assert closed.steps[1]["observation"]["results"] == [
-        {"source_call_id": "c1", "content": "[no output recorded]"}
+        {
+            "source_call_id": "c1",
+            "content": "[no output recorded]",
+            "extra": {MISSING_RESULT_KEY: True},
+        }
     ]
 
 
@@ -455,7 +463,11 @@ def test_force_takes_a_trailing_call_and_a_whole_unterminated_line() -> None:
     forced = project_pi_session(data, final=True, force=True)
     assert _messages(forced) == ["go", "trying"]
     assert forced.steps[1]["observation"]["results"] == [
-        {"source_call_id": "c1", "content": "[no output recorded]"}
+        {
+            "source_call_id": "c1",
+            "content": "[no output recorded]",
+            "extra": {MISSING_RESULT_KEY: True},
+        }
     ]
     assert forced.consumed == len(data)
 
@@ -1372,3 +1384,24 @@ def test_an_empty_aborted_reply_with_no_usage_adds_no_step() -> None:
     log = Log().header().user("go", second=1)
     log.assistant("", second=2, usage=None, stop_reason="aborted")
     assert _messages(_whole(log.data)) == ["go"]
+
+
+def test_a_missing_tool_result_carries_the_shared_flag() -> None:
+    """A call whose result never arrived is flagged; a real result is not."""
+    missing = Log().header()
+    missing.user("go", second=1)
+    missing.assistant("trying", second=2, calls=[("c1", "bash", {})])
+    missing.user("next", second=3)
+    [flagged] = project_pi_session(missing.data).steps[1]["observation"]["results"]
+    assert flagged == {
+        "source_call_id": "c1",
+        "content": "[no output recorded]",
+        "extra": {MISSING_RESULT_KEY: True},
+    }
+
+    real = Log().header()
+    real.user("go", second=1)
+    real.assistant("looking", second=2, calls=[("c1", "bash", {})])
+    real.result("c1", "real output", second=3)
+    [kept] = project_pi_session(real.data).steps[1]["observation"]["results"]
+    assert kept == {"source_call_id": "c1", "content": "real output"}

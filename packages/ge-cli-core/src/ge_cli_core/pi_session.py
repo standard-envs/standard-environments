@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ge_cli_core.claude_code_projection import (
+    MISSING_RESULT_KEY,
     SessionPiece,
     TracingPeriods,
     mark_aborted,
@@ -321,7 +322,11 @@ def _observation(
     """One tool call's observation, with a placeholder when no result arrived."""
     call_id = call["tool_call_id"]
     if call_id not in results:
-        return {"source_call_id": call_id, "content": _FALLBACK_RESULT}
+        return {
+            "source_call_id": call_id,
+            "content": _FALLBACK_RESULT,
+            "extra": {MISSING_RESULT_KEY: True},
+        }
     observation: dict[str, Any] = {
         "source_call_id": call_id,
         "content": results[call_id],

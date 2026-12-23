@@ -153,6 +153,39 @@ describe("parseObservation", () => {
   });
 });
 
+describe("missing tool results", () => {
+  const call = (id: string) => ({ tool_call_id: id, function_name: "bash", arguments: {} });
+
+  it("skips a flagged result while keeping a real empty result", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          tool_calls: [call("c1"), call("c2")],
+          observation: {
+            results: [
+              { source_call_id: "c1", content: "[no output recorded]", extra: { tool_result_missing: true } },
+              { source_call_id: "c2", content: "" },
+            ],
+          },
+        }),
+        step({
+          step_id: 2,
+          observation: {
+            results: [{ source_call_id: "", content: "[no output recorded]", extra: { tool_result_missing: true } }],
+          },
+        }),
+      ]),
+    );
+    const calls = run.steps[0].toolCalls;
+    expect(calls[0]).toMatchObject({ result: null, failed: false });
+    expect(calls[1]).toMatchObject({ result: "", failed: false });
+    expect(run.steps[1].looseResults).toEqual([]);
+    expect(run.shape.failureSteps).toEqual([]);
+    expect(run.tools).toEqual([{ name: "bash", calls: 2, failures: 0 }]);
+  });
+});
+
 describe("isFailureContent", () => {
   it("matches real markers case-insensitively", () => {
     expect(isFailureContent('Output:\n{"result":"[not found: /app]"}')).toBe(true);

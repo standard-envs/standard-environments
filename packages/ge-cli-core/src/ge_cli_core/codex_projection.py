@@ -20,6 +20,9 @@ CostEstimator = Callable[[str | None, dict[str, Any]], float | None]
 #: 172 MiB held separately (worker RSS +359 MiB) and 24 MiB joined.
 PENDING_JOIN_PARTS = 4096
 
+#: Marks a placeholder result for a call whose tool result never arrived.
+MISSING_RESULT_KEY = "tool_result_missing"
+
 
 def estimate_cost(
     estimator: CostEstimator | None, model_name: str | None, usage: dict[str, Any]
@@ -355,15 +358,24 @@ class IncrementalCodexProjector:
         """Emit the pending turn as one agent step with its calls and results, then
         reset."""
         if self.saw_model_output:
-            observations = [
-                {
-                    "source_call_id": call["tool_call_id"],
-                    "content": self.pending_tool_results.get(
-                        call["tool_call_id"], "[no output recorded]"
-                    ),
-                }
-                for call in self.pending_tool_calls
-            ]
+            observations: list[dict[str, Any]] = []
+            for call in self.pending_tool_calls:
+                call_id = call["tool_call_id"]
+                if call_id in self.pending_tool_results:
+                    observations.append(
+                        {
+                            "source_call_id": call_id,
+                            "content": self.pending_tool_results[call_id],
+                        }
+                    )
+                else:
+                    observations.append(
+                        {
+                            "source_call_id": call_id,
+                            "content": "[no output recorded]",
+                            "extra": {MISSING_RESULT_KEY: True},
+                        }
+                    )
             self._emit(
                 steps,
                 source="agent",

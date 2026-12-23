@@ -52,6 +52,7 @@ import type {
 } from "@/contracts";
 import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
 import {
+  MISSING_RESULT_KEY,
   extractFinalThinkingTokens,
   extractStepThinkingTokens,
   mergeSteps,
@@ -2841,10 +2842,11 @@ function transcriptFromAtifView(
       if (pick < 0 && calls.length === 1) pick = unkeyed.shift() ?? -1;
       if (pick >= 0) used.add(pick);
       const result = pick >= 0 ? observations[pick] : undefined;
+      const missing = result?.extra?.[MISSING_RESULT_KEY] === true;
       const argumentsRedacted = redactArtifact(call.arguments ?? {});
       const input = visibleText(prettyArguments(argumentsRedacted));
       const resultText =
-        result !== undefined
+        result !== undefined && !missing
           ? visibleText(
               result.content,
               result.source_call_id || undefined,
@@ -2857,13 +2859,14 @@ function transcriptFromAtifView(
         detail: summarizeArguments(argumentsRedacted),
         input,
         ...(resultText !== undefined ? { result: resultText } : {}),
-        failed: result !== undefined && resultFailed(result.content),
+        ...(missing ? {} : { failed: result !== undefined && resultFailed(result.content) }),
         ...base,
         ...claim(),
       });
     });
     observations.forEach((result, i) => {
       if (used.has(i)) return;
+      const missing = result.extra?.[MISSING_RESULT_KEY] === true;
       const text = visibleText(
         result.content,
         result.source_call_id || undefined,
@@ -2873,8 +2876,7 @@ function transcriptFromAtifView(
         kind: "tool",
         name: "Tool result",
         detail: result.source_call_id || "",
-        result: text,
-        failed: resultFailed(result.content),
+        ...(missing ? {} : { result: text, failed: resultFailed(result.content) }),
         ...base,
         ...claim(), // an observation-only step's first row carries its metrics
       });

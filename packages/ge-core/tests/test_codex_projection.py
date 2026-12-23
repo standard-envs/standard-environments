@@ -5,6 +5,7 @@ import json
 import pytest
 
 from ge_cli_core.codex_projection import (
+    MISSING_RESULT_KEY,
     CodexProjector,
     IncrementalCodexProjector,
     ProjectionState,
@@ -254,7 +255,11 @@ def test_normal_mcp_result_ignores_unmatched_or_malformed_completion(
         _message("user", "continue", timestamp="t2"), strict=True
     )
     assert emitted[0]["observation"]["results"] == [
-        {"source_call_id": "mcp-1", "content": "[no output recorded]"}
+        {
+            "source_call_id": "mcp-1",
+            "content": "[no output recorded]",
+            "extra": {MISSING_RESULT_KEY: True},
+        }
     ]
 
 

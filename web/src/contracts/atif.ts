@@ -38,6 +38,7 @@ export interface AtifToolCall {
 export interface AtifObservationResult {
   readonly source_call_id: string;
   readonly content: string;
+  readonly extra?: Readonly<Record<string, unknown>> | null;
 }
 
 /**
