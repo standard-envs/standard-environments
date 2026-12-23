@@ -100,6 +100,12 @@ describe("summarize", () => {
     expect([summarize(rows).tasks[0].passes, summarize(rows, 0.9).tasks[0].passes]).toEqual([2, 0]);
   });
 
+  it("passes a mean stored a rounding step under a moved line, as the board does", () => {
+    // 0.15, 0.95 and 1 average to 0.7 and are stored as 0.6999999999999998 (STA-1513); 0.699 is under the line.
+    const rows = [execution("luna", "t1", 0, 0.6999999999999998), execution("luna", "t1", 1, 0.699)];
+    expect(summarize(rows, 0.7).tasks[0].passes).toBe(1);
+  });
+
   it("treats each exported run group of one configuration as its own round", () => {
     // Three run groups of one attempt each: every attempt has repeat ordinal 0 in its own group.
     const rows = ["g1", "g2", "g3"].flatMap((group, at) => ["t1", "t2"].map((task) => {

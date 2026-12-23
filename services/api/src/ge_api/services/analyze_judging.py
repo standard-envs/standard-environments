@@ -13,6 +13,7 @@ from itertools import combinations
 from typing import Any
 from uuid import UUID
 
+import numpy as np
 import sqlalchemy as sa
 from scipy import stats as scipy_stats
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,7 +32,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import JudgeSelectorsRead
 from ge_api.services.agent_receipts import held_by_a_round
 from ge_api.services.analyze_cells import config_keys
-from ge_api.services.analyze_statistics import reaches
+from ge_api.services.analyze_statistics import levels, reaches
 from ge_api.services.evaluation_config import (
     TASK_DEFAULT,
     judge_model_identity,
@@ -109,11 +110,14 @@ def named_judge_label(selectors: JudgeSelectorsRead | None) -> str | None:
 def _correlation(xs: Sequence[float], ys: Sequence[float]) -> dict[str, float | None]:
     """Pearson r and Spearman rho of paired values, none under three pairs or when one
     side holds one value, where neither is defined."""
-    if len(xs) < 3 or len(set(xs)) < 2 or len(set(ys)) < 2:
+    if len(xs) < 3:
+        return {"r": None, "rho": None}
+    ranked = levels(np.array([xs, ys]))
+    if not ranked.any(axis=1).all():
         return {"r": None, "rho": None}
     return {
         "r": float(scipy_stats.pearsonr(xs, ys).statistic),
-        "rho": float(scipy_stats.spearmanr(xs, ys).statistic),
+        "rho": float(scipy_stats.spearmanr(*ranked).statistic),
     }
 
 
@@ -206,9 +210,13 @@ def _pair_reference_metrics(
     fn = n_pos - tp
     roc_auc: float | None = None
     if n_pos > 0 and n_neg > 0:
+        [ranked] = levels(np.array([pos_scores + neg_scores]))
         u = float(
             scipy_stats.mannwhitneyu(
-                pos_scores, neg_scores, alternative="two-sided", method="asymptotic"
+                ranked[:n_pos],
+                ranked[n_pos:],
+                alternative="two-sided",
+                method="asymptotic",
             ).statistic
         )
         roc_auc = u / (n_pos * n_neg)
@@ -320,7 +328,8 @@ def summarize(
                 "runs": len(again),
                 "grades": sum(len(g) for g in again),
                 "sd": math.sqrt(squares / sum(len(g) - 1 for g in again)),
-                "same": sum(len(set(g)) == 1 for g in again) / len(again),
+                "same": sum(not levels(np.array([g])).any() for g in again)
+                / len(again),
             }
             | _correlation([g[0] for g in again], [g[1] for g in again])
         )

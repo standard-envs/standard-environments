@@ -26,3 +26,17 @@
   status: unknown
   method: "Dependency-only: searched the note for rounded_ties, BOARD_SECTIONS, reaches a line, Friedman, saturated, Cover@ and tolerance, no hit. The note was not reread."
   details: "Nothing in the note changed. It was named because analyze-board.md, a source of it, changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1513-coverage-line-tolerance"
+  at: "2026-12-23T22:20:31.988048Z"
+  kind: reread
+  status: pass
+  method: "Reread only the judging lines STA-1513 edits (judge pair r and rho, the share of repeats, Fleiss, reference_agreement's ROC-AUC, precision and recall) against _correlation, _pair_reference_metrics and summarize in analyze_judging.py and levels and reaches in analyze_statistics.py. The rest of the note was not reread."
+  details: "STA-1513: the two judge cards' ranks and repeat share read a rounding difference as a tie."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/sta-1513-coverage-line-tolerance"
+  at: "2026-12-23T22:20:35.431685Z"
+  kind: reread
+  status: pass
+  method: "Reread only the pass rule bullet STA-1513 edits against passed and its callers perRound, summarize and judgeConsistency in web/src/data/analysis-stats.ts. The rest of the note was not reread."
+  details: "STA-1513: a moved pass line in the export takes the board's rounding tolerance."

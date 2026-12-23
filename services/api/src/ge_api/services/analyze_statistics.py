@@ -120,6 +120,8 @@ def reaches(values: Any, line: float) -> Any:
 def levels(rows: np.ndarray) -> np.ndarray:
     """Each row's values as whole levels from 0 up, sorted neighbours within `FLAT` on
     one level, so a rank over them reads a rounding difference as a tie."""
+    # Review (STA-1513, a NaN would tie with the top value) does not hold: ingest
+    # refuses a non-finite reward (`reward_dimensions.py`).
     order = np.argsort(rows, axis=1)
     steps = np.diff(np.take_along_axis(rows, order, axis=1), axis=1) > FLAT
     out = np.zeros(rows.shape, dtype=int)

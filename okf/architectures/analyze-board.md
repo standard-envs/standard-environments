@@ -1731,16 +1731,17 @@ The board build adds three sections to the document, and the status read adds on
   "no judge". It reports:
   - each judge's grades and runs;
   - for each judge pair, the runs both graded (a run's grades by one judge averaged), mean
-    difference, mean absolute difference, Pearson r and Spearman rho;
+    difference, mean absolute difference, Pearson r and Spearman rho (neither when one side's grades are
+    all within 1e-9);
   - for each judge that graded a run more than once, the pooled within-run SD (every run's
-    squared deviations over their total degrees of freedom), the share of exact repeats and
+    squared deviations over their total degrees of freedom), the share of repeats within 1e-9 and
     first-against-second r, grades read in `submitted_at` order;
   - Fleiss' kappa over runs three or more judges graded, a grade of 0.5 or more (within 1e-9, `reaches`) read as a pass;
   - the run groups holding runs graded more than once (from `analyze_board_trials`; a run
     two model groups hold counts in each), each named by the board's own key (`analyze_cells.config_keys` over the board's stored
     configurations), which the page labels;
   - `reference_agreement` (ADR-0034 option B, STA-111): per-viewer ROC-AUC (unthresholded
-    SciPy Mann-Whitney U divided by `n_pos * n_neg`, half credit for ties), precision and
+    SciPy Mann-Whitney U divided by `n_pos * n_neg`, half credit for ties, within 1e-9), precision and
     recall at `PASS_LINE` (0.5 inclusive, within 1e-9) for each named candidate judge against each named
     reference judge on comparable scored runs. `visible_grades` joins an aliased `Task`
     (`grade_task = aliased(Task)` so `trial_visible_to` subqueries never auto-correlate) and
