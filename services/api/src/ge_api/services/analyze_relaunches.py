@@ -12,13 +12,20 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import JobSubmission, RunGroup, Trial, TrialOutcome
+from ge_api.db.tables import (
+    CustomBenchmark,
+    JobSubmission,
+    RunGroup,
+    Trial,
+    TrialOutcome,
+)
 from ge_api.services.benchmark_access import (
     open_group,
     private_group,
     unapproved_group,
 )
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.task_access import public_benchmark
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +104,16 @@ async def launches(session: AsyncSession, trials: Iterable[str]) -> dict[str, La
 
 
 async def run_access(session: AsyncSession, runs: Iterable[UUID]) -> dict[UUID, Access]:
-    """The `Access` of each run group among *runs*."""
+    """The `Access` of each run group among *runs*; everyone reads a public benchmark's
+    (`shared_group`), so there no organization limits one."""
+    public = (
+        sa.exists()
+        .where(
+            CustomBenchmark.benchmark_id == RunGroup.custom_benchmark_id,
+            public_benchmark(),
+        )
+        .correlate_except(CustomBenchmark)
+    )
     rules = {
         "owner": RunGroup.owner_only,
         "private": private_group(),
@@ -108,13 +124,16 @@ async def run_access(session: AsyncSession, runs: Iterable[UUID]) -> dict[UUID, 
         sa.select(
             RunGroup.group_id,
             RunGroup.organization_id,
+            public.label("public"),
             *(rule.label(name) for name, rule in rules.items()),
         ).where(RunGroup.group_id == sa.any_(uuid_array(runs)))
     )
-    return {
-        run: Access(
-            organization,
-            frozenset(name for name, shut in zip(rules, held, strict=True) if shut),
+    found = {}
+    for run, organization, everyone, *held in rows:
+        closed = {name for name, shut in zip(rules, held, strict=True) if shut}
+        found[run] = (
+            Access(None, frozenset(closed - {"organization"}))
+            if everyone
+            else Access(organization, frozenset(closed))
         )
-        for run, organization, *held in rows
-    }
+    return found

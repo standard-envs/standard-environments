@@ -248,16 +248,61 @@ async def test_a_run_groups_access_names_each_rule_that_closes_it() -> None:
     async def execute(statement: Any) -> list[tuple[Any, ...]]:
         """Keep the read and answer with a group its organization cannot open."""
         ran.append(statement)
-        return [(OUTSIDE, ORG, False, False, True, True)]
+        return [(OUTSIDE, ORG, False, False, False, True, True)]
 
     found = await run_access(cast(Any, SimpleNamespace(execute=execute)), {OUTSIDE})
     assert found == {OUTSIDE: Access(ORG, frozenset({"review", "organization"}))}
     columns = {c.name: str(c) for c in ran[0].selected_columns}
-    assert list(columns)[2:] == ["owner", "private", "review", "organization"]
+    assert list(columns)[2:] == [
+        "public",
+        "owner",
+        "private",
+        "review",
+        "organization",
+    ]
+    # Whether the run group's own benchmark is published and live (`public_benchmark`).
+    public = " ".join(columns["public"].split())
+    assert "custom_benchmarks.benchmark_id = run_groups.custom_benchmark_id" in public
+    assert "custom_benchmarks.visibility = " in public
+    assert "custom_benchmarks.archived_at IS NULL" in public
     whole = " ".join(str(ran[0].compile(dialect=postgresql.dialect())).split())
     # `open_group` refuses a task the organization's members may not read.
     assert "run_groups.organization_id IS NOT NULL AND NOT" in whole
     assert "tasks.organization_id = run_groups.organization_id" in whole
+
+
+@pytest.mark.parametrize("public", [True, False])
+@pytest.mark.parametrize(
+    ("organization", "closed", "joins_public"),
+    [
+        (ORG, "organization", True),
+        (UUID(int=8), None, True),
+        (ORG, "owner", False),
+        (ORG, "private", False),
+        (ORG, "review", False),
+    ],
+)
+async def test_an_organization_closes_no_run_of_a_public_benchmark(
+    monkeypatch: pytest.MonkeyPatch,
+    public: bool,
+    organization: UUID,
+    closed: str | None,
+    joins_public: bool,
+) -> None:
+    """Everyone reads a public benchmark's runs, whichever organization holds them, so
+    only a private or unreviewed run stays out; elsewhere the organization counts."""
+    rules = ("owner", "private", "review", "organization")
+    rows = [
+        (ON_BOARD, ORG, public, *(False for _ in rules)),
+        (OUTSIDE, organization, public, *(rule == closed for rule in rules)),
+    ]
+    session = SimpleNamespace(execute=AsyncMock(return_value=rows))
+    access = await run_access(cast(Any, session), {ON_BOARD, OUTSIDE})
+    offered = [("a", FAILED, [str(OUTSIDE), "job-f"])]
+    known = {COUNTED: NEXT, FAILED: LOST}
+    chosen = await _board(monkeypatch, known, offered, access=access)
+    assert (FAILED in chosen["trials"]) is (public and joins_public)
+    assert (OUTSIDE in chosen["runs"]) is (public and joins_public)
 
 
 @pytest.mark.parametrize("gone", [ON_BOARD, OUTSIDE])
