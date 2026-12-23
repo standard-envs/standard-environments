@@ -374,6 +374,7 @@ def _machine(job: Any) -> BatchMachine | None:
     models = batch_v1.AllocationPolicy.ProvisioningModel
     if model == models.PREEMPTIBLE:  # the older name of what Google now runs as spot
         model = models.SPOT
+    # Any entry gives the region: Google takes one region, or zones of one, per job.
     where = next(iter(allocation.location.allowed_locations), None)
     kind, _, place = (where or "").rpartition("/")
     networks = allocation.network.network_interfaces
