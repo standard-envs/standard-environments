@@ -460,7 +460,7 @@ availability facts. Disabled options announce their effective catalog refusal
 reason as well as rendering it visually. The selected result carries a checkmark and selected label; hovering
 or arrowing to a row uses a neutral highlight and does not change the target
 until click or Enter. Rows are not tab stops: the search box moves through them with the arrow keys and scrolls
-to the active one (STA-1464). Search and Free only filter the results, while the summary
+to the active one. Where that box is disabled, as over a stale gateway list, the rows stay tab stops (STA-1464). Search and Free only filter the results, while the summary
 continues to show the actual target, including a paid target hidden by Free only.
 Unavailable harness names stay compact in the native dropdown; the adjacent
 **Harness compatibility** disclosure retains the server's full refusal and route

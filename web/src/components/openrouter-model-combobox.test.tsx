@@ -2693,15 +2693,22 @@ describe("the model list by keyboard", () => {
   const ids = ["acme/one", "acme/two", "acme/three"];
 
   /** The picker holding the pick it reports, as a card does, with a button to Tab on to. */
-  function Card({ onSelect = () => undefined }: { onSelect?: (id: string) => void }) {
+  function Card({ onSelect = () => undefined, stale = false }: { onSelect?: (id: string) => void; stale?: boolean }) {
     const [value, setValue] = useState("");
     return (
       <>
         <OpenRouterModelCombobox
           id="target-0-model"
           label="aider model"
-          agent={agent({ modelCatalog: { state: "credential_derived", choices: ids, freshness: "fresh", models: ids.map((id) => model(id)) } })}
+          agent={agent(stale
+            // A stale gateway list still offers its rows, while `AgentSelector` disables the search box for it.
+            ? {
+                modelCatalog: { state: "credential_derived", choices: [], freshness: "stale", models: [] },
+                gatewayModels: { state: "gateway_proven", choices: ids, freshness: "stale", models: ids.map((id) => model(id)) },
+              }
+            : { modelCatalog: { state: "credential_derived", choices: ids, freshness: "fresh", models: ids.map((id) => model(id)) } })}
           value={value}
+          disabled={stale}
           onSelect={(option) => {
             setValue(option.providerModelId);
             onSelect(option.providerModelId);
@@ -2735,6 +2742,17 @@ describe("the model list by keyboard", () => {
     }
     expect(stops.at(-1)).toBe(after);
     expect(stops.filter((stop) => stop?.getAttribute("role") === "option")).toEqual([]);
+  });
+
+  it("leaves the rows of a list with a disabled search box within reach of Tab", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(<Card stale onSelect={onSelect} />);
+    expect(box()).toBeDisabled();
+    await user.tab();
+    expect(row("acme/one")).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("acme/one");
   });
 
   it("moves with the arrows, scrolls to and announces the row, and takes it with Enter", async () => {

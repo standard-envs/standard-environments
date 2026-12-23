@@ -898,8 +898,9 @@ export function OpenRouterModelCombobox({
                     type="button"
                     id={hosted ? undefined : `${id}-option-${index}`}
                     role="option"
-                    // The search box is the one tab stop: it moves through the rows with the arrows.
-                    tabIndex={-1}
+                    // The search box is the one tab stop and moves through the rows with the arrows. Where
+                    // it is disabled the rows stay tab stops, or no key could reach them.
+                    tabIndex={hosted || !disabled ? -1 : undefined}
                     aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reasonLabel }, agent, endpoints)}
                     aria-selected={isCurrent}
                     disabled={!enabled}
