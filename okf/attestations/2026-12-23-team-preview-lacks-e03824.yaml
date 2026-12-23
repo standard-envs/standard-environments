@@ -60,3 +60,9 @@
   status: pass
   method: "Reread the whole note after rewording its two sentences on seat refusals, and checked those two against team-planner.tsx (SeatRefusal, the seat row, the preview line, the Preview trials button) and team-launch.tsx (the Submit button). Its other sentences were not checked against code this time."
   details: "Only a does-not-offer message waits for a cut key's own list; other refusals show at once (TEAM-PREVIEW-LACKS)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/team-preview-lacks"
+  at: "2026-12-23T16:14:23.412105Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because agent-selector.tsx's listingExpiresAt now takes its deadline conditions from a new harness-routing.ts listingDeadline, unchanged. Searched the note for expir, deadline, fresh_until, freshUntil, listingExpiresAt, past its and stale; read the stored-list price-age passage (lines 172-180) and the STA-872 stored-list passage (lines 380-395). The rest was not read."
