@@ -27,7 +27,14 @@ from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeModelRoute
 from ge_core.bundle import bundle_path
 from ge_core.gcp_batch import operator_exec
 from ge_core.gcp_batch.egress import sidecar_local_name
-from ge_core.gcp_batch.manifest import BatchPhase, SecretPayload
+from ge_core.gcp_batch.manifest import (
+    SOURCE_PATH_PLACEHOLDER,
+    BatchPhase,
+    InstalledTeamOperator,
+    OperatorApproval,
+    PhaseManifest,
+    SecretPayload,
+)
 from ge_core.gcp_batch.operator_exec import (
     OperatorLaunch,
     pull_operator,
@@ -407,6 +414,104 @@ async def test_done_record_names_the_verifier_images(
         collect_image_digests=inspected,
     )
     assert inspected.call_args.args[1] == sidecar | {"grade:1": VERIFIER}
+
+
+async def test_regrade_stages_the_verifier_and_pins_its_judge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A regrade builds no task image, yet its operator still builds the grader."""
+    team = _package(tmp_path / "source")
+    sidecar = {sidecar_local_name(): "registry.example/guard@sha256:" + "d" * 64}
+    source, retained = "00000000-0000-0000-0000-000000000009", "sha256:" + "9" * 64
+    data = _manifest_data()
+    data.update(
+        schema_version=3,
+        phase="grader",
+        team_execution=None,
+        team_regrade={
+            "contract_id": str(team.contract_id),
+            "task_digest": team.task_digest,
+        },
+        images=PINS | sidecar,
+        task_archive_digests=[team.task_digest],
+        source_job_id=source,
+        source_output_digest=retained,
+        harbor_job_config={
+            "tasks": [{"path": f"cas:{team.task_digest}"}],
+            "source_jobs": [
+                {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+            ],
+        },
+    )
+    manifest = PhaseManifest.model_validate(data)
+    secret = SecretPayload.model_validate(_secret_data())
+    secret.team_roles = None
+    secret.approval = OperatorApproval(
+        installed=InstalledTeamOperator(
+            contract_id=team.contract_id,
+            image=OPERATOR,
+            agent="example:Agent",
+            environment="example:Environment",
+            verifier="example:Verifier",
+        ),
+        runner_image=RUNNER,
+        manifest_digest=manifest.digest(),
+    )
+    named, storage, builds = AsyncMock(), AsyncMock(), AsyncMock()
+    named.read.return_value = manifest.model_dump_json().encode()
+    work = tmp_path / "work"
+    written: list[dict[str, Any]] = []
+
+    async def materialise(digest: str, target: Path) -> None:
+        """Supply the stamped package, or the retained output it grades."""
+        if digest == team.task_digest:
+            shutil.copytree(tmp_path / "source", target, dirs_exist_ok=True)
+        else:
+            assert digest == retained
+            (target / "jobs" / source).mkdir(parents=True)
+            (target / "jobs" / source / "result.json").write_text("{}")
+
+    async def docker(*args: str) -> str:
+        """Read the private inputs at the moment Docker would mount them."""
+        if args[0] != "create":
+            return ""
+        inputs = work / f".operator-{JOB}" / "inputs"
+        assert not (inputs / "seats.json").exists()
+        written.append(json.loads((inputs / "request.json").read_text()))
+        return "e" * 64
+
+    async def submit(runner: LocalHarborRunner, spec: JobSpec) -> RunHandle:
+        """Finish at once, as a supervisor that already exited does."""
+        assert runner.on_supervisor_exit is not None
+        runner.on_supervisor_exit(JOB)
+        return RunHandle(job_id=JOB, status=RunStatus.SUCCEEDED)
+
+    storage.materialise_dir.side_effect = materialise
+    monkeypatch.setattr(TaskImageBuilder, "command", builds)
+    monkeypatch.setattr(operator_exec, "_docker", docker)
+    monkeypatch.setattr(LocalHarborRunner, "submit", submit)
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.runner.put_run_tree",
+        AsyncMock(return_value=Mock(digest="sha256:" + "a" * 64, size_bytes=1)),
+    )
+    stage = Mock()
+    await run_phase(
+        job_id=JOB,
+        phase=BatchPhase.GRADER,
+        named=named,
+        task_cas_for=lambda _: storage,
+        work=work,
+        secret=secret,
+        runner_image=RUNNER,
+        stage=stage,
+        collect_image_digests=Mock(return_value={}),
+    )
+    assert [c.args[0] for c in stage.call_args_list] == [sidecar, {"grade:1": VERIFIER}]
+    assert not any(c.args[:2] == ("buildx", "build") for c in builds.await_args_list)
+    [request] = written
+    assert request["team_regrade"] == data["team_regrade"]
+    assert request["judge_cli_env"]["DISABLE_AUTOUPDATER"] == "1"
+    assert "image_id" not in request and "team_execution" not in request
 
 
 async def _request(

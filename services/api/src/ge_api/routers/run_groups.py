@@ -612,12 +612,11 @@ async def create_run_group(
     image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
+    batch = getattr(services.settings, "gcpbatch", None)
     if body.run.team_lineup is not None:
         # An unready lane refuses here: a refresh may fetch a release feed and commit.
         with http_refusals():
-            await can_price_run_groups(
-                session, principal, [body], getattr(services.settings, "gcpbatch", None)
-            )
+            await can_price_run_groups(session, principal, [body], batch)
     await refresh_missing_picks(
         session,
         [selected_launch_picks(body.run)],
@@ -631,7 +630,7 @@ async def create_run_group(
             user_id=principal.user_id,
             runs=[body.run],
             before_own_key_read=partial(
-                can_price_run_groups, session, principal, [body]
+                can_price_run_groups, session, principal, [body], batch
             ),
         )
         return await submit_group(

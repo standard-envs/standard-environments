@@ -1203,7 +1203,7 @@ async def prepare_run_group(
 
 
 def require_team_lane(
-    run: RunGroupLaunchRequest, batch: GcpBatchSettings | None = None
+    run: RunGroupLaunchRequest, batch: GcpBatchSettings | None
 ) -> None:
     """Refuse a team launch on a lane that cannot run one, before it writes, prices
     or probes anything."""
@@ -1217,7 +1217,7 @@ async def can_price_run_groups(
     session: AsyncSession,
     principal: Principal,
     bodies: Sequence[RunGroupSubmitRequest],
-    batch: GcpBatchSettings | None = None,
+    batch: GcpBatchSettings | None,
 ) -> bool:
     """Preview source admission before provider I/O and leave replay to its lock."""
     existing = sa.exists().where(

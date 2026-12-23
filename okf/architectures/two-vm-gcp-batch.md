@@ -1495,7 +1495,7 @@ digest cannot appear in the manifest's image map as a pin on either side.
 
 The VM stages the egress sidecar and pulls the operator separately.
 Once the task image is built, `run_phase` also stages the approved
-`verifier_images`. It pulls each one by digest and tags it with the name
+`verifier_images`. A regrade builds no task image and stages them too. It pulls each one by digest and tags it with the name
 the verifier's Dockerfile uses, such as `ge-verifier:0.4.7`. A failed pull
 or tag ends the phase before the operator container exists. A name that
 already contains a digest is pulled but gets no tag.
@@ -1505,8 +1505,8 @@ receives the local task image ID, verifier pins and selectors in
 selected CLI judge's pinned version and artifacts and the variables that stop
 a CLI updating itself. All of Harbor's judge pins are listed there, and an
 unset one is empty. A regrade skips the task image build. It receives the
-verifier pins, `judge_cli_env`, a read-only source tree and a local Harbor
-regrade request, with no agent or `seats.json`.
+verifier pins, `judge_cli_env`, `judge.json`, a read-only source tree and a
+local Harbor regrade request, with no agent or `seats.json`.
 For the initial trial, separate `seats.json` and `judge.json` files hold the role
 payloads. These owner-only files live outside the job and task trees.
 The VM mounts their directory at `/run/ge-operator` read-only. It also
@@ -1529,8 +1529,8 @@ the create response. The builder keeps the task image until teardown.
 For [ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md),
 `JobSpec.team_execution` supplies a frozen roster count and optional operator
 requests. Batch can calculate the shape for one matching task and trial.
-A fresh submission stops before manifest and secret writes. An existing
-handle can still be adopted. The Bespoke runner below keeps its own formula.
+With no installed operator, a fresh submission stops before manifest and
+secret writes. An existing handle can still be adopted. The Bespoke runner below keeps its own formula.
 
 An absent environment Compose file adds no services. For a hosted team,
 a failed bundle read, an unparseable Compose file or an unreadable declared

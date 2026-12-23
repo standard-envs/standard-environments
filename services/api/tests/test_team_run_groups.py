@@ -1381,6 +1381,37 @@ async def test_installed_team_lane(image: str | None, enabled: bool) -> None:
     assert team_lane_refusal("docker", batch)
 
 
+async def test_an_installed_lane_admits_the_own_key_price_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A price lookup rechecks the lane with the same operator that admitted it."""
+    from ge_core.config import GcpBatchSettings
+
+    services = MagicMock()
+    services.settings.gcpbatch = GcpBatchSettings(
+        team_operator=dict(
+            contract_id=str(TASK_ID),
+            image="registry.example/operator@sha256:" + "d" * 64,
+            agent="example:Agent",
+            environment="example:Environment",
+            verifier="example:Verifier",
+        )
+    )
+
+    async def prime(*_: Any, before_own_key_read: Any, **__: Any) -> None:
+        """Read an own-key price, which asks for the source check first."""
+        assert await before_own_key_read()
+
+    monkeypatch.setattr(router, "refresh_missing_picks", AsyncMock())
+    monkeypatch.setattr(run_groups, "select_tasks", AsyncMock())
+    monkeypatch.setattr(router.ModelAdmission, "prime", prime)
+    monkeypatch.setattr(router, "submit_group", AsyncMock(return_value="read"))
+    session = MagicMock(scalar=AsyncMock(return_value=False))
+    body = _body(GRID, sandbox={"provider": "gcpbatch"})
+    arguments: Any = (ALICE, session, services, *([MagicMock()] * 3), body, None, None)
+    assert await router.create_run_group(*arguments) == "read"
+
+
 async def test_installed_group_keeps_individual_contracts(
     monkeypatch: pytest.MonkeyPatch, listed: Any
 ) -> None:
