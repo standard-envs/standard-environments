@@ -220,6 +220,23 @@ def test_antigravity_reads_each_calls_recorded_time(tmp_path, journal):
     assert _ttft(metrics) == (3_000.0, 3_400.0, 2, 3)
 
 
+def test_antigravity_calls_still_in_the_write_ahead_log_are_read(tmp_path):
+    """A CLI stopped mid-turn leaves its last calls in the `-wal` file beside it."""
+    _antigravity(tmp_path, 2_500)
+    timed = _field(1, _field(11, _field(1, 3) + _field(2, 500_000_000)))
+    path = tmp_path / "made.db"
+    with sqlite3.connect(path) as database:
+        database.execute("INSERT INTO gen_metadata VALUES (1, ?, 0)", (timed,))
+        database.commit()
+        files = {
+            f"agent/{ANTIGRAVITY}{suffix}": Path(f"{path}{suffix}").read_bytes()
+            for suffix in ("", "-wal")
+        }
+    database.close()
+    metrics = _metrics(tmp_path, "antigravity-cli", files)
+    assert _ttft(metrics) == (3_000.0, 3_400.0, 2, 2)
+
+
 def test_every_step_and_subagent_session_is_pooled(tmp_path):
     """A trial's percentiles cover all its sessions, not the first or an average."""
     beside = CODEX.replace("-a.", "-b.")

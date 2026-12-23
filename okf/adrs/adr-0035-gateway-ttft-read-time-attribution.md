@@ -77,7 +77,7 @@ else the projection's, and never one percentile from each. A trial with neither 
 | `codex` | `sessions/**/rollout-*.jsonl` | the start of its first output item, minus the last input row |
 | `claude-code` | `sessions/projects/*/*.jsonl` | the start of its thinking, minus the request row, or the last input row when there is none |
 | `grok-build` | `sessions/*/*/events.jsonl` | `first_token` minus `loop_started` |
-| `antigravity-cli` | `antigravity-conversation.db` | the duration the CLI stores (`gen_metadata`, field 1.11) |
+| `antigravity-cli` | `antigravity-conversation.db`, with its `-wal` file when the CLI was stopped mid-turn | the duration the CLI stores (`gen_metadata`, field 1.11) |
 
 Claude Code saves how long a call's thinking took and no first-token time for any other call, so only
 calls that open with thinking are timed. As agreed at plan review on 2026-12-23, such a value counts as

@@ -877,9 +877,11 @@ def agent_files(
     resolved: ResolvedTrialArtifacts,
     step_names: list[str] | None,
     pattern: re.Pattern[str],
-) -> Iterator[_Opened]:
-    """Open each file whose path under a step's `agent/`, or the root one, matches
-    *pattern*; one that is absent or unsafe is skipped. Blocking."""
+    suffixes: tuple[str, ...],
+    max_bytes: int,
+) -> Iterator[list[bytes]]:
+    """Read each file whose path under a step's `agent/`, or the root one, matches
+    *pattern*, once per suffix; an absent or unsafe one is empty. Blocking."""
     homes: list[tuple[str, ...]]
     if step_names:
         homes = [("steps", name, "agent") for name in step_names if is_step_name(name)]
@@ -901,18 +903,32 @@ def agent_files(
             if not pattern.fullmatch(inside):
                 continue
             *folders, filename = inside.split("/")
-            opened = _open_entry(
-                _Entry(
-                    name="/".join((*home, inside)),
-                    kind="agent-session",
-                    root=resolved.trial_dir,
-                    segments=(*home, *folders),
-                    filename=filename,
-                    tree=resolved.tree,
-                )
+            entry = _Entry(
+                name="/".join((*home, inside)),
+                kind="agent-session",
+                root=resolved.trial_dir,
+                segments=(*home, *folders),
+                filename=filename,
+                tree=resolved.tree,
             )
-            if opened is not None:
-                yield opened
+            yield [
+                _read_whole(replace(entry, filename=filename + suffix), max_bytes)
+                for suffix in suffixes
+            ]
+
+
+def _read_whole(entry: _Entry, max_bytes: int) -> bytes:
+    """An entry's bytes, empty when it is absent or unsafe; a ValueError when it is
+    over *max_bytes* or changed during the read."""
+    if (opened := _open_entry(entry)) is None:
+        return b""
+    with opened:
+        if opened.size > max_bytes:
+            raise TooLarge("agent_file_limit")
+        data = opened.read_exact()
+    if data is None:
+        raise ValueError("agent file changed while it was read")
+    return data
 
 
 def _team_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:

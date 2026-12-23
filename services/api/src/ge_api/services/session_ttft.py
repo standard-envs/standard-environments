@@ -6,11 +6,13 @@ import io
 import json
 import re
 import sqlite3
+import tempfile
 from collections import Counter
 from collections.abc import Callable, Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, NamedTuple
 
 from ge_api.services.gateway_ttft import (
     # Review note: private, as only the two first-token readers use it.
@@ -164,12 +166,27 @@ def _fields(data: bytes) -> dict[int, Any]:
     return found
 
 
-def _antigravity(data: bytes) -> Iterator[Call]:
+@contextmanager
+def _database(data: bytes, log: bytes) -> Iterator[sqlite3.Connection]:
+    """A saved SQLite file, with the write-ahead *log* a stopped CLI leaves behind."""
+    if not log:
+        with closing(sqlite3.connect(":memory:")) as database:
+            # A copy in memory has no log, so its header must not ask for one.
+            database.deserialize(data[:18] + b"\1\1" + data[20:])
+            yield database
+        return
+    # Only SQLite can tell which calls in the log are whole, and it needs real files.
+    with tempfile.TemporaryDirectory(prefix="agy-session-") as folder:
+        path = Path(folder, "session.db")
+        path.write_bytes(data)
+        path.with_name("session.db-wal").write_bytes(log)
+        with closing(sqlite3.connect(path)) as database:
+            yield database
+
+
+def _antigravity(data: bytes, log: bytes) -> Iterator[Call]:
     """The time to first token Antigravity records for each call (field 1.11)."""
-    # A copy in memory has no write-ahead log, so its header must not ask for one.
-    plain = data[:18] + b"\1\1" + data[20:]
-    with closing(sqlite3.connect(":memory:")) as database:
-        database.deserialize(plain)
+    with _database(data, log) as database:
         database.execute("PRAGMA trusted_schema=OFF")
         # The run could write this file, and a view could run any query of its own.
         if database.execute(
@@ -185,13 +202,28 @@ def _antigravity(data: bytes) -> Iterator[Call]:
             yield None, _delay(0, waited.get(1, 0) * 1e3 + waited.get(2, 0) / 1e6)
 
 
-#: Each CLI's session files under a step's `agent/`, and what reads one file's calls.
-SESSION_READERS: dict[str, tuple[re.Pattern[str], Callable[[bytes], Iterator[Call]]]]
-SESSION_READERS = {
-    "codex": (re.compile(r"sessions/(?:.*/)?rollout-[^/]*\.jsonl"), _codex),
-    "claude-code": (re.compile(r"sessions/projects/[^/]+/[^/]+\.jsonl"), _claude),
-    "grok-build": (re.compile(r"sessions/[^/]+/[^/]+/events\.jsonl"), _grok),
-    "antigravity-cli": (re.compile(r"antigravity-conversation\.db"), _antigravity),
+class SessionReader(NamedTuple):
+    """One CLI's session files under a step's `agent/`, and what reads their calls."""
+
+    pattern: re.Pattern[str]
+    #: Given one matching file's bytes per suffix.
+    calls: Callable[..., Iterator[Call]]
+    suffixes: tuple[str, ...] = ("",)
+
+
+SESSION_READERS: dict[str, SessionReader] = {
+    "codex": SessionReader(
+        re.compile(r"sessions/(?:.*/)?rollout-[^/]*\.jsonl"), _codex
+    ),
+    "claude-code": SessionReader(
+        re.compile(r"sessions/projects/[^/]+/[^/]+\.jsonl"), _claude
+    ),
+    "grok-build": SessionReader(
+        re.compile(r"sessions/[^/]+/[^/]+/events\.jsonl"), _grok
+    ),
+    "antigravity-cli": SessionReader(
+        re.compile(r"antigravity-conversation\.db"), _antigravity, ("", "-wal")
+    ),
 }
 
 
@@ -223,17 +255,12 @@ def session_ttft(
     made; None with no timed call or a file that cannot be read. Blocking."""
     if (reader := SESSION_READERS.get(resolved.agent_name)) is None:
         return None
-    pattern, read = reader
     calls: list[Call] = []
     try:
-        for opened in agent_files(resolved, step_names, pattern):
-            with opened:
-                if opened.size > max_bytes:
-                    return None
-                data = opened.read_exact()
-            if data is None:
-                return None
-            calls += read(data)
+        for parts in agent_files(
+            resolved, step_names, reader.pattern, reader.suffixes, max_bytes
+        ):
+            calls += reader.calls(*parts)
         calls = _own_calls(calls, model)
     except (OSError, ValueError, TypeError, sqlite3.Error):
         return None
