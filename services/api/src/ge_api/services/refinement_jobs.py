@@ -830,6 +830,8 @@ async def admitted_run(
     known = await job_for(session, job_id, key)
     check_running(known.job)
     await check_owner(session, known)
+    # Review, shown invalid: no job has a run and no workflow. Admission finds the run
+    # in the workflow it requires, and a run is deleted only with its workflow.
     if known.round.workflow_id is None:
         raise _workflow_deleted()
     if known.job.trace_run_id is None:

@@ -370,8 +370,9 @@ another: every job's machine runs as the same Google account.
     refuses it unless every address is a public one, and connects to those addresses. A
     closed port, silence and a server that isn't Postgres get the same sentence, so that
     saving a connection tells nobody which ports a machine has open. A server that answers
-    as Postgres gets a sentence of its own for no TLS, a certificate that does not fit and a
-    refused login. None holds the server's words, the address or the login.
+    as Postgres gets a sentence of its own for no TLS, a certificate that does not fit, a
+    refused login, and being turned away before the password was checked. None holds the
+    server's words, the address or the login.
 
     The password goes to the vault and never comes back to a page. It has to be typed again
     for every change, since one kept from before would go to whatever server the new address

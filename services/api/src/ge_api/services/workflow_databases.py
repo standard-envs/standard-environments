@@ -86,6 +86,16 @@ LOGIN_REFUSED = (
     "The server refused this login. Check the login, the password and the name of the "
     "database."
 )
+#: What a full server, one still starting, or its access rules answer.
+TURNED_AWAY = (
+    "The server turned the connection away before it checked the password. It may be "
+    "full or still starting, or its access rules (pg_hba.conf) don't let this login in."
+)
+#: Only a developer's computer meets this: the deployed folder's path is short.
+FOLDER_TOO_LONG = (
+    "The path of the app's own data folder is too long to reach a private server. Set "
+    "GE_DATA_DIR to a shorter one."
+)
 KEY_MISSING = "Choose one of your saved Tailscale keys."
 #: Why a Tailscale name was not reached, by the helper's word for it.
 _UNREACHED = {
@@ -453,13 +463,17 @@ async def _refusal(body: WorkflowDatabaseWrite, **way: str) -> str | None:
 
 
 def _sentence(exc: psycopg.Error) -> str:
-    """Our own words for what the driver reports. Its first two messages are libpq's
-    own, in English in the pinned build; a server's words may be in any language."""
+    """Our own words for what the driver reports. Those about TLS and the socket
+    are libpq's, in English in the pinned build; a server may write any language."""
     said = str(exc)
     if "server does not support SSL" in said:
         return NO_TLS
     if "certificate verify failed" in said or "does not match host name" in said:
         return WRONG_CERTIFICATE
-    if "FATAL:" in said or (exc.pgconn is not None and exc.pgconn.used_password):
+    if "Unix-domain socket path" in said:
+        return FOLDER_TOO_LONG
+    if exc.pgconn is not None and exc.pgconn.used_password:
         return LOGIN_REFUSED
+    if "FATAL:" in said:
+        return TURNED_AWAY
     return NO_ANSWER

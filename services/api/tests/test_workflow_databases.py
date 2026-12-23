@@ -78,7 +78,18 @@ WRONG_NAME = psycopg.OperationalError(
 )
 UNKNOWN_CA = psycopg.OperationalError(f"{AT}SSL error: certificate verify failed")
 WRONG_LOGIN = psycopg.OperationalError(
-    f'{AT}FATAL:  password authentication failed for user "reader"'
+    f'{AT}FATAL:  password authentication failed for user "reader"',
+    pgconn=SimpleNamespace(used_password=True),  # type: ignore[arg-type]
+)
+#: The server's own access rules, read before it asks for a password.
+BARRED = psycopg.OperationalError(
+    f'{AT}FATAL:  pg_hba.conf rejects connection for host "198.51.100.4", '
+    'user "reader", database "evals", SSL encryption',
+    pgconn=SimpleNamespace(used_password=False),  # type: ignore[arg-type]
+)
+LONG_FOLDER = psycopg.OperationalError(
+    'connection is bad: Unix-domain socket path "/a/b/.s.PGSQL.5432" is too long '
+    "(maximum 103 bytes)"
 )
 #: The same from a server that writes German, once it was sent the password.
 WRONG_LOGIN_IN_GERMAN = psycopg.OperationalError(
@@ -568,12 +579,13 @@ async def test_saving_tells_nobody_which_ports_a_machine_has_open(world):
 
 async def test_a_postgres_server_that_refuses_says_which_part_to_fix(world):
     """No TLS, a certificate that doesn't fit and a refused login are told apart, the
-    last also when the server writes another language."""
+    last also in another language; a right login that was barred isn't called wrong."""
     assert await _refusal(world, PLAIN) == workflow_databases.NO_TLS
     for end in (WRONG_NAME, UNKNOWN_CA):
         assert await _refusal(world, end) == workflow_databases.WRONG_CERTIFICATE
     for end in (WRONG_LOGIN, WRONG_LOGIN_IN_GERMAN):
         assert await _refusal(world, end) == workflow_databases.LOGIN_REFUSED
+    assert await _refusal(world, BARRED) == workflow_databases.TURNED_AWAY
 
 
 async def test_no_traceback_carries_the_drivers_words(world):
@@ -739,6 +751,8 @@ async def test_each_way_a_private_server_is_missed_is_told_apart(world, helper):
 
     helper("ready")
     assert await _refusal(world, CLOSED, **PRIVATE) == workflow_databases.NO_ANSWER
+    too_long = await _refusal(world, LONG_FOLDER, **PRIVATE)
+    assert too_long == workflow_databases.FOLDER_TOO_LONG
     await _left()
 
 
