@@ -64,6 +64,13 @@ export function currentListing(route: AgentModelRoute, listing?: CredentialModel
     ? undefined : listing;
 }
 
+/** When the clock alone ends a fresh list; undefined when only an event replaces it. */
+export function listingDeadline(listing: CredentialModelListing): number | undefined {
+  if (listing.freshness !== "fresh" || listing.liveAccountCatalog === false) return undefined;
+  const at = listing.freshUntil ? Date.parse(listing.freshUntil) : Number.NaN;
+  return Number.isNaN(at) ? undefined : at;
+}
+
 /** Project one key on one harness release. A Harbor name always owns its literal, even when disabled. */
 export function ownKeyModels(
   agent: AgentRosterEntry,

@@ -144,13 +144,13 @@ it("judges a cut roster page only once the key's own list is read, and keeps tha
 });
 
 /** Pick the lead's model on a cut key page and read a list that lacks it. */
-async function readCutLead(freshUntil?: string) {
+async function readCutLead() {
   picker.rows = new Map([["other", keyed(["vendor/other"], true)]]);
   setup();
   fireEvent.click(await screen.findByLabelText("Configure lead"));
   fireEvent.click(screen.getByText("Pick alternate"));
   const row = screen.getByLabelText("Configure lead");
-  readKeyList(["vendor/other"], undefined, "fresh", freshUntil);
+  readKeyList(["vendor/other"]);
   expect(row).toHaveTextContent(lacks);
   return row;
 }
@@ -162,16 +162,11 @@ it("drops a key list the open picker no longer holds, as when its refresh fails"
   expect(row).not.toHaveTextContent("does not offer");
 });
 
-it("drops a key list with a deadline once the picker that watches it closes", async () => {
-  const row = await readCutLead("2026-12-23T13:05:00Z");
-  fireEvent.click(screen.getByLabelText("Configure worker"));
-  expect(row).not.toHaveTextContent("does not offer");
-});
-
 it.each([
   ["stays open", () => {}],
   ["keeps the task harness", () => fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }))],
-])("drops a key list at its deadline when the picker that read it %s and reports nothing more", async (_, leave) => {
+  ["closes", () => fireEvent.click(screen.getByLabelText("Configure lead"))],
+])("keeps a key list until its deadline, then drops it, when the picker that read it %s", async (_, leave) => {
   picker.rows = new Map([["other", keyed(["vendor/other"], true)]]);
   setup();
   fireEvent.click(await screen.findByLabelText("Configure worker"));
@@ -182,8 +177,15 @@ it.each([
   readKeyList(["vendor/other"], undefined, "fresh", new Date(Date.now() + 60_000).toISOString());
   expect(row).toHaveTextContent(lacks);
   leave();
+  expect(row).toHaveTextContent(lacks);
   act(() => { vi.advanceTimersByTime(61_000); });
   expect(row).not.toHaveTextContent("does not offer");
+});
+
+it("points each seat row's description only at elements on the page", async () => {
+  setup();
+  const described = (await screen.findByLabelText("Configure lead")).getAttribute("aria-describedby")!.split(" ");
+  expect(described.filter((id) => !document.getElementById(id))).toEqual([]);
 });
 
 it("shows a cut page's other refusals before the key's list is read", async () => {

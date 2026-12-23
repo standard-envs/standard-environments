@@ -1,13 +1,14 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useId, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { RunTargetSelection } from "@/contracts";
 import { useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
+import { listingDeadline } from "@/lib/harness-routing";
 import { cardRow } from "@/lib/harness-versions";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
@@ -48,7 +49,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const [rounds, setRounds] = useState("1");
   const [parallel, setParallel] = useState("1");
   const [launchLocked, setLaunchLocked] = useState(false);
-  // Review findings shown invalid: a list with no deadline is held by key id, so a pick copied to matching
+  // Review findings shown invalid: a list is held by key id until its deadline, so a pick copied to matching
   // teams is judged too; one seat picker is mounted, reads uncached and stops on unmount: no older report.
   const [keyLists, setKeyLists] = useState<KeyLists>(() => new Map());
   /** Hold each key's list the seat pickers read, and drop one its picker no longer holds. */
@@ -58,6 +59,14 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
     for (const id of gone) next.delete(id);
     return next;
   }), []);
+  /** Drop each held list at its deadline, whether or not a picker still watches it. */
+  useEffect(() => {
+    const due = Math.min(...[...keyLists.values()].map((list) => listingDeadline(list) ?? Infinity));
+    if (due === Infinity) return;
+    const timer = setTimeout(() => setKeyLists((held) =>
+      new Map([...held].filter(([, list]) => (listingDeadline(list) ?? Infinity) > due))), due - Date.now());
+    return () => clearTimeout(timer);
+  }, [keyLists]);
   const query = (body: TeamRequest) => ({
     queryKey: ["team-plans", user, body],
     queryFn: ({ signal }: { signal: AbortSignal }) => preview(body, signal),
@@ -238,8 +247,8 @@ function description(member: Seat, pick?: SeatPick) {
 }
 
 /** Run setup's refusal of this seat's harness pick, from its own rule; nothing here is blocked. */
-function SeatRefusal({ user, pick, keyLists, id }: {
-  user: string; pick: RunTargetSelection; keyLists: KeyLists; id?: string;
+function SeatRefusal({ user, pick, keyLists }: {
+  user: string; pick: RunTargetSelection; keyLists: KeyLists;
 }) {
   const targets = useMemo(() => [pick], [pick]);
   const vault = useVault(user);
@@ -249,7 +258,7 @@ function SeatRefusal({ user, pick, keyLists, id }: {
   // A cut page proves no absence: "does not offer" waits until the key's own list has replaced it on the route.
   const unproven = route?.catalog.truncated && !route.catalog.models
     && pickRefusal === routeLacksModelRefusal(row!, pick);
-  return unproven || !pickRefusal ? null : <span id={id} className="mt-1 block break-words text-warn">{pickRefusal}</span>;
+  return unproven || !pickRefusal ? null : <span className="mt-1 block break-words text-warn">{pickRefusal}</span>;
 }
 
 /** Keep the whole roster visible while editing just one member. */
@@ -296,7 +305,7 @@ function Editor({ user, members, value, change, keyLists, onKeyLists }: {
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
               <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick)}</span>
-              {pick && "harness" in pick && <SeatRefusal id={refusalId} user={user} pick={pick} keyLists={keyLists} />}
+              <span id={refusalId}>{pick && "harness" in pick && <SeatRefusal user={user} pick={pick} keyLists={keyLists} />}</span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
               <span className={caption}>Credential</span>

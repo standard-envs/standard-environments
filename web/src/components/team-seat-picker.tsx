@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { AgentSelector } from "@/components/agent-selector";
@@ -30,11 +30,6 @@ export function TeamSeatPicker({ user, credentials, vaultError, pick, change, on
     const gone = [...reported.current.keys()].filter((id) => !read.has(id));
     reported.current = read;
     onKeyLists?.(read, gone);
-  }, [onKeyLists]);
-  // Only an open picker watches a list's deadline, so such a list goes when this one closes.
-  useEffect(() => () => {
-    const expiring = [...reported.current].filter(([, list]) => list.freshUntil).map(([id]) => id);
-    if (expiring.length) onKeyLists?.(new Map(), expiring);
   }, [onKeyLists]);
   const authored = pick ? !("harness" in pick) : keepingTask;
   const targets = useMemo(() => pick && "harness" in pick ? [pick] : [], [pick]);
