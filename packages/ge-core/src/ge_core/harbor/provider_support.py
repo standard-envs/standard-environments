@@ -783,7 +783,7 @@ def team_seat_run(
         hub = "{base_url}"
         kwargs |= channel.agent_kwargs_for(base_url=hub, gateway_model=model)
         env = channel.runtime_env(key="{key}", base_url=hub)
-    endpoints = (upstream,) if upstream else ()
+    endpoints: tuple[str, ...] = (upstream,) if upstream else ()
     if not upstream and route.mode == "gemini":
         # Harbor's Antigravity row names no Google key, so no host would open for one.
         google = provider_hosts(frozenset(["google"]))

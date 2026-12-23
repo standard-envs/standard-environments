@@ -69,10 +69,10 @@ Keep arbitrary dimensions, criteria and each member's own trajectory separately.
 
 The hosted design uses the private `team-harness` integration. Existing Bespoke
 `team-agent` jobs keep their current semantics. Each active team needs its own
-execution machine for the hub, member containers, service replicas and verifier.
-Harbor owns execution and grading. The operator supplies the runtime and its
-contract separately from user task files. Keep agent credentials scoped to their
-seat and verifier credentials separate. A seat's picker offers no compaction checkbox, since a team launch sets none (ADR-0070). Restore the same version and lineup on
+execution machine. Since 2026-12-23 the hub and all members share the task's own
+container there ([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)).
+Harbor owns execution and grading. Verifier credentials stay separate from the
+agents'. A seat's picker offers no compaction checkbox, since a team launch sets none (ADR-0070). Restore the same version and lineup on
 retry with fresh external state.
 
 ## Implementation boundary
@@ -109,7 +109,8 @@ lists the refusals. `POST /jobs` takes one lineup of one stored task as a single
 sends more lineups or rounds to a run group. Its agent retry copies the lineup and seats, and each model
 seat's key and binding (ADR-0082). It keeps the judge's selectors and checks the judge again, on
 the original key or another one the caller names.
-No lane accepts a team launch until STA-1072 and STA-1073 turn one on.
+No lane accepts a team launch until a release carries the team package
+([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)).
 The CLI previews one task's lineups. It groups identical runtimes on each axis
 before counting combinations. A command template counts only the model
 and reasoning arguments it consumes, including reasoning inside a model name.

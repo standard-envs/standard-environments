@@ -5707,14 +5707,14 @@ database connection before reading their manifests and task.toml files.
 Hidden tasks return 404, unavailable files 409, and invalid choices 422.
 Each team returns the public roster, the CLI experiment and decimal strings for
 lineups and trials. Ordinary versions return null and add no trials.
-A worker thread parses one lineup per version. The preview calls
-`hosted_team_resources` with the roster size and `task.toml` limits. It sizes
-the seats and hub together and verification separately, without Compose
-services or operator requests. [Hosted sizing](two-vm-gcp-batch.md#hosted-team-sizing)
-sets the defaults, host reserve and configured floor for incomplete verifier
-limits. Each task reports the machine and the peak for the lesser of its trials
-and concurrency. GPU demand, invalid kernel metadata or lack of a fitting machine
-leave the estimate unavailable. The preview prices explicit LiteLLM seat selections
+A worker thread parses one lineup per version. The preview shows the agents' machine
+that an ordinary launch of the task takes when it names none: `shape.agent_phase_need`
+with the task's Compose services counted, or the first GPU shape for a GPU task
+([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)). A separate
+grading machine is not shown. A Compose file above the preview's file limit
+(`MAX_FILE_BYTES`) is not read, so only `task.toml` counts. Each task reports the machine
+and the peak for the lesser of its trials and concurrency. Invalid sizes or kernel
+metadata, or no fitting machine, leave the estimate unavailable. The preview prices explicit LiteLLM seat selections
 and a selected judge when their authorized route and stored catalog rate are known.
 Owner routes require owner spend authority. A saved key must belong to the
 caller, be a runnable API key and match the route's provider. The deployment
@@ -5764,15 +5764,15 @@ Each distinct lineup is one target, and each task, lineup and round is one job w
 and `max_concurrency`, pause and cancel act on those jobs as on any others. The judge comes from `env` and
 `judge_credential_id`. `services/team_submission.py` plans, checks and writes the launch.
 
-`GET /run-groups/readiness` reports `supports_team_harness` for GCP Batch when the
-[installed operator](../adrs/adr-0080-hosted-team-harness-execution.md#implementation-boundary)
-is configured. It defaults to false and stays false on Docker. On an unsupported lane,
+`GET /run-groups/readiness` reports `supports_team_harness` for GCP Batch and local Docker
+when the release carries the team package (`release_runs_teams`,
+[ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)). It is false
+on every release without it and in a checkout. On an unsupported lane,
 `require_team_lane` refuses a new team launch with 409 before the route
 refreshes a picked harness version, selects tasks, checks a key or creates a group or job. A replay is still
-answered. Each new task must have a stored team package stamp and admitted source images.
-The API persists one descriptor per target and archive in `harbor_job_config.team_execution`.
-The private roster stays in `JobTeamLineup.effective_team`. Both submission routes set
-`sandbox_graded_in_place` so the trial and isolated verifier share one VM.
+answered. A task needs what an ordinary run of it needs, and no team package stamp. The job is an
+ordinary one: its sandbox, images and grading machine come from the task, and its config holds
+no `team_execution`. The private roster stays in `JobTeamLineup.effective_team`.
 
 `se task team-run` submits an experiment for one task version and one benchmark
 source. It uses a deterministic key for the request, with an override for a new
@@ -5882,8 +5882,8 @@ the result equals the binding. A seat with no saved key keeps its binding and is
 or Antigravity seat whose release has no list is checked on the key's newest list and keeps its release. A regrade reads no seat key: `retry_grading_job`
 and the run group's grader retry carry only the judge's, so a dead seat key does not block one.
 
-With an explicit execution descriptor, the worker checks the lineup and roster
-before resolving model seats. It refreshes each shared sign-in once per launch
+The worker checks the stored seats against the lineup's roster before resolving model
+seats. It refreshes each shared sign-in once per launch
 batch and gives each proxy seat its own signed grant. Each grant carries the seat's
 [agent entry](../adrs/adr-0082-team-credentials.md#each-seats-agent-entry). It keeps the independent
 judge on its own channel and refuses a partial selector and key pair. For a

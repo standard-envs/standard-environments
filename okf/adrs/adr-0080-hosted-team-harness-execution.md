@@ -42,6 +42,9 @@ links:
 
 # ADR-0080: Freeze one hosted team attempt per Batch VM
 
+[ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md) replaces this record for every new launch (2026-12-23). What follows
+covers the jobs that stored a contract before it.
+
 [STA-1072](https://linear.app/standard-environments/issue/STA-1072) assigns
 each task, lineup and round in [STA-1070](https://linear.app/standard-environments/issue/STA-1070)
 one Harbor trial on its own Batch VM. The team lead can leave members idle.
@@ -162,11 +165,10 @@ and `verifier` to trusted Harbor import paths in `module:Class` form. Assign
 a new UUID whenever the image or entry points change. The deployment owns
 these values. Tasks cannot supply them.
 
-Batch advertises `supports_team_harness` when this object validates and
-its digest differs from any pinned runner digest. The default is off.
-The API checks the same capability before new submissions. It freezes a
-descriptor from the selected lineup, package stamp and admitted archive.
-Beside it, each job's Harbor config keeps the installed `agent`, `environment`
+This object no longer turns team launches on ([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)),
+and the API freezes no new descriptor. A job launched before that has one, built
+from the selected lineup, package stamp and admitted archive.
+Beside it, the job's Harbor config keeps the installed `agent`, `environment`
 and `verifier` paths, without the image, so its trials' setup
 [can be read](../architectures/run-outcome-classification.md#hosted-team-harness-evidence-rubric-revisions-and-withheld-grades)
 after the operator changes.

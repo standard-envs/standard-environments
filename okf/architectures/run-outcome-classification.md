@@ -3079,15 +3079,21 @@ config via `_safe_options`/`_safe_environment(team=...)`, requires explicit froz
 names), hashes `lineup_digest = team_digest(...)`, runs the shared judge check, and returns the
 configuration document keyed by `round_identity_digest` without altering other harnesses.
 
-A hosted team trial (GCP Batch) names the classes of its deployment's operator, which hold the
-place of team-harness's own two (2026-12-23). `team_submission._freeze_task` stores the operator's
-agent, environment and verifier paths in each job's `harbor_job_config["team_operator"]`, and
+A team run as one ordinary task ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md))
+names `team_harness.harbor:PlainTeam` as its agent, in the task's own environment, on GCP Batch and
+local Docker. `_without_team_launch` sets aside what the runner adds for it: the seats file's path, the
+agents' model hosts and their setup hosts. A setup host that no harness has, a seats file
+elsewhere, or any other option leaves the trial with the label `agent_option_not_accepted`.
+
+A trial that ran on an operator (GCP Batch) names the operator's classes instead, which hold the
+place of team-harness's own two (2026-12-23). Its job keeps the operator's
+agent, environment and verifier paths in `harbor_job_config["team_operator"]`, and
 retries and regrades copy that config. The duplicate-submission compare leaves the key out, as it
 follows from the contract there. `evaluation_config_lineage.team_operator_classes` reads
 them for ingest and the backfill, and `evaluate_configuration` takes them as `team_operator`;
 without them it expects team-harness's own (`_LOCAL_TEAM_CLASSES`). The stored document holds no
-class name, so a hosted and a local trial with the same seats, judge and payment share a digest.
-On either lane a trial keeps the label `agent_option_not_accepted` when its agent or verifier
+class name, so trials with the same seats, judge and payment share a digest whichever classes ran them.
+An operator's or a laptop's trial keeps the label `agent_option_not_accepted` when its agent or verifier
 names another class, or its environment names one that is neither the team's nor one of the
 runner's own Docker ones.
 

@@ -725,12 +725,13 @@ never resize another's.
 
 For [hosted team sizing](../architectures/two-vm-gcp-batch.md#hosted-team-sizing),
 `launch_needs.launch_spec` accepts the same explicit operator descriptor
-at preflight and launch. Neither path loads a team binding from a job row yet.
+at preflight and launch. A team launched since
+[ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md) carries none
+and is sized as an ordinary job.
 With that descriptor, one trial contributes one VM. Its kept need uses the
 sized CPU host as its floor, even when that host matches the configured type.
 Quota fit and the Batch shape calculation both use `launched_on` to fit that
-host to a group decision. The disk travels with the need. Remote team
-execution remains disabled.
+host to a group decision. The disk travels with the need.
 
 Since 2026-11-16 (#1898) that fit prices each sibling at its own launch. The
 runner's `launch_need(spec)` runs `submit`'s own shape rule and returns a
