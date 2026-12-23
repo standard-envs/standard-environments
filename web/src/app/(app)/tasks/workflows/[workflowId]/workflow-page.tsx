@@ -2,12 +2,13 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { counted, UNAVAILABLE, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
 import { lanesOf, useRunPages } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
 import type { WorkflowRecords } from "@/data/refinement-client";
-import { fetchTraceFolder, traceKeys } from "@/data/traces-client";
+import { fetchTraceFolder, type TraceFolderDetail, traceKeys } from "@/data/traces-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
@@ -27,42 +28,58 @@ function Failure({ text, onRetry }: { text: string; onRetry?: () => void }) {
   );
 }
 
-/** One workflow's page: its finished runs by lane, with what the refinement service holds of each. */
-export function WorkflowPageView({ workflowId }: { workflowId: string }) {
+/** A page of one workflow: *children* once its folder is read, or why there is no page. */
+function WorkflowFolder({ workflowId, children }: {
+  workflowId: string;
+  /** Given the folder, who reads it, and what to say when a later read of it failed. */
+  children: (folder: TraceFolderDetail, userId: string, failed: ReactNode) => ReactNode;
+}) {
   const { identity } = useIdentity();
   const key = traceKeys.folder(identity.userId, workflowId);
   const folder = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolder(workflowId, signal) });
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
   const retry = () => void folder.refetch();
+  // The app shell clips what overflows, so every state scrolls in here.
+  const scroller = (page: ReactNode) => <div className="h-full overflow-y-auto">{page}</div>;
   // Gone, or not the reader's: the app answers both the same way.
   const missing = folder.error instanceof DatasetRequestError && folder.error.status === 404;
-  if (missing) return <div className="p-6"><Failure text="This workflow was not found." /></div>;
+  if (missing) return scroller(<div className="p-6"><Failure text="This workflow was not found." /></div>);
   if (!folder.data) {
-    return (
+    return scroller(
       <div className="p-6">
         {folder.isError ? (
           <Failure text="Could not load this workflow." onRetry={retry} />
         ) : (
           <p role="status" className="font-mono text-[11px] text-faint">Loading workflow…</p>
         )}
-      </div>
+      </div>,
     );
   }
   // Where refinement is not set up there is no page, and the service is never asked.
-  if (!folder.data.refinement) return <div className="p-6"><Failure text="This page was not found." /></div>;
+  if (!folder.data.refinement) return scroller(<div className="p-6"><Failure text="This page was not found." /></div>);
+  const failed = folder.isError ? <Failure text="Could not load this workflow." onRetry={retry} /> : null;
+  return scroller(children(folder.data, identity.userId, failed));
+}
+
+/** One workflow's page: its finished runs by lane, with what the refinement service holds of each. */
+export function WorkflowPageView({ workflowId }: { workflowId: string }) {
   return (
-    <div className="mx-auto w-full max-w-4xl">
-      <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Link className="button-secondary" href="/tasks?section=workflows">
-          Workflows
-        </Link>
-        <h1 className="min-w-0 break-words text-[15px] font-medium">{folder.data.name}</h1>
-      </header>
-      <div className="space-y-3 p-4">
-        {folder.isError ? <Failure text="Could not load this workflow." onRetry={retry} /> : null}
-        <WorkflowLanes workflowId={workflowId} userId={identity.userId} owned={folder.data.owner_id === identity.userId} />
-      </div>
-    </div>
+    <WorkflowFolder workflowId={workflowId}>
+      {(folder, userId, failed) => (
+        <div className="mx-auto w-full max-w-4xl">
+          <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+            <Link className="button-secondary" href="/tasks?section=workflows">
+              Workflows
+            </Link>
+            <h1 className="min-w-0 break-words text-[15px] font-medium">{folder.name}</h1>
+          </header>
+          <div className="space-y-3 p-4">
+            {failed}
+            <WorkflowLanes workflowId={workflowId} userId={userId} owned={folder.owner_id === userId} />
+          </div>
+        </div>
+      )}
+    </WorkflowFolder>
   );
 }
 

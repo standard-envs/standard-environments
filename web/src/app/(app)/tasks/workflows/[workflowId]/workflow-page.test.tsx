@@ -221,6 +221,20 @@ it("says a workflow that is gone or not the reader's was not found, with no Retr
   expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
 });
 
+it.each([
+  ["loading", () => app().folder.mockReturnValue(new Promise(() => undefined)), "Loading workflow…"],
+  ["gone", () => app().folder.mockRejectedValue(new DatasetRequestError("Trace not found", 404)), "This workflow was not found."],
+  ["unreadable", () => app().folder.mockRejectedValue(new DatasetRequestError("broke", 500)), "Could not load this workflow."],
+  ["not set up", () => app({ setUp: false }), "This page was not found."],
+  ["shown", () => app(), "Workflows"],
+])("scrolls in itself when %s, as the app shell clips what overflows", async (_state, arrange, words) => {
+  arrange();
+  service();
+  const { container } = renderPage();
+  await screen.findByText(words);
+  expect(container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
+});
+
 it("offers Retry when the app's read fails, and shows the workflow once it answers", async () => {
   const { folder } = app();
   folder.mockRejectedValueOnce(new DatasetRequestError("broke", 500));
