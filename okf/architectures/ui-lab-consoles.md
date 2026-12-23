@@ -293,9 +293,16 @@ supplies the fallback label. This Runs visibility rule applies across Docker, GK
 GCP Batch and to bundled rows with no recorded lane. A run the platform failed before grading (`attempt_outcome: failed`)
 reads **Failed**, not a dash, and its Error cell names the `attempt_failure` code
 with the message in the tooltip; every lane and harness is shown the same way. The
-table scrolls sideways when it is wider than the pane. One observer starts each row's
-job and analysis reads within 100 px of the pane's scroll edge. Its trace link stays available
-while the analysis controls load. A linked Harbor report scrolls the analysis panel into view
+table scrolls sideways when it is wider than the pane. One observer mounts each row's
+analysis controls within 100 px of the pane's scroll edge. Its trace link stays available
+while they load. Since 2026-12-23 (STA-1495) `GET /trials` names each run's `job_status`,
+only for a viewer who may read the job, and on `can_analyze` rows `analysis_running`, so a
+row the list calls ended and idle reads neither its job nor its trial analysis on its own.
+A row reads its job only for a viewer who may launch and while the list does not call it
+ended, and follows that job's events until it ends. It reads its trial analysis only when the
+list does not call it idle, or once its panel or a linked report is opened. An analysis
+started elsewhere after the list loaded leaves the button reading Analyze, and that click
+returns the running attempt. Each row's GE analyze history stays one batched read. A linked Harbor report scrolls the analysis panel into view
 when the report renders. Each row offers GE analyze on the run's job and, where `can_analyze` allows,
 Harbor's Analyze, whose report opens under the table. On every lane, the run pane's
 **Outputs** tab lists the retained outputs the artifacts endpoint serves to the viewer,

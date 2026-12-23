@@ -46,6 +46,9 @@ Postgres when the task digest, archive digest and projector version match. The A
 still evaluates current caller permissions and mutable workspace gates on every read.
 A cold workspace read can prepare and store content from the original bundle.
 
+`GET /trials` rows carry the job's status under the same `board=True` job rule as trial
+detail, and whether an analysis is running ([ui lab consoles](ui-lab-consoles.md), Runs).
+
 On same-origin task and trial links with a UUID, moving the pointer over a link,
 focusing it or touching it warms the viewer’s reads. Scrolling rows past a still
 pointer does not. A swipe that begins on a link warms it at `touchstart`.
