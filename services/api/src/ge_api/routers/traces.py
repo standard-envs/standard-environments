@@ -9,11 +9,12 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ge_api.db.tables import TraceGroupStatus, TraceLane, TraceSource
 from ge_api.deps import ApiConfig, CurrentUser, DbSession, Storage
 from ge_api.services import traces as trace_service
+from ge_api.services.share_accounts import ShareAccountInvalid
 from ge_api.services.workflow_repositories import (
     WorkflowRefinementRead,
     read_workflow_refinement,
@@ -97,12 +98,30 @@ class TraceFolderNameWrite(BaseModel):
         return name
 
 
+class TraceFolderShareRead(BaseModel):
+    """One account with read access to a workflow."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: str
+    email: str | None
+    display_name: str | None
+
+
 class TraceFolderShareWrite(BaseModel):
-    """The account receiving folder read access."""
+    """The account receiving folder read access, by user id or exact email."""
 
     model_config = ConfigDict(extra="forbid")
 
-    user_id: str
+    user_id: str | None = None
+    email: str | None = None
+
+    @model_validator(mode="after")
+    def one_recipient(self) -> TraceFolderShareWrite:
+        """Require exactly one of user_id or email."""
+        if (self.user_id is None) == (self.email is None):
+            raise ValueError("provide exactly one of user_id or email")
+        return self
 
 
 class TracePlaybackChunkRead(BaseModel):
@@ -137,6 +156,8 @@ def _trace_http_error(exc: Exception) -> HTTPException:
             status.HTTP_413_CONTENT_TOO_LARGE,
             "Trace display exceeds the playback limit",
         )
+    if isinstance(exc, ShareAccountInvalid):
+        return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
     raise exc
 
 
@@ -323,6 +344,29 @@ async def delete_trace_folder(
         raise _trace_http_error(exc) from exc
 
 
+@router.get(
+    "/trace-folders/{folder_id}/shares", response_model=list[TraceFolderShareRead]
+)
+async def list_trace_folder_shares(
+    principal: CurrentUser, session: DbSession, folder_id: UUID
+) -> list[TraceFolderShareRead]:
+    """List the accounts a folder is shared with, to its owner."""
+    try:
+        users = await trace_service.list_trace_folder_shares(
+            session, principal, folder_id
+        )
+    except trace_service.TraceNotFound as exc:
+        raise _trace_http_error(exc) from exc
+    return [
+        TraceFolderShareRead(
+            user_id=user.user_id,
+            email=user.email,
+            display_name=user.display_name,
+        )
+        for user in users
+    ]
+
+
 @router.post(
     "/trace-folders/{folder_id}/shares", status_code=status.HTTP_204_NO_CONTENT
 )
@@ -335,9 +379,13 @@ async def share_trace_folder(
     """Grant a reader access to a folder owned by the caller."""
     try:
         await trace_service.share_trace_folder(
-            session, principal, folder_id, body.user_id
+            session, principal, folder_id, body.user_id, email=body.email
         )
-    except (trace_service.TraceNotFound, trace_service.TraceConflict) as exc:
+    except (
+        trace_service.TraceNotFound,
+        trace_service.TraceConflict,
+        ShareAccountInvalid,
+    ) as exc:
         raise _trace_http_error(exc) from exc
 
 
