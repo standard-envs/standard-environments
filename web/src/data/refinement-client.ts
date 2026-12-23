@@ -356,7 +356,9 @@ export const refinementKeys = {
 
 /** When *day* starts where the reader is, or the day *later* days after it. */
 function startOfDay(day: string, later = 0): string {
-  const start = new Date(`${day}T00:00:00`);
+  // A date box takes years no event has and the read refuses; the nearest year both hold finds the same.
+  const held = day.length > 10 ? "9999-12-30" : day < "0001-01-02" ? "0001-01-02" : day;
+  const start = new Date(`${held}T00:00:00`);
   start.setDate(start.getDate() + later);
   return start.toISOString();
 }

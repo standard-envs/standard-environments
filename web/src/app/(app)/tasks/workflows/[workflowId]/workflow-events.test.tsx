@@ -84,6 +84,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 it("says different things of a service that could not be asked and of one with no record", async () => {
@@ -184,6 +185,38 @@ it("searches by a name on Enter or on leaving the box, and by the rest as they a
   await user.tab();
   await waitFor(() => expect(made.reads.at(-1)!.has("run")).toBe(false));
   expect(made.reads.at(-1)!.get("outcome")).toBe("not_delivered");
+});
+
+it("leaves the spaces around a name out of the search", async () => {
+  const user = userEvent.setup();
+  const made = app((query) => page([event(query.has("run") ? "found" : "nightly")]));
+  renderLog();
+  await row("nightly");
+  const run = screen.getByRole("textbox", { name: "Run" });
+
+  await user.type(run, "  cart {Enter}");
+  await row("found");
+  expect(run).toHaveValue("cart");
+
+  await user.clear(run);
+  await user.type(run, "   ");
+  await user.tab();
+  expect(await row("nightly")).toBeInTheDocument();
+  expect(made.reads.flatMap((query) => query.getAll("run"))).toEqual(["cart"]);
+});
+
+it("searches by a date beyond any event's without failing", async () => {
+  // East of UTC the first day of year 1 starts in year 0, which the read refuses.
+  vi.stubEnv("TZ", "Europe/Paris");
+  const made = app((query) => (query.size ? page([]) : page([event("nightly")])));
+  renderLog();
+  await row("nightly");
+
+  fireEvent.change(screen.getByLabelText("From"), { target: { value: "0001-01-01" } });
+  fireEvent.change(screen.getByLabelText("To"), { target: { value: "20266-12-20" } });
+  expect(await screen.findByText("No events match.")).toBeInTheDocument();
+  expect(made.reads.at(-1)!.get("from")).toMatch(/^0001-01-0[12]T/);
+  expect(made.reads.at(-1)!.get("to")).toMatch(/^9999-12-3[01]T/);
 });
 
 it("says an outcome can't be searched by while the service is down, never that nothing matches", async () => {

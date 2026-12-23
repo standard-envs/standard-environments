@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { SECTION_FRAME, sectionClass } from "@/components/benchmark-sections";
-import { counted, UNAVAILABLE, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
+import { counted, Failure, UNAVAILABLE, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
 import { lanesOf, useRunPages } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
 import type { WorkflowRecords } from "@/data/refinement-client";
@@ -17,20 +17,6 @@ import { tasksSectionHref } from "../../tasks-sections";
 import { workflowHref, workflowLogHref, workflowSettingsHref } from "../workflow-addresses";
 import { WorkflowEvents } from "./workflow-events";
 import { WorkflowPageRun } from "./workflow-page-run";
-
-/** A failure in the error color, with Retry where reading again can help. */
-export function Failure({ text, onRetry }: { text: string; onRetry?: () => void }) {
-  return (
-    <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
-      {text}
-      {onRetry ? (
-        <button type="button" className="button-secondary" onClick={onRetry}>
-          Retry
-        </button>
-      ) : null}
-    </p>
-  );
-}
 
 /** A page of one workflow: *children* once its folder is read, or why there is no page. */
 export function WorkflowFolder({ workflowId, children }: {

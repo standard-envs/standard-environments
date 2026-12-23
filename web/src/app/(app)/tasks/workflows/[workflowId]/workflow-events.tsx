@@ -4,14 +4,13 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
-import { counted, UNAVAILABLE } from "@/components/workflow-refinement";
+import { counted, Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { type EventSearch, fetchWorkflowEvents, refinementKeys, type WorkflowEvent } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { workflowRunHref } from "../workflow-addresses";
-import { Failure } from "./workflow-page";
 
 const EVERY_EVENT: EventSearch = { run: "", outcome: "", from: "", to: "" };
 
@@ -93,7 +92,11 @@ export function WorkflowEvents({ workflowId, userId }: { workflowId: string; use
 /** The search fields. A name searches on Enter or on leaving its box, the others as they are picked. */
 function Filters({ search, onSearch }: { search: EventSearch; onSearch: (over: Partial<EventSearch>) => void }) {
   const [name, setName] = useState(search.run);
-  const commit = () => onSearch({ run: name });
+  const commit = () => {
+    const run = name.trim();
+    setName(run);
+    onSearch({ run });
+  };
   const field = "grid min-w-0 gap-1";
   const caption = "font-mono text-[10.5px] text-faint";
   return (

@@ -23,6 +23,20 @@ export function refusalOf(error: unknown): string {
   return error instanceof DatasetRequestError && (error.status === 409 || error.status === 422) ? error.message : UNAVAILABLE;
 }
 
+/** A failure in the error color, with Retry where reading again can help. */
+export function Failure({ text, onRetry }: { text: string; onRetry?: () => void }) {
+  return (
+    <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+      {text}
+      {onRetry ? (
+        <button type="button" className="button-secondary" onClick={onRetry}>
+          Retry
+        </button>
+      ) : null}
+    </p>
+  );
+}
+
 /** One workflow's records and whether the last re-read of them failed. */
 export interface WorkflowRefinement {
   readonly records: WorkflowRecords;
