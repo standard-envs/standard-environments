@@ -991,7 +991,7 @@ four decimals below `$0.01`, two decimals at or above `$0.01`), or
 `<amount> known (<known>/<calls> calls)` when `cost_usd_known < call_count`, reusing the same
 wording as Settings > API keys (which keeps `$0.0000` for zero). On the list and header, a
 non-null `unmatched_estimated_cost_usd` renders separately beside it as `estimated <amount>`
-and is never added into one number. On the session pane, a helper marked
+and is never added into one number. On the session pane, a Claude Code or Codex helper marked
 `gateway_cost_included_in_parent` hides its own estimate with no note or caption while the run
 has a known `gateway_cost.cost_usd`. When `gateway_cost` is absent or its `cost_usd` is null
 (no priced call or overflow), and for shared readers, all three surfaces show the labelled

@@ -14,8 +14,8 @@
   details: "Dependency-only check for STA-1147 GATEWAY-PAGE"
 - note: "okf/architectures/trace-data.md"
   by: "agent7/sta-1147-gateway-page"
-  at: "2026-12-23T02:29:44.092659Z"
+  at: "2026-12-23T06:08:00Z"
   kind: reread
   status: pass
-  method: "Read trace-data.md lines 650-942 and updated runs list, run header, session pane, and unrelated-call refetch rate against the diff."
+  method: "Read trace-data.md lines 775-815 and 965-1020 after rebase onto origin/main; aligned helper wording with Claude Code and Codex from trace_reads.py lines 215-221."
   details: "Updated trace-data.md for STA-1147 GATEWAY-PAGE UI and live updates"
