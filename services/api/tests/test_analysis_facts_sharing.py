@@ -13,6 +13,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.compiler import COLLECT_CARTESIAN_PRODUCTS, WARN_LINTING, Linting
 
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
@@ -34,8 +35,10 @@ from ge_api.services.run_group_visibility import (
     _hidden_group_arms,
     _hidden_job_group_ids,
     _hidden_shared_group_ids,
+    _shared_grants_statement,
     _trialless_jobs,
     group_trial_data_readable_to,
+    shared_analysis_grants,
     shared_analysis_grants_query,
     trial_data_visible_to_group_list,
 )
@@ -74,6 +77,22 @@ def _sql(statement: sa.ClauseElement) -> str:
     )
 
 
+def _grants_query(
+    principal: Principal,
+    *,
+    analysis_ids: list[UUID],
+    group_ids: list[UUID],
+    job_ids: list[UUID],
+) -> sa.Select[Any] | sa.CompoundSelect[Any]:
+    """Build the sharing statement anew for one viewer, its own values inside it."""
+    return shared_analysis_grants_query(
+        principal,
+        analysis_ids=uuid_array(sorted(analysis_ids)),
+        group_ids=uuid_array(sorted(group_ids)) if group_ids else None,
+        job_ids=uuid_array(sorted(job_ids)) if job_ids else None,
+    )
+
+
 def _is_grants_query(statement: sa.Executable) -> bool:
     """Identify the unified `shared_analysis_grants` query by its tagged columns."""
     cols = getattr(statement, "selected_columns", None)
@@ -107,12 +126,12 @@ def _session(
         call_order.append(f"scalars:{entity.__name__ if entity else 'other'}")
         return []
 
-    async def execute(statement):
+    async def execute(statement, parameters=None):
         """Return grants, named jobs/trials, owners and current round revisions."""
         found: list[tuple] = []
         if _is_grants_query(statement):
             call_order.append("shared_grants")
-            sharing_queries.append(statement)
+            sharing_queries.append(statement.params(parameters or {}))
             for aid in open_ids or ():
                 found.append(("open", aid))
             for gid in shared_groups or ():
@@ -221,7 +240,7 @@ async def test_contributor_queries_only_targets_whose_read_gate_uses_sharing():
     assert facts.cancellable == frozenset()
     assert facts.deletable == frozenset()
     assert len(sharing_queries) == 1
-    expected = shared_analysis_grants_query(
+    expected = _grants_query(
         principal,
         analysis_ids=[jobs.analysis_id, group.analysis_id, denied.analysis_id],
         group_ids=[group.group_id, denied.group_id],
@@ -257,7 +276,7 @@ async def test_admin_legacy_group_sharing_still_grants_only_shared_reports(
     assert facts.readable == frozenset({shared.analysis_id})
     assert len(sharing_queries) == 1
     assert _sql(sharing_queries[0]) == _sql(
-        shared_analysis_grants_query(
+        _grants_query(
             principal,
             analysis_ids=[shared.analysis_id, denied.analysis_id],
             group_ids=[shared.group_id, denied.group_id],
@@ -300,7 +319,7 @@ async def test_group_sharing_omits_named_jobs_when_no_candidate_names_one(named_
     assert "analysis_jobs" not in compiled
     assert "'job' AS kind" not in compiled
     assert compiled == _sql(
-        shared_analysis_grants_query(
+        _grants_query(
             principal,
             analysis_ids=[shared.analysis_id, denied.analysis_id],
             group_ids=[shared.group_id, denied.group_id],
@@ -313,9 +332,7 @@ def test_unified_grants_query_keeps_all_canonical_grant_arms_with_one_shared_cte
     """Mixed grants check open owner_only, distinct groups and named jobs in one SQL."""
     principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
     aid, gid, jid = uuid4(), uuid4(), uuid4()
-    stmt = shared_analysis_grants_query(
-        principal, analysis_ids=[aid], group_ids=[gid], job_ids=[jid]
-    )
+    stmt = _grants_query(principal, analysis_ids=[aid], group_ids=[gid], job_ids=[jid])
     sql, lint_warnings = _compile_linted(stmt)
 
     assert lint_warnings == []
@@ -336,9 +353,7 @@ def test_shared_analysis_grants_jobs_only_omits_group_ctes_and_probes():
     """Jobs-only batches skip group, contributing-trial and trial-less CTEs."""
     principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
     aid, jid = uuid4(), uuid4()
-    stmt = shared_analysis_grants_query(
-        principal, analysis_ids=[aid], group_ids=[], job_ids=[jid]
-    )
+    stmt = _grants_query(principal, analysis_ids=[aid], group_ids=[], job_ids=[jid])
     sql, lint_warnings = _compile_linted(stmt)
 
     assert lint_warnings == []
@@ -357,9 +372,7 @@ def test_shared_analysis_grants_admin_group_only_skips_shared_job_cte():
     """Admin group-only checks need evidence privacy only, never _shared_job_ids."""
     principal = Principal(user_id="viewer", role=Role.ADMIN)
     aid, gid = uuid4(), uuid4()
-    stmt = shared_analysis_grants_query(
-        principal, analysis_ids=[aid], group_ids=[gid], job_ids=[]
-    )
+    stmt = _grants_query(principal, analysis_ids=[aid], group_ids=[gid], job_ids=[])
     sql, lint_warnings = _compile_linted(stmt)
 
     assert lint_warnings == []
@@ -438,7 +451,7 @@ def test_group_trial_evidence_probes_contributing_trials_without_warnings(
     """Shared report evidence probes each contributing trial and materialized
     trial-less job with `OFFSET 0` and zero FromLinter warnings."""
     principal = Principal(user_id="viewer", role=role)
-    statement = shared_analysis_grants_query(
+    statement = _grants_query(
         principal,
         analysis_ids=[uuid4()],
         group_ids=[uuid4()],
@@ -555,7 +568,7 @@ def test_group_trial_evidence_preserves_correlation_and_3vl() -> None:
     """Grants group arm and aliased probed trial-data checks keep 0 warnings and 3VL."""
     principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
     grants_sql, grants_warnings = _compile_linted(
-        shared_analysis_grants_query(
+        _grants_query(
             principal, analysis_ids=[uuid4()], group_ids=[uuid4()], job_ids=[]
         )
     )
@@ -587,9 +600,7 @@ def test_group_trial_evidence_adds_no_purge_filter_beyond_contributing_regrades(
     gid = uuid4()
     contributing_sql = _sql(_contributing_trials(group_ids=[gid]))
     evidence_sql = _sql(
-        shared_analysis_grants_query(
-            principal, analysis_ids=[uuid4()], group_ids=[gid], job_ids=[]
-        )
+        _grants_query(principal, analysis_ids=[uuid4()], group_ids=[gid], job_ids=[])
     )
     data_sql = _sql(
         sa.select(RunGroup.group_id).where(group_trial_data_readable_to(principal))
@@ -708,7 +719,7 @@ def test_probed_trial_data_check_keeps_the_purge_filters() -> None:
     probed = count(group_trial_data_readable_to(principal, probe_each_trial=True))
     assert probed == count(group_trial_data_readable_to(principal))
     evidence_count = _sql(
-        shared_analysis_grants_query(
+        _grants_query(
             principal, analysis_ids=[uuid4()], group_ids=[uuid4()], job_ids=[]
         )
     ).count("purged_at")
@@ -788,7 +799,7 @@ async def test_analysis_facts_deduplicates_groups_and_checks_denials_after_shari
     sql = _sql(lookups[0])
     # Distinct groups only: shared_group_id appears once in the group array bind.
     assert sql == _sql(
-        shared_analysis_grants_query(
+        _grants_query(
             viewer,
             analysis_ids=[
                 rg1.analysis_id,
@@ -839,7 +850,7 @@ def _normalize_aliases(sql: str) -> str:
 def test_group_arm_includes_canonical_shared_group_predicate(role: Role) -> None:
     """Group arm enforces `shared_group(principal)` for contributors and admins."""
     principal = Principal(user_id="viewer", role=role)
-    stmt = shared_analysis_grants_query(
+    stmt = _grants_query(
         principal, analysis_ids=[uuid4()], group_ids=[uuid4()], job_ids=[]
     )
     sql, lint_warnings = _compile_linted(stmt)
@@ -871,15 +882,16 @@ async def test_named_jobs_report_requires_every_named_job_shared() -> None:
     assert complete.readable == frozenset({report.analysis_id})
 
 
-def test_shared_job_candidates_include_contributing_trials_and_trialless_jobs() -> None:
+async def test_shared_job_candidates_include_contributing_trials_and_trialless_jobs():
     """Shared-job lineage seeds include named jobs, contributing trials and
     trial-less jobs, and deduplicate repeated group and job ids."""
     viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
     aid, gid, jid = uuid4(), uuid4(), uuid4()
-    stmt = shared_analysis_grants_query(
-        viewer, analysis_ids=[aid], group_ids=[gid, gid], job_ids=[jid, jid]
+    session, lookups, _order = _session()
+    await shared_analysis_grants(
+        session, viewer, analysis_ids=[aid], group_ids=[gid, gid], job_ids=[jid, jid]
     )
-    sql, lint_warnings = _compile_linted(stmt)
+    sql, lint_warnings = _compile_linted(lookups[0])
 
     assert lint_warnings == []
     assert f"ARRAY['{gid}', '{gid}']" not in sql
@@ -896,3 +908,70 @@ def test_shared_job_candidates_include_contributing_trials_and_trialless_jobs() 
         "SELECT analysis_trialless_jobs.job_id FROM analysis_trialless_jobs"
         in shared_cte
     )
+
+
+async def test_two_viewers_run_one_statement_each_with_only_their_own_values() -> None:
+    """The sharing statement is built once and holds no viewer or id: each call binds
+    its own, and nothing of one viewer's call reaches the other's."""
+    session = AsyncMock()
+    session.execute.return_value = MagicMock(all=MagicMock(return_value=[]))
+    calls = [
+        (Principal(user_id=name, role=Role.CONTRIBUTOR), uuid4(), uuid4(), uuid4())
+        for name in ("first-viewer", "second-viewer")
+    ]
+    for viewer, aid, gid, jid in calls:
+        await shared_analysis_grants(
+            session, viewer, analysis_ids=[aid], group_ids=[gid], job_ids=[jid]
+        )
+
+    sent = [call.args for call in session.execute.await_args_list]
+    assert sent[0][0] is sent[1][0]
+    (first, first_values), (_second, second_values) = sent
+    for (viewer, *ids), values in zip(
+        calls, (first_values, second_values), strict=True
+    ):
+        assert values == {
+            "viewer_id": viewer.user_id,
+            "analysis_ids": [ids[0]],
+            "group_ids": [ids[1]],
+            "job_ids": [ids[2]],
+        }
+    held = first.compile(dialect=postgresql.dialect()).params
+    assert {held[name] for name in first_values} == {None}
+    kept = {str(value) for value in held.values()}
+    assert not kept & {str(part) for viewer, *ids in calls for part in ids}
+    assert not kept & {viewer.user_id for viewer, *_ids in calls}
+
+
+async def _assert_sent_as_built_alone(
+    viewer: Principal, groups: list[UUID], jobs: list[UUID]
+) -> None:
+    """One sharing read sends exactly the SQL built for this viewer and these ids."""
+    aid = uuid4()
+    session, lookups, _order = _session()
+    await shared_analysis_grants(
+        session, viewer, analysis_ids=[aid], group_ids=groups, job_ids=jobs
+    )
+    fresh = _grants_query(viewer, analysis_ids=[aid], group_ids=groups, job_ids=jobs)
+    assert _sql(lookups[0]) == _sql(fresh)
+
+
+@pytest.mark.parametrize(("groups", "jobs"), [(1, 1), (1, 0), (0, 1)])
+async def test_reused_sharing_statement_is_each_roles_own(groups, jobs) -> None:
+    """For every id mix, each role in turn gets the statement built for it alone."""
+    _shared_grants_statement.cache_clear()
+    for role in Role:
+        await _assert_sent_as_built_alone(
+            Principal(user_id=f"{role}-viewer", role=role),
+            [uuid4() for _ in range(groups)],
+            [uuid4() for _ in range(jobs)],
+        )
+
+
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+async def test_reused_sharing_statement_is_each_id_mixes_own(role: Role) -> None:
+    """One viewer's reads with groups, jobs or both never share a statement."""
+    _shared_grants_statement.cache_clear()
+    viewer = Principal(user_id="viewer", role=role)
+    for groups, jobs in (([uuid4()], [uuid4()]), ([uuid4()], []), ([], [uuid4()])):
+        await _assert_sent_as_built_alone(viewer, groups, jobs)

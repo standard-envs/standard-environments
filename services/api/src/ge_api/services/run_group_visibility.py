@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -21,6 +23,7 @@ from ge_api.services.benchmark_access import (
 )
 from ge_api.services.organization_access import shared_organization
 from ge_api.services.run_visibility import _job_visible_with, job_visible_to
+from ge_api.services.task_access import QueryViewer
 from ge_api.services.trial_policy import authoritative_trial, complete_grade
 from ge_api.services.visibility import (
     _trial_readable_with,
@@ -30,6 +33,33 @@ from ge_api.services.visibility import (
 )
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
+
+
+@dataclass(frozen=True)
+class BoundViewer:
+    """A viewer known only by kind: the account id is the `viewer_id` parameter, so a
+    statement built for it names nobody and each call binds its own reader."""
+
+    is_admin: bool
+
+    @property
+    def user_id(self) -> sa.BindParameter[str]:
+        """The parameter each call binds the reader's account id to."""
+        return sa.bindparam("viewer_id", type_=sa.Text)
+
+    @property
+    def role(self) -> Role:
+        """A role of this kind; no read rule tells two roles of one kind apart."""
+        return Role.ADMIN if self.is_admin else Role.CONTRIBUTOR
+
+
+#: Group ids given as values, or as the array parameter a reused statement binds.
+GroupIds = Sequence[UUID] | sa.BindParameter[list[UUID]]
+
+
+def _id_array(ids: GroupIds) -> sa.BindParameter[list[UUID]]:
+    """*ids* as one array bind, a parameter kept as it is."""
+    return ids if isinstance(ids, sa.BindParameter) else uuid_array(ids)
 
 
 def group_list_filters(
@@ -114,7 +144,7 @@ async def _purged_for_members(
 def _contributing_trials(
     *,
     group: Any = RunGroup,
-    group_ids: Sequence[UUID] | None = None,
+    group_ids: GroupIds | None = None,
     candidate_ids: sa.Select[tuple[UUID]] | None = None,
 ) -> sa.CompoundSelect[Any]:
     """A group's source and authoritative replacement trials; a replaced source stays,
@@ -130,7 +160,7 @@ def _contributing_trials(
     correlated = group_ids is None and candidate_ids is None
     if group_ids is not None:
         source_query = source_query.where(
-            RunGroupAttemptExecution.group_id == sa.any_(uuid_array(group_ids))
+            RunGroupAttemptExecution.group_id == sa.any_(_id_array(group_ids))
         )
     elif candidate_ids is not None:
         source_query = source_query.where(
@@ -169,7 +199,7 @@ def _contributing_trials(
 def _trialless_jobs_select(
     *,
     group: Any = RunGroup,
-    group_ids: Sequence[UUID] | None = None,
+    group_ids: GroupIds | None = None,
     candidate_ids: sa.Select[tuple[UUID]] | None = None,
 ) -> sa.Select[tuple[UUID, UUID]]:
     """Select each execution whose job has no Trial row yet."""
@@ -183,7 +213,7 @@ def _trialless_jobs_select(
     ).where(~sa.exists().where(Trial.job_id == RunGroupAttemptExecution.job_id))
     if group_ids is not None:
         query = query.where(
-            RunGroupAttemptExecution.group_id == sa.any_(uuid_array(group_ids))
+            RunGroupAttemptExecution.group_id == sa.any_(_id_array(group_ids))
         )
     elif candidate_ids is not None:
         query = query.where(RunGroupAttemptExecution.group_id.in_(candidate_ids))
@@ -197,7 +227,7 @@ def _trialless_jobs_select(
 def _trialless_jobs(
     *,
     group: Any = RunGroup,
-    group_ids: Sequence[UUID] | None = None,
+    group_ids: GroupIds | None = None,
     candidate_ids: sa.Select[tuple[UUID]] | None = None,
 ) -> sa.Subquery:
     """Subquery of executions whose job has no Trial row yet."""
@@ -207,7 +237,7 @@ def _trialless_jobs(
 
 
 def _job_visible(
-    principal: Principal | None, *, benchmark_id: UUID | None = None
+    principal: QueryViewer | None, *, benchmark_id: UUID | None = None
 ) -> sa.ColumnElement[bool]:
     """`trial_visible_to` for a job with no Trial row: evidence privacy, purge,
     and a public task or shared run."""
@@ -362,7 +392,7 @@ async def trial_data_visible_to_group_list(
 
 
 def _group_inputs_readable(
-    principal: Principal,
+    principal: QueryViewer,
     group: Any,
     trial_readable: sa.ColumnElement[bool],
     job_readable: sa.ColumnElement[bool],
@@ -388,7 +418,7 @@ def _group_inputs_readable(
 
 
 def group_trial_data_readable_to(
-    principal: Principal, group: Any = RunGroup, *, probe_each_trial: bool = False
+    principal: QueryViewer, group: Any = RunGroup, *, probe_each_trial: bool = False
 ) -> sa.ColumnElement[bool]:
     """Whether *principal* can open each trial behind this group's stored values;
     *probe_each_trial* reads each by key instead of most of `trials` (STA-1297)."""
@@ -414,40 +444,35 @@ def shared_analysis_job(principal: Principal, job_id: Any) -> sa.ColumnElement[b
 
 
 def shared_analysis_grants_query(
-    principal: Principal,
+    principal: QueryViewer,
     *,
-    analysis_ids: Sequence[UUID],
-    group_ids: Sequence[UUID],
-    job_ids: Sequence[UUID],
+    analysis_ids: sa.BindParameter[list[UUID]],
+    group_ids: sa.BindParameter[list[UUID]] | None,
+    job_ids: sa.BindParameter[list[UUID]] | None,
 ) -> sa.CompoundSelect[tuple[str, UUID]] | sa.Select[tuple[str, UUID]]:
     """Build one statement checking open reports, distinct groups and named jobs
     against a single candidate-anchored `_shared_job_ids` CTE."""
     from ge_api.db.tables import Analysis
 
-    unique_aids = sorted(set(analysis_ids))
-    unique_gids = sorted(set(group_ids))
-    unique_jids = sorted(set(job_ids))
     contributing: sa.CTE | None = None
     trialless: sa.CTE | None = None
-    if unique_gids:
+    if group_ids is not None:
         contributing = (
-            _contributing_trials(group_ids=unique_gids)
+            _contributing_trials(group_ids=group_ids)
             .cte("analysis_group_trials")
             .prefix_with("MATERIALIZED")
         )
         trialless = (
-            _trialless_jobs_select(group_ids=unique_gids)
+            _trialless_jobs_select(group_ids=group_ids)
             .cte("analysis_trialless_jobs")
             .prefix_with("MATERIALIZED")
         )
 
     shared_jobs: sa.CTE | None = None
-    if unique_jids or (not principal.is_admin and unique_gids):
+    if job_ids is not None or (not principal.is_admin and group_ids is not None):
         candidate_arms: list[sa.Select[Any]] = []
-        if unique_jids:
-            candidate_arms.append(
-                sa.select(sa.func.unnest(uuid_array(unique_jids)).label("job_id"))
-            )
+        if job_ids is not None:
+            candidate_arms.append(sa.select(sa.func.unnest(job_ids).label("job_id")))
         if (
             not principal.is_admin
             and contributing is not None
@@ -474,11 +499,11 @@ def shared_analysis_grants_query(
             sa.literal("open").label("kind"),
             Analysis.analysis_id.label("id"),
         ).where(
-            Analysis.analysis_id == sa.any_(uuid_array(unique_aids)),
+            Analysis.analysis_id == sa.any_(analysis_ids),
             Analysis.owner_only.is_(False),
         )
     ]
-    if unique_gids:
+    if group_ids is not None:
         assert contributing is not None and trialless is not None
         if principal.is_admin:
             trial_readable = trial_evidence_allowed(principal)
@@ -521,7 +546,7 @@ def shared_analysis_grants_query(
                 sa.literal("group").label("kind"),
                 RunGroup.group_id.label("id"),
             ).where(
-                RunGroup.group_id == sa.any_(uuid_array(unique_gids)),
+                RunGroup.group_id == sa.any_(group_ids),
                 shared_group(principal),
                 sa.or_(
                     RunGroup.submitted_by == principal.user_id,
@@ -532,15 +557,36 @@ def shared_analysis_grants_query(
                 ),
             )
         )
-    if unique_jids:
+    if job_ids is not None:
         assert shared_jobs is not None
         arms.append(
             sa.select(
                 sa.literal("job").label("kind"),
                 shared_jobs.c.job_id.label("id"),
-            ).where(shared_jobs.c.job_id == sa.any_(uuid_array(unique_jids)))
+            ).where(shared_jobs.c.job_id == sa.any_(job_ids))
         )
     return arms[0] if len(arms) == 1 else sa.union_all(*arms)
+
+
+@functools.cache
+def _shared_grants_statement(
+    *, admin: bool, groups: bool, jobs: bool
+) -> sa.CompoundSelect[tuple[str, UUID]] | sa.Select[tuple[str, UUID]]:
+    """The sharing statement of one shape, built once: rebuilding it on every read left
+    about 31,000 objects for the garbage collector, whose passes stop every request."""
+    # Query text with parameters, as a module-level SQL constant is: no viewer, id or
+    # row is held, so Code rule 13 does not bar it. Any new shape input joins the key.
+
+    def ids(name: str) -> sa.BindParameter[Any]:
+        """The array parameter *name*, bound on each call."""
+        return sa.bindparam(name, type_=sa.ARRAY(sa.Uuid))
+
+    return shared_analysis_grants_query(
+        BoundViewer(is_admin=admin),
+        analysis_ids=ids("analysis_ids"),
+        group_ids=ids("group_ids") if groups else None,
+        job_ids=ids("job_ids") if jobs else None,
+    )
 
 
 async def shared_analysis_grants(
@@ -555,12 +601,15 @@ async def shared_analysis_grants(
     if not analysis_ids or (not group_ids and not job_ids):
         return set(), set(), set()
     rows = await session.execute(
-        shared_analysis_grants_query(
-            principal,
-            analysis_ids=analysis_ids,
-            group_ids=group_ids,
-            job_ids=job_ids,
-        )
+        _shared_grants_statement(
+            admin=principal.is_admin, groups=bool(group_ids), jobs=bool(job_ids)
+        ),
+        {
+            "viewer_id": principal.user_id,
+            "analysis_ids": sorted(set(analysis_ids)),
+            "group_ids": sorted(set(group_ids)),
+            "job_ids": sorted(set(job_ids)),
+        },
     )
     open_ids: set[UUID] = set()
     shared_groups: set[UUID] = set()

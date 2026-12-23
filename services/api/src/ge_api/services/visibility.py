@@ -108,7 +108,7 @@ def run_group_evidence_allowed(
 
 
 def trial_evidence_allowed(
-    principal: Principal | None,
+    principal: QueryViewer | None,
 ) -> sa.ColumnElement[bool]:
     """Persisted trial privacy survives removal of its job or refinement history."""
     foreign_job = (
@@ -130,13 +130,13 @@ def trial_evidence_allowed(
     )
 
 
-def _own_or_public(principal: Principal) -> tuple[sa.ColumnElement[bool], ...]:
+def _own_or_public(principal: QueryViewer) -> tuple[sa.ColumnElement[bool], ...]:
     """The trial grants that need no shared-run lineage: own trials, public tasks'."""
     return Trial.submitted_by == principal.user_id, public_task_trial_clause()
 
 
 def _trial_readable_with(
-    principal: Principal | None,
+    principal: QueryViewer | None,
     allowed: sa.ColumnElement[bool],
     shared: sa.ColumnElement[bool],
 ) -> sa.ColumnElement[bool]:
@@ -155,7 +155,7 @@ def _trial_readable_with(
 
 
 def trial_readable_to(
-    principal: Principal | None,
+    principal: QueryViewer | None,
     *,
     benchmark_id: Any | None = None,
     candidate_job_ids: CandidateJobIds | None = None,
@@ -175,7 +175,7 @@ def trial_readable_to(
     return _trial_readable_with(principal, allowed, shared)
 
 
-def grades_own_run(principal: Principal) -> sa.Exists:
+def grades_own_run(principal: QueryViewer) -> sa.Exists:
     """A judge's additional grading of a run the caller owns, whoever added the judge:
     an owner sees every grading of their run (principal, 2026-10-23)."""
     graded = aliased(Trial)
@@ -199,7 +199,7 @@ def _unpurged() -> sa.ColumnElement[bool]:
 
 
 def trial_visible_to(
-    principal: Principal | None,
+    principal: QueryViewer | None,
     *,
     benchmark_id: Any | None = None,
     candidate_job_ids: CandidateJobIds | None = None,
