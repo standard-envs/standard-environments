@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "grok/sta-1472-public-dirty-web-zero"
+  at: "2026-12-23T05:15:04.295460Z"
+  kind: reread
+  status: pass
+  method: "Re-read main-vm.md lines 100-230 and the frontmatter; the rest of the 1848 lines was not re-read. Checked the edited sentence against scripts/build_hosted_image.py _run_assemble_web_zero lines 599-620 and the migrations call at 541-544."
+  details: "Paired web and zero stage with --core-sha always, then --live under --allow-dirty or --private-commit otherwise."

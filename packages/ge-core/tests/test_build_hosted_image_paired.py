@@ -332,6 +332,7 @@ def _init_hosted_repo(
         "p.add_argument('--core-dir', type=Path)\n"
         "p.add_argument('--core-sha')\n"
         "p.add_argument('--private-commit')\n"
+        "p.add_argument('--live', action='store_true')\n"
         "args = p.parse_args()\n"
         "root = Path(__file__).resolve().parents[1]\n"
         "ref = args.private_commit or 'HEAD'\n"
@@ -862,6 +863,46 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
     pub_calls, pub_record = run_step("")
     assert all("--hosted-dir" not in a for a in pub_calls.values())
     assert "pair" not in pub_record
+
+
+def test_dirty_web_build_passes_core_sha_and_live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dirty paired web build stages with --core-sha and --live, never
+    --private-commit; a clean build keeps --private-commit and omits --live."""
+    mod = _load()
+    hosted_dir = tmp_path / ".hosted"
+    sha = _init_hosted_repo(hosted_dir, web_marker="web-v1")
+    core_sha = _git(mod.REPO_ROOT, "rev-parse", "HEAD").strip()
+    seen: list[list[str]] = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):
+        """Record assemble_web_zero.py invocations and run the rest for real."""
+        if (
+            isinstance(cmd, list)
+            and cmd
+            and str(cmd[1]).endswith("assemble_web_zero.py")
+        ):
+            seen.append([str(part) for part in cmd])
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    for dirty in (True, False):
+        pair = mod.HostedPair(
+            root=hosted_dir, sha=sha, profile="production", allow_dirty=dirty
+        )
+        mod._stage_web(tmp_path / f"ctx-{dirty}", source_commit=core_sha, hosted=pair)
+
+    dirty_cmd, clean_cmd = seen
+    assert "--core-sha" in dirty_cmd
+    assert dirty_cmd[dirty_cmd.index("--core-sha") + 1] == core_sha
+    assert "--live" in dirty_cmd
+    assert "--private-commit" not in dirty_cmd
+    assert "--core-sha" in clean_cmd
+    assert clean_cmd[clean_cmd.index("--core-sha") + 1] == core_sha
+    assert clean_cmd[clean_cmd.index("--private-commit") + 1] == sha
+    assert "--live" not in clean_cmd
 
 
 def test_resolve_hosted_pair_refuses_head_mismatch_when_clean(tmp_path: Path) -> None:
