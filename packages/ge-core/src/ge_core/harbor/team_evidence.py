@@ -412,7 +412,7 @@ def parse_team_evidence(
             covers_trial=bool(total_usage.requests)
             and total_usage.cost_usd is not None
             and total_usage.unpriced_requests == 0
-            and (not agents or worked | trajs.keys() <= called),
+            and worked | trajs.keys() <= called,
             untraced_seats=len(untraced),
         )
     has_artifact_evidence = bool(life_seats or usage_map or msg_present or traj_facts)

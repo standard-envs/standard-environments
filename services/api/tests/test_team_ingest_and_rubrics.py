@@ -1810,7 +1810,21 @@ async def test_harbor_placeholder_zero_cost_cleared_before_hub_cost_fallback(
                     "usd": 0.53,
                     "unpriced": 0,
                     "tokens": {"input": 200, "cache_read": 300, "output": 40},
-                }
+                },
+                "agents": {
+                    "orchestrator": {
+                        "requests": 6,
+                        "usd": 0.33,
+                        "unpriced": 0,
+                        "tokens": {"input": 120, "cache_read": 180, "output": 25},
+                    },
+                    "agent1": {
+                        "requests": 4,
+                        "usd": 0.2,
+                        "unpriced": 0,
+                        "tokens": {"input": 80, "cache_read": 120, "output": 15},
+                    },
+                },
             }
         )
     )

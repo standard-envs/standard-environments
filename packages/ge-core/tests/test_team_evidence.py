@@ -677,7 +677,7 @@ def test_parse_team_evidence_sets_has_artifact_evidence_only_for_hub_or_traces(
     ("unpriced", "calls", "covers", "untraced"),
     [
         (0, {"orchestrator": 2}, True, 0),
-        (0, {}, True, 0),
+        (0, {}, False, 0),
         (1, {"orchestrator": 2}, False, 0),
         (None, {"orchestrator": 2}, False, 0),
         (0, {"orchestrator": 0, "agent1": 2}, False, 1),

@@ -3120,10 +3120,10 @@ incomplete-trajectory coverage check.
 A `team-harness` trial's Harbor cost adds up only the seats that report one to Harbor, and the hub's
 total skips calls it has no price for, so neither is the trial's cost by itself (STA-1077).
 `ingest_trial_result` stores `cost_usd` only when every expected seat trace is priced, when
-`TeamUsageSummary.covers_trial` holds (the hub counted calls, none unpriced, and a count that names
-seats names every seat that worked or left a trace), or when the gateway metered the run, and never
-below the recorded amount. A seat that worked and left no trace (`untraced_seats`) counts as one more
-expected trace. A seat worked when the hub counted calls for it, or when its own lifecycle or result
+`TeamUsageSummary.covers_trial` holds (the hub counted calls, none unpriced, and its count names every
+seat that worked or left a trace), or when the gateway metered the run, and never below the recorded
+amount. A seat that worked and left no trace (`untraced_seats`) counts as one more expected trace. A
+seat worked when the hub counted calls for it, or when its own lifecycle or result
 record does not rule it out (`_worked`: a script, a seat never started or assigned, and a failed start
 did not), so a seat on its own CLI login, whose calls pass no hub, is not missed. Otherwise `cost_usd`
 is null and `_ge_retained_metrics.known_cost_usd` keeps the largest of the recorded amount, the hub's
@@ -3139,6 +3139,5 @@ when that is more, under `_ge_partial_trial_cost`: `run_group_retries._retained_
 counts it against the retry limit while pages read it as partial. When Harbor reported nothing or
 `$0.00` for the job and one of its trials recorded nothing, the job stores no cost and the limit
 counts a retry's launch estimate.
-Three limits: a replay that carries only `result.json` cannot tell that an older stored hub total was
-partial, it marks a whole hub total equal to Harbor's sum as partial, and a hub total that names no
-seats is trusted for all of them.
+Two limits: a replay that carries only `result.json` cannot tell that an older stored hub total was
+partial, and it marks a whole hub total equal to Harbor's sum as partial.
