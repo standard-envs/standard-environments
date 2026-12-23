@@ -865,7 +865,9 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
     assert "pair" not in pub_record
 
 
-def test_dirty_web_build_passes_core_sha_and_live(tmp_path: Path) -> None:
+def test_dirty_web_build_passes_core_sha_and_live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A dirty paired web build stages with --core-sha and --live, never
     --private-commit; a clean build keeps --private-commit and omits --live."""
     mod = _load()
@@ -885,18 +887,12 @@ def test_dirty_web_build_passes_core_sha_and_live(tmp_path: Path) -> None:
             seen.append([str(part) for part in cmd])
         return real_run(cmd, *args, **kwargs)
 
-    monkeypatch_run = pytest.MonkeyPatch()
-    monkeypatch_run.setattr(mod.subprocess, "run", fake_run)
-    try:
-        for dirty in (True, False):
-            pair = mod.HostedPair(
-                root=hosted_dir, sha=sha, profile="production", allow_dirty=dirty
-            )
-            mod._stage_web(
-                tmp_path / f"ctx-{dirty}", source_commit=core_sha, hosted=pair
-            )
-    finally:
-        monkeypatch_run.undo()
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    for dirty in (True, False):
+        pair = mod.HostedPair(
+            root=hosted_dir, sha=sha, profile="production", allow_dirty=dirty
+        )
+        mod._stage_web(tmp_path / f"ctx-{dirty}", source_commit=core_sha, hosted=pair)
 
     dirty_cmd, clean_cmd = seen
     assert "--core-sha" in dirty_cmd
