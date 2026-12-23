@@ -1148,6 +1148,7 @@ def _grok_changed(row: dict[str, Any], start: int, data: bytes) -> int | None:
     resubmitted = {
         m for e, m in pairs if isinstance(m, int) and m in new and new[m] > e[1]
     }
+    resubmitted.update(new.keys() & {row.get("grok_cut_pos")})
     cut = None
     for pos, _, stop, digest in reversed(spans):
         if pos < start:
@@ -1195,6 +1196,7 @@ def _grok_recover(session: Session, target: Destination, data: bytes, cut: int) 
     )
     if row.get("stopped", {}).get(row["session"]) is not None:
         row["stopped"].pop(row["session"])
+    row.pop("grok_cut_pos", None)
     _grok_checkpoint(session, offset, [])
 
 
@@ -1206,38 +1208,59 @@ def _grok_bind_marks(
     start, data = session.read_window
     row = session.row
     prompts = grok_prompts(data, start)
+    switches = periods.boundaries
     turns = row.get("turns", [])
     marks = row.get("grok_marks", [None] * len(turns))
     kept, bound = [], []
-    for entry, mark in zip(turns, marks, strict=True):
-        # A held record can disappear before it ever reaches the checkpoint.
-        if isinstance(mark, list):
-            mark = mark[1]
+    pairs = list(zip(turns, marks, strict=True))
+    textless = [(e[0], e[1]) for e, m in pairs if m is None and e[0] is not None]
+    for entry, mark in pairs:
+        pos, _, stop = entry[:3]
+        size = row.get("grok_stops", {}).get(str(stop), 0)
         if isinstance(mark, int):
             if cut is not None and mark >= cut:
                 continue
+            pos = mark
         elif mark:
-            pos = entry[0]
+            held = isinstance(mark, list)
+            if held:
+                pos, mark = mark
             matches = [p for p in prompts if p[0] <= pos <= p[1]]
             match = next((p for p in reversed(matches) if p[2] == mark), None)
+            if held and match and match[0] != pos:
+                continue
             if (
                 match
-                and periods.boundaries
+                and switches
                 and pos == match[1] == start + len(data)
-                and entry[2] is None
+                and stop is None
                 and not row.get("ending")
             ):
                 match = None
             if match:
-                mark = match[0] if match[1] <= row["offset"] else [match[0], mark]
-            elif (matches and pos < start + len(data)) or pos < row["offset"]:
+                pos = match[0]
+                mark = pos if match[1] <= row["offset"] else [pos, mark]
+            elif size > pos >= start + len(data):
+                row["grok_cut_pos"] = pos
                 continue
-        elif not periods.boundaries and entry is turns[-1] and entry[2] is None:
+            elif (
+                held
+                or (stop is not None and switches and switches[-1] > stop)
+                or (matches and pos < start + len(data))
+                or pos < row["offset"]
+            ):
+                continue
+        elif not switches and entry is turns[-1] and stop is None:
             # A delayed Stop for the prior turn must not flush this queued reply.
             row.get("stopped", {}).pop(row["session"], None)
             entry = [None, entry[1], None]
         else:
             continue
+        if stop is not None and switches:
+            if size > start and not data.startswith(b"\n", size - start - 1):
+                continue
+            if any(ts > stop and (p <= pos or p < size) for p, ts in textless):
+                continue
         kept.append(entry)
         bound.append(mark)
     row.update(turns=kept, grok_marks=bound)

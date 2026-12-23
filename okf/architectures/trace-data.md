@@ -354,23 +354,23 @@ tracing is off, or is killed before confirmation, keeps its masked results on di
 until resumed with tracing on. Sub-agents were not observed
 and are not tracked.
 
-After an early cancellation or `/rewind`, Grok can replace a suffix before the next
-submit. The reader checks the last saved prompt's digest through its replies and
-walks back on a mismatch. It resumes at the first changed prompt, drops removed
-marks and rebuilds the cursor and adjacent user count together. Uploaded steps stay.
-For a changed pending batch it sends an empty batch to recover server counters and
-keeps the acknowledged prefix. Older rows gain digests on read. A submit behind
-the old cursor can reveal a cut before then, but an earlier rewrite can go unseen.
-A submit fingerprint ties a mark to its user line. With exactly one opening
-`<user_query>` and one closing `</user_query>` in order, the reader compares the
-text between them, removing one framing newline at either end. Otherwise it compares
-the whole text. After a switch, Grok's `!` shell commands stay private because
-they have no submit hook. After a switch, a new mark at the file end waits
-for another record, a stop or session end. Without matching text
-it cannot release that final prompt. If a switch follows a stop that recorded
-no bytes beyond the user line or no size, an apparent continuation can belong to
-an identical private replacement. The reader withholds that reply unless it already
-included a reply to the saved prompt in a batch before the switch.
+After early cancellation or `/rewind`, the reader checks the last saved prompt's
+digest through its replies and walks back on mismatch. It rebuilds the cursor and
+adjacent user count at the first changed prompt. An empty batch recovers the
+acknowledged prefix of a changed pending batch. Older rows gain digests on read.
+Submit fingerprints cover the whole user text or, for a single ordered pair of
+`<user_query>` tags, the enclosed text minus one framing newline at each end.
+The reader drops a mark if its held line disappears or the file shrinks from
+beyond its submit position to that position or earlier with no matching line.
+It keeps the cut position only to detect a later resubmit behind the cursor.
+After a switch, shell commands (`!`) lack a submit hook and stay private. A mark
+at the file end waits for another record, Stop or session end. The reader drops
+unmatched marks stopped before a switch. It also drops a stopped mark if its
+Stop size no longer ends a line in the read window or a textless submit after
+Stop falls before that size or at or before the prompt start. A switch after a
+Stop with no size or reply bytes blocks new replies unless one was already sent.
+A private repeat can look like a late read if the prompt is identical, its hook
+never arrived, no read saw the cut and a line still ends at the old Stop size.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook
