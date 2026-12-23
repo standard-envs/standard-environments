@@ -149,6 +149,8 @@ class Changes(BaseModel):
     """What changed, in ids only. A field this version does not know is ignored: a job
     keeps the version it started with for hours, and either side may be the newer."""
 
+    #: No maximum on purpose: a setting of the workflow changes every round's page, and
+    #: the web relay's body limit bounds the list already.
     rounds: list[Annotated[str, Field(pattern=r"^[a-z0-9-]+$")]] = []
     #: Whether one of the person's evals changed; which one is not said.
     evals: bool = False
@@ -727,6 +729,8 @@ async def job_run(
             "no_bucket", "this app keeps runs on its own disk, where no job can read"
         )
     # Nothing can end the token, so it leaves the app only if all of that still holds.
+    # Both looks give the same steps: the job's run, and that run's owner, workflow,
+    # lane and folder, are written once and never changed.
     return (await look()).lent(lent)
 
 
