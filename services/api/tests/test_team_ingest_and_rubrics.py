@@ -1703,7 +1703,13 @@ async def test_incomplete_trajectory_coverage_retains_hub_tokens_and_cost(
                         "usd": 0.25,
                         "unpriced": 0,
                         "tokens": {"input": 50, "cache_read": 100, "output": 20},
-                    }
+                    },
+                    "agent1": {
+                        "requests": 3,
+                        "usd": 0.17,
+                        "unpriced": 0,
+                        "tokens": {"input": 50, "cache_read": 100, "output": 30},
+                    },
                 },
             }
         )

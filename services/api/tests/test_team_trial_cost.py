@@ -21,6 +21,7 @@ from test_team_ingest_and_rubrics import (
 )
 
 from ge_api.services import results
+from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.retained_job_metrics import (
     PARTIAL_TRIAL_COST_KEY,
     project_retained_job_metrics,
@@ -77,6 +78,7 @@ def _candidate(
         name: {
             "cli": _CLIS[name],
             "model": "m",
+            "exit": 0,
             "trajectory": None if name == untraced else f"{name}/trajectory.json",
         }
         for name in _CLIS
@@ -453,3 +455,64 @@ async def test_a_usage_backfill_never_completes_a_team_run(
     summary = patches[-1][RETAINED_METRICS_KEY]
     assert (summary.get("recorded_cost_scope") == "job") is not team
     assert _coverage(summary) == ((2, 3) if team else (3, 3))
+
+
+@pytest.mark.parametrize("with_hub", [True, False], ids=["hub", "no-hub"])
+async def test_a_login_seat_that_left_no_trace_keeps_the_cost_partial(
+    tmp_path: Path, with_hub: bool
+) -> None:
+    """Its calls pass no hub, so a hub total with every price is still not the whole."""
+    hub = _hub(0.5, unpriced=0)
+    del hub["agents"]["agent8"]
+    traces = {"orchestrator": _CLAUDE, "agent10": _PI}
+    row, summary = await _ingest(
+        _candidate(
+            tmp_path, traces=traces, hub=hub if with_hub else None, untraced="agent8"
+        )
+    )
+    assert row["cost_usd"] is None
+    assert summary["known_cost_usd"] == pytest.approx(
+        0.5 if with_hub else _CLAUDE + _PI
+    )
+    assert _coverage(summary) == (2, 3)
+
+
+@pytest.mark.parametrize("untraced", ["agent8", None], ids=["silent-seat", "whole"])
+async def test_the_cost_backfill_never_totals_a_team_missing_a_seat(
+    tmp_path: Path, untraced: str | None
+) -> None:
+    """The traces left behind are all priced, but one seat that worked left none."""
+    traces: dict[str, float | None] = {"orchestrator": _CLAUDE, "agent10": _PI}
+    if untraced is None:
+        traces["agent8"] = 0.1
+    candidate = _candidate(tmp_path, traces=traces, untraced=untraced)
+    trial = SimpleNamespace(
+        trial_id=uuid4(),
+        job_id=uuid4(),
+        submitted_by=None,
+        model_name="m",
+        credential_source=None,
+        trial_uri=(tmp_path / "team" / "roll-call__t1").as_uri(),
+        harbor_payload=candidate.result,
+        agent_name="team-harness",
+        cost_usd=None,
+        cost_measurement_source=None,
+        n_input_tokens=None,
+        n_cache_tokens=None,
+        n_output_tokens=None,
+        retained_metrics=None,
+    )
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=[trial]),
+        get=AsyncMock(return_value=None),
+        add=lambda _row: None,
+    )
+    report = await backfill_cost_metrics(
+        cast(AsyncSession, session), agent_name="team-harness"
+    )
+    if untraced is None:
+        assert trial.cost_usd == pytest.approx(_CLAUDE + _PI + 0.1)
+        assert report.updated == 1
+    else:
+        assert trial.cost_usd is None
+        assert (report.updated, report.skipped_no_cost) == (0, 1)

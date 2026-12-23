@@ -3243,6 +3243,8 @@ async def ingest_trial_result(
         )
         if preserve_previous_cost:
             cost, cost_source = previous_trial_cost, previous_trial_source
+    if cost is None and team_known is not None and hub_usage is not None:
+        team_known = max(team_known, hub_usage.cost_usd or 0)
     if harness == TEAM_HARNESS:
         context.team_costs[trial_id] = cost if cost is not None else team_known
     if cost is None and team_known:

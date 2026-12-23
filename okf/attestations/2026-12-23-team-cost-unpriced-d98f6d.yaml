@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: searched the note for read-a-trial, cost and partial. The note body was not re-read."
   details: "The first paragraph of read-a-trial.json gains four sentences on when a team trial's cost is a total; no block, target, slug or authoring rule changed (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T14:47:36.154591Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Hosted team-harness evidence, rubric revisions, and withheld grades' section in full again. Checked its team-cost paragraphs against _worked and parse_team_evidence in team_evidence.py, ingest_trial_result in results.py, backfill_cost_metrics in cost_metrics_backfill.py and the harness's lifecycle record (team-harness ead3b14, harbor/agent.py). Its other paragraphs were read but not checked against code, and the rest of the note was not re-read."
+  details: "A seat that worked outside the hub and left no trace keeps a team trial's cost partial, the hub's amount counts toward the known cost, and the cost backfill skips such a trial (STA-1077)."

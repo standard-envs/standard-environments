@@ -682,8 +682,17 @@ def test_parse_team_evidence_sets_has_artifact_evidence_only_for_hub_or_traces(
         (None, {"orchestrator": 2}, False, 0),
         (0, {"orchestrator": 0, "agent1": 2}, False, 1),
         (0, {"agent1": 2}, False, 1),
+        (0, {"orchestrator": 2, "(unknown)": 1}, True, 0),
     ],
-    ids=["priced", "no-seats", "unpriced", "unsaid", "uncounted-seat", "absent-seat"],
+    ids=[
+        "priced",
+        "no-seats",
+        "unpriced",
+        "unsaid",
+        "uncounted-seat",
+        "absent-seat",
+        "refused-call",
+    ],
 )
 def test_a_hub_total_covers_a_trial_only_when_every_call_is_priced(
     tmp_path: Path,
@@ -723,3 +732,56 @@ def test_a_hub_file_without_a_total_still_names_its_silent_seats(
         False,
         None,
     )
+
+
+_LAUNCH = "2026-12-16T12:44:02+00:00"
+
+
+@pytest.mark.parametrize(
+    ("record", "worked"),
+    [
+        ({"cli": "claude", "launch_utc": _LAUNCH, "exit": 0}, True),
+        ({"cli": "claude", "launch_utc": _LAUNCH, "exit": None}, True),
+        ({"cli": "claude", "launch_utc": _LAUNCH, "exit": "failed"}, True),
+        ({"cli": "script", "launch_utc": _LAUNCH, "exit": 0}, False),
+        ({"cli": "claude", "exit": "not_started"}, False),
+        ({"cli": "claude", "exit": "not_installed"}, False),
+        ({"cli": "claude", "launch_utc": _LAUNCH, "startup_error": "no key"}, False),
+        ({"cli": "claude", "launch_utc": _LAUNCH, "assigned": False}, False),
+    ],
+    ids=[
+        "finished",
+        "cut-off",
+        "failed-after-launch",
+        "scripted",
+        "not-started",
+        "not-installed",
+        "startup-error",
+        "never-assigned",
+    ],
+)
+def test_a_seat_that_worked_outside_the_hub_and_left_no_trace_is_missing(
+    tmp_path: Path, record: dict[str, Any], worked: bool
+) -> None:
+    """A CLI login's calls never reach the hub, so its launch record is all there is."""
+    hub = tmp_path / "agent" / "hub"
+    counted = {"requests": 2, "usd": 0.1, "unpriced": 0}
+    _write_json(
+        hub / "usage.json", {"total": counted, "agents": {"orchestrator": counted}}
+    )
+    seats = {
+        "orchestrator": {"cli": "claude", "launch_utc": _LAUNCH, "exit": 0},
+        "agent1": record,
+    }
+    _write_json(hub / "lifecycle.json", {"ended": "all finished", "seats": seats})
+    _write_json(
+        hub / "messages.json",
+        {"messages": [{"from": "orchestrator", "to": ["agent1"], "text": "hi"}]},
+    )
+    _write_json(
+        tmp_path / "agent" / "orchestrator" / "trajectory.json",
+        _trajectory("orchestrator", cli="claude-code", model="claude-opus-5-5"),
+    )
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert (usage.covers_trial, usage.untraced_seats) == (not worked, int(worked))
