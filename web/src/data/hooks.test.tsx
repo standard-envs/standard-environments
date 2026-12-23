@@ -5807,7 +5807,7 @@ describe("a cancelled step", () => {
   });
 });
 
-/** TOOL-NO-RESULT: a call whose result never arrived shows no result, not ok. */
+/** STA-1462 follow-up: a call whose result never arrived shows no result, not ok. */
 describe("a missing tool result", () => {
   const call = { tool_call_id: "c1", function_name: "bash", arguments: {} } as const;
   const flagged = { tool_result_missing: true } as const;

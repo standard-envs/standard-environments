@@ -4,25 +4,25 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for tool result, tool_result_missing, no result and transcript rows; read the codex_projection.py and hooks.ts diff against HEAD. The note bodies were not re-read."
-  details: "Readers set extra.tool_result_missing for a call whose result never arrived, and hooks.ts leaves a flagged tool row's result and failed unset so it reads no result (TOOL-NO-RESULT); these notes describe neither and packaging is unchanged."
+  details: "Readers set extra.tool_result_missing for a call whose result never arrived, and hooks.ts leaves a flagged tool row's result and failed unset so it reads no result (STA-1462); these notes describe neither and packaging is unchanged."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "pi/tool-no-result"
   at: "2026-12-23T07:36:19.568517Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for tool result, tool_result_missing, no result and transcript rows; read the codex_projection.py and hooks.ts diff against HEAD. The note bodies were not re-read."
-  details: "Readers set extra.tool_result_missing for a call whose result never arrived, and hooks.ts leaves a flagged tool row's result and failed unset so it reads no result (TOOL-NO-RESULT); these notes describe neither and packaging is unchanged."
+  details: "Readers set extra.tool_result_missing for a call whose result never arrived, and hooks.ts leaves a flagged tool row's result and failed unset so it reads no result (STA-1462); these notes describe neither and packaging is unchanged."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "pi/tool-no-result"
   at: "2026-12-23T07:36:19.568517Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for tool result, tool_result_missing, no result and transcript rows; read the codex_projection.py and hooks.ts diff against HEAD. The note bodies were not re-read."
-  details: "Readers set extra.tool_result_missing for a call whose result never arrived, and hooks.ts leaves a flagged tool row's result and failed unset so it reads no result (TOOL-NO-RESULT); these notes describe neither and packaging is unchanged."
+  details: "Readers set extra.tool_result_missing for a call whose result never arrived, and hooks.ts leaves a flagged tool row's result and failed unset so it reads no result (STA-1462); these notes describe neither and packaging is unchanged."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "pi/tool-no-result"
   at: "2026-12-23T07:36:19.568517Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for tool result, tool_result_missing, no result and transcript rows; read the codex_projection.py and hooks.ts diff against HEAD. The note bodies were not re-read."
-  details: "Readers set extra.tool_result_missing for a call whose result never arrived, and hooks.ts leaves a flagged tool row's result and failed unset so it reads no result (TOOL-NO-RESULT); these notes describe neither and packaging is unchanged."
+  details: "Readers set extra.tool_result_missing for a call whose result never arrived, and hooks.ts leaves a flagged tool row's result and failed unset so it reads no result (STA-1462); these notes describe neither and packaging is unchanged."

@@ -800,7 +800,7 @@ cancelled, on live runs and saved Pi trials, and show no `Final answer` for a re
 newest marked step. The diagnostics view (`trajectory-viewer`, on `/bench/[trial]` and
 `/tasks/traces/[groupId]`) shows no mark and is unchanged.
 
-**Missing tool results (TOOL-NO-RESULT).** A session reader writes `extra.tool_result_missing`
+**Missing tool results (STA-1462).** A session reader writes `extra.tool_result_missing`
 true with its `[no output recorded]` placeholder only for a call whose result never arrived:
 Claude Code (`claude_code_projection.py`), Grok (`grok_session.py`), Codex's rollout projection
 (`codex_projection.py`, used by `codex_session.py` and the live sessions-dir tail), and Pi
@@ -812,8 +812,8 @@ placeholder for a call with no result and are outside the five workflow tools, s
 out. Steps already stored keep their text. The run page and the trial page read the flag
 in `transcriptFromAtifView` (`web/src/data/hooks.ts`): a flagged result leaves the tool row's
 `result` and `failed` unset, so the transcript viewer shows its existing `no result`, while a
-real result (including one whose text is empty) reads as before. The diagnostics
-`trajectory-viewer` (`web/src/lib/atif.ts` `deriveRun`, on `/bench/[trial]` and
+real result (including one whose text is empty) keeps its text and its `ok` or `failed`.
+The diagnostics `trajectory-viewer` (`web/src/lib/atif.ts` `deriveRun`, on `/bench/[trial]` and
 `/tasks/traces/[groupId]`) and training export
 (`web/src/components/training-export/records.ts`) read only a result's content and are unchanged.
 
