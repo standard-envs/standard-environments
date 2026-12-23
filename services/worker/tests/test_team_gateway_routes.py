@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.evaluator import _EvaluatorCompiler
 
 from ge_api.db.tables import (
+    HarnessReleaseRow,
     JobCredential,
     JobEnv,
     JobSeatCredential,
@@ -444,6 +445,8 @@ class Launch(Attempt):
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Leave credential resolution and activation real and isolate external I/O."""
         super().__init__(monkeypatch)
+        #: What the release catalog recorded for a picked version.
+        self.artifact: dict[str, Any] | None = None
         self.job.kind = "harbor_run"
         self.job.attempts = 2
         self.job.status = RunStatus.RUNNING
@@ -454,6 +457,7 @@ class Launch(Attempt):
                 seat_name=grant.seat_name,
                 cli="pi",
                 model="deepseek-flash",
+                options={},
                 is_scripted=False,
             )
             for grant in self.grants
@@ -511,6 +515,8 @@ class Launch(Attempt):
         """Read frozen lineup metadata without reaching any live database."""
         if kind is JobTeamLineup:
             return self.lineup if key == self.lineup.job_id else None
+        if kind is JobTeamSeat:
+            return next(s for s in self.seats if (s.job_id, s.seat_name) == key)
         return super().get(kind, key, **kwargs)
 
     def rows(self, statement: Any) -> list[Any]:
@@ -524,9 +530,48 @@ class Launch(Attempt):
 
     def credential(self, statement: Any) -> Any:
         """Serve the claim read as well as credential lookups."""
-        if statement.column_descriptions[0]["entity"] is JobSubmission:
+        entity = statement.column_descriptions[0]["entity"]
+        if entity is JobSubmission:
             return self.job
+        if entity is HarnessReleaseRow:
+            return self.artifact
         return super().credential(statement)
+
+    def seat(self, i: int, name: str, binding: dict[str, Any], **row: Any) -> None:
+        """Add one seat on its own saved key, as a launch stores it."""
+        key = UserCredential(
+            credential_id=UUID(int=i),
+            provider=CredentialProvider(binding["provider"]),
+            kind=CredentialKind(binding["kind"]),
+            user_id="alice",
+            label=name,
+            secret_ref=f"vault/seat-material-{i}-abcdef0123",
+            expires_at=datetime.now(UTC) + timedelta(days=3),
+        )
+        if binding["route"] == "proxy":
+            key.proxy_url = "https://proxy.example.org"
+            key.proxy_models = [binding["model"]]
+        self.keys.append(key)
+        self.seats.append(
+            JobTeamSeat(
+                seat_name=name,
+                job_id=self.job.job_id,
+                cli=binding["harness"],
+                model=binding["model"],
+                reasoning=binding["effort"],
+                is_scripted=False,
+                **{"options": {}, **row},
+            )
+        )
+        self.grants.append(
+            JobSeatCredential(
+                job_id=self.job.job_id,
+                seat_name=name,
+                credential_id=key.credential_id,
+                binding=binding,
+            )
+        )
+        self.lineup.n_seats = len(self.seats)
 
     async def launch(self, *, approved: bool = True) -> None:
         """Run the worker through submission without a live runner."""
@@ -816,6 +861,7 @@ async def test_shared_refresh_and_independent_mixed_grants(
                 job_id=attempt.job.job_id,
                 cli="agy" if google else harness,
                 model=f"gemini-api://{model}" if google else model,
+                options={},
                 is_scripted=False,
             )
         )
@@ -940,6 +986,137 @@ async def test_shared_refresh_and_independent_mixed_grants(
     assert "synthetic-" not in spec.model_dump_json()
 
 
+def _binding(
+    harness: str, provider: str, kind: str, route: str, protocol: str, model: str
+) -> dict[str, Any]:
+    """The frozen binding of a seat with no effort."""
+    return {
+        "harness": harness,
+        "provider": provider,
+        "kind": kind,
+        "route": route,
+        "protocol": protocol,
+        "version": None,
+        "model": model,
+        "effort": None,
+    }
+
+
+async def _launched_runs(attempt: Launch) -> dict[str, dict[str, Any]]:
+    """Launch, then read each seat's agent entry off the secret the VM gets."""
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch()
+    spec = attempt.runner.submit.await_args.args[0]
+    payload = SecretPayload.for_phase(spec, BatchPhase.AGENT)
+    wire = json.loads(payload.model_dump_json())["team_roles"]["seats"]
+    return {name: seat["run"] for name, seat in wire.items()}
+
+
+async def test_each_seat_carries_an_ordinary_runs_agent_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every way to pay names Harbor's model, the picked release and options, and the
+    variables a hub seat reads its key and address from, with neither one in it."""
+    attempt = Launch(monkeypatch)
+    _add_proxy_judge(attempt, monkeypatch)
+    refresh = AsyncMock(return_value={})
+    monkeypatch.setattr("ge_worker.service.refresh_due_sign_ins", refresh)
+    codex = ("codex", "openai")
+    login = _binding(*codex, "oauth_subscription", "login", "responses", "gpt-6-luna")
+    attempt.seat(
+        4,
+        "login",
+        {**login, "version": "0.178.0", "effort": "high"},
+        harness_version="0.178.0",
+        options={"reasoning_effort": "high", "web_search": "live"},
+    )
+    proxy = _binding(*codex, "api_proxy", "proxy", "responses", "gpt-6-luna")
+    # A seat on the task's own command: its page names no release, so neither does this.
+    attempt.seat(5, "proxy", {**proxy, "version": "0.178.0"})
+    google = ("antigravity-cli", "google", "api_key", "gemini", "gemini")
+    attempt.seat(6, "gemini", _binding(*google, "gemini-3.8-flash"))
+    cursor = ("cursor-cli", "cursor", "api_key", "native", "cursor")
+    attempt.seat(7, "cursor", _binding(*cursor, "grok-4.7"))
+    claude = ("claude-code", "anthropic", "api_key", "native", "messages")
+    attempt.seat(9, "native", _binding(*claude, "claude-opus-5"))
+    runs = await _launched_runs(attempt)
+    assert set(runs) == {"a", "b", "c", "login", "proxy", "gemini", "cursor", "native"}
+    for run in runs.values():
+        assert "registry.npmjs.org" in run.pop("setup_hosts")
+    openai = {"OPENAI_API_KEY": "{key}", "OPENAI_BASE_URL": "{base_url}/v1"}
+    assert runs["login"] == {
+        "name": "codex",
+        "model_name": "openai/gpt-6-luna",
+        "kwargs": {
+            "reasoning_effort": "high",
+            "web_search": "live",
+            "version": "0.178.0",
+        },
+        "env": {},
+        "extra_allowed_hosts": ["chatgpt.com", "auth.openai.com", "api.openai.com"],
+    }
+    assert runs["proxy"] == {
+        "name": "codex",
+        "model_name": "openai/gpt-6-luna",
+        "kwargs": {},
+        "env": openai,
+        # The proxy's own host is missing: the hub calls it, and the seat does not.
+        "extra_allowed_hosts": ["chatgpt.com", "auth.openai.com"],
+    }
+    assert runs["a"] == {
+        "name": "pi",
+        "model_name": "openai/deepseek-flash",
+        "kwargs": {"model_api": "openai-completions"},
+        "env": openai,
+        "extra_allowed_hosts": [],
+    }
+    assert (runs["gemini"]["model_name"], runs["gemini"]["env"]) == (
+        "google/gemini-3.8-flash",
+        {
+            "GEMINI_API_KEY": "{key}",
+            "GOOGLE_GEMINI_BASE_URL": "{base_url}",
+            "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+        },
+    )
+    hosts = runs["gemini"]["extra_allowed_hosts"]
+    assert "generativelanguage.googleapis.com" not in hosts
+    assert (runs["cursor"]["model_name"], runs["cursor"]["env"]) == (
+        "cursor/grok-4.7",
+        {},
+    )
+    assert runs["cursor"]["extra_allowed_hosts"] == ["api2.cursor.sh"]
+    assert (runs["native"]["model_name"], runs["native"]["env"]) == (
+        "claude-opus-5",
+        {
+            "ANTHROPIC_API_KEY": "{key}",
+            "ANTHROPIC_BASE_URL": "{base_url}",
+            "DISABLE_AUTOUPDATER": "1",
+        },
+    )
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+async def test_a_picked_antigravity_release_brings_its_digests(
+    monkeypatch: pytest.MonkeyPatch, recorded: bool
+) -> None:
+    """Harbor's installer checks its download by them. With none recorded the picked
+    version still goes, so that installer stops the seat and installs no other."""
+    attempt = Launch(monkeypatch)
+    digest = "sha256:" + "a" * 64
+    if recorded:
+        attempt.artifact = {"platform_digests": {"linux_x64": digest}}
+    google = ("antigravity-cli", "google", "api_key", "gemini", "gemini")
+    attempt.seat(
+        6,
+        "gemini",
+        {**_binding(*google, "gemini-3.8-flash"), "version": "1.5.27"},
+        harness_version="1.5.27",
+    )
+    runs = await _launched_runs(attempt)
+    pinned = {"version_digests": f"linux_x64={digest}"} if recorded else {}
+    assert runs["gemini"]["kwargs"] == {"version": "1.5.27", **pinned}
+
+
 async def test_a_native_key_runs_with_or_without_an_upstream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -964,6 +1141,7 @@ async def test_a_native_key_runs_with_or_without_an_upstream(
                 job_id=attempt.job.job_id,
                 cli=harness,
                 model=model,
+                options={},
                 is_scripted=False,
             )
         )

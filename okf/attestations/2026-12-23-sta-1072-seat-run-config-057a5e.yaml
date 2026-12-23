@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1072-seat-run-config"
+  at: "2026-12-23T17:30:02.180480Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR; checked the Decision, options and agent-entry text against provider_support.py (_team_cli_choice, resolve_team_seat, team_seat_run), service.py (_seat_run) and Harbor's antigravity_cli.py. The judge, replay and gateway-key sections were read but not re-checked against code."
+  details: "STA-1072: each hosted team seat's grant carries an ordinary run's agent entry, and a catalog seat takes the options an ordinary run takes."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1072-seat-run-config"
+  at: "2026-12-23T17:30:05.093216Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR; checked the changed sentence against operator_exec.py, which writes request.json and seats.json. The other sections were read but not re-checked against code."
+  details: "STA-1072: each hosted team seat's grant carries an ordinary run's agent entry, and a catalog seat takes the options an ordinary run takes."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1072-seat-run-config"
+  at: "2026-12-23T17:30:08.520540Z"
+  kind: reread
+  status: pass
+  method: "Read only the Hosted team wire format section; checked the run fields against TeamSeatRun in ports/runner.py and team_seat_run in provider_support.py. The rest of the note was not read."
+  details: "STA-1072: each hosted team seat's grant carries an ordinary run's agent entry, and a catalog seat takes the options an ordinary run takes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1072-seat-run-config"
+  at: "2026-12-23T17:30:12.397229Z"
+  kind: reread
+  status: pass
+  method: "Read only the Seat and judge credentials section; checked the changed refusal and the worker paragraph against provider_support.py, team_submission.py and service.py. The rest of the note was not read."
+  details: "STA-1072: each hosted team seat's grant carries an ordinary run's agent entry, and a catalog seat takes the options an ordinary run takes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1072-seat-run-config"
+  at: "2026-12-23T17:30:15.166616Z"
+  kind: reread
+  status: pass
+  method: "Read only the Custom benchmarks guide sentences; checked the added one against docs_seed/custom-benchmarks.json. The rest of the note was not read."
+  details: "STA-1072: each hosted team seat's grant carries an ordinary run's agent entry, and a catalog seat takes the options an ordinary run takes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1072-seat-run-config"
+  at: "2026-12-23T17:30:17.786193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; searched each note for resolve_team_seat, seats.json, team_roles, TeamSeatPayload, seat option and team seat (no hits). The notes were not read."
+  details: "STA-1072: each hosted team seat's grant carries an ordinary run's agent entry, and a catalog seat takes the options an ordinary run takes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1072-seat-run-config"
+  at: "2026-12-23T17:30:17.786193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; searched each note for resolve_team_seat, seats.json, team_roles, TeamSeatPayload, seat option and team seat (no hits). The notes were not read."
+  details: "STA-1072: each hosted team seat's grant carries an ordinary run's agent entry, and a catalog seat takes the options an ordinary run takes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1072-seat-run-config"
+  at: "2026-12-23T17:30:17.786193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; searched each note for resolve_team_seat, seats.json, team_roles, TeamSeatPayload, seat option and team seat (no hits). The notes were not read."
+  details: "STA-1072: each hosted team seat's grant carries an ordinary run's agent entry, and a catalog seat takes the options an ordinary run takes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1072-seat-run-config"
+  at: "2026-12-23T17:30:17.786193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; searched each note for resolve_team_seat, seats.json, team_roles, TeamSeatPayload, seat option and team seat (no hits). The notes were not read."
+  details: "STA-1072: each hosted team seat's grant carries an ordinary run's agent entry, and a catalog seat takes the options an ordinary run takes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1072-seat-run-config"
+  at: "2026-12-23T17:30:17.786193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; searched each note for resolve_team_seat, seats.json, team_roles, TeamSeatPayload, seat option and team seat (no hits). The notes were not read."
+  details: "STA-1072: each hosted team seat's grant carries an ordinary run's agent entry, and a catalog seat takes the options an ordinary run takes."

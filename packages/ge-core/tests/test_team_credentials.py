@@ -10,20 +10,43 @@ from harbor.agents.factory import AgentFactory
 from harbor.models.agent.name import AgentName
 
 from ge_cli_core.team import SeatCredential, SeatTarget, TeamJudge
+from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.harbor import provider_support as support
-from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialMaterial,
+    CredentialProvider,
+    CredentialRole,
+)
+from ge_core.models.market import CredentialSource
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
     CatalogUnavailableReason,
     ModelCatalog,
 )
+from ge_core.ports.runner import JobSpec
 
 SEAT = UUID(int=1)
 JUDGE = UUID(int=2)
 KEY = CredentialKind.API_KEY
 LOGIN = CredentialKind.OAUTH_SUBSCRIPTION
 PROXY = CredentialKind.API_PROXY
+
+
+def _proxied(harness):
+    """A provider whose proxy *harness* takes, with a model of it, or None."""
+    for provider, model in (
+        (CredentialProvider.OPENAI, "gpt-6-luna"),
+        (CredentialProvider.ANTHROPIC, "claude-opus-5"),
+        (CredentialProvider.DEEPSEEK, "deepseek-flash"),
+    ):
+        try:
+            support.team_cli_route(harness, provider, PROXY)
+        except ValueError:
+            continue
+        return provider, model
+    return None
 
 
 def _funding(provider, kind, route, model, tiers=(), *, release=None, judge=False):
@@ -412,6 +435,69 @@ def test_replacement_rejects_unmapped_options(options):
         support.resolve_team_seat(
             {"cli": "pi"}, target, version="1.10.0", credential=key
         )
+
+
+@pytest.mark.parametrize("route", ["login", "proxy"])
+@pytest.mark.parametrize(
+    "options, refusal",
+    [
+        ({"reasoning_effort": "high", "web_search": "live"}, None),
+        ({"max_turns": 10}, "codex does not accept launch option max_turns"),
+        ({"web_search": "sometimes"}, "launch option web_search does not accept"),
+    ],
+)
+def test_a_seat_takes_the_options_an_ordinary_run_takes(route, options, refusal):
+    """The harness's own options pass, and any other gets an ordinary run's words."""
+    kind, release = (LOGIN, "0.178.0") if route == "login" else (PROXY, None)
+    key = _funding("openai", kind, route, "sol", ("high",), release=release)
+    options = {"reasoning_effort": "high", **options}
+    target = SeatTarget(
+        harness="codex", credential_id=SEAT, provider_model_id="sol", options=options
+    )
+
+    def resolve():
+        """The seat with this pick in place of the task's own command."""
+        return support.resolve_team_seat(
+            {"cli": "codex"}, target, version=release, credential=key
+        )
+
+    if refusal is None:
+        assert resolve().effort == "high"
+        return
+    with pytest.raises(ValueError, match=refusal):
+        resolve()
+
+
+@pytest.mark.parametrize(
+    "harness", [h for h in support.PINNED_HARNESS_PROVIDER_SUPPORT if _proxied(h)]
+)
+def test_a_proxy_seats_entry_is_the_one_an_ordinary_run_renders(harness, tmp_path):
+    """Name, model, options and hosts match the local runner's for the same pick."""
+    url = "https://api.example.org/api/cli-proxy/" + str(SEAT)
+    provider, model = _proxied(harness)
+    route = support.team_cli_route(harness, provider, PROXY)
+    entry = {"name": harness, "model_name": f"{provider.value}/{model}"}
+    spec = JobSpec(
+        job_id=JUDGE,
+        harbor_job_config={"agents": [entry]},
+        credential=CredentialMaterial(
+            env={"PROXY_KEY": "made-up"},
+            source=CredentialSource.BYO_API_KEY,
+            proxy_url=url,
+            proxy_key_env="PROXY_KEY",
+        ),
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    [ordinary] = runner._render_config(spec)["agents"]
+    run = support.team_seat_run(route, model, upstream=url)
+    assert (run.name, run.model_name, run.kwargs) == (
+        harness,
+        ordinary["model_name"],
+        ordinary["kwargs"],
+    )
+    assert [*run.extra_allowed_hosts, "api.example.org"] == ordinary[
+        "extra_allowed_hosts"
+    ]
 
 
 @pytest.mark.parametrize(

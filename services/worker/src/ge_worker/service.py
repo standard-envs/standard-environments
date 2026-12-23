@@ -166,6 +166,8 @@ from ge_api.services.gateway_login_models import (
 from ge_api.services.harbor_checks import record_harbor_checks
 from ge_api.services.harness_releases import (
     HarnessCatalogUnavailable,
+    HarnessVersionRefused,
+    release_digests,
     sync_harness_releases,
 )
 from ge_api.services.identity_sync import (
@@ -361,7 +363,11 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
-from ge_core.harbor.provider_support import proxy_launch, team_cli_route
+from ge_core.harbor.provider_support import (
+    proxy_launch,
+    team_cli_route,
+    team_seat_run,
+)
 from ge_core.harbor.regrade_policy import (
     recorded_trial_complete,
 )
@@ -381,6 +387,7 @@ from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
     CredentialMaterial,
+    CredentialProvider,
     CredentialRole,
     provider_display_name,
 )
@@ -430,6 +437,7 @@ from ge_core.ports.runner import (
     TeamSeatBinding,
     TeamSeatPayload,
     TeamSeatPricing,
+    TeamSeatRun,
 )
 from ge_core.ports.secrets import EnumerableSecretStore
 from ge_core.ports.storage import ObjectStorage
@@ -1840,7 +1848,9 @@ class JobService:
                     else TeamSeatBinding.direct_auth(protocol),
                 )
             materials[seat.seat_name] = TeamSeatPayload(
-                credential=material.model_copy(deep=True), binding=transport
+                credential=material.model_copy(deep=True),
+                binding=transport,
+                run=await self._seat_run(session, seat, transport),
             )
 
         judge_id = bindings.get(CredentialRole.JUDGE)
@@ -1885,6 +1895,39 @@ class JobService:
         )
         return seats, materials, judge_material
 
+    async def _seat_run(
+        self,
+        session: AsyncSession,
+        seat: JobSeatCredential,
+        transport: TeamSeatBinding | None,
+    ) -> TeamSeatRun:
+        """This seat's agent entry, on the release and options its page shows."""
+        row = await session.get(JobTeamSeat, (seat.job_id, seat.seat_name))
+        binding = seat.binding
+        assert row is not None and binding is not None
+        route = team_cli_route(
+            binding["harness"],
+            CredentialProvider(binding["provider"]),
+            CredentialKind(binding["kind"]),
+        )
+        version = row.harness_version
+        digests: dict[str, str] = {}
+        if version is not None:
+            # Without them Harbor's installer stops the seat with its own message.
+            with contextlib.suppress(HarnessVersionRefused):
+                digests = await release_digests(session, {route.harness: version})
+        # Off the event loop: the first call reads the harness's source for its hosts.
+        return await asyncio.to_thread(
+            team_seat_run,
+            route,
+            transport.allowed_model if transport else binding["model"],
+            upstream=transport.upstream_base if transport else None,
+            effort=binding["effort"],
+            options=row.options,
+            version=version,
+            digests=digests.get(route.harness),
+        )
+
     async def _commit_team_seats(
         self,
         session: AsyncSession,
@@ -1909,21 +1952,23 @@ class JobService:
                     alias, runtime = runtimes[name]
                     binding = seat.binding
                     assert binding is not None
+                    transport = TeamSeatBinding(
+                        protocol=binding["protocol"],
+                        allowed_model=binding["model"].partition("/")[2],
+                        served_model=alias,
+                        channel_kind="byok",
+                        upstream_base=runtime.base_url,
+                        auth_mode="bearer",
+                        model_pricing=(
+                            TeamSeatPricing.model_validate(runtime.model_pricing)
+                            if runtime.model_pricing is not None
+                            else None
+                        ),
+                    )
                     materials[name] = TeamSeatPayload(
                         gateway_runtime=runtime,
-                        binding=TeamSeatBinding(
-                            protocol=binding["protocol"],
-                            allowed_model=binding["model"].partition("/")[2],
-                            served_model=alias,
-                            channel_kind="byok",
-                            upstream_base=runtime.base_url,
-                            auth_mode="bearer",
-                            model_pricing=(
-                                TeamSeatPricing.model_validate(runtime.model_pricing)
-                                if runtime.model_pricing is not None
-                                else None
-                            ),
-                        ),
+                        binding=transport,
+                        run=await self._seat_run(session, seat, transport),
                     )
                 spec.team_roles = TeamRolePayload(
                     schema_version=1,

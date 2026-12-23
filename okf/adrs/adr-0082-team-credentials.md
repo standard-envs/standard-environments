@@ -106,8 +106,10 @@ can end in a listed tier, unless the list holds that full name as a model.
 A conflicting effort fails.
 Apply Harbor's option checks and intersect gateway and proxy choices with
 the model's tiers ([ADR-0068](adr-0068-reasoning-effort-on-every-gateway-route.md)).
-Only `reasoning_effort` maps to a team seat option. Keep compaction and
-context windows out of the team picker and scoring ([ADR-0070](adr-0070-compaction-and-window-outside-scoring.md)).
+A catalog seat takes every option an ordinary run of its harness takes on that
+route, checked by the same `admit_launch_options`: a gateway key takes only
+`reasoning_effort`, and a sign-in, raw key or CLI proxy takes all of them.
+Compaction is refused on a seat ([ADR-0070](adr-0070-compaction-and-window-outside-scoring.md)).
 
 ## Judge and execution boundary
 
@@ -203,6 +205,28 @@ to get the client ID. The gateway serves the seat's distinct alias from
 `cli_model`. Use the lane's HTTPS gateway origin and the virtual key as
 a bearer token. Keep the CLI protocol even when two CLIs use the same
 gateway protocol.
+
+## Each seat's agent entry
+
+For [STA-1072](https://linear.app/standard-environments/issue/STA-1072), the
+worker also puts `run` in each seat's grant: the agent entry an ordinary run of
+the same pick gives Harbor. `team_seat_run` builds it from the functions an
+ordinary run uses, so the operator can build Harbor's own agent class from it
+and needs no table of its own.
+
+- The version and options come from the seat's row, which its page shows. A seat
+  on the task's own command has no version there, so none is sent.
+- An Antigravity release with no recorded digests is still sent. Harbor's
+  installer stops that seat and installs no other release in its place.
+- A seat behind the hub gets its harness's gateway channel, or Gemini's own
+  variables on the `gemini` route. `{key}` and `{base_url}` mark where the operator
+  writes the seat's hub token and the hub's address. No key is in `run`.
+- The host lists are an ordinary run's (`run_hosts`), without the address that
+  only the hub calls.
+
+When a seat's own command has a `{model}` and no `{reasoning}`, the CLI asks for
+the name with its tier. The hub must accept that name, send the bare model
+and set the effort.
 
 ## Gateway keys for hosted seats
 

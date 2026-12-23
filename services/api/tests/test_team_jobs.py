@@ -587,6 +587,27 @@ async def test_a_tier_in_a_picks_model_name_reaches_the_team_that_runs(
     assert {n: (f"openai/{b['model']}", b["effort"]) for n, b in grants.items()} == want
 
 
+async def test_a_pick_keeps_every_option_its_launch_admitted(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    relist: Callable[[str], None],
+    listed: Any,
+) -> None:
+    """An option beside the effort is stored on the seat, where its page reads it."""
+    listed["openai"]["sol"] = ("medium", "high")
+    options = {"reasoning_effort": "high", "web_search": "live"}
+    monkeypatch.setattr(
+        team_submission.TeamLaunch, "_catalog_options", AsyncMock(return_value=options)
+    )
+    pick = {**SEAT, "options": options}
+    await launch.submit(
+        _body({"seats": {"lead": pick, **dict.fromkeys(WORKERS, pick)}})
+    )
+    rows = launch.session.of(JobTeamSeat)
+    assert len(rows) == 3
+    assert all((s.options, s.reasoning) == (options, "high") for s in rows)
+
+
 @pytest.mark.parametrize(
     "command, model, reasoning, granted, runs",
     [
