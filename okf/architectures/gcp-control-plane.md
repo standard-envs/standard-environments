@@ -329,7 +329,7 @@ write logs, call the service and open the way to `ge-dev-pg` alone, where it has
 VM asks the service for its own run's access and gets a database login on its owner's rows, a storage
 token for its run's folder, which lasts an hour at most, and a key for the app's internal routes.
 Nothing closes the login at the job's end yet (STA-1371): until then it can sign in for as long as the
-job could have run ([README](../../infra/refinement/README.md)).
+job could have run, and a session that is open goes on ([README](../../infra/refinement/README.md)).
 
 The database, `refinement`, is on `ge-dev-pg` and shares that instance's 400 connections. On
 2026-12-22 the instance held about 125 connections, and at most 200 over the seven days before

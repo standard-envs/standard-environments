@@ -61,3 +61,17 @@
   status: pass
   method: "Read the TB6 row against infra/refinement/main.tf, README.md and the login functions in grant_refinement.sql. The rest was not re-read."
   details: "TB6 names one more thing a hijacked job can do: use up the database server's connections."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T16:13:14.142697Z"
+  kind: reread
+  status: pass
+  method: "Read the TB6 row against infra/refinement/README.md and the login functions in grant_refinement.sql. The rest was not re-read."
+  details: "TB6: a hijacked job goes on as long as it has a session, and can also fill the database server's table of locks."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T16:13:16.040948Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section's paragraph on the jobs' account against infra/refinement/README.md and the login functions in grant_refinement.sql. The rest was not re-read."
+  details: "Says that a session that is open goes on after its login's end."

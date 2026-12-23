@@ -20,13 +20,18 @@ internal routes, a login on its owner's rows, and a storage token that creates f
 folder and reads its run's. The token can't be taken back, and lasts an hour at most.
 
 Nothing closes the login at the job's end yet (STA-1371), and no job starts before that is in. By itself
-a login ends when the job's longest time is over, counted from when Batch says the job began, or from its
-first ask if Batch hasn't said so yet. The next job's start then removes it.
+a login can't sign in any more once the job's longest time is over, counted from when Batch says the job
+began, or from its first ask if Batch hasn't said so yet. That ends no session that is open. What ends a
+login, a session and its locks, and what doesn't, is in one table in the private repository's documents.
 
-A hijacked job can still read and change all of its owner's rows, in all of that owner's workflows,
-until its login ends. Postgres shares its advisory locks across the database, so it can also hold up
-another person's work by taking a lock under their name, for as long. Nothing limits the connections
-of one job's login, so it can also use up the server's, which the app's own database shares.
+A hijacked job can still read and change all of its owner's rows, in all of that owner's workflows, as
+long as it can sign in or has a session. Postgres shares its advisory locks across the database, so it
+can also hold up another person's work by taking a lock under their name. Nothing limits what one job's
+login uses of the server, which the app's own database shares: its connections, its table of locks and
+its disk. On a scratch server with 400 connections one login filled the table of locks in half a second.
+Then nobody could sign in to any database there or write to one, and the service couldn't close the
+login, until that login's own session was over. A restart of the server ends it too. Rows fill the disk
+as well as large objects do.
 
 A file deleted from the bucket is gone at once, with no copy to restore.
 
@@ -114,12 +119,26 @@ The service switches to a person's role, which can reach no other person's schem
 read no table. A job's login can switch to its owner's `_rows` role and to nothing else: it can't make
 a table, function or trigger, which the service would later run as somebody else.
 
-Any login can make large objects, and a job that makes tens of thousands leaves a login that can't be
-dropped in one transaction. It stays closed, with no rights, and each new job tries again and logs a
-warning with the job's id. This script then stops and names the objects. Run this until it says 0, as
-the user above:
+Any login can make large objects, and only a superuser could change that. This script stops when it finds
+one, and names its number, not its owner. Those a job made as itself go with its login. Tens of
+thousands can't be dropped in one transaction: the login then stays closed, with no rights, and each new
+job tries again and logs a warning with the job's id. Such a try can fill the server's table of locks for
+a moment, and other writes fail meanwhile. Those a job made as `<owner>_rows` stay, whatever their
+number. As the user above, list the roles that own some and have no job at work:
 
 ```sql
 SET ROLE cloudsqlsuperuser; SET ROLE t2s_maker;
-SELECT count(lo_unlink(oid)) FROM (SELECT oid FROM pg_largeobject_metadata LIMIT 1000);
+SELECT o.rolname, count(*) FROM pg_largeobject_metadata JOIN pg_roles o ON o.oid = lomowner
+ WHERE NOT o.rolcanlogin AND NOT EXISTS (SELECT FROM pg_auth_members JOIN pg_roles m ON m.oid = member
+                                          WHERE roleid = lomowner AND m.rolcanlogin) GROUP BY 1;
+```
+
+For each role it names, run the `SELECT` below until it says 0. Only that role's objects go: this user has
+the rights of every job's login, also of one at work. The `GRANT` and the `REVOKE` are only for a role
+that ends in `_rows`. A role with a job at work is named once that job has ended:
+
+```sql
+GRANT <role> TO t2s_maker WITH INHERIT TRUE;
+SELECT count(lo_unlink(oid)) FROM (SELECT oid FROM pg_largeobject_metadata WHERE lomowner = '<role>'::regrole LIMIT 1000);
+REVOKE <role> FROM t2s_maker GRANTED BY t2s_maker;
 ```
