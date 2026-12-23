@@ -519,7 +519,7 @@ async def test_an_ending_that_was_cancelled_is_asked_for_again() -> None:
 
     app.revoke_installation_token = end
     first = asyncio.create_task(app.end())
-    await waiting.wait()
+    await asyncio.wait_for(waiting.wait(), 1)
     first.cancel()
     await asyncio.gather(first, return_exceptions=True)
     await app.end()
