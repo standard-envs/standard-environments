@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import * as identityStore from "@/lib/identity-store";
-import { emitChange, installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 import { WorkflowRuns } from "./workflow-runs";
 
@@ -236,4 +236,69 @@ it("shows the refresh error and Retry when an empty list fails to refresh", asyn
   await waitFor(() => expect(screen.getByText(/Could not refresh this workflow's runs\./)).toBeInTheDocument());
   expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   expect(screen.queryByText("No runs yet.")).not.toBeInTheDocument();
+});
+
+it("shows gateway cost bare beside uncovered estimates, falls back when null, and updates ended runs live for owners only", async () => {
+  const ended = run({
+    run_id: "r-ended",
+    name: "ended-run",
+    ended_at: "2026-12-22T00:05:00Z",
+    estimated_cost_usd: 3.5,
+    gateway_cost: {
+      cost_usd: 2.4,
+      cost_usd_known: 3,
+      call_count: 3,
+      unmatched_session_count: 1,
+      unmatched_estimated_cost_usd: 0.5,
+    },
+  });
+  const list = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([ended]);
+
+  renderList(true);
+  const row = await screen.findByRole("listitem", { name: "ended-run" });
+  expect(within(row).getByText(/1,200 tokens · \$2\.40 · estimated \$0\.50/)).toBeInTheDocument();
+  expect(within(row).queryByText(/estimated \$3\.50/)).not.toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(`gateway_calls:${OWNER}`));
+
+  list.mockResolvedValue([
+    {
+      ...ended,
+      gateway_cost: {
+        cost_usd: 0.3,
+        cost_usd_known: 2,
+        call_count: 3,
+        unmatched_session_count: 0,
+        unmatched_estimated_cost_usd: null,
+      },
+    },
+  ]);
+  act(() => emitChange([`gateway_calls:${OWNER}`]));
+  await waitFor(() =>
+    expect(within(row).getByText(/1,200 tokens · \$0\.30 known \(2\/3 calls\)/)).toBeInTheDocument(),
+  );
+  expect(within(row).queryByText(/estimated/)).not.toBeInTheDocument();
+
+  list.mockResolvedValue([
+    {
+      ...ended,
+      gateway_cost: {
+        cost_usd: null,
+        cost_usd_known: 0,
+        call_count: 3,
+        unmatched_session_count: 1,
+        unmatched_estimated_cost_usd: 3.5,
+      },
+    },
+  ]);
+  act(() => emitChange([`gateway_calls:${OWNER}`]));
+  await waitFor(() =>
+    expect(within(row).getByText(/1,200 tokens · estimated \$3\.50/)).toBeInTheDocument(),
+  );
+  expect(within(row).queryByText(/Unknown/)).not.toBeInTheDocument();
+
+  cleanup();
+  list.mockResolvedValue([run({ run_id: "r-shared", name: "shared-run", estimated_cost_usd: 0.18 })]);
+  renderList(false);
+  expect(await screen.findByRole("listitem", { name: "shared-run" })).toBeInTheDocument();
+  expect(streamSubjects()).not.toContain(`gateway_calls:${OWNER}`);
 });

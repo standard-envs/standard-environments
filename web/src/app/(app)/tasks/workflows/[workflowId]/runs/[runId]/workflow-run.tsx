@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import type { Transcript } from "@/contracts";
 import { Chip } from "@/components/ui/chip";
 import { EndRun } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -21,7 +22,8 @@ import {
 } from "@/data/workflow-runs-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { formatRelative, formatUsd, formatViewerDate } from "@/lib/utils";
+import { formatWorkflowGatewayCost, formatWorkflowRunCostParts } from "@/lib/retained-metrics";
+import { formatRelative, formatViewerDate } from "@/lib/utils";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 
 /** Props for the client workflow run view. */
@@ -176,12 +178,15 @@ function WorkflowRunBody({
     queryKey: key,
     queryFn: ({ signal }) => fetchWorkflowRun(workflowId, runId, signal),
   });
-  useLiveSubjects([liveSubject.traceRun(runId)], key);
   const folder = useQuery({
     queryKey: ["workflow-owner", identity.userId, workflowId],
     queryFn: ({ signal }) => fetchTraceFolder(workflowId, signal),
   });
   const owned = folder.data?.owner_id === identity.userId;
+  useLiveSubjects(
+    [liveSubject.traceRun(runId), owned ? liveSubject.gatewayCalls(identity.userId) : null],
+    key,
+  );
 
   const [picked, setPicked] = useState<string | null>(initialSessionId ?? null);
   const sessions = useMemo(() => run.data?.sessions ?? [], [run.data?.sessions]);
@@ -253,9 +258,7 @@ function WorkflowRunBody({
           {run.data.total_tokens !== null
             ? ` · ${run.data.total_tokens.toLocaleString()} tokens`
             : ""}
-          {run.data.estimated_cost_usd !== null
-            ? ` · estimated ${formatUsd(run.data.estimated_cost_usd)}`
-            : ""}
+          {formatWorkflowRunCostParts(run.data).map((part) => ` · ${part}`).join("")}
           {" · "}
           {run.data.ended_at
             ? `ended ${formatRelative(run.data.ended_at)}`
@@ -324,6 +327,7 @@ function WorkflowRunBody({
           </nav>
           <SessionPane
             session={selectedSession}
+            runHasGatewayCost={formatWorkflowGatewayCost(run.data.gateway_cost) !== null}
             stream={stream}
             capabilities={capabilities}
           />
@@ -333,13 +337,42 @@ function WorkflowRunBody({
   );
 }
 
+/** Overlay REST gateway cost or helper suppression so stream state never clears it. */
+function overlaySessionCost(
+  transcript: Transcript,
+  session: WorkflowSession,
+  runHasGatewayCost: boolean,
+): Transcript {
+  if (formatWorkflowGatewayCost(session.gateway_cost) !== null) {
+    return {
+      ...transcript,
+      gatewayCost: session.gateway_cost,
+      costUsd: null,
+      costMeasurementSource: null,
+      hideMissingCost: true,
+    };
+  }
+  if (session.gateway_cost_included_in_parent && runHasGatewayCost) {
+    return {
+      ...transcript,
+      gatewayCost: null,
+      costUsd: null,
+      costMeasurementSource: null,
+      hideMissingCost: true,
+    };
+  }
+  return transcript;
+}
+
 /** Render stream banners and the active lane's transcript inside `ModuleHost`. */
 function SessionPane({
   session,
+  runHasGatewayCost,
   stream,
   capabilities,
 }: {
   session: WorkflowSession | undefined;
+  runHasGatewayCost: boolean;
   stream: WorkflowSessionStreamResult;
   capabilities: ModuleHostProps["capabilities"];
 }) {
@@ -347,11 +380,12 @@ function SessionPane({
   const hasSteps = stream.stepCount > 0 && stream.transcript !== undefined;
   let paneBody: ReactNode = null;
   if (hasSteps) {
+    const transcript = overlaySessionCost(stream.transcript!, session, runHasGatewayCost);
     paneBody = (
       <ModuleHost
         layout={trialReviewLayout}
         slot="transcript"
-        resources={{ transcript: stream.transcript }}
+        resources={{ transcript }}
         actions={{}}
         capabilities={capabilities}
         className="h-full"

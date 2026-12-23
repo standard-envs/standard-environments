@@ -13,7 +13,8 @@ import {
   type WorkflowRun,
 } from "@/data/workflow-runs-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { formatRelative, formatUsd } from "@/lib/utils";
+import { formatWorkflowRunCostParts } from "@/lib/retained-metrics";
+import { formatRelative } from "@/lib/utils";
 
 /** How many runs one page asks for, matching the route's own default. */
 const PAGE_LIMIT = 50;
@@ -42,7 +43,10 @@ export function WorkflowRuns({
     getNextPageParam: (page) =>
       page.runs.length === PAGE_LIMIT ? page.runs[page.runs.length - 1]?.run_id : undefined,
   });
-  useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
+  useLiveSubjects(
+    [liveSubject.traceFolder(workflowId), owned ? liveSubject.gatewayCalls(userId) : null],
+    key,
+  );
   const count = list.data?.pages[0]?.runs.length;
   useEffect(() => {
     if (count !== undefined) onRuns?.(count);
@@ -162,9 +166,7 @@ function WorkflowRunRow({
       <span className="font-mono text-[10.5px] text-faint">
         {shown.session_count === 1 ? "1 session" : `${shown.session_count} sessions`}
         {shown.total_tokens !== null ? ` · ${shown.total_tokens.toLocaleString()} tokens` : ""}
-        {shown.estimated_cost_usd !== null
-          ? ` · estimated ${formatUsd(shown.estimated_cost_usd)}`
-          : ""}
+        {formatWorkflowRunCostParts(shown).map((part) => ` · ${part}`).join("")}
         {` · ${formatRelative(shown.last_event_at)}`}
       </span>
       {owned && shown.ended_at === null ? (

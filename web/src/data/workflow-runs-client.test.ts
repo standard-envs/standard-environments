@@ -36,6 +36,33 @@ describe("workflow run client", () => {
     expect(runs[0]?.estimated_cost_usd).toBeNull();
   });
 
+  it("parses optional gateway_cost and helper marker on runs and sessions", async () => {
+    const run = makeRun({
+      gateway_cost: {
+        cost_usd: 2.4,
+        cost_usd_known: 2,
+        call_count: 3,
+        unmatched_session_count: 1,
+        unmatched_estimated_cost_usd: 0.5,
+      },
+      sessions: [
+        makeSession({
+          gateway_cost: { cost_usd: 2.4, cost_usd_known: 2, call_count: 3 },
+        }),
+        makeSession({
+          session_id: "44444444-4444-4444-8444-444444444444",
+          parent_session_id: LEAD_SESSION_ID,
+          gateway_cost_included_in_parent: true,
+        }),
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(run, { status: 200 })));
+    const parsed = await fetchWorkflowRun(WORKFLOW_ID, RUN_ID);
+    expect(parsed.gateway_cost).toEqual(run.gateway_cost);
+    expect(parsed.sessions[0]?.gateway_cost).toEqual(run.sessions[0]?.gateway_cost);
+    expect(parsed.sessions[1]?.gateway_cost_included_in_parent).toBe(true);
+  });
+
   it("parses a contract-shaped run response and builds the trace_run subject", async () => {
     const run = makeRun({
       sessions: [

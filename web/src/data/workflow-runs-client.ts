@@ -14,6 +14,19 @@ import { retryableStatus } from "@/lib/stream-backoff";
 
 const finiteNonnegative = z.number().finite().nonnegative();
 
+/** Owner-only recorded gateway spend and priced call counts for a session or run. */
+export const gatewayCostSchema = z.object({
+  cost_usd: finiteNonnegative.nullable(),
+  cost_usd_known: z.number().int().nonnegative(),
+  call_count: z.number().int().nonnegative(),
+});
+
+/** Run-level gateway spend plus the separate estimate for uncovered sessions. */
+export const runGatewayCostSchema = gatewayCostSchema.extend({
+  unmatched_session_count: z.number().int().nonnegative(),
+  unmatched_estimated_cost_usd: finiteNonnegative.nullable(),
+});
+
 /** Wire shape for one workflow run (ADR-0079). */
 export const workflowRunSchema = z.object({
   run_id: z.string().min(1),
@@ -30,6 +43,7 @@ export const workflowRunSchema = z.object({
   total_tokens: z.number().int().nonnegative().nullable(),
   // Default null so a response from an API older than #4341 still parses.
   estimated_cost_usd: finiteNonnegative.nullable().default(null),
+  gateway_cost: runGatewayCostSchema.nullable().optional(),
 });
 
 /** Contract shape for one session inside a workflow run (`se_key_prefix` omitted). */
@@ -45,6 +59,8 @@ export const workflowSessionSchema = z.object({
   step_count: z.number().int().nonnegative(),
   total_tokens: z.number().int().nonnegative().nullable(),
   estimated_cost_usd: finiteNonnegative.nullable(),
+  gateway_cost: gatewayCostSchema.nullable().optional(),
+  gateway_cost_included_in_parent: z.boolean().nullable().optional(),
   trace_group_id: z.string().nullable(),
   started_at: z.string(),
   last_event_at: z.string(),
@@ -67,6 +83,8 @@ export const workflowEndSchema = z.object({
   ended_at: z.string(),
 });
 
+export type WorkflowGatewayCost = z.infer<typeof gatewayCostSchema>;
+export type WorkflowRunGatewayCost = z.infer<typeof runGatewayCostSchema>;
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
 export type WorkflowSession = z.infer<typeof workflowSessionSchema>;
 export type WorkflowRunDetail = z.infer<typeof workflowRunDetailSchema>;

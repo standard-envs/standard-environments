@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { formatUsd } from "@/lib/utils";
-import type { RetainedMetrics } from "@/contracts";
+import type { GatewayCostSummary, RetainedMetrics } from "@/contracts";
 
 export type { RetainedMetrics } from "@/contracts";
 
@@ -28,8 +28,49 @@ function hasRecordedCost(cost: number | null, metrics?: RetainedMetrics | null):
 }
 
 /** Format recorded costs with enough precision to show positive sub-cent values. */
-function formatRecordedCost(cost: number): string {
+export function formatRecordedCost(cost: number): string {
   return cost > 0 ? formatUsd(cost) : "$0.00";
+}
+
+/** A measured total, with incomplete coverage distinguished from unknown and zero. */
+export function formatMeasuredUsage(
+  value: number,
+  known: number,
+  calls: number,
+  money = false,
+  formatMoney: (amount: number) => string = formatRecordedCost,
+): string {
+  if (known === 0) return "Unknown";
+  const shown = money ? formatMoney(value) : value.toLocaleString();
+  return known < calls ? `${shown} known (${known}/${calls} calls)` : shown;
+}
+
+/** Format a matched gateway cost, returning null when no call has a known price. */
+export function formatWorkflowGatewayCost(
+  cost: GatewayCostSummary | null | undefined,
+): string | null {
+  if (!cost || cost.cost_usd === null || cost.cost_usd_known === 0) return null;
+  return formatMeasuredUsage(cost.cost_usd, cost.cost_usd_known, cost.call_count, true);
+}
+
+/** Build the cost segments for a workflow run row or header without adding figures. */
+export function formatWorkflowRunCostParts(run: {
+  readonly estimated_cost_usd: number | null;
+  readonly gateway_cost?:
+    | (GatewayCostSummary & { readonly unmatched_estimated_cost_usd: number | null })
+    | null;
+}): string[] {
+  const gateway = formatWorkflowGatewayCost(run.gateway_cost);
+  if (gateway !== null && run.gateway_cost) {
+    const parts = [gateway];
+    if (run.gateway_cost.unmatched_estimated_cost_usd !== null) {
+      parts.push(`estimated ${formatRecordedCost(run.gateway_cost.unmatched_estimated_cost_usd)}`);
+    }
+    return parts;
+  }
+  return run.estimated_cost_usd !== null
+    ? [`estimated ${formatRecordedCost(run.estimated_cost_usd)}`]
+    : [];
 }
 
 /** Format a retained cost: an estimate prints bare like a recorded total, with optional coverage. */
