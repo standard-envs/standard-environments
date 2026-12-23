@@ -1414,6 +1414,10 @@ describe("ownKeyRouteLacksModel on a route never read (STA-866)", () => {
 
     expect(ownKeyRouteLacksModel(route, "anthropic/haiku", "cred-a")).toBe(false);
     expect(agentOffersByokModel(route, "anthropic/haiku", "cred-a")).toBe(true);
+    // The two wrappers follow only for a pick that names the key, as a saved gateway pick does.
+    expect(agentUsesGatewayRoute(route, "anthropic/haiku", "litellm", "cred-a")).toBe(true);
+    expect(agentOffersModel(route, "anthropic/haiku", "litellm", "cred-a")).toBe(true);
+    expect(agentUsesGatewayRoute(route, "anthropic/haiku", "litellm")).toBe(false);
     expect(ownKeyRouteLacksModel(route, "sh-128abc01-muse-gguf", "cred-a")).toBe(true);
     // Nothing but the pick's own key is assumed: no other key, and no keyless provider guess.
     expect(agentOffersByokModel(route, "anthropic/haiku", "cred-b")).toBe(false);
