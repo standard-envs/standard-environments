@@ -119,6 +119,64 @@ def test_invalid_fields_identify_the_problem(extra: str, field: str) -> None:
     assert field in str(caught.value)
 
 
+_NAME_RULE = (
+    "sandbox.name: use lowercase ASCII letters, digits and hyphens, "
+    "starting with a letter or digit"
+)
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ('[sandbox]\nsize="small"', "sandbox.name: Field required"),
+        ('[sandbox]\nname="demo"', "sandbox.size: Field required"),
+        ('[sandbox]\nname="Bad_Name"\nsize="small"', _NAME_RULE),
+        (
+            BASE + 'repo="bad"',
+            "sandbox.repo: write owner/name with ASCII letters, digits, dots, "
+            "underscores or hyphens in each part",
+        ),
+        (
+            BASE + 'branch="-bad"',
+            "sandbox.branch: use a nonempty name without whitespace "
+            "that does not start with a hyphen",
+        ),
+        (
+            BASE + 'access.secrets=["1bad"]',
+            "sandbox.access.secrets.0: use a nonempty name of ASCII letters, "
+            "digits and underscores that does not start with a digit",
+        ),
+        (
+            BASE + 'access.mcp=["bad name"]',
+            "sandbox.access.mcp.0: use a nonempty name of ASCII letters, digits, "
+            "underscores and hyphens",
+        ),
+        (
+            BASE + 'access.tailnet="bad name"',
+            "sandbox.access.tailnet: use a nonempty name without whitespace or =",
+        ),
+        (
+            BASE + 'access.hosts=["bad/path"]',
+            "sandbox.access.hosts.0: use a nonempty host without whitespace or /",
+        ),
+        (
+            BASE + 'dockerfile="../Dockerfile"',
+            "sandbox.dockerfile: must be a relative path inside the repository",
+        ),
+        (
+            '[sandbox]\nname="Bad_Name"\nsize="small"\ndisk_gb=49',
+            f"{_NAME_RULE}; sandbox.disk_gb: disk is smaller than "
+            "the machine's default",
+        ),
+    ],
+)
+def test_errors_name_only_the_fields_at_fault(raw: str, message: str) -> None:
+    """Say each broken rule in plain words and blame no field the author left out."""
+    with pytest.raises(SandboxInvalid) as caught:
+        read_sandbox(raw.encode())
+    assert str(caught.value) == message
+
+
 @pytest.mark.parametrize("path", [r"C:\x", "C:x", r"\x", r"\\host\share\x"])
 def test_sandbox_paths_reject_windows_anchors(path: str) -> None:
     """A Windows join must keep both the Dockerfile and saved paths in the repo."""

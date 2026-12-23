@@ -1,0 +1,6 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1156-2-plain-errors"
+  at: "2026-12-23T03:47:54.248165Z"
+  kind: reread
+  status: pass
+  method: "Read the note's two se sandbox check paragraphs against sandbox_manifest.py and cli _sandbox.py after the change: settings, defaults, exit code and 'errors name the setting without echoing its value' still hold, and the note states no message text. The rest of the note was not re-read."
