@@ -814,8 +814,9 @@ in `transcriptFromAtifView` (`web/src/data/hooks.ts`): a flagged result leaves t
 `result` and `failed` unset, so the transcript viewer shows its existing `no result`, while a
 real result (including one whose text is empty) keeps its text and its `ok` or `failed`.
 The diagnostics `trajectory-viewer` (`web/src/lib/atif.ts` `deriveRun`, on `/bench/[trial]` and
-`/tasks/traces/[groupId]`) and training export
-(`web/src/components/training-export/records.ts`) read only a result's content and are unchanged.
+`/tasks/traces/[groupId]`) skips flagged results, so a call shows its existing `no result recorded`
+and counts neither as failed nor as passed. Training export
+(`web/src/components/training-export/records.ts`) exports the recorded text and is unchanged.
 
 **Cost (STA-1147).** The server prices a batch that names no cost of its own, in the
 off-loop step, and adds it to the session's `estimated_cost_usd` under the lock that

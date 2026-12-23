@@ -52,6 +52,7 @@ import type {
 } from "@/contracts";
 import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
 import {
+  MISSING_RESULT_KEY,
   extractFinalThinkingTokens,
   extractStepThinkingTokens,
   mergeSteps,
@@ -2934,9 +2935,6 @@ function transcriptFromAtifView(
       : {}),
   };
 }
-
-/** Result extra flag a reader sets for a call whose result never arrived. */
-const MISSING_RESULT_KEY = "tool_result_missing";
 
 /** Only the projectors' own marks, which lead a result (universal `[error]`,
  * goose `[tool error]`) or close it (claude-code's trailing note); a word in

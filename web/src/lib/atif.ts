@@ -41,6 +41,9 @@ import type {
  * result on the step and reporting "no result recorded" — a viewer inventing
  * an absence is worse than one showing an ugly string.
  */
+/** Result extra flag a reader sets for a call whose result never arrived. */
+export const MISSING_RESULT_KEY = "tool_result_missing";
+
 export function parseObservation(
   observation: AtifObservation | undefined,
 ): readonly AtifObservationResult[] {
@@ -412,6 +415,7 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
     const byCall = new Map<string, string>();
     const loose: string[] = [];
     for (const result of results) {
+      if (result.extra?.[MISSING_RESULT_KEY] === true) continue;
       if (result.source_call_id) byCall.set(result.source_call_id, result.content);
       else loose.push(result.content);
     }
