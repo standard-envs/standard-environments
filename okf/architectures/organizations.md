@@ -38,7 +38,6 @@ covers:
   - "services/api/tests/test_launch_organization.py"
   - "services/api/tests/test_member_access_keys_migration.py"
   - "services/api/tests/test_organization_access.py"
-  - "services/api/tests/test_organization_balance.py"
   - "services/api/tests/test_organization_billing_migration.py"
   - "services/api/tests/test_organization_members.py"
   - "services/api/tests/test_organization_runs.py"
@@ -378,13 +377,11 @@ for live owner balance reads since `STA-951`:
 - **Reversals.** `uq_ledger_entries_reverses_entry_id` lets an entry be reversed once, and
   `trg_ledger_entries_reversal` refuses one that is not its mirror (same kind and amount,
   accounts swapped) or that reverses a reversal.
-- **Who reads it.** `GET /organizations/{organization_id}/balance` (`routers/charges.py`,
-  browser session) and Zero's `charges.balance` (`billingOwnedBy`: `kind IN ('personal', 'shared')`
-  and `role = 'owner'`) answer an owner of a personal or shared organization with its plan and
-  balance (`require_billing_owner`, `services/organizations.py`). A plain member and anyone
-  asking about the internal organization get 403 over REST and no row over Zero; someone outside
-  gets 404 over REST and no row over Zero. This repository has no page
-  that reads it since STA-1061 slice 1.1.
+- **Who reads it.** Zero's `charges.balance` (`billingOwnedBy`: `kind IN ('personal', 'shared')`
+  and `role = 'owner'`) answers an owner of a personal or shared organization with its plan and
+  balance. A plain member, anyone asking about the internal organization and someone outside get
+  no row. This repository has no page that reads it since STA-1061 slice 1.1, and no
+  `GET /organizations/{organization_id}/balance` route since slice 1.7.
 
 ## Stripe Checkout (STA-937)
 
@@ -663,5 +660,5 @@ and benchmarks and see each other's runs
 ([ADR-0014](../adrs/adr-0014-private-means-organization.md)).
 The owner-only compute usage reads group attempts by the organization stored on them
 ([compute usage](compute-usage-metering.md)). An organization's owners can read what it is charged
-through the API and Zero, and plain members cannot
-([charges](compute-usage-metering.md#what-accounts-are-charged-sta-65)). This repository has no charges page since STA-1061 slice 1.1. Per-user invoice line items are still to come.
+through Zero, and plain members cannot
+([charges](compute-usage-metering.md#what-accounts-are-charged-sta-65)). This repository has no charges page since STA-1061 slice 1.1 and no charges route since slice 1.7. Per-user invoice line items are still to come.

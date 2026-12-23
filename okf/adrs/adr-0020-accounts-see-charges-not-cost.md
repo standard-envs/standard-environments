@@ -14,7 +14,6 @@ sources:
   - "packages/ge-core/src/ge_core/metering/charges.py"
   - "services/api/migrations/versions/20261208_compute_charges.py"
   - "services/api/src/ge_api/services/compute_charges.py"
-  - "services/api/src/ge_api/routers/charges.py"
   - "services/zero/src/queries.ts"
 related:
   - "okf/adrs/adr-0090-sandboxes.md"
@@ -32,7 +31,7 @@ depends_on:
 
 ## Status
 
-Accepted. PR #3771 implements the tables, API and live sync. STA-701 adds Settings → Charges and the actual charge column on the owner’s Compute usage page. STA-931 ([ADR-0044](adr-0044-live-in-flight-charges.md)) adds server-computed live in-flight integer-cent reads without replicating rates, cost, or timestamps to browsers.
+Accepted. PR #3771 implements the tables, API and live sync. STA-701 adds Settings → Charges and the actual charge column on the owner’s Compute usage page. STA-931 ([ADR-0044](adr-0044-live-in-flight-charges.md)) adds server-computed live in-flight integer-cent reads without replicating rates, cost, or timestamps to browsers. Since STA-1061 slice 1.7 this repository has no `/charges` or `/organizations/{organization_id}/charges` route: the tables, the reads in `services/compute_charges.py` and the Zero queries stay, and a build that serves charges brings routes that keep the rules below.
 
 ## Date
 
@@ -64,8 +63,8 @@ would still send it to the browser.
    cents. Runs launched before 2026-12-08 are left out, because they carry an older markup.
    For currently running attempts ([ADR-0044](adr-0044-live-in-flight-charges.md)), the server
    evaluates the same fixed launch rate against elapsed running seconds on demand and sends
-   only whole integer cents (`GET /charges/in-flight` and `in_flight_cents` on the REST charge
-   endpoints), never replicating `compute_usage_active`, rates, cost, markup, or `running_at`.
+   only whole integer cents (`GET /charges/in-flight` and `in_flight_cents` on the charge
+   endpoints of a build that serves them), never replicating `compute_usage_active`, rates, cost, markup, or `running_at`.
    For per-user transfer charges ([ADR-0048](adr-0048-per-user-transfer-metering.md)), each
    transfer fixes its GCP list-price rate × markup when recorded in exact micro-dollars, and
    `sync_charges` projects one monthly whole-cent row (`subject_kind='transfer_month'`) per

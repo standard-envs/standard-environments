@@ -203,8 +203,8 @@ Therefore `iat` is not a valid freshness substitute. Since 2026-12-04 (STA-100),
 (without falling back to `iat`), and `deps.require_fresh_auth` (`FreshAdmin` /
 `FreshOwner`) enforces `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS` (default 900 s, 15 minutes)
 on OIDC destructive admin actions (`POST /admin/runs/purge`,
-`DELETE /forks/{fork_task_id}/return-runs`, `PUT /admin/people/{user_id}/role`,
-`POST /admin/compute-usage/months/{month}/close`). Missing or stale `auth_time` and API
+`DELETE /forks/{fork_task_id}/return-runs`, `PUT /admin/people/{user_id}/role`, and
+`POST /admin/compute-usage/months/{month}/close` in a build that serves it). Missing or stale `auth_time` and API
 keys are refused with `403 {"detail": {"code": "reauthentication_required", ...}}`, which
 sends the web client through `/auth/sign-in?...&reauth=1` and `/auth/start` (`maxAge: 0`).
 Urgent owner-authorized disable/cancel (`operator-cancel`, invitation `revoke`) and reads
