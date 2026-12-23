@@ -1,14 +1,12 @@
 "use client";
 
-import { useCallback } from "react";
 import type { Zero } from "@rocicorp/zero";
 
 import type { Schema } from "../../../services/zero/src/schema";
-import { queries, type UsageAttemptsArgs, type ChargeRunsArgs } from "../../../services/zero/src/queries";
+import { queries, type UsageAttemptsArgs } from "../../../services/zero/src/queries";
 import { ZERO_PENDING, ZERO_QUERY_TTL } from "./zero-connection";
 import type { ZeroFileView as FileView } from "./zero-dataset-facets";
-import { UUID_PATTERN, useZeroDisplay, useZeroRows, type DisplayView, type ZeroBillingOrganization } from "./zero-reads";
-import type { ChargeTotal, ChargeRun } from "@/data/charges-client";
+import { useZeroRows, type ZeroBillingOrganization } from "./zero-reads";
 import type { StoredAttemptDocument, StoredMarkup, StoredMonthIndexEntry, StoredUsageMonth } from "@/data/compute-usage-stored";
 
 /** One pending invitation to a billing organization; its email reaches the organization's members and the invited account. */
@@ -93,47 +91,4 @@ export function useZeroComputeUsageAttempts(
     emptyIsAnswer: true,
     read: "computeUsage.attempts",
   });
-}
-
-/** Own charge totals, live. */
-const openMineCharges = (zero: Zero<Schema>) => zero.materialize(queries.charges.mine({}), { ttl: ZERO_QUERY_TTL }) as FileView;
-/** One shared organization's owner-only totals. */
-const openOrganizationCharges = (zero: Zero<Schema>, organizationId: string) => zero.materialize(queries.charges.organization({ organizationId }), { ttl: ZERO_QUERY_TTL }) as FileView;
-/** Pass through the charge-only total row. */
-const pickChargeTotal = (row: ChargeTotal) => row;
-/** Totals for the account or the selected organization; an empty result is an answer. */
-export function useZeroChargeTotals(organizationId: string | undefined, enabled: boolean) {
-  return useZeroRows(organizationId ?? "mine", organizationId ? openOrganizationCharges : openMineCharges, pickChargeTotal, enabled, {
-    emptyIsAnswer: true, fallbackOnDisconnect: true, read: organizationId ? "charges.organization" : "charges.mine",
-  });
-}
-/** A window of the selected month's newest runs. */
-const openChargeRuns = (zero: Zero<Schema>, key: string) => zero.materialize(queries.charges.runs(JSON.parse(key) as ChargeRunsArgs), { ttl: ZERO_QUERY_TTL }) as FileView;
-/** Pass through the charge-only run row. */
-const pickChargeRun = (row: ChargeRun) => row;
-/** The live window, keyed by all query arguments. */
-export function useZeroChargeRuns(args: ChargeRunsArgs | undefined, enabled: boolean) {
-  return useZeroRows(args ? JSON.stringify(args) : undefined, openChargeRuns, pickChargeRun, enabled, {
-    emptyIsAnswer: true, fallbackOnDisconnect: true, read: "charges.runs",
-  });
-}
-
-/** One personal or shared organization's plan and ledger-kept balance, for its owners. */
-export type ZeroOrganizationBalance = { organizationId: string; plan: string; balanceCents: number };
-/** One personal or shared organization's live balance; non-UUIDs and disconnects fall back to REST. */
-export function useZeroOrganizationBalance(
-  organizationId: string | undefined,
-  enabled: boolean,
-): ZeroOrganizationBalance | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  const valid = organizationId && UUID_PATTERN.test(organizationId) ? organizationId.toLowerCase() : undefined;
-  const materialize = useCallback(
-    /** Open the owner-scoped organization balance view in Zero. */
-    (zero: Zero<Schema>) => zero.materialize(queries.charges.balance({ organizationId: valid as string }), { ttl: ZERO_QUERY_TTL }) as DisplayView,
-    [valid],
-  );
-  return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "charges.balance", true) as
-    | ZeroOrganizationBalance
-    | { zeroReadRevokedAt: number }
-    | typeof ZERO_PENDING
-    | undefined;
 }

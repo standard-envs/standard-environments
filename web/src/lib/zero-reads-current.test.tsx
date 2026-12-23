@@ -6,24 +6,23 @@ import * as api from "@/data/client";
 import { useVault } from "@/data/hooks";
 import { installFakeEventSource, liveWrapper } from "./live-events.test-support";
 import { ZERO_PENDING } from "./zero-connection";
-import { ZeroReadProvider, useZeroDisplay, useZeroOrganizationBalance, useZeroTrialDisplay, useZeroVaultOptions, type DisplayView } from "./zero-reads";
+import { ZeroReadProvider, useZeroDisplay, useZeroTrialDisplay, useZeroVaultOptions, type DisplayView } from "./zero-reads";
 import { connectTo, listenerOf, resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
-vi.mock("../../../services/zero/src/queries", /** Name the Vault and balance queries beside the shared mocked builders. */ async () => {
+vi.mock("../../../services/zero/src/queries", /** Name the Vault queries beside the shared mocked builders. */ async () => {
   const { queriesModule } = await import("./zero-reads.test-support");
   return { ...queriesModule, queries: { ...queriesModule.queries, vault: {
     credentials: vi.fn(/** Identify the owner credential query. */ (args) => ({ vaultCredentials: args })),
     endpoints: vi.fn(/** Identify the owner endpoint query. */ (args) => ({ vaultEndpoints: args })),
     options: vi.fn(/** Identify the deployment options query. */ (args) => ({ vaultOptions: args })),
-  }, charges: { balance: vi.fn(/** Identify the organization balance query. */ (args) => ({ balance: args })) } } };
+  } } };
 });
 vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")).zeroModule);
 
 afterEach(() => { vi.useRealTimers(); resetSync(); });
 
-const ORG = "0b7a3c2e-1d4f-4a5b-8c6d-7e8f9a0b1c2d";
 /** The deployment's one options row as `vault.options` replicates it, labelled by *version*. */
 const optionsRow = (version: string) => ({ id: "deployment", options: [{ provider: "openai", label: version, kinds: ["api_key"], delivery: "env" }], displayFacts: {} });
 
@@ -45,8 +44,6 @@ const READS: Read[] = [
     version: (row: { options: { label: string }[] }) => row.options[0].label },
   { name: "fallback.probe", query: { fallbackProbe: { id: "acme" } }, useRead: () => useFallbackDisplay("acme"),
     row: (version) => ({ id: "acme", name: version }), version: (row: { name: string }) => row.name },
-  { name: "charges.balance", query: { balance: { organizationId: ORG } }, useRead: () => useZeroOrganizationBalance(ORG, true),
-    row: (version) => ({ organizationId: ORG, plan: version, balanceCents: 100 }), version: (row: { plan: string }) => row.plan },
 ];
 
 /** What a read gives the page: REST, pending, a withdrawal, or the version of the row it shows. */

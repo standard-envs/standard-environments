@@ -607,9 +607,8 @@ Who may do what with draft reviews and public comments, and the code that enforc
 
 ## Stripe webhook relay (STA-937)
 
-The exact `/api/stripe/webhook` path skips AuthKit for Stripe's signed POST.
-It forwards the raw body and `Stripe-Signature` to the API without browser
-credentials. The API verifies the signature and returns the delivery status.
+This repository has no Stripe webhook relay since STA-1061 slice 1.1, and its AuthKit matcher exempts no Stripe path. A
+build that takes Stripe's signed POST supplies the relay and names `api/stripe/webhook$` in its own matcher.
 [ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)
 
 ## Gateway relay for a linked tailnet (STA-852)

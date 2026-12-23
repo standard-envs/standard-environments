@@ -11,7 +11,6 @@ sources:
   - "services/api/src/ge_api/services/stripe_client.py"
   - "services/api/src/ge_api/services/stripe_billing.py"
   - "services/api/src/ge_api/routers/stripe_billing.py"
-  - "web/src/app/api/stripe/webhook/route.ts"
 related:
   - "okf/adrs/adr-0043-organization-balance-and-grants.md"
   - "okf/architectures/organizations.md"
@@ -52,5 +51,5 @@ The customer ID and payment tables stay outside Zero, while `organization_billin
 (`organization_id`, `plan`, `balance_cents`) replicates live for organization owners via
 `charges.balance` (`STA-951`). Stripe retries failed deliveries. An authorized client can also
 confirm a session after Stripe returns. The Settings → Charges Balance & Add credit control and
-its ref-guarded one-shot return confirmation shipped in PR 3b (`STA-951`).
+its ref-guarded one-shot return confirmation shipped in PR 3b (`STA-951`). Since STA-1061 slice 1.1 this repository has neither that control nor the `/api/stripe/webhook` web relay and its proxy exemption, so a public-only build takes no Stripe delivery through its web; a build that takes payments supplies its own. The API's `POST /stripe/webhook` stays until slice 1.5.
 The migration can be downgraded while the Stripe tables and customer IDs are empty.

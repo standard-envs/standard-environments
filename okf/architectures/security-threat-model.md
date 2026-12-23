@@ -830,8 +830,9 @@ Open Production sign-up is planned under [ADR-0051](../adrs/adr-0051-open-self-s
 - **Dev role.** A dev has admin reach but not `is_owner`, so it cannot spend the owner's keys (the gateway's `platform` route) outside `local`, invite, or change roles.
 - **WorkOS webhook (2026-11-07; STA-577).** `POST /api/workos/webhook` answers without a session: `web/src/app/api/workos/webhook/route.ts` is outside the AuthKit matcher, refuses a body over 256 KiB and forwards the raw bytes and `WorkOS-Signature` to the API. The API answers 200 only to a valid WorkOS signature (or 503 when an authoritative read or snapshot write needs retry), 401 otherwise and 404 while `WORKOS_WEBHOOK_SECRET` is unset. It has no timestamp window, IP allowlist or URL token. A leaked secret can trigger authenticated WorkOS API reads (Events API, user lookup for an existing non-tombstoned subject, or pending invitations list); the body never creates a tombstone, creates or resurrects an account, or writes profile/invitation fields directly (`workos-identity-lifecycle.md`).
 - **Stripe Checkout (STA-937).** A browser session and current personal or shared
-  billing ownership authorize Checkout and confirmation. The exact
-  `POST /api/stripe/webhook` relay forwards the raw body and Stripe signature.
+  billing ownership authorize Checkout and confirmation. This repository's web has no
+  Stripe relay and its session proxy exempts no Stripe path since STA-1061 slice 1.1, so a public-only build's web has no
+  route that receives Stripe's deliveries; a build that takes them supplies both.
   The API checks all v1 candidates within 300 seconds. A credit also requires a
   matching paid Checkout read from Stripe. Signed adjustments must belong to
   that Checkout's PaymentIntent. Each settlement or refund failure is applied once.

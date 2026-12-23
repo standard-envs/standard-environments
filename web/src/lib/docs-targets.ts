@@ -57,6 +57,7 @@ const TARGETS = [
   { key: "settings-repositories-import", label: "Settings: Import evals", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "settings-repositories" },
   // The section id fixes these keys (settings-surface.tsx) and the Task orgs rename freed them, so no row can keep the old meaning.
   // The published Task orgs guide holds them until Update and publish, which rebinds both guides in one step.
+  // Review (STA-1061 1.1), shown invalid: the filter below drops a row whose tab this build lacks.
   { key: "settings-organizations", label: "Settings: Organizations", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "settings-billing-organizations", audience: "all" },
   { key: "settings-organizations-create", label: "Settings: Create an organization", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "settings-billing-organizations", audience: "all" },
   { key: "settings-organizations-invitations", label: "Settings: Invitations to you", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "settings-billing-organizations", audience: "all" },

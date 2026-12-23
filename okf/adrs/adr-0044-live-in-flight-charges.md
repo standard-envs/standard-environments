@@ -19,9 +19,6 @@ sources:
   - "services/worker/src/ge_worker/metering.py"
   - "services/api/src/ge_api/services/compute_charges.py"
   - "services/api/src/ge_api/routers/charges.py"
-  - "web/src/data/charges-client.ts"
-  - "web/src/data/charges-hooks.ts"
-  - "web/src/app/(app)/settings/charges.tsx"
 related:
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
   - "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
@@ -41,6 +38,8 @@ links:
 ## Status
 
 Accepted (`STA-931`, parent `STA-66`). Implements Dave's 2026-12-13 ruling to calculate running charges as resources are being used.
+
+Since STA-1061 slice 1.1 this repository has no Settings → Charges page or charges browser data files, so a public-only build shows no in-flight amounts. `GET /charges/in-flight` and the server rules below stay; decision 5 records how a build that offers the page reads them.
 
 ## Date
 

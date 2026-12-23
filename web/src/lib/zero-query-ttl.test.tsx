@@ -486,10 +486,6 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     zeroReads.useZeroComputeUsagePendingMonths("2026-12", true);
     zeroReads.useZeroComputeUsagePendingViews("2026-12", true);
     zeroReads.useZeroComputeUsageAttempts({ month: "2026-12", userId: "alice", sort: "started", limit: 50 }, true);
-    zeroReads.useZeroChargeTotals(undefined, true);
-    zeroReads.useZeroChargeTotals(UUID, true);
-    zeroReads.useZeroChargeRuns({ month: "2026-12", limit: 50 }, true);
-    zeroReads.useZeroOrganizationBalance(UUID, true);
     zeroReads.useZeroRepoSources(true);
     zeroReads.useZeroRepoImports(UUID, null, true);
     zeroReads.useZeroAgentVerdicts("alice", false, true);
@@ -571,7 +567,7 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     for (const call of immediate) expect(call.ttl).toBe(0);
 
     // Every non-zero-TTL read hook and prefetch site must pass a 60_000 ms (1m) TTL, never numeric 60 ms.
-    expect(retained.length).toBeGreaterThanOrEqual(82);
+    expect(retained.length).toBeGreaterThanOrEqual(81);
     const bad = retained.filter((call) => parseZeroTtlMs(call.ttl) !== 60_000);
     expect(bad).toEqual([]);
   } finally {
