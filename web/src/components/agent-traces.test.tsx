@@ -918,6 +918,19 @@ it("says Creating… in a new workflow's panel, and no other, while its first ke
   expect(within(panel).getByRole("button", { name: "Create key" })).toBeDisabled();
 });
 
+it("cuts a long name's first key label between characters, not through one", async () => {
+  const name = `${"x".repeat(99)}😀 tail`;
+  vi.spyOn(tracesApi, "createTraceFolder").mockResolvedValue({ ...FOLDER, name });
+  const createKey = vi.spyOn(apiKeysApi, "createApiKey").mockResolvedValue(createdKey("ge-sk-long.secret"));
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
+
+  renderSection();
+  await submitWorkflow(name);
+  await waitFor(() => expect(createKey).toHaveBeenCalled());
+
+  expect(createKey.mock.calls[0]![0]).toBe(`${"x".repeat(99)}😀`);
+});
+
 it("refuses a key from another panel while a workflow is being created", async () => {
   const created = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000040", name: "Second" };
   const folder = held<typeof created>();

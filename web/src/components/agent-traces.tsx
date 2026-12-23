@@ -150,7 +150,7 @@ export function AgentTraces() {
     setCreatedWorkflow(workflow);
     if (canWrite) {
       setSlot({ step: "creating", workflowId: null, newWorkflowId: workflow.folder_id });
-      await mintKey(workflow, workflow.name.trim().slice(0, MAX_KEY_LABEL_LENGTH) || "workflow", DEFAULT_KEY_DAYS);
+      await mintKey(workflow, Array.from(workflow.name.trim()).slice(0, MAX_KEY_LABEL_LENGTH).join("") || "workflow", DEFAULT_KEY_DAYS);
     } else freeSlot();
     return true;
   }
