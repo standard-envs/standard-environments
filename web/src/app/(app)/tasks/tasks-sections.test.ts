@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   BENCHMARK_SUBTABS,
+  CORE_TASKS_SECTIONS,
   benchmarksTabFrom,
+  composeTasksSections,
   DEFAULT_BENCHMARKS_TAB,
   DEFAULT_TASKS_SECTION,
   DEFAULT_TASKS_TAB,
@@ -12,6 +14,8 @@ import {
   tasksSectionHref,
   tasksTabFrom,
   tasksTabHref,
+  verifyTasksSectionBodies,
+  type TasksSectionMeta,
 } from "./tasks-sections";
 
 describe("tasks sections", () => {
@@ -78,6 +82,47 @@ describe("tasks sections", () => {
     );
     expect(tasksTabHref("/tasks", "docs=tasks&tab=shared", "workflows", "shared")).toBe(
       "/tasks?docs=tasks&section=workflows",
+    );
+  });
+
+  it("keeps core sections first, appends extra sections after core, and rejects duplicates", () => {
+    expect(TASKS_SECTIONS.slice(0, CORE_TASKS_SECTIONS.length)).toEqual(CORE_TASKS_SECTIONS);
+
+    const extra = [
+      { id: "probe", label: "Probe" },
+      { id: "restricted", label: "Restricted", audience: "owner" },
+    ] as const;
+    const composed = composeTasksSections(extra);
+    expect(composed).toEqual([...CORE_TASKS_SECTIONS, ...extra]);
+    expect(tasksSectionHref("probe" as never, "tab-1")).toBe("/tasks?section=probe&tab=tab-1");
+    expect(tasksTabHref("/tasks", "docs=tasks&section=probe", "probe" as never, "sub-x")).toBe(
+      "/tasks?docs=tasks&section=probe&tab=sub-x",
+    );
+
+    const coreCollision: readonly TasksSectionMeta[] = [{ id: "tasks", label: "Shadow tasks" }];
+    expect(() => composeTasksSections(coreCollision)).toThrow("Duplicate tasks section id: tasks");
+
+    const extraDuplicate: readonly TasksSectionMeta[] = [
+      { id: "dup", label: "First" },
+      { id: "dup", label: "Second" },
+    ];
+    expect(() => composeTasksSections(extraDuplicate)).toThrow("Duplicate tasks section id: dup");
+  });
+
+  it("verifies extension section bodies and rejects missing, orphan, or core-colliding bodies", () => {
+    const composed = composeTasksSections([{ id: "probe", label: "Probe" }] as const);
+    expect(() => verifyTasksSectionBodies(CORE_TASKS_SECTIONS, {})).not.toThrow();
+    expect(() => verifyTasksSectionBodies(composed, { probe: () => null })).not.toThrow();
+
+    expect(() => verifyTasksSectionBodies(composed, {})).toThrow("Missing tasks section body: probe");
+    expect(() => verifyTasksSectionBodies(composed, { probe: undefined })).toThrow(
+      "Missing tasks section body: probe",
+    );
+    expect(() => verifyTasksSectionBodies(CORE_TASKS_SECTIONS, { orphan: () => null })).toThrow(
+      "Unexpected tasks section body: orphan",
+    );
+    expect(() => verifyTasksSectionBodies(CORE_TASKS_SECTIONS, { tasks: () => null })).toThrow(
+      "Unexpected tasks section body: tasks",
     );
   });
 });

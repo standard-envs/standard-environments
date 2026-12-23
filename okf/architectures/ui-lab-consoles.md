@@ -403,14 +403,17 @@ with none and nothing picked, and past the subset cap it only clears, a pick tha
 turned unrunnable included.
 
 My tasks and Forks render through the same table, with one selection across both
-lists and their pages (`selection-run.tsx`). Evaluations (`/tasks`) uses a four-item
-left-sidebar layout (`tasks-sections.ts`, `tasks-surface.tsx`,
-[ADR-0072](../adrs/adr-0072-evaluations-sidebar-navigation.md)): My benchmarks (default,
+lists and their pages (`selection-run.tsx`). Evaluations (`/tasks`) uses a left-sidebar layout (`tasks-sections.ts`, `tasks-surface.tsx`,
+[ADR-0072](../adrs/adr-0072-evaluations-sidebar-navigation.md)) with four core sections
+(`CORE_TASKS_SECTIONS`): My benchmarks (default,
 `benchmarks-pane.tsx`, hosting My benchmarks with conditional Shared with me and My
 organization benchmark tabs mirrored in `?tab=`), Tasks (`?section=tasks`, `tasks-pane.tsx`,
 hosting Tasks, Drafts, Forks, and conditional teammates' organization tasks), Evals
 (`?section=evals`, blank), and Workflows (`?section=workflows`, which shows
-`AgentTraces` for every signed-in user), while keeping
+`AgentTraces` for every signed-in user), plus any build-time deployment sections appended
+from `tasks-extensions.ts` (`EXTRA_TASKS_SECTIONS`) and `tasks-surface-extensions.tsx`
+(`EXTRA_TASKS_SECTION_BODY`, verified at module load by `verifyTasksSectionBodies`,
+optionally gated by `audience`, and receiving raw `?tab=`), while keeping
 `+ New task`, `Create custom benchmark`, `Build with agent`, and shared `SelectionRun` state
 mounted across section switches. Only runnable versions can be ticked, at
 most the run's subset cap in total; each pick is read from the live rows when they hold
