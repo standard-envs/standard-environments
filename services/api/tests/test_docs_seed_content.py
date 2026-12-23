@@ -1009,8 +1009,12 @@ def test_tasks_guide_describes_workflow_owner_actions_and_share_api():
         assert words in text, words
     api = _inline(_block("tasks", "tasks-agent-traces-folders-p")["content"])
     for words in (
+        "Actions menu on a workflow you own",
+        "these requests do the same",
         "GET /trace-folders/{id}/shares",
         "exact email",
+        "read access to the workflow and every group and lane in it, "
+        "never the right to change them",
         "The workflow owner already has access.",
         "Stored files are removed later in a background cleanup",
     ):

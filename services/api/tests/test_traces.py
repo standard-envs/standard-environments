@@ -601,7 +601,7 @@ async def test_share_folder_by_email_refuses_operators_with_trace_conflict(
 
     assert refused.value.status_code == 409
     assert refused.value.detail == (
-        "trace folders cannot be shared with their owner or operators"
+        "workflows cannot be shared with their owner or operators"
     )
 
 
@@ -686,7 +686,7 @@ async def test_share_refuses_owner_and_operators_with_a_stable_conflict(
 
     assert refused.value.status_code == 409
     assert refused.value.detail == (
-        "trace folders cannot be shared with their owner or operators"
+        "workflows cannot be shared with their owner or operators"
     )
     lookup = _sql(session.scalar.await_args_list[0].args[0])
     assert f"trace_folders.owner_id = '{OWNER.user_id}'" in lookup

@@ -1096,7 +1096,7 @@ it("shows a refused rename as an alert and keeps its form", async () => {
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
   vi.spyOn(tracesApi, "renameTraceFolder").mockRejectedValue(
-    new DatasetRequestError("you already have a trace folder with that name", 409),
+    new DatasetRequestError("you already have a workflow with that name", 409),
   );
 
   renderSection();
@@ -1108,7 +1108,7 @@ it("shows a refused rename as an alert and keeps its form", async () => {
   fireEvent.click(within(row).getByRole("button", { name: "Save" }));
 
   expect(await within(row).findByRole("alert")).toHaveTextContent(
-    "you already have a trace folder with that name",
+    "you already have a workflow with that name",
   );
   expect(within(row).getByLabelText("Workflow name")).toHaveValue("Taken");
 });
@@ -1170,6 +1170,7 @@ it("shares a workflow by email, lists recipients and removes one", async () => {
 
   await waitFor(() => expect(share).toHaveBeenCalledWith(FOLDER.folder_id, "new@example.com"));
   expect(await within(dialog).findByText("New reader")).toBeVisible();
+  expect(within(dialog).getByRole("status")).toHaveClass("text-ok");
   expect(within(dialog).getByLabelText("Account email")).toHaveValue("");
   const reader = (await within(dialog).findByText("Reader")).closest("li")!;
   fireEvent.click(within(reader).getByRole("button", { name: "Remove" }));
@@ -1177,6 +1178,35 @@ it("shares a workflow by email, lists recipients and removes one", async () => {
   await waitFor(() => expect(within(dialog).queryByText("Reader")).toBeNull());
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("keeps a typed email when removing a recipient", async () => {
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  let shares = [
+    { user_id: "u-2", email: "reader@example.com", display_name: "Reader" },
+  ];
+  vi.spyOn(tracesApi, "fetchTraceFolderShares").mockImplementation(async () => shares);
+  const unshare = vi.spyOn(tracesApi, "unshareTraceFolder").mockImplementation(async (_id, userId) => {
+    shares = shares.filter((person) => person.user_id !== userId);
+  });
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  fireEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Share…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Share workflow" });
+  expect(await within(dialog).findByText("Reader")).toBeVisible();
+  fireEvent.change(within(dialog).getByLabelText("Account email"), {
+    target: { value: "kept@example.com" },
+  });
+  const reader = within(dialog).getByText("Reader").closest("li")!;
+  fireEvent.click(within(reader).getByRole("button", { name: "Remove" }));
+
+  await waitFor(() => expect(unshare).toHaveBeenCalledWith(FOLDER.folder_id, "u-2"));
+  await waitFor(() => expect(within(dialog).queryByText("Reader")).toBeNull());
+  expect(within(dialog).getByLabelText("Account email")).toHaveValue("kept@example.com");
 });
 
 it("waits for the sharee list read before allowing Share", async () => {

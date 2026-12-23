@@ -393,7 +393,7 @@ async def share_trace_folder(
 ) -> None:
     """Idempotently grant a non-operator reader under folder and recipient locks."""
     await _owned_folder(session, principal, folder_id)
-    refusal = "trace folders cannot be shared with their owner or operators"
+    refusal = "workflows cannot be shared with their owner or operators"
     if email is not None:
         recipient = await resolve_share_account(
             session,
