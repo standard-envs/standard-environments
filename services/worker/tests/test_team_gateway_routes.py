@@ -570,6 +570,17 @@ async def test_launch_delivers_minted_seats_without_a_shared_key(
     for route in attempt.routes:
         seat = spec.team_roles.seats[route.role.removeprefix("seat/")]
         assert seat.gateway_runtime.key == f"sk-{route.route_id}"
+    wire = json.loads(SecretPayload.for_phase(spec, BatchPhase.AGENT).model_dump_json())
+    for name, rate in (("a", 1), ("b", 1), ("c", 2)):
+        assert wire["team_roles"]["seats"][name].get("binding") == {
+            "protocol": "chat_completions",
+            "allowed_model": "deepseek-flash",
+            "served_model": f"ge-seat-{uuid5(attempt.job.job_id, 'seat/' + name)}",
+            "channel_kind": "byok",
+            "upstream_base": "https://gateway.test",
+            "auth_mode": "bearer",
+            "model_pricing": {"input": rate, "output": 4},
+        }
     assert spec.extra_env == {}
     assert spec.gateway_runtime is spec.credential is None
     assert not attempt.gateway.released
@@ -581,6 +592,61 @@ async def test_launch_delivers_minted_seats_without_a_shared_key(
     )
     assert source is CredentialSource.BYO_API_KEY
     assert is_delivery_eligible(source)
+
+
+async def test_openai_gateway_seat_keeps_client_model_and_lane_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unpriced OpenAI-compatible grant still needs the exact client wire."""
+    attempt = Launch(monkeypatch)
+    attempt.keys[1].provider = CredentialProvider.OPENAI
+    seat, grant, route = attempt.seats[2], attempt.grants[2], attempt.routes[2]
+    seat.cli, seat.model = "agy", "gpt-6-luna"
+    attempt.lineup.effective_team["members"][2].update(cli=seat.cli, model=seat.model)
+    assert grant.binding
+    grant.binding.update(
+        provider="openai",
+        harness="antigravity-cli",
+        version="1.4.2",
+        model="openai/gpt-6-luna",
+        protocol="openai",
+    )
+    route.provider = CredentialProvider.OPENAI
+    route.model = route.upstream_model = "openai/gpt-6-luna"
+    route.deployment_alias = login_deployment_alias(grant.credential_id, route.model)
+    route.input_cost_per_token = route.output_cost_per_token = None
+    attempt.service._services.settings.meter.runtime_base_url_for = lambda _: (
+        "https://lane.test/"
+    )
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch()
+    spec = attempt.runner.submit.await_args.args[0]
+    wire = json.loads(spec.team_roles.model_dump_json())
+    assert wire["seats"]["c"].get("binding") == {
+        "protocol": "openai",
+        "allowed_model": "gpt-6-luna",
+        "served_model": f"ge-seat-{uuid5(attempt.job.job_id, 'seat/c')}",
+        "channel_kind": "byok",
+        "upstream_base": "https://lane.test",
+        "auth_mode": "bearer",
+        "model_pricing": None,
+    }
+
+
+async def test_insecure_seat_runtime_rolls_back_new_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Do not publish HTTP or strand a new grant after a binding error."""
+    attempt = Launch(monkeypatch)
+    attempt.service._services.settings.meter.runtime_base_url_for = lambda _: (
+        "http://lane.test"
+    )
+    attempt.runner.submit.side_effect = RuntimeError("unexpected submit")
+    await attempt.launch()
+    assert not attempt.runner.submit.called
+    assert {row.job_id for row in attempt.gateway.released} == {
+        row.route_id for row in attempt.routes
+    }
 
 
 async def test_pre_submit_cancellation_releases_only_new_seats(
@@ -704,9 +770,32 @@ async def test_shared_refresh_and_independent_mixed_grants(
         (5, "native", CredentialKind.API_KEY, "native"),
         (6, "proxy", CredentialKind.API_PROXY, "proxy"),
         (7, "google", CredentialKind.API_KEY, "gemini"),
+        (9, "claude", CredentialKind.API_KEY, "native"),
+        (10, "claude-proxy", CredentialKind.API_PROXY, "proxy"),
     ):
         google = name == "google"
         provider = CredentialProvider.GOOGLE if google else CredentialProvider.OPENAI
+        model, harness, version, protocol = (
+            "gpt-6-luna",
+            "codex",
+            "0.178.0",
+            "responses",
+        )
+        if google:
+            model, harness, version, protocol = (
+                "gemini-3.8-flash",
+                "antigravity-cli",
+                "1.4.2",
+                "gemini",
+            )
+        elif name.startswith("claude"):
+            provider = CredentialProvider.ANTHROPIC
+            model, harness, version, protocol = (
+                "claude-opus-5",
+                "claude-code",
+                "2.1.348",
+                "messages",
+            )
         key = UserCredential(
             credential_id=UUID(int=i),
             provider=provider,
@@ -718,15 +807,14 @@ async def test_shared_refresh_and_independent_mixed_grants(
         )
         if mode == "proxy":
             key.proxy_url = "https://proxy.example.org"
-            key.proxy_models = ["gpt-6-luna"]
+            key.proxy_models = [model]
         if name != "delayed":
             attempt.keys.append(key)
-        model = "gemini-3.8-flash" if google else "gpt-6-luna"
         attempt.seats.append(
             JobTeamSeat(
                 seat_name=name,
                 job_id=attempt.job.job_id,
-                cli="agy" if google else "codex",
+                cli="agy" if google else harness,
                 model=f"gemini-api://{model}" if google else model,
                 is_scripted=False,
             )
@@ -740,9 +828,9 @@ async def test_shared_refresh_and_independent_mixed_grants(
                     "provider": provider.value,
                     "kind": kind.value,
                     "route": mode,
-                    "protocol": "gemini" if google else "responses",
-                    "harness": "antigravity-cli" if google else "codex",
-                    "version": "1.4.2" if google else "0.178.0",
+                    "protocol": protocol,
+                    "harness": harness,
+                    "version": version,
                     "model": model,
                     "effort": None,
                 },
@@ -768,12 +856,71 @@ async def test_shared_refresh_and_independent_mixed_grants(
     payload = SecretPayload.for_phase(spec, BatchPhase.AGENT)
     assert payload.team_roles is not None
     seats = payload.team_roles.seats
-    assert set(seats) == {"a", "b", "c", "lead", "delayed", "native", "proxy", "google"}
+    assert set(seats) == {
+        "a",
+        "b",
+        "c",
+        "lead",
+        "delayed",
+        "native",
+        "proxy",
+        "google",
+        "claude",
+        "claude-proxy",
+    }
+    wire = json.loads(payload.model_dump_json())["team_roles"]["seats"]
+    assert "binding" not in wire["lead"] and "binding" not in wire["delayed"]
+    for name, protocol, model, root, auth in (
+        ("native", "responses", "gpt-6-luna", "https://api.openai.com", "bearer"),
+        (
+            "google",
+            "gemini",
+            "gemini-3.8-flash",
+            "https://generativelanguage.googleapis.com",
+            "provider",
+        ),
+        (
+            "claude",
+            "messages",
+            "claude-opus-5",
+            "https://api.anthropic.com",
+            "provider",
+        ),
+        (
+            "proxy",
+            "responses",
+            "gpt-6-luna",
+            f"https://api.example.org/api/cli-proxy/{UUID(int=6)}",
+            "bearer",
+        ),
+        (
+            "claude-proxy",
+            "messages",
+            "claude-opus-5",
+            f"https://api.example.org/api/cli-proxy/{UUID(int=10)}",
+            "bearer",
+        ),
+    ):
+        assert wire[name].get("binding") == {
+            "protocol": protocol,
+            "allowed_model": model,
+            "served_model": model,
+            "channel_kind": "proxy" if "proxy" in name else "direct",
+            "upstream_base": root,
+            "auth_mode": auth,
+            "model_pricing": None,
+        }
+    assert (
+        "team_roles"
+        not in SecretPayload.for_phase(spec, BatchPhase.GRADER).model_dump()
+    )
+    assert "upstream_base" not in spec.model_dump_json()
     for name, var, i in (
         ("lead", "CODEX_AUTH_JSON", 4),
         ("delayed", "CODEX_AUTH_JSON", 4),
         ("native", "OPENAI_API_KEY", 5),
         ("google", "GEMINI_API_KEY", 7),
+        ("claude", "ANTHROPIC_API_KEY", 9),
     ):
         material = seats[name].credential
         assert material is not None
@@ -784,7 +931,12 @@ async def test_shared_refresh_and_independent_mixed_grants(
     assert seat_claims["role"] == "agent" and seat_claims["generation"] == "owner"
     assert _claims(judge, payload.judge_credential)["role"] == "judge"
     scrub = Scrubber(scrub_materials(payload))
-    assert "synthetic-" not in scrub(payload.model_dump_json())
+    scrubbed = scrub(payload.model_dump_json())
+    assert "synthetic-" not in scrubbed
+    for name in ("proxy", "claude-proxy"):
+        credential = wire[name]["credential"]
+        assert credential["env"][credential["proxy_key_env"]] not in scrubbed
+    assert wire["a"]["gateway_runtime"]["key"] not in scrubbed
     assert "synthetic-" not in spec.model_dump_json()
 
 

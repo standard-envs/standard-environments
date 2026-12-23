@@ -203,6 +203,87 @@ def _spec() -> JobSpec:
     )
 
 
+def test_absent_seat_binding_preserves_private_bytes() -> None:
+    """Pin the agent secret from 99211bf99, including its credential-only grant."""
+    raw = SecretPayload.for_phase(_spec(), BatchPhase.AGENT).model_dump_json()
+    assert hashlib.sha256(raw.encode()).hexdigest() == (
+        "e55117369edbe0c190ca8a2c5ce5bf76c90bb3e261ea481e3cfd06eef3ccfa0c"
+    )
+
+
+def _bound_secret() -> dict[str, Any]:
+    """Give the lead a native key with an exact client model."""
+    data = _secret_data()
+    data["team_roles"]["seats"]["lead"] = {
+        "credential": {
+            "env": {"OPENAI_API_KEY": "marker-lead"},
+            "source": "byo_api_key",
+        },
+        "binding": {
+            "protocol": "responses",
+            "channel_kind": "direct",
+            "allowed_model": "gpt-6-luna",
+            "served_model": "gpt-6-luna",
+            "upstream_base": "https://api.openai.com",
+            "auth_mode": "bearer",
+            "model_pricing": None,
+        },
+    }
+    return data
+
+
+def test_seat_binding_survives_only_the_private_agent_round_trip() -> None:
+    """Preserve transport on the VM while withholding it from the grader and job."""
+    data = _bound_secret()
+    try:
+        secret = _load_secret_from_env({SECRET_ENV_NAME: json.dumps(data)})
+    except PhaseSetupError:
+        pytest.fail("the agent reader rejected the bound grant")
+    spec = _build_spec(
+        PhaseManifest.model_validate(_manifest_data()), _config(), secret
+    )
+    assert spec.team_roles is not None
+    seat = spec.team_roles.seats["lead"]
+    assert "gpt-6-luna" not in repr(seat) + spec.model_dump_json()
+    agent = SecretPayload.for_phase(spec, BatchPhase.AGENT)
+    wire = json.loads(agent.model_dump_json())
+    assert (
+        wire["team_roles"]["seats"]["lead"]["binding"]
+        == data["team_roles"]["seats"]["lead"]["binding"]
+    )
+    grader = SecretPayload.for_phase(spec, BatchPhase.GRADER)
+    assert "team_roles" not in grader.model_dump()
+    assert "marker-lead" not in grader.model_dump_json()
+    assert "marker-judge" in grader.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"upstream_base": "http://api.openai.com"},
+        {"upstream_base": "https://marker-secret@api.openai.com"},
+        {"upstream_base": "https://api.openai.com?key=marker-secret"},
+        {"upstream_base": "https://api.openai.com/v1"},
+        {"served_model": "other"},
+        {"protocol": "unknown"},
+        {"auth_mode": "provider"},
+        {"channel_kind": "byok"},
+        {"model_pricing": {"input": True, "output": 1}},
+        {"model_pricing": {"input": -1, "output": 1}},
+        {"model_pricing": {"output": 1}},
+        {"secret_material": "marker-secret"},
+    ],
+)
+def test_invalid_seat_binding_is_private(change: dict[str, Any]) -> None:
+    """Never echo a broken grant or its credentials in setup errors."""
+    data = _bound_secret()
+    data["team_roles"]["seats"]["lead"]["binding"].update(change)
+    with pytest.raises(PhaseSetupError) as failure:
+        _load_secret_from_env({SECRET_ENV_NAME: json.dumps(data)})
+    assert "marker-" not in str(failure.value)
+    assert "lead" not in str(failure.value)
+
+
 def test_team_projection_and_vm_reconstruction(tmp_path: Path) -> None:
     """Recover both private grants without publishing either seat's authority."""
     spec = _spec()

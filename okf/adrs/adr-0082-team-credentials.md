@@ -5,7 +5,7 @@ description: "Match an exact executable version and route to a role's saved cred
 resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
 tags: [adr, harbor, teams, credentials]
 status: stable
-timestamp: "2026-12-22"
+timestamp: "2026-12-23"
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
   - "packages/ge-cli-core/src/ge_cli_core/models/job_env.py"
@@ -13,7 +13,9 @@ sources:
   - "packages/ge-core/src/ge_core/cli_listing.py"
   - "packages/ge-core/src/ge_core/harbor/launch_options.py"
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
+  - "packages/ge-core/src/ge_core/ports/runner.py"
   - "packages/ge-core/tests/test_team_credentials.py"
+  - "services/worker/tests/test_team_gateway_routes.py"
   - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/routers/cli_proxy.py"
   - "services/api/src/ge_api/routers/team_plans.py"
@@ -157,6 +159,26 @@ protocol operations (including explicit native Gemini
 Team preview uses stored prices
 and leaves self-hosted seats and judges unpriced. It cannot prove access.
 [ADR-0080](adr-0080-hosted-team-harness-execution.md) keeps hosted execution disabled.
+
+## Private seat transport
+
+For STA-1073, the worker puts the admitted protocol and client model in
+the [private seat grant](../architectures/two-vm-gcp-batch.md#hosted-team-wire-format).
+The operator can route the call using that grant alone. CLI sign-ins keep
+their existing credential format and carry no API transport binding.
+
+Direct and mediated calls keep the client model upstream. Direct Anthropic
+Messages and native Gemini use the provider key header. Direct OpenAI
+Responses uses bearer authorization. A mediated seat uses a bearer grant
+and the platform relay URL, even for a public proxy. Native Gemini has
+no BYOK route. The reviewed registry still admits native Gemini with
+a Google key. Relay support alone does not admit a Gemini proxy seat.
+
+For BYOK the worker removes the provider prefix from the frozen model
+to get the client ID. The gateway serves the seat's distinct alias from
+`cli_model`. Use the lane's HTTPS gateway origin and the virtual key as
+a bearer token. Keep the CLI protocol even when two CLIs use the same
+gateway protocol.
 
 ## Gateway keys for hosted seats
 
