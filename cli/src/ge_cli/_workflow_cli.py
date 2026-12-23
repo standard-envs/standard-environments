@@ -1177,6 +1177,8 @@ def _grok_recover(session: Session, target: Destination, data: bytes, cut: int) 
     elif row.get("pending") and reset is not None and reset != row.get("reset"):
         offset = cut
     elif step > row["base_step"]:
+        # Review #4499. Neither se 0.1.0 nor 0.2.0 shipped a Grok adapter.
+        # Every Grok batch containing steps saves their byte ends.
         ends = row.get("grok_step_ends", [])
         if ends:
             offset = min(cut, ends[min(step - row["base_step"], len(ends)) - 1])
