@@ -123,6 +123,12 @@ workflow was unlinked or linked elsewhere since. Each request makes the owner's 
 again, and nothing is stored
 ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)).
 
+`GithubApp.pulls_token` mints a read token that also has `pull_requests: read`. Only the
+refinement service's workflow route hands it out, after the read checks passed on a plain
+read token. An installation that does not hold that permission gets
+`GithubPermissionsNotApproved` there, naming the permission and the installation's page
+([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)).
+
 During set discovery, only integer schema 2 manifests containing a `[team]` table describe
 plugin workflows. A `[sandbox]` table without `[tasks]`, `[generate]` or
 `[pipeline]` also puts a file outside eval discovery. The team check runs first.

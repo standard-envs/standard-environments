@@ -79,7 +79,7 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs/{id}/finish`: end a job | yes | its own |
    | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
    | `POST /jobs/{id}/roles/{role}/sign-in`: send a renewed sign-in back | no | its own |
-   | `POST /workflows/{id}/github-token`: read token, no job | yes | no |
+   | `POST /workflows/{id}/github-token`: read token that lists pull requests, no job | yes | no |
 
    The service's account can act for every owner: it can start a job for any of them and
    get tokens for the repository they linked. That access is on trust; no approval by the
@@ -120,6 +120,12 @@ another: every job's machine runs as the same Google account.
    says with the job's or workflow's id; the call is cancelled while GitHub is making the
    token, so the app never learns it; and the caller hangs up after the app's last check,
    while the answer is on its way. No token is logged or stored.
+
+   The workflow's token also has `pull_requests: read`, so the service can ask whether a
+   pull request was merged; a job's read token has not. The app checks the owner's access
+   on a plain read token, then makes the one it hands out. An installation that does not
+   hold the permission gets no workflow token, also not to ask anything else: the service
+   hears `permissions_not_approved`, naming the permission and the installation's page.
 7. **A job that ends gets nothing more.** The service says when a job has ended, also
    when its machine died. A job may say it itself. The first end stands. If nobody says it,
    the job's access ends 16 days after its admission, which is how long any job's gateway

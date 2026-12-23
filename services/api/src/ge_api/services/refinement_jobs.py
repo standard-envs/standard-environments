@@ -51,7 +51,9 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.github_app import (
     GithubApp,
     GithubFileMissing,
+    GithubInstallationGone,
     GithubPermissionsNotApproved,
+    GithubRepositoryUnavailable,
     OneCallApp,
     Repository,
 )
@@ -529,8 +531,8 @@ async def workflow_read_token(
     workflow_id: UUID,
     caller_left: Callable[[], bool],
 ) -> RepositoryToken:
-    """A read token for a workflow's linked repository, with no job: the service uses it
-    to see the repository's visibility and whether the last round was merged."""
+    """A token with no job that reads a workflow's linked repository and lists its pull
+    requests: the service asks its visibility and whether the last round was merged."""
 
     async def look() -> _MadeFor:
         """The linked repository, while the workflow's owner is active."""
@@ -543,7 +545,7 @@ async def workflow_read_token(
         return _made_for(owner_id, source)
 
     return await _fresh_token(
-        session, github, f"workflow {workflow_id}", look, "read", caller_left
+        session, github, f"workflow {workflow_id}", look, "pulls", caller_left
     )
 
 
@@ -552,7 +554,7 @@ async def _fresh_token(
     github: GithubApp,
     asked_for: str,
     look: Callable[[], Awaitable[_MadeFor]],
-    access: Literal["read", "write"],
+    access: Literal["read", "write", "pulls"],
     caller_left: Callable[[], bool],
 ) -> RepositoryToken:
     """A new token made from what *look* finds, given out only when it finds the same
@@ -632,19 +634,26 @@ async def _reading(source: RepoSource, github: GithubApp) -> tuple[str, Reposito
 
 
 async def _token(
-    source: RepoSource, github: GithubApp, access: Literal["read", "write"]
+    source: RepoSource, github: GithubApp, access: Literal["read", "write", "pulls"]
 ) -> RepositoryToken:
     """A new token for *source*, minted for *access* and nothing more."""
-    if access == "read":
-        token, repository = await _reading(source, github)
-    else:
-        try:
+    try:
+        if access == "write":
             write, repository = await authorize_source_write(source, github)
-        except SourceUnavailable as exc:
-            raise RefinementRefused(exc.status, str(exc)) from exc
-        except GithubPermissionsNotApproved as exc:
-            raise RefinementRefused("permissions_not_approved", str(exc)) from exc
-        token = write.token
+            token = write.token
+        else:
+            token, repository = await _reading(source, github)
+            if access == "pulls":
+                # The owner's access was checked on the plain token, which now ends.
+                token = await github.pulls_token(
+                    source.installation_id, source.github_repo_id
+                )
+    except SourceUnavailable as exc:
+        raise RefinementRefused(exc.status, str(exc)) from exc
+    except (GithubInstallationGone, GithubRepositoryUnavailable) as exc:
+        raise RefinementRefused("disconnected", str(exc)) from exc
+    except GithubPermissionsNotApproved as exc:
+        raise RefinementRefused("permissions_not_approved", str(exc)) from exc
     return RepositoryToken(
         token=token,
         repository=repository.full_name,

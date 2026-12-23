@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0085-app-write-token.md"
+  by: "claude/sta-1381-read-pulls"
+  at: "2026-12-23T02:36:35.362638Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against installation_token, write_token, WriteToken and _check_approved in github_app.py and authorize_source_write in repo_sources.py. The hour of life and the workflows permission are taken from the note, not re-checked in GitHub docs. No token was minted against GitHub."
+  details: "No change: the write token and its not-approved answer are as before; the installation check now also serves pulls_token."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1381-read-pulls"
+  at: "2026-12-23T02:36:37.438128Z"
+  kind: reread
+  status: pass
+  method: "Read the new pulls_token paragraph, the write token paragraph above it and the installation_token sentence against github_app.py, refinement_jobs.py and authorize_source_access in repo_sources.py. The other sections were not re-read against code."
+  details: "Names the read token that also lists pull requests and who hands it out."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-read-pulls"
+  at: "2026-12-23T02:36:39.777648Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 5, 6 and 8 against workflow_read_token, _fresh_token and _token in refinement_jobs.py, pulls_token in github_app.py and internal_refinement.py. The other decisions were not re-read."
+  details: "The workflow token also lists pull requests; a job read token does not."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1381-read-pulls"
+  at: "2026-12-23T02:36:42.280809Z"
+  kind: reread
+  status: pass
+  method: "Read only the STA-1381 row about the refinement service against workflow_read_token and job_token in refinement_jobs.py. No other row was read."
+  details: "The row says the workflow token also reads pull requests."

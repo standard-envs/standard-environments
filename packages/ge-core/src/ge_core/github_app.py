@@ -29,6 +29,8 @@ PAGE_SIZE = 100
 #: `metadata` answers whether a user may still read or write the repository.
 READ_PERMISSIONS = {"contents": "read", "metadata": "read"}
 WRITE_PERMISSIONS = {"contents": "write", "pull_requests": "write", "metadata": "read"}
+#: A read token that also lists pull requests, to see whether one was merged.
+PULLS_PERMISSIONS = {**READ_PERMISSIONS, "pull_requests": "read"}
 #: How long an install URL's `state` stays good: the round trip through GitHub.
 STATE_SECONDS = 15 * 60
 
@@ -62,7 +64,7 @@ class GithubRepositoryUnavailable(LookupError):
 
 
 class GithubPermissionsNotApproved(PermissionError):
-    """The installation's account has not approved the App's write permissions."""
+    """The installation does not hold a permission the token asked for."""
 
 
 #: `owner/name` as GitHub spells a repository's full name.
@@ -379,6 +381,20 @@ class GithubApp:
         this use (metadata answers whether a user may still read it)."""
         return await self._mint(installation_id, github_repo_id, READ_PERMISSIONS)
 
+    async def pulls_token(self, installation_id: int, github_repo_id: int) -> str:
+        """A read token that also lists the repository's pull requests;
+        `GithubPermissionsNotApproved` when the installation does not hold that."""
+        try:
+            return await self._mint(installation_id, github_repo_id, PULLS_PERMISSIONS)
+        except GithubRepositoryUnavailable:
+            await self._check_approved(
+                installation_id,
+                {"pull_requests": "read"},
+                "the GitHub App's installation for {account} does not hold the "
+                "Pull requests: read permission; its permissions are at {url}",
+            )
+            raise
+
     async def write_token(
         self, installation_id: int, github_repo_id: int
     ) -> WriteToken:
@@ -388,7 +404,13 @@ class GithubApp:
             token = await self._mint(installation_id, github_repo_id, WRITE_PERMISSIONS)
         except GithubRepositoryUnavailable:
             # GitHub answers 422 for a permission not approved too, in changing words.
-            await self._check_write_approved(installation_id)
+            await self._check_approved(
+                installation_id,
+                {k: v for k, v in WRITE_PERMISSIONS.items() if v == "write"},
+                "the GitHub App may not push branches or open pull requests for "
+                "{account} yet; the account's owner approves its new permissions at "
+                "{url}",
+            )
             raise
         return WriteToken(token)
 
@@ -401,9 +423,11 @@ class GithubApp:
         )
         response.raise_for_status()
 
-    async def _check_write_approved(self, installation_id: int) -> None:
-        """Raise `GithubPermissionsNotApproved`, with GitHub's page for approving them,
-        unless the installation holds every write permission."""
+    async def _check_approved(
+        self, installation_id: int, needed: dict[str, str], refusal: str
+    ) -> None:
+        """Raise `GithubPermissionsNotApproved` with *refusal*, naming the account and
+        its GitHub page, unless the installation holds every permission in *needed*."""
         response = await self._client.get(
             f"{API}/app/installations/{installation_id}",
             headers={**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"},
@@ -415,16 +439,13 @@ class GithubApp:
         response.raise_for_status()
         body = response.json()
         held = body["permissions"]
+        # Holding `write` includes reading.
         if any(
-            held.get(name) != "write"
-            for name, level in WRITE_PERMISSIONS.items()
-            if level == "write"
+            held.get(name) not in (level, "write") for name, level in needed.items()
         ):
             account = body["account"]["login"]
             raise GithubPermissionsNotApproved(
-                f"the GitHub App may not push branches or open pull requests for "
-                f"{account} yet; the account's owner approves its new permissions at "
-                f"{body['html_url']}"
+                refusal.format(account=account, url=body["html_url"])
             )
 
     async def _mint(
