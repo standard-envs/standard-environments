@@ -17763,6 +17763,26 @@
         "title": "KeyResolution",
         "type": "string"
       },
+      "LaneSwitch": {
+        "additionalProperties": false,
+        "description": "Which lane to turn on or off.",
+        "properties": {
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "lane",
+          "on"
+        ],
+        "title": "LaneSwitch",
+        "type": "object"
+      },
       "LaunchOptionRead": {
         "description": "One user-facing agent tunable, as the pinned Harbor agent declares it.",
         "properties": {
@@ -31599,6 +31619,48 @@
         ],
         "title": "ServerKind",
         "type": "string"
+      },
+      "SettingValue": {
+        "additionalProperties": false,
+        "description": "A setting's new value, of the workflow or of *lane*; empty text clears it.",
+        "properties": {
+          "lane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lane"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "SettingValue",
+        "type": "object"
       },
       "ShareCreate": {
         "description": "Grant one user access to one task version.",
@@ -56661,6 +56723,132 @@
           }
         },
         "summary": "One workflow's refinement events, newest first",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/settings/{name}": {
+      "post": {
+        "description": "The workflow's settings once saved.",
+        "operationId": "saveRefinementSetting",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z_]+$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingValue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Saverefinementsetting",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Save one refinement setting of a workflow or lane",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/switch": {
+      "post": {
+        "description": "The workflow's records once the lane is switched.",
+        "operationId": "switchRefinementLane",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaneSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Switchrefinementlane",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Turn a lane's refinement on or off",
         "tags": [
           "refinement"
         ]

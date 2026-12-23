@@ -1,10 +1,11 @@
-"""Reads the refinement service answers for one signed-in person (ADR-0086)."""
+"""The refinement service's reads and presses for one signed-in person (ADR-0086)."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+import re
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import httpx
@@ -23,6 +24,12 @@ NO_SUCH_PAGE = "This page of events can't be opened. Go back to the newest event
 #: For Google's token, then for the call, as `LiteLlmProxyClient` gives each of its two
 #: to the app's other private service.
 STEP_SECONDS = 10.0
+#: For a refusal that gives no sentence a page can show.
+NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again."
+#: Names what a press changed: the workflow, then each round whose own page changed.
+_CHANGED = "X-Refinement-Changed"
+#: A second line, a traceback, a Windows path or a word that begins as a path does.
+_NOT_A_SENTENCE = re.compile(r"[\r\n\\]|Traceback|(?<!\w)(?:~|\.{1,2})?/\S")
 #: What the service calls a claim it refuses: a wrong key, or a wrong clock.
 _CLAIM_CODES = ("claim_refused", "claim_expired")
 
@@ -65,12 +72,45 @@ class RefinementService:
             headers = await self._headers(viewer_id, workflows)
             return await self._get(path, params, headers)
         except _NoAnswer as exc:
-            logger.error(
-                "refinement service gave no answer owner=%s: %s",
-                workflows.owner_id,
-                exc,
-            )
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+            raise _unavailable(workflows, exc) from None
+
+    async def write(
+        self,
+        viewer_id: str,
+        workflows: OwnedWorkflows,
+        path: str,
+        body: dict[str, Any],
+        changed: Callable[[list[str]], Awaitable[None]],
+    ) -> dict[str, Any]:
+        """The service's records after a press, its sentence as a 409 or 422, or 503.
+        *changed* hears which rounds' pages to tell, unless nothing was done."""
+        try:
+            headers = await self._headers(viewer_id, workflows)
+        except _NoAnswer as exc:
+            raise _unavailable(workflows, exc) from None
+        try:
+            reply = await self._call("POST", path, headers, json=body)
+        except _NoAnswer as exc:
+            # It may have been done. If this notice fails too, the 503 turns 500, which
+            # the pages say the same of.
+            await changed([])
+            raise _unavailable(workflows, exc) from None
+        named = reply.headers.get(_CHANGED)
+        if named is not None:
+            # Every 200 of an action names what changed, by the service's contract:
+            # the workflow, then the rounds. The service sends no empty name.
+            await changed([name.strip() for name in named.split(",")[1:]])
+        elif reply.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
+            await changed([])
+        if reply.status_code in (
+            httpx.codes.CONFLICT,
+            httpx.codes.UNPROCESSABLE_ENTITY,
+        ):
+            raise HTTPException(reply.status_code, _sentence(reply))
+        try:
+            return _records(reply)
+        except _NoAnswer as exc:
+            raise _unavailable(workflows, exc) from None
 
     async def read_each(
         self, viewer_id: str, parts: Sequence[OwnedWorkflows], path: str
@@ -107,6 +147,19 @@ class RefinementService:
         self, path: str, params: dict[str, str | int] | None, headers: dict[str, str]
     ) -> dict[str, Any]:
         """The JSON object at *path*; a redirect is an answer like any other refusal."""
+        reply = await self._call("GET", path, headers, params=params)
+        # Only for a page someone asked for: with no *params*, a 400 is the app's fault.
+        if params and reply.status_code in (
+            httpx.codes.BAD_REQUEST,
+            httpx.codes.UNPROCESSABLE_ENTITY,
+        ):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, NO_SUCH_PAGE)
+        return _records(reply)
+
+    async def _call(
+        self, method: str, path: str, headers: dict[str, str], **sent: Any
+    ) -> httpx.Response:
+        """One call to the service, and whatever it answers."""
         try:
             # One limit for the whole call: httpx's own starts again at every read.
             async with (
@@ -115,26 +168,44 @@ class RefinementService:
             ):
                 # Read whole and with no limit on its size (Code rule 12): it comes from
                 # a private service of the app's own, as what LiteLlmProxyClient reads.
-                reply = await client.get(
-                    self._url + path, params=params, headers=headers
+                return await client.request(
+                    method, self._url + path, headers=headers, **sent
                 )
         except (httpx.HTTPError, httpx.InvalidURL, TimeoutError) as exc:
             raise _NoAnswer(f"the call: {type(exc).__name__}") from None
-        # Only for a page someone asked for: with no *params*, a 400 is the app's fault.
-        if params and reply.status_code in (
-            httpx.codes.BAD_REQUEST,
-            httpx.codes.UNPROCESSABLE_ENTITY,
-        ):
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, NO_SUCH_PAGE)
-        if reply.status_code != httpx.codes.OK:
-            said = [code for code in _CLAIM_CODES if code in reply.text]
-            raise _NoAnswer(" ".join([f"status {reply.status_code}", *said]))
-        try:
-            # Pydantic writes the answer out again, so its own reader decides: it
-            # refuses half a character pair and nesting too deep to write.
-            records = from_json(reply.content)
-        except ValueError:
-            records = None
-        if not isinstance(records, dict):
-            raise _NoAnswer("status 200 without a JSON object")
-        return records
+
+
+def _unavailable(workflows: OwnedWorkflows, reason: Exception) -> HTTPException:
+    """Log why a call gave nothing, with no address, claim or text of the service."""
+    logger.error(
+        "refinement service gave no answer owner=%s: %s", workflows.owner_id, reason
+    )
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+
+
+def _records(reply: httpx.Response) -> dict[str, Any]:
+    """The JSON object a 200 holds, or no answer."""
+    if reply.status_code != httpx.codes.OK:
+        said = [code for code in _CLAIM_CODES if code in reply.text]
+        raise _NoAnswer(" ".join([f"status {reply.status_code}", *said]))
+    try:
+        # Pydantic writes the answer out again, so its own reader decides: it
+        # refuses half a character pair and nesting too deep to write.
+        records = from_json(reply.content)
+    except ValueError:
+        records = None
+    if not isinstance(records, dict):
+        raise _NoAnswer("status 200 without a JSON object")
+    return records
+
+
+def _sentence(reply: httpx.Response) -> str:
+    """A refusal's `summary`, unless it is no sentence a page can show."""
+    try:
+        said = from_json(reply.content)
+    except ValueError:
+        said = None
+    summary = said.get("summary") if isinstance(said, dict) else None
+    if isinstance(summary, str) and summary and not _NOT_A_SENTENCE.search(summary):
+        return summary
+    return NOT_ACCEPTED

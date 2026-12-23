@@ -1,0 +1,119 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+
+import { Chip, type ChipProps } from "@/components/ui/chip";
+import {
+  fetchRefinementList,
+  fetchWorkflowRefinement,
+  recordsOf,
+  refinementKeys,
+  type RefinementWorkflow,
+  type WorkflowRecords,
+} from "@/data/refinement-client";
+import { DatasetRequestError } from "@/data/dataset-client";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+
+const UNAVAILABLE = "Refinement is unavailable. Try again later.";
+const STALE = "Could not refresh refinement results.";
+
+/** What a failed press says: the service's own sentence for a refusal, else that it is unavailable. */
+export function refusalOf(error: unknown): string {
+  // A 422 here is the service's: what these pages send always passes the route's own checks.
+  return error instanceof DatasetRequestError && (error.status === 409 || error.status === 422) ? error.message : UNAVAILABLE;
+}
+
+/** One workflow's records and whether the last re-read of them failed. */
+export interface WorkflowRefinement {
+  readonly records: WorkflowRecords;
+  readonly stale: boolean;
+  readonly retry: () => void;
+}
+
+/** Every workflow's records, asked for once however many rows ask, and only once one is set up. */
+function useRefinementList(userId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: refinementKeys.list(userId),
+    queryFn: ({ signal }) => fetchRefinementList(signal),
+    enabled,
+  });
+}
+
+/** The records of one workflow, seeded from the list and re-read on its own notices; null until there are some. */
+export function useWorkflowRefinement(workflowId: string, userId: string, setUp: boolean): WorkflowRefinement | null {
+  const list = useRefinementList(userId, setUp);
+  const seed = list.data && recordsOf(list.data, workflowId);
+  const key = refinementKeys.workflow(userId, workflowId);
+  const one = useQuery({
+    queryKey: key,
+    queryFn: async ({ signal }) => recordsOf([await fetchWorkflowRefinement(workflowId, signal)], workflowId),
+    enabled: setUp && seed !== undefined,
+    initialData: seed,
+    initialDataUpdatedAt: list.dataUpdatedAt,
+    // The list answers no rounds, and with hidden lanes the rounds decide what stays, so then they are read at once.
+    staleTime: (query) => (query.state.data?.workflow?.hideOff && query.state.data.rounds === null ? 0 : Infinity),
+  });
+  useLiveSubjects([setUp && liveSubject.refinement(workflowId)], key);
+  if (!setUp || !one.data) return null;
+  return { records: one.data, stale: one.isError, retry: () => void one.refetch() };
+}
+
+/** Said once for the whole card when the service does not answer the list; each row then shows its runs alone. */
+export function RefinementNotice({ userId }: { userId: string }) {
+  const list = useRefinementList(userId, false);
+  if (!list.isError) return null;
+  return (
+    <p role="alert" className="flex flex-wrap items-center gap-2 px-4 py-3 font-mono text-[11.5px] text-err">
+      {list.data ? STALE : UNAVAILABLE}
+      <button type="button" className="button-secondary" onClick={() => void list.refetch()}>
+        Retry
+      </button>
+    </p>
+  );
+}
+
+const WORKFLOW_CHIPS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
+  working: ["Working", "accent"],
+  review: ["Plan ready for review", "warn"],
+};
+
+/** The workflow's status in its own color: none while idle, and a status this page doesn't know as its word. */
+function WorkflowStatus({ workflow }: { workflow: RefinementWorkflow }) {
+  // A broken or missing workflow says why in a sentence of its own instead.
+  if (workflow.status === "idle" || workflow.problem) return null;
+  const [label, tone] = WORKFLOW_CHIPS[workflow.status] ?? [workflow.status, "neutral"];
+  return <Chip tone={tone}>{label}</Chip>;
+}
+
+/** `1 lane`, `2 lanes`. */
+export function counted(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** The line under a workflow's name: its status, the service's counts and what is wrong with it. */
+export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRefinement }) {
+  const { workflow, lanes } = refinement.records;
+  return (
+    <div className="mb-2 space-y-1">
+      {workflow ? (
+        <p className="flex flex-wrap items-center gap-2">
+          <WorkflowStatus workflow={workflow} />
+          <span className="font-mono text-[10.5px] text-faint">
+            {counted(workflow.lanesOn, "lane")} on · {counted(workflow.runs, "run")}
+          </span>
+        </p>
+      ) : lanes.length === 0 ? (
+        <p className="font-mono text-[11px] text-faint">No refinement records yet.</p>
+      ) : null}
+      {workflow?.problem ? <p className="text-[11.5px] text-err">{workflow.problem}</p> : null}
+      {refinement.stale ? (
+        <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+          {STALE}
+          <button type="button" className="button-secondary" onClick={refinement.retry}>
+            Retry
+          </button>
+        </p>
+      ) : null}
+    </div>
+  );
+}

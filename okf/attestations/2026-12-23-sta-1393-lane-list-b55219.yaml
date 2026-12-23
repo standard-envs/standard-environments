@@ -1,0 +1,21 @@
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1393-lane-list"
+  at: "2026-12-23T10:02:22.934543Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note beside refinement_service.py and routers/refinement.py. The key and setting steps were not run."
+  details: "The log line now covers a button's press."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1393-lane-list"
+  at: "2026-12-23T10:02:24.761556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for tasks.json and docs_seed: it lists the guide files and does not describe the Workflows sections of tasks.json. Not re-read."
+  details: "The tasks guide gains a section on refinement in the workflow list."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-1393-lane-list"
+  at: "2026-12-23T10:02:26.492979Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read its lines on the Workflows section and AgentTraces: the section, its badge and its own queries stand as written. The rest was not re-read."
+  details: "Named only because agent-traces.tsx changed."
