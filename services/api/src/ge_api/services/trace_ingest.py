@@ -12,7 +12,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -23,9 +23,15 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import TraceFolder, TraceRun, TraceSession, WorkflowRunEvent
+from ge_api.db.tables import (
+    TraceFolder,
+    TraceRun,
+    TraceSession,
+    WorkflowRunEvent,
+    WorkflowRunEventCall,
+)
 from ge_api.db.tables.gateway_routes import GatewayCallWork
-from ge_api.services.live_changes import notify_trace_run
+from ge_api.services.live_changes import notify_refinement, notify_trace_run
 from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT
 from ge_cli_core.scrubber import scrub, scrub_structure
@@ -105,7 +111,7 @@ Name = Annotated[str, AfterValidator(clean_name)]
 Lane = Annotated[str, AfterValidator(clean_lane)]
 
 
-def _require_indexable(**names: str | None) -> None:
+def require_indexable(**names: str | None) -> None:
     """Refuse names that share an index row and together pass its budget."""
     if len("".join(name or "" for name in names.values()).encode()) > NAME_MAX_BYTES:
         raise ValueError(
@@ -144,8 +150,8 @@ class SessionBatch(BaseModel):
     @model_validator(mode="after")
     def _steps_run_on(self) -> SessionBatch:
         """Require indexable names and step ids that count up by one."""
-        _require_indexable(lane=self.lane, run=self.run)
-        _require_indexable(cli=self.cli, session=self.session)
+        require_indexable(lane=self.lane, run=self.run)
+        require_indexable(cli=self.cli, session=self.session)
         first = self.steps[0].get("step_id") if self.steps else None
         for offset, step in enumerate(self.steps):
             step_id = step.get("step_id")
@@ -160,8 +166,7 @@ class SessionBatch(BaseModel):
 
 
 class RunEnd(BaseModel):
-    """The run to end, or with a CLI and session only that session of it; `type` and
-    `version` make it the owner's one event that the run has ended (ADR-0093)."""
+    """The run to end, or with a CLI and session only that session of it."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -169,25 +174,14 @@ class RunEnd(BaseModel):
     run: Name
     cli: Name | None = None
     session: Name | None = None
-    type: Literal["workflow.run.ended"] | None = None
-    version: Literal[1] | None = None
-
-    @model_validator(mode="after")
-    def _event_is_whole(self) -> RunEnd:
-        """Require the event's type and version together, and for the whole run."""
-        if (self.type is None) != (self.version is None):
-            raise ValueError("type and version go together")
-        if self.type is not None and self.cli is not None:
-            raise ValueError("the event is for the whole run, not for one session")
-        return self
 
     @model_validator(mode="after")
     def _session_is_whole(self) -> RunEnd:
         """Require the CLI and the session together, or neither."""
         if (self.cli is None) != (self.session is None):
             raise ValueError("cli and session go together")
-        _require_indexable(lane=self.lane, run=self.run)
-        _require_indexable(cli=self.cli, session=self.session)
+        require_indexable(lane=self.lane, run=self.run)
+        require_indexable(cli=self.cli, session=self.session)
         return self
 
 
@@ -225,7 +219,7 @@ class _Place:
     step_count: int | None = None
 
 
-def _is_run(workflow_id: UUID, lane: str, name: str) -> sa.ColumnElement[bool]:
+def is_run(workflow_id: UUID, lane: str, name: str) -> sa.ColumnElement[bool]:
     """Match the one run of this name in the workflow's lane."""
     return sa.and_(
         TraceRun.workflow_id == workflow_id,
@@ -344,12 +338,12 @@ async def end_run(
     event: bool = False,
     se_key_prefix: str | None = None,
 ) -> EndReceipt:
-    """End the run and its open sessions, or only the session named; a second end
-    returns the first one's time. With *event*, also keep the run's one end event."""
+    """End the run and its open sessions, or only the session named, once. With *event*,
+    also keep the run's one end event, and log the call when a key sent it."""
     # FOR NO KEY UPDATE, as in `_record`: a second end waits and sees the first one's.
     row = await session.scalar(
         sa.select(TraceRun)
-        .where(_is_run(workflow_id, lane, run))
+        .where(is_run(workflow_id, lane, run))
         .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     )
@@ -429,11 +423,34 @@ async def _keep_event(
             )
         )
         assert event_id is not None
-        return event_id
-    await session.execute(
-        sa.select(sa.func.pg_notify(QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT))
-    )
+        outcome = "repeated"
+    else:
+        await session.execute(
+            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT))
+        )
+        outcome = "accepted"
+    if se_key_prefix is not None:
+        await log_event_call(
+            session, run.workflow_id, outcome, at=at, run_id=run.run_id
+        )
     return event_id
+
+
+async def log_event_call(
+    session: AsyncSession,
+    workflow_id: UUID,
+    outcome: str,
+    *,
+    at: datetime,
+    run_id: UUID | None,
+) -> None:
+    """Add one call made with the workflow's key to its log, and tell open pages."""
+    session.add(
+        WorkflowRunEventCall(
+            workflow_id=workflow_id, at=at, outcome=outcome, run_id=run_id
+        )
+    )
+    await notify_refinement(session, workflow_id)
 
 
 async def _place(db: AsyncSession, workflow_id: UUID, batch: SessionBatch) -> _Place:
@@ -449,7 +466,7 @@ async def _place(db: AsyncSession, workflow_id: UUID, batch: SessionBatch) -> _P
                 TraceSession.step_count,
             )
             .select_from(TraceFolder)
-            .outerjoin(TraceRun, _is_run(workflow_id, batch.lane, batch.run))
+            .outerjoin(TraceRun, is_run(workflow_id, batch.lane, batch.run))
             .outerjoin(
                 TraceSession,
                 sa.and_(
@@ -521,7 +538,7 @@ async def _make_place(
         await _ensure_run(db, workflow_id, batch.lane, batch.run, now, lead)
         run_id = await db.scalar(
             sa.select(TraceRun.run_id)
-            .where(_is_run(workflow_id, batch.lane, batch.run))
+            .where(is_run(workflow_id, batch.lane, batch.run))
             .with_for_update(key_share=True)
         )
         if run_id is None:

@@ -13,6 +13,7 @@ timestamp: "2026-12-23"
 sources:
   - "services/worker/src/ge_worker/run_end_events.py"
   - "services/api/src/ge_api/services/trace_ingest.py"
+  - "services/api/src/ge_api/services/run_end_calls.py"
   - "services/api/src/ge_api/routers/workflows.py"
   - "services/api/src/ge_api/db/tables/traces.py"
 related:
@@ -93,6 +94,13 @@ nothing to show why.
 10. **No timer reads the table.** A notice at commit, the next event's own time, a worker's
     start and a reconnected listener are what start a pass. The deployment's one reconcile
     sends the notice again when an event is due.
+11. **A refused call says why, and is logged** (STA-1372). The route settles the key, then
+    reads the body itself, so a stranger's call costs no parsing and leaves no row. Each call
+    with the workflow's own key that means to send an event leaves one: a taken call in the
+    event's transaction, a refused one in its own. A body that isn't a JSON object leaves one
+    too, since nobody can tell what it was meant to be. The row holds a code and never what the
+    caller sent, since that can be a secret in the wrong place. The codes are in
+    [trace data](../architectures/trace-data.md#the-run-ended-event-sta-1364).
 
 ## Alternatives considered
 
@@ -118,4 +126,6 @@ nothing to show why.
   ([runbook](../runbooks/refinement-service.md#the-day-the-address-is-set)).
 - A worker with a local service's address sends it the events of the database it reads. Such
   a worker needs a database of its own.
-- An owner who forgets `type` gets a 200 with a null `event_id`, and no round.
+- An owner who forgets `type` gets a 200 with a null `event_id`, and no round. The log can't
+  show it: the CLI's own ends look the same.
+- The log grows with every call a key makes. It goes with its workflow, and has no limit.

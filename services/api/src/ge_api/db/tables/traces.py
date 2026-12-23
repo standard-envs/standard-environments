@@ -375,3 +375,37 @@ class WorkflowRunEvent(Base):
     last_error: Mapped[str | None] = mapped_column(sa.Text)
     delivered_at: Mapped[datetime | None] = mapped_column(Timestamp)
     refused_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class WorkflowRunEventCall(Base):
+    """One call that sent a run-ended event with the workflow's own key, taken or
+    refused; nothing the caller wrote is kept (ADR-0093)."""
+
+    __tablename__ = "workflow_run_event_calls"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "outcome IN ('accepted', 'repeated', 'wrong_type', 'wrong_version', "
+            "'no_run', 'bad_field', 'not_json', 'unknown_run')",
+            name="outcome_known",
+        ),
+        sa.Index(
+            "ix_workflow_run_event_calls_workflow_id_at",
+            "workflow_id",
+            sa.text("at DESC"),
+            sa.text("call_id DESC"),
+        ),
+        sa.Index("ix_workflow_run_event_calls_run_id", "run_id"),
+    )
+
+    call_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    workflow_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trace_folders.folder_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    outcome: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: NULL when the call named no run of this workflow.
+    run_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trace_runs.run_id", ondelete="CASCADE")
+    )

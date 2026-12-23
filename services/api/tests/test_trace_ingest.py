@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from operator import and_, eq
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, get_args
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
@@ -24,11 +25,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.dml import Insert
 
 from ge_api import deps
-from ge_api.db.tables import TraceFolder, TraceRun, TraceSession, WorkflowRunEvent
+from ge_api.db.tables import (
+    TraceFolder,
+    TraceRun,
+    TraceSession,
+    WorkflowRunEvent,
+    WorkflowRunEventCall,
+)
 from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.main import _validation_error_without_echo
 from ge_api.routers import workflows
-from ge_api.services import trace_ingest
+from ge_api.services import run_end_calls, trace_ingest
 from ge_api.services.live_changes import readable_subjects
 from ge_api.services.trace_ingest import (
     BatchRefused,
@@ -85,6 +92,7 @@ class Database:
             "trace_runs": [],
             "trace_sessions": [],
             "workflow_run_events": [],
+            "workflow_run_event_calls": [],
         }
         self.taken_folder: str | None = None
         self.subjects: list[str] = []
@@ -114,14 +122,22 @@ class Database:
 
     @asynccontextmanager
     async def begin(self):
-        """A transaction: the statements act at once, so there is nothing to do."""
+        """A transaction: the statements act at once, but a logged call whose workflow
+        is gone breaks its foreign key at the end."""
         yield self
+        folders = {row.folder_id for row in self.rows["trace_folders"]}
+        if any(row.workflow_id not in folders for row in _calls(self)):
+            _calls(self).clear()
+            raise IntegrityError(None, None, Exception("the workflow is gone"))
 
     begin_nested = begin
 
-    def add(self, row: GatewayCallWork) -> None:
-        """Capture a cleanup request made after the workflow is gone."""
-        self.work.append(row)
+    def add(self, row: GatewayCallWork | WorkflowRunEventCall) -> None:
+        """Keep a logged call, or a cleanup request made after the workflow is gone."""
+        if isinstance(row, WorkflowRunEventCall):
+            _calls(self).append(row)
+        else:
+            self.work.append(row)
 
     async def flush(self) -> None:
         """Rows are the live objects, so a flush changes nothing."""
@@ -274,6 +290,11 @@ async def _add(
 def _events(database: Database) -> list[WorkflowRunEvent]:
     """Every run-ended event kept."""
     return database.rows["workflow_run_events"]
+
+
+def _calls(database: Database) -> list[WorkflowRunEventCall]:
+    """The calls in the workflow's log."""
+    return database.rows["workflow_run_event_calls"]
 
 
 def _live(database: Database) -> str:
@@ -1252,8 +1273,9 @@ def client(
         return "abc123" if workflow_id == WORKFLOW else None
 
     async def session():
-        """Lend the request its session."""
-        yield database
+        """Lend the request its session, open until the answer."""
+        async with database() as lent:
+            yield lent
 
     monkeypatch.setattr(workflows, "key_opens_workflow", opens)
     app.dependency_overrides[deps.get_current_user] = lambda: Principal(
@@ -1303,10 +1325,10 @@ async def test_another_workflows_key_is_refused_before_the_body_is_read(
     headers = {"Authorization": f"Bearer {KEY}"}
     other = f"/workflows/{UUID(int=2)}"
     sent = await client.post(f"{other}/batches", content=body(), headers=headers)
-    ended = await client.post(f"{other}/end", json={"run": "r"}, headers=headers)
+    ended = await client.post(f"{other}/end", content=body(), headers=headers)
 
     assert (sent.status_code, ended.status_code) == (403, 403)
-    assert read == [] and database.run is None
+    assert read == [] and database.run is None and _calls(database) == []
 
 
 async def test_a_signed_in_browser_may_end_but_not_send(
@@ -1345,33 +1367,202 @@ async def test_the_end_route_takes_the_owners_event_and_says_when_there_was_none
     assert row.se_key_prefix == "abc123"
 
 
+_JSON = "application/json"
+_LEAK = "LEAK"
+
+
+def _event(**changed: Any) -> bytes:
+    """The agreed event for run `r`, with fields changed, or left out where `...`."""
+    event = {"type": "workflow.run.ended", "version": 1, "run": "r"} | changed
+    return json.dumps({k: v for k, v in event.items() if v is not ...}).encode()
+
+
 @pytest.mark.parametrize(
-    "body",
+    ("body", "content_type", "answer", "names_the_run"),
     [
-        {"type": "workflow.run.ended"},
-        {"version": 1},
-        {"type": "workflow.run.ended", "version": 2},
-        {"type": "workflow.run.finished", "version": 1},
-        {"type": "workflow.run.ended", "version": 1, "cli": "codex", "session": "s"},
+        (_event(type=_LEAK), _JSON, (422, "wrong_type"), True),
+        (_event(type=...), _JSON, (422, "wrong_type"), True),
+        (_event(type=None, version=..., run=_LEAK), _JSON, (422, "wrong_type"), False),
+        (_event(version=2), _JSON, (422, "wrong_version"), True),
+        (_event(version=...), _JSON, (422, "wrong_version"), True),
+        (_event(version=True), _JSON, (422, "wrong_version"), True),
+        (_event(version=1.0), _JSON, (422, "wrong_version"), True),
+        (_event(version=_LEAK, run=[_LEAK]), _JSON, (422, "wrong_version"), False),
+        (_event(run=...), _JSON, (422, "no_run"), False),
+        (_event(run=None), _JSON, (422, "no_run"), False),
+        (_event(run=" "), _JSON, (422, "no_run"), False),
+        (_event(LEAK=_LEAK), _JSON, (422, "bad_field"), True),
+        (_event(cli="codex", session=_LEAK), _JSON, (422, "bad_field"), True),
+        (_event(lane=f"{_LEAK}/x"), _JSON, (422, "bad_field"), False),
+        (_event(run=[_LEAK]), _JSON, (422, "bad_field"), False),
+        (_event()[:-1], _JSON, (422, "not_json"), False),
+        (b"[" + _event() + b"]", _JSON, (422, "not_json"), False),
+        (b'{"run": "\xff"}', _JSON, (422, "not_json"), False),
+        (b"[" * 200_000, _JSON, (422, "not_json"), False),
+        (b"", _JSON, (422, "not_json"), False),
+        (_event(), "text/plain", (422, "not_json"), False),
+        (_event(run=_LEAK), _JSON, (404, "unknown_run"), False),
+        (_event(lane=_LEAK), _JSON, (404, "unknown_run"), False),
     ],
-    ids=["no version", "no type", "version 2", "another type", "one session"],
+    ids=lambda value: str(value)[:60] if isinstance(value, bytes) else "",
 )
-async def test_an_event_that_is_not_the_agreed_one_ends_nothing(
+async def test_a_refused_event_says_why_and_is_logged_without_what_was_sent(
     client: httpx.AsyncClient,
     database: Database,
     store: LocalNamedObjectStore,
-    body: dict[str, Any],
+    body: bytes,
+    content_type: str,
+    answer: tuple[int, str],
+    names_the_run: bool,
 ) -> None:
     """Half an event is a mistake to say, not a plain end to carry out."""
     await _add(database, store, _batch(1, 1))
-    headers = {"Authorization": f"Bearer {KEY}"}
+    database.subjects.clear()
+    headers = {"Authorization": f"Bearer {KEY}", "Content-Type": content_type}
 
     refused = await client.post(
-        f"/workflows/{WORKFLOW}/end", json={"run": "r"} | body, headers=headers
+        f"/workflows/{WORKFLOW}/end", content=body, headers=headers
     )
 
-    assert refused.status_code == 422 and _events(database) == []
-    assert database.run is not None and database.run.ended_at is None
+    detail = refused.json()["detail"]
+    assert (refused.status_code, detail["code"]) == answer
+    assert set(detail) == {"code", "message"} and detail["message"]
+    (call,) = _calls(database)
+    run = database.run
+    assert run is not None and run.ended_at is None and _events(database) == []
+    assert (call.workflow_id, call.outcome) == (WORKFLOW, answer[1])
+    assert call.run_id == (run.run_id if names_the_run else None)
+    assert database.subjects == [f"refinement:{WORKFLOW}"]
+    kept = [getattr(call, column.name) for column in call.__table__.columns]
+    assert _LEAK not in refused.text and _LEAK not in str(kept)
+
+
+async def test_a_bad_name_is_answered_with_what_a_name_may_be(
+    client: httpx.AsyncClient,
+) -> None:
+    """The sender can put right what the message names, field and rule."""
+    headers = {"Authorization": f"Bearer {KEY}", "Content-Type": _JSON}
+    said = [
+        (
+            await client.post(
+                f"/workflows/{WORKFLOW}/end", content=body, headers=headers
+            )
+        ).json()["detail"]["message"]
+        for body in (
+            _event(lane="a/b"),
+            _event(run="r" * (trace_ingest.NAME_MAX_BYTES + 1)),
+            _event(lane="l" * 100, run="r" * (trace_ingest.NAME_MAX_BYTES - 50)),
+        )
+    ]
+
+    limit = f"must be at most {trace_ingest.NAME_MAX_BYTES} bytes"
+    assert said == [
+        "lane: must be one folder name, not a path",
+        f"run: {limit}",
+        f"lane and run together {limit}",
+    ]
+
+
+async def test_the_log_tells_a_first_event_from_a_repeat_and_leaves_plain_ends_out(
+    client: httpx.AsyncClient, database: Database, store: LocalNamedObjectStore
+) -> None:
+    """The CLI ends a run at each close, and an owner signed in used no key."""
+    await _add(database, store, _batch(1, 1))
+    url, headers = f"/workflows/{WORKFLOW}/end", {"Authorization": f"Bearer {KEY}"}
+
+    await client.post(url, json={"run": "r"}, headers=headers)
+    await client.post(url, json={"run": "gone"}, headers=headers)
+    await client.post(url, json={"run": "r", "more": 1}, headers=headers)
+    assert _calls(database) == []
+    for _ in range(2):
+        await client.post(
+            url, content=_event(), headers=headers | {"Content-Type": _JSON}
+        )
+    browser = [
+        await client.post(url, content=body, headers={"Content-Type": _JSON})
+        for body in (_event(), _event(version=2), b"{")
+    ]
+
+    run = database.run
+    assert run is not None
+    assert [(one.outcome, one.run_id) for one in _calls(database)] == [
+        ("accepted", run.run_id),
+        ("repeated", run.run_id),
+    ]
+    assert [one.status_code for one in browser] == [200, 422, 422]
+    assert [one.json()["detail"]["code"] for one in browser[1:]] == [
+        "wrong_version",
+        "not_json",
+    ]
+
+
+async def test_a_plain_end_is_refused_as_it_was_before_there_were_events(
+    client: httpx.AsyncClient,
+) -> None:
+    """The CLI and the page read a list of fields and a sentence, not a code."""
+    url, headers = f"/workflows/{WORKFLOW}/end", {"Authorization": f"Bearer {KEY}"}
+
+    field = await client.post(url, json={"run": "r", "more": 1}, headers=headers)
+    gone = await client.post(url, json={"run": "r"}, headers=headers)
+
+    assert field.status_code == 422
+    assert field.json() == {
+        "detail": [
+            {
+                "type": "extra_forbidden",
+                "loc": ["body", "more"],
+                "msg": "Extra inputs are not permitted",
+            }
+        ]
+    }
+    assert (gone.status_code, gone.json()) == (404, {"detail": "Run not found"})
+
+
+async def test_a_refusal_whose_workflow_was_deleted_meanwhile_is_still_answered(
+    client: httpx.AsyncClient, database: Database
+) -> None:
+    """The log goes with its workflow, so there is nothing left to write to."""
+    database.rows["trace_folders"].clear()
+    headers = {"Authorization": f"Bearer {KEY}", "Content-Type": _JSON}
+
+    refused = await client.post(
+        f"/workflows/{WORKFLOW}/end", content=_event(version=2), headers=headers
+    )
+
+    assert (refused.status_code, _calls(database)) == (422, [])
+
+
+async def test_no_connection_is_held_while_the_end_is_read(
+    client: httpx.AsyncClient, database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A sender on a slow line keeps no connection from the others."""
+    await _add(database, store, _batch(1, 1))
+    open_while_read: list[int] = []
+
+    async def body():
+        """The event in one piece, noting the open connections."""
+        open_while_read.append(database.open)
+        yield _event()
+
+    ended = await client.post(
+        f"/workflows/{WORKFLOW}/end",
+        content=body(),
+        headers={"Authorization": f"Bearer {KEY}", "Content-Type": _JSON},
+    )
+
+    assert (ended.status_code, open_while_read) == (200, [0])
+
+
+def test_the_log_takes_every_code_a_call_can_end_with() -> None:
+    """A code its table does not know would turn that refusal into a 500."""
+    (known,) = [
+        str(rule.sqltext)
+        for rule in WorkflowRunEventCall.__table__.constraints
+        if isinstance(rule, sa.CheckConstraint)
+    ]
+    codes = {"accepted", "repeated", *get_args(run_end_calls.RefusalCode)}
+
+    assert set(re.findall(r"'(\w+)'", known)) == codes
 
 
 async def test_the_batch_route_answers_a_sender_it_can_resume(

@@ -37,6 +37,14 @@ from ge_api.services.local_transfer import (
     paid_download,
 )
 from ge_api.services.repo_sources import RepoSourceNotFound
+from ge_api.services.run_end_calls import (
+    EventRefused,
+    RunEndedEvent,
+    is_event,
+    log_refusal,
+    read_event,
+    read_object,
+)
 from ge_api.services.task_qa_commands import command_listener_available
 from ge_api.services.trace_ingest import (
     BatchReceipt,
@@ -234,38 +242,104 @@ async def send_batch(
 @router.post(
     "/{workflow_id}/end",
     response_model=EndReceipt,
-    responses=_REFUSALS | {404: {"description": "No such run or session"}},
-    summary="End a live run, or one session of it",
+    responses=_REFUSALS
+    | {
+        404: {"description": "No such run or session"},
+        422: {
+            "description": "Not a body this route takes. For an event, or a body that "
+            "is not a JSON object, `detail` has a `code` and a `message`"
+        },
+    },
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "anyOf": [
+                            model.model_json_schema()
+                            for model in (RunEndedEvent, RunEnd)
+                        ]
+                    }
+                }
+            },
+            "required": True,
+        }
+    },
+    summary="End a live run, or one session of it, or say that a run has ended",
 )
 async def end_workflow_run(
-    workflow_id: UUID,
-    body: RunEnd,
-    request: Request,
-    principal: CurrentUser,
-    session: DbSession,
+    workflow_id: UUID, request: Request, principal: CurrentUser
 ) -> EndReceipt:
-    """End the run and its open sessions, or the one session named; ending twice
-    returns the first time. Takes the workflow's key, or its owner signed in."""
+    """End a run, or one session of it, once; with `type` and `version`, also keep the
+    owner's event that it ended. Takes the workflow's key, or its owner signed in."""
+    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     prefix = None
-    if presented_api_key(request) is not None:
-        prefix = await _require_workflow_key(session, request, workflow_id)
-    elif principal.user_id != await session.scalar(
-        sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
-    ):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found")
+    # The caller is settled before the body is read, on a connection given back at once.
+    async with sessions() as session:
+        if presented_api_key(request) is not None:
+            prefix = await _require_workflow_key(session, request, workflow_id)
+        elif principal.user_id != await session.scalar(
+            sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
+        ):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found")
+    body = await request.body()
     try:
+        sent = read_object(request.headers.get("content-type", ""), body)
+        named = read_event(sent) if is_event(sent) else _plain_end(sent)
+        try:
+            async with sessions.begin() as session:
+                return await _end(session, workflow_id, named, prefix)
+        except trace_ingest.RunNotFound as exc:
+            if isinstance(named, RunEndedEvent):
+                raise EventRefused("unknown_run") from exc
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
+    except EventRefused as exc:
+        if prefix is not None:
+            # If this fails the answer is a 5xx: sent again, the call is in the log.
+            await log_refusal(sessions, workflow_id, exc)
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND
+            if exc.code == "unknown_run"
+            else status.HTTP_422_UNPROCESSABLE_CONTENT,
+            {"code": exc.code, "message": exc.message},
+        ) from exc
+
+
+def _plain_end(sent: dict[str, Any]) -> RunEnd:
+    """The end that is no event, refused as FastAPI refuses a body."""
+    try:
+        return RunEnd.model_validate(sent)
+    except ValidationError as exc:
+        errors = exc.errors(include_context=False, include_input=False)
+        raise RequestValidationError(
+            [error | {"loc": ("body", *error["loc"])} for error in errors]
+        ) from exc
+
+
+async def _end(
+    session: AsyncSession,
+    workflow_id: UUID,
+    named: RunEnd | RunEndedEvent,
+    prefix: str | None,
+) -> EndReceipt:
+    """End what *named* names, and keep the run's event when it is one."""
+    if isinstance(named, RunEndedEvent):
         return await trace_ingest.end_run(
             session,
             workflow_id,
-            body.run,
-            lane=body.lane,
-            cli=body.cli,
-            cli_session_id=body.session,
-            event=body.type is not None,
+            named.run,
+            lane=named.lane,
+            event=True,
             se_key_prefix=prefix,
         )
-    except trace_ingest.RunNotFound as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
+    return await trace_ingest.end_run(
+        session,
+        workflow_id,
+        named.run,
+        lane=named.lane,
+        cli=named.cli,
+        cli_session_id=named.session,
+    )
 
 
 @router.put(
