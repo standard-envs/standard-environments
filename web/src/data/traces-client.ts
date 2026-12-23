@@ -115,6 +115,11 @@ export async function fetchTraceFolders(signal?: AbortSignal): Promise<TraceFold
   return z.array(folderSchema).parse(await datasetJson("/trace-folders", signal));
 }
 
+/** Create a private workflow trace folder owned by the caller. */
+export async function createTraceFolder(name: string): Promise<TraceFolder> {
+  return folderSchema.parse(await datasetJson("/trace-folders", undefined, false, "POST", { name }));
+}
+
 /** One folder with its uploaded groups. */
 export async function fetchTraceFolder(folderId: string, signal?: AbortSignal): Promise<TraceFolderDetail> {
   return folderDetailSchema.parse(await datasetJson(`/trace-folders/${encodeURIComponent(folderId)}`, signal));

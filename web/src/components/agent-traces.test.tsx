@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
+import * as apiKeysApi from "@/data/api-keys-client";
+import type { ApiKey, CreatedApiKey } from "@/data/api-keys-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import * as qaApi from "@/data/task-qa-client";
 import * as tracesApi from "@/data/traces-client";
@@ -11,6 +13,10 @@ import * as identityStore from "@/lib/identity-store";
 import { FakeSource, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 import { AgentTraces } from "./agent-traces";
+import { WORKFLOW_CLI_VERSION } from "./workflow-keys";
+
+vi.mock("../../../services/zero/src/schema", async () => (await import("@/lib/zero-reads.test-support")).schemaModule);
+vi.mock("../../../services/zero/src/queries", async () => (await import("@/lib/zero-reads.test-support")).queriesModule);
 
 const USER = identityStore.PRESETS.contributor.userId;
 const FOLDER = { folder_id: "f0000000-0000-4000-8000-000000000001", owner_id: USER, name: "Refactors", created_at: "2026-12-04T10:00:00Z" };
@@ -34,12 +40,17 @@ function renderSection() {
   return render(<AgentTraces />, { wrapper: Wrapper });
 }
 
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
 beforeEach(() => {
   installFakeEventSource();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([]);
+  vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([]);
 });
 afterEach(() => {
+  if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+  else Reflect.deleteProperty(navigator, "clipboard");
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -91,8 +102,8 @@ it.each(["contributor", "lab", "admin", "dev"] as const)("opens uploads for %s w
 
   renderSection();
 
-  expect(await screen.findByLabelText("New folder name")).toBeVisible();
-  expect(screen.getByText("No trace folders yet.")).toBeVisible();
+  expect(await screen.findByLabelText("New workflow name")).toBeVisible();
+  expect(screen.getByText("No workflows yet.")).toBeVisible();
   expect(launch).not.toHaveBeenCalled();
   expect(saved).not.toHaveBeenCalled();
 });
@@ -104,7 +115,7 @@ it.each([404, 503])("keeps the section and offers a retry when the folder list r
 
   const section = await screen.findByRole("region", { name: "Agent traces" });
   const alert = await within(section).findByRole("alert");
-  expect(alert).toHaveTextContent("Could not load your trace folders.");
+  expect(alert).toHaveTextContent("Could not load your workflows.");
   expect(within(alert).getByRole("button", { name: "Retry" })).toHaveClass("button-secondary");
   expect(within(section).queryByRole("list")).toBeNull();
 });
@@ -117,7 +128,7 @@ it("keeps a folder whose detail fails for another reason, with a retry styled as
 
   const row = await screen.findByRole("listitem", { name: "Refactors" });
   const alert = await within(row).findByRole("alert");
-  expect(alert).toHaveTextContent("Could not load this folder.");
+  expect(alert).toHaveTextContent("Could not load this workflow.");
   expect(within(alert).getByRole("button", { name: "Retry" })).toHaveClass("button-secondary");
   expect(within(row).queryByRole("list")).toBeNull();
 });
@@ -212,12 +223,12 @@ it("says so when the caller has no trace folders", async () => {
   renderSection();
 
   const section = await screen.findByRole("region", { name: "Agent traces" });
-  expect(await within(section).findByText("No trace folders yet.")).toBeInTheDocument();
+  expect(await within(section).findByText("No workflows yet.")).toBeInTheDocument();
 });
 
 it.each([
-  ["the folder list", `trace_folders:${USER}`, "Could not load your trace folders."],
-  ["a folder's detail", `trace_folder:${FOLDER.folder_id}`, "Could not load this folder."],
+  ["the folder list", `trace_folders:${USER}`, "Could not load your workflows."],
+  ["a folder's detail", `trace_folder:${FOLDER.folder_id}`, "Could not load this workflow."],
 ])("keeps the groups it showed when a re-read of %s fails, with the alert and Retry", async (_read, subject, message) => {
   let down = false;
   vi.spyOn(tracesApi, "fetchTraceFolders").mockImplementation(async () => {
@@ -256,7 +267,7 @@ it("shows the upload drop zone with button-styled pickers and the privacy notice
   expect(within(dropZone).getByText("Masking catches known secret shapes, not every secret or personal detail.")).toHaveClass("text-warn");
   expect(within(dropZone).getByRole("button", { name: "Choose trace files" })).toHaveClass("button-secondary");
   expect(within(dropZone).getByRole("button", { name: "Choose trace folder" })).toHaveClass("button-secondary");
-  expect(within(dropZone).getByLabelText("Target folder")).toHaveValue(FOLDER.folder_id);
+  expect(within(dropZone).getByLabelText("Target workflow")).toHaveValue(FOLDER.folder_id);
 });
 
 it("hides the upload drop zone while the first folder read fails", async () => {
@@ -278,14 +289,14 @@ it("excludes shared folders from the target picker and lets a sharee upload into
   renderSection();
 
   const dropZone = await screen.findByRole("region", { name: "Upload traces" });
-  expect(within(dropZone).queryByLabelText("Target folder")).toBeNull();
-  const folderInput = within(dropZone).getByLabelText("New folder name");
+  expect(within(dropZone).queryByLabelText("Target workflow")).toBeNull();
+  const folderInput = within(dropZone).getByLabelText("New workflow name");
   const fileInput = within(dropZone).getByLabelText("Trace files input") as HTMLInputElement;
   const traceFile = new File(['{"type":"user"}\n'], "lead.jsonl", { type: "application/x-ndjson" });
 
-  // Dropping/picking with a blank new folder name shows an inline alert and sends nothing.
+  // Dropping/picking with a blank new workflow name shows an inline alert and sends nothing.
   fireEvent.change(fileInput, { target: { files: [traceFile] } });
-  expect(await within(dropZone).findByRole("alert")).toHaveTextContent("Enter a folder name before uploading.");
+  expect(await within(dropZone).findByRole("alert")).toHaveTextContent("Enter a workflow name before uploading.");
   expect(upload).not.toHaveBeenCalled();
 
   fireEvent.change(folderInput, { target: { value: "  My uploads  " } });
@@ -585,7 +596,7 @@ it("validates a blank new folder name before walking a dropped directory", async
 
   renderSection();
   const dropZone = await screen.findByRole("region", { name: "Upload traces" });
-  fireEvent.change(screen.getByLabelText("Target folder"), { target: { value: "__new__" } });
+  fireEvent.change(screen.getByLabelText("Target workflow"), { target: { value: "__new__" } });
 
   const createReader = vi.fn();
   fireEvent.drop(dropZone, {
@@ -595,7 +606,385 @@ it("validates a blank new folder name before walking a dropped directory", async
     },
   });
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("Enter a folder name before uploading.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Enter a workflow name before uploading.");
   expect(createReader).not.toHaveBeenCalled();
   expect(upload).not.toHaveBeenCalled();
+});
+
+/** Build a live or revoked API key row matching `api-keys-client.ts`. */
+function keyRow(overrides: Partial<ApiKey> = {}): ApiKey {
+  return {
+    prefix: "abc123def456",
+    startsWith: "ge-sk-abc123def456",
+    label: "My research",
+    workflowId: FOLDER.folder_id,
+    createdAt: "2026-12-22T01:00:00Z",
+    lastUsedAt: null,
+    expiresAt: "2027-03-22T01:00:00Z",
+    revokedAt: null,
+    reachesModels: true,
+    ...overrides,
+  };
+}
+
+/** Build a `POST /settings/api-keys` creation response. */
+function createdKey(secret: string, overrides: Partial<ApiKey> = {}): CreatedApiKey {
+  const apiKey = keyRow(overrides);
+  return { key: secret, apiKey, reachesModels: true, gatewayBaseUrl: null };
+}
+
+/** The one-time key notice naming *workflow*. */
+async function findKeyNotice(workflow: string): Promise<HTMLElement> {
+  const text = await screen.findByText(`Copy this key for ${workflow} now. It is not shown again.`);
+  return text.closest<HTMLElement>("[role=status]")!;
+}
+
+/** Open the create form and submit *name*. */
+async function submitWorkflow(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name: "Create workflow" }));
+  fireEvent.change(screen.getByLabelText("Workflow name"), { target: { value: name } });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+}
+
+/** Open Refactors' Setup panel, name a key and return its row and button. */
+async function openKeyForm(label: string) {
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  fireEvent.click(within(row).getByRole("button", { name: "Setup" }));
+  fireEvent.change(within(row).getByLabelText("Key name"), { target: { value: label } });
+  return { row, create: within(row).getByRole("button", { name: "Create key" }) };
+}
+
+/** A promise with its settlers, for a request a test holds open. */
+function held<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (cause: Error) => void;
+  const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+it("creates a workflow, shows its id, one-time key, terminal commands, and Claude Code prompt without the key", async () => {
+  const created = {
+    folder_id: "f0000000-0000-4000-8000-000000000010",
+    owner_id: USER,
+    name: "My research",
+    created_at: "2026-12-22T01:00:00Z",
+  };
+  const secret = "ge-sk-abc123def456.supersecretvalue";
+  const createFolder = vi.spyOn(tracesApi, "createTraceFolder").mockResolvedValue(created);
+  const createKey = vi.spyOn(apiKeysApi, "createApiKey").mockResolvedValue(
+    createdKey(secret, { workflowId: created.folder_id, label: "My research" }),
+  );
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([created]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...created, groups: [] });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+  renderSection();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Create workflow" }));
+  fireEvent.change(screen.getByLabelText("Workflow name"), { target: { value: "  My research  " } });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+  await waitFor(() => expect(createFolder).toHaveBeenCalledWith("My research"));
+  await waitFor(() => expect(createKey).toHaveBeenCalledWith("My research", 90, created.folder_id));
+
+  const panel = await screen.findByRole("region", { name: "Workflow setup" });
+  expect(within(panel).getByText(created.folder_id)).toBeVisible();
+  expect(within(panel).queryByText(/Only accounts that can write/)).toBeNull();
+  const notice = await findKeyNotice("My research");
+  expect(within(notice).getByText(secret)).toBeVisible();
+  expect(notice).toHaveClass("border-warn");
+  expect(panel).not.toContainElement(notice);
+
+  const expectedApi = `${window.location.origin}/api/ge`;
+  const terminal = within(panel).getByLabelText("Your terminal commands");
+  expect(terminal.textContent).toContain(`se auth --url ${expectedApi}`);
+  expect(terminal.textContent).toContain(`se workflow connect ${created.folder_id}`);
+  expect(within(panel).getByText(/1\. Paste this into Claude Code/)).toBeVisible();
+  expect(within(panel).getByText(/2\. Run these in your own terminal.*key in both/i)).toBeVisible();
+
+  const prompt = within(panel).getByLabelText("Claude Code setup prompt");
+  expect(Boolean(prompt.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(prompt.textContent).toContain(`uv tool install standardenvs==${WORKFLOW_CLI_VERSION}`);
+  expect(WORKFLOW_CLI_VERSION).toBe("0.2.0");
+  expect(prompt.textContent).toContain("claude plugin marketplace add standard-envs/live-traces");
+  expect(prompt.textContent).toContain("claude plugin install live-traces");
+  expect(prompt.textContent).not.toContain("/plugin");
+  expect(prompt.textContent).not.toContain(secret);
+  expect(prompt.textContent).toMatch(/do not ask/i);
+  expect(prompt.textContent).toMatch(/restart claude code/i);
+
+  expect(screen.getByRole("button", { name: "Create workflow" })).toBeDisabled();
+
+  fireEvent.click(within(panel).getByRole("button", { name: "Copy id" }));
+  fireEvent.click(within(notice).getByRole("button", { name: "Copy key" }));
+  fireEvent.click(within(panel).getByRole("button", { name: "Copy prompt" }));
+  expect(writeText).toHaveBeenNthCalledWith(1, created.folder_id);
+  expect(writeText).toHaveBeenNthCalledWith(2, secret);
+  expect(writeText).toHaveBeenNthCalledWith(3, prompt.textContent);
+
+  fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("region", { name: "Workflow setup" })).toBeNull();
+  expect(screen.getByText(secret)).toBeVisible();
+  fireEvent.click(within(notice).getByRole("button", { name: "I have copied it" }));
+  expect(screen.queryByText(secret)).toBeNull();
+  expect(screen.getByRole("button", { name: "Create workflow" })).toBeEnabled();
+});
+
+it("lists only this workflow's live keys behind Setup and lets the owner create another", async () => {
+  const matching = keyRow({ prefix: "aaa111bbb222", startsWith: "ge-sk-aaa111bbb222", label: "laptop" });
+  const otherWorkflow = keyRow({ prefix: "ccc333ddd444", startsWith: "ge-sk-ccc333ddd444", label: "other-wf", workflowId: "f-other" });
+  const revoked = keyRow({ prefix: "eee555fff666", startsWith: "ge-sk-eee555fff666", label: "revoked-key", revokedAt: "2026-12-22T01:30:00Z" });
+  const listKeys = vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([matching, otherWorkflow, revoked]);
+  const createKey = vi.spyOn(apiKeysApi, "createApiKey").mockResolvedValue(
+    createdKey("ge-sk-new999.secret", { prefix: "new999", startsWith: "ge-sk-new999", label: "ci-box" }),
+  );
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  // Collapsed by default on existing rows so the row stays compact.
+  expect(within(row).queryByText("laptop")).toBeNull();
+
+  fireEvent.click(within(row).getByRole("button", { name: "Setup" }));
+  expect(await within(row).findByText("laptop")).toBeVisible();
+  expect(within(row).getByText("ge-sk-aaa111bbb222…")).toBeVisible();
+  expect(within(row).queryByText("other-wf")).toBeNull();
+  expect(within(row).queryByText("revoked-key")).toBeNull();
+  expect(listKeys).toHaveBeenCalledTimes(1);
+
+  fireEvent.change(within(row).getByLabelText("Key name"), { target: { value: "ci-box" } });
+  const createBtn = within(row).getByRole("button", { name: "Create key" });
+  fireEvent.click(createBtn);
+
+  await waitFor(() => expect(createKey).toHaveBeenCalledWith("ci-box", 90, FOLDER.folder_id));
+  expect(within(await findKeyNotice("Refactors")).getByText("ge-sk-new999.secret")).toBeVisible();
+  // One unacknowledged secret at a time.
+  expect(createBtn).toBeDisabled();
+});
+
+it("shows no keys, no Setup button, and no key form for a shared workflow", async () => {
+  const shared = { ...FOLDER, folder_id: "f-shared", owner_id: "someone-else", name: "Shared workflow" };
+  vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([
+    keyRow({ workflowId: shared.folder_id, label: "should-not-show" }),
+  ]);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([shared]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...shared, groups: [] });
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Shared workflow" });
+  expect(within(row).queryByRole("button", { name: "Setup" })).toBeNull();
+  expect(within(row).queryByText("should-not-show")).toBeNull();
+  expect(within(row).queryByText(shared.folder_id)).toBeNull();
+  expect(within(row).queryByRole("button", { name: "Create key" })).toBeNull();
+});
+
+it("keeps the created workflow and shows an alert when creating its initial key fails", async () => {
+  const created = {
+    folder_id: "f0000000-0000-4000-8000-000000000020",
+    owner_id: USER,
+    name: "Rate limited",
+    created_at: "2026-12-22T01:00:00Z",
+  };
+  vi.spyOn(tracesApi, "createTraceFolder").mockResolvedValue(created);
+  vi.spyOn(apiKeysApi, "createApiKey").mockRejectedValue(
+    new apiKeysApi.SettingsRequestError("at most 5 keys an hour; try again later", 429),
+  );
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([created]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...created, groups: [] });
+
+  renderSection();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Create workflow" }));
+  fireEvent.change(screen.getByLabelText("Workflow name"), { target: { value: "Rate limited" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+  const panel = await screen.findByRole("region", { name: "Workflow setup" });
+  expect(within(panel).getByText(created.folder_id)).toBeVisible();
+  expect(within(panel).getByRole("alert")).toHaveTextContent("at most 5 keys an hour; try again later");
+});
+
+it("lets a lab account create a workflow without calling createApiKey", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.lab);
+  const labUser = identityStore.PRESETS.lab.userId;
+  const created = {
+    folder_id: "f0000000-0000-4000-8000-000000000030",
+    owner_id: labUser,
+    name: "Lab workflow",
+    created_at: "2026-12-22T01:00:00Z",
+  };
+  vi.spyOn(tracesApi, "createTraceFolder").mockResolvedValue(created);
+  const createKey = vi.spyOn(apiKeysApi, "createApiKey");
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([created]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...created, groups: [] });
+
+  renderSection();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Create workflow" }));
+  fireEvent.change(screen.getByLabelText("Workflow name"), { target: { value: "Lab workflow" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+  const panel = await screen.findByRole("region", { name: "Workflow setup" });
+  expect(within(panel).getByText(created.folder_id)).toBeVisible();
+  expect(within(panel).queryByRole("button", { name: "Create key" })).toBeNull();
+  expect(within(panel).getByText("Only accounts that can write can create a key.")).toHaveClass("text-warn");
+  expect(createKey).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["refuses the write", { writeText: vi.fn().mockRejectedValue(new Error("denied")) }],
+  ["is missing", undefined],
+])("says a copy failed when the clipboard %s", async (_case, clipboard) => {
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  fireEvent.click(within(row).getByRole("button", { name: "Setup" }));
+  fireEvent.click(within(row).getByRole("button", { name: "Copy id" }));
+
+  expect(await within(row).findByRole("button", { name: "Copy failed" })).toBeVisible();
+  expect(within(row).queryByRole("button", { name: "Copied" })).toBeNull();
+});
+
+it("keeps the secret when Setup is collapsed while its key request is pending", async () => {
+  const request = held<CreatedApiKey>();
+  vi.spyOn(apiKeysApi, "createApiKey").mockReturnValue(request.promise);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+
+  renderSection();
+  const { row, create } = await openKeyForm("ci-box");
+  fireEvent.click(create);
+  expect(await within(row).findByRole("button", { name: "Creating…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Create workflow" })).toBeDisabled();
+
+  fireEvent.click(within(row).getByRole("button", { name: "Setup" }));
+  expect(within(row).queryByRole("region", { name: "Workflow setup" })).toBeNull();
+  await act(async () => { request.resolve(createdKey("ge-sk-pending99.secret")); });
+
+  const notice = await findKeyNotice("Refactors");
+  expect(within(notice).getByText("ge-sk-pending99.secret")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create workflow" })).toBeDisabled();
+  fireEvent.click(within(notice).getByRole("button", { name: "I have copied it" }));
+  expect(screen.queryByText("ge-sk-pending99.secret")).toBeNull();
+  expect(screen.getByRole("button", { name: "Create workflow" })).toBeEnabled();
+});
+
+it("scrolls a new key's notice into view, since the row that asked can be far below it", async () => {
+  const scrolled = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scrolled });
+  onTestFinished(() => void delete (Element.prototype as Partial<Element>).scrollIntoView);
+  vi.spyOn(apiKeysApi, "createApiKey").mockResolvedValue(createdKey("ge-sk-far.secret"));
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+
+  renderSection();
+  fireEvent.click((await openKeyForm("ci-box")).create);
+
+  const notice = await findKeyNotice("Refactors");
+  expect(scrolled.mock.contexts).toEqual([notice]);
+});
+
+it("refuses a key from another panel while a workflow is being created", async () => {
+  const created = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000040", name: "Second" };
+  const folder = held<typeof created>();
+  vi.spyOn(tracesApi, "createTraceFolder").mockReturnValue(folder.promise);
+  const createKey = vi.spyOn(apiKeysApi, "createApiKey").mockImplementation(
+    async (label, _days, workflowId) => createdKey(`ge-sk-${label}.secret`, { workflowId }),
+  );
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+
+  renderSection();
+  const { create } = await openKeyForm("row-key");
+  await submitWorkflow("Second");
+  expect(create).toBeDisabled();
+  fireEvent.click(create);
+  await act(async () => { folder.resolve(created); });
+
+  expect(within(await findKeyNotice("Second")).getByText("ge-sk-Second.secret")).toBeVisible();
+  expect(createKey.mock.calls).toEqual([["Second", 90, created.folder_id]]);
+  expect(create).toBeDisabled();
+});
+
+it("keeps an uncopied secret when its workflow's row answers 404", async () => {
+  let gone = false;
+  vi.spyOn(apiKeysApi, "createApiKey").mockResolvedValue(createdKey("ge-sk-orphan.secret"));
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async () => {
+    if (gone) throw new DatasetRequestError("Trace not found", 404);
+    return detail([]);
+  });
+
+  renderSection();
+  fireEvent.click((await openKeyForm("ci-box")).create);
+  expect(await screen.findByText("ge-sk-orphan.secret")).toBeVisible();
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${FOLDER.folder_id}`));
+  await act(async () => {
+    FakeSource.instances.at(-1)!.emit("ready");
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  gone = true;
+  act(() => FakeSource.instances.at(-1)!.changed([`trace_folder:${FOLDER.folder_id}`]));
+
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: "Refactors" })).toBeNull());
+  expect(screen.getByText("ge-sk-orphan.secret")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "I have copied it" }));
+  expect(screen.getByRole("button", { name: "Create workflow" })).toBeEnabled();
+});
+
+it("shows a failed retry's own error, and none while the retry runs", async () => {
+  const created = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000050", name: "Retried" };
+  const retry = held<CreatedApiKey>();
+  vi.spyOn(tracesApi, "createTraceFolder").mockResolvedValue(created);
+  vi.spyOn(apiKeysApi, "createApiKey")
+    .mockRejectedValueOnce(new apiKeysApi.SettingsRequestError("first failure", 429))
+    .mockReturnValueOnce(retry.promise);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
+
+  renderSection();
+  await submitWorkflow("Retried");
+  const panel = await screen.findByRole("region", { name: "Workflow setup" });
+  expect(await within(panel).findByRole("alert")).toHaveTextContent("first failure");
+
+  fireEvent.change(within(panel).getByLabelText("Key name"), { target: { value: "again" } });
+  fireEvent.click(within(panel).getByRole("button", { name: "Create key" }));
+  await waitFor(() => expect(within(panel).queryByRole("alert")).toBeNull());
+  await act(async () => { retry.reject(new apiKeysApi.SettingsRequestError("second failure", 503)); });
+
+  expect(await within(panel).findByRole("alert")).toHaveTextContent("second failure");
+  expect(within(panel).getByRole("button", { name: "Create key" })).toBeEnabled();
+});
+
+it("sends one request for two Create key clicks before a re-render", async () => {
+  const createKey = vi.spyOn(apiKeysApi, "createApiKey").mockResolvedValue(createdKey("ge-sk-once.secret"));
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+
+  renderSection();
+  const { create } = await openKeyForm("ci-box");
+  act(() => { fireEvent.click(create); fireEvent.click(create); });
+
+  expect(await screen.findByText("ge-sk-once.secret")).toBeVisible();
+  expect(createKey).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the typed name and its error when creating the workflow fails, and frees the slot", async () => {
+  vi.spyOn(tracesApi, "createTraceFolder").mockRejectedValue(new DatasetRequestError("name already used", 409));
+  const createKey = vi.spyOn(apiKeysApi, "createApiKey");
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
+
+  renderSection();
+  await submitWorkflow("Taken");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("name already used");
+  expect(screen.getByLabelText("Workflow name")).toHaveValue("Taken");
+  expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
+  expect(createKey).not.toHaveBeenCalled();
 });

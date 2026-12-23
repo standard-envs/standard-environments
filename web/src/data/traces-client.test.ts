@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
+  createTraceFolder,
   fetchTraceLaneTrajectory,
   normalizeTraceUploadFiles,
   uploadTraceGroup,
@@ -768,4 +769,25 @@ it("enforces the 1 MiB bare JSONL line limit on raw UTF-8 bytes including newlin
   await expect(
     uploadTraceGroup({ folderId: "f-1", files: [{ path: "session.jsonl", file: multibyteOver }] }),
   ).resolves.toMatchObject({ group_id: "g-raw" });
+});
+
+it("posts a new workflow name to /trace-folders and returns the created folder", async () => {
+  const folder = {
+    folder_id: "f-new",
+    owner_id: "u-1",
+    name: "My workflow",
+    created_at: "2026-12-22T01:00:00Z",
+  };
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify(folder), { status: 201 }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(createTraceFolder("My workflow")).resolves.toEqual(folder);
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/ge/trace-folders",
+    expect.objectContaining({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "My workflow" }),
+    }),
+  );
 });

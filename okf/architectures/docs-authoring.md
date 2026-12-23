@@ -204,21 +204,24 @@ does not start when the builder is off, when its credential is no longer availab
 when the conversation owner or credential owner is inactive, which the page shows.
 Its Agent traces section (`tasks-agent-traces`) explains that every role can upload
 to its own folders and that admins and devs can read only their own folders.
+It says how to create a workflow and follow its Setup panel, and `tasks-agent-traces-connected-p`
+(STA-1215) says a session's first send starts at the beginning of its transcript, that a clone
+naming your saved workflow sends to it too, and where `se workflow off` and `status` are explained.
 The folder instructions cover deletion of live runs, background file cleanup and the folders kept after account deletion.
 It also says what a group row and each status
 show, that live updates refresh folder groups when a group is uploaded or deleted, and how the
 group page plays the lead lane or a picked lane, shows a step's thinking and a call's whole input,
 and loads no image from the thinking, as Read a trial's Transcript row says of a transcript.
 Its upload paragraph (`tasks-agent-traces-upload-p`,
-2026-12-05, STA-284-DROP) documents the upload drop zone's Target folder (owned folders only,
-New folder… / New folder name, blank-name refusal), optional Trace label, Choose trace files /
+2026-12-05, STA-284-DROP) documents the upload drop zone's Target workflow (owned workflows only,
+New workflow… / New workflow name, blank-name refusal), optional Trace label, Choose trace files /
 Choose trace folder buttons, supported trace layouts, credential-filename, token-bearing
 path, and binary/non-UTF-8 refusal, pre-upload masking of known shapes and sensitive keys
 only (not env-value secrets), `/uploads` session flow with best-effort cancel on failure,
 live status updates, and the plain privacy notice that masking catches known secret
 shapes, not every secret or personal detail. It gives the group page's
 loading and no-lanes texts, says what stays under the alert and its Retry when a later read
-fails, and shows a `curl` request that creates a folder with an SE key (2026-12-04, STA-284).
+fails, and shows a `curl` request that creates a workflow with an SE key (2026-12-04, STA-284).
 Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains offline
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.

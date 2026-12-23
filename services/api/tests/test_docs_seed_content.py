@@ -15,6 +15,7 @@ from ge_api.schemas import (
     JobSubmitRequest,
     TrialTeamMemberRead,
 )
+from ge_api.services.api_keys import MAX_KEYS_PER_HOUR
 from ge_api.services.docs_content import walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.jobs import NO_STORED_ARCHIVE_REFUSAL
@@ -966,6 +967,15 @@ def test_tasks_guide_quotes_the_repository_link_as_the_page_and_api_say_it():
     ):
         assert words in source, f"the code no longer says {words!r}"
         assert words in text, f"the guide does not say {words!r}"
+
+
+def test_tasks_guide_says_the_hourly_key_limit():
+    """The page's Create key is refused past the limit, so the guide says it."""
+    text = _inline(_block("tasks", "tasks-agent-traces-p")["content"])
+    assert (
+        f"at most {MAX_KEYS_PER_HOUR} keys an hour, counting keys made in Settings"
+        in text
+    )
 
 
 def test_plugins_guide_names_the_open_code_review_traces_artifact():
