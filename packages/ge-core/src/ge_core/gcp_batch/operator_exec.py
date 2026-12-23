@@ -72,11 +72,9 @@ class OperatorLaunch:
         if isinstance(team, TeamRegrade):
             config["source_jobs"] = spec.harbor_job_config["source_jobs"]
         else:
-            config["agents"] = [
-                {"import_path": installed.agent}
-                if installed
-                else {"name": team.harness}
-            ]
+            # Harbor runs the import path; the live view knows the trial by its name.
+            entry = {"import_path": installed.agent} if installed else {}
+            config["agents"] = [{"name": team.harness, **entry}]
         return config
 
 

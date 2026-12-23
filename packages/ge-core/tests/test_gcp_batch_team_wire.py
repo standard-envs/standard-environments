@@ -844,7 +844,9 @@ async def test_installed_vm(
             )
         else:
             assert "marker-lead" in (inputs / "seats.json").read_text()
-            assert rendered["agents"] == [{"import_path": "example:Agent"}]
+            assert rendered["agents"] == [
+                {"name": "team-harness", "import_path": "example:Agent"}
+            ]
             assert (
                 json.loads((inputs / "request.json").read_text())["contract"]["seats"][
                     "worker"

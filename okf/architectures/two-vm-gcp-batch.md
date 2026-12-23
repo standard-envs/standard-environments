@@ -1525,8 +1525,11 @@ has a read-only root, a temporary `/tmp` and Docker logging disabled.
 
 Docker creates the container with `--pull=never`. The supervisor starts
 it by ID using `docker start --attach --interactive`. The operator reads
-the single-trial YAML on stdin. The supervisor forwards TERM and INT to
-the attached client and records the exit code. If the supervisor dies
+the single-trial YAML on stdin. For an agent phase, its one agent has the
+name `team-harness` and the installed import path. Harbor runs the import
+path, and the live view knows the trial by the name. The supervisor
+forwards TERM and INT to the attached client and records the exit code.
+If the supervisor dies
 without a receipt, the runner stops a surviving client group after matching
 the launch nonce and kernel process identity. The VM waits for submission
 and supervisor exit before removing the container and retiring its files.
