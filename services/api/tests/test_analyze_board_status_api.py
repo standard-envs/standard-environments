@@ -179,7 +179,7 @@ async def test_visible_setup_trial_denial_can_be_read_as_a_refusal(
         session, principal, members = check.args
         assert session is saved_setup.session
         assert principal == USER
-        assert [saved_setup.trial_id] in members.select().compile().params.values()
+        assert members == {saved_setup.trial_id}
     saved_setup.read_status.assert_not_awaited()
 
 
