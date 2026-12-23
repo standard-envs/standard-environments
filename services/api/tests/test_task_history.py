@@ -1,5 +1,7 @@
 """Check the evidence boundary using the two shapes written by RewardKit."""
 
+import pytest
+
 from ge_api.services.history_score import history_score
 from ge_cli_core.job_history import job_trials
 
@@ -473,3 +475,283 @@ async def test_run_list_rebuild_refreshes_imported_member_counts_once():
     assert "INSERT INTO score_refresh_queue" in sql
     assert "job_submissions.imported_history IS NOT NULL" in sql
     assert "task_run_returns" in sql
+
+
+def _stored(documents: dict[str, object]):
+    """One uploaded trial's manifest entries over a store that serves them by digest."""
+    import json
+    from unittest.mock import AsyncMock
+
+    from ge_core.layer_manifest import LayerEntry, digest_bytes
+
+    entries, blobs = [], {}
+    for path, document in documents.items():
+        raw = json.dumps(document).encode()
+        digest = digest_bytes(raw)
+        blobs[digest] = raw
+        entries.append(LayerEntry(f"jobs/j/t/{path}", digest, len(raw), mode=0o644))
+    storage = AsyncMock()
+    storage.get_prefix.side_effect = lambda key, _size: blobs[key]
+    return storage, entries
+
+
+def _trace(steps: int) -> dict:
+    """A seat's ATIF trace as team-harness writes it."""
+    return {
+        "schema_version": "ATIF-v1.7",
+        "agent": {"name": "claude-code", "version": "2.1.348", "model_name": "m"},
+        "steps": [],
+        "final_metrics": {"total_steps": steps},
+    }
+
+
+def _team_result() -> dict:
+    """A team `result.json` whose seat metadata holds no steps, tokens or cost."""
+    seat = {"cli": "claude", "model": "m", "exit": 0}
+    return {
+        "id": "8c4d4f0e-0000-4000-8000-000000000001",
+        "finished_at": "2026-12-23T01:00:00Z",
+        "agent_info": {"name": "team-harness", "version": "0.1.0"},
+        "agent_result": {
+            "metadata": {"team": {"seats": {"orchestrator": seat, "agent1": seat}}}
+        },
+    }
+
+
+_HUB_USAGE = {
+    "requests": 3,
+    "unpriced": 0,
+    "usd": 0.09,
+    "tokens": {
+        "input": 6,
+        "output": 541,
+        "cache_read": 52772,
+        "cache_write": 0,
+        "cache_write_1h": 9554,
+    },
+}
+
+
+_TEAM_FILES = {
+    "agent/hub/messages.json": [
+        {"n": 1, "from": "orchestrator", "to": ["agent1"], "text": "hi"},
+        {"n": 2, "from": "agent1", "to": ["orchestrator"], "text": "ack"},
+    ],
+    "agent/hub/usage.json": {
+        "total": _HUB_USAGE,
+        "agents": {"agent1": _HUB_USAGE},
+    },
+    "agent/orchestrator/trajectory.json": _trace(11),
+    "agent/agent1/trajectory.json": _trace(4),
+}
+
+
+async def test_imported_team_seats_come_from_the_uploaded_files():
+    """Seat figures a `result.json` does not carry are in the hub files and traces."""
+    from ge_api.services.task_history import read_attempt
+
+    storage, entries = _stored({"result.json": _team_result(), **_TEAM_FILES})
+    attempt = await read_attempt(storage, entries, "j", "t", ("t",))
+    seats = {m.seat_name: m for m in attempt.evidence.team_members}
+    assert attempt.evidence.team_evidence_authoritative
+    one = seats["agent1"]
+    assert (one.assignment_count, one.assigned, one.n_steps) == (1, True, 4)
+    assert (one.n_input_tokens, one.n_cache_tokens) == (62332, 52772)
+    assert (one.n_output_tokens, one.cost_usd) == (541, 0.09)
+    assert seats["orchestrator"].n_steps == 11
+    usage = attempt.evidence.team_usage
+    assert (usage.cost_usd, usage.requests, usage.unpriced_requests) == (0.09, 3, 0)
+
+
+async def test_team_export_without_a_result_reads_its_traces():
+    """A folder of seat traces alone still lists its seats."""
+    from ge_api.services.task_history import read_attempt
+
+    storage, entries = _stored(
+        {k: v for k, v in _TEAM_FILES.items() if k.endswith("trajectory.json")}
+    )
+    attempt = await read_attempt(storage, entries, "j", "t", ("t",))
+    assert attempt.evidence.team_evidence_authoritative
+    assert [(m.seat_name, m.n_steps) for m in attempt.evidence.team_members] == [
+        ("agent1", 4),
+        ("orchestrator", 11),
+    ]
+
+
+async def test_team_import_without_team_files_keeps_the_result_fallback():
+    """With no hub file or trace, ingest still reads the seats from `result.json`."""
+    from ge_api.services.task_history import read_attempt
+
+    storage, entries = _stored({"result.json": _team_result()})
+    attempt = await read_attempt(storage, entries, "j", "t", ("t",))
+    assert not attempt.evidence.team_evidence_authoritative
+
+
+@pytest.mark.parametrize(
+    "documents",
+    [
+        {
+            "result.json": _team_result(),
+            "lock.json": {
+                "source_trial": {
+                    "action": "regrade",
+                    "trial_id": "8c4d4f0e-0000-4000-8000-000000000002",
+                }
+            },
+        },
+        {"result.json": {"agent_info": {"name": "codex", "version": "1"}}},
+    ],
+    ids=["regrade", "single-agent"],
+)
+async def test_regrade_and_single_agent_imports_open_no_seat_file(documents):
+    """A regrade keeps no seat rows, and only a team run has seats to read."""
+    from ge_api.services.task_history import read_attempt
+
+    traces = {k: v for k, v in _TEAM_FILES.items() if k != "agent/hub/usage.json"}
+    storage, entries = _stored({**documents, **traces})
+    attempt = await read_attempt(storage, entries, "j", "t", ("t",))
+    unread = {e.digest for e in entries if e.path.removeprefix("jobs/j/t/") in traces}
+    assert not unread & {c.args[0] for c in storage.get_prefix.call_args_list}
+    assert attempt.evidence.team_members == ()
+    assert attempt.evidence.team_usage is None
+
+
+def _reimport(purged_at, *, authoritative=True):
+    """A second import of one stored run: its session, attempt and stored seat."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_api.db.tables import TrialTeamMember
+    from ge_api.services import task_history as history
+    from ge_core.harbor.team_evidence import TeamMemberEvidence
+
+    stored = TrialTeamMember(
+        seat_name="agent1",
+        lifecycle_status="completed",
+        n_steps=4,
+        cost_usd=0.1,
+    )
+    session = AsyncMock()
+    session.add = Mock()
+    session.get.return_value = SimpleNamespace(
+        submitted_by="one", imported_history={"fingerprint": "f"}, purged_at=purged_at
+    )
+    session.scalars.return_value = [stored]
+    evidence = history.replace(
+        history._TrialEvidence(),
+        team_evidence_authoritative=authoritative,
+        team_members=(
+            TeamMemberEvidence("agent1", observed_cli="claude", assignment_count=1),
+            TeamMemberEvidence("agent2", lifecycle_status="unknown", n_steps=7),
+        ),
+    )
+    meta = dict(source="s", parent=None, fingerprint="f")
+    return session, history.Attempt({}, evidence, meta, b""), stored
+
+
+async def _import_again(session, attempt):
+    """Run one attempt through `_project` as its owner."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.db.tables import Task
+    from ge_api.services import task_history as history
+    from ge_core.ports.identity import Principal, Role
+
+    return await history._project(
+        session,
+        AsyncMock(),
+        Principal(user_id="one", role=Role.CONTRIBUTOR),
+        Task(org="team", name="task", contributor_id="one"),
+        attempt,
+        None,
+    )
+
+
+async def test_a_repeated_import_fills_seats_and_keeps_stored_values():
+    """Importing again adds what the files hold and empties nothing already stored."""
+    session, attempt, stored = _reimport(None)
+    assert await _import_again(session, attempt) == "reused"
+    assert (stored.observed_cli, stored.assignment_count) == ("claude", 1)
+    assert (stored.lifecycle_status, stored.n_steps, stored.cost_usd) == (
+        "completed",
+        4,
+        0.1,
+    )
+    [added] = [c.args[0] for c in session.add.call_args_list]
+    assert (added.seat_name, added.lifecycle_status, added.n_steps) == (
+        "agent2",
+        "unknown",
+        7,
+    )
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "purged, authoritative",
+    [(True, True), (False, False)],
+    ids=["deleted-run", "no-team-evidence"],
+)
+async def test_a_repeated_import_writes_nothing(purged, authoritative):
+    """A deleted run is left alone, as is one whose files hold no team evidence."""
+    from datetime import UTC, datetime
+
+    session, attempt, _ = _reimport(
+        datetime.now(UTC) if purged else None, authoritative=authoritative
+    )
+    assert await _import_again(session, attempt) == "reused"
+    session.scalars.assert_not_awaited()
+    session.add.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "unpriced, total",
+    [(0, 0.5), (7, None)],
+    ids=["every-call-priced", "seven-unpriced"],
+)
+async def test_an_imported_team_cost_is_whole_only_when_every_call_is_priced(
+    monkeypatch, unpriced, total
+):
+    """Harbor's sum misses seats, so the hub's amount counts, whole or as known."""
+    from unittest.mock import AsyncMock
+    from uuid import UUID, uuid4
+
+    from test_team_ingest_and_rubrics import _direct_ingest_kwargs, _MockIngestSession
+
+    from ge_api.services import results
+    from ge_api.services.task_history import read_attempt
+    from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+
+    for name in ("_intern_agent", "_intern_model"):
+        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+    result = _team_result()
+    result["agent_result"]["cost_usd"] = 0.33
+    seats = {
+        "orchestrator": {"requests": 14, "usd": 0.5, "unpriced": 0},
+        "agent1": {"requests": 7, "usd": 0.0, "unpriced": unpriced},
+    }
+    usage = {"requests": 21, "usd": 0.5, "unpriced": unpriced}
+    storage, entries = _stored(
+        {
+            **_TEAM_FILES,
+            "result.json": result,
+            "agent/hub/usage.json": {"total": usage, "agents": seats},
+        }
+    )
+    attempt = await read_attempt(storage, entries, "j", "t", ("t",))
+    attempt.payload.update(id=str(uuid4()), task_name="team/task")
+    session = _MockIngestSession()
+    await results.ingest_trial_result(
+        session,
+        attempt.payload,
+        job_id=uuid4(),
+        _evidence=attempt.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    row = session.trials[UUID(attempt.payload["id"])]
+    assert row["cost_usd"] == total
+    if total is None:
+        assert row["harbor_payload"][RETAINED_METRICS_KEY]["known_cost_usd"] == 0.5

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -12,7 +13,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, Task, Trial
+from ge_api.db.tables import JobSubmission, Task, Trial, TrialTeamMember
 from ge_api.services.cli_run_import import (
     _one_trial_job_payload,
     _set_one_trial_stats,
@@ -21,11 +22,24 @@ from ge_api.services.cli_run_import import (
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.history_score import history_score
-from ge_api.services.results import _TrialCandidate, _TrialEvidence, ingest_job_result
+from ge_api.services.results import (
+    _is_team_payload,
+    _scrub_team_member_rows,
+    _TrialCandidate,
+    _TrialEvidence,
+    ingest_job_result,
+)
 from ge_api.services.runs import HARBOR_RUN_KIND
+from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES
 from ge_cli_core.job_history import job_trials
 from ge_cli_core.scrubber import scrub
+from ge_cli_core.team import SEAT_PATH
 from ge_core.bundle import task_reference
+from ge_core.harbor.team_evidence import (
+    TeamEvidence,
+    TeamMemberEvidence,
+    parse_team_evidence,
+)
 from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -36,6 +50,13 @@ from ge_core.layer_manifest import (
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import read_entry
+from ge_core.task_tree import ManifestTree
+
+#: The hub files `parse_team_evidence` reads beside each seat's trace.
+_HUB_FILES = frozenset(
+    f"agent/hub/{name}.json" for name in ("lifecycle", "usage", "messages")
+)
 
 
 def _tree(entries: Sequence[LayerEntry], prefix: str) -> list[LayerEntry]:
@@ -92,6 +113,27 @@ async def _document(storage: ObjectStorage, entry: LayerEntry | None) -> Any:
     return json.loads(raw)
 
 
+async def _team_evidence(
+    storage: ObjectStorage, trial: list[LayerEntry], result: dict[str, Any]
+) -> TeamEvidence:
+    """Parse a team trial's uploaded hub files and seat traces, as run ingest does."""
+    wanted = [
+        e
+        for e in trial
+        if e.digest
+        and (e.path in _HUB_FILES or SEAT_PATH.fullmatch(e.path))
+        # The parser skips a file over its own read bound, so none is fetched.
+        and (e.size or 0) <= MAX_INGEST_JSON_BYTES
+    ]
+    # Read together: the import holds its task lock while it waits.
+    read = await asyncio.gather(
+        *(read_entry(storage, e, cap=MAX_INGEST_JSON_BYTES) for e in wanted)
+    )
+    files = {e.path: data for e, data in zip(wanted, read, strict=True)}
+    root = ManifestTree(tuple(trial), files).root
+    return await asyncio.to_thread(parse_team_evidence, root, result)
+
+
 async def read_attempt(
     storage: ObjectStorage,
     entries: Sequence[LayerEntry],
@@ -101,7 +143,7 @@ async def read_attempt(
     *,
     lock: dict[str, Any] | None = None,
 ) -> Attempt:
-    """Read only result, lineage, usage and rubric metadata, leaving traces in CAS."""
+    """Read result, lineage, usage and rubric metadata, and a team run's seat files."""
     files = _tree(entries, f"jobs/{job}/")
     trial = _tree(files, f"{name}/")
     by_path = {e.path: e for e in trial if e.digest}
@@ -279,7 +321,36 @@ async def read_attempt(
         reward_details_present=bool(details),
         reward_errors=errors,
     )
+    # A regrade keeps no seat rows: it omits its execution's copied usage (ADR-0076).
+    if not parent and _is_team_payload(payload):
+        team = await _team_evidence(storage, trial, result)
+        evidence = replace(
+            evidence,
+            team_members=team.members,
+            team_usage=team.usage,
+            team_evidence_authoritative=team.has_artifact_evidence,
+        )
     return Attempt(payload, evidence, metadata, encode_layer_manifest(snapshot))
+
+
+async def _fill_team_seats(
+    session: AsyncSession, trial_id: UUID, members: Sequence[TeamMemberEvidence]
+) -> None:
+    """Add what an imported run's files hold to its seat rows, emptying nothing."""
+    stored = {
+        row.seat_name: row
+        for row in await session.scalars(
+            sa.select(TrialTeamMember).where(TrialTeamMember.trial_id == trial_id)
+        )
+    }
+    for row in _scrub_team_member_rows(trial_id, members, scrub=scrub):
+        seat = stored.get(row["seat_name"])
+        if seat is None:
+            session.add(TrialTeamMember(**row))
+            continue
+        for column, value in row.items():
+            if value not in (None, "unknown"):
+                setattr(seat, column, value)
 
 
 async def _project(
@@ -302,6 +373,9 @@ async def _project(
             return "conflicting"
         if revision and not saved.get("revision"):
             old.imported_history = {**saved, "revision": revision}
+        # Importing the same files again is how an older import gains its seats.
+        if old.purged_at is None and attempt.evidence.team_evidence_authoritative:
+            await _fill_team_seats(session, trial_id, attempt.evidence.team_members)
         return "reused"
     parent = _identity(owner, task, meta["parent"]) if meta["parent"] else None
     if parent:
