@@ -16,12 +16,14 @@ sources:
   - "services/api/tests/test_analyze_board_text.py"
   - "services/zero/src/queries.ts"
   - "web/src/components/analyze-board/board-model.ts"
+  - "web/src/components/analyze-board/board-sector-charts.ts"
 related:
   - "okf/adrs/adr-0061-public-analyze-boards.md"
   - "okf/architectures/analyze-board.md"
   - "okf/architectures/zero-display-sync.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1392"
+  - "https://linear.app/standard-environments/issue/STA-1506"
 ---
 
 # ADR-0089: Compact task values are stored beside an Analyze board's cells
@@ -30,7 +32,9 @@ links:
 
 Accepted on 2026-12-22 for [STA-1392](https://linear.app/standard-environments/issue/STA-1392),
 in three changes. The first stores the new parts, the second adds the Zero queries that
-read them, and the third has the page open from them.
+read them, and the third has the page open from them. Amended on 2026-12-23 for
+[STA-1506](https://linear.app/standard-environments/issue/STA-1506): decision 8 names one more
+card that asks, and decision 9 is new.
 
 ## Context
 
@@ -81,11 +85,21 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
    pairing whole, as `publicSelection` does.
 8. **The page asks for the later parts when a card that needs them comes within 1,300 px of
    the screen.** Those are the two By task cards, Tools called and the tasks under Where to look;
-   until then each shows one loading line. The distance is in pixels, not screen heights, so a
+   until then each shows one loading line. Since STA-1506 so is a ranking card on a board with
+   sectors, when the build stores no sector cells of its measure: its bars are drawn, and the line
+   stands where its sector chips go. The By task cards are in a closed fold, which asks once opened. The distance is in pixels, not screen heights, so a
    taller window asks no further ahead. A page that has drawn a board's values asks for the
    next build's at once, and keeps the old board on screen until they match. Later parts that
    are missing or do not match for 3 seconds send the page to the REST board, reported as a
    fallback with the reason `mismatch` when the digest was the cause.
+9. **The page works out a sector's figure the build does not store (STA-1506).** Time and speed
+   and Behaviour rank run groups on 21 measures with no stored sector cells. Each term's
+   `task_keys` are in the first view and each task's mean is in the values parts, so
+   `foldedAxis` takes the mean or median the registry's `config_aggregate` names. It works out a
+   term only where the values cover what the stored counts say, so a value kept from a reader
+   leaves no figure rather than a wrong one. A measure whose stored cells hold their aggregate,
+   and every figure over the whole board, is read as stored. A test on each side holds the two workings to one file,
+   `sector-folds.json`.
 
 No migration and no publication change: the parts table takes any part name, and its
 published columns are the same.
@@ -105,6 +119,12 @@ published columns are the same.
   against about 6.2 MB with values parts.
 - **One values part per measure.** One changed trial would rewrite every one of them, about
   2.56 MB more, where one group's part is about 160 KB.
+- **Store the other 21 measures' sector cells in the first view (STA-1506).** On a synthetic board of
+  RandomBench's size with every measure on every task, the board-wide part grows by 1,520,645 bytes of
+  JSON (299,187 with gzip), for figures most readers never pick. Boards already stored would need
+  a rebuild.
+- **Store them as one more later part (STA-1506).** 233,017 bytes packed (97,394 with gzip), beside values
+  parts that already hold what they are made of, and the same rebuild.
 - **Publish `analyze_board_cells` by row.** About 191,000 more replicated rows on a board of
   this size, and a publication change.
 
@@ -126,6 +146,9 @@ published columns are the same.
   1.0 to 1.5 s from one screen away to drawn (6 loads at a slower scroll), so a faster scroll, or a
   sector link that jumps to the card, can still show the line. A reader who stops up to 1,300 px
   short of a card loads the later parts without seeing it.
+- Working out a sector's figures (STA-1506) adds no byte to any part and rebuilds no board. In Node, on
+  that synthetic board, one measure over one axis took a median of 0.53 ms and at most 9.10 ms (840 runs).
+  All 9,408 worked-out cells had the build's own counts, and values within 8.7e-16 of its own, relatively.
 - The one-time rebuild withdraws each public board's shared answer until the worker grants it
   again, as every rebuild that changes a part does
   ([ADR-0061](adr-0061-public-analyze-boards.md)). The last key added to every board marked
