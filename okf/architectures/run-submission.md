@@ -4357,9 +4357,11 @@ are each built once per process and shape, and reused (STA-1242, 2026-12-23): `_
 is keyed on whether the viewer is an operator and whether there are group ids and job ids, the
 verdict one on operator alone. Both are built for a `BoundViewer`, which carries no account, and
 each read binds its own `viewer_id` and id arrays, so no reader's values stay in the process. A new
-input that changes either statement's SQL must join its key. The reason is garbage, not database
-time: one build of the sharing statement for a non-operator left about 31,000 objects only the
-garbage collector frees (local measurement), and full collections of 697 to 786 ms fell inside 6 of
+input that changes either statement's SQL must join its key. `viewer_statement` beside
+`BoundViewer` keeps any other statement the same way, keyed on its builder, the kind of viewer and
+flags; the trial access check and the Run scores freshness check use it (STA-868, 2026-12-23).
+The reason is garbage, not database time: one build of the sharing statement for a non-operator
+left about 31,000 objects only the garbage collector frees (local measurement), and full collections of 697 to 786 ms fell inside 6 of
 7 measured history reads. The Runs list reads
 this one shared Zero row for every reader, and for the submitter lays a REST read over their
 own withheld rows (STA-1516, 2026-12-23; both benchmark kinds, every lane).

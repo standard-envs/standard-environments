@@ -1227,6 +1227,9 @@ omissions proves that the page includes every qualifying trial in that group. Th
 rechecks changed groups and visible omissions under current access and settlement
 rules, using the full check for legacy or invalid coverage
 ([ADR-0058](../adrs/adr-0058-custom-benchmark-rounds-freshness.md)).
+The trial access check and that recheck are each built once per process and shape, and every
+read binds its own reader, benchmark, run and trial ids (STA-868, 2026-12-23): rebuilding them
+on every read left garbage whose collection stops every request.
 The graded trial ids stored with those rows are the ones the score statement
 aggregated, and the page names only the runs those rows show. A stored read keeps
 `scores_updating` on while a mark is held on the boards this read passes (every group

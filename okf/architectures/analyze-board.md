@@ -3241,7 +3241,11 @@ hashing it. With the set read through `job_submissions` (STA-946) they took 630-
 which `_any_inaccessible` and `readable_trial_sets` share (STA-1240), anchors its second-pass `shared_job` walk to the non-null `job_id`s of the remaining
 unplain trial ids via an aliased `Trial` subquery and `trial_visible_to_candidates`
 (`shared_job_exists` inside the enclosing `~EXISTS`), preserving the two-statement
-`trial_plainly_visible_to` split and identical authorization decisions.
+`trial_plainly_visible_to` split and identical authorization decisions. Since STA-868
+(2026-12-23) both statements are built once per process for each kind of viewer, operator or
+not (`viewer_statement` in `run_group_visibility.py`), and each check binds its own `viewer_id`
+and `trial_ids`, so a kept statement names no reader and no trial. A round snapshot takes its
+members from the round's own row, so its first statement is still built on each call.
 
 Measured on 2026-10-28 on the production copy over loopback, with Postgres 18.6
 (`wal_level=logical`), the real API and `zero-cache` 1.10 and a Node client: APEX's 1,926
