@@ -2,9 +2,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import { Fragment } from "react";
 
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { Chip } from "@/components/ui/chip";
+import { WorkflowCredentialField } from "@/components/workflow-credential-field";
 import { WorkflowRepository } from "@/components/workflow-repository";
 import { SettingRow, type SettingPlace } from "@/components/workflow-setting-field";
 import { fetchRefinementSettings, refinementKeys } from "@/data/refinement-client";
@@ -85,13 +87,15 @@ function LoopSettings({ folder, userId, lane, failed }: {
               {rows
                 .filter((setting) => !drawnElsewhere(setting.name, lane))
                 .map((setting) => (
-                  <SettingRow
-                    // A box half typed for one lane is not carried to another.
-                    key={`${lane ?? ""} ${setting.name}`}
-                    setting={setting}
-                    inherited={lane ? settings.data?.workflow.find((each) => each.name === setting.name) : undefined}
-                    place={place}
-                  />
+                  // A box half typed for one lane is not carried to another.
+                  <Fragment key={`${lane ?? ""} ${setting.name}`}>
+                    <SettingRow
+                      setting={setting}
+                      inherited={lane ? settings.data?.workflow.find((each) => each.name === setting.name) : undefined}
+                      place={place}
+                    />
+                    {setting.type === "agent" ? <WorkflowCredentialField agent={setting} place={place} /> : null}
+                  </Fragment>
                 ))}
             </div>
           </div>
