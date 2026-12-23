@@ -2,13 +2,12 @@
 type: adr
 title: "ADR-0042: Email on monthly organization spend"
 description: "The compute usage view rebuild records each organization's first threshold crossing and sends it to the platform owner through Cloud Monitoring."
-resource: "services/api/src/ge_api/services/compute_charges.py"
+resource: "infra/control-plane/dev/alerting.tf"
 status: stable
 tags: [adr, metering, billing, alerting]
 timestamp: "2026-12-13"
 sources:
   - "services/api/migrations/versions/20261213_compute_spend_alerts.py"
-  - "services/api/src/ge_api/services/compute_usage_stored.py"
   - "services/worker/src/ge_worker/settings.py"
   - "infra/control-plane/dev/alerting.tf"
 related:
@@ -20,6 +19,11 @@ links:
 ---
 
 # ADR-0042: Email on monthly organization spend
+
+Since STA-1061 slice 1.8 this repository has no compute usage rebuild and no consumer
+to run it, so a public-only build records no crossing and logs no warning. A build that
+charges registers its own, which works as described below. The table, the setting and the
+Cloud Monitoring alert stay here.
 
 The compute usage rebuild sums existing charges across people and kinds of work
 for each organization and billing month. A total above
@@ -41,5 +45,5 @@ repeat.
 The Cloud SQL usage consumer runs on the control worker with
 `GE_WORKER_USAGE_CLOSE_ENABLED`. A local control worker using shared Cloud SQL
 leaves the asks for that worker, since clearing an ask also consumes the
-opportunity to alert. Isolated Postgres workers still rebuild their views.
+opportunity to alert. Isolated Postgres workers of that build rebuild their own views.
 The feature reuses the existing close-driven wake and platform email channel.

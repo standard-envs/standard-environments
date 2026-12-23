@@ -1,0 +1,21 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:13:12.948522Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for compute usage, charges, stored views, launch gate and prepaid; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 corrected okf/architectures/live-events.md, which this note depends on, to say no worker here keeps the stored compute usage rows."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:13:15.102082Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for compute usage, charges, stored views, launch gate and prepaid; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 corrected okf/architectures/zero-display-sync.md, which this note depends on, to say no worker here keeps the stored compute usage rows."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T16:13:17.033284Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for compute usage, charges, stored views, launch gate and prepaid; none is mentioned. The rest of the note was not read."
+  details: "STA-1061 slice 1.8 corrected okf/architectures/zero-display-sync.md, which this note depends on, to say no worker here keeps the stored compute usage rows."

@@ -13,7 +13,6 @@ status: stable
 sources:
   - "packages/ge-core/src/ge_core/metering/charges.py"
   - "services/api/migrations/versions/20261208_compute_charges.py"
-  - "services/api/src/ge_api/services/compute_charges.py"
   - "services/zero/src/queries.ts"
 related:
   - "okf/adrs/adr-0090-sandboxes.md"
@@ -31,7 +30,7 @@ depends_on:
 
 ## Status
 
-Accepted. PR #3771 implements the tables, API and live sync. STA-701 adds Settings → Charges and the actual charge column on the owner’s Compute usage page. STA-931 ([ADR-0044](adr-0044-live-in-flight-charges.md)) adds server-computed live in-flight integer-cent reads without replicating rates, cost, or timestamps to browsers. Since STA-1061 slice 1.7 this repository has no `/charges` or `/organizations/{organization_id}/charges` route: the tables, the reads in `services/compute_charges.py` and the Zero queries stay, and a build that serves charges brings routes that keep the rules below.
+Accepted. PR #3771 implements the tables, API and live sync. STA-701 adds Settings → Charges and the actual charge column on the owner’s Compute usage page. STA-931 ([ADR-0044](adr-0044-live-in-flight-charges.md)) adds server-computed live in-flight integer-cent reads without replicating rates, cost, or timestamps to browsers. Since STA-1061 slice 1.7 this repository has no `/charges` or `/organizations/{organization_id}/charges` route: the tables and the Zero queries stay, and a build that serves charges brings routes that keep the rules below. Since slice 1.8 the service that wrote and read the charge rows is gone too, so nothing in this repository fills the tables.
 
 ## Date
 

@@ -442,8 +442,8 @@ class ComputeMonthClose(Base):
     closed_at: Mapped[datetime] = created_at()
 
 
-# Derived from the books, not part of them: the worker rewrites these rows whenever a
-# books insert asks (`services/compute_usage_stored.py`).
+# Derived from the books, not part of them: a build that keeps stored views rewrites
+# these rows whenever a books insert asks.
 
 
 class ComputeUsageAttemptNumbers(Base):

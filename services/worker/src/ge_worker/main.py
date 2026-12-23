@@ -759,7 +759,6 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
     from ge_api.services.campaign_follow_asks import campaign_follows
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
     from ge_api.services.comparison_asks import comparison_asks
-    from ge_api.services.compute_usage_stored import compute_usage_stored
     from ge_api.services.credential_display_deadlines import (
         credential_display_deadlines,
     )
@@ -896,23 +895,6 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     )
                 )
                 if "control" in queues
-                else None
-            )
-            usage = (
-                asyncio.create_task(
-                    compute_usage_stored(
-                        sessionmaker,
-                        stop,
-                        spend_alert_threshold_cents=(
-                            int(settings.spend_alert_usd * 100)
-                            if settings.usage_close_enabled
-                            else None
-                        ),
-                    )
-                )
-                if "control" in queues
-                and control.compute_usage_stored is None
-                and (settings.usage_close_enabled or not database.cloud_sql_instance)
                 else None
             )
             run_ends = (
@@ -1149,7 +1131,6 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     ("endpoint displays", endpoint_displays),
                     ("relay lapses", relay_lapse_checks),
                     ("agent verdicts", agent_verdicts),
-                    ("compute usage", usage),
                     ("run-end events", run_end_events),
                     ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),

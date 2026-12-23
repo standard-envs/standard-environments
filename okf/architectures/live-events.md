@@ -446,8 +446,9 @@ The owner's compute usage reads work the same way (migration `c7d2e5a19f43`,
 `okf/architectures/compute-usage-metering.md`): inserts on the books append to
 `compute_usage_number_asks`, `compute_usage_day_asks`, `compute_usage_month_asks` and
 `compute_usage_view_asks`, which send
-`queue:compute-usage`, and the worker's control consumer rewrites the stored rows. The
-consumer waits on that notice alone, drains what waits at start and after a reconnect, and
+`queue:compute-usage`, and the control worker of a build that registers the consumer rewrites
+the stored rows. This repository has no such consumer since STA-1061 slice 1.8, so in a
+public-only build the asks stay in their tables. The consumer waits on that notice alone, drains what waits at start and after a reconnect, and
 retries only a failed pass, on a backoff that doubles with no ceiling; a pass that finds another
 worker holding its rewrite lock counts as failed. No reconcile row wakes it
 (the `compute-usage-asks` row went on 2026-11-17, PR 35a): the next ask's own insert sends the
@@ -1066,7 +1067,7 @@ cannot drive a management write per flip while LiteLLM fails (the wait was alrea
 before the ceiling went). The single `remote-lane-reconcile` row runs `wake_gateway_sync_asks`
 (default every 5 minutes) as an isolated step, sending `queue:gateway-sync-reconcile` while any
 ask waits, and that ends it; a consumer with nothing failing wakes on either notice. There is no
-other timer. The listing, display and compute-usage consumers still end a failure wait on any
+other timer. The listing and display consumers, and a registered compute-usage one, still end a failure wait on any
 notice, as they did before, which is why the gateway sync wake ends its backoff.
 
 The same wake reaches `run_record_work` on control workers. A trace folder delete

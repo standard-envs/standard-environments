@@ -27,13 +27,11 @@ covers:
   - "services/api/migrations/versions/20261208_member_access_keys.py"
   - "services/api/migrations/versions/20261208_organization_runs.py"
   - "services/api/src/ge_api/routers/organizations.py"
-  - "services/api/src/ge_api/services/launch_gate.py"
   - "services/api/src/ge_api/services/launch_organization.py"
   - "services/api/src/ge_api/services/organization_access.py"
   - "services/api/src/ge_api/services/organizations.py"
   - "services/api/tests/test_drop_last_launch_organization_migration.py"
   - "services/api/tests/test_additional_gradings.py"
-  - "services/api/tests/test_launch_gate.py"
   - "services/api/tests/test_launch_gate_attribution_migration.py"
   - "services/api/tests/test_launch_organization.py"
   - "services/api/tests/test_member_access_keys_migration.py"
@@ -414,32 +412,31 @@ stay outside Zero.
 
 ## Prepaid launch gate (STA-950)
 
-Launches and downloads subject to [ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)
-call `admit_launch` in `services/launch_admission.py`. Since STA-1061 slice 1.6 the gate
-below runs only in a build that registers it as its `launch_admission` policy. A public-only
-build returns the organization the caller names or else `launch_organization(user_id)`, and
-refuses nothing for lack of credit, on every entry point in the table. The gate
-(`require_prepaid_launch_balance` in `services/launch_gate.py` is this repository's earlier
-copy, called only by its test) reads the payer organization's `charges_from`, plan and balance
-in one statement (`organizations` left-joined to `organization_billing`, no lock), keyed by
-the organization the caller names or else `launch_organization(user_id)`, and returns that
-organization, or the named one when it finds none. Every caller stores the returned
-organization on the row it writes, or passes it to the children of a fan-out, so a member
-who switches organizations mid-request is billed to the organization that was checked. An
-added judge maps each organization it read to the gate's answer (`checked_organizations` on
-`retry_grading_job`); the operator retry gates the organizations its replacements stored,
-which `retry_organization` resolved explicitly. Work that skips the gate keeps the
-organization it was admitted under (see Retries and reruns above).
+Launches and downloads subject to [ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md) call
+`admit_launch` in `services/launch_admission.py`. Since STA-1061 slice 1.6 the gate below
+runs only in a build that registers it as its `launch_admission` policy. A public-only build
+returns the organization the caller names or else `launch_organization(user_id)`, and
+refuses nothing for lack of credit, on every entry point in the table. Slice 1.8 removed
+this repository's earlier copy of the gate. The gate reads the payer organization's
+`charges_from`, plan and balance in one statement (`organizations` left-joined to
+`organization_billing`, no lock), keyed by the organization the caller names or else
+`launch_organization(user_id)`, and returns that organization, or the named one when it
+finds none. Every caller stores the returned organization on the row it writes, or passes it
+to the children of a fan-out, so a member who switches organizations mid-request is billed
+to the organization that was checked. An added judge maps each organization it read to the
+gate's answer (`checked_organizations` on `retry_grading_job`); the operator retry gates the
+organizations its replacements stored, which `retry_organization` resolved explicitly. Work
+that skips the gate keeps the organization it was admitted under (see Retries and reruns
+above).
 It refuses new work with `SpendRefused` when all three hold:
 
 - `charges_from` is set and not after now (the organization is enrolled);
 - its plan is `prepaid`;
 - `balance_cents` less the organization's running work is 0 or less.
 
-Running work is `in_flight_charges(organization_id=..., launched_from=charges_from)` from
-[compute usage metering](compute-usage-metering.md): the charge so far of its open attempts
-in `compute_usage_active` launched at or after `charges_from`, since the ledger debits no
-earlier one. Only an enrolled prepaid organization makes that second read.
+Running work ([compute usage metering](compute-usage-metering.md)) is the charge so far of
+its open attempts in `compute_usage_active` launched at or after `charges_from`, since the
+ledger debits no earlier one. Only an enrolled prepaid organization makes that second read.
 
 Anything else is allowed: no organization, no billing row, a later `charges_from`, any other
 plan, or 1 cent left after running work. The refusal says the organization has no prepaid credit left and that an
