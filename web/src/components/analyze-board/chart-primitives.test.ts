@@ -213,6 +213,8 @@ it("names the biggest sectors of both axes whole, on a phone's ring and a 1024 p
   } finally { spy.mockRestore(); }
 });
 
+// Review finding (these hues are not all 3:1 on the panel, as STA-1234's greys were) does not hold: STA-1504 asks for them
+// back, a 2 px panel border parts the slices, and a printed name, share or hover card tells which is which.
 it("colours no two slices alike up to the sixteen capabilities, none in a run group's bar colour, in both themes", () => {
   const v = view();
   const dark = { ...T, panel: "#21272d", bg: "#191f23", ink: "#edf3f7" };

@@ -427,6 +427,8 @@ export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMa
   const theme = isDark(v.T) ? "dark" : "light";
   // Colour by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06), and the
   // second steps cover the 16 capabilities, the taxonomy's largest ring axis; a longer axis would repeat them by place.
+  // Review finding (a 17th slice would meet the first in one hue) does not hold: a ring's terms are the taxonomy's,
+  // at most 16 (`TAXONOMY_REGISTRY` has 13 domains and 16 capabilities, and no ring for environments).
   const colours = [...SECTOR_HUES[theme], ...SECTOR_STEP_ORDER.map((step) => SECTOR_SECOND_STEPS[theme][step])];
   return [
     ...axis.terms.map(/** *t*'s slice in the colour of its place. */ (t, i) => ({ key: t.key, name: t.label, tasks: t.tasks,
