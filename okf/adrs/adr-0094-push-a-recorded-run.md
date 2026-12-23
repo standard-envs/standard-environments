@@ -37,9 +37,12 @@ run of a workflow and starts nothing.
 ## Decision
 
 1. **One deposit.** `se workflow push` sends each session as live batches to the workflow's
-   own routes, under the run, lane and seat names given, with the session ids its CLI's hooks
+   own routes, under the run and lane names given, with the session ids its CLI's hooks
    would give. The server's counters say how much it holds, so sending again stores nothing
-   twice, as long as the session is read the same way each time (4).
+   twice, as long as the session is read the same way each time (4). A seat that is given
+   names every session; with none, a traced session keeps the seat tracing saved. A Claude
+   Code sub-agent's log is read from beside its lead's: given with it, it is left to it,
+   and given without it, the push stops.
 2. **Only the end says a run is over.** The push ends the run with a plain end. The
    run-ended event of [ADR-0093](adr-0093-workflow-run-ended-event.md) goes only with
    `--run-ended`, also on a later push. Uploading alone starts nothing.
@@ -56,12 +59,17 @@ run of a workflow and starts nothing.
    push reads the session as tracing did: with that project's off periods, a parent before
    its sub-agents, and with what the hooks saved of which turns were private. It reads from
    the log's start, except after a repaired tracing history, where only tracing's saved
-   place says what was counted. A damaged history stops the push.
+   place says what was counted. A damaged history stops the push. Where the history has
+   off periods, a sub-agent goes only when the session that started it was sent in the
+   same push, since that one's turns bound it. Otherwise it is held back, named and not
+   counted, and if nothing else was sent the push ends with that as its error.
 
 ## Alternatives considered
 
 - **A second upload route for whole runs.** Two deposits would have to be kept the same.
 - **Start refinement from the upload.** A run half pushed would be refined.
+- **Send a sub-agent without its parent's log unbounded, or bounded by nothing.** Either
+  sends steps on a guess about when the parent was private.
 - **Always send the event.** A run pushed for reading would start a round nobody asked for.
 - **Stop when the server holds steps this push did not send.** A run live tracing began
   could then not be completed.

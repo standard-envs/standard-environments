@@ -740,3 +740,127 @@ def test_rollouts_in_two_day_folders_named_as_files_go_as_their_folder(
     server.__init__()
     assert _push_run(saved / ".codex", "--run", "old run").exit_code == 0
     assert server.sent == as_files
+
+
+@pytest.mark.parametrize("flags", [["--cli", "claude-code"], []])
+def test_a_sub_agents_log_given_beside_its_lead_is_left_to_the_lead(
+    saved, server, flags
+):
+    """A shell's `**/*.jsonl` names every log, and each session still goes once."""
+    claude = saved / ".claude"
+    workflows = (
+        claude / "projects" / "-repo" / LEAD / "subagents" / "workflows" / "wf_1"
+    )
+    _write(
+        workflows / "agent-wfa.jsonl",
+        _claude("user", "scan", "2026-12-20T09:00:03.000Z"),
+        _claude("assistant", "scanned", "2026-12-20T09:00:04.000Z"),
+    )
+    _write(workflows / "journal.jsonl", {"type": "started", "agentId": "wfa"})
+    logs = sorted(claude.rglob("*.jsonl"), reverse=True)  # sub-agents before their lead
+
+    result = _push_run(*logs, "--run", "old run", *flags)
+
+    assert result.exit_code == 0, result.output
+    assert server.steps == {
+        ("claude-code", LEAD): [1, 2],
+        ("claude-code", CHILD): [1, 2],
+        ("claude-code", "wfa"): [1, 2],
+    }
+
+
+@pytest.mark.parametrize("folder", [False, True])
+def test_a_sub_agents_log_given_without_its_lead_is_refused_by_name(
+    saved, server, folder
+):
+    """By itself it would go up as a second session, under another id."""
+    sub = next((saved / ".claude").rglob(f"agent-{CHILD}.jsonl")).resolve()
+
+    given = sub.parent if folder else sub
+    result = _push_run(given, "--run", "old run", "--cli", "claude-code")
+
+    assert result.exit_code == 1
+    assert str(sub) in result.output and f"{LEAD}.jsonl" in result.output
+    assert server.sent == [] and server.ends == []
+
+
+@pytest.mark.parametrize("named", [None, "builder"])
+def test_the_seat_tracing_saved_stays_unless_one_is_given(
+    saved, server, monkeypatch, named
+):
+    """Its first batch never arrived, so this push's makes the session and its seat."""
+    monkeypatch.setenv("SE_WORKFLOW_SEAT", "reviewer")
+    server.stores_left = 0
+    _hook(saved, monkeypatch, "Stop", LEAD, _lead(saved))
+    monkeypatch.delenv("SE_WORKFLOW_SEAT")
+    assert server.sent == []
+    server.stores_left = None
+    flags = ["--seat", named] if named else []
+
+    result = _push_run(saved / ".claude", "--run", "old run", *flags)
+
+    assert result.exit_code == 0, result.output
+    seats = {body["session"]: body["seat"] for body in server.sent}
+    assert seats == {LEAD: named or "reviewer", CHILD: named}
+
+
+def test_a_traced_log_with_no_step_is_not_said_to_have_been_private(
+    saved, server, monkeypatch
+):
+    """An empty log makes no run either, so the sentence holds for both."""
+    _off("2026-12-20T08:59:00+00:00", "2026-12-20T09:00:10+00:00")
+    log = _lead(saved)
+    (log.with_suffix("") / "subagents" / f"agent-{CHILD}.jsonl").unlink()
+    _write(log, {"type": "summary", "summary": "nothing yet", "leafUuid": "none"})
+    _hook(saved, monkeypatch, "SessionEnd", LEAD, log)
+
+    result = _push_run(log, "--run", "old run")
+
+    assert result.exit_code == 1
+    assert "the logs are empty, or it was said while tracing was off" in result.output
+
+
+@pytest.mark.parametrize("beside_another", [True, False])
+def test_a_sub_agent_without_its_traced_parents_log_is_held_back_and_named(
+    saved, server, monkeypatch, beside_another
+):
+    """No one can say which of its turns were private: none goes, or is counted."""
+    _off("2026-12-20T09:00:10+00:00", "2026-12-20T09:00:15+00:00")
+    log = _thread(saved, TRACED, None, (1, "lead"))
+    _hook(saved, monkeypatch, "Stop", TRACED, log, cli="codex")
+    given = [
+        _thread(saved, "kid", TRACED, (20, "kid")),
+        _thread(saved, "grand", "kid", (21, "grand")),
+    ]
+    if beside_another:
+        given.append(_thread(saved, "other", None, (22, "other")))
+    before = len(server.sent), len(server.ends)
+
+    result = _push_run(*given, "--run", "old run")
+
+    held = [line for line in result.output.splitlines() if "nothing of it" in line]
+    assert [line.split(" session ")[1].split()[0] for line in held] == ["kid", "grand"]
+    assert _texts(server, "kid") == [] and _texts(server, "grand") == []
+    if beside_another:
+        assert result.exit_code == 0, result.output
+        assert "Pushed 1 sessions" in result.output
+        assert _texts(server, "other") == ["other?", "other."]
+    else:
+        assert result.exit_code == 1 and "Pushed" not in result.output
+        assert (len(server.sent), len(server.ends)) == before
+
+
+def test_a_sub_agent_named_before_its_parent_is_still_bounded_by_it(
+    saved, server, monkeypatch
+):
+    """Two logs can begin at the same time: the parent is read first all the same."""
+    _off("2026-12-20T09:00:10+00:00", "2026-12-20T09:00:15+00:00")
+    log = _thread(saved, TRACED, None, (1, "lead"))
+    _hook(saved, monkeypatch, "Stop", TRACED, log, cli="codex")
+    kid = _thread(saved, "kid", TRACED, (1, "kid"))
+
+    result = _push_run(kid, log, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, "kid") == ["kid?", "kid."]
+    assert "nothing of it" not in result.output

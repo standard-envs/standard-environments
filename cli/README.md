@@ -381,13 +381,18 @@ in a connected project. It takes folders or log files laid out as each CLI write
 (`--cli` names the agent of a file copied elsewhere), keeps the date of the first step,
 sends files whole, also what was said while tracing was off, and ends the run. It sends
 the run-ended event only with `--run-ended`; running it again stores nothing twice.
+A Claude Code sub-agent's log goes with its lead's: give the lead's log or the folder
+that holds it, or the push stops and names the sub-agent's. Without `--seat`, a session
+traced here keeps the seat tracing saved.
 
 A session this computer traced into the same run, itself or a session above it, goes as
 tracing would send it instead, so what was said while tracing was off stays off. Where the
 session that started one is not among the files and was not traced here, that one is sent
-whole and the command names it. This computer does not know what another
-one traced: if tracing was off there, push its session under another run name, or steps
-can be lost and others sent twice.
+whole and the command names it. Where tracing has been off, a sub-agent of a session
+traced here needs the log of the session that started it: without it nothing of the
+sub-agent is sent, and the command names it. This computer does not know what another
+one traced: if tracing was off there, push its session under another run name, or
+steps can be lost and others sent twice.
 
 `se workflow off` stops tracing for this project for your user, even
 if a CLI settings file is broken. Tracing never sends work done while it is off;

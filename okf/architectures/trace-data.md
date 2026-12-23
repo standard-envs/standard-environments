@@ -1311,7 +1311,10 @@ for this workflow, lane and run of itself or the nearest session above it, by th
 pushed log names: it is read with that project's off periods, its own saved state copied into
 a staging folder, and each parent before its sub-agents (ADR-0094, decision 4). One with no
 such state goes whole, with no tracing-off period, and is named in the output when the way up
-leaves the pushed logs. Its batches carry `started_at`,
+leaves the pushed logs. Where that history has off periods, a sub-agent whose parent was not
+sent is held back and named. A Claude Code sub-agent's log is read only from beside its lead's,
+and one given without it stops the push. A seat left out keeps the one tracing saved.
+Its batches carry `started_at`,
 the first step time in them: only the batch
 that makes the run uses it, for the run's start and folder, and a time before 1970 or after the
 server's clock counts as the server's clock. The receipt's `new_run` marks that batch, and the

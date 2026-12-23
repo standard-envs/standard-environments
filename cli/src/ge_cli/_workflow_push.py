@@ -75,10 +75,20 @@ def _session_id(cli: str, path: Path, root: Path) -> str:
         raise _push.PushRefused(f"{path}: not a {cli} session log") from exc
 
 
+def _lead_of(file: Path) -> Path | None:
+    """The lead's log beside this one, if Claude Code keeps this one as its sub-agent's
+    or workflow's: `<lead>/subagents/`, or `workflows/wf_*/` below that."""
+    for folder in (file.parent, file.parent.parent.parent):
+        if folder.name == "subagents":
+            return folder.parent.with_name(f"{folder.parent.name}.jsonl")
+    return None
+
+
 def _found(paths: Iterable[Path], cli: str | None) -> dict[tuple[str, str], list]:
     """Each session's `(root, log)` pairs by CLI and session id, oldest log first."""
     found: dict[tuple[str, str], list[tuple[Path, Path]]] = {}
     seen: set[Path] = set()
+    listed: list[tuple[Path, Path, Path]] = []
     for given in paths:
         given = given.expanduser().resolve()
         if given.is_dir():
@@ -87,17 +97,27 @@ def _found(paths: Iterable[Path], cli: str | None) -> dict[tuple[str, str], list
             root, files = given.parent, [given]
         else:
             raise _push.PushRefused(f"{given}: no such file or folder")
-        for file in files:
-            agent = cli or _agent(file)
-            if agent is None and file == given:
-                raise _push.PushRefused(f"{given}: unknown layout; pass --cli")
-            # Claude's reader takes each lead's sub-agents from beside it.
-            sub = cli == "claude-code" and "subagents" in file.relative_to(root).parts
-            if agent is None or sub or file in seen:
+        listed += [(given, root, file) for file in files]
+    every = {file for _, _, file in listed}
+    for given, root, file in listed:
+        lead = _lead_of(file)
+        if lead and (cli or _agent(lead)) == "claude-code":
+            # Claude's reader takes these from beside their lead; alone, one would
+            # go up as a second session.
+            if lead in every:
                 continue
-            seen.add(file)
-            logs = found.setdefault((agent, _session_id(agent, file, root)), [])
-            logs.append((root, file))
+            raise _push.PushRefused(
+                f"{file}: a sub-agent's log. Give its lead's log, {lead.name}, or the "
+                "folder that holds it."
+            )
+        agent = cli or _agent(file)
+        if agent is None and file == given:
+            raise _push.PushRefused(f"{given}: unknown layout; pass --cli")
+        if agent is None or file in seen:
+            continue
+        seen.add(file)
+        logs = found.setdefault((agent, _session_id(agent, file, root)), [])
+        logs.append((root, file))
     for (agent, name), logs in found.items():
         # One root that holds all of a session's logs, however each one was named.
         root = Path(os.path.commonpath([root for root, _ in logs]))
@@ -148,6 +168,22 @@ def _histories(
     return histories, lost
 
 
+def _in_order(
+    starts: dict[tuple[str, str], datetime | None],
+    parents: dict[tuple[str, str], str | None],
+) -> list[tuple[str, str]]:
+    """Oldest first, so the run page lists the sessions as they began, but each one
+    after its parent, whose turns bound what of it may be sent."""
+    ordered: dict[tuple[str, str], None] = {}
+    for one in sorted(starts, key=lambda one: (not starts[one], starts[one] or 0)):
+        chain: list[tuple[str, str]] = []
+        while one in starts and one not in ordered and one not in chain:
+            chain.append(one)
+            one = (one[0], parents[one] or "")  # no session has an empty id
+        ordered.update(dict.fromkeys(reversed(chain)))
+    return list(ordered)
+
+
 def _group(
     logs: list,
     name: str,
@@ -164,7 +200,7 @@ def _group(
     def session(root: Path, file: Path, name: str) -> Session:
         """A session to send from its start."""
         path = staging / f"{uuid4().hex}.json"
-        row = dict(cli=cli, session=name, last_batch=0, last_step_id=0)
+        row = dict(cli=cli, session=name, seat=None, last_batch=0, last_step_id=0)
         row.update(Session.INITIAL_CURSOR)
         traced = saved(name)
         if traced:
@@ -219,9 +255,9 @@ def _send(
     workflow: str,
     run: dict[str, str],
     seat: str | None,
-) -> tuple[dict[str, int], list[bool], list[tuple[str, str]]]:
-    """Send every session and count them by CLI; a failed batch stops the push.
-    Also name the sessions of which nobody can say what tracing left out."""
+) -> tuple[dict[str, int], list[bool], list[tuple[str, str]], list[str]]:
+    """Send every session and count them by CLI; a failed batch stops the push. Also
+    name those sent whole that tracing may have bounded, and those it held back."""
     counts: dict[str, int] = {}
     made: list[bool] = []
     mask = _build_scrubber(login_key, key)
@@ -232,7 +268,8 @@ def _send(
         # project's last, and tracing-off periods apply only to sessions it traced.
         staging = Path(folder)
         periods = state.off_periods(staging)
-        names = dict(project=folder, seat=seat, **run)
+        # A seat nobody gave leaves the one tracing saved.
+        names = dict(project=folder, **run, **({} if seat is None else {"seat": seat}))
         targets = {
             cli: _Target(
                 client,
@@ -258,7 +295,11 @@ def _send(
         for one in found:
             group = read(one, targets[one[0]])
             starts[one] = _earliest(one[0], group)
-            parents[one] = group[0][0].row.get("parent_session")
+            # Antigravity's logs name no parent; what its hooks saved of them does.
+            kept = _saved(workflow, run, *one)
+            parents[one] = group[0][0].row.get("parent_session") or (
+                kept[1].get("parent_session") if kept else None
+            )
         # Over all logs at once: a session may list before the one that started it.
         histories, lost = _histories(parents, partial(_saved, workflow, run))
         traced = {}
@@ -274,13 +315,14 @@ def _send(
             for target in targets.values():
                 target.run["started_at"] = min(known).astimezone(UTC).isoformat()
         sent: dict[tuple[str, str], Session] = {}
-        # Oldest first, so the run page lists the sessions as they began.
-        for one in sorted(found, key=lambda one: (not starts[one], starts[one] or 0)):
+        held: list[str] = []
+        for one in _in_order(starts, parents):
             cli = one[0]
             if one in traced:
                 target = traced[one]
                 saved = partial(_saved, workflow, run, cli)
-                group = read(one, target, saved=saved, parent=parents[one])
+                parent = parents[one]
+                group = read(one, target, saved=saved, parent=parent)
             else:
                 target, group = targets[cli], read(one, targets[cli])
             # A parent's turns bound what tracing would show of its sub-agents.
@@ -288,7 +330,16 @@ def _send(
                 parent = session.row.get("parent_session")
                 above = sent.get((cli, parent)) if parent else None
                 if parent and target.periods.boundaries:
-                    carried = above.row.get("carried") if above else None
+                    if above is None:
+                        # Nothing says which of its turns were private.
+                        held.append(
+                            f"{cli} session {session.row['session']} was started, "
+                            "directly or further up, by a session that is not among "
+                            "these files, so nothing of it was sent. Push it with that "
+                            "session's log."
+                        )
+                        continue
+                    carried = above.row.get("carried")
                     session.parent_turns = (carried or {}).get("turns") or []
                 if target.cli.prepare_read is not None:
                     data = target.cli.prepare_read(
@@ -302,7 +353,9 @@ def _send(
                     raise _push.PushRefused(f"{session.file}: {exc}") from exc
                 sent[cli, session.row["session"]] = session
                 counts[cli] = counts.get(cli, 0) + 1
-    return counts, made, lost
+    if held and not counts:
+        raise _push.PushRefused("\n".join(held))
+    return counts, made, lost, held
 
 
 def push(
@@ -342,7 +395,7 @@ def push(
             raise _push.PushRefused("no session logs found")
         login_key = _push.load_login().key
         with _push.client() as client:
-            counts, made, lost = _send(
+            counts, made, lost, held = _send(
                 client, url, key, login_key, found, workflow_id, names, seat
             )
             event = {"type": "workflow.run.ended", "version": 1} if run_ended else {}
@@ -353,7 +406,8 @@ def push(
             )
         if response.status_code == 404 and not made:
             raise _push.PushRefused(
-                "nothing to send: it was said while tracing was off"
+                "nothing to send: the logs are empty, or it was said while tracing "
+                "was off"
             )
         if response.status_code != 200:
             raise _push.PushRefused(f"platform refused end ({response.status_code})")
@@ -363,6 +417,8 @@ def push(
         raise typer.Exit(1) from exc
     sent = ", ".join(f"{name} {count}" for name, count in counts.items())
     typer.echo(f"Pushed {sum(counts.values())} sessions to run {run}: {sent}")
+    for line in held:
+        typer.echo(line)
     for agent, name in lost:
         typer.echo(
             f"{agent} session {name} was started, directly or further up, by a session "
