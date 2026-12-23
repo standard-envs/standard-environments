@@ -168,3 +168,6 @@ The VM [supervises the attached operator](../architectures/two-vm-gcp-batch.md#h
 through a dedicated `LocalHarborRunner`. Keep the operator image, Docker
 socket and role files out of task and verifier containers. The trusted
 operator owns that isolation and the private Harbor integration.
+It builds the verifier on the VM's Docker daemon, so the VM first stages the
+approved verifier images there. The operator image does not contain `ge_core`,
+so `request.json` carries the judge CLI pins and update switches it applies.

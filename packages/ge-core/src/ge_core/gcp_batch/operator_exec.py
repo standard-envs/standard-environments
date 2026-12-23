@@ -22,6 +22,7 @@ from ge_core.harbor.evidence import LOCAL_EVIDENCE_SUBDIR, LOCAL_JOBS_SUBDIR
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.source_approval import image_digest
 from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
+from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.thread_work import joined
 
 if TYPE_CHECKING:
@@ -145,6 +146,19 @@ def _mount(source: Path, *, target: str | None = None, readonly: bool = False) -
     )
 
 
+def _judge_cli_env(judge: str) -> dict[str, str]:
+    """Hold a CLI judge to its pinned release. Unset pins are sent empty because the
+    operator's verifier replaces the Harbor step that would blank them."""
+    from harbor.verifier.verifier import JUDGE_PIN_ENV
+
+    # Review (pre-push), shown invalid: LITELLM_DROP_PARAMS is not missing here. The
+    # operator's verifier sets it itself on every judge's environment.
+    env = {**dict.fromkeys(sorted(JUDGE_PIN_ENV), ""), **judge_minimum_env(judge)}
+    for switch in UPDATE_OFF.values():
+        env.update(switch)
+    return env
+
+
 async def _create(
     work: Path,
     binding: TeamOperatorBinding,
@@ -171,6 +185,7 @@ async def _create(
         "image_id": image.image_id,
         "verifier_images": image.verifier_images,
         "extra_env": spec.extra_env,
+        "judge_cli_env": _judge_cli_env(spec.extra_env.get("REWARDKIT_JUDGE", "")),
     }
     write = LocalHarborRunner._write_private_file
     write(inputs / "request.json", json.dumps(request).encode())

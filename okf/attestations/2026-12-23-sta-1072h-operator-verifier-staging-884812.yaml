@@ -1,0 +1,39 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1072h-operator-verifier-staging"
+  at: "2026-12-23T01:30:41.978222Z"
+  kind: reread
+  status: pass
+  method: "Read the edited hosted team passages against run_phase, stage_images, operator_exec._create and _judge_cli_env, approved_team_images and Harbor's JUDGE_PIN_ENV. The other sections, the private operator and a live Batch run were not checked."
+  details: "The VM stages a hosted team's approved verifier images before the operator container; request.json gains judge_cli_env."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/sta-1072h-operator-verifier-staging"
+  at: "2026-12-23T01:30:41.978222Z"
+  kind: reread
+  status: pass
+  method: "Read the edited hosted team passages against run_phase, stage_images, operator_exec._create and _judge_cli_env, approved_team_images and Harbor's JUDGE_PIN_ENV. The other sections, the private operator and a live Batch run were not checked."
+  details: "The VM stages a hosted team's approved verifier images before the operator container; request.json gains judge_cli_env."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1072h-operator-verifier-staging"
+  at: "2026-12-23T01:30:41.978222Z"
+  kind: reread
+  status: pass
+  method: "Read the edited hosted team passages against run_phase, stage_images, operator_exec._create and _judge_cli_env, approved_team_images and Harbor's JUDGE_PIN_ENV. The other sections, the private operator and a live Batch run were not checked."
+  details: "The VM stages a hosted team's approved verifier images before the operator container; request.json gains judge_cli_env."
+- note: "okf/architectures/lane-contract.md"
+  by: "claude/sta-1072h-operator-verifier-staging"
+  at: "2026-12-23T01:30:44.524500Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for hosted team, operator_exec, stage_images, run_phase, daemon and source dependencies. lane-contract's hosted team section and worker-loop's image staging sentences still hold. The rest of the notes was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1072h-operator-verifier-staging"
+  at: "2026-12-23T01:30:44.524500Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for hosted team, operator_exec, stage_images, run_phase, daemon and source dependencies. lane-contract's hosted team section and worker-loop's image staging sentences still hold. The rest of the notes was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1072h-operator-verifier-staging"
+  at: "2026-12-23T01:30:47.070844Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for hosted team, operator_exec, stage_images, run_phase, source dependencies and daemon. Only daemon matched: Local Docker readiness and a systemd reload, neither changed here. The rest of the note was not read."
