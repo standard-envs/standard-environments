@@ -57,6 +57,8 @@ from ge_core.ports.identity import Principal, Role
 NETWORK, OTHER_NETWORK = UUID(int=71), UUID(int=72)
 PASSWORD, NETWORK_KEY = "made-up-password", "tskey-auth-made-up"
 PUBLIC = {"host": "db.example.com", "database": "evals", "login": "reader"}
+#: A DNS name of 253 characters, the most one can have (RFC 1035, 2.3.4).
+LONGEST = f"{'a' * 63}.{'b' * 63}.{'c' * 63}.{'d' * 57}.com"
 PRIVATE = PUBLIC | {"host": "box.tail1234.ts.net", "tailnet_id": str(NETWORK)}
 OF_JOB = f"/{FIRST}/database"
 #: Where libpq says it was, before its reason.
@@ -580,6 +582,7 @@ async def test_a_removed_connection_gives_up_its_password(world):
         {"host": "/tmp/socket"},
         {"host": "192.0.2.7"},
         {"host": "localhost"},
+        {"host": LONGEST.replace("d.com", "dd.com")},
         {"port": 0},
         {"port": "5432/../elsewhere"},
         {"password": ""},
@@ -595,6 +598,7 @@ async def test_a_removed_connection_gives_up_its_password(world):
         "a folder",
         "an address",
         "a local name",
+        "a longer name than DNS has",
         "no port",
         "a path as the port",
         "no password",
@@ -628,8 +632,8 @@ async def _refusal(world: World, fails: Exception, **changed: Any) -> str:
     return sentence
 
 
-async def test_saving_tells_nobody_which_ports_a_machine_has_open(world):
-    """A closed port, silence and a server that isn't Postgres read the same."""
+async def test_a_closed_a_silent_and_a_foreign_port_read_the_same(world):
+    """The words don't tell which of the three it was."""
     said = {await _refusal(world, end) for end in (CLOSED, SILENT, NOT_POSTGRES)}
 
     assert said == {workflow_databases.NO_ANSWER}
@@ -725,6 +729,28 @@ async def test_a_servers_own_ca_replaces_the_public_ones(world, tmp_path):
     assert world.tries[0]["authorities"] == own + "\n"
     assert world.saved()[0].ca_certificate == own + "\n"
     assert list((tmp_path / "data").iterdir()) == []
+
+
+async def test_the_longest_name_dns_has_is_taken(world):
+    """Its 253 characters are DNS's own limit and leave no real name out."""
+    assert len(LONGEST) == 253
+
+    assert (await world.save(host=LONGEST)).status_code == 200
+
+    assert world.asked == [LONGEST]
+
+
+async def test_a_certificate_cut_off_before_its_end_takes_no_other_with_it(world):
+    """A block ends before the next one begins. Were it to run on, a paste of beginnings
+    alone would be read again from each of them."""
+    bundle = Path(certifi.where()).read_text()
+    whole = bundle[bundle.index("-----BEGIN") :].split("-----END CERTIFICATE-----")[0]
+    whole += "-----END CERTIFICATE-----"
+
+    answer = await world.save(ca_certificate=f"{whole[:200]}\n{whole}\n")
+
+    assert answer.status_code == 200, answer.text
+    assert world.saved()[0].ca_certificate == whole + "\n"
 
 
 @pytest.mark.parametrize(

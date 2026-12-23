@@ -60,8 +60,12 @@ _NAT64 = IPv6Network("64:ff9b::/96")
 _ONE_NAME = re.compile(
     r"([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?", re.ASCII
 )
+#: DNS's own limit, not ours: 255 octets as sent (RFC 1035, 2.3.4), so 253 characters.
+_NAME_LENGTH = 253
+#: A block stops at the next BEGIN, or a text of BEGINs would be read again from each.
 _CERTIFICATE = re.compile(
-    r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.DOTALL
+    r"-----BEGIN CERTIFICATE-----(?:(?!-----BEGIN ).)+?-----END CERTIFICATE-----",
+    re.DOTALL,
 )
 #: How libpq writes a server's own error: its severity, in the server's language, then
 #: a colon and two spaces. The driver gives no SQLSTATE for a login that failed.
@@ -123,7 +127,7 @@ def _one_name(value: str) -> str:
     """*value* as one DNS name, or ValueError: libpq reads a comma as several hosts and
     a slash as a folder, and a certificate names no address in digits."""
     name = value.strip().lower().removesuffix(".")
-    if not _ONE_NAME.fullmatch(name):
+    if len(name) > _NAME_LENGTH or not _ONE_NAME.fullmatch(name):
         raise ValueError("enter the server's full name, such as db.example.com")
     return name
 
