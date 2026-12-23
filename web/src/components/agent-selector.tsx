@@ -27,7 +27,6 @@ import {
   catalogUnavailableReasonLabel,
   gatewayModelId,
   harnessOptionLabel,
-  listingDeadline,
   nativeRouteLabel,
   rosterWithListings,
   selfHostedCatalogFresh,
@@ -596,9 +595,11 @@ function publishedListing(record: ListingRecord, now: number): CredentialModelLi
 function listingExpiresAt(record: ListingRecord): number | undefined {
   if (record.rosterRecovered) return undefined;
   const { listing, loadedAt } = record;
-  if (!listing) return loadedAt + (record.retryAfterMs ?? LISTING_RETRY_MS);
-  const deadline = listingDeadline(listing);
-  return deadline !== undefined && deadline > loadedAt ? deadline : undefined;
+  const window = loadedAt + (record.retryAfterMs ?? LISTING_RETRY_MS);
+  if (!listing) return window;
+  if (listing.freshness !== "fresh" || listing.liveAccountCatalog === false) return undefined;
+  const deadline = listing.freshUntil ? Date.parse(listing.freshUntil) : Number.NaN;
+  return deadline > loadedAt ? deadline : undefined;
 }
 
 /** A locked target keeps its options: its fieldset blocks input, and this drops a default's effect. */

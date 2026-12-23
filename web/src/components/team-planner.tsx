@@ -1,20 +1,20 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { RunTargetSelection } from "@/contracts";
 import { useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
-import { listingDeadline } from "@/lib/harness-routing";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { JudgeControls, useJudgeSetup, useTargetPick } from "./run-setup";
 import { ownKeyRoute, routeLacksModelRefusal } from "./target-refusal";
-import { type KeyLists, TeamSeatPicker } from "./team-seat-picker";
+import { TeamSeatPicker } from "./team-seat-picker";
 import { TeamLaunch } from "./team-launch";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 
@@ -22,6 +22,8 @@ type Version = { id: string; title: string; version: number | string; tags?: rea
 type SeatRoster = ReturnType<typeof useTargetPick>;
 const input = "min-w-0 rounded border border-border bg-elev px-2 py-1 text-xs text-text";
 const caption = "font-mono text-[11px] text-muted";
+/** A seat is judged from its roster row alone, so the planner passes no key's own list. */
+const NO_KEY_LISTS = new Map<string, never>();
 
 /** Avoid any extra requests for ordinary tasks. The tag is a discovery hint only. */
 export function TeamSetup({ tasks, devUserId, children, source, onLaunchingChange }: {
@@ -50,28 +52,12 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const [rounds, setRounds] = useState("1");
   const [parallel, setParallel] = useState("1");
   const [launchLocked, setLaunchLocked] = useState(false);
-  // Review findings shown invalid: a list is held by key id until its deadline, so a pick copied to matching
-  // teams is judged too; one seat picker is mounted, reads uncached and stops on unmount: no older report.
-  const [keyLists, setKeyLists] = useState<KeyLists>(() => new Map());
-  /** Hold each key's list the seat pickers read, and drop one its picker no longer holds. */
-  const keepKeyLists = useCallback((read: KeyLists, gone: readonly string[]) => setKeyLists((held) => {
-    if (!gone.length && [...read].every(([id, list]) => held.get(id) === list)) return held;
-    const next = new Map([...held, ...read]);
-    for (const id of gone) next.delete(id);
-    return next;
-  }), []);
-  /** Drop each held list at its deadline, whether or not a picker still watches it. */
-  useEffect(() => {
-    const due = Math.min(...[...keyLists.values()].map((list) => listingDeadline(list) ?? Infinity));
-    if (due === Infinity) return;
-    const timer = setTimeout(() => setKeyLists((held) =>
-      new Map([...held].filter(([, list]) => (listingDeadline(list) ?? Infinity) > due))), due - Date.now());
-    return () => clearTimeout(timer);
-  }, [keyLists]);
+  // A sweep or Refresh models is heard with no picker open too: re-read the seats' rows.
+  useLiveSubjects([liveSubject.listings(user)], ["agents", user, "models"]);
   // One roster read judges every picked seat; the preview shows only a plan that matches the draft.
   const picks = useMemo(() => harnessPicks(draft), [draft]);
   const vault = useVault(user);
-  const seatRoster = useTargetPick(user, picks, keyLists, vault.resources.credentials);
+  const seatRoster = useTargetPick(user, picks, NO_KEY_LISTS, vault.resources.credentials);
   const query = (body: TeamRequest) => ({
     queryKey: ["team-plans", user, body],
     queryFn: ({ signal }: { signal: AbortSignal }) => preview(body, signal),
@@ -160,7 +146,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
         {refusal && <p role="status" className="text-warn">{refusal}</p>}
       </div>
       <Editor key={id} user={user} members={members} value={choices} change={update}
-        seatRoster={seatRoster} onKeyLists={keepKeyLists} />
+        seatRoster={seatRoster} />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
       <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
@@ -264,16 +250,15 @@ function SeatRefusal({ seatRoster: { roster, refusalFor }, pick }: {
   const pickRefusal = refusalFor([pick]);
   const row = cardRow(roster, pick);
   const route = row && ownKeyRoute(row, pick);
-  // A cut page proves no absence: "does not offer" waits until the key's own list has replaced it on the route.
-  const unproven = route?.catalog.truncated && !route.catalog.models
-    && pickRefusal === routeLacksModelRefusal(row!, pick);
+  // A cut page proves no absence, so "does not offer" is never said of one.
+  const unproven = route?.catalog.truncated && pickRefusal === routeLacksModelRefusal(row!, pick);
   return unproven || !pickRefusal ? null : <span className="mt-1 block break-words text-warn">{pickRefusal}</span>;
 }
 
 /** Keep the whole roster visible while editing just one member. */
-function Editor({ user, members, value, change, seatRoster, onKeyLists }: {
+function Editor({ user, members, value, change, seatRoster }: {
   user: string; members: Seat[]; value: Choices; change: (next: Choices) => void;
-  seatRoster: SeatRoster; onKeyLists: (read: KeyLists, gone: readonly string[]) => void;
+  seatRoster: SeatRoster;
 }) {
   const [selected, setSelected] = useState<string>();
   const active = members.find((member) => member.name === selected);
@@ -336,7 +321,7 @@ function Editor({ user, members, value, change, seatRoster, onKeyLists }: {
         <div className="break-all font-mono text-xs text-muted">Task default · {description(active)}</div>
         <TeamSeatPicker key={active.name} user={user} credentials={credentials} vaultError={Boolean(vault.error)}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
-          change={(pick) => edit(active.name, pick)} onKeyLists={onKeyLists} />
+          change={(pick) => edit(active.name, pick)} />
       </div>}
     </div>
   </>;

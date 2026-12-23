@@ -85,8 +85,11 @@ version and shows trial counts, estimated machine capacity and peak concurrency,
 and available per-token rates before anyone allocates a machine. It counts seats
 without an established stored rate as unpriced. Where ordinary Run setup would
 refuse a seat's harness pick, the web planner shows that message on the seat's row
-and preview line, and blocks neither preview nor submission. For a key whose
-roster list is cut, only a "does not offer" message waits for the key's own list.
+and preview line, and blocks neither preview nor submission. The message is judged
+from the roster row alone, never from the key's own list, so where the row cuts a
+list (an OpenRouter key with more than 200 models) no seat on any lane says the key
+does not offer the model. A team launch still refuses an unlisted model. The planner
+re-reads those rows when the viewer's model lists change.
 Benchmark contexts submit one run group per task with its reviewed seat choices.
 A ready lane must advertise team support; the standalone workbench remains
 preview-only.

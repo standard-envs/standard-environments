@@ -1,10 +1,3 @@
-- note: "okf/adrs/adr-0063-team-evaluations.md"
-  by: "claude/team-preview-lacks"
-  at: "2026-12-23T13:53:29.745400Z"
-  kind: reread
-  status: pass
-  method: "Read the whole note. Checked its web planner and web editor sentences, including the new ones, against team-planner.tsx, team-seat-picker.tsx, team-launch.tsx and team-plans-client.ts. The CLI, API, grading and persistence sentences were not checked against code."
-  details: "The web planner shows Run setup's refusal of a seat's harness pick on its row and preview line, blocking nothing (TEAM-PREVIEW-LACKS)."
 - note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
   by: "claude/team-preview-lacks"
   at: "2026-12-23T13:53:32.385174Z"
@@ -55,14 +48,8 @@
   method: "Dependency-only: named only because run-submission.md, which this note depends on, changed one sentence on the delisted-model lookup (team planner added, lookups in flight shared). Searched this note for delist, useDelistedTargetConfirmation, useTargetPick, no longer offered, team planner and team preview: no match. The note was not read."
 - note: "okf/adrs/adr-0063-team-evaluations.md"
   by: "claude/team-preview-lacks"
-  at: "2026-12-23T14:24:15.005628Z"
+  at: "2026-12-23T18:07:46.141955Z"
   kind: reread
   status: pass
-  method: "Reread the whole note after rewording its two sentences on seat refusals, and checked those two against team-planner.tsx (SeatRefusal, the seat row, the preview line, the Preview trials button) and team-launch.tsx (the Submit button). Its other sentences were not checked against code this time."
-  details: "Only a does-not-offer message waits for a cut key's own list; other refusals show at once (TEAM-PREVIEW-LACKS)."
-- note: "okf/architectures/harbor-harness-matrix.md"
-  by: "claude/team-preview-lacks"
-  at: "2026-12-23T16:14:23.412105Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named because agent-selector.tsx's listingExpiresAt now takes its deadline conditions from a new harness-routing.ts listingDeadline, unchanged. Searched the note for expir, deadline, fresh_until, freshUntil, listingExpiresAt, past its and stale; read the stored-list price-age passage (lines 172-180) and the STA-872 stored-list passage (lines 380-395). The rest was not read."
+  method: "Read the whole note. Checked its seat-message sentences against team-planner.tsx (NO_KEY_LISTS, SeatRefusal, the seat row, the preview line, useLiveSubjects, the Preview trials button), team-launch.tsx (the Submit button), agent_catalog_reads.py (the 200-model page, OpenRouter only), team_submission.py (_seat_binding) and provider_support.py (_team_catalog_model). Its other sentences were not checked against code."
+  details: "The web planner shows Run setup's refusal of a seat's harness pick, judged from the roster row alone, blocking nothing; a cut list is never called missing (TEAM-PREVIEW-LACKS)."
