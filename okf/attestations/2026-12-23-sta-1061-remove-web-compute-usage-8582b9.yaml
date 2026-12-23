@@ -1,0 +1,77 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-remove-web-compute-usage"
+  at: "2026-12-23T14:18:59.921891Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rewritten read-route and organization paragraphs, and the charge label, Charges and owner-read lines, after the edit; checked the nine routes in routers/compute_usage.py and charge_cents in schemas.py. The rest of the note was not re-read."
+  details: "STA-1061 slices 1.2 and 1.3: this repository no longer has the Compute usage page, its browser data files, clock, labels or Zero readers."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-remove-web-compute-usage"
+  at: "2026-12-23T14:19:01.330329Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Compute usage section after the edit against queries-extensions.ts (index, month, markups, both limit(1) probes, attempts) and VIEWS_VERSION = 6 in compute_usage_stored.py. The rest of the note was not re-read."
+  details: "STA-1061 slices 1.2 and 1.3: this repository no longer has the Compute usage page, its browser data files, clock, labels or Zero readers."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1061-remove-web-compute-usage"
+  at: "2026-12-23T14:19:02.832904Z"
+  kind: reread
+  status: pass
+  method: "Re-read the STA-65 paragraph after the edit against the regenerated web/rest-inventory.json: eight api-read rows and one write, all with empty files. The rest of the note was not re-read."
+  details: "STA-1061 slices 1.2 and 1.3: this repository no longer has the Compute usage page, its browser data files, clock, labels or Zero readers."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1061-remove-web-compute-usage"
+  at: "2026-12-23T14:19:04.468693Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph listing what test_docs_seed_content.py checks against the edited test, which no longer reads the page's files. The rest of the note was not re-read."
+  details: "STA-1061 slices 1.2 and 1.3: this repository no longer has the Compute usage page, its browser data files, clock, labels or Zero readers."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-remove-web-compute-usage"
+  at: "2026-12-23T14:19:06.127416Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentence against totals_by and the organization_id filter in routers/compute_usage.py. The rest of the note was not re-read."
+  details: "STA-1061 slices 1.2 and 1.3: this repository no longer has the Compute usage page, its browser data files, clock, labels or Zero readers."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-1061-remove-web-compute-usage"
+  at: "2026-12-23T14:19:07.560831Z"
+  kind: reread
+  status: pass
+  method: "Re-read the consequences line and the source list after the edit; the label file it named is gone. The rest of the record was not re-read."
+  details: "STA-1061 slices 1.2 and 1.3: this repository no longer has the Compute usage page, its browser data files, clock, labels or Zero readers."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/sta-1061-remove-web-compute-usage"
+  at: "2026-12-23T14:44:01.038981Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 120-158 after the edit against docs-context.test.tsx, whose drill-down case still sends the whole query, docs included, to router.replace, and docs-targets.ts, where only a comment changed. The rest of the note was not re-read."
+  details: "STA-1061 slices 1.2 and 1.3: this repository no longer has the Compute usage page, its browser data files, clock, labels or Zero readers."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-1061-remove-web-compute-usage"
+  at: "2026-12-23T14:44:03.001712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the only change in web/src/lib/docs-targets.ts is one comment line. Searched this note for docs-targets, DOCS_TARGETS, guide and compute usage: lines 19 (the source path) and 60 (the view binding), neither of which a comment changes. The note was not re-read."
+  details: "STA-1061 slices 1.2 and 1.3: this repository no longer has the Compute usage page, its browser data files, clock, labels or Zero readers."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-1061-remove-web-compute-usage"
+  at: "2026-12-23T14:44:05.032365Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the only change in test_harness_default_view.py is the file its comment names as an example. Searched this note for test_harness_default_view and bill_day: line 43, the source path. The note was not re-read."
+  details: "STA-1061 slices 1.2 and 1.3: this repository no longer has the Compute usage page, its browser data files, clock, labels or Zero readers."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1061-remove-web-compute-usage"
+  at: "2026-12-23T14:44:07.634858Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched this note for zero-display-sync, compute usage and clock: line 11 (the source) and line 184, a link to its Stored dataset rounds section, which is still there and unchanged. The note was not re-read."
+  details: "STA-1061 slices 1.2 and 1.3: this repository no longer has the Compute usage page, its browser data files, clock, labels or Zero readers."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1061-remove-web-compute-usage"
+  at: "2026-12-23T14:44:10.287806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched this note for zero-display-sync, compute usage and clock: lines 8 and 9, the source entry. The note was not re-read."
+  details: "STA-1061 slices 1.2 and 1.3: this repository no longer has the Compute usage page, its browser data files, clock, labels or Zero readers."

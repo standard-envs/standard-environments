@@ -4,7 +4,6 @@ import { useEffect } from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import type { Identity } from "@/contracts";
-import { computeUsageKeys } from "@/data/compute-usage-hooks";
 import { peopleKeys } from "@/data/people-keys";
 
 import { IdentityProvider } from "./identity";
@@ -33,10 +32,10 @@ function ClientProbe() {
   return null;
 }
 
-/** Read the month list through the Compute usage key, counting each fetch. */
+/** Read a month list, counting each fetch; a viewer change replaces the whole client, so any key shows it. */
 function MonthsProbe() {
   const months = useQuery({
-    queryKey: computeUsageKeys.months,
+    queryKey: ["months"],
     queryFn: /** Answer the next viewer after a remount. */ async () => {
       reads += 1;
       return reads === 1 ? OLD_MONTHS : NEW_MONTHS;

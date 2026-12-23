@@ -656,7 +656,7 @@ email requirement for `/organizations/invitations/{id}/accept` and `/decline`) a
 Launches are filed under the launcher's shared organization. Its members use its private tasks
 and benchmarks and see each other's runs
 ([ADR-0014](../adrs/adr-0014-private-means-organization.md)).
-Settings → Compute usage groups attempts by the organization stored on them, for the platform owner only
+The owner-only compute usage reads group attempts by the organization stored on them
 ([compute usage](compute-usage-metering.md)). An organization's owners can read what it is charged
 through the API and Zero, and plain members cannot
 ([charges](compute-usage-metering.md#what-accounts-are-charged-sta-65)). This repository has no charges page since STA-1061 slice 1.1. Per-user invoice line items are still to come.

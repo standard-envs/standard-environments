@@ -27,7 +27,6 @@ sources:
   - "services/api/src/ge_api/services/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage_projection.py"
   - "services/api/src/ge_api/services/compute_usage_stored.py"
-  - "web/src/lib/compute-feature-label.ts"
 related:
   - "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
@@ -111,5 +110,5 @@ the conversation ID as their `attempt` subject, and analysis reports use the tri
 ## Consequences
 
 - Sub-cent pulls never leak revenue and never overcharge; an enrolled organization's prepaid balance tracks exact accrued transfer charges within `< 1¢` in real time.
-- Existing `Settings → Charges` tables and Zero queries need zero schema changes; `computeFeatureLabel` displays `Task pulls`, `Harness pulls`, `MCP pulls`, `Artifact downloads`, and `VM transfer`.
+- Existing `Settings → Charges` tables and Zero queries need zero schema changes; a build that registers the Charges or Compute usage panel labels the features `Task pulls`, `Harness pulls`, `MCP pulls`, `Artifact downloads`, and `VM transfer`.
 - Batch VM measurements are covered by Transfer Metering PR 3.

@@ -96,17 +96,6 @@ covers:
   - "infra/control-plane/dev/tests/billing_export.tftest.hcl"
   - "infra/control-plane/dev/tests/billing_job.tftest.hcl"
   - "infra/control-plane/dev/tests/main_vm.tftest.hcl"
-  - "web/src/app/(app)/settings/compute-usage.tsx"
-  - "web/src/app/(app)/settings/compute-usage.test.tsx"
-  - "web/src/lib/compute-feature-label.ts"
-  - "web/src/lib/compute-feature-label.test.ts"
-  - "web/src/data/compute-usage-client.ts"
-  - "web/src/data/compute-usage-client.test.ts"
-  - "web/src/data/compute-usage-hooks.ts"
-  - "web/src/data/compute-usage-stored.ts"
-  - "web/src/data/compute-usage-stored.test.ts"
-  - "web/src/data/compute-usage-parity.test.tsx"
-  - "web/src/data/__fixtures__/compute-usage-parity.json"
 ---
 
 # Compute usage metering
@@ -496,24 +485,23 @@ against averages of $0.50 and $0.31, in the pass of 2026-11-13 00:30 UTC. Nothin
 ## The month close and the owner's page
 
 `POST /admin/compute-usage/months/{month}/close` (owner only, `deps.FreshOwner`: requires fresh OIDC `auth_time` within `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS`, 900 s default, else 403 `reauthentication_required`) refuses a month that has
-not ended on the bill day's calendar (the page offers no close until then; principal, Q13,
+not ended on the bill day's calendar (principal, Q13,
 2026-10-18) and a closed month before reading anything, reads Google's invoice total live (a failed read answers 502),
 then under the import lock, which every write of the pass also takes, reads that
 total again if a sync booked into the month meanwhile and writes one close row with the user, platform,
 always-on and unattributed lines, the restatements carried in from closed months, the
-cent-rounding residual, and the differences. Settings → Compute usage shows the same
+cent-rounding residual, and the differences. The read routes answer the same
 figures: months, lines with always-on by service, per-organization and per-user totals at the markup
 (each sum beside how many attempts are running, unpriced, pending or unmatched), the
 gap (margin at the markup on user-paid compute, less always-on, per cost basis), accuracy by lane
 (a lane whose attempts are billed per run reads pending until its bill matches), Cloud
-Run by day (`/months/{month}/cloud-run-days`), and a paged attempt drill-down where
-a missing number names its state instead of $0.00. The month list, month books, and each person's features and attempts come from the stored
-views below over Zero, and from these routes only when Zero is disabled or unavailable. A person reads as their saved name and role
-(`PersonName`), "Unnamed" if they saved none, and a dash while the names load or after the lookup fails. One page clock arms one one-shot timer at the next bill-day or known markup boundary. A REST-backed read rereads when that timer reaches a boundary, when a crossing kept while Zero was pending or authoritative reaches REST, and on mount when its cached result predates the latest boundary; it never reads on a schedule. A Zero-backed render uses the advanced clock and newly answered markup rows. `compute-usage-clock.test.tsx` covers the pending handoff, the crossing and mount rereads, and the REST bill-day and known-markup boundaries. It also holds the page to one armed boundary timer, a per-key in-flight read, and one queued reread per in-flight request. An empty `?month=`, `?organization=`, `?user=` or `?feature=` query parameter in the URL reads as absent (`useDrill`), so `?month=` selects the first listed month's books (or the empty month list) and marks its `page_load`. A `?month=` the list does not hold stays selected while the list loads and then falls back to the first listed month's books, leaving the URL unchanged.
+Run by day (`/months/{month}/cloud-run-days`), and one person's features and paged attempts.
+This repository has no Settings → Compute usage page since STA-1061 slices 1.2 and 1.3: a public-only
+build shows the platform owner no page for these figures, while the routes, the stored views below and
+their Zero queries stay. A build that registers the panel brings its own page and browser data files.
 
-Since 2026-12-07 (STA-65) the page lists the month by organization above People. An attempt counts
-under the organization stored on it, or under `platform` when it has none. Picking one sets
-`?organization=`, and People, features and attempts then show only that organization's attempts;
+Since 2026-12-07 (STA-65) a month is also split by organization. An attempt counts
+under the organization stored on it, or under `platform` when it has none.
 Lines, accuracy, Cloud Run by day and the close always cover all of them.
 `GET /months/{month}/organizations` lists them, and the users, features and attempts routes take an
 optional `organization_id`. All four are owner only, like the rest: an organization's own owners
@@ -556,7 +544,7 @@ run-compute line is dated in it, or an allocated amount is booked into it: the r
 (`month_lines`, `cloud_run_pools`, `_allocation_filters` and the attempts). A month holding only a
 Cloud Run pool dated in it, or only allocations booked into it, lists with no newest usage day
 while its row is stored, stale or only asked. A month whose only lines dated in it are of another
-service stays unlisted, since its page shows nothing. A month with booked lines and only an
+service stays unlisted, since its reads are empty. A month with booked lines and only an
 outstanding ask is listed too, including one whose current row was stored with no newest usage day
 (only allocations or a pool then): its asked month is read from the books until the pass stores it.
 
@@ -565,7 +553,7 @@ has only a stale row or an ask. A current row with no newest usage day held no b
 stored, so for it and for every live month the list reads only the pool and allocation rows, by
 the predicates `cloud_run_pools` and `_latest_runs` also use. It reads all three in one statement,
 so a pass that stores a month between two reads cannot hide it. The
-attempts drill-down shows a close only when the attempt's view already had it, so a close
+attempts read shows a close only when the attempt's view already had it, so a close
 committed between its two reads cannot sit beside a running outcome. A month's
 lines rank only the allocation runs booked into that month. So when a later run for the same day
 books into a later month, the earlier month's lines do not change, and its booked month is the
@@ -684,7 +672,7 @@ Charges continues to read the local usage books and wallet.
 
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
 unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them (`VIEWS_VERSION = 5` in STA-957 adds transfer charges and the owner-only `transfer` reconciliation summary; `VIEWS_VERSION = 6` in STA-993 recomputes stored owner month views after Cloud NAT processing classification, and the shared attempt projection version moves with it). Both leave out launches before
-`CHARGES_FROM` and attempts with no user. `sync_charges` also unions user-paid non-ingress `transfer_usage_events` grouped per `(month, organization_id, user_id, feature)` into `compute_charge_totals` and one `subject_kind='transfer_month'`, `subject_id=month` row in `compute_charges` (rounded half-up from exact summed `charge_micros`, exposing zero cost/markup/rate columns), and `months()` / `ask_for_stale_rows()` union `transfer_usage_events` bill months. `computeFeatureLabel` maps `task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, and `vm_transfer` to their display names.
+`CHARGES_FROM` and attempts with no user. `sync_charges` also unions user-paid non-ingress `transfer_usage_events` grouped per `(month, organization_id, user_id, feature)` into `compute_charge_totals` and one `subject_kind='transfer_month'`, `subject_id=month` row in `compute_charges` (rounded half-up from exact summed `charge_micros`, exposing zero cost/markup/rate columns), and `months()` / `ask_for_stale_rows()` union `transfer_usage_events` bill months.
 
 | Table | One row per | Holds |
 | --- | --- | --- |
@@ -707,7 +695,7 @@ The organization reads are for its current owners. REST answers 404 to someone n
 to a plain member and for a personal or the internal organization. Zero sends those viewers no
 rows, and takes an owner's rows away when they are removed.
 
-This repository has no Settings → Charges page since STA-1061 slice 1.1: a public-only build shows accounts no charges page, while the charge-only API reads and Zero queries above stay. `GET /charges/runs` answers a month's runs newest first, 50 per page (`PAGE_SIZE` in `routers/charges.py`), optionally narrowed to one person or feature. A running run can have a nonzero charge, and a charged run can be zero; launches before the cutoff are absent. Settings → Compute usage labels features with `computeFeatureLabel`, retaining unrecognized ids and using raw ids for filters.
+This repository has no Settings → Charges page since STA-1061 slice 1.1: a public-only build shows accounts no charges page, while the charge-only API reads and Zero queries above stay. `GET /charges/runs` answers a month's runs newest first, 50 per page (`PAGE_SIZE` in `routers/charges.py`), optionally narrowed to one person or feature. A running run can have a nonzero charge, and a charged run can be zero; launches before the cutoff are absent.
 
 The enabled worker sums those same charge totals by organization during the view
 rebuild. When the total exceeds `GE_WORKER_SPEND_ALERT_USD` (default $100), it
@@ -718,7 +706,7 @@ Cloud Monitoring email. See [ADR-0042](../adrs/adr-0042-monthly-organization-spe
 
 The platform owner's reads carry the same amounts: `charge_cents` on each attempt and
 `charged_cents` in each sum. They can differ from the amounts at the markup, which apply today's
-markup to every month. Settings → Compute usage shows the actual charge in Total charged and the Charged column of organization, person, feature and attempt tables. The prior allocated cost figure is labeled Cost allocated to people. Pre-v4 documents lack charge fields and display a dash, as do attempts with no charge.
+markup to every month. `charge_cents` is null on an attempt with no charge, and documents stored before version 4 hold no charge fields.
 
 ## Spend by user and organization in Google billing (#1796, STA-65)
 

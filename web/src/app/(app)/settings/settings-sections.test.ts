@@ -34,16 +34,11 @@ describe("settings sections", () => {
     expect(settingsSectionHref("profile")).toBe("/settings?section=profile");
   });
 
-  it("shows Compute usage to the owner alone, as its routes allow", () => {
-    const usage = SETTINGS_SECTIONS.find((section) => section.id === "compute-usage");
-    expect(usage).toMatchObject({ label: "Compute usage", audience: "owner" });
-    expect(sectionVisibleTo("owner", { isAdmin: true, isOwner: false, canWrite: true })).toBe(false);
-    expect(sectionVisibleTo("owner", { isAdmin: true, isOwner: true, canWrite: true })).toBe(true);
-  });
-
   it("shows Activity to the owner alone, as its route allows", () => {
     const activity = SETTINGS_SECTIONS.find((section) => section.id === "activity");
     expect(activity).toMatchObject({ label: "Activity", audience: "owner" });
+    expect(sectionVisibleTo("owner", { isAdmin: true, isOwner: false, canWrite: true })).toBe(false);
+    expect(sectionVisibleTo("owner", { isAdmin: true, isOwner: true, canWrite: true })).toBe(true);
   });
 
   it("shows Task orgs only to accounts that can write, since its routes need it", () => {
@@ -112,7 +107,7 @@ it("places extensions before a core tab in registration order and appends unposi
 it("keeps the remaining Settings order while core works without optional panels", () => {
   expect(SETTINGS_SECTIONS.map((section) => section.id)).toEqual([
     "profile", "credentials", "api-keys", "repositories",
-    "task-orgs", "dataset-imports", "failed-runs", "plugins", "compute-usage", "activity",
+    "task-orgs", "dataset-imports", "failed-runs", "plugins", "activity",
   ]);
   expect(composeSettingsSections([]).map((section) => section.id)).toEqual([
     "profile", "credentials", "api-keys", "repositories", "task-orgs",

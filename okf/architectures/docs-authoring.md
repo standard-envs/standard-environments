@@ -473,7 +473,7 @@ The Task format guide's `[environment] network_mode` row says an allowlisted age
 Its `[metadata.ge] host_kernel_min` row documents the strict `"MAJOR.MINOR"` floor (`"6.12"`), GCP Batch selection of the lowest configured kernel image `>=` that floor overriding any dataset boot image, syntax-only validation at publish (malformed values fail import), and admission/launch refusals when malformed or unmet.
 `test_docs_seed_content.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each
 payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
-reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usage-client.ts` draw, the Python
+reason and `NO_OWN_CREDENTIAL`), the Python
 floor, the words "checkout" and "clone" and the commands `uv sync` and `uv run se doctor` in the CLI's Set up (`se`
 and its alias `ge` are scripts in `cli/pyproject.toml` whose targets must each resolve to the fast dispatcher,
 with `doctor` a command of the app it loads), and both switch defaults against `plugin_launch`.
