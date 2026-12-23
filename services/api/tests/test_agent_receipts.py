@@ -61,7 +61,7 @@ def test_split_receipts_and_counted_receipt_sql_match_root_trial() -> None:
         == "CAST(e->>'receipt_trial_id' AS uuid) <> c.root_trial_id"
     )
     retried_sql = " ".join(analyze_queries.RETRIED.split())
-    assert f"AND {EARLIER_RECEIPT_TEXT})" in retried_sql
+    assert f"AND {EARLIER_RECEIPT_TEXT} UNION " in retried_sql
     assert "CROSS JOIN LATERAL jsonb_array_elements(" in retried_sql
     assert "CAST(e->>'receipt_trial_id' AS uuid) AS receipt" in retried_sql
 

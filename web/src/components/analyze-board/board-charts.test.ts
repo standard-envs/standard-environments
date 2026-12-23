@@ -145,12 +145,12 @@ it("draws reasoning tokens per round only for a run group that recorded them on 
     expect(c.list!(v, null)).toEqual(["reasoning_tokens"]);
     expect(c.thin!(v)).toEqual([["cached_tokens", "9 of 362 tasks"]]);
     const built = c.upright!(v, ask, wide);
-    // c1 did not retry, so Retries per round has no bar for it either.
+    // c1 did not retry, so Retries and relaunches per round has no bar for it either.
     if (c === card) expect(drawnBars(built).map(([id]) => id)).toEqual(["c1"]);
     else expect(built.empty).toMatch(/under half/);
     expect(built.thin).toEqual({ c0: "57 of 362 tasks" });
   }
-  // The only retries sit in rounds too thin to draw, so Retries per round would open on $0 bars alone.
+  // The only retries sit in rounds too thin to draw, so Retries and relaunches per round would open on $0 bars alone.
   expect(retries.show!(v, null)).toBe(false);
   // A lineup of thin run groups alone did record the measure, so the empty chart must not say otherwise.
   expect(card.upright!({ ...v, lineup: ["c0"] }, { ...ask, scope: "lineup" }, wide).empty).toMatch(/under half/);
@@ -843,14 +843,14 @@ it("ranks each run group's retried attempts for one round apart from its Per rou
   const built = card.upright!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, wide);
   // c1 retried nothing, so c0 stands alone as a figure: $0.60 on 2 of its 3 tasks, 20% on top of its $3.00 round.
   expect([built.figure!.config, built.figure!.values[0][1]]).toEqual(["c0", "$0.60"]);
-  expect(built.figure!.lines).toEqual(expect.arrayContaining([["Tasks with a retry", "2 of 3"], ["Added to it", "20.0%"]]));
-  expect([built.note, built.missing]).toEqual(["1 run group did not retry.", []]);
+  expect(built.figure!.lines).toEqual(expect.arrayContaining([["Tasks retried or relaunched", "2 of 3"], ["Added to it", "20.0%"]]));
+  expect([built.note, built.missing]).toEqual(["1 run group had no retry or relaunch.", []]);
   const none = usage();
   none.rounds[0] = { ...none.rounds[0], retried: 0, retried_tasks: 0 };
   expect(card.show!(patched({ usage: none }), null)).toBe(false);
 });
 
-it("shows Retries per round where the only retry recorded no usage, at $0 with its task named", () => {
+it("shows Retries and relaunches per round where the only retry recorded no usage, at $0 with its task named", () => {
   // As the API stores it for an earlier attempt whose agent started but recorded nothing.
   const bare = usage();
   bare.rounds = bare.rounds.map((r) => ({ ...r, retried: 0, retried_tasks: 0 }));
@@ -860,7 +860,7 @@ it("shows Retries per round where the only retry recorded no usage, at $0 with i
   expect(card.show!(v, null)).toBe(true);
   const built = card.upright!(v, { scope: "all", metric: bare.rounds[0].key, tau: "0.5" }, wide);
   expect(built.figure!.values[0][1]).toBe("$0");
-  expect(built.figure!.lines).toContainEqual(["Tasks with a retry", "1 of 3"]);
+  expect(built.figure!.lines).toContainEqual(["Tasks retried or relaunched", "1 of 3"]);
 });
 
 it("says a board stored before usage totals, or with retries inside them, is being rebuilt", () => {
@@ -1273,7 +1273,7 @@ it("says a tied rank is tied, and that its chance of first counts the ties", () 
 it("says one round sums the counted attempts and leaves retried ones to their own card", () => {
   expect(whatWhy(patched({}).m, "round_total").what).toMatch(/counted attempts/);
   expect(whatWhy(patched({}).m, "round_total").what).toMatch(/Retried attempts are left out/);
-  expect(whatWhy(patched({}).m, "retried_total").what).toMatch(/on top of Per round/);
+  expect(whatWhy(patched({}).m, "retried_total").what).toMatch(/by a retry or a new launch.*on top of Per round.*grading and account trouble/);
 });
 
 it("explains each chart in its own (i), not one of the measures it draws", () => {
@@ -1431,7 +1431,7 @@ it("divides the attempt-level agent failure rate by counted attempts only, as th
 
 it("counts every attempt in Trial outcomes and gives Failure signals the attempt-level rate beside the task average", () => {
   const v = patched({ outcomes: [...stored.outcomes, { config: "c0", outcome_class: "failed", fclass: "agent_error", no_answer: false, trials: 1, tasks: 1 }] });
-  expect(whatWhy(v.m, "trial_outcomes").what).toContain("including those a retry replaced");
+  expect(whatWhy(v.m, "trial_outcomes").what).toContain("including those a retry or a new launch replaced");
   expect(tooltipHtml(CARDS.find((c) => c.id === "r-fail")!.upright!(v, { scope: "all", metric: "agent_failure", tau: "0.5" }, wide).opt)).toContain("Attempt-level rate");
 });
 
@@ -2043,7 +2043,7 @@ it("says a one-group board needs a second group for Gap on shared tasks, not tha
 
 it("says none of these groups retried when the lineup holds only groups that did not", () => {
   const built = CARDS.find((c) => c.id === "c-retried")!.upright!({ ...patched({ usage: usage() }), lineup: ["c1"] }, { scope: "lineup", metric: "cost_usd", tau: "0.5" }, wide);
-  expect([built.empty, built.figure]).toEqual(["None of these run groups retried a task", undefined]);
+  expect([built.empty, built.figure]).toEqual(["None of these run groups had a retry or relaunch", undefined]);
 });
 
 it("opens By task on the task closest to each group's own median, among the tasks the most groups measured", () => {

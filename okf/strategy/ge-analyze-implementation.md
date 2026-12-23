@@ -1235,13 +1235,13 @@ lane. Only rules 5 and 6 enter a rate or a mean.
 
 1. `retried`: an attempt a later retry replaced (the board names it in `replaced`, or its
    run-group lineage row is no longer current), so a retried slot counts once, by its current
-   attempt.
+   attempt; and a failed attempt launched again as a new run (`relaunched`, STA-1518).
 2. `ungraded`: a row that reads `failed` in `status` with an empty `failure_class`, which is a
    trial with no recorded attempt failure that raised, has an errored reward (void), or is
    unscored in a failed job. The boards count it in no rate either.
 3. `system_failures`: `failure_class=system`.
 4. `grading_failures`: `failure_class=grader`, an attempt that failed while being graded or a
-   failed regrade. Each such regrade the board lists adds one, as in its Trial outcomes.
+   failed regrade. Each such regrade the board lists adds one; since STA-1518 its Trial outcomes count none.
 5. `runs` and `agent_failures`: `failure_class=agent`, as reward 0. The page leaves failed attempts
    out and the export counts an agent failure as 0, so the two mean rewards can differ;
    `agent_failures` gives the count. RandomBench's Fable 5.2 high read 0.688 on the page and 0.681 by the

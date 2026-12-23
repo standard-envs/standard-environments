@@ -236,8 +236,8 @@ export const CARDS: Card[] = [
 
   { sector: "cost", id: "c-round", scope: true, list: usageKeys, thin: thinUsage, info: "round_total", title: "Per round",
     upright: (v, c, fit) => roundTotals(v, c.metric, c.scope, fit) },
-  { sector: "cost", id: "c-retried", scope: true, list: usageKeys, thin: thinUsage, info: "retried_total", title: "Retries per round",
-    // Shown where any task had a retry, one that recorded no usage too: its bar is $0 and its tooltip
+  { sector: "cost", id: "c-retried", scope: true, list: usageKeys, thin: thinUsage, info: "retried_total", title: "Retries and relaunches per round",
+    // Shown where any task had a retry or relaunch, one that recorded no usage too: its bar is $0 and its tooltip
     // names the task (16 of 84 earlier attempts on production, 2026-11-02).
     show: (v) => usageKeys(v).some((k) => v.m.ids.some((id) => (v.m.round(k, id)?.retried_tasks ?? 0) > 0)),
     upright: (v, c, fit) => retriedTotals(v, c.metric, c.scope, fit) },

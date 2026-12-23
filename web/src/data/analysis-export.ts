@@ -300,7 +300,7 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
     statistics: {
       pass_line: options.passLine,
       method: "Rates leave out four kinds of attempt, each counted in its own summary column: system_failures (failure_class=system), grading_failures (failure_class=grader), "
-        + "ungraded (no grade, or status=failed with an empty failure_class) and retried (a later retry replaced it). agent_failures (failure_class=agent) stay in runs as reward 0. "
+        + "ungraded (no grade, or status=failed with an empty failure_class) and retried (a later retry or a new launch replaced it). agent_failures (failure_class=agent) stay in runs as reward 0. "
         + "A regraded run counts by the grade its board kept, and regrades counts every listed regrade, each of which is also in runs or in one of those four columns. "
         + "pass_rate_mean and reward_mean average each task's own mean over scored_tasks, the tasks with a counted run; in comparisons.csv pass_rate_delta and reward_delta average the difference over shared_tasks, the tasks both configurations have a counted run on. Every delta in comparisons.csv is candidate minus baseline. "
         + "The page leaves failed attempts out and this export counts an agent failure as reward 0, so the two can differ; agent_failures gives the count. "

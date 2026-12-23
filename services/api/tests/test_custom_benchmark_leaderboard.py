@@ -509,6 +509,7 @@ async def test_a_page_ranks_complete_configurations_and_lists_the_rest_apart(
         "short",
     ]
     assert seams.scored_over == [page.task_keys] == [list(exact(first, second))]
+    assert page.admitted_runs == {pool}
 
 
 async def test_a_board_with_no_runs_scores_nothing(seams: SimpleNamespace) -> None:

@@ -725,3 +725,37 @@ async def test_comparison_leaderboard_partitions_the_runs_it_read(
     assert page.partitions[0].label == f"Task v3 · revision set {REVISION}"
     assert page.ignore_task_versions is False
     assert page.benchmark_id == BENCH
+
+
+@pytest.mark.parametrize(
+    ("listed", "partitions", "admitted"),
+    [
+        (None, {RUN: LATER, EXTRA: LATER}, {RUN, EXTRA}),
+        ([RUN], {RUN: LATER, EXTRA: LATER}, {RUN}),
+        (None, {RUN: LATER, EXTRA: EARLY}, {RUN}),
+    ],
+)
+async def test_group_page_names_the_runs_its_list_and_partition_admit(
+    monkeypatch: object,
+    listed: list[UUID] | None,
+    partitions: dict[UUID, str],
+    admitted: set[UUID],
+) -> None:
+    """A run off the group's saved list, or in a sibling partition, is not one whose
+    failures its board may add (STA-1518)."""
+    _patch(monkeypatch)
+    answers = _answers(LATER)
+    answers["partitions"] = [
+        (name, [str(run) for run, held in partitions.items() if held == name], 1, 4)
+        for name in sorted(set(partitions.values()))
+    ]
+    page = await subject.group_page(
+        _session(answers),
+        PRINCIPAL,
+        _group("separate", run_group_ids=listed),
+        _source({str(run): (name, name) for run, name in partitions.items()}),
+        LATER,
+        5,
+        0,
+    )
+    assert page.admitted_runs == {str(run) for run in admitted}

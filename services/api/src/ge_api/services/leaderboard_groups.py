@@ -1528,4 +1528,14 @@ async def group_page(
         ignore_task_versions=group.task_versions == "combine",
         scores_updating=updating,
         scores_stale=stale,
-    ).with_scored([*ranked, *progress], task_keys)
+    ).with_scored(
+        [*ranked, *progress],
+        task_keys,
+        [
+            pool
+            for pool, (pid, _label) in partitions.items()
+            if pid == selected and (selected_runs is None or pool in selected_runs)
+        ]
+        if source.run_pools
+        else None,
+    )

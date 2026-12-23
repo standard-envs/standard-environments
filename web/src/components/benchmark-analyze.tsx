@@ -477,9 +477,9 @@ function modelFallbackReason(settings: { error: Error | null; data?: { groups: u
 }
 
 /** A board run group's counted trials as Export reads them, under its model row, with a custom board's run
-    and job and a mark on each a retry replaced; *computedAt* re-reads them after a recalculation. */
+    and job and a mark on each a retry or a new launch replaced; *computedAt* re-reads them after a recalculation. */
 function boardTrials(userId: string | null, c: BoardConfiguration, computedAt: string) {
-  const id = boardRowId(c), trialIds = [...(c.trial_ids ?? [])].sort(), replaced = new Set(c.replaced);
+  const id = boardRowId(c), trialIds = [...(c.trial_ids ?? [])].sort(), replaced = new Set([...(c.replaced ?? []), ...(c.relaunched ?? [])]);
   // Two groups of one model share every other field, so a model group's name keeps them apart.
   const comparison = { model: c.model, model_provider: c.provider, reasoning_effort: c.effort, harness: c.harness, harness_version: c.harness_version, ...(c.name ? { model_group: c.name } : {}) };
   // Review (2026-10-27), no board kind in the key: a custom and a public row alias only with one
