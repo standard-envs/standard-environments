@@ -50,10 +50,10 @@ class ComputeAccounting(Protocol):
     """Deployment policy for launch rates, markup, payer and close accounting."""
 
     async def launch_rates(
-        self, session: AsyncSession, shape: AttemptShape, started_at: datetime
+        self, session: AsyncSession, shape: AttemptShape, priced_at: datetime
     ) -> tuple[Decimal | None, Decimal | None]:
-        """Cost and marked-up charge in micro-dollars per second at launch;
-        `(None, None)` when the shape is unpriced."""
+        """Cost and marked-up charge in micro-dollars per second at the pricing
+        instant (`rates_at` or `started_at`); `(None, None)` when unpriced."""
         ...
 
     async def current_markup(self, session: AsyncSession, today: date) -> Markup | None:

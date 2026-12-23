@@ -58,7 +58,7 @@ class PriceCatalog(AuthorizedJsonClient):
         accept_sku: Callable[[str], bool] = prices_sku,
     ) -> None:
         """Query *services* (`{name: service_id}`) using ADC or *session*, keeping
-        SKUs *accept_sku* matches."""
+        SKUs *accept_sku* matches; stored rows also pass the worker's `prices_sku`."""
         super().__init__(
             scopes=SCOPES,
             error_type=PriceCatalogError,

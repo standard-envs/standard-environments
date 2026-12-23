@@ -322,10 +322,13 @@ async def test_record_launch_stores_fixed_cost_and_charge_rates() -> None:
 async def test_record_launch_prices_at_rates_at_and_keeps_started_at() -> None:
     """Rates come from `rates_at` when given, else `started_at`; the window starts at
     `started_at`."""
-    markup = ComputeMarkup(
-        markup_id=uuid4(), multiplier=Decimal("2.0"), effective_from=AUG
-    )
     later = date(2026, 11, 1)
+    markups = [
+        ComputeMarkup(markup_id=uuid4(), multiplier=Decimal("2.0"), effective_from=AUG),
+        ComputeMarkup(
+            markup_id=uuid4(), multiplier=Decimal("3.0"), effective_from=later
+        ),
+    ]
     prices = [
         *BASE_PRICES,
         _price_orm(
@@ -339,7 +342,7 @@ async def test_record_launch_prices_at_rates_at_and_keeps_started_at() -> None:
         ),
     ]
     started = datetime(2026, 11, 20, 18, 0, tzinfo=UTC)
-    session = _FakeSession(prices=prices, markup=markup)
+    session = _FakeSession(prices=prices, markups=markups)
     await record_launch(
         session,  # type: ignore[arg-type]
         _batch_launch(started_at=started, rates_at=LAUNCH_AT),
@@ -360,10 +363,11 @@ async def test_record_launch_prices_at_rates_at_and_keeps_started_at() -> None:
     assert old["cost_micros_per_second"] == Decimal("560")
     assert old["charge_micros_per_second"] == Decimal("1120")
     assert old["started_at"] == started
-    # 4 * $0.72/h + 16 * $0.072/h = 1120 µ$/s; 2x = 2240.
+    # 4 * $0.72/h + 16 * $0.072/h = 1120 µ$/s; the later markup is 3x = 3360.
     assert default["cost_micros_per_second"] == Decimal("1120")
-    assert default["charge_micros_per_second"] == Decimal("2240")
+    assert default["charge_micros_per_second"] == Decimal("3360")
     assert forward["cost_micros_per_second"] == Decimal("1120")
+    assert forward["charge_micros_per_second"] == Decimal("3360")
     assert forward["started_at"] == LAUNCH_AT
 
 

@@ -19,3 +19,10 @@
   status: pass
   method: "Read the full ADR now after editing metering.py; record_launch adds only an optional rates_at input and still fixes rates at launch, so terminal marks, recovery and close paths are unchanged."
   details: "Optional Launch.rates_at does not change usage recovery or the close transaction."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "pi/agent10-sta-1175-1"
+  at: "2026-12-23T07:26:13.951867Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages at 2026-12-23T07:26Z, plus price_catalog.py PriceCatalog.__init__, compute_accounting.py ComputeAccounting.launch_rates and metering.py record_launch's _launch_rates call after the last edit; other sections were not re-read."
+  details: "States that the worker sync keeps its own prices_sku filter, that the policy receives the pricing instant, and that write_estimates prices an attempt with no stored rate at started_at."
