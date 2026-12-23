@@ -1,0 +1,7 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1077-team-live-name"
+  at: "2026-12-23T15:04:17.629363Z"
+  kind: reread
+  status: pass
+  method: "Read the supervised-operator paragraph of Hosted team operator against OperatorLaunch.config, live/watcher.py _read_candidate and the pinned Harbor's AgentFactory. The rest of the note was not re-read."
+  details: "Says that the operator's agent has a name beside its import path, and which of the two Harbor and the live view use."

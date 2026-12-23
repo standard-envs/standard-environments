@@ -13,6 +13,8 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from harbor.models.job.config import JobConfig
+from harbor.models.trial.config import TaskConfig, TrialConfig
 from test_gcp_batch_team_wire import (
     JOB,
     _descriptor,
@@ -48,6 +50,7 @@ from ge_core.gcp_batch.runner import (
 )
 from ge_core.harbor.image_build import TaskImageBuilder
 from ge_core.harbor.image_sources import ImageSourceError
+from ge_core.live.watcher import TrialWatcher
 from ge_core.pinned_clis import pinned_cli
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.storage import ObjectStorage
@@ -652,6 +655,31 @@ async def test_recovery_reports_daemon_failure_and_retires_grants(
     with pytest.raises(RuntimeError, match="^operator rm failed$"):
         await recover_operator(tmp_path, JOB)
     assert not private.exists()
+
+
+@pytest.mark.parametrize("agent", ["example:Agent", None])
+def test_live_view_follows_the_trial(tmp_path: Path, agent: str | None) -> None:
+    """The live watcher knows the trial by the config Harbor writes for this launch."""
+    team = _descriptor()
+    installed = agent and InstalledTeamOperator(
+        contract_id=team.contract_id,
+        image=OPERATOR,
+        agent=agent,
+        environment="example:Environment",
+        verifier="example:Verifier",
+    )
+    binding = runner_images.TeamOperatorBinding(
+        team, RUNNER, OPERATOR, installed or None
+    )
+    launch = OperatorLaunch(JOB, tmp_path / "attach", tmp_path / "task", binding)
+    [given] = JobConfig.model_validate(launch.config(_spec())).agents
+    assert given.import_path == agent
+    trial = tmp_path / "jobs" / "task__trial"
+    trial.mkdir(parents=True)
+    written = TrialConfig(task=TaskConfig(path=launch.task), agent=given)
+    (trial / "config.json").write_text(written.model_dump_json(indent=4))
+    [stream] = TrialWatcher().watch_job(trial.parent, job_id=JOB)
+    assert (stream.state, stream.agent_name) == ("running", "team-harness")
 
 
 @pytest.mark.parametrize("case", ["owned", "replaced", "reused", "ordinary"])
