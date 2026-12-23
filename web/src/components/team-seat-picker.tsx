@@ -8,14 +8,14 @@ import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
 import type { Credential } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
-
-/** Each key's own model list, by key id. */
-export type KeyLists = ReadonlyMap<string, CredentialModelListing>;
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import { usePickerRoster } from "@/data/hooks";
 import type { SeatPick } from "@/data/team-plans-client";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { selectorVerdictsWithCatalog } from "@/lib/harness-routing";
+
+/** Each key's own model list, by key id. */
+export type KeyLists = ReadonlyMap<string, CredentialModelListing>;
 
 /** Offer one ordinary harness card or a credential for the authored command. */
 export function TeamSeatPicker({ user, credentials, vaultError, pick, change, onKeyLists }: {
