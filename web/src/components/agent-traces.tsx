@@ -64,10 +64,10 @@ function TracesSection({ count, action, children }: { count?: number; action?: R
 }
 
 /** The section's one key slot: free, held by a request, or holding a secret until it is copied.
- * `workflowId` is null while the request is creating the workflow itself. */
+ * `workflowId` is null for a new workflow's request; `newWorkflowId` names it once it exists. */
 type KeySlot =
   | { readonly step: "idle" }
-  | { readonly step: "creating"; readonly workflowId: string | null }
+  | { readonly step: "creating"; readonly workflowId: string | null; readonly newWorkflowId?: string }
   | { readonly step: "shown"; readonly secret: ShownWorkflowKey };
 
 /** The caller's own and shared workflows, re-read when one changes. */
@@ -148,8 +148,10 @@ export function AgentTraces() {
     }
     void queryClient.invalidateQueries({ queryKey: key });
     setCreatedWorkflow(workflow);
-    if (canWrite) await mintKey(workflow, workflow.name.trim().slice(0, MAX_KEY_LABEL_LENGTH) || "workflow", DEFAULT_KEY_DAYS);
-    else freeSlot();
+    if (canWrite) {
+      setSlot({ step: "creating", workflowId: null, newWorkflowId: workflow.folder_id });
+      await mintKey(workflow, workflow.name.trim().slice(0, MAX_KEY_LABEL_LENGTH) || "workflow", DEFAULT_KEY_DAYS);
+    } else freeSlot();
     return true;
   }
 
@@ -163,7 +165,7 @@ export function AgentTraces() {
         canWrite={canWrite}
         now={now}
         keyBusy={slot.step !== "idle"}
-        keyPending={slot.step === "creating" && slot.workflowId === workflowId}
+        keyPending={slot.step === "creating" && (slot.workflowId ?? slot.newWorkflowId) === workflowId}
         keyError={keyError?.workflowId === workflowId ? keyError.message : null}
         onCreateKey={async (label, days) => takeSlot(workflowId) && mintKey(workflow, label, days)}
         onClose={onClose}

@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1215-create-workflow"
+  at: "2026-12-23T20:27:25.031179Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md lines 736-780 against agent-traces.tsx and workflow-keys.tsx, docs-authoring.md lines 139-145 against the new cli.json blocks, and cli-pypi-release.md lines 100-110 against WORKFLOW_CLI_VERSION and its test. The rest of each note was not read."
+  details: "The new panel says Creating while a new workflow's first key is made; panel and guides say se auth asks for an API key and connect for the workflow's; the CLI guide opens with the setup steps; the pinned se version is 0.2.1."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1215-create-workflow"
+  at: "2026-12-23T20:27:25.031179Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md lines 736-780 against agent-traces.tsx and workflow-keys.tsx, docs-authoring.md lines 139-145 against the new cli.json blocks, and cli-pypi-release.md lines 100-110 against WORKFLOW_CLI_VERSION and its test. The rest of each note was not read."
+  details: "The new panel says Creating while a new workflow's first key is made; panel and guides say se auth asks for an API key and connect for the workflow's; the CLI guide opens with the setup steps; the pinned se version is 0.2.1."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "claude/sta-1215-create-workflow"
+  at: "2026-12-23T20:27:25.031179Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md lines 736-780 against agent-traces.tsx and workflow-keys.tsx, docs-authoring.md lines 139-145 against the new cli.json blocks, and cli-pypi-release.md lines 100-110 against WORKFLOW_CLI_VERSION and its test. The rest of each note was not read."
+  details: "The new panel says Creating while a new workflow's first key is made; panel and guides say se auth asks for an API key and connect for the workflow's; the CLI guide opens with the setup steps; the pinned se version is 0.2.1."

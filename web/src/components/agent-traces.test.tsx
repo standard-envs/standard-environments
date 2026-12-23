@@ -701,12 +701,14 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
   expect(terminal.textContent).toContain(`se auth --url ${expectedApi}`);
   expect(terminal.textContent).toContain(`se workflow connect ${created.folder_id}`);
   expect(within(panel).getByText(/1\. Paste this into Claude Code/)).toBeVisible();
-  expect(within(panel).getByText(/2\. Run these in your own terminal.*key in both/i)).toBeVisible();
+  expect(within(panel).getByText(/2\. Run these in your own terminal/)).toHaveTextContent(
+    "se auth asks for an API key (from Settings → API keys, or this workflow's key); se workflow connect asks for this workflow's key:",
+  );
 
   const prompt = within(panel).getByLabelText("Claude Code setup prompt");
   expect(Boolean(prompt.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   expect(prompt.textContent).toContain(`uv tool install standardenvs==${WORKFLOW_CLI_VERSION}`);
-  expect(WORKFLOW_CLI_VERSION).toBe("0.2.0");
+  expect(WORKFLOW_CLI_VERSION).toBe("0.2.1");
   expect(prompt.textContent).toContain("claude plugin marketplace add standard-envs/live-traces");
   expect(prompt.textContent).toContain("claude plugin install live-traces");
   expect(prompt.textContent).not.toContain("/plugin");
@@ -889,6 +891,31 @@ it("scrolls a new key's notice into view, since the row that asked can be far be
 
   const notice = await findKeyNotice("Refactors");
   expect(scrolled.mock.contexts).toEqual([notice]);
+});
+
+it("says Creating… in a new workflow's panel, and no other, while its first key is made", async () => {
+  const created = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000010", name: "My research" };
+  const key = held<CreatedApiKey>();
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  vi.spyOn(tracesApi, "createTraceFolder").mockResolvedValue(created);
+  const createKey = vi.spyOn(apiKeysApi, "createApiKey").mockReturnValue(key.promise);
+
+  renderSection();
+
+  const { row } = await openKeyForm("laptop");
+  await submitWorkflow("My research");
+  await waitFor(() => expect(createKey).toHaveBeenCalled());
+
+  const panel = screen.getAllByRole("region", { name: "Workflow setup" }).find((region) => !row.contains(region))!;
+  expect(within(panel).getByRole("button", { name: "Creating…" })).toBeDisabled();
+  expect(within(row).getByRole("button", { name: "Create key" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+  await act(async () => key.resolve(createdKey("ge-sk-abc.secret", { workflowId: created.folder_id })));
+
+  expect(await findKeyNotice("My research")).toBeVisible();
+  expect(within(panel).getByRole("button", { name: "Create key" })).toBeDisabled();
 });
 
 it("refuses a key from another panel while a workflow is being created", async () => {

@@ -802,12 +802,16 @@ accounts; others read "Only accounts that can write can create a key."), step 1 
 install standardenvs==<version>` from `WORKFLOW_CLI_VERSION`, `claude plugin
 marketplace add standard-envs/live-traces`, and `claude plugin install
 live-traces`, never containing or asking for the key), and step 2 terminal
-connect commands (derived from `window.location.origin` + `API_BASE_URL`) behind
+connect commands (derived from `window.location.origin` + `API_BASE_URL`, with a
+line saying `se auth` asks for an API key, from Settings → API keys or this
+workflow's, and `se workflow connect` asks for this workflow's) behind
 a `Setup` toggle; the panel opens automatically right after creation. Each copy
 button says "Copied", or "Copy failed" when the clipboard cannot be written.
 `AgentTraces` owns one key slot: idle, creating (a workflow, or a key for one
 workflow) or shown. The slot is taken before the first request, and `Create
-workflow` and `Create key` are disabled until it is idle again. The new secret
+workflow` and `Create key` are disabled until it is idle again. While a new
+workflow's first key is made, its name form and its panel both read "Creating…".
+The new secret
 is held in component state and drawn once in a notice at the top of the section,
 outside every panel, so closing a panel or losing a row to a 404 does not remove
 it; **I have copied it** does, and so does a reload or leaving the Workflows

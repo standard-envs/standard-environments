@@ -13,7 +13,7 @@ const COPIED_MS = 1500;
 export const DEFAULT_KEY_DAYS = 90;
 export const MAX_KEY_LABEL_LENGTH = 100;
 /** Pinned `standardenvs` version for `se workflow`; updated per `okf/runbooks/cli-pypi-release.md`. */
-export const WORKFLOW_CLI_VERSION = "0.2.0";
+export const WORKFLOW_CLI_VERSION = "0.2.1";
 
 /** A new key's secret, held in memory only until the owner has copied it. */
 export interface ShownWorkflowKey {
@@ -270,7 +270,7 @@ export function WorkflowSetupPanel({
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-mono text-[11px] text-muted">
-            2. Run these in your own terminal, inside your project. Enter the key in both:
+            2. Run these in your own terminal, inside your project. se auth asks for an API key (from Settings → API keys, or this workflow&apos;s key); se workflow connect asks for this workflow&apos;s key:
           </span>
           <CopyButton text={terminalCommands} label="Copy commands" />
         </div>
