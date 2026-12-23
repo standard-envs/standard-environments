@@ -701,8 +701,8 @@ record and not the service's (ADR-0092). The page reads
 `refinement:<id>`, which a saved or cleared choice queues, and draws
 no row where that read answers 404.
 
-A round's plan has its own page, `/tasks/workflows/{id}/rounds/{round}` (STA-1398), and
-an event log line whose result names a round links to it. The page reads `GET
+A round's plan has its own page, `/tasks/workflows/{id}/rounds/{round}` (STA-1398), which
+a round with a plan links to from its run on the workflow's page. The page reads `GET
 /refinement/workflows/{id}/rounds/{round}` under the read rules above and reads it again
 only on `refinement:<id>:<round>`. The owner's draft comment on a point is saved with
 `POST .../rounds/{round}/comments` `{item, text}`, under the buttons' rule of who may;
