@@ -4,11 +4,12 @@ and which renewed sign-in is saved."""
 from __future__ import annotations
 
 import ast
+import asyncio
 import base64
 import hashlib
 import json
 import tomllib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -37,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import deps
 from ge_api.db.tables import (
+    CredentialRenewal,
     PluginRunGatewayRoute,
     RefinementCredentialChoice,
     RefinementJob,
@@ -136,6 +138,8 @@ class OpenAI:
         self.fails: Exception | None = None
         #: What another request commits while the provider answers.
         self.meanwhile: Callable[[], None] | None = None
+        #: What another request does while the provider answers this one.
+        self.during: Callable[[], Awaitable[None]] | None = None
 
     async def exchange(self, _url: str, *, json_body: Any, **_: Any) -> dict[str, Any]:
         """Spend one refresh token; its replacement is named after it."""
@@ -144,6 +148,9 @@ class OpenAI:
         self.spent.append(spent)
         if self.meanwhile is not None:
             self.meanwhile()
+        if self.during is not None:
+            during, self.during = self.during, None
+            await during()
         if self.fails is not None:
             raise self.fails
         access = _access_token(f"{spent}-next", self.account, self.person)
@@ -193,6 +200,8 @@ class App:
         self.secrets = LocalFileSecretStore(folder)
         self.gateway, self.openai, self.github = Gateway(), OpenAI(), GitHub()
         self.refreshed: list[tuple[dict[UUID, str], float]] = []
+        #: Whether a request held a connection each time its sign-in was made to last.
+        self.held: list[bool] = []
         #: Whether the owner's account may still sign in.
         self.active = True
         #: The lane every job is admitted for.
@@ -354,6 +363,7 @@ def app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> App:
     async def refresh(_session: Any, _store: Any, owners: Any, *, run_seconds: float):
         """Note which sign-ins were made to last, and how long."""
         built.refreshed.append((dict(owners), run_seconds))
+        built.held.append(built.store.connected)
         return {}
 
     monkeypatch.setattr(
@@ -935,6 +945,8 @@ async def test_what_the_provider_does_not_renew_for_the_owner_is_not_saved(
     assert _code(await app.send_back(text)) == (status, refusal)
     assert saved.secret_ref == before
     assert await app.secrets.get(before) == _login("rt-1")
+    # The next ask is judged by itself, and waits for no claim of this one.
+    assert _code(await app.send_back(text)) == (status, refusal)
 
 
 async def test_a_file_the_cli_did_not_renew_is_left_alone(app: App) -> None:
@@ -945,6 +957,8 @@ async def test_a_file_the_cli_did_not_renew_is_left_alone(app: App) -> None:
     before = saved.secret_ref
     assert (await app.send_back(_login("rt-1", planted="yes"))).status_code == 204
     assert (saved.secret_ref, app.openai.spent) == (before, [])
+    # The one the CLI does renew later is taken at once.
+    assert (await app.send_back(_login("rt-2"))).status_code == 204
 
 
 async def test_a_saved_sign_in_that_names_no_account_is_not_replaced(app: App) -> None:
@@ -959,6 +973,12 @@ async def test_a_saved_sign_in_that_names_no_account_is_not_replaced(app: App) -
 def _signed_in_again(app: App) -> None:
     """The owner saved a new sign-in over the one the job holds."""
     app.store.of(UserCredential)[0].secret_ref = app.newer
+
+
+def _handed_newer(app: App) -> None:
+    """And the role asked for access again, so it holds the new one."""
+    _signed_in_again(app)
+    app.role().secret_ref = app.newer
 
 
 @pytest.mark.parametrize(
@@ -980,13 +1000,179 @@ async def test_what_ends_the_way_back_for_a_sign_in(
     await app.admit()
     await app.access()
     if during:
-        app.openai.meanwhile = lambda: change(app)
+        app.openai.meanwhile = lambda: app.store.lands(lambda: change(app))
     else:
         change(app)
     held = app.newer if change is _signed_in_again else saved.secret_ref
     assert _code(await app.send_back(_login("rt-2"))) == refusal
     assert saved.secret_ref == held
     assert app.openai.spent == (["rt-2"] if during else [])
+
+
+def _told_to_wait(response: httpx.Response) -> tuple[tuple[int, str], str | None]:
+    """A refusal's code, and the seconds after which to ask again."""
+    return _code(response), response.headers.get("retry-after")
+
+
+BUSY = (409, "sign_in_busy")
+
+
+async def test_no_connection_is_held_while_the_provider_answers(app: App) -> None:
+    """A slow provider would else take the pool away from every other request. A role's
+    start gives this request's own back; the renewal all launches share holds one."""
+    held: list[bool] = []
+    app.openai.meanwhile = lambda: held.append(app.store.connected)
+    await app.codex()
+    await app.admit()
+    assert (await app.access()).status_code == 200
+    assert (await app.send_back(_login("rt-2"))).status_code == 204
+    assert (app.held, held) == ([False], [False])
+
+
+async def test_two_that_send_a_sign_in_back_at_once_spend_its_token_once(
+    app: App,
+) -> None:
+    """A token spent twice can end every copy. The second hears how long the first may
+    take: the provider's 20 seconds, then 30 to get a connection for the answer."""
+    saved = await app.codex()
+    await app.admit()
+    await app.access()
+    await app.access("critic")
+    second: list[Any] = []
+
+    async def also() -> None:
+        """The same file for the same role, and for another one on this sign-in."""
+        for role in ("writer", "critic"):
+            second.append(_told_to_wait(await app.send_back(_login("rt-2"), role)))
+
+    app.openai.during = also
+    assert (await app.send_back(_login("rt-2"))).status_code == 204
+    assert second == [(BUSY, "50")] * 2
+    assert app.openai.spent == ["rt-2"]
+    kept = json.loads(await app.secrets.get(saved.secret_ref))
+    assert kept["tokens"]["refresh_token"] == "rt-2-next"
+    # Once it is saved, asking again is judged by what is saved now.
+    assert _code(await app.send_back(_login("rt-2"))) == (404, "no_sign_in")
+    again = await app.send_back(_login("rt-2"), "critic")
+    assert _code(again) == (409, "sign_in_replaced")
+
+
+async def test_a_renewal_whose_process_died_holds_the_next_one_off_for_its_time_only(
+    app: App,
+) -> None:
+    """Nothing can tell whether the provider was asked before the process died."""
+    await app.codex()
+    await app.admit()
+    await app.access()
+    app.openai.fails = asyncio.CancelledError()  # nothing after it runs either
+    with pytest.raises(asyncio.CancelledError):
+        await app.send_back(_login("rt-2"))
+    app.openai.fails = None
+    app.store.now = NOW + timedelta(seconds=48.5)
+    assert _told_to_wait(await app.send_back(_login("rt-2"))) == (BUSY, "2")
+    app.store.now = NOW + timedelta(seconds=50)
+    assert (await app.send_back(_login("rt-2"))).status_code == 204
+
+
+async def test_an_answer_that_comes_after_its_claim_was_replaced_is_not_saved(
+    app: App,
+) -> None:
+    """A process that stood still past its time finds that another took over."""
+    saved = await app.codex()
+    await app.admit()
+    await app.access()
+    before = saved.secret_ref
+
+    async def takes_over() -> None:
+        """Another ask, after the first one's time, still under way."""
+        app.store.now = NOW + timedelta(seconds=50)
+        app.store.lands(
+            lambda: setattr(app.store.of(CredentialRenewal)[0], "claim_id", uuid4())
+        )
+        app.store.of(CredentialRenewal)[0].ends_at = NOW + timedelta(seconds=100)
+        await app.store.commit()
+
+    app.openai.during = takes_over
+    assert _told_to_wait(await app.send_back(_login("rt-2"))) == (BUSY, "50")
+    assert saved.secret_ref == before
+    # The other one's claim is not this one's to end.
+    assert _told_to_wait(await app.send_back(_login("rt-2"))) == (BUSY, "50")
+    assert app.openai.spent == ["rt-2"]
+
+
+@pytest.mark.parametrize("claimed", [True, False])
+async def test_a_slow_read_of_the_saved_sign_in_takes_no_time_from_the_claim(
+    app: App, claimed: bool
+) -> None:
+    """The claim's time is the provider's and the save's. A role that was handed a newer
+    sign-in during the read does not have it renewed from the old file."""
+    await app.codex()
+    app.newer = await app.secrets.put(_login("rt-new"))
+    await app.admit()
+    await app.access()
+    read = app.secrets.get
+
+    async def slow(ref: str) -> str:
+        """Ten seconds, in which the role may be handed the owner's newer sign-in."""
+        app.store.now += timedelta(seconds=10)
+        if not claimed:
+            app.store.lands(lambda: _handed_newer(app))
+        return await read(ref)
+
+    left: list[timedelta] = []
+    app.openai.meanwhile = lambda: left.append(
+        app.store.of(CredentialRenewal)[0].ends_at - app.store.now
+    )
+    app.secrets.get = slow
+    answer = await app.send_back(_login("rt-2"))
+    if claimed:
+        assert (answer.status_code, left) == (204, [timedelta(seconds=50)])
+    else:
+        assert (_code(answer), app.openai.spent) == ((409, "sign_in_replaced"), [])
+
+
+async def test_an_answer_whose_claim_is_gone_hears_what_ended_it(app: App) -> None:
+    """Another ask took over and saved, so there is nothing left to come back for."""
+    await app.codex()
+    await app.admit()
+    await app.access()
+
+    def saved_by_another() -> None:
+        """What the other one's commit leaves."""
+        app.store.rows.remove(app.store.of(CredentialRenewal)[0])
+        app.store.of(RefinementJobRole)[0].secret_ref = None
+
+    app.openai.meanwhile = lambda: app.store.lands(saved_by_another)
+    answer = _told_to_wait(await app.send_back(_login("rt-2")))
+    assert answer == ((404, "no_sign_in"), None)
+
+
+async def test_an_answer_has_its_claim_before_it_waits_for_the_job(app: App) -> None:
+    """The job's row can be held past the claim's time. Another ask would then take the
+    claim over, and the only token that still works would be thrown away."""
+    saved = await app.codex()
+    await app.admit()
+    await app.access()
+    left: list[int] = []
+    app.store.meanwhile = lambda: left.append(len(app.store.of(CredentialRenewal)))
+    assert (await app.send_back(_login("rt-2"))).status_code == 204
+    assert left == [0]
+    kept = json.loads(await app.secrets.get(saved.secret_ref))
+    assert kept["tokens"]["refresh_token"] == "rt-2-next"
+
+
+async def test_a_sign_in_that_a_launch_is_renewing_is_not_renewed_again(
+    app: App,
+) -> None:
+    """A launch holds the lock every refresh takes and writes no claim; the job is told
+    to come back, and no request waits for the launch with a connection."""
+    saved = await app.codex()
+    await app.admit()
+    await app.access()
+    app.store.launch_renews = True
+    assert _told_to_wait(await app.send_back(_login("rt-2"))) == (BUSY, "50")
+    assert app.openai.spent == []
+    assert app.store.tried == [f"ge:credential-refresh:{saved.credential_id}"]
 
 
 async def test_a_role_without_a_sign_in_can_send_none_back(app: App) -> None:

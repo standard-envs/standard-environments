@@ -1,0 +1,77 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T15:18:53.725928Z"
+  kind: reread
+  status: pass
+  method: "Read decision 11 and the consequence on a dying machine against keep_sign_in, claim_renewal, renewal_left, end_renewal and RENEWAL_CLAIM, and the refusal's Retry-After in internal_refinement.py and the relay. The other decisions were not re-read."
+  details: "STA-1475: a sign-in's renewal is claimed in credential_renewals, and no connection is held while OpenAI answers."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T15:18:55.386894Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 against _stage_credential_refresh and its callers that catch OAuthRefreshUnavailable: _preflight_refresh_batch, plugin_runs.py, credential_usage.py and cli_model_listing.py. The other decisions were not re-read."
+  details: "STA-1475: a launch that would refresh a sign-in while a refinement job's request renews it is told what an outage tells it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T15:18:57.054583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for credential_renewals, renewal, renews, refresh lock, advisory, OAuthRefreshUnavailable, pool_timeout, pool_size, connection pool, refresh_due, _stage_credential_refresh, take_back, rotation, outage, refresh of a token or sign-in, refinement job and internal/refinement, and read the lines that match. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1475 adds the credential_renewals table, names the pool's 30-second wait in db/session.py at the value it had, and has a refresh check for a claim."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T15:18:57.054583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for credential_renewals, renewal, renews, refresh lock, advisory, OAuthRefreshUnavailable, pool_timeout, pool_size, connection pool, refresh_due, _stage_credential_refresh, take_back, rotation, outage, refresh of a token or sign-in, refinement job and internal/refinement, and read the lines that match. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1475 adds the credential_renewals table, names the pool's 30-second wait in db/session.py at the value it had, and has a refresh check for a claim."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T15:18:57.054583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for credential_renewals, renewal, renews, refresh lock, advisory, OAuthRefreshUnavailable, pool_timeout, pool_size, connection pool, refresh_due, _stage_credential_refresh, take_back, rotation, outage, refresh of a token or sign-in, refinement job and internal/refinement, and read the lines that match. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1475 adds the credential_renewals table, names the pool's 30-second wait in db/session.py at the value it had, and has a refresh check for a claim."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T15:18:57.054583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for credential_renewals, renewal, renews, refresh lock, advisory, OAuthRefreshUnavailable, pool_timeout, pool_size, connection pool, refresh_due, _stage_credential_refresh, take_back, rotation, outage, refresh of a token or sign-in, refinement job and internal/refinement, and read the lines that match. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1475 adds the credential_renewals table, names the pool's 30-second wait in db/session.py at the value it had, and has a refresh check for a claim."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T15:18:57.054583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for credential_renewals, renewal, renews, refresh lock, advisory, OAuthRefreshUnavailable, pool_timeout, pool_size, connection pool, refresh_due, _stage_credential_refresh, take_back, rotation, outage, refresh of a token or sign-in, refinement job and internal/refinement, and read the lines that match. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1475 adds the credential_renewals table, names the pool's 30-second wait in db/session.py at the value it had, and has a refresh check for a claim."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T15:18:57.054583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for credential_renewals, renewal, renews, refresh lock, advisory, OAuthRefreshUnavailable, pool_timeout, pool_size, connection pool, refresh_due, _stage_credential_refresh, take_back, rotation, outage, refresh of a token or sign-in, refinement job and internal/refinement, and read the lines that match. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1475 adds the credential_renewals table, names the pool's 30-second wait in db/session.py at the value it had, and has a refresh check for a claim."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T15:18:57.054583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for credential_renewals, renewal, renews, refresh lock, advisory, OAuthRefreshUnavailable, pool_timeout, pool_size, connection pool, refresh_due, _stage_credential_refresh, take_back, rotation, outage, refresh of a token or sign-in, refinement job and internal/refinement, and read the lines that match. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1475 adds the credential_renewals table, names the pool's 30-second wait in db/session.py at the value it had, and has a refresh check for a claim."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T15:18:57.054583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for credential_renewals, renewal, renews, refresh lock, advisory, OAuthRefreshUnavailable, pool_timeout, pool_size, connection pool, refresh_due, _stage_credential_refresh, take_back, rotation, outage, refresh of a token or sign-in, refinement job and internal/refinement, and read the lines that match. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1475 adds the credential_renewals table, names the pool's 30-second wait in db/session.py at the value it had, and has a refresh check for a claim."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1475-renewal-claim"
+  at: "2026-12-23T16:10:25.503474Z"
+  kind: reread
+  status: pass
+  method: "Read decision 11's paragraph on the claim again after two reviews, against keep_sign_in, claim_renewal and renewal_left as they are now. The rest was not re-read."
+  details: "STA-1475: the claim is ended before the job's row is waited for, and the saved secret is read before the claim."

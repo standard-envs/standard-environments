@@ -153,7 +153,11 @@ from ge_api.db.tables.compute_usage import (
 from ge_api.db.tables.configuration_efforts import ConfigurationObservedEfforts
 from ge_api.db.tables.content_scans import ContentScan
 from ge_api.db.tables.credential_vault_options import CredentialVaultOptions
-from ge_api.db.tables.credentials import StoredCredentialUsage, UserCredential
+from ge_api.db.tables.credentials import (
+    CredentialRenewal,
+    StoredCredentialUsage,
+    UserCredential,
+)
 from ge_api.db.tables.custom_benchmarks import (
     BehindForkAsk,
     CustomBenchmark,
@@ -503,6 +507,7 @@ __all__ = [
     "ComparisonVerdict",
     "CompletedRound",
     "ConfigurationObservedEfforts",
+    "CredentialRenewal",
     "CredentialVaultOptions",
     "ContentScan",
     "BlogPostComment",

@@ -208,6 +208,23 @@ class UserCredential(Base):
         return self.revoked_at is None
 
 
+class CredentialRenewal(Base):
+    """The claim on a sign-in's renewal while its provider answers and no connection is
+    held; one that ran out was left by a process that died, and the next replaces it."""
+
+    __tablename__ = "credential_renewals"
+
+    credential_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: Whose claim it is: only the request that made this id may save the answer.
+    claim_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    #: By the database's clock.
+    ends_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+
+
 class StoredCredentialUsage(Base):
     """A credential's last Check usage answer, replaced by the next click."""
 

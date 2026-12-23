@@ -19,11 +19,14 @@ from ge_api.db.tables import (
 )
 from ge_api.services.credentials import (
     REFRESHABLE,
+    RenewalBusy,
     claim_credential_use,
-    lock_credential_refresh,
+    claim_renewal,
+    end_renewal,
     publish_rotated_sign_in,
     read_current_secret,
     refresh_due_sign_ins,
+    renewal_left,
 )
 from ge_api.services.gateway_activation import (
     GatewayActivation,
@@ -99,6 +102,8 @@ async def role_access(
     with role_refusals(role):
         credential = await session.get_one(UserCredential, row.credential_id)
         if (credential.provider, credential.kind) in REFRESHABLE:
+            # The renewal takes a connection of its own; this request's goes back.
+            await session.close()
             await refresh_due_sign_ins(
                 session,
                 services.secrets,
@@ -110,8 +115,8 @@ async def role_access(
         job = await _locked_job(session, job_id)
         session.expire_all()
         await connected_job(session, job_id, key)
-        for read in (row, credential):
-            await session.refresh(read)
+        row = await session.get_one(RefinementJobRole, (job_id, role))
+        credential = await session.get_one(UserCredential, row.credential_id)
         await claim_credential_use(session, row.credential_id)
         if credential.kind is CredentialKind.API_KEY:
             return await _gateway_key(session, services, catalogs, cli, row, owner, job)
@@ -130,35 +135,58 @@ async def keep_sign_in(
     *sent* itself; also after finish, until the job's access would have ended."""
     row, credential = await _handed(session, job_id, key, role)
     kind = (credential.provider, credential.kind)
+    credential_id, owner = credential.credential_id, credential.user_id
     take_back = SUBSCRIPTION_REFRESH[kind].take_back
-    assert take_back is not None and row.secret_ref is not None  # `_sign_in` set it
-    # Only one renewal of a sign-in at a time, as a token spent twice can end them all;
-    # the one before this may have changed what is saved.
-    await lock_credential_refresh(session, credential.credential_id)
-    session.expire_all()
-    row, credential = await _handed(session, job_id, key, role)
-    source_ref, owner = row.secret_ref, credential.user_id
-    assert source_ref is not None
+    source_ref = row.secret_ref
+    # `_sign_in` handed it out for that, and `_handed` refuses without one.
+    assert take_back is not None and source_ref is not None
     with role_refusals(role):
         try:
+            # Before the claim, whose time is for the provider and the save alone.
             saved = await services.secrets.get(source_ref)
         except SecretNotFound:
             raise role_refused("sign_in_replaced", role) from None
-        renewed = await take_back(saved, sent)
-        if renewed is None:
-            return
-        # What changed while the provider answered decides, as for a GitHub token.
-        await _locked_job(session, job_id)
+        # Only one renewal of a sign-in at a time, as a token spent twice can end them
+        # all; the one before this may have changed what is saved.
+        claim = await claim_renewal(session, credential_id)
         session.expire_all()
         row, credential = await _handed(session, job_id, key, role)
-        await publish_rotated_sign_in(
-            session,
-            services.secrets,
-            credential_id=credential.credential_id,
-            user_id=owner,
-            source_ref=source_ref,
-            blob=renewed.blob,
-        )
+        if row.secret_ref != source_ref:  # the role was handed a newer one meanwhile
+            raise role_refused("sign_in_replaced", role)
+        # The claim stands from here on, and no connection is held while the provider
+        # answers. If this process dies now, the claim runs out by itself.
+        await session.commit()
+        try:
+            renewed = await take_back(saved, sent)
+            if renewed is None:
+                await end_renewal(session, claim)
+                return
+            # The claim's row first: from here on another ask waits for this commit, so
+            # a claim that runs out while this one waits for the job loses no answer.
+            if not await end_renewal(session, claim):
+                session.expire_all()
+                # A job or sign-in that is gone for good is not called busy.
+                await _handed(session, job_id, key, role)
+                left = await renewal_left(session, credential_id)
+                raise RenewalBusy(left or timedelta(0))
+            # What changed while the provider answered decides, as for a GitHub token.
+            await _locked_job(session, job_id)
+            session.expire_all()
+            row, credential = await _handed(session, job_id, key, role)
+            await publish_rotated_sign_in(
+                session,
+                services.secrets,
+                credential_id=credential_id,
+                user_id=owner,
+                source_ref=source_ref,
+                blob=renewed.blob,
+            )
+        except Exception:
+            # Nothing was saved: the next ask need not wait for the claim to run out.
+            await session.rollback()
+            await end_renewal(session, claim)
+            await session.commit()
+            raise
     # The provider's renewal ended the job's copy, so there is nothing more to take.
     row.secret_ref = None
 

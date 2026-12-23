@@ -187,9 +187,10 @@ class _Judge(_EvaluatorCompiler):
         raise UnevaluatableError(f"cannot judge {clause}")
 
     def visit_function(self, clause: Any) -> Any:
-        """`now()`, `lower()`, `octet_length()`, `to_json(text)` and `coalesce()`."""
+        """Both clocks, `lower()`, `octet_length()`, `to_json(text)`, `coalesce()`."""
         args = list(clause.clauses)
-        if clause.name == "now" and self.now is not None and not args:
+        clocks = ("now", "clock_timestamp")
+        if clause.name in clocks and self.now is not None and not args:
             return lambda _rows: self.now
         if clause.name == "lower" and len(args) == 1:
             text = self.process(args[0])

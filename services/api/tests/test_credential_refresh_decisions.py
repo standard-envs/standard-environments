@@ -12,9 +12,10 @@ import pytest
 import sqlalchemy as sa
 from credential_vault_support import NOW, Vault, stored_key
 from endpoint_reads_support import MemoryStore
+from selected_reads_support import selected_rows
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from ge_api.db.tables import UserCredential
+from ge_api.db.tables import CredentialRenewal, UserCredential
 from ge_api.services import credentials as service
 from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
 from ge_core.credentials.oauth_refresh import (
@@ -53,6 +54,8 @@ class RefreshVault(Vault):
         self.bind = bind
         self.log = []
         self.autoflush_off = False
+        #: The claims on renewals that refinement jobs' requests committed.
+        self.claims = []
 
     @property
     def no_autoflush(self):
@@ -88,6 +91,9 @@ class RefreshVault(Vault):
             self.log.append(("lock", params["k"]))
             return SimpleNamespace(rowcount=0)
         assert params is None
+        if isinstance(statement, sa.Select):
+            found = selected_rows(statement, self.claims, now=NOW)
+            return SimpleNamespace(one_or_none=lambda: found[0] if found else None)
         return await super().execute(statement)
 
     async def get(self, entity, identifier):
@@ -253,6 +259,35 @@ async def test_stage_reads_under_exact_refresh_lock_before_mock_provider(
     else:
         io.refresh.assert_not_awaited()
     io.registry_lock.assert_not_awaited()
+
+
+@pytest.mark.parametrize("seconds", [1, 0])
+async def test_a_refresh_leaves_a_sign_in_alone_while_a_job_sends_it_back(io, seconds):
+    """The job's CLI spent the saved token, so spending it here too could end every
+    copy. The refusal is the one for a provider that is down; a claim that ran out
+    stops nothing, nor does one on another sign-in."""
+    store, row = await with_material(expires_at=OLD)
+    vault = RefreshVault(row)
+    ends = NOW + timedelta(seconds=seconds)
+    vault.claims = [
+        CredentialRenewal(credential_id=held, claim_id=uuid4(), ends_at=until)
+        for held, until in ((row.credential_id, ends), (uuid4(), FUTURE))
+    ]
+    refresh = service._stage_credential_refresh(
+        vault.session,
+        store,
+        credential_id=row.credential_id,
+        user_id=OWNER,
+        http=None,
+        now=NOW,
+        within=LEAD,
+    )
+    if seconds:
+        with pytest.raises(OAuthRefreshUnavailable, match="under way"):
+            await refresh
+        io.refresh.assert_not_awaited()
+    else:
+        assert (await refresh).refreshed == io.rotated
 
 
 async def test_publish_refuses_changed_or_revoked_captured_row_before_writes(
