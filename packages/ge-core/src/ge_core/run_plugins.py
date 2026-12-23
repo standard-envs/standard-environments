@@ -75,7 +75,8 @@ def refinement_role(role: str) -> str:
 
 
 def seat_model_alias(route_id: UUID) -> str:
-    """The name one seat's virtual key serves for this attempt."""
+    """The name a seat's virtual key serves in a job launched for a hub, which
+    translates it; a team that runs as an ordinary task asks for its real model."""
     return f"ge-seat-{route_id}"
 
 

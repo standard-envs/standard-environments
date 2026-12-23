@@ -1087,20 +1087,21 @@ def pi_launch(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Launch:
 
 
 async def test_shared_key_freezes_one_route_per_seat(pi_launch: Launch) -> None:
-    """Two Pi seats sharing a key need distinct served names and virtual keys."""
+    """Two Pi seats sharing a key each get a virtual key of their own, and every key
+    answers to the real model name the CLI sends."""
     launch = pi_launch
     job = await launch.submit(_body())
     routes = launch.session.of(PluginRunGatewayRoute)
     assert {route.role for route in routes} == {"seat/worker-1", "seat/worker-2"}
     assert len(routes) == 2
-    for attr in ("route_id", "key_alias", "cli_model", "secret_ref"):
+    for attr in ("route_id", "key_alias", "secret_ref"):
         assert len({getattr(route, attr) for route in routes}) == 2
     assert routes[0].deployment_alias == routes[1].deployment_alias
     for route in routes:
         assert route.run_id == job.job_id
         assert route.credential_id == WORKER_KEY
         assert route.credential_secret_ref == SAVED[WORKER_KEY].secret_ref
-        assert route.model == "deepseek/deepseek-flash"
+        assert route.model == route.cli_model == "deepseek/deepseek-flash"
         assert route.protocol == "openai_compatible"
         assert (route.input_cost_per_token, route.output_cost_per_token) == (2e-6, 4e-6)
         assert route.token_id is route.minted_at is None
@@ -1112,7 +1113,7 @@ async def test_shared_key_freezes_one_route_per_seat(pi_launch: Launch) -> None:
 async def test_a_retry_prices_new_seat_routes(
     monkeypatch: pytest.MonkeyPatch, pi_launch: Launch
 ) -> None:
-    """A new attempt has fresh aliases and reads the current rates."""
+    """A new attempt has fresh keys and reads the current rates."""
     source = await pi_launch.submit(_body())
     old = pi_launch.session.of(PluginRunGatewayRoute)
     pi_launch.services.model_gateway = None
@@ -1124,7 +1125,7 @@ async def test_a_retry_prices_new_seat_routes(
     routes = session.of(PluginRunGatewayRoute)
     assert {r.role for r in routes} == {"seat/worker-1", "seat/worker-2"}
     assert {r.run_id for r in routes} == {replacement.job_id}
-    assert {r.cli_model for r in routes}.isdisjoint(r.cli_model for r in old)
+    assert {r.key_alias for r in routes}.isdisjoint(r.key_alias for r in old)
     assert all(r.input_cost_per_token is None for r in routes)
 
 
@@ -1868,7 +1869,8 @@ async def test_an_owner_paid_seat_replays_and_retries_as_launched(
         ]
     [route] = session.of(PluginRunGatewayRoute)
     assert route.run_id == new.job_id
-    assert route.cli_model != old.cli_model
+    assert route.key_alias != old.key_alias
+    assert route.cli_model == old.cli_model == OWNER_MODEL
     assert (route.credential_id, route.deployment_alias) == (None, OWNER_MODEL)
     source.status = RunStatus.PENDING
     _replay(owner_launch, source)

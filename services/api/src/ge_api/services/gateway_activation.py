@@ -107,7 +107,7 @@ def _check_seat_route(
         or route.key_alias != f"ge-job-{route_id}"
         or route.secret_ref != lifecycle.secret_ref(route_id)
         or route.credential_id != seat.credential_id
-        or route.cli_model != seat_model_alias(route_id)
+        or route.cli_model not in (binding["model"], seat_model_alias(route_id))
         or any(getattr(route, name) != value for name, value in frozen.items())
         or route.ended_at is not None
         or route.released_at is not None
@@ -257,7 +257,10 @@ async def activate_gateway(
             job_id=route.route_id,
             user_id=payer,
             model=route.cli_model,
-            deployment_alias=route.deployment_alias,
+            # The platform's entry has the model's own name, so it needs no other.
+            deployment_alias=route.deployment_alias
+            if route.deployment_alias != route.cli_model
+            else None,
             lifetime=lifetime,
         )
     )

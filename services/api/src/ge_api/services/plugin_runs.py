@@ -135,7 +135,6 @@ from ge_core.run_plugins import (
     plugins_root,
     published_skill_files,
     role_route_id,
-    seat_model_alias,
     seat_role,
 )
 
@@ -1487,7 +1486,7 @@ class SeatGateway:
                 route_id=route_id,
                 gateway_id=self.lifecycle.gateway_id,
                 key_alias=f"ge-job-{route_id}",
-                cli_model=seat_model_alias(route_id),
+                cli_model=binding["model"],
                 secret_ref=self.lifecycle.secret_ref(route_id),
                 **owner_seat_route(binding),
             )
@@ -1513,7 +1512,7 @@ class SeatGateway:
             run_id=seat.job_id,
             role=role,
             model_id=model_id,
-            served_model=seat_model_alias(route_id),
+            served_model=binding["model"],
             protocol=protocol,
         )
 

@@ -119,7 +119,7 @@ class Attempt:
                 gateway_id=self.gateway.gateway_id,
                 key_alias=f"ge-job-{route_id}",
                 model=model,
-                cli_model=f"ge-seat-{route_id}",
+                cli_model=model,
                 protocol="openai_compatible",
                 secret_ref=self.gateway.secret_ref(route_id),
                 credential_id=key.credential_id,
@@ -166,7 +166,7 @@ class Attempt:
                 gateway_id=self.gateway.gateway_id,
                 key_alias=f"ge-job-{route_id}",
                 model=model,
-                cli_model=f"ge-seat-{route_id}",
+                cli_model=model,
                 protocol="openai_compatible",
                 secret_ref=self.gateway.secret_ref(route_id),
                 provider=provider,
@@ -212,7 +212,7 @@ class Attempt:
 async def test_seats_mint_once_and_adopt_their_own_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Grant the exact seat alias, price and payer even when a login is shared."""
+    """Grant the seat's real model, price and payer even when a login is shared."""
     attempt = Attempt(monkeypatch)
     first = await attempt.activate()
     assert set(first) == {"a", "b", "c"}
@@ -225,13 +225,30 @@ async def test_seats_mint_once_and_adopt_their_own_keys(
         alias, runtime = first[name]
         assert request.job_id == route_id
         assert request.user_id == "alice"
-        assert request.model == alias == f"ge-seat-{route_id}"
+        assert request.model == alias == "deepseek/deepseek-flash"
         assert request.deployment_alias == login_deployment_alias(
             UUID(int=rate), "deepseek/deepseek-flash"
         )
         assert runtime.key == f"sk-{route_id}"
         assert runtime.model_pricing == {"input": rate, "output": 4}
     assert attempt.gateway.released == []
+
+
+async def test_a_job_launched_for_the_hub_keeps_its_made_up_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored route that froze the name the hub translates still gets its key."""
+    attempt = Attempt(monkeypatch)
+    _only_owner_paid(attempt)
+    names = [f"ge-seat-{route.route_id}" for route in attempt.routes]
+    for route, name in zip(attempt.routes, names, strict=True):
+        route.cli_model = name
+    first = await attempt.activate()
+    assert [name for name, _ in first.values()] == names
+    assert [
+        (request.model, request.deployment_alias)
+        for request in attempt.gateway.prepared
+    ] == list(zip(names, (OWNER_MODEL, DEEPSEEK_MODEL), strict=True))
 
 
 async def test_reserved_names_stay_in_the_seat_namespace(
@@ -417,7 +434,7 @@ async def test_unusable_seat_does_not_mint(
         route.token_id = "old"
         route.minted_at = datetime.now(UTC) - timedelta(days=30)
     elif problem == "alias":
-        route.cli_model = attempt.routes[1].cli_model
+        route.cli_model = f"ge-seat-{attempt.routes[1].route_id}"
     elif problem == "protocol":
         route.protocol = "anthropic_compatible"
     elif problem == "credential":
@@ -528,11 +545,12 @@ async def test_an_owner_paid_seat_mints_on_the_gateways_own_entry(
     first = await attempt.activate()
     assert await attempt.activate() == first
     assert [
-        (request.job_id, request.user_id, request.deployment_alias)
+        (request.job_id, request.user_id, request.model, request.deployment_alias)
         for request in attempt.gateway.prepared
     ] == [
-        (uuid5(attempt.job.job_id, "seat/open"), "alice", OWNER_MODEL),
-        (uuid5(attempt.job.job_id, "seat/deep"), "alice", DEEPSEEK_MODEL),
+        # The platform's entry already has the model's name, so the key names no other.
+        (uuid5(attempt.job.job_id, "seat/open"), "alice", OWNER_MODEL, None),
+        (uuid5(attempt.job.job_id, "seat/deep"), "alice", DEEPSEEK_MODEL, None),
     ]
     assert {name: runtime.model_pricing for name, (_, runtime) in first.items()} == {
         "open": {"input": 3, "output": 5},
@@ -778,7 +796,7 @@ async def test_launch_delivers_minted_seats_without_a_shared_key(
         assert wire["team_roles"]["seats"][name].get("binding") == {
             "protocol": "chat_completions",
             "allowed_model": "deepseek-flash",
-            "served_model": f"ge-seat-{uuid5(attempt.job.job_id, 'seat/' + name)}",
+            "served_model": "deepseek/deepseek-flash",
             "channel_kind": "byok",
             "upstream_base": "https://gateway.test",
             "auth_mode": "bearer",
@@ -887,7 +905,7 @@ async def test_openai_gateway_seat_keeps_client_model_and_lane_root(
         protocol="openai",
     )
     route.provider = CredentialProvider.OPENAI
-    route.model = route.upstream_model = "openai/gpt-6-luna"
+    route.model = route.cli_model = route.upstream_model = "openai/gpt-6-luna"
     route.deployment_alias = login_deployment_alias(grant.credential_id, route.model)
     route.input_cost_per_token = route.output_cost_per_token = None
     attempt.service._services.settings.meter.runtime_base_url_for = lambda _: (
@@ -900,7 +918,7 @@ async def test_openai_gateway_seat_keeps_client_model_and_lane_root(
     assert wire["seats"]["c"].get("binding") == {
         "protocol": "openai",
         "allowed_model": "gpt-6-luna",
-        "served_model": f"ge-seat-{uuid5(attempt.job.job_id, 'seat/c')}",
+        "served_model": "openai/gpt-6-luna",
         "channel_kind": "byok",
         "upstream_base": "https://lane.test",
         "auth_mode": "bearer",
