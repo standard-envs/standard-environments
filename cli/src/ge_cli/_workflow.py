@@ -319,10 +319,16 @@ def done() -> None:
         if response.status_code != 200:
             message = f"platform refused end ({response.status_code})"
             raise _push.PushRefused(message)
+        try:
+            returned_run_id = UUID(response.json().get("run_id"))
+        except (AttributeError, TypeError, ValueError):
+            returned_run_id = None
     except (_push.PushRefused, OSError, httpx.HTTPError, httpx.InvalidURL) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Ended run {run}")
+    if returned_run_id is not None:
+        typer.echo(f"Save it with: se workflow pull {returned_run_id}")
 
 
 @app.command()

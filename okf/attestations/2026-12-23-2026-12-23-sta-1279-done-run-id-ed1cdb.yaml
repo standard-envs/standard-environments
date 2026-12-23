@@ -1,0 +1,26 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/agent6/sta-1279-done-run-id"
+  at: "2026-12-23T08:04:18.737592Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:940-954 against the end receipt, CLI output, run route and pull file contract; did not reread unrelated sections"
+  details: "Documented the server-returned run ID printed by se workflow done as the ID used by se workflow pull"
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent6/sta-1279-done-run-id"
+  at: "2026-12-23T08:09:36.805603Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md:120-126 against the updated cli-workflow-pull block, run page route and CLI behavior"
+  details: "Added the server-returned run ID and final run-page path segment to the documented guide coverage"
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/agent6/sta-1279-done-run-id"
+  at: "2026-12-23T08:09:39.345186Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the impact log for the llms.txt mapping and required note paths; did not read the ADR or runbook contents"
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent6/sta-1279-done-run-id"
+  at: "2026-12-23T08:09:39.345186Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the impact log for the llms.txt mapping and required note paths; did not read the ADR or runbook contents"

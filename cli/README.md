@@ -292,7 +292,8 @@ have a saved key for, the project sends sessions there unless you run
 `se workflow off` for that project.
 
 In a connected project, run `se workflow pull <run-id> --root <directory>` to save an
-ended run under `<directory>/<lane>/<folder>`. The `--root` option defaults to the current
+ended run under `<directory>/<lane>/<folder>`; `se workflow done` prints `<run-id>`, which
+is the final part of the run page address. The `--root` option defaults to the current
 directory. Move any existing destination away first. The bytes you download count toward
 Artifact downloads. If your prepaid organization runs out of credit, ask an owner to add
 credit in Settings → Charges, then retry.

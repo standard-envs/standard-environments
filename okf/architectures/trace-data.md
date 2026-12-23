@@ -1003,6 +1003,7 @@ the reader's prepaid credit for each file and returns 402 on refusal before open
 A missing `run.json` returns 409 and a missing ATIF returns 404. The API meters bytes sent
 as artifact downloads. It opens the requested object directly, so a reader can fetch an
 earlier save at `atif/<cli>/<file>` even if the current manifest omits it.
+The run ID printed by `se workflow done` is the server-returned ID used as `<run-id>` here.
 `se workflow pull <run-id> --root <directory>` validates the manifest and stages the ATIF
 files it names. It checks each SHA-256 and publishes `run.json` last under
 `<directory>/<lane>/<folder>`. On a missing or changed file it rereads the manifest and

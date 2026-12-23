@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 from ge_cli.main import app
 
 WORKFLOW_ID = "12345678-1234-4234-8234-123456789abc"
+PULLED_RUN_ID = "87654321-4321-4321-8321-876543210abc"
 API_URL = "https://example.test/api/ge"
 
 
@@ -158,7 +159,8 @@ def test_done_uses_last_sent_session_and_workflow_key(tmp_path, monkeypatch):
         """Capture the real request without contacting a server."""
         requests.append(request)
         return httpx.Response(
-            200, json={"run_id": "id", "ended_at": "2026-02-01T00:00:00Z"}
+            200,
+            json={"run_id": PULLED_RUN_ID, "ended_at": "2026-02-01T00:00:00Z"},
         )
 
     monkeypatch.setattr(
@@ -173,6 +175,90 @@ def test_done_uses_last_sent_session_and_workflow_key(tmp_path, monkeypatch):
     )
     assert requests[0].headers["Authorization"] == "Bearer workflow-secret"
     assert json.loads(requests[0].content) == {"run": "new"}
+    assert "Ended run new" in result.output
+    assert f"Save it with: se workflow pull {PULLED_RUN_ID}" in result.output
+
+
+def test_done_prints_server_run_id_for_named_run(tmp_path, monkeypatch):
+    """A named successful end prints the server run ID for pull."""
+    import httpx
+
+    from ge_cli import _push
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "explicit")
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "team-lane")
+    _stub_connect_api(monkeypatch, url="https://example.test")
+    runner = CliRunner()
+    assert (
+        runner.invoke(
+            app, ["workflow", "connect", WORKFLOW_ID], input="key\n"
+        ).exit_code
+        == 0
+    )
+    _push.save_login(_push.Login(url="https://example.test", key="login"))
+    requests = []
+
+    def handler(request):
+        """Return the server's end-receipt shape for the named run."""
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={"run_id": PULLED_RUN_ID, "ended_at": "2026-02-01T00:00:00Z"},
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    result = runner.invoke(app, ["workflow", "done"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(requests[0].content) == {"run": "explicit", "lane": "team-lane"}
+    assert "Ended run explicit" in result.output
+    assert f"Save it with: se workflow pull {PULLED_RUN_ID}" in result.output
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(b"not json", id="not-json"),
+        pytest.param(b"[]", id="non-object"),
+        pytest.param(b"{}", id="missing-run-id"),
+        pytest.param(b'{"run_id":"not-a-uuid"}', id="invalid-run-id"),
+    ],
+)
+def test_done_succeeds_when_receipt_has_no_parseable_run_id(
+    tmp_path, monkeypatch, body
+):
+    """An unreadable run ID does not undo a successful end."""
+    import httpx
+
+    from ge_cli import _push
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "explicit")
+    _stub_connect_api(monkeypatch, url="https://example.test")
+    runner = CliRunner()
+    assert (
+        runner.invoke(
+            app, ["workflow", "connect", WORKFLOW_ID], input="key\n"
+        ).exit_code
+        == 0
+    )
+    _push.save_login(_push.Login(url="https://example.test", key="login"))
+
+    def handler(_request):
+        """Return the selected malformed or incomplete end receipt."""
+        return httpx.Response(200, content=body)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    result = runner.invoke(app, ["workflow", "done"])
+    assert result.exit_code == 0, result.output
+    assert "Ended run explicit" in result.output
+    assert "Save it with:" not in result.output
 
 
 def test_hook_launches_detached_uploader_with_inherited_stdin(monkeypatch):
