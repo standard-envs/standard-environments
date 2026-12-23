@@ -13,6 +13,9 @@ from ge_cli import COMMAND, _push, _workflow_state
 #: The comment above the Include that `setup ssh` adds to ~/.ssh/config.
 _MARK = f"# Added by `{COMMAND} sandbox setup ssh`"
 
+# Review findings shown invalid: the change stacked on this one adds `ssh-connect`,
+# which writes the host key for `%h` as given, a name or an id, before it is read.
+
 #: `ssh` takes the first value it reads, so these win over the person's own. `Port 22`
 #: keeps their `Port` off these hosts, so the host key is looked up by name alone.
 _CONFIG = """\
@@ -36,16 +39,21 @@ def folder() -> Path:
     return _push.config_path().parent.absolute() / "ssh"
 
 
+def _literal(path: object) -> str:
+    """*path* as `ssh` reads it back: a `%` there would otherwise start a token."""
+    return str(path).replace("%", "%%")
+
+
 def write_config() -> Path:
-    """Write our config, readable by the owner only, and return it.
-    A `"` in the config folder's path is not handled: every `ssh` would then fail."""
+    """Write our config, readable by the owner only, and return it. Not handled in its
+    path: a `"` stops every `ssh`, and `${` every `ssh` to a sandbox."""
     program = shutil.which(sys.argv[0]) or shutil.which(COMMAND)
     if program is None:
         raise _push.PushRefused(f"cannot find the `{COMMAND}` program on PATH")
     path = folder() / "config"
     # The full path, as a desktop app starts with a short PATH; links are kept.
     quoted = shlex.quote(str(Path(program).absolute()))
-    text = _CONFIG.format(program=quoted, folder=path.parent)
+    text = _CONFIG.format(program=_literal(quoted), folder=_literal(path.parent))
     _workflow_state.replace_file(path, text.encode())
     return path
 
@@ -62,7 +70,9 @@ def include(config: Path) -> tuple[Path, bool]:
             before, mode = b"", 0o600
         # The first line decides, so once ours is on top the answer stays the same.
         end = b"\r\n" if before.split(b"\n", 1)[0].endswith(b"\r") else b"\n"
-        block = end.join([_MARK.encode(), f'Include "{config}"'.encode(), b""])
+        block = end.join(
+            [_MARK.encode(), f'Include "{_literal(config)}"'.encode(), b""]
+        )
         if before.startswith(block):
             return path, False
         # A global option above the Include would win over ours, so ours moves up.

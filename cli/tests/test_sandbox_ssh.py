@@ -124,6 +124,19 @@ def test_our_config_is_private_and_keeps_the_persons_agent_out(tmp_path: Path) -
     assert f'    IdentityAgent "{tmp_path}/se config/ssh/%h.agent"' in lines
 
 
+def test_a_percent_in_the_folder_is_not_read_as_a_token(
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`ssh` expands `%` in the Include too, where a bad token stops every host."""
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "100%"))
+    assert CliRunner().invoke(app, ["sandbox", "setup", "ssh"]).exit_code == 0
+    written = f"{tmp_path}/100%%/ssh"
+    assert f'Include "{written}/config"' in (home / ".ssh" / "config").read_text()
+    ours = (tmp_path / "100%" / "ssh" / "config").read_text()
+    assert f'    IdentityAgent "{written}/%h.agent"' in ours
+    assert f'    UserKnownHostsFile "{written}/%h.known_hosts"' in ours
+
+
 def _server(
     monkeypatch: pytest.MonkeyPatch, status: int, body: object
 ) -> list[list[str]]:
