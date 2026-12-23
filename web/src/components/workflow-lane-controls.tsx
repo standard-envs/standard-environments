@@ -50,12 +50,12 @@ export function hideable(
   );
 }
 
-/** What turning a lane on started, by the records the service answered that press with. */
-function started(records: WorkflowRecords, lane: string): string {
+/** What a lane that was just turned on is doing, by the records the service answered that press with. */
+function doing(records: WorkflowRecords, lane: string): string {
   const working = new Set((records.rounds ?? []).filter((round) => isWorking(round.status)).map((round) => round.id));
   const runs = (records.runs ?? []).filter((run) => run.lane === lane);
-  const starting = runs.find((run) => run.importing || (run.round !== null && working.has(run.round)));
-  if (starting) return `Starting on ${starting.name}.`;
+  const current = runs.find((run) => run.importing || (run.round !== null && working.has(run.round)));
+  if (current) return `Working on ${current.name}.`;
   const next = records.lanes.find((each) => each.name === lane)?.nextRun;
   return runs.find((run) => run.name === next)?.waiting ?? "Nothing starts now. The next run that ends will.";
 }
@@ -83,7 +83,7 @@ export function LaneHeading({ workflowId, userId, name, records, owned }: {
   });
   const on = isOn(records, name);
   // The press's answer, shown below only while the records held now still give the same sentence.
-  const said = flip.isSuccess && flip.variables && on ? started(recordsOf([flip.data], workflowId), name) : null;
+  const said = flip.isSuccess && flip.variables && on ? doing(recordsOf([flip.data], workflowId), name) : null;
   const [label, tone] = record && record.status !== "off" ? (LANE_CHIPS[record.status] ?? [record.status, "neutral"]) : [];
   // A lane the service has no record of has no buttons to offer, and its owner may still turn it on.
   const switchable = owned && (!record || record.switchAction !== null);
@@ -138,7 +138,7 @@ export function LaneHeading({ workflowId, userId, name, records, owned }: {
           )}
         </span>
       </div>
-      {said !== null && said === started(records, name) ? <p className="text-[11px] text-muted">{said}</p> : null}
+      {said !== null && said === doing(records, name) ? <p className="text-[11px] text-muted">{said}</p> : null}
       {owned && record?.switchAction?.whyNot ? <p className="text-[11px] text-faint">{record.switchAction.whyNot}</p> : null}
       {owned && grouping?.whyNot ? <p className="text-[11px] text-faint">{grouping.whyNot}</p> : null}
       {flip.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(flip.error)}</p> : null}

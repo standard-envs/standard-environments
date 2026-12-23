@@ -167,7 +167,7 @@ it("gives the owner an unticked On for a lane the service has no record of, and 
     { method: "POST", path: `/refinement/workflows/${FIRST}/switch`, body: { lane: "mac", on: true } },
   ]);
   expect(within(mac).getByText("Waiting")).toBeInTheDocument();
-  expect(within(mac).getByText("Starting on nightly.")).toBeInTheDocument();
+  expect(within(mac).getByText("Working on nightly.")).toBeInTheDocument();
 });
 
 it("says once that refinement is unavailable, keeps the runs, and calls no lane off", async () => {
@@ -381,10 +381,10 @@ it.each([
 });
 
 it.each([
-  ["a round of its run working", { runs: [record("nightly", { round: "run-1" })], rounds: [round("run-1")] }, "Starting on nightly."],
+  ["a round of its run working", { runs: [record("nightly", { round: "run-1" })], rounds: [round("run-1")] }, "Working on nightly."],
   ["a run that waits", { runs: [record("nightly", { waiting: { code: "no_credit", summary: "It waits for credit." } })] }, "It waits for credit."],
   ["nothing to start", { runs: [record("nightly")] }, "Nothing starts now. The next run that ends will."],
-])("says after the press what started, given %s", async (_case, records, line) => {
+])("says after the press what the lane is doing, given %s", async (_case, records, line) => {
   folders([FIRST], { runs: [run("mac", "nightly")] });
   pressed({ lanes: [lane("mac")] }, {
     format: 1, workflows: [workflow()], lanes: [lane("mac", { on: true, status: "waiting", next_run: "nightly" })], rounds: [],
@@ -396,6 +396,20 @@ it.each([
   await userEvent.click(await within(mac).findByRole("checkbox", { name: "On" }));
 
   expect(await within(mac).findByText(line)).toBeInTheDocument();
+});
+
+it("says what an off lane was already working on before the press, not that the press started it", async () => {
+  folders([FIRST], { runs: [run("mac", "nightly")] });
+  const under = { runs: [record("nightly", { round: "run-1" })], rounds: [round("run-1")] };
+  pressed({ lanes: [lane("mac")], ...under }, {
+    format: 1, workflows: [workflow()], lanes: [lane("mac", { on: true, status: "working" })], ...under,
+  });
+
+  renderSection();
+  const mac = await laneSection("mac");
+  await userEvent.click(await within(mac).findByRole("checkbox", { name: "On" }));
+
+  expect(await within(mac).findByText("Working on nightly.")).toBeInTheDocument();
 });
 
 it("keeps the line after a press only while the records still say it", async () => {
@@ -429,7 +443,7 @@ it("keeps the line after a press only while the records still say it", async () 
   await within(mac).findByText("Working");
   expect(within(mac).queryByText(line)).not.toBeInTheDocument();
   // The line answers the press: what started later is not said as if the press had started it.
-  expect(within(mac).queryByText("Starting on later.")).not.toBeInTheDocument();
+  expect(within(mac).queryByText("Working on later.")).not.toBeInTheDocument();
 });
 
 it("lists a lane the service has a record of and no loaded run", async () => {
