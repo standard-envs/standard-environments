@@ -508,8 +508,7 @@ except on `finish`, which ignores workflows. Both score startup paths use the
 `review_runners` and before `human_reviews` in `reconcile_remote_lanes`. A step
 that raises an exception is logged and the next step still runs. Cancellation
 propagates. This uses the existing reconcile schedule. Setting
-`usage_delivery_recovery` runs those steps before `remote_lanes` and skips the
-built-in Stripe usage wake inside `JobService.reconcile_remote_lanes`.
+`usage_delivery_recovery` runs those steps before `remote_lanes`; unset, there are none.
 
 A shared lane's `job_terminalize` walks every entry of the run's tree on Python threads, so
 it runs apart from the workflows that tree would stall. In the terminalize phase `job_state`

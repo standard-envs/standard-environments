@@ -1723,44 +1723,18 @@ async def test_invitation_expiry_stays_off_a_non_control_worker(
     assert "relay_lapses" not in names and "agent_verdict_rows" not in names
 
 
-async def test_usage_delivery_consumer_default_starts_built_in_drain(
-    lifecycle, monkeypatch
+@pytest.mark.parametrize("fault", [False, True])
+async def test_usage_delivery_consumer_drains_on_stop_and_cancels_on_fault(
+    lifecycle, fault
 ):
-    """Omitting usage_delivery_consumers keeps the built-in Stripe usage drain."""
-    lifecycle.settings.stripe_meter_secret_key = SecretStr("meter-test-key")
-    lifecycle.settings.stripe_meter_event_name = "compute_charge_cents"
-    built_in = asyncio.Event()
-
-    async def drain(sessionmaker, settings, stop):
-        """Record that the built-in drain started and wait for shutdown."""
-        assert sessionmaker is lifecycle.sessionmaker
-        assert settings is lifecycle.settings
-        built_in.set()
-        await stop.wait()
-
-    monkeypatch.setattr(main, "_supervise_stripe_usage_drain", drain)
-    await _serve_until_entered(lifecycle)
-    assert built_in.is_set()
-
-
-@pytest.mark.parametrize("replacement", ["one", "none", "fault"])
-async def test_usage_delivery_consumer_replacement_skips_built_in_drain(
-    lifecycle, monkeypatch, caplog, replacement
-):
-    """A tuple replaces the built-in drain, () starts neither, and faults cancel it."""
-    lifecycle.settings.stripe_meter_secret_key = SecretStr("meter-test-key")
-    lifecycle.settings.stripe_meter_event_name = "compute_charge_cents"
-    built_in = AsyncMock()
-    monkeypatch.setattr(main, "_supervise_stripe_usage_drain", built_in)
+    """A registered consumer finishes at a normal stop and is cancelled by a fault."""
     events: list[str] = []
-    started = asyncio.Event()
 
     async def consume(stop):
         """Wait for stop on normal shutdown or fail_fast cancellation on fault."""
-        started.set()
         events.append("started")
         try:
-            if replacement == "fault":
+            if fault:
                 await lifecycle.entered.wait()
                 main.fail_fast_causes.append(WorkerFailFast("lease lost"))
                 main.fail_fast.set()
@@ -1771,31 +1745,21 @@ async def test_usage_delivery_consumer_replacement_skips_built_in_drain(
             events.append("cancelled")
             raise
 
-    registered = () if replacement == "none" else (("Stripe usage", consume),)
-
     @asynccontextmanager
     async def bind(_context):
-        """Replace the built-in usage delivery consumer and recovery."""
+        """Register one usage delivery consumer."""
         yield WorkerRegistration(
-            usage_delivery_consumers=registered,
+            usage_delivery_consumers=(("usage delivery", consume),),
             usage_delivery_recovery=(),
         )
 
-    with caplog.at_level(logging.INFO, logger="ge_worker"):
-        if replacement == "fault":
-            with pytest.raises(WorkerFailFast, match="lease lost"):
-                await asyncio.wait_for(main.serve(lifecycle.settings, factory=bind), 2)
-        else:
-            await _serve_until_entered(lifecycle, bind)
-
-    built_in.assert_not_awaited()
-    assert "Stripe usage disabled" not in caplog.text
-    if replacement == "one":
-        assert events == ["started", "drained"]
-    elif replacement == "fault":
+    if fault:
+        with pytest.raises(WorkerFailFast, match="lease lost"):
+            await asyncio.wait_for(main.serve(lifecycle.settings, factory=bind), 2)
         assert events == ["started", "cancelled"]
     else:
-        assert events == []
+        await _serve_until_entered(lifecycle, bind)
+        assert events == ["started", "drained"]
 
 
 async def test_usage_delivery_consumer_skipped_outside_control_scope(
@@ -1809,7 +1773,7 @@ async def test_usage_delivery_consumer_skipped_outside_control_scope(
     async def bind(_context):
         """Supply a usage delivery consumer that must stay idle off control."""
         yield WorkerRegistration(
-            usage_delivery_consumers=(("Stripe usage", consumer),),
+            usage_delivery_consumers=(("usage delivery", consumer),),
             usage_delivery_recovery=(),
         )
 

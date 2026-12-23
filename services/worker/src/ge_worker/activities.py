@@ -223,7 +223,7 @@ class JobActivities:
         self._recovery = recovery
         #: None keeps the built-in identity steps; a tuple replaces them.
         self._identity_recovery = identity_recovery
-        #: None keeps the built-in usage wake; a tuple replaces it.
+        #: Usage delivery steps a build registers; this repository has none.
         self._usage_delivery_recovery = usage_delivery_recovery
         self._service = service
         self._client = client
@@ -811,15 +811,6 @@ class JobActivities:
                 ("workos_deletions", self._service.reconcile_workos_deletions),
                 ("workos_revocations", self._service.reconcile_workos_revocations),
             )
-        remote_lanes: Callable[[], Awaitable[int | None]] = (
-            self._service.reconcile_remote_lanes
-        )
-        usage_delivery: tuple[RecoveryStep, ...] = ()
-        if self._usage_delivery_recovery is not None:
-            usage_delivery = self._usage_delivery_recovery
-            remote_lanes = functools.partial(
-                self._service.reconcile_remote_lanes, wake_stripe_usage=False
-            )
         return (
             ("gateway_sync_asks", self._service.wake_gateway_sync_asks),
             *identity,
@@ -831,8 +822,8 @@ class JobActivities:
             ("refinement_close", self._service.close_refinement_jobs),
             ("run_end_events", self._service.wake_run_end_events),
             ("activity_counts", self._service.maintain_activity_counts),
-            *usage_delivery,
-            ("remote_lanes", remote_lanes),
+            *(self._usage_delivery_recovery or ()),
+            ("remote_lanes", self._service.reconcile_remote_lanes),
             ("review_runners", self._service.relaunch_review_runners),
             *self._recovery,
             ("human_reviews", self._service.prepare_human_reviews),

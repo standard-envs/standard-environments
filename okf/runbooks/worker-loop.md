@@ -518,18 +518,15 @@ Set `identity_startup` or `identity_recovery` to replace the built-in identity
 startup pass and its two recovery steps; leave either unset and that one runs.
 Set `invitation_expiries` to replace the built-in invitation expiry consumer;
 leave it unset and that one runs, on the control queue only (STA-1057).
-Set `usage_delivery_consumers` or `usage_delivery_recovery` to replace the
-built-in Stripe usage drain consumer and reconcile wake on `control`; leave
-either unset and that one runs.
+Set `usage_delivery_consumers` and `usage_delivery_recovery` to run a usage delivery
+consumer and its reconcile wake on `control`; there is no built-in one since STA-1061
+slice 1.5, so leaving them unset runs neither.
 Set `compute_usage_stored` to replace the built-in stored compute usage consumer
 on `control` (passing `()` disables it); leave it unset and the built-in runs
 when `GE_WORKER_USAGE_CLOSE_ENABLED` is on or no Cloud SQL instance is set.
 
-Unless `usage_delivery_consumers` replaces it, with the
-[Stripe meter key and name](main-vm.md#2-fill-the-secrets) configured,
-the control worker starts one Stripe usage drain under that lease. It reads
-pending deliveries at startup and after a queue wake, reports permanent failures
-by ledger entry ID, and stops taking rows when the worker shuts down.
+A build that delivers usage registers one consumer, which the control worker starts under
+that lease and which needs the [Stripe meter key and name](main-vm.md#2-fill-the-secrets).
 
 **Check the vault before starting a worker on a restored database.** When a control worker starts
 anywhere but `GE_ENVIRONMENT_NAME=local`, it deletes every secret in its vault that its own database

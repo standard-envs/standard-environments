@@ -1081,15 +1081,15 @@ deletion waits for at most one save without running saves concurrently beside de
 failed asks stay queued for the existing failure backoff and shared reconcile (STA-1207,
 STA-1144).
 
-The control worker's [Stripe usage consumer](../adrs/adr-0047-stripe-usage-meter-delivery.md)
+A build that delivers usage registers a [Stripe usage consumer](../adrs/adr-0047-stripe-usage-meter-delivery.md)
+on the control worker; this repository has none since STA-1061 slice 1.5. It
 subscribes to `queue:stripe-usage` before its startup read. A metering close
 with an enrolled charge inserts a pending delivery and sends the notice in
 the same commit. The consumer reads the pending index on wake or reconnect.
 With an empty queue it waits for an event. With future retries it also waits
 for the first stored retry time. The existing `remote-lane-reconcile` step
-probes the pending index for due deliveries and resends a notice if needed
-(or runs the steps supplied via `WorkerRegistration.usage_delivery_recovery`
-when set, skipping the built-in wake).
+runs the `WorkerRegistration.usage_delivery_recovery` steps that build registers,
+which probe the pending index for due deliveries and resend a notice if needed.
 
 ## Browser: one EventSource, many queries
 
@@ -1721,9 +1721,9 @@ authorization and durable evidence rules.
   unimported datasets again, but a partial import suppresses automatic rediscovery of that
   dataset; finish it with `cli-runs --dataset`. Run the follow-up explicitly with
   `systemctl --user start ge-cli-run-followup.service`.
-- Stripe's signed Checkout, refund and dispute deliveries move prepaid balances.
-  An authorized caller can also use the confirm endpoint after Stripe returns. The
-  Settings top-up UI will call it once per return in PR 3b. [ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)
+- Stripe's signed Checkout, refund and dispute deliveries move prepaid balances in a
+  build that registers Checkout, where an authorized caller can also confirm after Stripe
+  returns. This repository has no route for either since STA-1061 slice 1.5. [ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)
 - The release healer service runs `scripts/release_healer.py` on an explicit start to
   repair eligible CI, Build images or landing runs. It has no timer; workflow events own
   normal checks, and a release, not the healer, migrates and deploys.
