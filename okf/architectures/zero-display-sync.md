@@ -531,7 +531,8 @@ names the first group. Withdrawal removes that page immediately, even if
 the replica still holds the board's parts.
 Model groups Metrics does the same on custom benchmarks and datasets (2026-12-23,
 STA-1034): it reads `leaderboards.modelPage` or `leaderboards.datasetModelPage` only
-while its REST rows have neither answered nor failed.
+while its REST rows have neither answered nor failed, and never while a refusal hides
+the setup's pages.
 
 On Standard Analyze, a stored page with no list or page refusal clears the
 record of previous REST answers (STA-1433). This holds for custom benchmarks

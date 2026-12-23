@@ -45,3 +45,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because analyze-board.md and zero-display-sync.md changed for STA-1034. Searched both files with grep -i for modelPage, analyze-rows, useZeroLeaderboardPage, lineup, Analyze Metrics and Model groups: one match, campaigns.md's Convert to Campaign passage, which does not describe how Analyze reads rows. Neither note was read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T16:40:15.659653Z"
+  kind: reread
+  status: pass
+  method: "Read the split page and hidden-scope passages (about lines 526-545) after the last edit, against modelSplit and storedRefused in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "The stored model page is not read while a refusal hides the setup's pages."

@@ -3,7 +3,7 @@
 import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useLeaderboardRestEnabled, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import Link from "next/link";
@@ -15,7 +15,7 @@ import { CardChoices } from "@/components/analyze-board/card-choices";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
 import { GroupingControl, ModelGroupControls, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
-import { fetchModelGroupPage, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
+import { fetchModelGroupPage, modelGroupKey, modelGroupScopes, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
 import { buildExport } from "@/data/analysis-export";
 import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
@@ -648,7 +648,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     canEdit: canEditGroups, showEditing: !modelView, enabled: standardComparisonEnabled(followsGrouping, modelDeciding, modelRows), completeEvidence: custom, keepComparisonFocus, openOnResults: true, onCreateModelGroup: grouping.createModelGroup });
   const modelBoardShown = modelMetrics && modelRows;
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
-  const modelPageKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"];
+  const modelOwnerKey = modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience);
+  const modelPageKey = [...modelOwnerKey, "analyze-rows"];
   // A summary cached by the Leaderboard tab enables this read at mount, so it too waits for the stream (ADR-0049).
   const readModelRows = useLeaderboardRestEnabled({ key: hashKey(modelPageKey), subject: liveSubject.leaderboard(source.id),
     scope: hashKey(modelPageKey), selection: settingsId, enabled: modelRows, eligible: true, hasRow: false });
@@ -658,9 +659,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     enabled: readModelRows, refetchOnWindowFocus: false,
   }));
   // Metrics opens from the setup's stored page while REST gathers its rows' trials, as Standard's `split` does;
-  // rows REST ever refused or failed wait for REST alone.
+  // rows REST ever refused or failed, here or on the Leaderboard tab, wait for REST alone.
+  // Review finding (`modelPage.data` readers go empty while the board shows) shown invalid: Metrics reads it
+  // for the Task QA handoff, which must wait, and the group list's effort names, which waited before too.
+  const storedRefused = useQueryScopeAccessRefused(modelGroupScopes.page(modelOwnerKey));
   const modelSplit = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: custom ? "benchmark" : "dataset" },
-    modelBoardShown && modelPage.isPending && !modelPage.errorUpdateCount).page;
+    modelBoardShown && modelPage.isPending && !modelPage.errorUpdateCount && !storedRefused).page;
   // Subscribed with the summary, so the ready that releases the summary already covers this page.
   // Completion can arrive before the definition read's Building response.
   // Review finding shown invalid: AnalyzeBoard refetches status when its delivered

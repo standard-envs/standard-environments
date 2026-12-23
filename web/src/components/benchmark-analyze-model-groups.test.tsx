@@ -13,6 +13,8 @@ import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
 import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { pageReplica } from "@/lib/zero-leaderboard-page.test-support";
+import { modelGroupKey, modelGroupScopes } from "@/data/leaderboard-model-groups";
+import { observeQueryCacheRefusals } from "@/lib/zero-revocation-gate";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
@@ -134,8 +136,8 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     settle();
     await screen.findByText(/when this setup's scores last changed/);
   },
-  "REST rows pending, stored page shown": async () => { holdModelRows(); mount("custom"); await expectBothLineup(); },
-  "REST rows pending, no stored page": async () => {
+  "REST rows pending, stored page shown": /** Draw the board from Zero alone. */ async () => { holdModelRows(); mount("custom"); await expectBothLineup(); },
+  "REST rows pending, no stored page": /** Leave the page waiting on REST. */ async () => {
     const { reads } = holdModelRows("custom", false);
     mount("custom");
     await waitFor(() => expect(reads).toHaveLength(1));
@@ -500,7 +502,7 @@ function holdModelRows(kind: "custom" | "dataset" = "custom", stored = true) {
   const page = modelPage(), reads: PromiseWithResolvers<object>[] = [];
   withSetup({ audience: kind === "custom" ? "custom" : "public" });
   const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => {
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Hold each rows read and answer the rest. */ async (path, init) => {
     if (!/\/leaderboard\/model-groups\?/.test(path)) return answered(path, init);
     reads.push(Promise.withResolvers<object>());
     return reads.at(-1)!.promise;
@@ -512,7 +514,7 @@ function holdModelRows(kind: "custom" | "dataset" = "custom", stored = true) {
   return { page, reads };
 }
 
-it.each(["custom", "dataset"] as const)("draws a %s's model board from its stored page while the REST rows are pending", async (kind) => {
+it.each(["custom", "dataset"] as const)("draws a %s's model board from its stored page while the REST rows are pending", /** Only a custom benchmark hands its rows' trials to Task QA. */ async (kind) => {
   window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? "&leaderboard_models_audience=public" : ""}`);
   const { page, reads } = holdModelRows(kind);
   mount(kind);
@@ -523,6 +525,7 @@ it.each(["custom", "dataset"] as const)("draws a %s's model board from its store
   await act(async () => reads[0]!.resolve(page));
   if (kind === "custom") await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`], evidence_digest: digestOf([groupPage.items[0]]) }));
   await expectBothLineup();
+  if (kind === "dataset") expect(handoff()).toBeNull();
   expect(reads).toHaveLength(1);
 });
 
@@ -539,18 +542,35 @@ it("keeps a saved lineup over the stored page, and hands Task QA its trials once
   await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${LATE}`], evidence_digest: digestOf([groupPage.items[1]]) }));
 });
 
-it("waits for the REST rows when the reader has no stored model page", async () => {
+it("waits for the REST rows when the reader has no stored model page", /** Zero answers that it holds no page. */ async () => {
   window.history.replaceState(null, "", "/?view=analyze");
   const { page, reads } = holdModelRows("custom", false);
   mount("custom");
   await waitFor(() => expect(reads).toHaveLength(1));
+  await drawn(/** Let Zero's answer arrive. */ () => Promise.resolve());
   expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
   await act(async () => reads[0]!.resolve(page));
   await expectBothLineup();
 });
 
-it("hides the stored model page once REST refuses the rows, also while they are asked for again", async () => {
+it("keeps the stored model page hidden after the Leaderboard tab's read of it was refused", /** Zero can still hold a page REST refused; Analyze's own REST answer shows it again. */ async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const { page, reads } = holdModelRows();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  observeQueryCacheRefusals(client);
+  const scope = modelGroupScopes.page(modelGroupKey("custom", PRESETS.contributor.userId, FIRST, "custom"));
+  await client.fetchQuery({ queryKey: [...scope, { offset: 0 }], queryFn: /** Refuse the page. */ () => Promise.reject(new CustomBenchmarkRequestError("Refused", 403)) }).catch(/** The refusal is the arrangement. */ () => undefined);
+  mount("custom", client);
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await drawn(/** Let the stored page and its board arrive. */ () => Promise.resolve());
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
+  await act(async () => reads[0]!.resolve(page));
+  await expectBothLineup();
+});
+
+it("hides the stored model page once REST refuses the rows, also while they are asked for again", /** A second ask is pending again, which alone would show the stored page. */ async () => {
   window.history.replaceState(null, "", "/?view=analyze");
   const { page, reads } = holdModelRows();
   mount("custom");
