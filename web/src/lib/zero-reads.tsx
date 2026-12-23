@@ -491,8 +491,8 @@ export function useZeroDatasetFacetCounts(
   return Array.isArray(result) ? result[0] : result;
 }
 
-/** Most words one search asks Zero for: 20 word views stay under the 100 a handler deployed before STA-888
- * still refuses; kept until every handler runs that release (STA-889 retires it), and a longer search reads REST. */
+/** Most words one search asks Zero for; more read REST: 21 took 1,504 ms on Zero, 684 on REST (synthetic, 2026-12-13).
+ * Raise or remove it only with a Zero route measured no slower than REST on the same searches (STA-889, 2026-12-16). */
 export const ZERO_SEARCH_WORDS = 20;
 
 /** Read, per search word, the current publications whose stored word set holds it; pending until every

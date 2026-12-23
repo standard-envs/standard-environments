@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0026: The Library Has One Keyword Search, Read Over Zero From Stored Per-Benchmark Word Sets"
-description: "The Benchmark Library's keyword search reads over Zero, with no REST call, from word sets the catalog-index build stores per current benchmark, holding its name, organization, description and every member task's names, text and metadata (MCP server names included); a benchmark matches when each word is somewhere in it."
+description: "The Benchmark Library's keyword search of at most 20 words reads over Zero, with no REST call, from word sets the catalog-index build stores per current benchmark, holding its name, organization, description and every member task's names, text and metadata (MCP server names included); a benchmark matches when each word is somewhere in it."
 tags:
   - adr
   - search
@@ -18,6 +18,7 @@ depends_on:
   - "okf/architectures/catalog-search-index.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-469"
+  - "https://linear.app/standard-environments/issue/STA-889"
   - "https://linear.app/standard-environments/issue/STA-938"
 ---
 
@@ -92,8 +93,14 @@ that matched each task's text with `ILIKE` inside zero-cache took 3.4–6.5 s a 
 
 Node 24.22.1 maps U+A7CE to U+A7CF. Python 3.13 keeps them distinct. With the decimal words
 0 through 18 and both characters, that gives 20 query pieces in Node and 21 in Python.
-The difference can change which publications match and which reader runs. The Library keeps
-the REST route above 20 pieces pending the comparison in STA-889.
+The difference can change which publications match and which reader runs.
+
+The Library keeps the REST route above 20 pieces, because long searches were slower over Zero,
+which opens one view per word. On 2026-12-13, on 370 synthetic publications and 89,674 chunks,
+the median time to cards and enabled facets was 1,504 ms on Zero and 684 ms on REST for 21 words,
+and 2,449 ms and 781 ms for 40. Decided on 2026-12-16 on
+[STA-889](https://linear.app/standard-environments/issue/STA-889): reopen only with a Zero route
+measured no slower than REST on the same searches.
 
 ## Alternatives considered
 

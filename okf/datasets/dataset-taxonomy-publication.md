@@ -1196,10 +1196,10 @@ members (`viewerOnlyMemberCount > 0`), task-text searches (a `q` holding a word,
 visitors read REST directly.
 
 The Benchmarks page sends no `search_tasks` (2026-12-09, STA-469). A signed-in keyword
-search is answered over Zero: `datasets.searchWord` per word over the stored word sets,
-with the live name, organization and description, for cards and facets alike. REST's
-`document_match` applies the same rule for visitors, multi-select taxonomy filters and
-fallbacks.
+search of at most 20 words is answered over Zero: `datasets.searchWord` per word over the stored
+word sets, with the live name, organization and description, for cards and facets alike. REST's
+`document_match` applies the same rule for visitors, multi-select taxonomy filters, longer
+searches (ADR-0026) and fallbacks.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate
