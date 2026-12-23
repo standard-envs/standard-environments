@@ -469,6 +469,29 @@ def test_many_sessions_need_memory_for_one_file_and_the_delays(tmp_path, names):
     assert (found and found[1:]) == ((16_000, 16_000) if names == "one" else None)
 
 
+def test_a_file_is_let_go_before_the_next_is_read(monkeypatch):
+    """Six files of 10 MB took 31 MB while the file before was still held."""
+    held: list[int] = []
+
+    class Log(bytes):
+        """One file's bytes, counted while they are alive."""
+
+        def __del__(self) -> None:
+            """Count them out."""
+            held.pop()
+
+    def files(*_: Any) -> Any:
+        """Three files, each read only once the one before is gone."""
+        for at in range(3):
+            assert held == []
+            held.append(at)
+            yield [Log(_grok(250, model="grok-4.7"))]
+
+    monkeypatch.setattr("ge_api.services.session_ttft.agent_files", files)
+    trial = ResolvedTrialArtifacts(uuid4(), Path(), Path(), "grok-build")
+    assert session_ttft(trial, None, "grok-4.7", 1) == ((250.0, 250.0), 3, 3)
+
+
 def test_the_stored_files_are_listed_once_for_all_steps():
     """4,000 steps of three files took 1.4 s when each step went through all."""
 

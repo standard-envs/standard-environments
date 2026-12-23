@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import chain, starmap
 from typing import Any, NamedTuple
 
 from ge_api.services.gateway_ttft import (
@@ -355,12 +356,10 @@ def session_ttft(
     )
     try:
         # Review finding (cap a trial's files, bytes or calls) does not hold: a timed
-        # call keeps 8 bytes, 40 while sorted, and a file's bytes last only until the
-        # next is read. The most seen on boards was 28 MB in one of 96 trials sized,
-        # and 264 calls in one of 208 counted (2026-12-23).
-        own = _own_calls(
-            (call for parts in files for call in reader.calls(*parts)), model
-        )
+        # call keeps 8 bytes, 40 while sorted, and a file is let go before the next is
+        # read. The most seen on boards was 28 MB in one of 96 trials sized, and 264
+        # calls in one of 208 counted (2026-12-23).
+        own = _own_calls(chain.from_iterable(starmap(reader.calls, files)), model)
     except (OSError, ValueError, TypeError, sqlite3.Error):
         return None
     timed = sorted(own.delays)
