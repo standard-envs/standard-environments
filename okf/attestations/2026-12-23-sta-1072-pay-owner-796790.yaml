@@ -79,3 +79,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because owner_key_spend.py changed. Searched each body for spend, self-hosted, team seat and owner's key; the hits state who may spend the owner's keys, which this diff does not change. Not re-read."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1072-pay-owner"
+  at: "2026-12-23T19:57:36.344661Z"
+  kind: reread
+  status: pass
+  method: "Read 'Seats with no saved credential' against _frozen_runtime, _owner_binding and require_retry_seats in team_submission.py and owner_key_spend.py. The rest was read earlier on this branch and not again."
+  details: "What model name a seat with no saved credential stores."

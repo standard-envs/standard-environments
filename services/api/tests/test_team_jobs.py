@@ -721,7 +721,7 @@ def test_a_seat_keeps_its_tier_where_its_command_can_pass_it(
     member = {"name": "a", "cli": "x", "command": command}
     member |= {"model": model, "reasoning": reasoning}
     frozen = team_submission._frozen_runtime(
-        member, {"model": granted, "effort": "high"}
+        member, {"kind": "api_key", "model": granted, "effort": "high"}
     )
     assert (frozen["model"], frozen["reasoning"]) == runs
 
@@ -1725,6 +1725,22 @@ async def test_a_retry_on_the_owners_keys_needs_the_owner(
     with pytest.raises(HTTPException, match="the owner's own") as refused:
         await _retry(owner_launch, session, source)
     assert refused.value.status_code == 409
+    assert session.rows == []
+
+
+async def test_a_model_typed_like_a_self_hosted_one_still_needs_the_owner(
+    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
+) -> None:
+    """OpenRouter serves a typed `self-hosted/x`, so the seat stores the model its keys
+    are spent on, and another person's retry is refused."""
+    source = await owner_launch.submit(_body(_owner_seats("self-hosted/x")))
+    [seat] = [s for s in owner_launch.session.of(JobTeamSeat) if s.seat_name == "lead"]
+    assert seat.model == "openrouter/self-hosted/x"
+    session = _retried(monkeypatch, owner_launch, source)
+    other = Principal(user_id="alice", role=Role.DEV)
+    monkeypatch.setattr(sys.modules[__name__], "ALICE", other)
+    with pytest.raises(HTTPException, match="the owner's own"):
+        await _retry(owner_launch, session, source)
     assert session.rows == []
 
 

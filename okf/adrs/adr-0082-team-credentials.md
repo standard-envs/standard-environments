@@ -270,11 +270,13 @@ entry that serves it. `team_owner_route` reads the provider from the model's nam
   served by the launcher's own endpoint spends none of the owner's keys, so
   anyone may run theirs.
 - **What is stored.** `job_seat_credentials` and the seat's gateway route hold no
-  credential. The binding has a null `kind` and the `entry` its key will name.
-- **Self-hosted models.** The seat runs under the model's own name. An ordinary
-  run also records the context window, sampling, quantization and load settings the
-  server had. A seat's route has no columns for them, so a team trial does not
-  record them.
+  credential. The binding has a null `kind` and the `entry` its key will name. The
+  seat keeps the model the gateway serves, not the name typed: a self-hosted model's
+  own name, or `openrouter/self-hosted/x` for a typed `self-hosted/x`. A retry reads
+  that name to tell whether the owner's keys pay.
+- **Self-hosted models.** An ordinary run also records the context window, sampling,
+  quantization and load settings the server had. A seat's route has no columns for
+  them, so a team trial does not record them.
 - **Retry.** The submitter's endpoint is asked again whether it serves the model. A
   seat whose saved key is gone is refused. It never moves to the owner's keys: a
   binding with a `kind` was paid for by a key, and a retry needs that same key.

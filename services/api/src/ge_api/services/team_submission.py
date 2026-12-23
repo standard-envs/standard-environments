@@ -716,8 +716,9 @@ def _frozen_runtime(
     if binding is None:
         return {}
     model, effort = member["model"], binding["effort"]
-    if is_self_hosted_alias(model or ""):
-        # As on an ordinary run, the model's own name; the alias only names its entry.
+    if binding["kind"] is None:
+        # As on an ordinary run, the model the gateway serves; a retry reads this name
+        # to tell the owner's spend from a self-hosted model.
         return {"model": binding["model"], "reasoning": effort}
     if effort is None:
         return {}
