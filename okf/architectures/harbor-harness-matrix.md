@@ -196,7 +196,7 @@ switch, with the same OpenAI-compatible Harbor channel and no new credential
 channel. Its models are `deepseek/<model>`. The provider registry also
 accepts `openai/byok/deepseek/<model>` for a keyed judge.
 Its static prices include DeepSeek's peak cache-hit
-rate (`ProviderPrice.input_cache_read_usd_per_million`, re-read 2026-11-17),
+rate (`ProviderPrice.input_cache_read_usd_per_million`, re-read 2026-12-23),
 which reaches both the catalog route price and the gateway registration.
 
 **CLI API proxy (STA-852).** The pinned Antigravity adapter accepts
