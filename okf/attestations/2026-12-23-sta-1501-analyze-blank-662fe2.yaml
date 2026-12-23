@@ -1,0 +1,24 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1501-analyze-blank"
+  at: "2026-12-23T21:57:53.755393Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, docs_seed/analyze.json and two web data files changed on how an open Analyze board behaves through a rebuild. Searched this note and custom-benchmarks.md or campaigns.md with grep -E for metricsPage, pageGroupId, leaderboard-group-bar, AnalyzeBoard, Loading stored statistics, legacy group, default group, last stored numbers and in place, and read the matching lines: none describes this behaviour. The bodies were not otherwise read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1501-analyze-blank"
+  at: "2026-12-23T21:57:53.755393Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, docs_seed/analyze.json and two web data files changed on how an open Analyze board behaves through a rebuild. Searched this note and custom-benchmarks.md or campaigns.md with grep -E for metricsPage, pageGroupId, leaderboard-group-bar, AnalyzeBoard, Loading stored statistics, legacy group, default group, last stored numbers and in place, and read the matching lines: none describes this behaviour. The bodies were not otherwise read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1501-analyze-blank"
+  at: "2026-12-23T21:59:36.394080Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md gained one sentence on the default group's page naming no group. Searched both notes with grep -iE for group, partition and revision; names no group, default group, legacy group; pageGroupId, task-qa-analyze, selectedTrials; Update from Analyze, handoff, hand-off: no match. The bodies were not otherwise read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-1501-analyze-blank"
+  at: "2026-12-23T21:59:36.394080Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md gained one sentence on the default group's page naming no group. Searched both notes with grep -iE for group, partition and revision; names no group, default group, legacy group; pageGroupId, task-qa-analyze, selectedTrials; Update from Analyze, handoff, hand-off: no match. The bodies were not otherwise read."

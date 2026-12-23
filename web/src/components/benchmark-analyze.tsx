@@ -690,7 +690,15 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Split rows can name the Metrics lineup. Reports, trial selection and paging still need rowsPage.
   const split = workspace === "metrics" && !modelRows && !modelDeciding ? group.metricsPage : undefined;
   const standardPage = split ?? group.query.data;
-  const standardGroup = split?.group_id ?? group.effectiveGroupId;
+  const standardGroup = (split && group.metricsGroupId) ?? group.effectiveGroupId;
+  // A row or attempt gone from the stored list may be one this reader lost, so the board starts over instead of holding its figures.
+  const listPage = group.live.row?.page ?? standardPage;
+  const pageScope = JSON.stringify([source.id, standardGroup, standardPage?.partition_id, standardPage?.offset]);
+  const attempts = useMemo(() => new Map([...listPage?.items ?? [], ...listPage?.incomplete ?? []]
+    .map((row) => [row.configuration_id, row.evidence_count ?? row.evidence.length])), [listPage]);
+  const [listed, setListed] = useState({ scope: pageScope, attempts, losses: 0 });
+  if (standardPage && (listed.scope !== pageScope || listed.attempts !== attempts)) setListed({ scope: pageScope, attempts,
+    losses: listed.losses + Number(listed.scope === pageScope && [...listed.attempts].some(([id, count]) => (attempts.get(id) ?? 0) < count)) });
   const datasetAnalyze = !custom && workspace === "analysis";
   const runListKey = ["analyze-candidates", identity.userId, source, capabilities.isAdmin] as const;
   const runList = useQuery({ queryKey: runListKey, queryFn: ({ signal }) => runGroupCandidates(source, signal, identity.userId, capabilities.isAdmin), enabled: datasetAnalyze });
@@ -1095,7 +1103,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : modelBoardShown ? modelPage.error ? <p role="alert">{modelPage.error.message}</p> : <p role="status">Loading stored statistics…</p>
-    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard source={boardSource} splitPage={!!split} revision={custom ? group.changedAt : undefined} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
+    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={listed.losses} source={boardSource} splitPage={!!split} revision={custom ? group.changedAt : listed.losses || undefined} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
       selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>

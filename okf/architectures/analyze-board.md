@@ -2231,6 +2231,14 @@ held refusal, so a viewer given access sees the board. This holds for custom ben
 dataset and model setup boards (2026-12-13, STA-932: Terra's refused board went back to Loading
 at each re-read).
 
+A Standard board stays on screen while a rebuild's new page loads (2026-12-23, STA-1501). On a
+custom benchmark the stored page holds it (`metricsPage`), the default group's included: that page
+names no group, so `pageGroupId` takes the row's. `BenchmarkAnalyze` compares each new stored list
+with the last one for the same group and partition. When a run group is gone, or has fewer
+attempts, the reader may have lost them, so `AnalyzeBoard` starts over (its `key`) and shows
+"Loading stored statistics…" until the new status answers. A withdrawn, removed or excluded attempt
+does the same. This covers custom benchmark and dataset groups. A model setup's board has no such check.
+
 Since 2026-12-15 (STA-977) each card's display choices outlive a board that leaves and comes back. A
 definition mark drops the shown page's Zero key, so `useOwnedZeroLeaderboardPage` reports the row
 gone and Metrics unmounts `AnalyzeBoard` until REST answers; before this, every card came back on

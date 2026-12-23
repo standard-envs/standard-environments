@@ -65,6 +65,9 @@ export const BUILDING_PAGE = "Building this leaderboard; it appears here when th
 export type BenchmarkLeaderboardRow = z.infer<typeof rowSchema>;
 export type BenchmarkLeaderboardPage = z.infer<typeof pageSchema>;
 
+/** The group *page* is for: the one it names, or *asked*, since a benchmark's default group's page names none. */
+export const pageGroupId = (page: { group_id?: string | null }, asked: string | null) => page.group_id ?? asked;
+
 /** Read one page for the named revision and comparison, in the chosen column order. */
 export async function fetchBenchmarkLeaderboard(benchmarkId: string, { revision, offset, signal, groupId, partitionId, sort }: {
   revision: string | null; offset: number; signal?: AbortSignal; groupId?: string | null; partitionId?: string | null; sort?: readonly string[];
