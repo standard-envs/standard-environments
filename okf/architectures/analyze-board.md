@@ -1148,16 +1148,19 @@ with both rules. It is in `BOARD_SECTIONS`, so `backfill_board_sections` has eve
 board without it rebuilt once, and until then the web keeps the older wording for that board (`isMatched`).
 Since STA-121 (ADR-0035) the registry's `ttft_p50_ms` and `ttft_p90_ms` rows (Efficiency and cost,
 unit `milliseconds`, lower is better, median across tasks) hold each trial's median and 90th
-percentile first-token delay from `gateway_ttft`, as `platform-gateway.md` describes. Only a trial of a
-job with a gateway route and at least one placed streamed call to the route's model has them, so a
-run whose agent did not call its model through the gateway shows neither row. Each value is
-complete, as the board reads only complete values. PostgreSQL assigns timed calls using the
-trial and session rules, then returns both exact percentiles per trial. A qualifying insert or
+percentile first-token delay from `gateway_ttft`, as `platform-gateway.md` describes. A trial has a
+gateway value when its job has a gateway route and at least one placed streamed call to the route's
+model. Since 2026-12-23 (STA-966) any other trial uses the pair its trace projection holds from the
+session its CLI saved (`session_ttft`: Codex, Claude Code, Grok Build and Antigravity), and a trial
+with neither shows neither row. Each value is complete, as the board reads only complete values, even
+when a session timed only some calls: Claude Code times only those that open with thinking.
+PostgreSQL assigns timed calls using the trial and session rules, then returns both exact percentiles per trial. A qualifying insert or
 backfill update queues a refresh for the routed job in each affected family. The projector
 startup pass also marks previously projected trials with retained samples and missing TTFT. Text and
 upright chart labels use milliseconds below 1,000 ms and seconds from 1,000 ms. A score rebuild
 covering the trial after its call records are deleted, on the owner's request or at expiry, stores
-no TTFT for it. That hides both rows for the trial on every lane.
+the session's pair, or none when the session has none. Without either, both rows are hidden for the
+trial on every lane.
 A grader's reward dimension (`reward:<dimension>`, `metric_registry.REWARD_PREFIX`) is stored
 only when some run group has it on two or more tasks, or on every task the board covers. A key
 graded on a single case, such as each of APEX's `reward:ver_*` rubric items, compares no run

@@ -1,0 +1,168 @@
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:08:57.742834Z"
+  kind: reread
+  status: pass
+  method: "Read the whole decision and consequences after editing them, against session_ttft.py, agent_files in trial_artifacts.py, extract_metrics_result in trace_metrics.py and _ttft in metric_registry.py. The gateway paragraphs were not re-read against gateway_ttft.py."
+  details: "Adds the CLIs' saved sessions as the second source of first-token times."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:00.619085Z"
+  kind: reread
+  status: pass
+  method: "Read the ttft_p50_ms and ttft_p90_ms paragraph after editing it, against _ttft in metric_registry.py and session_ttft.py. The rest of the note was not read."
+  details: "A trial without a gateway value uses its CLI's saved session."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:03.451098Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added to the first-token paragraphs against _ttft in metric_registry.py. The rest of the note was not read."
+  details: "Points to the session times for a trial the gateway did not time."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:06.267765Z"
+  kind: reread
+  status: pass
+  method: "Read the EXTRACTOR_VERSION 11 sentences after writing them, against extract_metrics_result in trace_metrics.py, session_ttft.py and _OutageGuard in trial_artifacts.py. The rest of the note was not read."
+  details: "Says what version 11 reads, its size, and what a failed read does."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:09.017654Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added on session files against agent_files in trial_artifacts.py and session_ttft.py. The rest of the note was not read."
+  details: "The extractor opens the CLI's session files and stores only percentiles and counts."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:11.836838Z"
+  kind: reread
+  status: pass
+  method: "Read the added clause against the analyze-time-sessions paragraph in docs_seed/analyze.json. The rest of the note was not read."
+  details: "Names the new guide paragraph."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:14.704821Z"
+  kind: reread
+  status: pass
+  method: "Read the runtime instrumentation row against SESSION_READERS in session_ttft.py. The rest of the note was not read."
+  details: "Moves four CLIs' first-token times from missing to shipped."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:17.509605Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for agent_files, session file, first-token, ttft and trial_artifacts. The change adds one function to trial_artifacts.py and alters none. The notes were not read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:17.509605Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for agent_files, session file, first-token, ttft and trial_artifacts. The change adds one function to trial_artifacts.py and alters none. The notes were not read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:17.509605Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for agent_files, session file, first-token, ttft and trial_artifacts. The change adds one function to trial_artifacts.py and alters none. The notes were not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:17.509605Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for agent_files, session file, first-token, ttft and trial_artifacts. The change adds one function to trial_artifacts.py and alters none. The notes were not read."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:20.252391Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for llms.txt. They describe the file and how it is served; one phrase in its feature list changed. The notes were not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:20.252391Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for llms.txt. They describe the file and how it is served; one phrase in its feature list changed. The notes were not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:09:23.202781Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ttft, first-token and analyze-board. Only the first-token paragraph of analyze-board.md changed. The note was not read."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:24:01.951092Z"
+  kind: reread
+  status: pass
+  method: "Read the antigravity-cli table row after editing it, against _database and SESSION_READERS in session_ttft.py and the copy command in Harbor's antigravity_cli.py. The rest was not read again."
+  details: "Says the write-ahead log is read with the database."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:26:02.719784Z"
+  kind: reread
+  status: pass
+  method: "Read the Claude Code sentence after editing it, against the complete filter in analyze_queries.py (lines 32 and 343) and _ttft in metric_registry.py. The rest was not read again."
+  details: "Says why a partly timed value counts as complete."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:55:38.640194Z"
+  kind: reread
+  status: pass
+  method: "Read the write-ahead log sentence after writing it, against _with_log and _antigravity in session_ttft.py and test_control_plane_stores_nothing.py. The rest was not read again."
+  details: "Says the log is folded in memory."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T16:50:52.410542Z"
+  kind: reread
+  status: pass
+  method: "Read the new database sentences after writing them, against _antigravity in session_ttft.py. The rest was not read again."
+  details: "Says which Antigravity databases are refused."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T17:07:12.888824Z"
+  kind: reread
+  status: pass
+  method: "Read the claude-code row after editing it, against SESSION_READERS in session_ttft.py. The rest was not read again."
+  details: "The row names the subagent session files."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T17:07:15.544845Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-time-sessions line against that paragraph in docs_seed/analyze.json after its subagent words were added. The rest was not read."
+  details: "The guide says subagent sessions count; the note's line needed no change."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T18:24:35.321825Z"
+  kind: reread
+  status: pass
+  method: "Read the section on trials the gateway did not time after editing it, against _codex, _claude, _own_calls and session_ttft in session_ttft.py and own_events in codex_session.py. The rest was not read again."
+  details: "The model rule no longer goes by the most calls; forks, stopped calls and API error rows are stated."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T18:24:37.999365Z"
+  kind: reread
+  status: pass
+  method: "Read lines 205-222 and 636-645 against own_events and _own_records in codex_session.py and SYNTHETIC_MODEL in claude_code_projection.py. The rest was not read."
+  details: "The fork rule moved into own_events with the same result, and <synthetic> got a name; the note's text needed no change."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T18:24:40.667103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for claude_code_projection, codex_session and synthetic. The note was not read."
+  details: "Named only because claude_code_projection.py changed: the <synthetic> model name became a constant."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T18:24:43.367288Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on analyze-time-sessions against that paragraph in docs_seed/analyze.json after its model sentence was added. The rest was not read."
+  details: "The guide says when a session's other model names leave a trial blank; the note's sentence needed no change."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T18:27:18.025491Z"
+  kind: reread
+  status: pass
+  method: "Read the session file table and the paragraph on models and forks after editing them, against _claude and SESSION_READERS in session_ttft.py. The rest was not read again."
+  details: "Names the workflow agents' folder and the parent's call that a Claude Code fork copies."

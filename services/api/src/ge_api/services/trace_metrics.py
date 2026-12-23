@@ -27,7 +27,9 @@ from ge_api.db.tables import (
     TrialMetricProjection,
 )
 from ge_api.schemas import TraceProjectionRead
+from ge_api.services.gateway_ttft import TTFT_METRIC_KEYS
 from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services.session_ttft import session_ttft
 from ge_api.services.trace_metrics_missing_output import (
     # Review note: private, as only this module uses them (see owned_run_deletion.py)
     _local_output_absent,
@@ -86,7 +88,7 @@ logger = logging.getLogger(__name__)
 
 # One version covers every harness, so raising it marks every stored projection stale
 # and the start pass re-extracts each one once, even where the extraction is unchanged.
-EXTRACTOR_VERSION = 10
+EXTRACTOR_VERSION = 11
 #: Incident 2026-11-22 (#2155): 300 KB of x/n/n grew to 100,000 steps and 22.4 MB heap.
 MAX_METRIC_FOLD_BYTES = 64 * 1024 * 1024
 #: Token counts a harness records only in a step's `metrics.extra`, by each harness's
@@ -483,7 +485,18 @@ def extract_metrics_result(
         if document
         else None
     )
-
+    if document and projection is not None:
+        model = mapping(document.get("agent")).get("model_name")
+        # Review finding (skip this when the gateway timed the trial) does not hold:
+        # gateway calls are deleted 30 days after they are stored or on request, and the
+        # trial then falls back to this value, which no later pass would add (ADR-0035).
+        first = session_ttft(resolved, step_names, model, MAX_METRIC_FOLD_BYTES)
+        if first is not None:
+            values, timed, calls = first
+            for key, value in zip(TTFT_METRIC_KEYS, values, strict=True):
+                projection["metrics"][key] = measurement(
+                    value, "the CLI's saved session", timed, calls
+                )
     return MetricsExtraction(projection, terminal_refusal)
 
 

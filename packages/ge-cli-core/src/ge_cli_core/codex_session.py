@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -131,21 +131,27 @@ def _records(
         start = stop
 
 
+def own_events(first: dict[str, Any]) -> Callable[[dict[str, Any]], bool] | None:
+    """What tells a forked child's own events from the parent history copied before
+    them, by the *first* event of its log; None for a log that is no fork."""
+    meta = first.get("payload")
+    if first.get("type") != "session_meta" or not isinstance(meta, dict):
+        return None
+    start = meta.get("subagent_history_start_ordinal")
+    if type(start) is not int:
+        return None
+    return lambda event: (
+        type(ordinal := event.get("ordinal")) is int and ordinal >= start
+    )
+
+
 def _own_records(records: list[_Record]) -> list[_Record] | None:
     """Drop the parent history a forked child's file starts with, or None while only
     that copy is there."""
-    first = records[0] if records else None
-    if first is None or first.event.get("type") != "session_meta":
+    if not records or (is_own := own_events(records[0].event)) is None:
         return records
-    start = first.payload.get("subagent_history_start_ordinal")
-    if type(start) is not int:
-        return records
-    own = [
-        record
-        for record in records[1:]
-        if type(ordinal := record.event.get("ordinal")) is int and ordinal >= start
-    ]
-    return [first, *own] if own else None
+    own = [record for record in records[1:] if is_own(record.event)]
+    return [records[0], *own] if own else None
 
 
 def _metrics(usage: Any) -> dict[str, int] | None:

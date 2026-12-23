@@ -18,6 +18,7 @@ from ge_core.harbor.step_agents import steps_with_agent
 Window = tuple[datetime, datetime]
 Ttft = tuple[float, float]
 TTFT_PERCENTILES = (50, 90)
+TTFT_METRIC_KEYS = tuple(f"ttft_p{p}_ms" for p in TTFT_PERCENTILES)
 _FRACTIONS = ", ".join(str(percentile / 100) for percentile in TTFT_PERCENTILES)
 
 # Keep the job/model pairs and static partial-index predicate together.

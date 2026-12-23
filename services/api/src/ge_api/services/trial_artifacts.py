@@ -873,6 +873,66 @@ def _step_entries(resolved: ResolvedTrialArtifacts, names: set[str]) -> list[_En
     ]
 
 
+def agent_files(
+    resolved: ResolvedTrialArtifacts,
+    step_names: list[str] | None,
+    pattern: re.Pattern[str],
+    suffixes: tuple[str, ...],
+    max_bytes: int,
+) -> Iterator[list[bytes]]:
+    """Read each file whose path under a step's `agent/`, or the root one, matches
+    *pattern*, once per suffix; an absent or unsafe one is empty. Blocking."""
+    homes: list[tuple[str, ...]]
+    if step_names:
+        homes = [("steps", name, "agent") for name in step_names if is_step_name(name)]
+    else:
+        homes = [entry.segments for entry in _agent_trajectory_entries(resolved)]
+    found: dict[tuple[str, ...], list[str]] = {home: [] for home in homes}
+    base = PurePosixPath(resolved.trial_dir).as_posix() + "/"
+    if resolved.tree is None:
+        for home, files in found.items():
+            top = base + "/".join(home)
+            for folder, _, names in os.walk(top):
+                inside = (os.path.relpath(f"{folder}/{name}", top) for name in names)
+                files.extend(filter(pattern.fullmatch, inside))
+    else:
+        depth = max(map(len, found), default=0)
+        for path in resolved.tree.entries:
+            if path.startswith(base):
+                *folders, file = path[len(base) :].split("/", depth)
+                if tuple(folders) in found and pattern.fullmatch(file):
+                    found[tuple(folders)].append(file)
+    for home, files in found.items():
+        for file in files:
+            *folders, filename = file.split("/")
+            entry = _Entry(
+                name="/".join((*home, file)),
+                kind="agent-session",
+                root=resolved.trial_dir,
+                segments=(*home, *folders),
+                filename=filename,
+                tree=resolved.tree,
+            )
+            yield [
+                _read_whole(replace(entry, filename=filename + suffix), max_bytes)
+                for suffix in suffixes
+            ]
+
+
+def _read_whole(entry: _Entry, max_bytes: int) -> bytes:
+    """An entry's bytes, empty when it is absent or unsafe; a ValueError when it is
+    over *max_bytes* or changed during the read."""
+    if (opened := _open_entry(entry)) is None:
+        return b""
+    with opened:
+        if opened.size > max_bytes:
+            raise TooLarge("agent_file_limit")
+        data = opened.read_exact()
+    if data is None:
+        raise ValueError("agent file changed while it was read")
+    return data
+
+
 def _team_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
     """Look up one visible member without enumerating the trial tree."""
     if resolved.agent_name != TEAM_HARNESS or not _unmasked(resolved, path):

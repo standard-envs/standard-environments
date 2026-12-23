@@ -3628,7 +3628,9 @@ registry-mapped transcript using the same bounded, steps-first agent inventory.
 Analysis-only projections continue to exclude agent evidence. Analyze charts and CSV
 exports consume compact projections in `trial_metric_projections`: counts, plus the
 names of the skills, MCP servers, models and stop reasons a trace recorded (since
-2026-10-21, `okf/runbooks/worker-loop.md`), never message or argument text. The worker
+2026-10-21, `okf/runbooks/worker-loop.md`), never message or argument text. Since 2026-12-23 the
+extractor also opens the CLI's session files under each step's `agent/` for the first-token times
+(`agent_files`, `session_ttft.py`), and stores only the percentiles and call counts. The worker
 populates them for each finished harbor-run trial at the end of `finish`, the job
 workflow's last step, reading the trial's trajectory from its shipped output as the API does
 (`save_trial_metrics`). At startup `refresh_stale_metrics` re-reads saved projections

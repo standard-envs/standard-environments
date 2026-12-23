@@ -2110,8 +2110,15 @@ to drop. Each one's source is a data row, so the next harness is a row:
   mini-swe-agent's. `EXTRACTOR_VERSION` 10 (STA-1239) counts a shell line whose `|` or `>`
   sits inside quotes, and a `sed -n SCRIPT FILE` that only prints, as a search or read instead of a
   run, and a `case` branch, `fd -x` bundle or `less -o` that writes as a run;
-  the same pass re-extracts every stored projection for that too. The trial page's transcript code (`web/src/lib/atif.ts`) reads the same step paths and
-  sealed keys. A
+  the same pass re-extracts every stored projection for that too. `EXTRACTOR_VERSION` 11 (STA-966)
+  also opens each trial's saved session files (`session_ttft.py`; Codex, Claude Code, Grok Build and
+  Antigravity) and stores `ttft_p50_ms` and `ttft_p90_ms` with the calls timed and made. The pass
+  that follows the deploy therefore reads more: about 56 GB of sessions beside about 33 GB of traces
+  for the 14,975 projections stored on 2026-12-23, scaled up from the file sizes of 96 trials. Its
+  length is not measured. A trial's trace measures are missing from its boards until the pass reaches
+  it. A store outage while a session is read fails that trial's read, so the next start tries again;
+  a corrupt or missing file, or one over 64 MB, stores the projection without the two measures.
+  The trial page's transcript code (`web/src/lib/atif.ts`) reads the same step paths and sealed keys. A
   native transcript GE folds into steps (`universal_projection._metrics`) records a usage
   field that names reasoning (`thinking_tokens` from antigravity-cli, `reasoning` from pi and
   OpenCode, `thoughts`) and no input, output or cache word as the step's

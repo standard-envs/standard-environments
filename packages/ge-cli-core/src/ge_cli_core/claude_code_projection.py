@@ -24,6 +24,8 @@ _FALLBACK_RESULT = "[no output recorded]"
 _ERROR_NOTE = "[error] tool reported failure"
 #: `tool_use_result` keys Harbor folds into the result text; the rest is metadata.
 _STREAM_KEYS = ("stdout", "stderr", "exitCode", "exit_code", "interrupted")
+#: The model Claude Code names in the row it writes for an API error.
+SYNTHETIC_MODEL = "<synthetic>"
 #: Stop reasons a message ends on; a `tool_use` turn still waits for its results.
 _FINAL_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens", "refusal"})
 
@@ -446,7 +448,7 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
         # view label it so, and the live view must match them.
         named = self.model_name
         super()._consume_assistant(message, timestamp, steps)
-        if message.get("model") == "<synthetic>":
+        if message.get("model") == SYNTHETIC_MODEL:
             self.model_name = named
 
     def _step_metrics(self) -> dict[str, Any] | None:
