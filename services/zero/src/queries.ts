@@ -135,7 +135,7 @@ const pluginSourcesArgs = z.strictObject({plugin: z.string()});
 const agentVerdictArgs = z.strictObject({plugin: z.boolean()});
 /** How long a GitHub App grant proves org membership; `GITHUB_MEMBERSHIP_LIFETIME` in `services/api/src/ge_api/services/orgs.py` is the API's authority. */
 export const GITHUB_MEMBERSHIP_MS = 30 * 24 * 60 * 60 * 1000;
-/** How long an organization's invitation can be accepted; `ORGANIZATION_INVITATION_LIFETIME` in `services/api/src/ge_api/services/identity.py` is the API's authority. */
+/** How long an organization's invitation can be accepted; the API of a build that accepts them must use the same number. */
 export const ORGANIZATION_INVITATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Whether the viewer may read org lists, as `GET /orgs` requires Contributor; the browser's local context carries no role, so the server decides. */

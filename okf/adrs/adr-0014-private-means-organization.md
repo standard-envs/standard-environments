@@ -103,7 +103,10 @@ and a person has to know which without choosing it at every launch.
 4. **Earlier work keeps its organization.** Nothing already filed moves when its owner joins
    or leaves. A retry or rerun stays with its source's organization while its submitter may
    still use it, so a rerun of a run from before joining stays personal.
-5. **Nobody joins until they click Accept.** A first sign-in joins nothing. A signed-in person
+5. **Nobody joins until they click Accept.** The routes that create an organization, invite,
+   accept, decline and change members belong to a build that manages organizations; this
+   repository has none since STA-1061 slice 1.12, and keeps the trigger of decision 2 and the
+   read rules of decision 1. A first sign-in joins nothing. A signed-in person
    sees the invitations sent to their email in Settings → Organizations, with the
    organization's name and who sent each, and clicks Accept or Decline. Both need an email
    WorkOS has verified. Any owner may invite any email. The 201 is the same whether or not the

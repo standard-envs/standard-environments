@@ -80,7 +80,8 @@ an operator-level friend must not be able to spend them.
    `is_owner` (`deps.Owner`), and role changes (`PUT /admin/people/{user_id}/role`)
    require `deps.FreshOwner` (OIDC `auth_time` within `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS`,
    900 s default, else `403 reauthentication_required`).
-   Since 2026-12-12 (STA-830) an organization's owner may invite any email to it. The 201
+   Since 2026-12-12 (STA-830) an organization's owner may invite any email to it, in a build
+   with the invitation routes (this repository has none since STA-1061 slice 1.12). The 201
    is the same whether or not the email has an account, and an email a member holds is a
    409 "already a member". The platform owner's invitation also requests a WorkOS
    sign-up if no account that can sign in has the email and no unexpired sign-up

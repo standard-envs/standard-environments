@@ -5,80 +5,9 @@ from __future__ import annotations
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import ModuleType
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import UUID
+from unittest.mock import MagicMock, patch
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy.exc import IntegrityError
-
-from ge_api.routers import organizations as routes
-from ge_api.schemas import OrganizationCreate
-from ge_api.services.workos_users import WorkOSUser
-from ge_core.ports.identity import OrganizationRole, Principal, Role
-
-ORGANIZATION = UUID(int=1)
-INVITATION = UUID(int=2)
-ANN = Principal(user_id="ann", role=Role.CONTRIBUTOR)
 VERSIONS = Path(__file__).resolve().parents[1] / "migrations/versions"
-
-
-def _refusal(sqlstate: str) -> IntegrityError:
-    """The error SQLAlchemy raises when PostgreSQL refuses a statement."""
-    refused = Exception("refused")
-    refused.sqlstate = sqlstate  # type: ignore[attr-defined]
-    return IntegrityError("INSERT", {}, refused)
-
-
-async def _create(session: Any) -> object:
-    """Ann creates an organization through the route."""
-    return await routes.create_organization(
-        OrganizationCreate(name="Acme"), session, ANN
-    )
-
-
-async def _accept(session: Any) -> object:
-    """Ann accepts an invitation through the route, her email verified."""
-    verified = WorkOSUser(id="user_ann", email="ann@example.com", email_verified=True)
-    workos = MagicMock(provider="oidc:workos", get=AsyncMock(return_value=verified))
-    return await routes.accept_organization_invitation(INVITATION, session, ANN, workos)
-
-
-def _joining(error: IntegrityError) -> AsyncMock:
-    """A session whose insert into `organization_members` raises *error*."""
-
-    async def execute(statement: Any) -> MagicMock:
-        """Claim the invitation and write the organization, but refuse the member."""
-        if statement.is_insert and statement.table.name == "organization_members":
-            raise error
-        return MagicMock(all=lambda: [(ORGANIZATION, OrganizationRole.MEMBER)])
-
-    return AsyncMock(execute=execute)
-
-
-JOINS = pytest.mark.parametrize("join", [_create, _accept])
-
-
-@JOINS
-async def test_a_second_shared_organization_is_a_409(join: Any) -> None:
-    """The trigger's refusal reaches the caller as a reason, not a 500."""
-    with pytest.raises(HTTPException) as refused:
-        await join(_joining(_refusal("23505")))
-
-    assert (refused.value.status_code, refused.value.detail) == (
-        409,
-        "you can be in only one shared organization",
-    )
-
-
-@JOINS
-async def test_another_database_refusal_is_not_called_a_second_organization(
-    join: Any,
-) -> None:
-    """Only a unique violation means a second membership; the rest still raise."""
-    with pytest.raises(IntegrityError):
-        await join(_joining(_refusal("23503")))
 
 
 def _migration(name: str) -> ModuleType:
