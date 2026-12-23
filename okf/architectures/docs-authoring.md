@@ -237,6 +237,8 @@ Its sessions paragraph (`tasks-agent-traces-live-run-sessions-p`) says the open 
 cost shows in the transcript header, marked estimated, that the server estimates a
 batch that names no cost of its own, that a cost the client sends is shown as sent, and
 that it is left out when a step's model or usage has no price and the client sent none.
+The gateway paragraph (`tasks-agent-traces-gateway-cost`, STA-1147) explains how owners
+read gateway costs, priced call counts and uncovered estimates through the runs API.
 
 The Analyze guide's `analyze-se-analyze-where` describes opening benchmark history, refreshing after a failure and pausing reads by closing the list (STA-1288).
 The Analyze guide's `analyze-se-analyze-ownership` explains how rows load histories together and match reports by job and trial selection (STA-1242).

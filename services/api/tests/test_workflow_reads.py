@@ -7,6 +7,7 @@ import json
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -128,6 +129,10 @@ class _FakeWorkflowDb:
     readers: set[str] = field(default_factory=lambda: {OWNER.user_id})
     runs: dict[UUID, TraceRun] = field(default_factory=dict)
     sessions: dict[UUID, TraceSession] = field(default_factory=dict)
+    gateway: dict[tuple[str, str, str], tuple[Decimal, int, int]] = field(
+        default_factory=dict
+    )
+    gateway_reads: int = 0
     read_session_calls: int = 0
     closed_count: int = 0
 
@@ -154,6 +159,25 @@ class _FakeWorkflowDb:
     async def execute(self, statement: Any) -> Any:
         """Answer anchor lookups, grouped session aggregates, and stream resolution."""
         sql, params = self._compile(statement)
+        if "FROM trace_folders" in sql:
+            user = params["owner_id_1"]
+            allowed = user == self.owner_id or (
+                "trace_folder_shares" in sql and user in self.readers
+            )
+            if allowed and params["folder_id_1"] == WORKFLOW:
+                return [(self.owner_id, WORKFLOW)]
+            return []
+        if "FROM gateway_key_runs" in sql:
+            self.gateway_reads += 1
+            prefixes, ids = (v for v in params.values() if isinstance(v, list))
+            pairs = set(zip(prefixes, ids, strict=True))
+            return SimpleNamespace(
+                all=lambda: [
+                    (prefix, key, *values)
+                    for (owner, prefix, key), values in self.gateway.items()
+                    if owner == params["user_id_1"] and (prefix, key) in pairs
+                ]
+            )
         if "GROUP BY trace_sessions.run_id" in sql:
             run_ids = set(next(v for v in params.values() if isinstance(v, list)))
             by_run: dict[UUID, list[TraceSession]] = {}
@@ -168,6 +192,27 @@ class _FakeWorkflowDb:
                     for s in items
                     if s.estimated_cost_usd is not None
                 ]
+                projected = []
+                if "jsonb_agg" in sql:
+                    projected.append(
+                        [
+                            [
+                                str(s.session_id),
+                                s.cli,
+                                s.cli_session_id,
+                                s.parent_cli_session_id,
+                                s.se_key_prefix,
+                                s.last_batch,
+                                # PostgreSQL jsonb expands a whole float like 1e308
+                                # to an integer literal before Python decodes it.
+                                int(Decimal(str(s.estimated_cost_usd)))
+                                if s.estimated_cost_usd is not None
+                                and s.estimated_cost_usd.is_integer()
+                                else s.estimated_cost_usd,
+                            ]
+                            for s in items
+                        ]
+                    )
                 rows.append(
                     (
                         rid,
@@ -179,6 +224,7 @@ class _FakeWorkflowDb:
                             s.last_batch > 0 and s.estimated_cost_usd is None
                             for s in items
                         ),
+                        *projected,
                     )
                 )
             return SimpleNamespace(all=lambda: rows)
@@ -970,6 +1016,252 @@ async def test_list_runs_orders_newest_first_paginates_filters_lane_and_sums_cou
         )
         assert unknown_before.status_code == 200
         assert unknown_before.json() == {"runs": []}
+
+
+_LEAD = (
+    "owner",
+    "key1",
+    "058cfb41540c359d3f4d79211874fe7e88189e46a5e5910a88e7e3bf1cd4c167",
+)
+_OTHER = (
+    "owner",
+    "key2",
+    "3737791650b862dd9c827e5f8f3ecfd0a43a617320719574678ac697c77b4a3d",
+)
+
+
+def _gateway_db() -> _FakeWorkflowDb:
+    """Two runs on different keys, a helper and an unrelated subscription session."""
+    db = _FakeWorkflowDb(readers={OWNER.user_id, SHAREE.user_id})
+    a = _make_run(UUID(int=701), ended_at=T0)
+    b = _make_run(UUID(int=702), name="second", folder="second")
+    db.runs = {a.run_id: a, b.run_id: b}
+    for number, run, name, parent, prefix, estimate in (
+        (711, a, "helper", "lead", "key1", 1.0),
+        (712, a, "lead", None, "key1", 2.0),
+        (713, a, "subscription", None, "key1", 0.50),
+        (714, b, "other", None, "key2", 4.0),
+    ):
+        sid = UUID(int=number)
+        db.sessions[sid] = _make_session(
+            sid,
+            run.run_id,
+            cli_session_id=name,
+            parent_cli_session_id=parent,
+            se_key_prefix=prefix,
+            last_batch=1,
+            estimated_cost_usd=estimate,
+            ended_at=run.ended_at,
+        )
+    db.gateway = {_LEAD: (Decimal("2.40"), 3, 3), _OTHER: (Decimal("3.75"), 4, 5)}
+    return db
+
+
+async def test_gateway_cost_one_lookup_per_page_and_no_helper_estimate(
+    tmp_path: Path,
+) -> None:
+    """The list and detail separate recorded calls from uncovered estimates."""
+    db = _gateway_db()
+    app = _build_app(db, _SpyStore(tmp_path))
+    path = f"/workflows/{WORKFLOW}/runs"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as client:
+        first, second = (await client.get(path)).json()["runs"]
+        measured = {"cost_usd": 2.4, "cost_usd_known": 3, "call_count": 3}
+        total = {
+            **measured,
+            "unmatched_session_count": 1,
+            "unmatched_estimated_cost_usd": 0.5,
+        }
+        assert first.get("gateway_cost") == total
+        assert second["gateway_cost"] == {
+            "cost_usd": 3.75,
+            "cost_usd_known": 4,
+            "call_count": 5,
+            "unmatched_session_count": 0,
+            "unmatched_estimated_cost_usd": None,
+        }
+        assert db.gateway_reads == 1
+        body = (await client.get(f"{path}/{first['run_id']}")).json()
+        assert body["gateway_cost"] == total
+        assert first["estimated_cost_usd"] == body["estimated_cost_usd"] == 3.5
+        helper, lead, subscription = body["sessions"]
+        assert helper["gateway_cost_included_in_parent"] is True
+        assert helper["estimated_cost_usd"] == 1
+        assert "gateway_cost" not in helper
+        assert lead["gateway_cost"] == measured
+        assert "gateway_cost" not in subscription
+        assert db.gateway_reads == 2
+        for private in ("se_key_prefix", "key1", "key2", _LEAD[2], _OTHER[2]):
+            assert private not in json.dumps([body, first, second])
+
+
+@pytest.mark.parametrize(
+    ("cli", "covered", "remainder"),
+    [
+        ("codex", True, 0.5),
+        ("pi", None, 1.5),
+        ("antigravity", None, 1.5),
+        ("grok", None, 1.5),
+        ("custom", None, 1.5),
+    ],
+)
+async def test_gateway_cost_helper_needs_shared_session_headers(
+    cli: str, covered: bool | None, remainder: float
+) -> None:
+    """A parent match alone cannot hide helper estimates for other uploaders."""
+    db = _gateway_db()
+    for number in (711, 712):
+        db.sessions[UUID(int=number)].cli = cli
+    page = await trace_reads.list_workflow_runs(db, OWNER, WORKFLOW)
+    detail = await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, UUID(int=701))
+    for row in (page[0], detail):
+        assert row.gateway_cost is not None
+        assert row.gateway_cost.cost_usd == 2.4
+        assert row.gateway_cost.unmatched_estimated_cost_usd == remainder
+    assert detail.sessions[0].gateway_cost_included_in_parent is covered
+
+
+async def test_gateway_cost_hidden_on_shares_and_stream_state(tmp_path: Path) -> None:
+    """Sharing grants estimates, including after an owner read, until revoked."""
+    db = _gateway_db()
+    rid = UUID(int=701)
+    admin = Principal(user_id=OWNER.user_id, role=Role.ADMIN)
+    detail = await trace_reads.read_workflow_run(db, admin, WORKFLOW, rid)
+    assert "gateway_cost" in detail.model_dump()
+    app = _build_app(db, _SpyStore(tmp_path), principal=SHAREE)
+    path = f"/workflows/{WORKFLOW}/runs"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as client:
+        for url in (path, f"{path}/{rid}"):
+            response = await client.get(url)
+            assert response.status_code == 200
+            assert "gateway_cost" not in response.text
+            assert "se_key_prefix" not in response.text
+            assert "key1" not in response.text
+            data = response.json()
+            assert (data["runs"][0] if url == path else data)[
+                "estimated_cost_usd"
+            ] == 3.5
+        db.readers.remove(SHAREE.user_id)
+        assert (await client.get(f"{path}/{rid}")).status_code == 404
+    state = await trace_reads.read_workflow_session(db, OWNER, WORKFLOW, UUID(int=712))
+    assert state is not None and "gateway_cost" not in state.model_dump_json()
+    assert db.gateway_reads == 1
+
+
+@pytest.mark.parametrize(
+    ("amount", "known", "expected"),
+    [("0", 0, None), ("0", 3, 0), ("0.3", 2, 0.3), ("1e400", 3, None)],
+)
+async def test_gateway_cost_coverage(
+    amount: str, known: int, expected: float | None
+) -> None:
+    """A zero bill, missing prices, partial subtotal and overflow remain distinct."""
+    db = _gateway_db()
+    db.gateway[_LEAD] = (Decimal(amount), known, 3)
+    db.sessions[UUID(int=713)].estimated_cost_usd = None
+    detail = (
+        await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, UUID(int=701))
+    ).model_dump()
+    assert detail.get("gateway_cost") == {
+        "cost_usd": expected,
+        "cost_usd_known": known,
+        "call_count": 3,
+        "unmatched_session_count": 1,
+        "unmatched_estimated_cost_usd": None,
+    }
+    assert detail["estimated_cost_usd"] is None
+    assert detail["sessions"][1]["gateway_cost"]["cost_usd"] == expected
+
+
+async def test_gateway_cost_retained_when_unmatched_total_overflows() -> None:
+    """Two huge jsonb integer estimates blank the remainder and keep the bill."""
+    db = _gateway_db()
+    db.sessions[UUID(int=711)].parent_cli_session_id = None
+    for number in (711, 713):
+        db.sessions[UUID(int=number)].estimated_cost_usd = 1e308
+    page = await trace_reads.list_workflow_runs(db, OWNER, WORKFLOW)
+    detail = await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, UUID(int=701))
+    for row in (page[0], detail):
+        assert row.estimated_cost_usd is None
+        assert row.gateway_cost is not None
+        assert row.gateway_cost.cost_usd == 2.4
+        assert row.gateway_cost.unmatched_estimated_cost_usd is None
+
+
+async def test_gateway_cost_opening_key_and_late_changes() -> None:
+    """Only the opening prefix matches, even for ended runs without an active key."""
+    db = _gateway_db()
+    db.gateway[
+        (
+            "owner",
+            "key2",
+            "664c377891b32baa9fdd06f405e48ef61a0d2b45d1baecc6e29075470f02446f",
+        )
+    ] = (Decimal(4), 1, 1)
+    for dollars, calls in (("1", 1), ("1.25", 2)):
+        db.gateway[_LEAD] = (Decimal(dollars), calls, calls)
+        page = await trace_reads.list_workflow_runs(db, OWNER, WORKFLOW)
+        detail = await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, UUID(int=701))
+        for row in (page[0], detail):
+            assert row.ended_at == T0
+            cost = row.model_dump().get("gateway_cost")
+            assert cost and cost["cost_usd"] == float(dollars)
+            assert cost["call_count"] == calls
+    del db.gateway[_LEAD]
+    page = await trace_reads.list_workflow_runs(db, OWNER, WORKFLOW)
+    detail = await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, UUID(int=701))
+    for row in (page[0], detail):
+        assert "gateway_cost" not in row.model_dump_json()
+        assert row.estimated_cost_usd == 3.5
+
+
+async def test_gateway_cost_nested_and_duplicate_matches_are_counted_once() -> None:
+    """Count each summary once despite duplicate matches and parent cycles."""
+    db = _gateway_db()
+    rid = UUID(int=701)
+    db.sessions[UUID(int=713)].parent_cli_session_id = "helper"
+    db.sessions[UUID(int=712)].parent_cli_session_id = "subscription"
+    db.sessions[UUID(int=715)] = _make_session(
+        UUID(int=715), rid, cli="codex", cli_session_id="lead", se_key_prefix="key1"
+    )
+    other = db.sessions[UUID(int=714)]
+    other.run_id = rid
+    detail = (
+        await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, rid)
+    ).model_dump()
+    assert detail.get("gateway_cost") == {
+        "cost_usd": 6.15,
+        "cost_usd_known": 7,
+        "call_count": 8,
+        "unmatched_session_count": 0,
+        "unmatched_estimated_cost_usd": None,
+    }
+    assert detail["sessions"][2]["gateway_cost_included_in_parent"] is True
+
+
+async def test_gateway_cost_orphan_repriced_when_parent_arrives() -> None:
+    """A missing or different-CLI parent cannot cover a helper's estimate."""
+    db = _gateway_db()
+    rid = UUID(int=701)
+    lead = db.sessions.pop(UUID(int=712))
+    helper = db.sessions[UUID(int=711)]
+    helper.se_key_prefix = None
+    db.sessions[UUID(int=713)].se_key_prefix = None
+    page = await trace_reads.list_workflow_runs(db, OWNER, WORKFLOW, limit=1)
+    assert "gateway_cost" not in page[0].model_dump()
+    assert db.gateway_reads == 0
+    assert await trace_reads.list_workflow_runs(db, OWNER, WORKFLOW, lane="empty") == []
+    assert db.gateway_reads == 0
+    db.sessions[lead.session_id] = lead
+    for cli, remainder in (("codex", 1.5), ("claude-code", 0.5)):
+        helper.cli = cli
+        detail = await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, rid)
+        cost = detail.model_dump().get("gateway_cost")
+        assert cost and cost["unmatched_estimated_cost_usd"] == remainder
 
 
 async def test_get_run_orders_sessions_oldest_first_resolves_parent_no_key_prefix(

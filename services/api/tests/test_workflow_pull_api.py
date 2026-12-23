@@ -230,13 +230,13 @@ async def test_saved_run_uses_existing_reader_access(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A stranger is rejected before run metadata is queried."""
-    reader = AsyncMock(return_value=set())
-    monkeypatch.setattr(trace_reads, "readable_trace_folders", reader)
+    reader = AsyncMock(return_value=[])
+    monkeypatch.setattr(trace_reads, "readable_workflow_owners", reader)
     session = SimpleNamespace(execute=AsyncMock())
     stranger = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
     with pytest.raises(TraceNotFound):
         await trace_reads.resolve_saved_run(session, stranger, WORKFLOW, RUN)
-    reader.assert_awaited_once_with(session, stranger, {WORKFLOW})
+    reader.assert_awaited_once_with(session, stranger, WORKFLOW)
     session.execute.assert_not_awaited()
 
 
@@ -246,7 +246,9 @@ async def test_saved_run_location_comes_from_authorized_row(
 ) -> None:
     """A readable workflow resolves the stored owner, lane and run folder."""
     monkeypatch.setattr(
-        trace_reads, "readable_trace_folders", AsyncMock(return_value={WORKFLOW})
+        trace_reads,
+        "readable_workflow_owners",
+        AsyncMock(return_value=[("owner", WORKFLOW)]),
     )
     ended = datetime(2026, 12, 22, tzinfo=UTC)
     result = SimpleNamespace(

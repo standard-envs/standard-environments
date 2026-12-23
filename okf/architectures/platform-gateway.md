@@ -122,6 +122,7 @@ covers:
   - "services/api/src/ge_api/db/tables/gateway_routes.py"
   - "services/api/migrations/versions/20261206_gateway_key_runs.py"
   - "services/worker/src/ge_worker/gateway_key_runs.py"
+  - "packages/ge-core/src/ge_core/gateway_key_runs.py"
   - "services/worker/src/ge_worker/call_record_backfill.py"
   - "services/worker/src/ge_worker/call_record_deletion.py"
 ---
@@ -1891,6 +1892,9 @@ The gateway's stored session identifies a run within the indexed call's owner an
 A call with no session is a run of its own. W3C trace IDs and time gaps do not decide membership.
 The run id is a SHA-256 of the owner, key prefix and session (or the call's object name), so the
 summary copies neither the session header nor the object name.
+The worker and the [workflow run API](trace-data.md) use the same `gateway_run_id`
+function. The API returns the cost to the workflow owner while the summary remains,
+including after key revocation. Settings still requires the key to be unrevoked.
 
 The call record's nullable `run_summary_id` names the run that has counted the call. Only the
 rows the index insert's `ON CONFLICT DO NOTHING` returns add to `gateway_key_runs`, so a

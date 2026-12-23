@@ -3,16 +3,31 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
+from typing import NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import TraceFolder, TraceRun, TraceSession
-from ge_api.services.traces import TraceNotFound, readable_trace_folders
+from ge_api.db.base import in_arrays, text_array
+from ge_api.db.tables import (
+    GatewayKeyRun,
+    TraceFolder,
+    TraceRun,
+    TraceSession,
+    TraceSource,
+)
+from ge_api.services.traces import (
+    TraceNotFound,
+    readable_trace_folders,
+    readable_workflow_owners,
+)
+from ge_core.gateway_key_runs import gateway_run_id
 from ge_core.live_relay import workflow_run_prefix
 from ge_core.ports.identity import Principal
 
@@ -23,6 +38,21 @@ def _finite_total(costs: list[float]) -> float | None:
         return None
     total = sum(costs)
     return total if math.isfinite(total) else None
+
+
+class WorkflowGatewayCost(BaseModel):
+    """Recorded spend on the opening key and the number of calls with a price."""
+
+    cost_usd: float | None
+    cost_usd_known: int
+    call_count: int
+
+
+class WorkflowRunGatewayCost(WorkflowGatewayCost):
+    """Distinct gateway summaries and the separate estimate for uncovered sessions."""
+
+    unmatched_session_count: int
+    unmatched_estimated_cost_usd: float | None
 
 
 class WorkflowRunRead(BaseModel):
@@ -41,6 +71,9 @@ class WorkflowRunRead(BaseModel):
     step_count: int
     total_tokens: int | None
     estimated_cost_usd: float | None = None
+    gateway_cost: WorkflowRunGatewayCost | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class WorkflowRunsRead(BaseModel):
@@ -63,6 +96,12 @@ class WorkflowSessionRead(BaseModel):
     step_count: int
     total_tokens: int | None
     estimated_cost_usd: float | None
+    gateway_cost: WorkflowGatewayCost | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    gateway_cost_included_in_parent: bool | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     trace_group_id: UUID | None
     started_at: datetime
     last_event_at: datetime
@@ -124,12 +163,158 @@ async def resolve_saved_run(
     return ResolvedSavedRun(*row)
 
 
+class _CostSession(NamedTuple):
+    """Session columns needed to match gateway calls and separate estimates."""
+
+    session_id: str
+    cli: str
+    cli_session_id: str
+    parent_cli_session_id: str | None
+    se_key_prefix: str | None
+    last_batch: int
+    estimated_cost_usd: float | None
+
+
+class _Summary(NamedTuple):
+    """Keep the stored decimal until the run's distinct summaries are summed."""
+
+    cost: Decimal
+    known: int
+    calls: int
+
+    def read(self) -> WorkflowGatewayCost:
+        """Distinguish a known zero from a missing or unrepresentable price."""
+        amount = float(self.cost)
+        return WorkflowGatewayCost(
+            cost_usd=amount if self.known and math.isfinite(amount) else None,
+            cost_usd_known=self.known,
+            call_count=self.calls,
+        )
+
+
+@dataclass
+class _GatewayCosts:
+    """Owner-only figures for the runs and sessions in this response."""
+
+    runs: dict[UUID, WorkflowRunGatewayCost] = field(default_factory=dict)
+    sessions: dict[str, _Summary] = field(default_factory=dict)
+    helpers: set[str] = field(default_factory=set)
+
+    def add_run(
+        self,
+        run_id: UUID,
+        rows: list[_CostSession],
+        keys: dict[str, tuple[str, str]],
+        summaries: dict[tuple[str, str], _Summary],
+    ) -> None:
+        """Count a key's summary once and omit estimates covered by an ancestor."""
+        matched = {}
+        children: dict[tuple[str, str], list[_CostSession]] = defaultdict(list)
+        pending = []
+        for row in rows:
+            # Review P2: Claude Code 2.1.354 and Codex 0.179.0 helpers sent the
+            # lead's session header. Adding their estimates would count them twice.
+            if row.parent_cli_session_id and row.cli in (
+                TraceSource.CLAUDE_CODE,
+                TraceSource.CODEX,
+            ):
+                children[row.cli, row.parent_cli_session_id].append(row)
+            key = keys.get(row.session_id)
+            if key is not None and key in summaries:
+                matched[key] = summaries[key]
+                self.sessions[row.session_id] = summaries[key]
+                pending.append(row)
+        # Review #4476: with no match, estimated_cost_usd already covers the run.
+        # A gateway_cost with zero calls would suggest a bill where none was found.
+        if not matched:
+            return
+        while pending:
+            parent = pending.pop()
+            for child in children.get((parent.cli, parent.cli_session_id), []):
+                if (
+                    child.session_id not in self.sessions
+                    and child.session_id not in self.helpers
+                ):
+                    self.helpers.add(child.session_id)
+                    pending.append(child)
+        remaining = [
+            row
+            for row in rows
+            if row.session_id not in self.sessions
+            and row.session_id not in self.helpers
+        ]
+        unpriced = any(
+            row.last_batch and row.estimated_cost_usd is None for row in remaining
+        )
+        # The list's jsonb projection can decode whole float8 amounts as integers.
+        estimates = [
+            float(row.estimated_cost_usd)
+            for row in remaining
+            if row.estimated_cost_usd is not None
+        ]
+        total = _Summary(
+            sum((item.cost for item in matched.values()), Decimal(0)),
+            sum(item.known for item in matched.values()),
+            sum(item.calls for item in matched.values()),
+        )
+        self.runs[run_id] = WorkflowRunGatewayCost(
+            **total.read().model_dump(),
+            unmatched_session_count=len(remaining),
+            unmatched_estimated_cost_usd=None if unpriced else _finite_total(estimates),
+        )
+
+
+async def _gateway_costs(
+    session: AsyncSession, owner: str, groups: dict[UUID, list[_CostSession]]
+) -> _GatewayCosts:
+    """Fetch one page of summaries by owner and paired prefix and run ID."""
+    costs = _GatewayCosts()
+    keys = {
+        row.session_id: (
+            prefix,
+            gateway_run_id(owner, prefix, "session", row.cli_session_id),
+        )
+        for rows in groups.values()
+        for row in rows
+        if (prefix := row.se_key_prefix) and row.cli_session_id
+    }
+    if not keys:
+        return costs
+    prefixes, ids = zip(*set(keys.values()), strict=True)
+    table = GatewayKeyRun
+    result = await session.execute(
+        sa.select(
+            table.se_key_prefix,
+            table.run_id,
+            table.cost_usd,
+            table.cost_usd_known,
+            table.call_count,
+        ).where(
+            table.user_id == owner,
+            in_arrays(
+                (table.se_key_prefix, table.run_id),
+                text_array(prefixes),
+                text_array(ids),
+            ),
+        )
+    )
+    summaries = {
+        (prefix, key): _Summary(amount, known, calls)
+        for prefix, key, amount, known, calls in result.all()
+    }
+    for run_id, rows in groups.items():
+        costs.add_run(run_id, rows, keys, summaries)
+    return costs
+
+
 def _run_read(
     run: TraceRun,
     session_count: int,
     step_count: int,
     total_tokens: int | None,
     estimated_cost_usd: float | None = None,
+    *,
+    gateway_cost: WorkflowRunGatewayCost | None = None,
 ) -> WorkflowRunRead:
     """Project one `TraceRun` row and its summed session counts into wire shape."""
     return WorkflowRunRead(
@@ -146,13 +331,17 @@ def _run_read(
         step_count=step_count,
         total_tokens=total_tokens,
         estimated_cost_usd=estimated_cost_usd,
+        gateway_cost=gateway_cost,
     )
 
 
 def _session_read(
-    row: TraceSession, parent_session_id: UUID | None
+    row: TraceSession,
+    parent_session_id: UUID | None,
+    costs: _GatewayCosts | None = None,
 ) -> WorkflowSessionRead:
     """Project one `TraceSession` row into wire shape without `se_key_prefix`."""
+    summary = costs.sessions.get(str(row.session_id)) if costs else None
     return WorkflowSessionRead(
         session_id=row.session_id,
         run_id=row.run_id,
@@ -165,6 +354,10 @@ def _session_read(
         step_count=row.step_count,
         total_tokens=row.total_tokens,
         estimated_cost_usd=row.estimated_cost_usd,
+        gateway_cost=summary.read() if summary is not None else None,
+        gateway_cost_included_in_parent=True
+        if costs and str(row.session_id) in costs.helpers
+        else None,
         trace_group_id=row.trace_group_id,
         started_at=row.started_at,
         last_event_at=row.last_event_at,
@@ -174,12 +367,12 @@ def _session_read(
 
 async def _require_workflow_read(
     session: AsyncSession, principal: Principal, workflow_id: UUID
-) -> None:
-    """Raise `TraceNotFound` unless *principal* may read *workflow_id*."""
-    if workflow_id not in await readable_trace_folders(
-        session, principal, {workflow_id}
-    ):
+) -> bool:
+    """Return whether the reader owns the workflow, raising for an unreadable ID."""
+    owners = await readable_workflow_owners(session, principal, workflow_id)
+    if not owners:
         raise TraceNotFound
+    return owners[0][0] == principal.user_id
 
 
 async def list_workflow_runs(
@@ -192,7 +385,7 @@ async def list_workflow_runs(
     lane: str | None = None,
 ) -> list[WorkflowRunRead]:
     """List up to *limit* runs newest first, optionally filtered by lane/cursor."""
-    await _require_workflow_read(session, principal, workflow_id)
+    owned = await _require_workflow_read(session, principal, workflow_id)
     stmt = sa.select(TraceRun).where(TraceRun.workflow_id == workflow_id)
     if lane is not None:
         stmt = stmt.where(TraceRun.lane == lane)
@@ -228,6 +421,18 @@ async def list_workflow_runs(
     if not runs:
         return []
     run_ids = [run.run_id for run in runs]
+    # Review #4476 (2026-12-23): detail already loads every session in a run.
+    # At 50k sessions, tracemalloc peaked at 1,720 bytes/session on the list
+    # before deferring cost models, versus 3,301 on main detail. DB memory unmeasured.
+    projection = []
+    if owned:
+        projection.append(
+            sa.func.jsonb_agg(
+                sa.func.jsonb_build_array(
+                    *(getattr(TraceSession, name) for name in _CostSession._fields)
+                )
+            )
+        )
     grouped = (
         await session.execute(
             sa.select(
@@ -242,11 +447,19 @@ async def list_workflow_runs(
                         TraceSession.estimated_cost_usd.is_(None),
                     )
                 ),
+                *projection,
             )
             .where(TraceSession.run_id.in_(run_ids))
             .group_by(TraceSession.run_id)
         )
     ).all()
+    costs = _GatewayCosts()
+    if owned:
+        costs = await _gateway_costs(
+            session,
+            principal.user_id,
+            {row[0]: [_CostSession(*values) for values in row[-1]] for row in grouped},
+        )
     counts = {
         run_id: (
             int(sessions),
@@ -256,9 +469,16 @@ async def list_workflow_runs(
             if unpriced
             else _finite_total([float(cost)] if cost is not None else []),
         )
-        for run_id, sessions, steps, tokens, cost, unpriced in grouped
+        for run_id, sessions, steps, tokens, cost, unpriced, *_ in grouped
     }
-    return [_run_read(run, *counts.get(run.run_id, (0, 0, None, None))) for run in runs]
+    return [
+        _run_read(
+            run,
+            *counts.get(run.run_id, (0, 0, None, None)),
+            gateway_cost=costs.runs.get(run.run_id),
+        )
+        for run in runs
+    ]
 
 
 async def read_workflow_run(
@@ -268,7 +488,7 @@ async def read_workflow_run(
     run_id: UUID,
 ) -> WorkflowRunDetailRead:
     """Read one authorized workflow run and its sessions, oldest start first."""
-    await _require_workflow_read(session, principal, workflow_id)
+    owned = await _require_workflow_read(session, principal, workflow_id)
     run = await session.scalar(
         sa.select(TraceRun).where(
             TraceRun.workflow_id == workflow_id, TraceRun.run_id == run_id
@@ -284,6 +504,21 @@ async def read_workflow_run(
         )
     )
     by_cli = {(row.cli, row.cli_session_id): row.session_id for row in rows}
+    gateway = _GatewayCosts()
+    if owned:
+        projected = [
+            _CostSession(
+                str(row.session_id),
+                row.cli,
+                row.cli_session_id,
+                row.parent_cli_session_id,
+                row.se_key_prefix,
+                row.last_batch,
+                row.estimated_cost_usd,
+            )
+            for row in rows
+        ]
+        gateway = await _gateway_costs(session, principal.user_id, {run_id: projected})
     sessions = [
         _session_read(
             row,
@@ -291,6 +526,7 @@ async def read_workflow_run(
             if row.parent_cli_session_id is not None
             and row.parent_cli_session_id != row.cli_session_id
             else None,
+            gateway,
         )
         for row in rows
     ]
@@ -306,7 +542,12 @@ async def read_workflow_run(
     estimated_cost = None if unpriced else _finite_total(costs)
     return WorkflowRunDetailRead(
         **_run_read(
-            run, len(rows), step_count, total_tokens, estimated_cost
+            run,
+            len(rows),
+            step_count,
+            total_tokens,
+            estimated_cost,
+            gateway_cost=gateway.runs.get(run_id),
         ).model_dump(),
         sessions=sessions,
     )

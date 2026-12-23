@@ -7,6 +7,7 @@ tags: [adr, gateway, call-records, zero]
 status: stable
 timestamp: "2026-12-15"
 sources:
+  - "packages/ge-core/src/ge_core/gateway_key_runs.py"
   - "services/worker/src/ge_worker/gateway_key_runs.py"
   - "services/worker/src/ge_worker/batch_events.py"
   - "services/worker/src/ge_worker/call_record_backfill.py"
@@ -51,8 +52,10 @@ call, so grouping by a client trace ID would have shown no runs.
 4. **History through the existing backfill.** `call_record_backfill --apply` marks and counts
    unmarked SE rows in keyset batches under row locks, without reading objects. The migration
    changes no data, and no timer rebuilds the summaries.
-5. **Display through Zero only** (the second PR). The owner's Zero query reads the summaries.
+5. **Settings reads through Zero only.** The owner's Zero query reads the summaries.
    When Zero is unavailable the panel says "unavailable", with no REST fallback and no polling.
+   Separately, the [workflow API](adr-0079-live-agent-tracing.md) uses the worker's
+   shared ID function to look up retained session costs for the workflow owner.
 
 ## Alternatives considered
 - **A client-sent W3C trace ID:** no stored trace spans two calls, so no run would show today.
