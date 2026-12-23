@@ -50,6 +50,7 @@ from ge_api.services.gateway_cleanup_predicates import expired_refinement_route
 from ge_api.services.jobs import JobSubmissionRefused, OwnKeyPrice
 from ge_api.services.launch_admission import admission_scope
 from ge_api.services.refinement_jobs import JOB_ACCESS
+from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.credentials import oauth_refresh
 from ge_core.credentials.oauth_refresh import (
@@ -389,6 +390,21 @@ async def test_an_api_key_stays_in_the_app_and_a_role_gets_one_key(app: App) -> 
     assert app.gateway.minted == [
         role_route_id(FIRST, f"refinement/{role}") for role in ("writer", "critic")
     ]
+
+
+async def test_a_gateway_that_fails_is_worth_another_ask(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The service hears a code and a 503, not a bare 500, and the next ask works."""
+    await app.api_key()
+    await app.admit()
+    down = LiteLlmProxyError("LiteLLM /key/generate was unreachable")
+    with monkeypatch.context() as outage:
+        outage.setattr(app.gateway, "prepare", AsyncMock(side_effect=down))
+        answer = await app.access()
+    assert answer.status_code == 503
+    assert answer.json()["detail"]["code"] == "gateway_unavailable"
+    assert (await app.access()).status_code == 200
 
 
 async def test_a_late_key_ends_with_the_jobs_access(app: App) -> None:

@@ -55,6 +55,7 @@ _REFUSAL_STATUS = {
     "workflow_missing": status.HTTP_404_NOT_FOUND,
     "role_unknown": status.HTTP_404_NOT_FOUND,
     "no_sign_in": status.HTTP_404_NOT_FOUND,
+    "gateway_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
     "provider_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 

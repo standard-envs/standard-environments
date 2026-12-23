@@ -173,3 +173,10 @@
   status: pass
   method: "Read only decision 12, against end_refinement_routes, _locked_job and expired_refinement_route. The rest was not re-read."
   details: "The keys of a job nobody finished are ended by the cleanup pass."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T03:17:58.237078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for one clause on the gateway cleanup pass in temporal-orchestration.md. Searched the note for gateway cleanup, gateway key, virtual key, refinement and expired: no hit. It was not read against the code."
+  details: "The cleanup pass also ends the keys of a refinement job nobody finished."

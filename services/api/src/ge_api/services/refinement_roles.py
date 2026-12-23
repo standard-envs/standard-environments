@@ -3,6 +3,7 @@ runs on (ADR-0092)."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Annotated
@@ -32,6 +33,7 @@ from ge_api.services.plugin_runs import (
 )
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
+from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
@@ -40,6 +42,8 @@ from ge_core.credentials.oauth_refresh import (
 from ge_core.models.credential import CredentialKind
 from ge_core.pinned_clis import PinnedCli, pinned_cli, plugin_harnesses_for
 from ge_core.run_plugins import refinement_role
+
+logger = logging.getLogger(__name__)
 
 #: Text Postgres can store: at least one character, and no NUL.
 Text = Annotated[str, Field(pattern=r"^[^\x00]+$")]
@@ -115,6 +119,9 @@ def role_refusals(role: str) -> Iterator[None]:
     except CredentialUnusable:
         code = "credential_unusable"
     except PluginRunUnavailable:
+        code = "gateway_unavailable"
+    except LiteLlmProxyError as exc:
+        logger.warning("no gateway key for a refinement role: %s", exc)
         code = "gateway_unavailable"
     except OAuthRefreshRefused:
         code = "not_a_renewal"
