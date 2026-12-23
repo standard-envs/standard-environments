@@ -13,3 +13,9 @@ Repeat after layout changes. The focused jsdom suite covers selection, focus and
 On run setup, a team seat and the benchmark launcher, pick a harness whose card shows a route or model select, with a saved sign-in whose name is long. Run `agent-picker-width.check.js` in the console at 390 × 844 on all three, and at 1440 × 900 on run setup. It throws if a select ends right of its card. It reads layout only and sends no request.
 
 jsdom has no layout, so CI does not run this check. Repeat it after changes to the picker cards.
+
+## Judge list width
+
+On campaign start with a benchmark picked, run setup, the team planner, round completion and the grading retry, pick a judge and a judge model with a long name. Run `judge-list-width.check.js` in the console at 390 × 844 and 1440 × 900. It throws if a judge list, or campaign start's benchmark list, ends right of its column. It reads layout only and sends no request.
+
+jsdom has no layout, so CI does not run this check. Repeat it after changes to `JudgeControls` or a form that holds it.

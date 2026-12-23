@@ -140,7 +140,7 @@ export function CampaignStart({
         <label className="mb-3 grid max-w-md gap-1 font-mono text-[10.5px] text-faint">
           Benchmark
           <select
-            className="input"
+            className="input w-full min-w-0 truncate"
             value={benchmarkId}
             disabled={section === "community" && !community.data}
             onChange={(event) => choose(event.target.value)}
