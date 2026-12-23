@@ -1127,15 +1127,15 @@ ingested before 2026-10-12, or since 2026-12-16 when `baked_cli.probe_job_baked_
 every active agent CLI and `stdbuf` are already baked into the restricted task images and
 withholds setup hosts), or hold this harness's setup hosts plus other offered harnesses'
 (`offered_setup_hosts`), since one job's agents share one environment. Companion hosts
-(`host_companions.py`, including `releases.astral.sh`, `static.rust-lang.org`, and
-`download-r2.pytorch.org`)
+(`host_companions.py`, including `releases.astral.sh`, `static.rust-lang.org`,
+`download-r2.pytorch.org` and `iojs.org`)
 are compared out on both sides only when their registered parent is also present,
 so a list recorded before a companion row existed is the same list. A nested parent
 remains when its complete row adds hosts not covered by other kept parents; an incomplete
 nested row leaves its independent hosts in the list. A standalone
 companion remains an independent host, and the runner's own hosts must appear in the
-recorded list, so a host the runner needs independently (claude-code's `nodejs.org`
-when its derived setup lacks `deb.nodesource.com`) still counts. Every offered harness's
+recorded list, so a host the runner needs independently (claude-code's `nodejs.org`,
+which brings `iojs.org` and so counts beside `deb.nodesource.com` too) still counts. Every offered harness's
 setup list includes `github.com` with `codeload.github.com`, `release-assets.githubusercontent.com`
 and `raw.githubusercontent.com`. It also includes `dl-cdn.alpinelinux.org` with Alpine 3.25's
 `cdn.alpinelinux.org`, regardless of the task's build policy. The comparison drops these

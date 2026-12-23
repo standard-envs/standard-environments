@@ -96,6 +96,14 @@ def test_nodesource_carries_the_node_header_host():
     assert "nodejs.org" not in with_companions(["github.com"])
 
 
+def test_nodejs_carries_the_io_js_index_host():
+    """`nvm install` reads iojs.org's version list beside nodejs.org's (2026-12-23)."""
+    assert with_companions(["nodejs.org"]) == ("nodejs.org", "iojs.org")
+    assert "iojs.org" not in with_companions(["github.com"])
+    # NodeSource's row stops at nodejs.org, so a build listing no Node host gains none.
+    assert "iojs.org" not in with_platform_hosts(["pypi.org"])
+
+
 def test_pytorch_index_carries_its_wheel_host():
     """The PyTorch CPU index names wheels on its own distribution host."""
     assert with_companions(["download.pytorch.org"]) == (
@@ -201,6 +209,7 @@ def _approved(tmp_path, hosts):
         "services.gradle.org",
         "downloads.gradle.org",
         "dl-cdn.alpinelinux.org",
+        "nodejs.org",
     ],
 )
 async def test_download_host_companions_reach_both_build_and_run_proxies(
@@ -264,6 +273,10 @@ def test_only_attached_companions_are_removed(parent, companion):
         (
             ["codeload.github.com", "example.com", "github.com", "services.gradle.org"],
             ["codeload.github.com", "example.com", "services.gradle.org"],
+        ),
+        (
+            with_companions(["deb.nodesource.com", "nodejs.org"]),
+            ["deb.nodesource.com", "nodejs.org"],
         ),
     ],
 )

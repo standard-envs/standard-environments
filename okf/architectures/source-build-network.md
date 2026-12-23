@@ -68,6 +68,15 @@ The script from `sh.rustup.rs` downloads Rust binaries from `static.rust-lang.or
 cargo it installs reads `index.crates.io` and `static.crates.io`; a task that lists
 `deb.nodesource.com` also reaches `nodejs.org`, where node-gyp fetches headers for a native
 module with no prebuilt;
+`nvm install` reads the version list on `iojs.org` as well as the one on `nodejs.org`, so
+`nodejs.org` brings `iojs.org` (one agent install, with `iojs.org` dropped, took 352 s of
+Harbor's 360 s setup limit on 2026-12-23). Every offered harness's setup list names
+`nodejs.org`, so those lists now carry `iojs.org`; setup hosts join the environment's
+allowlist, so the agent's run reaches it too unless the task sets its own agent-phase
+policy. A task whose own build list names `nodejs.org` now reaches `iojs.org` during its
+image build, on the daemon and `RUN` ports. NodeSource's row stops at `nodejs.org`, so a
+build whose list names neither host reaches no `iojs.org`, and no row expands a task's
+runtime `allowed_hosts`;
 the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pytorch.org`.
 Gradle 8.7 distributions from `services.gradle.org` and `downloads.gradle.org` redirect via
 `github.com` to `release-assets.githubusercontent.com`, so each row carries both hosts. A
