@@ -1,0 +1,114 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:56:40.755353Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited passages against release_runs_teams, _configured_lanes, team_lane_refusal and local_runner's PlainTeam entry. The rest of the ADR was not re-read."
+  details: "Members share the task's container; a lane takes teams when the release carries the team package."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:56:43.636790Z"
+  kind: reread
+  status: pass
+  method: "Read the edited header and capability passage against _configured_lanes, _team_job and submit_team_jobs, which write no descriptor. The operator sections were not re-read; the operator code they describe is unchanged."
+  details: "ADR-0095 replaces it for new launches."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:56:46.507279Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against service.py's _team_credentials, _seat_run, _commit_team_seats and _plain_team, provider_support.team_seat_run and local_runner._write_team_seats. The rest was not re-read."
+  details: "Lineup check without a descriptor, no hub relay for a plain team, own harnesses named by class, Google hosts for a Google key."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:56:49.311568Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR except the secret-size table's figures against runner_code, run_group_lanes, team_submission, service.py, gateway_activation, plugin_runs, gcp_batch/shape.py, evaluation_config and manifest.SecretPayload here, and against team-harness commits 7a503e5 and 795640f (harbor/plain.py, shared.py, stop.py, start.py, given.py) and Harbor's container_state.py. The Grok build's login behavior is its author's finding and was not checked. Nothing was run in a container."
+  details: "New record."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:56:52.125978Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences in VM Provisioning, A team as an ordinary task and Hosted team sizing against shape.with_compose, agent_phase_need, GcpBatchRunner's sizing, team_plans._agent_machine and _write_team_seats. The rest was not re-read."
+  details: "Every new team launch is an ordinary job; the preview shares the launch's sizing."
+- note: "okf/architectures/live-events.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:56:54.950083Z"
+  kind: reread
+  status: pass
+  method: "Read the edited readiness bullet against lane_readiness and _configured_lanes. The rest was not re-read."
+  details: "Team support comes from the release's wheels on both lanes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:56:58.087958Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited passages against _configured_lanes, SeatGateway in plugin_runs.py, _check_seat_route and activate_gateway in gateway_activation.py. The rest was not re-read."
+  details: "A seat's key serves the model's real name; stored ge-seat names still work."
+- note: "okf/architectures/lane-contract.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:57:00.858614Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Hosted team execution opening against _configured_lanes and _team_job. The rest was not re-read."
+  details: "A new hosted team is an ordinary job on either lane."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:57:03.609352Z"
+  kind: reread
+  status: pass
+  method: "Read the edited preview, readiness and worker passages against team_plans.plan_tasks and _agent_machine, require_team_lane, can_price_run_groups, _team_job and service.py's _team_credentials. The rest was not re-read."
+  details: "The preview shows an ordinary launch's agent machine; a team job stores no descriptor."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:57:06.381128Z"
+  kind: reread
+  status: pass
+  method: "Read the edited hosted team passage against evaluation_config's _is_plain_team, _without_team_launch, _safe_options and evaluate_configuration. The rest was not re-read."
+  details: "How a plain team's trial gets its lineup's setup."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:57:09.081676Z"
+  kind: reread
+  status: pass
+  method: "Read the edited hosted team sizing passage against launch_needs.launch_spec and service.py's plain_team branch. The rest was not re-read."
+  details: "A new team carries no descriptor and is sized as an ordinary job."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:57:11.794414Z"
+  kind: reread
+  status: pass
+  method: "Read the edited My Benchmarks sentence against _configured_lanes and release_runs_teams. The rest was not re-read."
+  details: "When a lane advertises team support."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:57:14.460681Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for 'team' and 'operator': no passage says how a hosted team is launched or sized. The notes were not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:57:14.460681Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for 'team' and 'operator': no passage says how a hosted team is launched or sized. The notes were not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:57:14.460681Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for 'team' and 'operator': no passage says how a hosted team is launched or sized. The notes were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:57:14.460681Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for 'team' and 'operator': no passage says how a hosted team is launched or sized. The notes were not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-23T23:57:14.460681Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for 'team' and 'operator': no passage says how a hosted team is launched or sized. The notes were not re-read."
