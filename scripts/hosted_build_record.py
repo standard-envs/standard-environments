@@ -356,6 +356,9 @@ def select_release(
             ]
             (job,) = jobs
             if job["conclusion"] == "skipped" and not selected:
+                # Review 5025847520: match tick and release preflight. A skip
+                # leaves an earlier successful Build of this SHA eligible.
+                # DEPLOY_PAUSED protects a rollback from re-release.
                 skipped = True
                 continue
             if job["conclusion"] != "success" or any(
@@ -372,6 +375,9 @@ def select_release(
         break
     else:
         if not skipped:
+            # Review 5025847536: a dispatch can precede Build. After hosted
+            # migrations, check-head in both apply and billing rejects public
+            # images whose heads differ. The runbook says to wait for Build.
             return public
         payload = json.loads(
             subprocess.check_output(["infra/main-vm/last-release.sh", "last-payload"])
