@@ -86,6 +86,8 @@ def _verify_workflow(url: str, address: str, workflow_id: str, key: str) -> str:
             "or expired."
         )
     if status == 403:
+        # Review #4437: "Settings > API keys" is the page. Its form sends no
+        # workflow ID; only a direct API call can set one.
         raise _push.PushRefused(
             "The workflow is missing or the key does not match it. Check the "
             "workflow ID and create a new key for that workflow. A key made under "
