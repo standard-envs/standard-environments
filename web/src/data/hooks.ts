@@ -2841,10 +2841,11 @@ function transcriptFromAtifView(
       if (pick < 0 && calls.length === 1) pick = unkeyed.shift() ?? -1;
       if (pick >= 0) used.add(pick);
       const result = pick >= 0 ? observations[pick] : undefined;
+      const missing = result?.extra?.[MISSING_RESULT_KEY] === true;
       const argumentsRedacted = redactArtifact(call.arguments ?? {});
       const input = visibleText(prettyArguments(argumentsRedacted));
       const resultText =
-        result !== undefined
+        result !== undefined && !missing
           ? visibleText(
               result.content,
               result.source_call_id || undefined,
@@ -2857,13 +2858,14 @@ function transcriptFromAtifView(
         detail: summarizeArguments(argumentsRedacted),
         input,
         ...(resultText !== undefined ? { result: resultText } : {}),
-        failed: result !== undefined && resultFailed(result.content),
+        ...(missing ? {} : { failed: result !== undefined && resultFailed(result.content) }),
         ...base,
         ...claim(),
       });
     });
     observations.forEach((result, i) => {
       if (used.has(i)) return;
+      const missing = result.extra?.[MISSING_RESULT_KEY] === true;
       const text = visibleText(
         result.content,
         result.source_call_id || undefined,
@@ -2873,8 +2875,7 @@ function transcriptFromAtifView(
         kind: "tool",
         name: "Tool result",
         detail: result.source_call_id || "",
-        result: text,
-        failed: resultFailed(result.content),
+        ...(missing ? {} : { result: text, failed: resultFailed(result.content) }),
         ...base,
         ...claim(), // an observation-only step's first row carries its metrics
       });
@@ -2933,6 +2934,9 @@ function transcriptFromAtifView(
       : {}),
   };
 }
+
+/** Result extra flag a reader sets for a call whose result never arrived. */
+const MISSING_RESULT_KEY = "tool_result_missing";
 
 /** Only the projectors' own marks, which lead a result (universal `[error]`,
  * goose `[tool error]`) or close it (claude-code's trailing note); a word in

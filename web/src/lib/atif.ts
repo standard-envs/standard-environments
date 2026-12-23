@@ -87,9 +87,17 @@ function fromList(list: unknown): readonly AtifObservationResult[] | null {
       continue;
     }
     if (item && typeof item === "object") {
-      const { source_call_id: id, content } = item as Record<string, unknown>;
+      const { source_call_id: id, content, extra: flags } = item as Record<string, unknown>;
       if (typeof content === "string") {
-        out.push({ source_call_id: typeof id === "string" ? id : "", content });
+        const extra =
+          flags !== null && typeof flags === "object" && !Array.isArray(flags)
+            ? (flags as Readonly<Record<string, unknown>>)
+            : undefined;
+        out.push({
+          source_call_id: typeof id === "string" ? id : "",
+          content,
+          ...(extra ? { extra } : {}),
+        });
         continue;
       }
     }

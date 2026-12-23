@@ -800,6 +800,21 @@ cancelled, on live runs and saved Pi trials, and show no `Final answer` for a re
 newest marked step. The diagnostics view (`trajectory-viewer`, on `/bench/[trial]` and
 `/tasks/traces/[groupId]`) shows no mark and is unchanged.
 
+**Missing tool results (TOOL-NO-RESULT).** A session reader writes `extra.tool_result_missing`
+true with its `[no output recorded]` placeholder only for a call whose result never arrived:
+Claude Code (`claude_code_projection.py`), Grok (`grok_session.py`), Codex's rollout projection
+(`codex_projection.py`, used by `codex_session.py` and the live sessions-dir tail), and Pi
+(`pi_session.py`). Antigravity emits no observation for a call without a result and already reads
+`no result`. Codex's `codex_exec_projection.py` fallback, `goose_projection.py` and
+`grok_build_projection.py` write placeholders for finished items that ran, so they are not
+flagged, and steps already stored keep their text. The run page and the trial page read the flag
+in `transcriptFromAtifView` (`web/src/data/hooks.ts`): a flagged result leaves the tool row's
+`result` and `failed` unset, so the transcript viewer shows its existing `no result`, while a
+real result (including one whose text is empty) reads as before. The diagnostics
+`trajectory-viewer` (`web/src/lib/atif.ts` `deriveRun`, on `/bench/[trial]` and
+`/tasks/traces/[groupId]`) and training export
+(`web/src/components/training-export/records.ts`) read only a result's content and are unchanged.
+
 **Cost (STA-1147).** The server prices a batch that names no cost of its own, in the
 off-loop step, and adds it to the session's `estimated_cost_usd` under the lock that
 advances the batch, so a batch stored twice adds nothing. Each agent step is priced by

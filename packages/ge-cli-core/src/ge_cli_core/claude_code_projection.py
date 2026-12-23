@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ge_cli_core.codex_projection import (
+    MISSING_RESULT_KEY,
     CostEstimator,
     Projection,
     ProjectionState,
@@ -20,8 +21,6 @@ from ge_cli_core.codex_projection import (
 logger = logging.getLogger(__name__)
 
 _FALLBACK_RESULT = "[no output recorded]"
-#: Marks a placeholder result for a call whose tool_result never arrived.
-MISSING_RESULT_KEY = "tool_result_missing"
 _ERROR_NOTE = "[error] tool reported failure"
 #: `tool_use_result` keys Harbor folds into the result text; the rest is metadata.
 _STREAM_KEYS = ("stdout", "stderr", "exitCode", "exit_code", "interrupted")

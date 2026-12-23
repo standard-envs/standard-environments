@@ -5806,3 +5806,39 @@ describe("a cancelled step", () => {
     ]);
   });
 });
+
+/** TOOL-NO-RESULT: a call whose result never arrived shows no result, not ok. */
+describe("a missing tool result", () => {
+  const call = { tool_call_id: "c1", function_name: "bash", arguments: {} } as const;
+  const flagged = { tool_result_missing: true } as const;
+  const view = (observation: Parameters<typeof transcriptFromAtif>[1]["steps"][number]["observation"]) =>
+    transcriptFromAtif(
+      "made-up-session",
+      {
+        schema_version: "ATIF-v1.7-preview",
+        agent: { name: "codex" },
+        steps: [{ step_id: 1, source: "agent", message: "", tool_calls: [call], observation }],
+      },
+      "complete",
+      null,
+      { structured: true },
+    );
+
+  it.each([
+    ["object", { results: [{ source_call_id: "c1", content: "[no output recorded]", extra: flagged }] }],
+    ["JSON string", JSON.stringify({ results: [{ source_call_id: "c1", content: "[no output recorded]", extra: flagged }] })],
+  ])("leaves a flagged result without a result (%s)", (_kind, observation) => {
+    const row = view(observation).steps.find((s) => s.kind === "tool");
+    expect(row).toBeDefined();
+    expect(row?.result).toBeUndefined();
+    expect(row?.failed).toBeUndefined();
+  });
+
+  it("keeps a real result with empty text as today", () => {
+    const row = view({
+      results: [{ source_call_id: "c1", content: "[no output recorded]" }],
+    }).steps.find((s) => s.kind === "tool");
+    expect(row?.result).toBe("[c1] [no output recorded]");
+    expect(row?.failed).toBe(false);
+  });
+});

@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from ge_cli_core.claude_code_projection import TracingPeriods
+from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY, TracingPeriods
 from ge_cli_core.codex_session import project_codex_session
 
 
@@ -612,3 +612,22 @@ def test_malformed_record_does_not_stop_the_reader() -> None:
     piece = project_codex_session(log.data)
     assert _texts(piece.steps) == ["still here"]
     assert piece.consumed == len(log.data)
+
+
+def test_a_missing_tool_result_carries_the_shared_flag() -> None:
+    """A call whose result never arrived is flagged; a real result is not."""
+    missing = Log().meta().prompt("one").message("assistant", "trying").call("c1")
+    forced = project_codex_session(missing.data, final=True, force=True)
+    [flagged] = forced.steps[1]["observation"]["results"]
+    assert flagged == {
+        "source_call_id": "c1",
+        "content": "[no output recorded]",
+        "extra": {MISSING_RESULT_KEY: True},
+    }
+
+    answered = Log().meta().prompt("two").message("assistant", "done").call("c1")
+    answered.result("c1", "real output").close()
+    [kept] = project_codex_session(answered.data, final=True).steps[1]["observation"][
+        "results"
+    ]
+    assert kept == {"source_call_id": "c1", "content": "real output"}
