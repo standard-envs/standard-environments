@@ -1135,13 +1135,14 @@ async def test_public_candidates_share_one_exact_check(
     )
 
 
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
 @pytest.mark.parametrize("visibility", ["public", "private"])
 @pytest.mark.parametrize("filtered", [False, True])
 async def test_two_readers_send_the_same_exact_check_with_their_own_values(
-    visibility: str, filtered: bool
+    visibility: str, filtered: bool, role: Role
 ) -> None:
     """The kept check carries no reader, benchmark, run or trial; each call binds its
-    own, and a filtered read never shares the whole benchmark's check."""
+    own, and neither a run filter nor an operator shares another shape's check."""
     sent: list[list[Any]] = []
     named: set[Any] = set()
     for name in ("first-reader", "second-reader"):
@@ -1159,7 +1160,7 @@ async def test_two_readers_send_the_same_exact_check_with_their_own_values(
         assert not await rs._finished_trial_missing(
             session,
             rs.HeldRounds.capture(header(held, page_trial_ids=[saved])),
-            Principal(user_id=name, role=Role.CONTRIBUTOR),
+            Principal(user_id=name, role=role),
             run if filtered else None,
             repeatable=True,
         )
@@ -1180,6 +1181,9 @@ async def test_two_readers_send_the_same_exact_check_with_their_own_values(
             i for v in carried.values() for i in (v if isinstance(v, list) else [v])
         }
         assert ("round_pool" in carried) is filtered
+        assert ("custom_benchmark_shares" in str(first)) is (
+            visibility == "private" and role is not Role.ADMIN
+        )
 
 
 @pytest.mark.parametrize("state", ["archived", "deleting", "malformed", "pause"])

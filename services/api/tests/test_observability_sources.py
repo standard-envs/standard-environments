@@ -292,8 +292,9 @@ def _bound(statement: Any) -> list[Any]:
 async def test_two_readers_of_one_kind_send_the_same_access_statements(
     role: Role,
 ) -> None:
-    """The kept statements carry no reader or trial; each call binds its own."""
-    sent: list[tuple[Any, Any]] = []
+    """The kept statements carry no reader or trial, each call binds its own, and an
+    operator's ask no share or public-task rule."""
+    sent: list[tuple[Any, Any, Any]] = []
     calls = []
     for name in ("first-reader", "second-reader"):
         trials = {uuid4(), uuid4()}
@@ -306,12 +307,23 @@ async def test_two_readers_of_one_kind_send_the_same_access_statements(
         plain, full = session.scalars.await_args.args, session.scalar.await_args.args
         assert plain[1] == {"viewer_id": name, "trial_ids": sorted(trials)}
         assert full[1] == {"viewer_id": name, "trial_ids": [min(trials)]}
-        sent.append((plain[0], full[0]))
+        await observability.readable_trial_sets(
+            session,
+            Principal(user_id=name, role=role),
+            {uuid4(): frozenset(trials)},
+        )
+        hidden = session.scalars.await_args.args
+        assert hidden[1] == {"viewer_id": name, "trial_ids": [min(trials)]}
+        sent.append((plain[0], full[0], hidden[0]))
         calls += [name, *trials]
 
-    assert sent[0][0] is sent[1][0] and sent[0][1] is sent[1][1]
-    for statement in sent[0]:
-        assert not set(calls) & set(_bound(statement))
+    for first, second in zip(*sent, strict=True):
+        assert first is second
+        assert not set(calls) & set(_bound(first))
+    ordinary = role is not Role.ADMIN
+    assert ("tasks.visibility" in _sql(sent[0][0])) is ordinary
+    for lineage in sent[0][1:]:
+        assert ("run_group_jobs" in _sql(lineage)) is ordinary
 
 
 class RuleSession:
