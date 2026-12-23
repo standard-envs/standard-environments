@@ -1,0 +1,28 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1145-grok-cut"
+  at: "2026-12-23T08:08:32.040475Z"
+  kind: reread
+  status: pass
+  method: "Checked the Grok paragraphs in trace-data.md and docs-authoring.md against cli-workflow-grok and the Grok reader, recovery and hook flags at 3160def31. Other sections were outside this check."
+  details: "The guide describes how to update the hooks, how early cancellation and rewind affect future steps, and when a tracing switch can hide a reply."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent4/sta-1145-grok-cut"
+  at: "2026-12-23T08:08:32.040475Z"
+  kind: reread
+  status: pass
+  method: "Checked the Grok paragraphs in trace-data.md and docs-authoring.md against cli-workflow-grok and the Grok reader, recovery and hook flags at 3160def31. Other sections were outside this check."
+  details: "The guide describes how to update the hooks, how early cancellation and rewind affect future steps, and when a tracing switch can hide a reply."
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1145-grok-cut"
+  at: "2026-12-23T08:49:07.824578Z"
+  kind: reread
+  status: pass
+  method: "Checked the updated Grok paragraphs and guide against grok_prompts, submit binding, switch visibility and the local shell capture on 265c92199 with the query changes. Scope limited to Grok."
+  details: "A single ordered query block supplies the submit text. The switch still excludes shell commands without a submit hook."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent4/sta-1145-grok-cut"
+  at: "2026-12-23T08:49:07.824578Z"
+  kind: reread
+  status: pass
+  method: "Checked the updated Grok paragraphs and guide against grok_prompts, submit binding, switch visibility and the local shell capture on 265c92199 with the query changes. Scope limited to Grok."
+  details: "A single ordered query block supplies the submit text. The switch still excludes shell commands without a submit hook."

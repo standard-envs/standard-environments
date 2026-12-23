@@ -91,6 +91,8 @@ class Session:
     earlier: tuple[Path, ...] = ()
     #: When the parent's turns began, which a sub-agent's own log never says.
     parent_turns: list[str | None] | None = None
+    #: A verified range for readers whose transcript can be rewritten between hooks.
+    read_window: tuple[int, bytes] | None = None
     #: Zero-cursor fields shared by a new session and a rewind to the start.
     INITIAL_CURSOR: ClassVar[dict[str, Any]] = {
         "offset": 0,
@@ -152,12 +154,9 @@ class Session:
             if target.cli.on_ended is not None:
                 target.cli.on_ended(self)
 
-    def _discard_pending(self, target: Destination, data: bytes) -> tuple[bytes, bytes]:
-        """Recover the server position without resending discarded text."""
+    def recover_receipt(self, target: Destination) -> tuple[int, int, bool]:
+        """Ask for the authoritative counters without replaying obsolete bytes."""
         row = self.row
-        pending = row["pending"]
-        if pending["length"] > len(data):
-            raise UploadFailed("transcript shortened during retry")
         body = dict(
             target.run,
             cli=row["cli"],
@@ -167,10 +166,18 @@ class Session:
             batch=row["last_batch"] + 1,
             steps=[],
         )
-        batch, step, stored = self._receipt(target.post("batches", body), body)
+        return self._receipt(target.post("batches", body), body)
+
+    def _discard_pending(self, target: Destination, data: bytes) -> tuple[bytes, bytes]:
+        """Recover the server position without resending discarded text."""
+        row = self.row
+        pending = row["pending"]
+        if pending["length"] > len(data):
+            raise UploadFailed("transcript shortened during retry")
+        batch, step, stored = self.recover_receipt(target)
         # The read can include an unfinished turn beyond the discarded piece.
         consumed = pending["consumed"]
-        if not stored and batch >= body["batch"]:
+        if not stored and batch > row["last_batch"]:
             row["base_tokens"] = pending.get("total_tokens", row["base_tokens"])
         row.update(last_batch=batch, last_step_id=step, offset=row["offset"] + consumed)
         row["carried"] = pending.get("carried")

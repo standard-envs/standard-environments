@@ -1105,7 +1105,9 @@ def test_a_fork_after_a_switch_follows_its_parents_turn(
 
 def test_a_fork_whose_own_call_was_saved_finds_its_parent(tmp_path):
     """Saved calls are left out like those just read."""
-    from ge_cli._workflow_batches import Session
+    from unittest.mock import Mock
+
+    from ge_cli._workflow_batches import Destination, Session
     from ge_cli._workflow_cli import CLAUDE_CODE
 
     def load(root, file, name):
@@ -1118,7 +1120,7 @@ def test_a_fork_whose_own_call_was_saved_finds_its_parent(tmp_path):
     file.write_text(_spawn("one"))
     _subagents(file, kid=("one", _fork("one", 1)))
     lead = load(tmp_path, file, "lead")
-    _, (kid, _) = CLAUDE_CODE.read_group(lead, None, load)
+    _, (kid, _) = CLAUDE_CODE.read_group(lead, Mock(spec=Destination), load)
     assert kid.row["parent_session"] == "lead"
 
 
@@ -1929,3 +1931,39 @@ def test_batch_hook_sends_a_subagents_finished_calls(transcript, sent):
     assert _steps(sent, "child") == [(1, []), (2, ["a", "b"])]
     assert _steps(sent, transcript.stem) == [(1, [])]
     assert "end" not in [route for route, _ in sent]
+
+
+def test_non_grok_pending_retry_keeps_original_bytes(transcript, monkeypatch):
+    """A Claude Code retry stays byte-identical as its file grows."""
+    from ge_cli._workflow_upload import upload
+
+    requests = []
+
+    def handle(request):
+        """Lose the second batch's receipt after accepting the first batch."""
+        requests.append(request.content)
+        if len(requests) == 2:
+            raise httpx.ReadError("lost")
+        body = json.loads(request.content)
+        return _receipt(
+            body["batch"], body["steps"][-1]["step_id"], stored=len(requests) != 3
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    transcript.write_text(_line("user", "start"))
+    upload(_event(transcript, "UserPromptSubmit"))
+    with transcript.open("a") as stream:
+        stream.write(_answer("one"))
+    upload(_event(transcript, "Stop"))
+    with transcript.open("a") as stream:
+        stream.write(_line("user", "later"))
+    upload(_event(transcript, "UserPromptSubmit"))
+    assert requests[1] == requests[2]
+    assert [[s["message"] for s in json.loads(r)["steps"]] for r in requests] == [
+        ["start"],
+        ["one"],
+        ["one"],
+        ["later"],
+    ]

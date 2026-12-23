@@ -147,7 +147,7 @@ It says which reply the run page labels cancelled in Claude Code, Codex, Antigra
 It says that in Claude Code, Codex, Antigravity, Pi and Grok, live and saved, a tool call whose result never arrived reads no result (STA-1462).
 Its Antigravity paragraph covers hook setup, parent display, manual completion, terminal override handling, switch-second exclusion and the idle boundary after a tracing switch.
 Its Pi paragraph covers extension setup, detached hook execution, fork history exclusion, named-run variables, session file confinement and stated Pi limits.
-Its Grok paragraph covers hook installation, folder trust, masked tool results, resumed sessions and why Grok shows no estimated cost.
+Its Grok paragraph covers hook installation, folder trust, masked tool results, resumed sessions, early cancellation and rewind, what a tracing switch can hide (including `!` shell commands) and why Grok shows no estimated cost.
 The API keys guide's CLI example prints the signed-in user ID. The Credentials
 guide says each role can list its own keys while contributors and admins can
 create them. The Harnesses guide says init updates a supported manifest or

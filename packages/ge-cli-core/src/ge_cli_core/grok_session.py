@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -101,6 +103,9 @@ def record_turn_event(row: dict[str, Any], wake: dict[str, Any]) -> bool:
         # Review: Grok 2.0.25 omitted transcriptPath on the first prompt and after
         # /clear, both at byte zero. Second, queued and resumed prompts had a path.
         pos = wake.get("pos")
+        if "fingerprint" in wake or "grok_marks" in row:
+            marks = row.setdefault("grok_marks", [None] * len(row.get("turns", [])))
+            marks.append(wake.get("fingerprint"))
         entry: list[Any] = [0 if pos is None else int(pos), float(ts), None]
         if isinstance(prompt := wake.get("prompt"), str) and prompt:
             entry.append(prompt)
@@ -120,6 +125,8 @@ def record_turn_event(row: dict[str, Any], wake: dict[str, Any]) -> bool:
                     and float(entry[1]) < float(ts)
                 ):
                     entry[2] = float(ts)
+                    if type(wake.get("pos")) is int:
+                        row.setdefault("grok_stops", {})[str(float(ts))] = wake["pos"]
                     return True
     return False
 
@@ -148,6 +155,29 @@ def _parse_records(data: bytes, *, force: bool) -> tuple[list[_Record], int, boo
             records.append(_Record(obj["role"], obj["message"], start, stop))
         start = stop
     return records, start, False
+
+
+def grok_prompts(data: bytes, start: int) -> list[tuple[int, int, set[str]]]:
+    """Locate complete user records and match their text to transient submit marks."""
+    records, _, _ = _parse_records(data, force=True)
+    prompts = []
+    for rec in records:
+        if rec.role != "user":
+            continue
+        step = _step_from_record(rec, step_id=0, results={})
+        text = step["message"] if step else ""
+        marks = {hashlib.sha256(text.encode()).hexdigest()}
+        query = text.partition("<user_query>")[2].removeprefix("\n")
+        # A typed tag can occur inside the query or again in attached metadata.
+        closing = r"\n</user_query>(?=\Z|\n<(?!user_query>)[\w.:-]+>)"
+        digest = hashlib.sha256()
+        offset = 0
+        for end in re.finditer(closing, query):
+            digest.update(query[offset : end.start()].encode())
+            marks.add(digest.hexdigest())
+            offset = end.start()
+        prompts.append((start + rec.start, start + rec.stop, marks))
+    return prompts
 
 
 def _tool_call_ids(message: dict[str, Any]) -> list[str]:
@@ -391,6 +421,8 @@ def project_grok_session(
     carried: dict[str, Any] | None = None,
     results: Mapping[str, GrokToolResult] | None = None,
     turns: Sequence[GrokTurnEntry] = (),
+    step_ends: list[int] | None = None,
+    exact_turns: bool = False,
     base_offset: int = 0,
     cancels: Mapping[str, float] | None = None,
 ) -> SessionPiece:
@@ -424,6 +456,8 @@ def project_grok_session(
     for t_idx, turn in enumerate(groups):
         is_last = t_idx == len(groups) - 1
         run_end_idx, run_known = runs.get(t_idx, (t_idx, True))
+        # A text-matched submit belongs to a particular line even in an adjacent run.
+        run_known = run_known or exact_turns
         matched = (
             _matching_entries(
                 turn, turns=turns, base_offset=base_offset, last_user_pos=last_user_pos
@@ -491,6 +525,8 @@ def project_grok_session(
                         if last and _cut_short(rec, joined):
                             mark_aborted(step)
                         steps.append(step)
+                        if step_ends is not None:
+                            step_ends.append(base_offset + rec.stop)
                         step_id += 1
             consumed = turn.records[ready - 1].stop
         if ready < len(turn.records):

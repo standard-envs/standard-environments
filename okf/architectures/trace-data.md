@@ -318,8 +318,9 @@ For Grok terminal 2.0.25, `se workflow connect <id> --cli grok` merges nine hook
 modifying other hook files. Installed hooks keep the Python, `se` package and user
 package folder that `connect` ran with (`hook_command("grok")`), and reconnecting
 updates existing entries in place via `is_hook_command(command, "grok")` (stripping a
-trailing `--wait` on `SessionEnd` or `--capture-pos` on `UserPromptSubmit` before
-matching). `UserPromptSubmit` adds `--capture-pos`: `_entry.py` reads the prompt
+trailing `--wait` or `--capture-pos` where installed before matching).
+`UserPromptSubmit`, `Stop`, `StopCancelled` and `StopFailure` add `--capture-pos`.
+For those events `_entry.py` reads the hook
 payload from stdin, measures the confined transcript byte size via `POS_CAPTURE`
 before detaching (0 when the file is absent), and pipes the payload with `--pos <n>`
 to `ge_cli._workflow_upload` (which applies `--pos` to the wake key named by
@@ -344,13 +345,34 @@ and the last `user_run` `[start, end, count]` across its replies inside `carried
 cursor and marks save atomically in `_advance`, `pending`, and `reset_position`, and
 deleting unjoined results on `SessionEnd` only when no batch is
 pending), and excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]`
-entry per `UserPromptSubmit` (with its `promptId` when Grok sends one), closed by `Stop` on the latest earlier open entry (requiring
-at least one entry per prompt across any run of adjacent user records, holding an
-unmarked trailing user record or run until its hook arrives, another turn follows, or session
-end, and rechecking switches after reading the transcript). A session that ends while
+entry per `UserPromptSubmit` (plus its `promptId` if present). `Stop` closes the latest
+earlier open entry. Before any switch, a textless submit can hold a queued reply open.
+After a switch it cannot identify a prompt. The reader rechecks switches after reading
+the file and holds an unmarked trailing prompt until its hook, another turn or session
+end. A session that ends while
 tracing is off, or is killed before confirmation, keeps its masked results on disk
 until resumed with tracing on. Sub-agents were not observed
 and are not tracked.
+
+After early cancellation or `/rewind`, the reader checks the last saved prompt's
+digest through its replies and walks back on mismatch. It rebuilds the cursor and
+adjacent user count at the first changed prompt. An empty batch recovers the
+acknowledged prefix of a changed pending batch. Older rows gain digests on read.
+Submit fingerprints cover the whole user text and the text after the first
+`<user_query>`, minus one framing newline at each end. A closing tag must start
+a line and end the record or precede a new line opening a different tag.
+If a held line disappears or the file shrinks back to or before an unmatched
+submit, its mark expires. A cut position and fingerprint only detect a resubmit.
+After a switch, shell commands (`!`) lack a submit hook and stay private. A mark
+at the file end waits for another record, Stop or session end. The reader drops
+unmatched marks stopped before a switch. It also drops a stopped mark if its
+Stop size no longer ends a line in the read window or a textless submit after
+Stop falls before that size or at or before the prompt start. A switch after a
+Stop with no size or reply bytes blocks new replies unless one was already sent.
+A private repeat can look like a late read if the prompt is identical, its hook
+never arrived, no read saw the cut and a line still ends at the old Stop size.
+Under those same conditions, typing a closing tag on its own line followed by
+another opening tag can make a matching prefix expose the private suffix and reply.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook

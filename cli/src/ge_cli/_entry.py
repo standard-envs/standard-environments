@@ -23,7 +23,9 @@ _SHELLS = frozenset({"bash", "dash", "fish", "ksh", "sh", "zsh"})
 POS_CAPTURE: dict[str, dict[str, Any]] = {
     "grok": {
         "event_keys": ("hookEventName", "hook_event_name"),
-        "events": frozenset({"userpromptsubmit"}),
+        "events": frozenset(
+            {"userpromptsubmit", "stop", "stopcancelled", "stopfailure"}
+        ),
         "id_keys": ("sessionId", "session_id"),
         "path_keys": ("transcriptPath", "transcript_path"),
         "home_env": "GROK_HOME",
@@ -37,6 +39,8 @@ POS_CAPTURE: dict[str, dict[str, Any]] = {
             "{id}.jsonl",
         ),
         "wake_key": "pos",
+        # Review #4499 (5033370611), invalid. Both Grok readers default a
+        # missing Stop size to zero. Neither proves a reply preceded a switch.
         "missing_pos": 0,
     },
     "antigravity": {
