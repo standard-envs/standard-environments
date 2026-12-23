@@ -458,8 +458,9 @@ other result pages load; current catalog names refresh it. The name cache resets
 when the caller, harness, or selected ID changes and never supplies routing or
 availability facts. Disabled options announce their effective catalog refusal
 reason as well as rendering it visually. The selected result carries a checkmark and selected label; hovering
-or moving keyboard focus uses a neutral highlight and does not change the target
-until click or Enter. Search and Free only filter the results, while the summary
+or arrowing to a row uses a neutral highlight and does not change the target
+until click or Enter. Rows are not tab stops: the search box moves through them with the arrow keys and scrolls
+to the active one (STA-1464). Search and Free only filter the results, while the summary
 continues to show the actual target, including a paid target hidden by Free only.
 Unavailable harness names stay compact in the native dropdown; the adjacent
 **Harness compatibility** disclosure retains the server's full refusal and route
@@ -941,7 +942,7 @@ Campaigns (2026-10-31): `ownRoutesOnly` narrows this dropdown to the caller's ow
 
 Plugin picks (2026-11-12): Settings → Plugins passes `ownRoutesOnly` for every plugin pick, Harbor checks included (PR 1803), because no plugin runs on the owner's keys ([run-analysis plugin](run-analysis-plugin.md), Whose credential a run uses). A saved target on a platform route is held on the same disabled "choose your API key or sign-in…" entry, and under `ownRoutesOnly` the platform-provider entries are not counted toward showing the dropdown either.
 
-Plugins drop-down (STA-1357, 2026-12-22): Settings → Plugins also passes `dropdown`, so each pick is one button naming the CLI, credential and model (`agent-dropdown.tsx`), with `reasoning_effort` beside it and the other launch options below. The button opens one search box over one scrolling list of CLI, Credential / route and model rows; the models are `openrouter-model-combobox.tsx`'s, which searches live only where it already did. Rows build targets with the same functions as the selects, and picking the current row does nothing. A saved model the list lacks stays as a disabled selected row, marked "not offered" where the selects would mark it. A pick with no credential of the caller's own reads "choose your API key or sign-in" on the button. Run setup, team seats and the benchmark launcher keep the selects.
+Plugins drop-down (STA-1357, 2026-12-22): Settings → Plugins also passes `dropdown`, so each pick is one button naming the CLI, credential and model (`agent-dropdown.tsx`), with `reasoning_effort` beside it and the other launch options below. The button opens one search box over one scrolling list of CLI, Credential / route and model rows; the models are `openrouter-model-combobox.tsx`'s, which searches live only where it already did. Rows build targets with the same functions as the selects, and picking the current row does nothing. A saved model the list lacks stays as a disabled selected row, marked "not offered" where the selects would mark it. A pick with no credential of the caller's own reads "choose your API key or sign-in" on the button. A pick on a sign-in or key the viewer has removed reads its name and "removed" there instead (STA-1464): the page reads `GET /settings/credentials?include_revoked=true` only when the saved id is not among the live ones, and that read returns the viewer's own rows alone. Run setup, team seats and the benchmark launcher keep the selects.
 
 ## Harness versions — 2026-09-23
 
