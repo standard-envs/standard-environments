@@ -111,7 +111,7 @@ export function WorkflowRuns({
       {shown.map((lane) => (
         <section key={lane.name} aria-label={`${lane.name} lane`}>
           {records ? (
-            <LaneHeading workflowId={workflowId} userId={userId} name={lane.name} records={records} owned={owned} />
+            <LaneHeading workflowId={workflowId} userId={userId} name={lane.name} runs={lane.runs} records={records} owned={owned} />
           ) : (
             <h4 className="font-mono text-[10.5px] text-muted">{lane.name}</h4>
           )}

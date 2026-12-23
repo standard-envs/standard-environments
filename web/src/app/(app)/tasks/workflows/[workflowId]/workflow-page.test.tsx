@@ -37,10 +37,10 @@ function lane(name: string, over: Record<string, unknown> = {}) {
   };
 }
 
-/** A run's record: finished, not refined, no round. */
+/** A run's record: finished, not refined, no round. The service names it by the run's folder, not the run's name. */
 function record(name: string, over: Record<string, unknown> = {}) {
   return {
-    workflow: WF, lane: "mac", name, started_at: ago(200), saved_at: ago(190), finished: true, trace_files: 0,
+    workflow: WF, lane: "mac", name: `f-${name}`, started_at: ago(200), saved_at: ago(190), finished: true, trace_files: 0,
     refined: false, refined_by: null, refined_at: null, importing_since: null, waiting: null, outcomes: null,
     board: null, rounds: [], round: null, actions: [], ...over,
   };
@@ -54,7 +54,7 @@ function stage(label: string, position: number, status: string, started?: string
 /** A lane's round. */
 function round(id: string, over: Record<string, unknown> = {}) {
   return {
-    id, kind: "lane", workflow: WF, lane: "mac", run: "nightly", created_at: ago(40), status: "planning",
+    id, kind: "lane", workflow: WF, lane: "mac", run: "f-nightly", created_at: ago(40), status: "planning",
     grouped: false, retry_of: null, group: null, sources: [],
     agent: { cli: "claude", model: "made-up-model", effort: "high", own_login: false },
     stages: [stage("plan", 1, "running", ago(40)), stage("build", 2, "waiting"), stage("pull_request", 3, "waiting")],
@@ -324,7 +324,7 @@ it("says a run the service has no record of has not reached it, with no status",
 it("shows a waiting run's reason, and which run is next", async () => {
   app({ runs: [run("mac", "nightly"), run("mac", "earlier")] });
   service(doc({
-    lanes: [lane("mac", { next_run: "nightly" })],
+    lanes: [lane("mac", { next_run: "f-nightly" })],
     runs: [
       record("nightly", { waiting: { code: "no_target", summary: "No target is set in Loop settings." } }),
       record("earlier"),

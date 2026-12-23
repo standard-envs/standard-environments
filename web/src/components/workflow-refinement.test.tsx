@@ -36,10 +36,10 @@ function workflow(over: Record<string, unknown> = {}) {
   };
 }
 
-/** A run's record, as far as the list reads one. */
+/** A run's record, as far as the list reads one. The service names it by the run's folder, not the run's name. */
 function record(name: string, over: Record<string, unknown> = {}) {
   return {
-    workflow: FIRST, lane: "mac", name, importing_since: null, waiting: null, round: null, rounds: [], finished: true,
+    workflow: FIRST, lane: "mac", name: `f-${name}`, importing_since: null, waiting: null, round: null, rounds: [], finished: true,
     trace_files: 0, refined_by: null, refined_at: null, outcomes: null, board: null, ...over,
   };
 }
@@ -391,10 +391,12 @@ it.each([
   ["a round of its run working", { runs: [record("nightly", { round: "run-1" })], rounds: [round("run-1")] }, "Working on nightly."],
   ["a run that waits", { runs: [record("nightly", { waiting: { code: "no_credit", summary: "It waits for credit." } })] }, "It waits for credit."],
   ["nothing to start", { runs: [record("nightly")] }, "Nothing starts now. The next run that ends will."],
+  // No loaded run has this folder, so there is no name of the app's to show.
+  ["a round of a run not loaded yet", { runs: [record("older", { round: "run-1" })], rounds: [round("run-1")] }, "Working on f-older."],
 ])("says after the press what the lane is doing, given %s", async (_case, records, line) => {
   folders([FIRST], { runs: [run("mac", "nightly")] });
   pressed({ lanes: [lane("mac")] }, {
-    format: 1, workflows: [workflow()], lanes: [lane("mac", { on: true, status: "waiting", next_run: "nightly" })], rounds: [],
+    format: 1, workflows: [workflow()], lanes: [lane("mac", { on: true, status: "waiting", next_run: "f-nightly" })], rounds: [],
     ...records,
   });
 

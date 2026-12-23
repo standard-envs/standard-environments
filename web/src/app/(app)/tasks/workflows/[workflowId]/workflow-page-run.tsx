@@ -22,7 +22,7 @@ const GRADES = [
 
 /** One finished run: its figures, and what the service holds of it once *records* are read. */
 export function WorkflowPageRun({ run, records }: { run: WorkflowRun; records: WorkflowRecords | null }) {
-  const record = records?.runs?.find((each) => each.lane === run.lane && each.name === run.name);
+  const record = records?.runs?.find((each) => each.lane === run.lane && each.folder === run.folder);
   const lane = records?.lanes.find((each) => each.name === run.lane);
   // A workflow the service holds nothing of says so once, above; its runs then say nothing.
   const unsent = !record && records !== null && (records.workflow !== null || records.lanes.length > 0);
@@ -38,7 +38,7 @@ export function WorkflowPageRun({ run, records }: { run: WorkflowRun; records: W
           {run.name}
         </Link>
         {record ? <RunStatus record={record} round={newest} laneOff={lane?.on === false} /> : null}
-        {record && lane?.nextRun === run.name ? <Chip>Next to refine</Chip> : null}
+        {record && lane?.nextRun === run.folder ? <Chip>Next to refine</Chip> : null}
       </div>
       <p className="font-mono text-[10.5px] text-faint">
         {run.ended_at ? `ended ${formatRelative(run.ended_at)} · ` : ""}

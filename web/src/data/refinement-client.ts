@@ -118,7 +118,8 @@ export type RefinementOutcomes = NonNullable<z.infer<typeof runSchema>["outcomes
 
 export interface RefinementRun {
   readonly lane: string;
-  readonly name: string;
+  /** The run's folder, which is what the service knows it by; the app's run has a name of its own. */
+  readonly folder: string;
   /** Since when its traces are being imported for a round; null otherwise. */
   readonly importingSince: string | null;
   readonly waiting: string | null;
@@ -218,7 +219,7 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
     runs: full
       ? documents.flatMap((each) => each.runs ?? []).filter((run) => run.workflow === workflowId).map((run) => ({
           lane: run.lane,
-          name: run.name,
+          folder: run.name,
           importingSince: run.importing_since,
           waiting: run.waiting?.summary ?? null,
           round: run.round,
