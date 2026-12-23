@@ -624,9 +624,12 @@ yet stays in the handoff and adds no attempts. The rules above for an empty
 lineup, a failed read, a superseded selection and a hidden panel hold here too.
 The Model groups read is retried once, after about a second, unless the server
 refuses access. The Standard read is not retried. With more than 500 groups, a
-rebuild can replace the page between two reads. The retry then reads the list
-again, and a second replacement shows "The model groups changed while they were
-loading. Try again." beside Retry Analyze selection.
+rebuild or a score change can move the pages apart between two reads. A list that
+misses or repeats a group is never used: the retry reads it again, and a second
+change shows "The model groups changed while they were loading. Try again." beside
+Retry Analyze selection. If no group changes page, two pages of a live answer can
+hold scores from two moments. This read follows no rebuild notice, but Task QA
+takes only the reserved groups' attempts from it and shows no score or rank.
 
 A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them
 with that field. The other grouping's rows the URL keeps are no request either, and New starts a plain conversation until

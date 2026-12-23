@@ -109,17 +109,18 @@ export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: st
   return modelGroupPageSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "", params), { signal }));
 }
 
-/** Read every saved group for Analyze and Task QA, following `total` in the API's largest pages (`max_page_size`).
- *  Pages of two calculations never mix: a page replaced between reads throws, and the query's own retry reads again. */
+/** Read every saved group for Analyze and Task QA in the API's largest pages. A list that misses or repeats a group, or joins pages of another
+ *  `total`, revision or calculation time, throws, and the query's own retry reads again. Live pages carry no time: their scores may be moments apart. */
 export async function fetchEveryModelGroup(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, signal?: AbortSignal): Promise<ModelGroupPage> {
   const page = await fetchModelGroupPage(ownerKind, ownerId, audience, 0, [], signal, 500);
-  const items = [...page.items];
+  const items = [...page.items], changed = "The model groups changed while they were loading. Try again.";
   while (items.length < page.total) {
     const next = await fetchModelGroupPage(ownerKind, ownerId, audience, items.length, [], signal, 500);
-    if (next.revision !== page.revision || next.computed_at !== page.computed_at) throw new Error("The model groups changed while they were loading. Try again.");
-    if (!next.items.length) break;
+    if (!next.items.length || next.total !== page.total || next.revision !== page.revision || next.computed_at !== page.computed_at) throw new Error(changed);
     items.push(...next.items);
   }
+  // A score that moves a group across a page edge repeats one group and drops another.
+  if (new Set(items.map((row) => row.model_group_id)).size !== page.total) throw new Error(changed);
   return { ...page, items, limit: Math.max(page.limit, items.length) };
 }
 

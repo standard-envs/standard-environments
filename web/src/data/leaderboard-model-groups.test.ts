@@ -230,16 +230,16 @@ it("preserves a populated model row's existing configuration transform", /** Com
   expect(result.items[0].configuration).toMatchObject({ modelParameters: { temperature: 0.7 }, modelLoadSettings: { args: ["--local"] }, judges: [{ backend: "task_default", model: "task_default", effort: "provider_default", modelQuantization: null, trialCount: 3 }] });
 });
 
-/** Serve *total* saved groups, cut to 500 rows a page as the API cuts them; *stamp* marks each read's calculation. */
+/** Serve *total* saved groups, cut to 500 rows a page as the API cuts them; *stamp* replaces fields of each read. */
 function serveGroups(total: number, stamp: (read: number) => object = () => ({})) {
   const rows = Array.from({ length: total }, (_, i) => ({ ...placeholder, model_group_id: `11111111-0000-4000-8000-${String(i).padStart(12, "0")}`, model_group_name: `Group ${i}` }));
   const offsets: number[] = [];
   vi.stubGlobal("fetch", vi.fn(/** Answer the asked page. */ async (url: string) => {
     const asked = new URL(url, "http://localhost").searchParams, offset = Number(asked.get("offset")), limit = Math.min(Number(asked.get("limit")), 500);
     offsets.push(offset);
-    return Response.json({ ...pageFields, total, offset, limit, computed_at: "2026-12-23T18:00:00Z", ...stamp(offsets.length), items: rows.slice(offset, offset + limit), incomplete: [] });
+    return Response.json({ ...pageFields, total, offset, limit, computed_at: "2026-12-23T18:00:00Z", items: rows.slice(offset, offset + limit), incomplete: [], ...stamp(offsets.length) });
   }));
-  return { offsets, names: rows.map((row) => row.model_group_name) };
+  return { offsets, names: rows.map((row) => row.model_group_name), row: (index: number) => rows[index] };
 }
 
 it.each([[50, [0]], [500, [0]], [501, [0, 500]]])("reads all %i saved groups in as few pages as the API allows", async (total, reads) => {
@@ -250,10 +250,26 @@ it.each([[50, [0]], [500, [0]], [501, [0, 500]]])("reads all %i saved groups in 
   expect(page.limit).toBeGreaterThanOrEqual(total);
 });
 
+it("reads a live setup of two pages, which carry no calculation time", async () => {
+  const { offsets, names } = serveGroups(501, () => ({ computed_at: null }));
+  const page = await fetchEveryModelGroup("custom", "many", "custom");
+  expect(page.items.map((row) => row.model_group_name)).toEqual(names);
+  expect(offsets).toEqual([0, 500]);
+});
+
+it("refuses a live list where a score moved one group across the page edge", async () => {
+  // The last group overtakes the first between the reads, so the second page repeats the group before it.
+  const { offsets, row } = serveGroups(501, (read) => read === 1 ? { computed_at: null } : { computed_at: null, items: [row(499)] });
+  await expect(fetchEveryModelGroup("custom", "many", "custom")).rejects.toThrow("The model groups changed while they were loading. Try again.");
+  expect(offsets).toEqual([0, 500]);
+});
+
 it.each([
   ["revision", { revision: "sha256:rebuilt" }],
   ["calculation time", { computed_at: "2026-12-23T18:05:00Z" }],
-])("never joins pages of two calculations, told apart by their %s", async (_field, rebuilt) => {
+  ["total", { total: 502 }],
+  ["missing rows", { items: [] }],
+])("never joins a second page that does not belong to the first, told by its %s", async (_field, rebuilt) => {
   const { offsets } = serveGroups(501, (read) => read === 1 ? {} : rebuilt);
   await expect(fetchEveryModelGroup("custom", "many", "custom")).rejects.toThrow("The model groups changed while they were loading. Try again.");
   expect(offsets).toEqual([0, 500]);

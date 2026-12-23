@@ -2058,12 +2058,16 @@ wait for a REST answer, which replaces it. A viewer Zero holds no page for waits
 and a REST failure or refusal hides the board until REST answers. On a custom
 benchmark, [Task QA](task-qa.md) finishes a lineup left before the REST rows arrive, as it
 does under Standard. Analyze reads every saved model group: whole from Zero's stored page, and
-from REST in pages of 500 until it has `total` (`fetchEveryModelGroup`). If a rebuild replaces
-the page between two of those reads, the read fails and the query client's one retry reads the
-list again. A second replacement hides the board behind "The model groups changed while they were
-loading. Try again." The list is read again on a rebuild notice, a Refresh, or the live stream's
-next heartbeat, which re-reads every failed read ([live events](live-events.md)). Only a setup of
-more than 500 groups can meet this. The Leaderboard tab pages them 50 at a time.
+from REST in pages of 500 until it has `total` (`fetchEveryModelGroup`). It accepts the list only
+when every group is there once and all pages agree on `total`, revision and calculation time. If a
+rebuild or a score change moves the pages apart between two of those reads, the read fails and the
+query client's one retry reads the list again. A second change hides the board behind "The model
+groups changed while they were loading. Try again." The list is read again on a rebuild notice, a
+Refresh, or the live stream's next heartbeat, which re-reads every failed read
+([live events](live-events.md)). An answer calculated live has no calculation time. If scores change
+between its pages and no group changes page, the list is whole but its scores and ranks come from two
+moments, until the rebuild's notice reads it again. Only a setup of more than 500 groups can meet
+this. The Leaderboard tab pages them 50 at a time.
 If a custom benchmark's saved lineup names a group the stored page lacks, "Load the remaining
 pages" shows until REST answers. In both groupings, custom
 SE Analyze shows a launch control to an operator or to the submitter of every run the row
