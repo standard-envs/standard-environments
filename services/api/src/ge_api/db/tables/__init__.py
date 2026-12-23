@@ -744,6 +744,8 @@ __all__ = [
     "PromptWorkspaceView",
     "PublicBenchmark",
     "PublicBenchmarkPart",
+    "RefinementJob",
+    "RefinementRound",
     "RepoBenchmark",
     "RepoBlobObject",
     "RepoImport",
@@ -856,6 +858,7 @@ from ge_api.db.tables.prompt_workspaces import (
     PromptWorkspaceView,
 )
 from ge_api.db.tables.public_benchmarks import PublicBenchmark, PublicBenchmarkPart
+from ge_api.db.tables.refinement import RefinementJob, RefinementRound
 from ge_api.db.tables.repo_sources import (
     GithubInstallationGrant,
     RepoBenchmark,

@@ -1,0 +1,76 @@
+"""What the app admitted for the refinement service (ADR-0092): the repository each
+round works on, and the jobs that may ask for its GitHub token."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ge_api.db.base import Base, created_at
+
+
+class RefinementRound(Base):
+    """One round or eval, and the repository, folder and commit its first job found;
+    every later job works on the same ones, whatever the workflow links to since."""
+
+    __tablename__ = "refinement_rounds"
+    __table_args__ = (
+        sa.CheckConstraint("commit_sha ~ '^[0-9a-f]{40}$'", name="commit_shape"),
+        sa.Index("ix_refinement_rounds_workflow_id", "workflow_id"),
+        sa.Index("ix_refinement_rounds_user_id", "user_id"),
+        sa.Index("ix_refinement_rounds_source_id", "source_id"),
+    )
+
+    #: The service's own id for the round or eval.
+    round_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    #: Null once the workflow is deleted; a running job can still finish.
+    workflow_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trace_folders.folder_id", ondelete="SET NULL")
+    )
+    user_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
+    )
+    #: Null once its owner disconnects the repository, which ends its tokens.
+    source_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("repo_sources.source_id", ondelete="SET NULL")
+    )
+    github_repo_id: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    full_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The folder inside the repository; empty for all of it.
+    folder: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The default branch's newest commit when the round's first job was admitted.
+    commit_sha: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    created_at: Mapped[datetime] = created_at()
+
+
+class RefinementJob(Base):
+    """One job the app admitted; it gets a GitHub token until `ended_at` is set."""
+
+    __tablename__ = "refinement_jobs"
+    __table_args__ = (
+        sa.CheckConstraint("key_sha256 ~ '^[0-9a-f]{64}$'", name="key_sha256_shape"),
+        sa.Index("ix_refinement_jobs_round_id", "round_id"),
+        sa.Index("ix_refinement_jobs_organization_id", "organization_id"),
+    )
+
+    #: The service's own id for the job; admitting it again changes nothing.
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    round_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("refinement_rounds.round_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    #: The organization the launch check named for this job.
+    organization_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT")
+    )
+    machine_type: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: Whether the service said this job may push; no other job gets a write token.
+    may_write: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    #: The SHA-256 of the key the service gave this job alone, never the key.
+    key_sha256: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    admitted_at: Mapped[datetime] = created_at()
+    ended_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))

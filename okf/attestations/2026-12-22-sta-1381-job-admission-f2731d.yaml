@@ -1,0 +1,273 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:31.615738Z"
+  kind: reread
+  status: pass
+  method: "Written with the change, and read whole against refinement_jobs.py, internal_refinement.py, google_callers.py, tables/refinement.py and the web relay."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:33.696281Z"
+  kind: reread
+  status: pass
+  method: "Read only the write token paragraph against job_token and _token in refinement_jobs.py. The rest was not re-read."
+  details: "The write token now has a caller."
+- note: "okf/adrs/adr-0085-app-write-token.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:35.473538Z"
+  kind: reread
+  status: pass
+  method: "Read Decision and Consequences against job_token in refinement_jobs.py. The rest was not re-read."
+  details: "One route returns the write token."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:37.256361Z"
+  kind: reread
+  status: pass
+  method: "Read only the consequence about code the app lacks, against google_callers.py. The rest was not re-read."
+  details: "The app now checks a Google identity on an incoming call."
+- note: "okf/adrs/adr-0088-workflow-repository-link.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:38.925832Z"
+  kind: reread
+  status: pass
+  method: "Read Status and decision 6 against _start_round and _linked in refinement_jobs.py. The rest was not re-read."
+  details: "Admission reads the link when a round starts."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:40.607885Z"
+  kind: reread
+  status: pass
+  method: "Read only the prepaid launch gate's table row for refinement jobs against admit_job. The rest was not re-read."
+  details: "Refinement jobs are a gated entry point."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:42.390059Z"
+  kind: reread
+  status: pass
+  method: "Read only the new control row against google_callers.py, refinement_jobs.py, the web relay and proxy.ts. The rest was not re-read."
+  details: "Four routes with no session face the internet; what guards them."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:44.281030Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraphs on routes that skip AuthKit against web/src/proxy.ts and the relay. The rest was not re-read."
+  details: "Lists the refinement routes that skip AuthKit."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:38:45.904370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
+  details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:49:56.620645Z"
+  kind: reread
+  status: pass
+  method: "Re-read decisions 1, 4 and 7 and the consequences against finish_job, _job_for, job_token and _check_running in refinement_jobs.py. What the service will do is from STA-1371's text; that code does not exist yet."
+  details: "Says what ends a job whose end nobody reports, and which ticket does it."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T21:22:23.010421Z"
+  kind: reread
+  status: pass
+  method: "Re-read decision 2 against admit_job, _check_round and _repeated in refinement_jobs.py. The rest was not re-read."
+  details: "Once the repository is disconnected, no new job joins the round."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T22:04:32.329281Z"
+  kind: reread
+  status: pass
+  method: "Re-read all eight decisions against admit_job, _kept, _repeated, _check_may_write and job_token in refinement_jobs.py, google_callers.py and tables/refinement.py. The alternatives were not re-read."
+  details: "A job says at admission whether it may push; every new job asks GitHub; a deleted workflow ends push tokens; a token naming no caller costs no call to Google."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T22:04:33.816918Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement service row against google_callers.py and refinement_jobs.py. The rest was not re-read."
+  details: "What is refused before Google is asked, and which jobs can push."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T22:04:35.250977Z"
+  kind: reread
+  status: pass
+  method: "Read only the write token paragraph against job_token in refinement_jobs.py. The rest was not re-read."
+  details: "Only a job admitted to write gets the write token, while its workflow exists."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T22:34:27.361580Z"
+  kind: reread
+  status: pass
+  method: "Re-read decisions 5, 6 and 7 against _look_ask_look, _admission, job_token and workflow_read_token in refinement_jobs.py, refinement_accounts_differ in settings.py and _job_key in internal_refinement.py. The rest was not re-read."
+  details: "The app looks at its own rows again after GitHub answered; the service's account acts for every owner; one account for both settings is refused."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T22:34:28.946667Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement service row against google_callers.py. The rest was not re-read."
+  details: "Google's check keeps threads of its own, with no number set here."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T23:37:41.725482Z"
+  kind: reread
+  status: pass
+  method: "Read whole against refinement_jobs.py, google_callers.py and the web relay."
+  details: "Renumbered from 0089. Decision 6 lists what a token rests on, and decision 9 says how long Google's keys are kept."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T23:37:43.497418Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement service's control row against google_callers.py and refinement_jobs.py. The rest was not re-read."
+  details: "Google's keys are kept as its answer allows, and a second look compares what a GitHub token was made from."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T01:26:33.358382Z"
+  kind: reread
+  status: pass
+  method: "Read whole; decisions 6 and 8 against OneCallApp in github_app.py, _look_ask_look in refinement_jobs.py and _caller_left in internal_refinement.py."
+  details: "Every GitHub token made for a call ends with it, but the one handed out; three cases are left to GitHub. Up to nine asks in one call."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:12:08.394606Z"
+  kind: reread
+  status: pass
+  method: "Re-read decisions 2 and 6 against admit_job, _admission, _check_admission, _check_unchanged, job_token and workflow_read_token in refinement_jobs.py. The rest was not re-read."
+  details: "A job is admitted only when the second look finds what GitHub was asked about; decision 6's table has the rows for it."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:20.246220Z"
+  kind: reread
+  status: pass
+  method: "Read only decision 2's launch and fork points, against launch_admission.py and admit_job in refinement_jobs.py. The rest was not re-read."
+  details: "The launch policy is a decision that one launch may ask more than once."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:22.033086Z"
+  kind: reread
+  status: pass
+  method: "Read whole; compared only decision 1's first sentence with launch_admission.py. The callers decision 2 lists were not re-read."
+  details: "launch_admission.py changed only a docstring. The refinement jobs' own two asks are in organizations.md."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:23.808760Z"
+  kind: reread
+  status: pass
+  method: "Read only decision 6's first paragraph, against write_token in github_app.py and job_token in refinement_jobs.py. The rest was not re-read."
+  details: "A token that can push reaches any branch GitHub's rules leave open to the App."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:25.391115Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement service row, against write_token in github_app.py and job_token in refinement_jobs.py. The rest was not re-read."
+  details: "The reach of a push token within its repository, and that it is decided on before the routes are switched on."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:27.084557Z"
+  kind: reread
+  status: pass
+  method: "Read only the gate's table and the two paragraphs after it, against admit_job in refinement_jobs.py. The rest was not re-read."
+  details: "A new refinement job asks the gate before GitHub answers and again after."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:59:28.905560Z"
+  kind: reread
+  status: pass
+  method: "Read the write token paragraph and the set discovery section around it after the rebase; only the first was compared with job_token in refinement_jobs.py."
+  details: "Both sides' text stands after the rebase."

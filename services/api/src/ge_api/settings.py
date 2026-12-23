@@ -218,6 +218,21 @@ class ApiSettings(BaseSettings):
         validation_alias="GE_API_GITHUB_APP_WEBHOOK_SECRET",
         exclude=True,
     )
+    #: The Google accounts the refinement service and its jobs call from (ADR-0086);
+    #: with either or `web_origin` empty, `/internal/refinement` answers 404.
+    refinement_service_account: str = ""
+    refinement_job_account: str = ""
+
+    @model_validator(mode="after")
+    def refinement_accounts_differ(self) -> ApiSettings:
+        """Refuse one account for both: the service could do only what a job may."""
+        if self.refinement_service_account == self.refinement_job_account != "":
+            raise ValueError(
+                "GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT "
+                "name the same account; each needs its own"
+            )
+        return self
+
     #: The review runners' own GitHub App (`GE_API_REVIEW_RUNNERS_*`); with any of
     #: these five unset, `/github/review-runners` answers 404.
     review_runners_app_id: int | None = None

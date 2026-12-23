@@ -1,5 +1,6 @@
 """The GitHub App client against bodies recorded from GitHub on 2026-10-09."""
 
+import asyncio
 import base64
 import json
 from pathlib import Path
@@ -21,6 +22,7 @@ from ge_core.github_app import (
     GithubPermissionsNotApproved,
     GithubRepositoryUnavailable,
     GithubWriteRefused,
+    OneCallApp,
     app_jwt,
     check_pull_state,
     pull_state,
@@ -488,6 +490,41 @@ async def test_a_user_session_revokes_its_token_even_when_the_work_fails() -> No
     revokes = [r for r in seen if r.method == "DELETE"]
     assert len(revokes) == 2
     assert json.loads(revokes[0].content) == {"access_token": token}
+
+
+async def test_an_installation_token_is_ended_with_itself() -> None:
+    """GitHub ends the token that signs the call; one it does not end raises."""
+    seen: list[httpx.Request] = []
+    route = "DELETE /installation/token"
+    await github({route: (204, {})}, seen).revoke_installation_token("ghs_made")
+    (sent,) = seen
+    assert sent.headers["Authorization"] == "Bearer ghs_made"
+    with pytest.raises(httpx.HTTPStatusError):
+        await github({route: (500, {})}, seen).revoke_installation_token("ghs_made")
+
+
+async def test_an_ending_that_was_cancelled_is_asked_for_again() -> None:
+    """The request may never have reached GitHub, so its token still counts as made."""
+    mint = f"POST /app/installations/{INSTALLATION}/access_tokens"
+    app = OneCallApp(github({mint: (201, {"token": "ghs_made"})}, []), "a test")
+    await app.installation_token(INSTALLATION, 1)
+    waiting, ended = asyncio.Event(), []
+
+    async def end(token: str) -> None:
+        """GitHub says nothing the first time."""
+        if not waiting.is_set():
+            waiting.set()
+            await asyncio.Event().wait()
+        ended.append(token)
+
+    app.revoke_installation_token = end
+    first = asyncio.create_task(app.end())
+    await asyncio.wait_for(waiting.wait(), 1)
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    await app.end()
+    await app.end()
+    assert ended == ["ghs_made"]
 
 
 async def _chunks(*parts: bytes):

@@ -392,6 +392,15 @@ class GithubApp:
             raise
         return WriteToken(token)
 
+    async def revoke_installation_token(self, token: str) -> None:
+        """End one of the App's own tokens now, not an hour after it was made; GitHub
+        ends the token the call is made with."""
+        response = await self._client.delete(
+            f"{API}/installation/token",
+            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+        )
+        response.raise_for_status()
+
     async def _check_write_approved(self, installation_id: int) -> None:
         """Raise `GithubPermissionsNotApproved`, with GitHub's page for approving them,
         unless the installation holds every write permission."""
@@ -716,3 +725,39 @@ class GithubApp:
         )
         response.raise_for_status()
         return _pull(response.json())
+
+
+class OneCallApp(GithubApp):
+    """The App for one call's work: it knows the tokens made through it, so its user can
+    `end` them all on every way out, except one it chose to `keep`."""
+
+    def __init__(self, app: GithubApp, asked_for: str) -> None:
+        """Act as *app*; *asked_for* names the call in the log."""
+        super().__init__(app._config, app._client)
+        self._asked_for = asked_for
+        self._made: list[str] = []
+
+    def keep(self, token: str) -> None:
+        """Leave *token* alive: its receiver ends it, or GitHub does after an hour."""
+        self._made.remove(token)
+
+    async def end(self, *, but: str | None = None) -> None:
+        """End the tokens made so far, *but* one. A token GitHub does not end is logged
+        by its call, and changes nothing in the answer."""
+        for token in [made for made in self._made if made != but]:
+            try:
+                await self.revoke_installation_token(token)
+            except httpx.HTTPError as exc:
+                logger.warning(
+                    "GitHub did not end the token for %s: %s", self._asked_for, exc
+                )
+            # Only now: a call cancelled while it waits here ends the token again.
+            self._made.remove(token)
+
+    async def _mint(
+        self, installation_id: int, github_repo_id: int, permissions: dict[str, str]
+    ) -> str:
+        """Note each token as it is made."""
+        token = await super()._mint(installation_id, github_repo_id, permissions)
+        self._made.append(token)
+        return token

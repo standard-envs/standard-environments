@@ -77,5 +77,6 @@ processes that serve every page.
 ## Consequences
 
 - A change to the record format reaches the reader first, then the writer.
-- The app needs code it lacks today: checking a Google identity on an incoming call.
+- The app checks a Google identity on an incoming call since
+  [ADR-0092](adr-0092-refinement-job-admission.md).
 - Public files, pull requests and logs describe only the app's side.

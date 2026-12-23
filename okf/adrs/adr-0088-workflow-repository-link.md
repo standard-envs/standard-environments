@@ -29,8 +29,9 @@ links:
 ## Status
 
 Accepted on 2026-12-22 for [STA-1419](https://linear.app/standard-environments/issue/STA-1419).
-Setting, showing and removing the link are built. No round reads it yet: decision 6
-is the rule for the change that starts rounds from the app.
+Setting, showing and removing the link are built. The app reads the link when it admits
+a round's first job ([ADR-0092](adr-0092-refinement-job-admission.md)), as decision 6
+says.
 
 ## Context
 
