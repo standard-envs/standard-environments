@@ -533,8 +533,8 @@ and one day's 11,458 bill lines took 0.45 s in one insert. A new bill line asks
 for its booked month and its usage month. Each ask wakes `queue:compute-usage`, and
 the control worker's registered consumer rewrites the asked rows with
 `attempt_numbers` and `month_lines`, the same calculators a read used before, then deletes the
-asks it answered. On Cloud SQL the control worker with `usage_close_enabled` owns that consumer.
-Local workers on shared Cloud SQL leave the asks for it, and isolated Postgres workers still
+asks it answered. On Cloud SQL only that build's control worker with `usage_close_enabled` runs
+it. Its local workers on shared Cloud SQL leave the asks for it, and its isolated Postgres workers
 rebuild their own views. The consumer drains what waits at start, retries a failed pass on a backoff
 that doubles with no ceiling, and no reconcile row wakes it (the `compute-usage-asks` row went
 with PR 35a, 2026-11-17): the next ask's insert ends a long wait. A pass that finds another
@@ -708,8 +708,8 @@ rows, and takes an owner's rows away when they are removed.
 
 This repository has no Settings → Charges page since STA-1061 slice 1.1: a public-only build shows accounts no charges page, while the Zero queries above stay. In a build that serves it, `GET /charges/runs` answers a month's runs newest first, 50 per page, optionally narrowed to one person or feature. A running run can have a nonzero charge, and a charged run can be zero; launches before the cutoff are absent.
 
-The enabled worker sums those same charge totals by organization during the view
-rebuild. When the total exceeds `GE_WORKER_SPEND_ALERT_USD` (default $100), it
+The worker that runs the registered consumer sums those same charge totals by
+organization during the view rebuild. When the total exceeds `GE_WORKER_SPEND_ALERT_USD` (default $100), it
 inserts into `compute_spend_alerts` in the view transaction, once per month,
 organization and threshold. The internal organization and the `platform` group
 are excluded. Each new committed row yields one warning for the platform owner's

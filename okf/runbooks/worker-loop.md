@@ -1762,10 +1762,11 @@ about these jobs and books each one at once, whatever `usage_close_enabled` says
 the step does it. A job that could not be booked is logged as
 `refinement job <Batch job> not booked`, and is tried again.
 
-On Cloud SQL, the control worker with `usage_close_enabled` also consumes the
-shared compute usage view asks and records alerts for the first rebuilt total
-above each organization's monthly spend threshold. A control worker on an
-isolated Postgres database still rebuilds its local views.
+In a build that registers `compute_usage_stored`, the control worker with
+`usage_close_enabled` also consumes the shared compute usage view asks on Cloud SQL and
+records alerts for the first rebuilt total above each organization's monthly spend
+threshold. That build's control worker on an isolated Postgres database rebuilds its local
+views.
 
 The same reconcile's `activity_counts` step folds `activity_in_flight_deltas`
 and prunes 1 ms `activity_launch_buckets` past 30 days (one read, zero commits

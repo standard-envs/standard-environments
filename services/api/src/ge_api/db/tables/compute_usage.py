@@ -443,7 +443,7 @@ class ComputeMonthClose(Base):
 
 
 # Derived from the books, not part of them: a build that keeps stored views rewrites
-# these rows whenever a books insert asks.
+# these rows and deletes the asks. Without one, the asks stay in their tables.
 
 
 class ComputeUsageAttemptNumbers(Base):
