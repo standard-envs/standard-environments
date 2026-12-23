@@ -5,7 +5,7 @@ export function createExtraQueries(helpers: CoreQueryHelpers) {
   const {defineValidatedQuery, viewerArgs, billingOrganizationArgs, usageMonthArgs, ownedBy, billingOwnedBy, ORGANIZATION_INVITATION_MS} = helpers;
   return {
     billingOrganizations: {
-      // Review finding (a wrong browser clock shows or hides an invitation), left as is: the server applies its own clock before it
+      // Review finding (a wrong browser clock shows or hides an invitation in either query), left as is: the server applies its own clock before it
       // sends a row, so a slow one shows nothing extra; a fast one hides it early, as it does a GitHub grant, and the API decides Accept.
       invitations: defineValidatedQuery(
         billingOrganizationArgs,
