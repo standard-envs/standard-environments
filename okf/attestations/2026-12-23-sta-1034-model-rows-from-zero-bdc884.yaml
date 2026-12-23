@@ -162,3 +162,17 @@
   status: pass
   method: "Read the 'Model groups Metrics (2026-12-23)' section after its last edit, against the page query in task-qa-analyze.ts and modelPage and modelSplit in benchmark-analyze.tsx. The rest of the note was not re-read."
   details: "Task QA reads every model group over REST when Analyze closes first."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:53:45.095220Z"
+  kind: reread
+  status: pass
+  method: "Read 'The SE Analyze tab of a custom benchmark follows the same grouping' (lines 2049-2074) against fetchEveryModelGroup, the modelPage query and useLiveSubjects in benchmark-analyze.tsx, and the retry default in query-client.ts. The rest of the note was not re-read."
+  details: "A page replaced between two REST reads now fails the read, and the query retries once."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:53:49.385812Z"
+  kind: reread
+  status: pass
+  method: "Read the hand-over passage (lines 598-632) against useQaAnalyzeSelection, fetchEveryModelGroup, query-client.ts and the two places that show Retry Analyze selection. The rest of the note was not re-read."
+  details: "The Model groups read takes the client's one retry; the Standard read has none."
