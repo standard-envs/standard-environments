@@ -2,7 +2,7 @@ import { Fragment } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { fetchApiTrial } from "@/data/client";
-import { effortLabel } from "@/lib/effort-label";
+import { seatEffortLabel } from "@/lib/effort-label";
 import { seatCostLabel } from "@/lib/retained-metrics";
 import { displayModelName } from "@/lib/self-hosted";
 
@@ -21,7 +21,7 @@ function SeatRuntime({ member }: { member: TeamMember }) {
   const parts = [
     member.observed_cli ?? member.planned_cli,
     displayModelName(member.observed_model ?? member.planned_model),
-    effortLabel({ reasoningEffort: member.planned_reasoning }),
+    seatEffortLabel(member.planned_cli, member.planned_reasoning),
   ].filter(Boolean);
   if (parts.length === 0) return "—";
   return parts.map((part, index) => (

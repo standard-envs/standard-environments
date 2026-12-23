@@ -70,7 +70,7 @@ const task = { id: "first", title: "Alpha", version: 2, tags: ["team-harness"] }
 const second = { ...task, id: "second", title: "Beta" };
 
 /** Capture every request, including any accidental job submission. */
-function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: QueryClient, team = members) {
+function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: QueryClient, team: readonly object[] = members) {
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   const fetch = vi.fn<(path: string, opts: RequestInit) => Promise<Response>>(async () => {
     const entry = { members: team, lineups: "1", trials: "1", experiment: "authored = true",
@@ -474,6 +474,14 @@ it("keeps the authored harness when only the credential changes", async () => {
   await screen.findByText("1 trial");
   expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: { seats: { worker: { credential_id: key } } } });
   expect(screen.getByLabelText("Configure worker")).toHaveTextContent("cli-one · two · high");
+});
+
+it("says a member with no level runs at the default effort, in the editor and the preview", async () => {
+  setup([task], undefined, undefined, [{ ...members[0], reasoning: null }, members[2]]);
+  expect(await screen.findByLabelText("Configure lead")).toHaveTextContent("cli-one · one · default effort");
+  expect(screen.getByLabelText("fixed")).not.toHaveTextContent("default effort");
+  fireEvent.click(screen.getByText("Preview trials"));
+  expect(await screen.findByRole("region", { name: "Trial preview" })).toHaveTextContent("cli-one · one · default effort");
 });
 
 it("names the replacement credential when closed and removes it on reset", async () => {

@@ -8,6 +8,7 @@ import { Chip } from "@/components/ui/chip";
 import type { RunTargetSelection } from "@/contracts";
 import { useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
+import { seatEffortLabel } from "@/lib/effort-label";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } from "@/data/team-plans-client";
@@ -232,10 +233,10 @@ function focusReview(node: HTMLElement | null) {
 /** Display the actual selection or the member's task-defined command arguments. */
 function description(member: Seat, pick?: SeatPick) {
   if (member.cli === "script") return "Fixed script";
-  const fields = pick && "harness" in pick
-    ? [pick.harness, pick.providerModelId, pick.options?.reasoning_effort]
+  const [cli, model, effort] = pick && "harness" in pick
+    ? [pick.harness, pick.providerModelId, pick.options?.reasoning_effort?.toString()]
     : [member.cli, member.model, member.reasoning];
-  return fields.filter(Boolean).join(" · ");
+  return [cli, model, seatEffortLabel(member.cli, effort)].filter(Boolean).join(" · ");
 }
 
 /** Each different harness pick across the versions' seats, once. */

@@ -489,7 +489,7 @@ it("keeps an unassigned seat, a failed start and an unrecorded value apart, each
   renderPage(TRIAL, undefined, { team_members: SEATS });
 
   const team = await teamTable();
-  expect(team.spare).toMatchObject({ "Harness and model": "codex · gpt-6-luna", State: "unassigned", Assigned: "no", "Messages received": "0", Steps: "—", Cost: "—" });
+  expect(team.spare).toMatchObject({ "Harness and model": "codex · gpt-6-luna · default effort", State: "unassigned", Assigned: "no", "Messages received": "0", Steps: "—", Cost: "—" });
   expect(team.stuck).toMatchObject({ State: "startup_failedcodex: not signed in", Assigned: "no", "Messages received": "—", Input: "—" });
   expect(team.later).toMatchObject({ "Harness and model": "—", State: "paused", Assigned: "—" });
   expect(screen.getByText("startup_failed")).toHaveClass("text-err");

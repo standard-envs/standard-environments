@@ -15,6 +15,13 @@ export function effortLabel(configuration: {
   return configuration.reasoningEffort ?? "";
 }
 
+/** A team seat's effort: a model seat the platform planned with no level leaves it to its CLI.
+ *  A script has none, and a seat with no plan (an import) claims none. */
+export function seatEffortLabel(plannedCli: string | null, reasoning: string | null | undefined): string {
+  const unnamed = plannedCli && plannedCli !== "script" ? PROVIDER_DEFAULT : null;
+  return effortLabel({ reasoningEffort: reasoning ?? unnamed });
+}
+
 /** Whether the label names a level the run was not asked for: a default that ran at one. */
 export function levelNotRequested(configuration: {
   readonly reasoningEffort: string | null;

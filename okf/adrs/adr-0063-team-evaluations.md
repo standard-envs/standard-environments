@@ -118,7 +118,10 @@ linked group membership. Build full rosters only when streaming CLI targets.
 `--summary` returns these counts directly. Full output streams each distinct target. Import, stored version identity, seat playback
 and grade display can be checked independently of a hosted run.
 The trial page lists each stored seat's state, assignment and usage (STA-1077). It shows no seat of a
-running trial, because seats are stored when the trial's results are. The normalized persistence schema (`run_group_team_target_seats`,
+running trial, because seats are stored when the trial's results are. That page and the planner write
+`default effort` for a planned model seat with no level, on every lane that takes a team launch; neither
+reads a level from the seat's log. A script seat has no effort, and a seat with no frozen lineup, such as
+an imported one, shows none (`seatEffortLabel`, `web/src/lib/effort-label.ts`). The normalized persistence schema (`run_group_team_target_seats`,
 `job_team_lineups`, `job_team_seats`, `job_seat_credentials`, and
 `trial_team_members`, plus nullable `lineup_digest`/`lineup_label` on
 `run_group_targets`, `grader_task_digest`/`rubric_revision`/`grade_status` on

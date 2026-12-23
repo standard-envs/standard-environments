@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-seat-effort-label"
+  at: "2026-12-23T19:22:56.385160Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because two docs_seed guide paragraphs changed. Searched the note for read-a-trial, custom benchmarks, team and effort and read lines 345-362; the rest was not re-read."
+  details: "TEAM-SEAT-EFFORT-LABEL: read-a-trial-team-seat-figures and custom-benchmarks-team-counts gain the default effort rule; no section, loader or test the note describes changed"
