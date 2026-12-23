@@ -189,6 +189,21 @@ it("gives no chart already drawn new options when the values arrive, so none is 
   expect(given.length - before).toBe(charts() - drawn);
 });
 
+it("gives no chart new options when the same values arrive again", async () => {
+  await openView();
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  const before = given.length, taken = vi.spyOn(crypto.subtle, "digest");
+  await deliver(values, LATER.map((part) => ({ ...part })));
+  await waitFor(() => expect(taken).toHaveBeenCalledTimes(1));
+  await act(async () => { await taken.mock.results[0].value; });
+  taken.mockRestore();
+  // Only the By task charts read the values, so only theirs are made again.
+  expect(given.length - before).toBeLessThanOrEqual(2);
+});
+
 it("ignores a part it does not know among the later ones", async () => {
   const { paths } = await openView();
   near(byTask());

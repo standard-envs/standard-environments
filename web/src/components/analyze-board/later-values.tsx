@@ -17,6 +17,8 @@ export function useNearScreen(box: RefObject<HTMLElement | null>): boolean {
     const el = box.current;
     if (!el || near) return;
     // The margin widens the observer's own root only, so it has to be the box the page scrolls in.
+    // Review finding (a box not yet taller than its frame leaves the window as root), shown invalid: a board's cards mount
+    // together, so the box overflows by then; all 152 observers of six local loads had it (2026-12-23).
     const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setNear(true); }, { root: scrollingBox(el), rootMargin: "400px 0px" });
     io.observe(el);
     return () => io.disconnect();

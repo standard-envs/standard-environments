@@ -373,10 +373,10 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const keptKey = JSON.stringify(boardKey(userId, source));
   // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
   // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
-  const [kept, setKept] = useState<{ key: string; read: BoardRead }>();
+  const [kept, setKept] = useState<{ key: string; read: BoardRead; first: BoardRead }>();
   // A board opened from its first view reads the rest once a card asks, or at once where this board's values are already drawn.
   const [asked, setAsked] = useState<string>();
-  const ask = useCallback(() => setAsked(keptKey), [keptKey]);
+  const ask = useCallback(/** Read this board's later parts from now on. */ () => setAsked(keptKey), [keptKey]);
   const firstView = live?.board.first_view;
   const holding = !!firstView && kept?.key === keptKey && hasTaskValues(kept.read.board);
   if (holding && asked !== keptKey) setAsked(keptKey);
@@ -439,14 +439,14 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const restRead = restAnswering && (!live || laterViaRest) ? rest.data : undefined;
   // Values already drawn stay, on their own board, until the next build's have matched it or REST has failed to give them.
   const fresh = masked ? undefined : (full ?? restRead ?? (holding && !(laterViaRest && rest.error) ? undefined : live));
+  // A card with no loading line keeps the document it was first drawn from, so its chart is not set again when the values join.
+  const drawn = masked ? undefined : fresh ? { key: keptKey, read: fresh, first: (fresh === full && live) || fresh } : kept?.key === keptKey ? kept : undefined;
   if (masked && kept !== undefined) setKept(undefined);
-  else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
-  const shown = masked ? undefined : (fresh ?? (kept?.key === keptKey ? kept.read : undefined));
+  else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept(drawn);
+  const shown = drawn?.read, first = drawn?.first;
   // Bound to the drawn document, not the status, so kept controls only reopen beside the labels they were chosen on.
   const choices = useHeldBoard(shown ? JSON.stringify([...board, shown.board_id]) : null, masked);
   // The status read is the fresher of the two for the flags, the calculation time and the viewer's own stats.
-  // A card with no loading line keeps the document it was first drawn from, so its chart is not set again when the values join.
-  const first = shown && shown === full ? live : shown;
   const early = useMemo(() => withStatus(first, ids), [first, ids]);
   const data = useMemo(() => (shown === first ? early : withStatus(shown, ids)), [shown, first, early, ids]);
   const restError = restAnswering ? rest.error : null;

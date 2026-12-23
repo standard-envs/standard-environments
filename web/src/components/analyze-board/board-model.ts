@@ -292,6 +292,8 @@ export function buildModel(d: Board): Model {
   const spIdx = index(d.stats.pairs, (r) => `${r.a}|${r.b}`);
   // Every scored task, from the stored task list, so run groups outside the compared set have their
   // tasks too; each shows its name, or `org/name` where two orgs' tasks share one.
+  // Review finding (a values part can name a task this list lacks), shown invalid: a build reads the list and the
+  // cells from the same trials, and a task version is deleted only once its runs are gone (`task_deletion.py`).
   const tasks = [...new Set([...d.tasks.map((t) => t.task), ...d.cells.map((c) => c.task)])].sort();
   const sharing = new Map<string, number>();
   for (const t of d.tasks) sharing.set(t.name, (sharing.get(t.name) ?? 0) + 1);
