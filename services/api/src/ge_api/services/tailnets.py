@@ -230,7 +230,9 @@ async def peer_database(key: SecretStr, host: str, port: int) -> AsyncIterator[s
     connection = await _join(uuid4().hex, host, port, key)
     try:
         folder = os.path.dirname(os.path.abspath(connection.socket))
-        os.symlink("peer", f"{folder}/.s.PGSQL.{port}")
+        # Review (CodeQL, PR 4576), shown invalid: the port is the request's checked int
+        # from 1 to 65535, so it can't name another folder. `int` tells CodeQL so too.
+        os.symlink("peer", f"{folder}/.s.PGSQL.{int(port)}")
         yield folder
     finally:
         if connection.process.stdin:
