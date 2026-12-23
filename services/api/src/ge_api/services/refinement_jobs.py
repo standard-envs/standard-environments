@@ -650,6 +650,8 @@ async def _token(
                 )
     except SourceUnavailable as exc:
         raise RefinementRefused(exc.status, str(exc)) from exc
+    # Only `pulls_token` can reach this: the read and write checks above already turn
+    # these two into their own refusals.
     except (GithubInstallationGone, GithubRepositoryUnavailable) as exc:
         raise RefinementRefused("disconnected", str(exc)) from exc
     except GithubPermissionsNotApproved as exc:
