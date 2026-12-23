@@ -110,6 +110,17 @@ it("waits for the invitations, then takes members and invitations both from REST
   await waitFor(() => expect(result.current.data).toEqual(fromRest));
 });
 
+it("reads REST at once when the replica cannot list the members, though the invitations still wait", /** REST gives both, so waiting would only delay the card. */ async () => {
+  const fromRest = { members: [{ userId: "cat", displayName: "Cat", role: "owner" as const }], invitations: [CAROL] };
+  vi.mocked(fetchBillingMembers).mockResolvedValue(fromRest);
+  replica.detail = undefined;
+  replica.invitations = ZERO_PENDING;
+
+  const { result } = renderHook(/** The members read alone. */ () => useBillingMembers(ACME, true), { wrapper: provider() });
+
+  await waitFor(() => expect(result.current.data).toEqual(fromRest));
+});
+
 it.each([
   ["the members are withdrawn while the invitations wait", { zeroReadRevokedAt: T0 }, ZERO_PENDING],
   ["the invitations are withdrawn after the members came back", ACME_DETAIL, { zeroReadRevokedAt: T0 }],

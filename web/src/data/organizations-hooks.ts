@@ -122,6 +122,8 @@ export function useBillingMembers(organizationId: string, enabled: boolean) {
   const reads = [detail, invitations];
   const replica = isRow(detail) && Array.isArray(invitations) ? membersFromZero(detail, invitations) : undefined;
   const fromZero = replica !== undefined;
+  // Review finding (the later of two withdrawals is dropped), shown invalid: an empty `invitations` is an answer, so that read is only ever
+  // withdrawn with the whole replica, and `detail` then gives the same time.
   const revokedAt = enabled ? reads.find(isZeroRevoked)?.zeroReadRevokedAt : undefined;
   // REST answers both lists, so once either read needs it the other's wait is not waited out.
   const zeroPending = enabled && revokedAt === undefined && reads.includes(ZERO_PENDING) && !reads.includes(undefined);
