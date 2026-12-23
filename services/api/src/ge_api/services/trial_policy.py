@@ -35,7 +35,7 @@ GRADING_REPLACEMENT_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
 #: `Trial.grade_status` values that never project or display a scored reward.
 UNSCORED_GRADE_STATUSES = frozenset({"withheld", "incomplete", "errored"})
-_UNSCORED_GRADE_BINDS = tuple(
+_UNSCORED_GRADE_BINDS: tuple[sa.BindParameter[str], ...] = tuple(
     sa.bindparam(None, status, unique=True)
     for status in sorted(UNSCORED_GRADE_STATUSES)
 )
