@@ -62,7 +62,7 @@ export function WorkflowPageRun({ run, records }: { run: WorkflowRun; records: W
   );
 }
 
-/** Where the run stands, in the engine's order: importing, then its round, then why it has none. */
+/** Where the run stands, in the service's order: importing, then its round, then why it has none. */
 function RunStatus({ record, round, laneOff }: { record: RefinementRun; round?: RefinementRound; laneOff: boolean }) {
   if (record.importingSince) {
     return (

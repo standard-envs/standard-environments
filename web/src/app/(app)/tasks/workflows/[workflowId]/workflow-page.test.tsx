@@ -20,7 +20,7 @@ const WF = "f0000000-0000-4000-8000-000000000001";
 /** A time *minutes* before now, as the records write one. */
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
-// The service's records, with every field the engine's record format requires.
+// The service's records, with every field its record format requires.
 /** The workflow's record. */
 function workflowRecord(over: Record<string, unknown> = {}) {
   return {
