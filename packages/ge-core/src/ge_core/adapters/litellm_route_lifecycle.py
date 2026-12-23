@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from uuid import UUID
 
@@ -89,14 +90,17 @@ class LiteLlmRouteLifecycle:
             aliases = dict(request.aliases)
             if request.deployment_alias is not None:
                 aliases[request.model] = request.deployment_alias
-            grant = await self._proxy.mint_virtual_key(
-                VirtualKeyRequest(
-                    job_id=request.job_id,
-                    user_id=request.user_id,
-                    model=request.model,
-                    aliases=aliases,
-                )
+            minted = VirtualKeyRequest(
+                job_id=request.job_id,
+                user_id=request.user_id,
+                model=request.model,
+                aliases=aliases,
             )
+            if request.lifetime is not None:
+                # At least one second: what the gateway makes of "0s" is not known.
+                seconds = math.ceil(request.lifetime.total_seconds())
+                minted.duration = f"{max(1, seconds)}s"
+            grant = await self._proxy.mint_virtual_key(minted)
             secret_ref = self.secret_ref(request.job_id)
             await self._secrets.put_at(secret_ref, grant.secret.get_secret_value())
         except BaseException:

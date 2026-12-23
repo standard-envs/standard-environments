@@ -22,6 +22,7 @@ sources:
   - "services/api/src/ge_api/services/api_proxy.py"
   - "packages/ge-core/src/ge_core/run_plugins.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
+  - "services/api/src/ge_api/services/gateway_activation.py"
   - "services/api/src/ge_api/services/gateway_cleanup_predicates.py"
   - "services/api/src/ge_api/services/team_submission.py"
   - "services/worker/src/ge_worker/plugin_runs.py"

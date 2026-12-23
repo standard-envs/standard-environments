@@ -1,0 +1,872 @@
+"""Which roles a refinement job is admitted with, what each is handed to call its model,
+and which renewed sign-in is saved."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import tomllib
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+import sqlalchemy as sa
+from credential_vault_support import ROSTER, stored_key
+from fastapi import FastAPI
+from google_identity_support import JOB, SERVICE, settings, token, trust_google_key
+from refinement_store_support import NOW, OWNER, GitHub, Store, connected_source
+from repo_sources_api_support import OLLAMA
+from selected_reads_support import passes
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api import deps
+from ge_api.db.tables import (
+    PluginRunGatewayRoute,
+    RefinementJob,
+    RefinementJobRole,
+    RefinementRound,
+    RepoSource,
+    TraceFolder,
+    UserCredential,
+    WorkflowRepository,
+)
+from ge_api.routers import internal_refinement
+from ge_api.services import (
+    credentials,
+    gateway_activation,
+    plugin_runs,
+    refinement_access,
+    refinement_jobs,
+)
+from ge_api.services.gateway_cleanup import CLEANUP_KEY
+from ge_api.services.gateway_cleanup_predicates import expired_refinement_route
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    OwnKeyCatalogRetryable,
+    OwnKeyPrice,
+)
+from ge_api.services.launch_admission import admission_scope
+from ge_api.services.refinement_jobs import JOB_ACCESS
+from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.credentials import oauth_refresh
+from ge_core.credentials.oauth_refresh import (
+    OAuthRefreshRefused,
+    OAuthRefreshUnavailable,
+)
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
+from ge_core.run_plugins import DEFAULT_ROLE, JUDGE_ROLE, role_route_id
+
+WORKFLOW, SOURCE, ROUND, FIRST, SECOND = (UUID(int=n) for n in (1, 2, 11, 12, 13))
+KEYS = {FIRST: "first-job-key", SECOND: "second-job-key"}
+SIGN_IN = CredentialKind.OAUTH_SUBSCRIPTION
+CLAUDE_TOKEN = "sk-ant-oat01-made-up"
+SAVED_KEY = "sk-the-owners-own-key"
+#: A name its owner gave a credential, which no answer or log line may carry.
+LABEL = "Dana's private plan"
+CODEX = {"cli": "codex", "model": "gpt-6-luna"}
+CLAUDE = {"cli": "claude-code", "model": "claude-opus-5-5"}
+ROLES = {"writer": CODEX, "critic": CODEX}
+AUTH_FILE = ".codex/auth.json"
+
+
+def _access_token(name: str, account: str | None, person: str) -> str:
+    """An access token as OpenAI writes one, unsigned."""
+    auth = {} if account is None else {"chatgpt_account_id": account}
+    claims = {
+        "client_id": "app_made_up",
+        "sub": person,
+        "exp": 4_102_444_800,
+        "https://api.openai.com/auth": auth,
+        "jti": name,
+    }
+    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"e30.{body}.sig"
+
+
+def _login(
+    refresh: str,
+    account: str | None = "acct-1",
+    person: str = "person-1",
+    **extra: Any,
+) -> str:
+    """A codex sign-in file holding this refresh token."""
+    return json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "tokens": {
+                "id_token": "id",
+                "access_token": _access_token(refresh, account, person),
+                "refresh_token": refresh,
+                "account_id": account,
+            },
+            **extra,
+        }
+    )
+
+
+class OpenAI:
+    """The provider's token endpoint: the tokens it was given, and what it answers."""
+
+    def __init__(self) -> None:
+        """Renew any token, for the person who saved the sign-in."""
+        self.spent: list[str] = []
+        self.account, self.person = "acct-1", "person-1"
+        self.replaces = True
+        self.fails: Exception | None = None
+        #: What another request commits while the provider answers.
+        self.meanwhile: Callable[[], None] | None = None
+
+    async def exchange(self, _url: str, *, json_body: Any, **_: Any) -> dict[str, Any]:
+        """Spend one refresh token; its replacement is named after it."""
+        spent = json_body["refresh_token"]
+        assert json_body["client_id"] == "app_made_up"
+        self.spent.append(spent)
+        if self.meanwhile is not None:
+            self.meanwhile()
+        if self.fails is not None:
+            raise self.fails
+        access = _access_token(f"{spent}-next", self.account, self.person)
+        return {"access_token": access} | (
+            {"refresh_token": f"{spent}-next"} if self.replaces else {}
+        )
+
+
+class Gateway:
+    """The gateway's own side: each key it minted, by the route it serves."""
+
+    gateway_id = "gateway-test"
+
+    def __init__(self) -> None:
+        """No key yet."""
+        self.minted: list[UUID] = []
+        self.lifetimes: list[timedelta] = []
+
+    def secret_ref(self, route_id: UUID) -> str:
+        """Where a route's key is kept."""
+        return f"gateway-secret:{route_id}"
+
+    async def prepare(self, request: Any) -> GatewayRoute:
+        """Mint a new key for one route."""
+        self.minted.append(request.job_id)
+        self.lifetimes.append(request.lifetime)
+        return GatewayRoute(
+            job_id=request.job_id,
+            gateway_id=self.gateway_id,
+            key_alias=f"ge-job-{request.job_id}",
+            secret_ref=self.secret_ref(request.job_id),
+            token_id=f"token-{len(self.minted)}",
+        )
+
+    async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
+        """The key a route's token names, and the gateway's address."""
+        return GatewayRuntime(
+            key=f"sk-run-{route.token_id}", base_url="https://gateway.example"
+        )
+
+
+class App:
+    """The routes over stored rows, real saved secrets and a fake gateway."""
+
+    def __init__(self, folder: Path) -> None:
+        """An owner's linked workflow, with no job yet and nothing saved."""
+        self.secrets = LocalFileSecretStore(folder)
+        self.gateway, self.openai, self.github = Gateway(), OpenAI(), GitHub()
+        self.refreshed: list[tuple[dict[UUID, str], float]] = []
+        #: Whether the owner's account may still sign in.
+        self.active = True
+        #: Where a sign-in the owner saves later is kept.
+        self.newer = ""
+        self.store = Store(
+            TraceFolder(folder_id=WORKFLOW, owner_id=OWNER, name="a", created_at=NOW),
+            connected_source(SOURCE, OLLAMA),
+            WorkflowRepository(
+                workflow_id=WORKFLOW, source_id=SOURCE, folder="", linked_at=NOW
+            ),
+        )
+
+    async def save(
+        self,
+        provider: CredentialProvider,
+        kind: CredentialKind,
+        secret: str,
+        **row: Any,
+    ) -> UserCredential:
+        """Save one of the owner's credentials."""
+        ref = await self.secrets.put(secret)
+        saved = stored_key(provider, kind, secret_ref=ref, label=LABEL, **row)
+        self.store.rows.append(saved)
+        return saved
+
+    async def codex(self, text: str | None = None, **row: Any) -> UserCredential:
+        """The owner's codex sign-in."""
+        text = text or _login("rt-1")
+        return await self.save(CredentialProvider.OPENAI, SIGN_IN, text, **row)
+
+    async def api_key(self) -> UserCredential:
+        """The owner's own API key for codex's provider."""
+        return await self.save(
+            CredentialProvider.OPENAI, CredentialKind.API_KEY, SAVED_KEY
+        )
+
+    def role(self, name: str = "writer") -> RefinementJobRole:
+        """What is stored for the role *name*."""
+        (row,) = (r for r in self.store.of(RefinementJobRole) if r.role == name)
+        return row
+
+    def job(self) -> RefinementJob:
+        """The first job as stored."""
+        return self.store.of(RefinementJob)[0]
+
+    async def call(
+        self,
+        path: str,
+        body: dict[str, Any] | None = None,
+        *,
+        key: str | None = KEYS[FIRST],
+        account: str = JOB,
+    ) -> httpx.Response:
+        """Send one request, as the first job unless told otherwise."""
+        self.store.expire_all()
+        app = FastAPI()
+        app.include_router(internal_refinement.router)
+        services = SimpleNamespace(
+            secrets=self.secrets,
+            gateway_route_lifecycle=self.gateway,
+            settings=SimpleNamespace(cheaperinference_byok_enabled=True),
+        )
+        app.dependency_overrides |= {
+            deps.get_session: lambda: self.store,
+            deps.get_api_config: lambda: settings(),
+            deps.get_services: lambda: services,
+            deps.get_model_catalogs: lambda: object(),
+            deps.get_github_app: self.github.app,
+        }
+        headers = {"authorization": f"Bearer {token(email=account)}"}
+        if key is not None:
+            headers["x-refinement-job-key"] = key
+
+        async def balance(_session: Any, **_who: Any) -> None:
+            """An account that can pay."""
+
+        with admission_scope(balance):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                return await client.post(
+                    f"/internal/refinement/jobs{path}", json=body, headers=headers
+                )
+
+    async def admit(self, job: UUID = FIRST, **roles: Any) -> httpx.Response:
+        """Admit a job with *roles*, or the two that run codex."""
+        asked = {
+            "job_id": str(job),
+            "round_id": str(ROUND),
+            "user_id": OWNER,
+            "workflow_id": str(WORKFLOW),
+            "lane": "",
+            "machine_type": "n2-standard-4",
+            "may_write": False,
+            "key_sha256": hashlib.sha256(KEYS[job].encode()).hexdigest(),
+            "roles": roles or ROLES,
+        }
+        return await self.call("", asked, account=SERVICE, key=None)
+
+    async def access(
+        self, role: str = "writer", *, job: UUID = FIRST, **changed: Any
+    ) -> httpx.Response:
+        """Ask for what *role* works with, as its job."""
+        body = CODEX | {"run_seconds": 7200} | changed
+        return await self.call(f"/{job}/roles/{role}/access", body, key=KEYS[job])
+
+    async def finish(self) -> None:
+        """End the first job."""
+        assert (await self.call(f"/{FIRST}/finish")).status_code == 204
+
+    async def send_back(self, text: str, role: str = "writer") -> httpx.Response:
+        """Hand a sign-in file back for *role*."""
+        return await self.call(f"/{FIRST}/roles/{role}/sign-in", {"text": text})
+
+
+@pytest.fixture
+def app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> App:
+    """The routes with the model lists, prices and provider calls answered here."""
+    trust_google_key(monkeypatch)
+    # Harbor's own discovery is slow; it lists a proxy for both CLIs beside these kinds.
+    roster = [
+        replace(row, credential_kinds=(*row.credential_kinds, CredentialKind.API_PROXY))
+        for row in ROSTER[:2]
+    ]
+    monkeypatch.setattr(credentials, "native_agent_definitions", lambda: roster)
+    built = App(tmp_path)
+
+    async def price(
+        _session: Any, _catalogs: Any, _row: Any, credential: Any, **_: Any
+    ):
+        """A listed model with no known rates."""
+        return OwnKeyPrice(
+            credential_secret_ref=credential.secret_ref,
+            input_cost_per_token=None,
+            output_cost_per_token=None,
+            cache_read_input_token_cost=None,
+            cache_creation_input_token_cost=None,
+            catalog_endpoint=None,
+            catalog_observed_at=NOW,
+            model=SimpleNamespace(price=None),
+        )
+
+    async def refresh(_session: Any, _store: Any, owners: Any, *, run_seconds: float):
+        """Note which sign-ins were made to last, and how long."""
+        built.refreshed.append((dict(owners), run_seconds))
+        return {}
+
+    monkeypatch.setattr(
+        plugin_runs, "validate_models_for_selected_credential", AsyncMock()
+    )
+    monkeypatch.setattr(plugin_runs, "admit_own_key_price", price)
+    monkeypatch.setattr(plugin_runs, "own_key_request_cost", lambda _price: None)
+    monkeypatch.setattr(gateway_activation, "ensure_login_model", AsyncMock())
+    monkeypatch.setattr(refinement_access, "refresh_due_sign_ins", refresh)
+    monkeypatch.setattr(oauth_refresh, "_exchange", built.openai.exchange)
+
+    async def active(session: Store, *user_ids: str) -> bool:
+        """The owner's state as this request first read it."""
+        return session.loaded.setdefault(user_ids, built.active)
+
+    monkeypatch.setattr(refinement_jobs, "parties_active", active)
+    return built
+
+
+def _code(answer: httpx.Response) -> tuple[int, str]:
+    """A refusal's status and code."""
+    return answer.status_code, answer.json()["detail"]["code"]
+
+
+async def test_a_sign_in_is_handed_over_as_its_cli_reads_it(app: App) -> None:
+    """Codex reads a file, which it may renew; the sign-in is first made to last as
+    long as the job may still run."""
+    saved = await app.codex()
+    await app.admit()
+    answer = await app.access()
+    assert answer.json() == {
+        "model": "gpt-6-luna",
+        "env": {},
+        "files": {AUTH_FILE: _login("rt-1")},
+        "renewable": AUTH_FILE,
+    }
+    assert answer.headers["cache-control"] == "no-store"
+    assert app.refreshed == [({saved.credential_id: OWNER}, 7200)]
+    assert app.gateway.minted == []
+
+
+async def test_a_sign_in_nothing_renews_is_not_taken_back(app: App) -> None:
+    """Claude Code takes a token in a variable, and the app cannot renew one."""
+    saved = await app.save(CredentialProvider.ANTHROPIC, SIGN_IN, CLAUDE_TOKEN)
+    await app.admit(writer=CLAUDE)
+    answer = (await app.access(**CLAUDE)).json()
+    assert answer["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == CLAUDE_TOKEN
+    assert (answer["files"], answer["renewable"]) == ({}, None)
+    before = saved.secret_ref
+    assert _code(await app.send_back("sk-ant-oat01-other")) == (404, "no_sign_in")
+    assert saved.secret_ref == before
+
+
+async def test_an_api_key_stays_in_the_app_and_a_role_gets_one_key(app: App) -> None:
+    """The CLI gets a key of the gateway's. Asking again, as after a lost answer, gives
+    the same one, and another role gets its own."""
+    await app.api_key()
+    await app.admit()
+    first = await app.access()
+    address = "https://gateway.example/v1"
+    assert first.json()["env"] == {
+        "OPENAI_BASE_URL": address,
+        "OPENAI_API_KEY": "sk-run-token-1",
+    }
+    config = tomllib.loads(first.json()["files"][".codex/config.toml"])
+    assert config["model_providers"]["ge_gateway"]["base_url"] == address
+    assert SAVED_KEY not in first.text
+    assert (await app.access()).json() == first.json()
+    other = await app.access("critic")
+    assert other.json()["env"]["OPENAI_API_KEY"] == "sk-run-token-2"
+    assert app.gateway.minted == [
+        role_route_id(FIRST, f"refinement/{role}") for role in ("writer", "critic")
+    ]
+
+
+async def test_a_gateway_that_fails_is_worth_another_ask(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The service hears a code and a 503, not a bare 500, and the next ask works."""
+    await app.api_key()
+    await app.admit()
+    down = LiteLlmProxyError("LiteLLM /key/generate was unreachable")
+    with monkeypatch.context() as outage:
+        outage.setattr(app.gateway, "prepare", AsyncMock(side_effect=down))
+        answer = await app.access()
+    assert answer.status_code == 503
+    assert answer.json()["detail"]["code"] == "gateway_unavailable"
+    assert (await app.access()).status_code == 200
+
+
+async def test_a_late_key_ends_with_the_jobs_access(app: App) -> None:
+    """A key asked for days after admission does not live its usual time from then."""
+    await app.api_key()
+    await app.admit()
+    app.job().admitted_at = datetime.now(UTC) - JOB_ACCESS + timedelta(hours=3)
+    assert (await app.access()).status_code == 200
+    (lifetime,) = app.gateway.lifetimes
+    assert timedelta(hours=2, minutes=59) < lifetime <= timedelta(hours=3)
+
+
+async def test_a_finished_job_loses_its_keys_and_gets_no_other(app: App) -> None:
+    """Its own routes are ended for the cleanup to revoke, and no other job's."""
+    await app.api_key()
+    for job in (FIRST, SECOND):
+        await app.admit(job, writer=CODEX)
+        await app.access(job=job)
+    app.store.sync_session.info.clear()
+    await app.finish()
+    ended = {r.run_id: r.ended_at for r in app.store.of(PluginRunGatewayRoute)}
+    assert ended == {FIRST: NOW, SECOND: None}
+    assert app.store.sync_session.info == {CLEANUP_KEY: True}
+    assert _code(await app.access()) == (409, "job_ended")
+    assert len(app.gateway.minted) == 2
+
+
+def _late(app: App) -> None:
+    """The job's time ran out, and nobody finished it."""
+    app.job().admitted_at = datetime.now(UTC) - JOB_ACCESS
+
+
+def _finished(app: App) -> None:
+    """The job was finished."""
+    app.job().ended_at = NOW
+
+
+def _closed(app: App) -> None:
+    """The owner's account was closed."""
+    app.active = False
+
+
+def _disconnected(app: App) -> None:
+    """The owner disconnected the repository; the foreign key empties the round's."""
+    app.store.rows.remove(app.store.of(RepoSource)[0])
+    app.store.of(RefinementRound)[0].source_id = None
+
+
+def _removed(app: App) -> None:
+    """The owner removed the credential."""
+    app.store.of(UserCredential)[0].revoked_at = NOW
+
+
+ENDS = [
+    (_late, (409, "job_ended")),
+    (_finished, (409, "job_ended")),
+    (_closed, (403, "user_inactive")),
+    (_disconnected, (409, "disconnected")),
+    (_removed, (409, "credential_unusable")),
+]
+
+
+@pytest.mark.parametrize(("change", "refusal"), ENDS)
+@pytest.mark.parametrize("saves", [App.codex, App.api_key])
+@pytest.mark.parametrize("during", [False, True])
+async def test_what_ends_a_roles_access(
+    app: App, change: Any, refusal: tuple[int, str], saves: Any, during: bool
+) -> None:
+    """Before the ask, or while it waits for the lock that ending a job takes: no key is
+    made and no sign-in goes out."""
+    await saves(app)
+    await app.admit()
+    if during:
+        app.store.meanwhile = lambda: change(app)
+    else:
+        change(app)
+    answer = await app.access()
+    assert _code(answer) == refusal
+    assert app.gateway.minted == []
+    assert "rt-1" not in answer.text
+
+
+async def test_a_deleted_workflow_does_not_end_a_roles_access(app: App) -> None:
+    """The job still runs, and only what it would push has nowhere to go."""
+    await app.codex()
+    await app.admit()
+    app.store.rows.remove(app.store.of(TraceFolder)[0])
+    app.store.of(RefinementRound)[0].workflow_id = None
+    assert (await app.access()).status_code == 200
+
+
+@pytest.mark.parametrize("path", ["access", "sign-in"])
+async def test_only_the_job_itself_is_answered(app: App, path: str) -> None:
+    """The service may act for a job elsewhere, but never gets a person's sign-in, and
+    another job's key opens nothing."""
+    await app.codex()
+    await app.admit()
+    await app.access()
+    access = CODEX | {"run_seconds": 7200}
+    body = access if path == "access" else {"text": _login("rt-2")}
+    route = f"/{FIRST}/roles/writer/{path}"
+    service = await app.call(route, body, account=SERVICE, key=None)
+    assert service.status_code == 403
+    assert (await app.call(route, body, key=KEYS[SECOND])).status_code == 404
+    assert (await app.call(route, body, key=None)).status_code == 404
+    assert "rt-" not in service.text
+    assert app.openai.spent == []
+
+
+@pytest.mark.parametrize(
+    ("role", "changed", "refusal"),
+    [
+        ("judge", {}, (404, "role_unknown")),
+        ("w" * 60_000, {}, (404, "role_unknown")),
+        ("writer", {"model": "gpt-6-sol"}, (409, "role_taken")),
+        ("writer", {"cli": "claude-code"}, (409, "role_taken")),
+        ("writer", CLAUDE, (409, "role_taken")),
+    ],
+    ids=["unnamed", "long name", "model", "cli", "both"],
+)
+async def test_a_job_gets_only_the_roles_it_was_admitted_with(
+    app: App, role: str, changed: Any, refusal: tuple[int, str]
+) -> None:
+    """Whoever holds the job's key cannot open more of the owner's credentials with
+    it."""
+    await app.api_key()
+    await app.save(CredentialProvider.ANTHROPIC, SIGN_IN, CLAUDE_TOKEN)
+    await app.admit()
+    held = list(app.store.rows)
+    assert _code(await app.access(role, **changed)) == refusal
+    assert (app.store.rows, app.gateway.minted) == (held, [])
+
+
+async def test_a_run_longer_than_the_jobs_access_is_no_ask(app: App) -> None:
+    """The number reaches a date sum, which a huge one breaks."""
+    await app.codex()
+    await app.admit()
+    longest = int(JOB_ACCESS.total_seconds())
+    for seconds, status in ((longest, 200), (longest + 1, 422), (10**30, 422)):
+        assert (await app.access(run_seconds=seconds)).status_code == status
+
+
+async def test_a_job_whose_roles_cannot_run_is_not_admitted(app: App) -> None:
+    """Each reason has its own code and names the role; GitHub is not asked, and nothing
+    is stored."""
+
+    async def refused(**roles: Any) -> tuple[int, str]:
+        """The answer to a job whose second role is the one refused."""
+        answer = await app.admit(**roles or {"writer": CODEX})
+        assert answer.json()["detail"]["message"].startswith("writer: ")
+        assert LABEL not in answer.text
+        return _code(answer)
+
+    assert await refused() == (409, "no_credential")
+    cursor = CODEX | {"cli": "cursor-cli"}
+    assert await refused(writer=cursor) == (409, "cli_not_covered")
+    proxy = await app.save(
+        CredentialProvider.OPENAI,
+        CredentialKind.API_PROXY,
+        SAVED_KEY,
+        proxy_models=["gpt-6-luna"],
+    )
+    assert await refused() == (409, "proxy_not_offered")
+    app.store.rows.remove(proxy)
+    await app.codex()
+    await app.codex()
+    assert await refused() == (409, "credential_ambiguous")
+    await app.save(CredentialProvider.ANTHROPIC, SIGN_IN, CLAUDE_TOKEN)
+    assert await refused(critic=CLAUDE, writer=CODEX) == (409, "credential_ambiguous")
+    stored = (RefinementRound, RefinementJob, RefinementJobRole, PluginRunGatewayRoute)
+    assert [app.store.of(table) for table in stored] == [[], [], [], []]
+    assert app.github.asked == []
+
+
+async def test_a_model_the_credential_does_not_serve_is_refused(
+    app: App, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The refusal a launch gives reaches the service as a code, without its words."""
+    await app.codex()
+    refused = AsyncMock(side_effect=JobSubmissionRefused(f"{LABEL} has no such model"))
+    monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", refused)
+    answer = await app.admit()
+    assert _code(answer) == (409, "model_unavailable")
+    assert LABEL not in answer.text + caplog.text
+    assert (app.store.of(RefinementJob), app.github.asked) == ([], [])
+
+
+async def test_a_model_list_that_does_not_answer_is_worth_another_ask(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody knows yet whether the key serves the model, so the job is not refused for
+    good, and the next ask works."""
+    await app.api_key()
+    silent = OwnKeyCatalogRetryable("the provider's model list is unreachable")
+    with monkeypatch.context() as outage:
+        outage.setattr(
+            plugin_runs, "admit_own_key_price", AsyncMock(side_effect=silent)
+        )
+        answer = await app.admit()
+    assert _code(answer) == (503, "provider_unavailable")
+    assert app.store.of(RefinementJob) == []
+    assert (await app.admit()).status_code == 200
+
+
+async def test_no_refusal_names_the_credential(
+    app: App, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The service keeps a refusal's words with the round, where others can read them;
+    the launch code's own words for an unusable credential carry its name."""
+    await app.codex()
+    await app.admit()
+    _removed(app)
+    answer = await app.access()
+    assert _code(answer) == (409, "credential_unusable")
+    assert LABEL not in answer.text + caplog.text
+
+
+async def test_a_role_keeps_the_credential_it_was_admitted_with(app: App) -> None:
+    """Whose sign-in a job spends is settled before its machine starts: a new default
+    changes nothing, and once that one is removed the role gets no other."""
+    first = await app.codex()
+    await app.admit()
+    await app.codex(_login("rt-other"), is_default=True)
+    assert (await app.access()).json()["files"] == {AUTH_FILE: _login("rt-1")}
+    first.revoked_at = NOW
+    assert _code(await app.access()) == (409, "credential_unusable")
+
+
+async def test_a_credential_changed_while_github_answers_is_not_used(app: App) -> None:
+    """The model was checked with the credential that was the default a moment ago."""
+    first = await app.codex(is_default=True)
+    second = await app.codex(_login("rt-other"))
+
+    def switch() -> None:
+        """The owner makes the other one the default."""
+        first.is_default, second.is_default = False, True
+
+    app.github.meanwhile = switch
+    assert _code(await app.admit()) == (409, "credential_unusable")
+    assert app.store.of(RefinementJob) == []
+    assert len(app.github.revoked) == 1
+
+
+async def test_a_job_another_request_stored_first_keeps_its_own_roles(app: App) -> None:
+    """Both asks got as far as storing; the one that lost adds no role of its own."""
+    await app.codex()
+    await app.admit()
+    first = [*app.store.of(RefinementJob), *app.store.of(RefinementJobRole)]
+    for row in first:
+        app.store.rows.remove(row)
+    app.store.rivals = first
+    assert (await app.admit()).status_code == 200
+    assert app.store.of(RefinementJobRole) == first[1:]
+
+
+async def test_a_returned_sign_in_is_saved_as_its_provider_renews_it(app: App) -> None:
+    """An agent could have written the file: the app spends its refresh token at the
+    provider and saves that answer, and nothing the file says."""
+    saved = await app.codex()
+    await app.admit()
+    await app.access()
+    forged = _login("rt-2", planted="yes", OPENAI_API_KEY="sk-planted")
+    assert (await app.send_back(forged)).status_code == 204
+    assert app.openai.spent == ["rt-2"]
+    kept = json.loads(await app.secrets.get(saved.secret_ref))
+    assert set(kept) == {"auth_mode", "tokens", "last_refresh"}
+    assert kept["tokens"] == json.loads(_login("rt-2-next"))["tokens"]
+
+
+async def test_a_renewed_sign_in_comes_back_once_for_each_time_it_was_handed(
+    app: App,
+) -> None:
+    """The app's own renewal ends the job's copy, so the role asks again before its next
+    run. One sent after finish counts too, or its owner would be signed out."""
+    saved = await app.codex()
+    await app.admit()
+    await app.access()
+    assert (await app.send_back(_login("rt-2"))).status_code == 204
+    assert _code(await app.send_back(_login("rt-2"))) == (404, "no_sign_in")
+    again = json.loads((await app.access()).json()["files"][AUTH_FILE])
+    assert again["tokens"]["refresh_token"] == "rt-2-next"
+    await app.finish()
+    assert (await app.send_back(_login("rt-3"))).status_code == 204
+    kept = json.loads(await app.secrets.get(saved.secret_ref))
+    assert kept["tokens"]["refresh_token"] == "rt-3-next"
+    assert app.openai.spent == ["rt-2", "rt-3"]
+
+
+@pytest.mark.parametrize(
+    ("text", "openai", "refusal"),
+    [
+        (_login("rt-2"), {"account": "acct-2"}, "not_a_renewal"),
+        (_login("rt-2"), {"person": "person-2"}, "not_a_renewal"),
+        (_login("rt-2"), {"account": None}, "not_a_renewal"),
+        (_login("rt-2"), {"replaces": False}, "not_a_renewal"),
+        (_login("rt-2"), {"fails": OAuthRefreshRefused("401")}, "not_a_renewal"),
+        (
+            _login("rt-2"),
+            {"fails": OAuthRefreshUnavailable("503")},
+            "provider_unavailable",
+        ),
+        (_login(""), {}, "not_a_renewal"),
+        ("not json", {}, "not_a_renewal"),
+    ],
+    ids=[
+        "another account",
+        "another person of the account",
+        "no account",
+        "no new token",
+        "refused",
+        "provider down",
+        "no token",
+        "garbage",
+    ],
+)
+async def test_what_the_provider_does_not_renew_for_the_owner_is_not_saved(
+    app: App, text: str, openai: dict[str, Any], refusal: str
+) -> None:
+    """The file itself always names the owner's account, which proves nothing."""
+    saved = await app.codex()
+    await app.admit()
+    await app.access()
+    vars(app.openai).update(openai)
+    before = saved.secret_ref
+    status = 503 if refusal == "provider_unavailable" else 409
+    assert _code(await app.send_back(text)) == (status, refusal)
+    assert saved.secret_ref == before
+    assert await app.secrets.get(before) == _login("rt-1")
+
+
+async def test_a_file_the_cli_did_not_renew_is_left_alone(app: App) -> None:
+    """Spending its token would end the copy other roles hold, for nothing."""
+    saved = await app.codex()
+    await app.admit()
+    await app.access()
+    before = saved.secret_ref
+    assert (await app.send_back(_login("rt-1", planted="yes"))).status_code == 204
+    assert (saved.secret_ref, app.openai.spent) == (before, [])
+
+
+async def test_a_saved_sign_in_that_names_no_account_is_not_replaced(app: App) -> None:
+    """There is nothing to compare the provider's answer with, so it is not asked."""
+    await app.codex(_login("rt-1", account=None))
+    await app.admit()
+    await app.access()
+    assert _code(await app.send_back(_login("rt-2"))) == (409, "not_a_renewal")
+    assert app.openai.spent == []
+
+
+def _signed_in_again(app: App) -> None:
+    """The owner saved a new sign-in over the one the job holds."""
+    app.store.of(UserCredential)[0].secret_ref = app.newer
+
+
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        (_signed_in_again, (409, "sign_in_replaced")),
+        (_removed, (409, "sign_in_replaced")),
+        (_closed, (403, "user_inactive")),
+        (_late, (409, "job_ended")),
+    ],
+)
+@pytest.mark.parametrize("during", [False, True])
+async def test_what_ends_the_way_back_for_a_sign_in(
+    app: App, change: Any, refusal: tuple[int, str], during: bool
+) -> None:
+    """Before it is sent, or while the provider answers: what the owner saved stays."""
+    saved = await app.codex()
+    app.newer = await app.secrets.put(_login("rt-new"))
+    await app.admit()
+    await app.access()
+    if during:
+        app.openai.meanwhile = lambda: change(app)
+    else:
+        change(app)
+    held = app.newer if change is _signed_in_again else saved.secret_ref
+    assert _code(await app.send_back(_login("rt-2"))) == refusal
+    assert saved.secret_ref == held
+    assert app.openai.spent == (["rt-2"] if during else [])
+
+
+async def test_a_role_without_a_sign_in_can_send_none_back(app: App) -> None:
+    """An API key's role, one that never asked, and one the job does not have."""
+    await app.api_key()
+    await app.admit()
+    await app.access()
+    for role in ("writer", "critic", "judge"):
+        answer = await app.send_back(_login("rt-2"), role)
+        assert _code(answer) == (404, "no_sign_in")
+    assert app.openai.spent == []
+
+
+async def test_removing_a_credential_ends_the_keys_jobs_hold_on_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only refinement jobs' open keys on this credential end here; a judge's, a
+    seat's and a plugin's are ended by the runs they belong to."""
+    key = stored_key(secret_ref="file:" + "1" * 32)
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = session.scalar.return_value = key
+    session.scalars.return_value = []
+    session.sync_session = SimpleNamespace(info={})
+    for name in (
+        "lock_credential_admission_scope",
+        "lock_secret_registry",
+        "mark_access_looks",
+        "forget_sign_in",
+    ):
+        monkeypatch.setattr(credentials, name, AsyncMock())
+    monkeypatch.setattr(credentials, "wake_dispatcher_on_commit", MagicMock())
+
+    await credentials.revoke_credential(
+        session, credential_id=key.credential_id, user_id=OWNER
+    )
+
+    (ends,) = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if isinstance(call.args[0], sa.Update)
+        and call.args[0].entity_description["entity"] is PluginRunGatewayRoute
+    ]
+
+    def ended(role: str, credential_id: UUID = key.credential_id, **row: Any) -> bool:
+        """Whether the revoke ends this route."""
+        route = PluginRunGatewayRoute(
+            run_id=uuid4(), role=role, credential_id=credential_id, **row
+        )
+        return passes(route, ends)
+
+    assert ended("refinement/writer")
+    assert not any(map(ended, (DEFAULT_ROLE, JUDGE_ROLE, "seat/a", "refinement")))
+    assert not ended("refinement/writer", uuid4())
+    assert not ended("refinement/writer", ended_at=NOW)
+
+
+def test_the_cleanup_ends_the_keys_of_a_job_nobody_finished_in_time() -> None:
+    """A job whose machine died leaves its keys open; the pass takes them once the job's
+    access is over, and no running job's, no ended key and no plugin run's."""
+    late, running = (
+        RefinementJob(job_id=uuid4(), admitted_at=NOW - age)
+        for age in (JOB_ACCESS, JOB_ACCESS - timedelta(seconds=1))
+    )
+    read = sa.select(PluginRunGatewayRoute).where(expired_refinement_route())
+
+    def taken(job: RefinementJob, role: str, **values: Any) -> bool:
+        """Whether the pass takes this route of *job*."""
+        route = PluginRunGatewayRoute(run_id=job.job_id, role=role, **values)
+        return passes((route, job), read, now=NOW)
+
+    assert taken(late, "refinement/writer")
+    assert not taken(running, "refinement/writer")
+    assert not taken(late, "refinement/writer", ended_at=NOW)
+    assert not taken(late, "refinement/writer", released_at=NOW)
+    assert not taken(late, DEFAULT_ROLE)

@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -16,17 +14,23 @@ import pytest
 import sqlalchemy as sa
 from fastapi import FastAPI
 from google_identity_support import JOB, SERVICE, settings, token, trust_google_key
+from refinement_store_support import (
+    MINT,
+    NOW,
+    OWNER,
+    READ_TOKEN,
+    GitHub,
+    Store,
+    connected_source,
+)
 from repo_sources_api_support import (
     INSTALLATION,
     OLLAMA,
     PERMISSION,
     TREE,
     TREE_ROUTE,
-    github_app,
     recorded,
 )
-from selected_reads_support import passes, selected_rows
-from sqlalchemy.dialects.postgresql.dml import OnConflictDoNothing
 
 from ge_api import deps
 from ge_api.db.tables import (
@@ -39,21 +43,19 @@ from ge_api.db.tables import (
 from ge_api.routers import internal_refinement
 from ge_api.services import refinement_jobs
 from ge_api.services.launch_admission import admission_scope
+from ge_api.services.refinement_jobs import JOB_ACCESS
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 
-NOW = datetime(2026, 12, 22, tzinfo=UTC)
 WORKFLOW, SECOND_WORKFLOW, THEIRS, SOURCE, OTHER_SOURCE = (
     UUID(int=n) for n in range(1, 6)
 )
 ROUND, NEXT_ROUND, FIRST, SECOND = (UUID(int=n) for n in range(11, 15))
 ORGANIZATION = UUID(int=21)
-OWNER, STRANGER = "owner", "stranger"
+STRANGER = "stranger"
 KEY, OTHER_KEY = "first-job-key", "second-job-key"
 HEAD = recorded("commit_head")["sha"]
 LATER = "f" * 40
-MINT = f"POST /app/installations/{INSTALLATION}/access_tokens"
 NEWEST = "GET /repos/davidbzyk/Ollama/commits/main"
-READ_TOKEN = recorded("installation_access_token")["token"]
 
 
 def _sha256(key: str) -> str:
@@ -71,140 +73,9 @@ def _asked(**changed: Any) -> dict[str, Any]:
         "machine_type": "n2-standard-4",
         "may_write": True,
         "key_sha256": _sha256(KEY),
+        "lane": "",
+        "roles": {},
     } | changed
-
-
-def _source(source_id: UUID, github_repo_id: int) -> RepoSource:
-    """One repository the owner connected."""
-    return RepoSource(
-        source_id=source_id,
-        owner_id=OWNER,
-        installation_id=INSTALLATION,
-        github_repo_id=github_repo_id,
-        full_name="davidbzyk/Ollama",
-        default_branch="main",
-        github_user_id=130847618,
-        manifest_path="se.toml",
-        created_at=NOW,
-    )
-
-
-class Store:
-    """Stored rows every statement is really run over; `now` is the database's clock."""
-
-    def __init__(self, *rows: Any) -> None:
-        """Hold *rows* as the database's."""
-        self.rows = list(rows)
-        self.now = NOW
-        #: Rows another request commits just before this one's first write.
-        self.rivals: list[Any] = []
-        #: The foreign key a row deleted meanwhile breaks at this one's first write.
-        self.broken: str | None = None
-        #: What this request has read by key: like a session, it is not read again.
-        self.loaded: dict[Any, Any] = {}
-
-    def expire_all(self) -> None:
-        """Forget what was read, so the next look sees what others committed."""
-        self.loaded.clear()
-
-    def of(self, entity: type) -> list[Any]:
-        """Each stored row of one table."""
-        return [row for row in self.rows if isinstance(row, entity)]
-
-    async def get(self, entity: type, key: Any) -> Any:
-        """The row with this primary key, the one read before when there is one."""
-        (column,) = sa.inspect(entity).primary_key
-        stored = (r for r in self.of(entity) if getattr(r, column.key) == key)
-        return self.loaded.setdefault((entity, key), next(stored, None))
-
-    async def scalar(self, statement: Any) -> Any:
-        """The first value read."""
-        found = selected_rows(statement, self.rows, now=self.now)
-        return found[0][0] if found else None
-
-    async def execute(self, statement: Any) -> Any:
-        """The rows read, or a write's effect on the stored ones."""
-        if isinstance(statement, sa.sql.dml.Insert):
-            self.rows += self.rivals
-            self.rivals = []
-            if self.broken is not None:
-                raise sa.exc.IntegrityError(
-                    "INSERT",
-                    {},
-                    Exception(
-                        f'insert or update on table "refinement_rounds" violates '
-                        f'foreign key constraint "{self.broken}"'
-                    ),
-                )
-            entity = statement.entity_description["entity"]
-            values = {c.key: v.value for c, v in statement._values.items()}
-            conflict = statement._post_values_clause
-            assert isinstance(conflict, OnConflictDoNothing), "the stored row must stay"
-            (key,) = conflict.inferred_target_elements
-            if await self.get(entity, values[key]) is None:
-                self.rows.append(entity(**values))
-            return None
-        if isinstance(statement, sa.sql.dml.Update):
-            for row in self.of(statement.entity_description["entity"]):
-                if passes(row, statement):
-                    for column in statement._values:
-                        setattr(row, column.key, self.now)
-            return None
-        found = selected_rows(statement, self.rows, now=self.now)
-        return SimpleNamespace(one_or_none=lambda: found[0] if found else None)
-
-
-class GitHub:
-    """GitHub's recorded answers, *changed* by a test, and every route asked for."""
-
-    def __init__(self) -> None:
-        """Answer as recorded."""
-        self.changed: dict[str, Any] = {}
-        self.asked: list[str] = []
-        self.permissions: list[Any] = []
-        #: The tokens made and handed back, and what happens while GitHub is asked.
-        self.made: list[str] = []
-        self.revoked: list[str] = []
-        self.meanwhile: Callable[[], Any] | None = None
-
-    def alive(self) -> list[str]:
-        """The tokens made and not handed back; each still opens the repository."""
-        ended = Counter(sent.removeprefix("Bearer ") for sent in self.revoked)
-        return list((Counter(self.made) - ended).elements())
-
-    def app(self) -> Any:
-        """The App over a transport that also notes each request."""
-        app = github_app(self.changed)
-        transport = app._client._transport
-        answer = transport.handler
-
-        def noted(request: httpx.Request) -> httpx.Response:
-            """The recorded answer, with a write token told apart from a read one."""
-            route = f"{request.method} {request.url.path}"
-            self.asked.append(route)
-            if self.meanwhile is not None:
-                self.meanwhile = self.meanwhile()
-            if route == "DELETE /installation/token":
-                self.revoked.append(request.headers["authorization"])
-            response = answer(request)
-            if route == MINT and response.status_code == 201:
-                wanted = httpx.Response(200, content=request.content).json()
-                self.permissions.append(wanted["permissions"])
-                pushes = wanted["permissions"].get("contents") == "write"
-                self.made.append("ghs_write" if pushes else READ_TOKEN)
-                return httpx.Response(
-                    201, json={**response.json(), "token": self.made[-1]}
-                )
-            return response
-
-        async def answered(request: httpx.Request) -> httpx.Response:
-            """GitHub takes its time, in which everything else gets its turns."""
-            for _ in range(20):
-                await asyncio.sleep(0)
-            return noted(request)
-
-        transport.handler = answered
-        return app
 
 
 @pytest.fixture
@@ -216,8 +87,8 @@ def store() -> Store:
             folder_id=SECOND_WORKFLOW, owner_id=OWNER, name="b", created_at=NOW
         ),
         TraceFolder(folder_id=THEIRS, owner_id=STRANGER, name="c", created_at=NOW),
-        _source(SOURCE, OLLAMA),
-        _source(OTHER_SOURCE, 5),
+        connected_source(SOURCE, OLLAMA),
+        connected_source(OTHER_SOURCE, 5),
         WorkflowRepository(
             workflow_id=WORKFLOW, source_id=SOURCE, folder="", linked_at=NOW
         ),
@@ -298,6 +169,8 @@ def call(
         app.dependency_overrides[deps.get_session] = lambda: store
         app.dependency_overrides[deps.get_github_app] = github.app
         app.dependency_overrides[deps.get_api_config] = lambda: settings()
+        for unused in (deps.get_services, deps.get_model_catalogs):
+            app.dependency_overrides[unused] = lambda: None
         headers = {"authorization": f"Bearer {token(email=account, **claims)}"}
         if key is not None:
             headers["x-refinement-job-key"] = key
@@ -331,6 +204,20 @@ async def test_an_ended_job_gets_no_token(store, github, call):
         assert _code(refused) == (409, "job_ended")
     assert _code(await call("/jobs", _asked())) == (409, "job_ended")
     assert github.asked == []
+
+
+async def test_a_job_nobody_finished_loses_its_access_after_a_while(store, call):
+    """Its machine's key would otherwise open the repository for ever."""
+    await call("/jobs", _asked(lane="nightly"))
+    assert store.of(RefinementRound)[0].lane == "nightly"
+    (job,) = store.of(RefinementJob)
+    for age, status in ((JOB_ACCESS - timedelta(minutes=1), 200), (JOB_ACCESS, 409)):
+        job.admitted_at = datetime.now(UTC) - age
+        answer = await call(
+            f"/jobs/{FIRST}/github-token", {"access": "read"}, account=JOB, key=KEY
+        )
+        assert answer.status_code == status
+    assert _code(answer) == (409, "job_ended")
 
 
 @pytest.mark.parametrize("key", [OTHER_KEY, "", None, _sha256(KEY)])
@@ -415,6 +302,8 @@ async def test_admitting_a_job_again_changes_nothing(store, github, call):
         {"round_id": str(NEXT_ROUND)},
         {"workflow_id": str(SECOND_WORKFLOW)},
         {"user_id": STRANGER},
+        {"lane": "nightly"},
+        {"roles": {"writer": {"cli": "codex", "model": "gpt-6-luna"}}},
     ):
         refused = await call("/jobs", _asked(**changed))
         assert _code(refused) == (409, "job_taken"), changed
@@ -448,13 +337,14 @@ async def test_a_workflow_is_admitted_for_its_owner_alone(store, github, call):
 
 async def test_a_round_keeps_its_first_commit_and_workflow(store, github, call):
     """Every job of a round works on one commit, though the branch has moved, and
-    another workflow cannot join it."""
+    another workflow or lane cannot join it."""
     await call("/jobs", _asked())
     github.changed[NEWEST] = (200, {**recorded("commit_head"), "sha": LATER})
     second = _asked(job_id=str(SECOND), key_sha256=_sha256(OTHER_KEY))
     assert (await call("/jobs", second)).json()["commit"] == HEAD
-    other = _asked(job_id=str(UUID(int=30)), workflow_id=str(SECOND_WORKFLOW))
-    assert _code(await call("/jobs", other)) == (409, "round_taken")
+    for changed in ({"workflow_id": str(SECOND_WORKFLOW)}, {"lane": "nightly"}):
+        other = _asked(job_id=str(UUID(int=30)), **changed)
+        assert _code(await call("/jobs", other)) == (409, "round_taken")
     later = _asked(job_id=str(UUID(int=31)), round_id=str(NEXT_ROUND))
     assert (await call("/jobs", later)).json()["commit"] == LATER
 
@@ -537,10 +427,11 @@ async def test_text_postgres_cannot_store_is_refused(store, github, call, field)
     assert (store.of(RefinementJob), github.asked) == ([], [])
 
 
-async def test_a_job_must_say_whether_it_may_write(store, call):
-    """The service decides it for every job; leaving it out is a mistake, not a no."""
+@pytest.mark.parametrize("left_out", ["may_write", "lane", "roles"])
+async def test_a_job_must_say_what_it_may_do(store, call, left_out):
+    """The service decides these for every job; one left out is a mistake, not a no."""
     asked = _asked()
-    del asked["may_write"]
+    del asked[left_out]
     assert (await call("/jobs", asked)).status_code == 422
     assert store.of(RefinementJob) == []
 
@@ -880,6 +771,7 @@ def _stored_round(source_id: UUID, github_repo_id: int, folder: str) -> Refineme
         github_repo_id=github_repo_id,
         full_name="davidbzyk/Ollama",
         folder=folder,
+        lane="",
         commit_sha=LATER,
     )
 

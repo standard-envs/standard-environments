@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -97,6 +98,46 @@ async def test_first_activation_mints_after_absent_alias_cleanup(
 
     assert route.token_id == "hashed-token-id"
     assert calls == ["/key/list", "/key/generate"]
+
+
+async def test_a_key_that_must_end_sooner_is_minted_for_that_long(
+    tmp_path: Path,
+) -> None:
+    """The gateway ends it by itself, in whole seconds and never in none."""
+    durations: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Note how long the key was asked for."""
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
+        durations.append(json.loads(request.read())["duration"])
+        return httpx.Response(
+            200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        )
+        for lifetime in (
+            timedelta(minutes=90),
+            timedelta(milliseconds=400),
+            timedelta(milliseconds=-400),
+            None,
+        ):
+            await lifecycle.prepare(
+                GatewayRouteRequest(
+                    job_id=JOB_ID,
+                    user_id="contributor-7",
+                    model="openrouter/openai/gpt-4.1",
+                    lifetime=lifetime,
+                )
+            )
+
+    assert durations == ["5400s", "1s", "1s", "16d"]
 
 
 async def test_activation_deletes_a_key_a_dead_worker_left_before_minting(

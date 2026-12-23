@@ -1,5 +1,5 @@
 """Admitting the refinement service's jobs, and the GitHub token each may ask for
-until it ends (ADR-0092)."""
+until its access ends (ADR-0092)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import hashlib
 import hmac
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -18,19 +19,35 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    PluginRunGatewayRoute,
     RefinementJob,
+    RefinementJobRole,
     RefinementRound,
     RepoSource,
     TraceFolder,
     WorkflowRepository,
 )
+from ge_api.services.gateway_cleanup import end_refinement_routes
 from ge_api.services.launch_admission import admit_launch
 from ge_api.services.plugin_runs import BALANCE_EXHAUSTED, parties_active
+from ge_api.services.refinement_roles import (
+    RefinementRefused,
+    RoleName,
+    RolePick,
+    Text,
+    admit_roles,
+    choose_credentials,
+    role_refused,
+)
 from ge_api.services.repo_sources import (
     SourceUnavailable,
     authorize_source_access,
     authorize_source_write,
 )
+from ge_api.settings import ApiSettings
+from ge_core.adapters.factory import Services
+from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.github_app import (
     GithubApp,
     GithubFileMissing,
@@ -41,21 +58,13 @@ from ge_core.github_app import (
 from ge_core.ports.meter import SpendRefused
 
 
-class RefinementRefused(Exception):
-    """A job or token the app will not give: a code for the service, and why."""
-
-    def __init__(self, code: str, message: str) -> None:
-        """Keep *code* beside the sentence a person can read."""
-        super().__init__(message)
-        self.code = code
-
-
 class RefinementJobMissing(LookupError):
     """No admitted job has this id and key; the two cases read the same."""
 
 
-#: Text Postgres can store: at least one character, and no NUL.
-Text = Annotated[str, Field(pattern=r"^[^\x00]+$")]
+#: A job's access ends this long after its admission, if finish was never called: the
+#: life every job's gateway key already has.
+JOB_ACCESS = timedelta(days=VIRTUAL_KEY_DAYS)
 
 #: What the owner deleted while a round was being started, by the foreign key it broke.
 _GONE = {
@@ -82,11 +91,15 @@ class JobAdmission(BaseModel):
     round_id: UUID
     user_id: Text
     workflow_id: UUID
+    #: The lane whose settings the round runs with; empty for one without a lane.
+    lane: Annotated[str, Field(pattern=r"^[^\x00]*$")]
     machine_type: Text
     #: Whether the job may push to the repository; one that only reads never may.
     may_write: bool
     #: The SHA-256 of a key the service hands to this job alone.
     key_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    #: Every role that may ask for model access, with the CLI and model it runs.
+    roles: dict[RoleName, RolePick]
 
 
 class AdmittedJob(BaseModel):
@@ -108,7 +121,7 @@ class RepositoryToken(BaseModel):
 
 
 @dataclass(frozen=True)
-class _Known:
+class KnownJob:
     """An admitted job with the round it belongs to."""
 
     job: RefinementJob
@@ -125,6 +138,8 @@ class _Admission:
     #: The repository's connection, which GitHub is asked about.
     connection: _MadeFor
     folder: str
+    #: The credential each role runs on, by the role's name.
+    credentials: dict[str, UUID]
 
 
 @dataclass(frozen=True)
@@ -170,6 +185,10 @@ def _check_admission(first: _Admission, second: _Admission) -> None:
             "disconnected",
             "the workflow's folder changed while GitHub answered; ask again",
         )
+    for role, credential_id in second.credentials.items():
+        # The role was priced for the credential the first look chose.
+        if first.credentials[role] != credential_id:
+            raise role_refused("credential_unusable", role)
 
 
 async def _look_ask_look[Seen, Answer](
@@ -202,25 +221,40 @@ async def _look_ask_look[Seen, Answer](
 
 
 async def admit_job(
-    session: AsyncSession, github: GithubApp, asked: JobAdmission
+    session: AsyncSession,
+    github: GithubApp,
+    services: Services,
+    api: ApiSettings,
+    catalogs: ModelCatalogService,
+    asked: JobAdmission,
 ) -> AdmittedJob:
     """Record *asked* and return what it works on, or raise why it may not start; the
     same ask again gets the same answer."""
     known = await _known_job(session, asked.job_id)
     if known is not None:
-        return _repeated(known, asked)
+        return await _repeated(session, known, asked)
 
     async def ask(
         app: GithubApp, seen: _Admission
-    ) -> tuple[None, dict[str, Any] | None]:
-        """Every new job asks GitHub, or a machine could start that can get no token;
-        a round's first job also asks what the round works on."""
+    ) -> tuple[None, tuple[dict[str, Any] | None, Any]]:
+        """Every new job asks GitHub, or a machine could start that can get no token; a
+        round's first job also asks what it works on. The roles' models come first."""
+        roles = await admit_roles(
+            session,
+            services,
+            api,
+            catalogs,
+            asked.job_id,
+            asked.roles,
+            seen.credentials,
+        )
         token, repository = await _reading(seen.connection.source, app)
         if seen.started is not None:
-            return None, None
-        return None, await _new_round(app, asked, seen, token, repository)
+            return None, (None, roles)
+        new_round = await _new_round(app, asked, seen, token, repository)
+        return None, (new_round, roles)
 
-    seen, new_round = await _look_ask_look(
+    seen, (new_round, roles) = await _look_ask_look(
         session,
         github,
         f"job {asked.job_id}",
@@ -230,7 +264,7 @@ async def admit_job(
     )
     if new_round is not None:
         await _start_round(session, new_round)
-    await session.execute(
+    stored = await session.scalar(
         insert(RefinementJob)
         .values(
             job_id=asked.job_id,
@@ -241,11 +275,15 @@ async def admit_job(
             key_sha256=asked.key_sha256,
         )
         .on_conflict_do_nothing(index_elements=["job_id"])
+        .returning(RefinementJob.job_id)
     )
+    if stored is not None:
+        session.add_all(roles)
+        await session.flush()
     # Read back, since another request may have stored the round or the job first.
     known = await _known_job(session, asked.job_id)
     assert known is not None  # written above, or by the ask that got there first
-    return _repeated(known, asked)
+    return await _repeated(session, known, asked)
 
 
 async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
@@ -273,7 +311,8 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
         else _kept(session, started)
     )
     connection = _made_for(asked.user_id, source)
-    return _Admission(organization_id, started, connection, folder)
+    credentials = await choose_credentials(session, asked.user_id, asked.roles)
+    return _Admission(organization_id, started, connection, folder, credentials)
 
 
 async def _new_round(
@@ -301,6 +340,7 @@ async def _new_round(
         "round_id": asked.round_id,
         "workflow_id": asked.workflow_id,
         "user_id": asked.user_id,
+        "lane": asked.lane,
         "source_id": seen.connection.source_id,
         "github_repo_id": seen.connection.github_repo_id,
         "full_name": name,
@@ -337,30 +377,48 @@ async def _holds(
 
 
 def _check_round(started: RefinementRound, asked: JobAdmission) -> None:
-    """Refuse a job that names another workflow's or account's round."""
-    if (started.user_id, started.workflow_id) != (asked.user_id, asked.workflow_id):
-        raise RefinementRefused("round_taken", "this round belongs to another workflow")
+    """Refuse a job that names another workflow's, lane's or account's round."""
+    if (started.user_id, started.workflow_id, started.lane) != (
+        asked.user_id,
+        asked.workflow_id,
+        asked.lane,
+    ):
+        raise RefinementRefused(
+            "round_taken", "this round belongs to another workflow or lane"
+        )
 
 
-def _repeated(known: _Known, asked: JobAdmission) -> AdmittedJob:
+async def _repeated(
+    session: AsyncSession, known: KnownJob, asked: JobAdmission
+) -> AdmittedJob:
     """The answer the job was first given, unless it ended or *asked* differs; a round
     whose workflow was deleted names none to compare."""
     job, started = known.job, known.round
+    roles = {
+        row.role: RolePick(cli=row.cli, model=row.model)
+        for row in await session.scalars(
+            sa.select(RefinementJobRole).where(RefinementJobRole.job_id == job.job_id)
+        )
+    }
     if (
         job.round_id,
         job.machine_type,
         job.may_write,
         job.key_sha256,
         started.user_id,
+        started.lane,
+        roles,
     ) != (
         asked.round_id,
         asked.machine_type,
         asked.may_write,
         asked.key_sha256,
         asked.user_id,
+        asked.lane,
+        asked.roles,
     ) or started.workflow_id not in (asked.workflow_id, None):
         raise RefinementRefused("job_taken", "this job was admitted with other details")
-    _check_running(job)
+    check_running(job)
     return AdmittedJob(
         job_id=job.job_id,
         repository_id=started.github_repo_id,
@@ -370,13 +428,25 @@ def _repeated(known: _Known, asked: JobAdmission) -> AdmittedJob:
     )
 
 
-def _check_running(job: RefinementJob) -> None:
-    """Refuse a job that has ended."""
+def access_ends(job: RefinementJob) -> datetime:
+    """When the job's access ends if nobody finishes it."""
+    return job.admitted_at + JOB_ACCESS
+
+
+def check_in_time(job: RefinementJob) -> None:
+    """Refuse a job past the end of its access, finished or not."""
+    if access_ends(job) <= datetime.now(UTC):
+        raise RefinementRefused("job_ended", "this job's time is over")
+
+
+def check_running(job: RefinementJob) -> None:
+    """Refuse a job that has ended, or was never finished and is out of time."""
     if job.ended_at is not None:
         raise RefinementRefused("job_ended", "this job has ended")
+    check_in_time(job)
 
 
-def _check_may_write(known: _Known) -> None:
+def _check_may_write(known: KnownJob) -> None:
     """Refuse a push token to a job admitted only to read, or once the workflow its
     pull request is for was deleted."""
     if not known.job.may_write:
@@ -385,7 +455,7 @@ def _check_may_write(known: _Known) -> None:
         raise RefinementRefused("workflow_deleted", "this job's workflow was deleted")
 
 
-async def _known_job(session: AsyncSession, job_id: UUID) -> _Known | None:
+async def _known_job(session: AsyncSession, job_id: UUID) -> KnownJob | None:
     """The admitted job with its round, as stored now."""
     row = (
         await session.execute(
@@ -395,10 +465,10 @@ async def _known_job(session: AsyncSession, job_id: UUID) -> _Known | None:
             .execution_options(populate_existing=True)
         )
     ).one_or_none()
-    return None if row is None else _Known(*row)
+    return None if row is None else KnownJob(*row)
 
 
-async def _job_for(session: AsyncSession, job_id: UUID, key: str | None) -> _Known:
+async def job_for(session: AsyncSession, job_id: UUID, key: str | None) -> KnownJob:
     """The admitted job *job_id*; *key* is the one its machine sent, or None for the
     service, which may speak for every job it asked for."""
     known = await _known_job(session, job_id)
@@ -410,6 +480,24 @@ async def _job_for(session: AsyncSession, job_id: UUID, key: str | None) -> _Kno
     ):
         raise RefinementJobMissing(job_id)
     return known
+
+
+async def check_owner(session: AsyncSession, known: KnownJob) -> None:
+    """Refuse a job whose owner's account is closed or suspended."""
+    if not await parties_active(session, known.round.user_id):
+        raise RefinementRefused("user_inactive", "this account is not active")
+
+
+async def connected_job(
+    session: AsyncSession, job_id: UUID, key: str | None
+) -> tuple[KnownJob, RepoSource]:
+    """The admitted job *job_id* and its repository, while it runs, its owner's account
+    is active and the repository connected."""
+    known = await job_for(session, job_id, key)
+    check_running(known.job)
+    await check_owner(session, known)
+    source, _ = await _kept(session, known.round)
+    return known, source
 
 
 async def job_token(
@@ -425,13 +513,9 @@ async def job_token(
 
     async def look() -> _MadeFor:
         """The job's repository, while the job and its owner may still use it."""
-        known = await _job_for(session, job_id, key)
-        _check_running(known.job)
+        known, source = await connected_job(session, job_id, key)
         if access == "write":
             _check_may_write(known)
-        if not await parties_active(session, known.round.user_id):
-            raise RefinementRefused("user_inactive", "this account is not active")
-        source, _ = await _kept(session, known.round)
         return _made_for(known.round.user_id, source)
 
     return await _fresh_token(
@@ -490,14 +574,17 @@ async def _fresh_token(
 
 
 async def finish_job(session: AsyncSession, job_id: UUID, key: str | None) -> None:
-    """End the job, so it gets no more tokens; ending it again changes nothing."""
-    await _job_for(session, job_id, key)
+    """End the job: no more tokens, and its model keys are revoked. Ending it again
+    changes nothing."""
+    await job_for(session, job_id, key)
     await session.execute(
         sa.update(RefinementJob)
         .where(RefinementJob.job_id == job_id, RefinementJob.ended_at.is_(None))
         .values(ended_at=sa.func.now())
         .execution_options(synchronize_session=False)
     )
+    # The update above waits for a key being minted, so this one sees its route.
+    await end_refinement_routes(session, PluginRunGatewayRoute.run_id == job_id)
 
 
 async def _linked(session: AsyncSession, workflow_id: UUID) -> tuple[RepoSource, str]:

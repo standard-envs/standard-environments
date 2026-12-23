@@ -17,7 +17,7 @@ from ge_api.services.credentials import CredentialUnusable
 from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
-    _admit_role,
+    admit_role,
     cancel_plugin_run,
     external_order,
     freeze_judge_route,
@@ -828,7 +828,7 @@ async def test_an_unusable_pick_names_its_credential_and_roles_only_in_the_detai
             plugin_runs, "CredentialPreflight", lambda *a, **k: lambda _ids: answer([])
         )
         monkeypatch.setattr(
-            plugin_runs, "_admit_role", lambda *a, **k: answer((1, None))
+            plugin_runs, "admit_role", lambda *a, **k: answer((1, None))
         )
         monkeypatch.setattr(
             plugin_runs, "lock_credential_admission_scope", lambda *a, **k: answer(None)
@@ -942,7 +942,7 @@ async def test_a_role_is_admitted_through_its_model_check_and_route(
     )
     session = AsyncMock()
 
-    pick, frozen = await _admit_role(
+    pick, frozen = await admit_role(
         session,
         None,
         SimpleNamespace(credential_model_catalogs=object()),
@@ -1060,7 +1060,7 @@ async def test_a_plugin_run_is_filed_under_the_organization_it_read(
         plugin_runs, "credential_health", lambda _key: CredentialHealth.VALID
     )
     monkeypatch.setattr(
-        plugin_runs, "_admit_role", AsyncMock(return_value=(picked, None))
+        plugin_runs, "admit_role", AsyncMock(return_value=(picked, None))
     )
     monkeypatch.setattr(plugin_runs, "lock_credential_admission_scope", AsyncMock())
     monkeypatch.setattr(

@@ -189,20 +189,26 @@ async def test_ending_locks_a_jobs_rows_in_run_and_role_order(sweep: bool) -> No
         await settled.service._end_finished_jobs_role_routes(session)
     else:
         await settled.service._end_job_role_routes(session, settled.job.job_id)
-    [update] = session.execute.await_args.args
-    locked = next(
-        part
-        for part in visitors.iterate(update.whereclause)
-        if isinstance(part, sa.Select)
+    reads = set()
+    for [update] in (call.args for call in session.execute.await_args_list):
+        locked = next(
+            part
+            for part in visitors.iterate(update.whereclause)
+            if isinstance(part, sa.Select)
+        )
+        assert [column.key for column in locked._order_by_clauses] == ["run_id", "role"]
+        # The subquery reads its own rows: correlated to the UPDATE, it would lock none.
+        [read] = re.findall(
+            r"FROM (.+) \nWHERE .*ORDER BY .* FOR UPDATE OF plugin_run_gateway_routes",
+            str(update.compile(dialect=postgresql.dialect())),
+        )
+        reads.add(frozenset(read.split(", ")))
+    routes = "plugin_run_gateway_routes"
+    assert reads == (
+        {frozenset({routes, "job_submissions"}), frozenset({routes, "refinement_jobs"})}
+        if sweep
+        else {frozenset({routes})}
     )
-    assert [column.key for column in locked._order_by_clauses] == ["run_id", "role"]
-    # The subquery reads its own rows: correlated to the UPDATE, it would lock none.
-    [read] = re.findall(
-        r"FROM (.+) \nWHERE .*ORDER BY .* FOR UPDATE OF plugin_run_gateway_routes",
-        str(update.compile(dialect=postgresql.dialect())),
-    )
-    assert "plugin_run_gateway_routes" in read.split(", ")
-    assert ("job_submissions" in read.split(", ")) is sweep
 
 
 async def test_a_refused_revoke_keeps_only_its_own_role_for_the_next_try(

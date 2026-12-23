@@ -1180,7 +1180,7 @@ async def launch_plugin_run(
             )([item.credential_id])
         for role, saved in picks.items():
             checked = credentials[role]
-            admitted[role], frozen = await _admit_role(
+            admitted[role], frozen = await admit_role(
                 session,
                 services,
                 api,
@@ -1314,7 +1314,7 @@ async def launch_plugin_run(
     return analysis
 
 
-async def _admit_role(
+async def admit_role(
     session: AsyncSession,
     services: Services,
     api: ApiSettings,

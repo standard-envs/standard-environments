@@ -619,9 +619,10 @@ browser session. The web route forwards the signed operation to the fixed
 internal API without cookies or browser authorization. The API checks the
 gateway token and signature before it opens a private stream.
 
-Four POST routes under `/api/internal/refinement` skip AuthKit too: `jobs`,
-`jobs/{id}/github-token`, `jobs/{id}/finish` and `workflows/{id}/github-token`.
+Six POST routes under `/api/internal/refinement` skip AuthKit too: `jobs`,
+`jobs/{id}/github-token`, `jobs/{id}/finish`, `jobs/{id}/roles/{role}/access`,
+`jobs/{id}/roles/{role}/sign-in` and `workflows/{id}/github-token`.
 The refinement service and its jobs call them with a Google identity token, which
-the API checks (`services/google_callers.py`). The relay passes on only these four,
+the API checks (`services/google_callers.py`). The relay passes on only these six,
 with the body, `Authorization` and the job's key, and drops cookies. The matcher
 test pins them ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)).

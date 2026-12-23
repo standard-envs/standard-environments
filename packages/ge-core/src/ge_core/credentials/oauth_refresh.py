@@ -161,6 +161,49 @@ async def refresh_codex_auth_json(
     )
 
 
+def _codex_account(blob: str) -> tuple[str, str] | None:
+    """Whose sign-in *blob* is by its access token's claims: the ChatGPT account and the
+    person in it. None unless both are named."""
+    try:
+        tokens = json.loads(blob).get("tokens")
+    except (ValueError, AttributeError, RecursionError):
+        return None
+    access = tokens.get("access_token") if isinstance(tokens, dict) else None
+    claims = _jwt_claims(access)
+    auth, person = claims.get("https://api.openai.com/auth"), claims.get("sub")
+    account = auth.get("chatgpt_account_id") if isinstance(auth, dict) else None
+    if not (isinstance(account, str) and isinstance(person, str)):
+        return None
+    return (account, person) if account and person else None
+
+
+async def take_back_codex_auth_json(
+    saved: str,
+    returned: str,
+    *,
+    http: httpx.AsyncClient | None = None,
+    now: datetime | None = None,
+) -> RefreshedAuth | None:
+    """*saved*, renewed by OpenAI with the refresh token in *returned*, a file someone
+    else wrote and nothing else of which is read; None when it has the saved token."""
+    token = _stored_token(codex_refresh_token(returned))
+    if token is None:
+        raise OAuthRefreshRefused("the returned auth.json has no usable refresh token")
+    if token == codex_refresh_token(saved):
+        return None
+    account = _codex_account(saved)
+    if account is None:
+        raise OAuthRefreshRefused("the saved auth.json names no account")
+    parsed = json.loads(saved)
+    parsed["tokens"]["refresh_token"] = token
+    renewed = await refresh_codex_auth_json(json.dumps(parsed), http=http, now=now)
+    if codex_refresh_token(renewed.blob) == token:
+        raise OAuthRefreshRefused("OpenAI returned no replacement refresh token")
+    if _codex_account(renewed.blob) != account:
+        raise OAuthRefreshRefused("OpenAI renewed a sign-in of another account")
+    return renewed
+
+
 def _stored_token(value: object) -> str | None:
     """A token field short enough to store, or None when it is not."""
     if isinstance(value, str) and value and len(value) <= _MAX_TOKEN_CHARS:
@@ -331,6 +374,9 @@ class SubscriptionRefresh:
     #: A launch refreshes until the token outlives the declared agent time + the lead.
     #: Off for a token that cannot outlive a long run (grok's lives 6 h).
     covers_run: bool = False
+    #: Renews the saved sign-in with a refresh token its CLI came by on another machine;
+    #: None where a file from there is never taken back.
+    take_back: Callable[[str, str], Awaitable[RefreshedAuth | None]] | None = None
 
 
 #: Each refreshable provider/kind pair; the next one is a row here.
@@ -344,6 +390,7 @@ SUBSCRIPTION_REFRESH: Mapping[
                 expiry=codex_auth_expiry,
                 preflight_lead=timedelta(hours=1),
                 covers_run=True,
+                take_back=take_back_codex_auth_json,
             )
         ),
         # Grok's access token lives six hours and its trial copy has no refresh

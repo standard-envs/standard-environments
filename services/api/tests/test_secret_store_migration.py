@@ -39,6 +39,7 @@ NONE_MOVED = {
     "job_gateway_routes.judge_secret_ref": 0,
     "plugin_run_gateway_routes.secret_ref": 0,
     "job_log_redaction_contexts.secret_ref": 0,
+    "refinement_job_roles.secret_ref": 0,
     "model_endpoints.connector_secret_ref": 0,
     "model_endpoints.upstream_key_secret_ref": 0,
     "job_gateway_routes.credential_secret_ref": 0,

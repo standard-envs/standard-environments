@@ -14,6 +14,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.gateway_cleanup_predicates import (
     ended_plugin_route,
+    expired_refinement_route,
     unended_job_role_route,
     unreleased_job_route,
 )
@@ -54,5 +55,6 @@ async def has_pending_gateway_cleanup(
                 GatewayLoginModel.removed_at.is_(None),
                 GatewayLoginModel.gateway_id == gateway_id,
             ),
+            sa.exists().where(expired_refinement_route()),
         ]
     return bool(await session.scalar(sa.select(sa.or_(*arms))))

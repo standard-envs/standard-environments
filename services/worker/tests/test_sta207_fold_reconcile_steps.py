@@ -359,7 +359,7 @@ async def test_has_pending_gateway_cleanup_covers_every_pass_condition() -> None
     assert len(seen) == 2
 
     full = _arms(_compile, seen[0])
-    assert len(full) == 5
+    assert len(full) == 6
     # 1. A finished job's judge route this deployment never ended.
     assert "plugin_run_gateway_routes.role = 'judge'" in full[0]
     assert "plugin_run_gateway_routes.ended_at IS NULL" in full[0]
@@ -381,11 +381,15 @@ async def test_has_pending_gateway_cleanup_covers_every_pass_condition() -> None
     assert "gateway_login_models.gateway_id = 'gw-1'" in full[3]
     assert "minted_at > now() - make_interval(secs=>1382400.0)" in full[3]
     assert "job_submissions" not in full[3]
-    # 5. A revoked log context not yet purged, on any deployment.
-    assert "job_log_redaction_contexts.purged_at IS NULL" in full[4]
-    assert "job_log_redaction_contexts.invalidated_at IS NOT NULL" in full[4]
-    assert "job_log_redaction_credentials" in full[4]
-    assert "job_submissions" not in full[4]
+    # 5. A refinement key whose job nobody finished before its access was over.
+    assert "'refinement/'" in full[4]
+    assert "plugin_run_gateway_routes.ended_at IS NULL" in full[4]
+    assert "admitted_at <= now() - make_interval(secs=>1382400.0)" in full[4]
+    # 6. A revoked log context not yet purged, on any deployment.
+    assert "job_log_redaction_contexts.purged_at IS NULL" in full[5]
+    assert "job_log_redaction_contexts.invalidated_at IS NOT NULL" in full[5]
+    assert "job_log_redaction_credentials" in full[5]
+    assert "job_submissions" not in full[5]
 
     # No lifecycle: the pass never sweeps plugin keys or login entries.
     without = _arms(_compile, seen[1])

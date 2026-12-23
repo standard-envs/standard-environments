@@ -9,23 +9,38 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Path,
+    Request,
+    Response,
+    status,
+)
 from pydantic import BaseModel, ConfigDict
 
-from ge_api.deps import ApiConfig, DbSession, Github
+from ge_api.deps import ApiConfig, CoreServices, DbSession, Github, ModelCatalogs
 from ge_api.services.google_callers import RefinementCaller, refinement_caller
 from ge_api.services.plugin_runs import BALANCE_EXHAUSTED
+from ge_api.services.refinement_access import (
+    RoleAccess,
+    RoleAsk,
+    keep_sign_in,
+    role_access,
+)
 from ge_api.services.refinement_jobs import (
     AdmittedJob,
     JobAdmission,
     RefinementJobMissing,
-    RefinementRefused,
     RepositoryToken,
     admit_job,
     finish_job,
     job_token,
     workflow_read_token,
 )
+from ge_api.services.refinement_roles import RefinementRefused, RoleName
 
 router = APIRouter(
     prefix="/internal/refinement", tags=["internal"], include_in_schema=False
@@ -38,6 +53,10 @@ _REFUSAL_STATUS = {
     "no-access": status.HTTP_403_FORBIDDEN,
     "read_only": status.HTTP_403_FORBIDDEN,
     "workflow_missing": status.HTTP_404_NOT_FOUND,
+    "role_unknown": status.HTTP_404_NOT_FOUND,
+    "no_sign_in": status.HTTP_404_NOT_FOUND,
+    "gateway_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
+    "provider_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 
 
@@ -55,6 +74,12 @@ async def _service_only(caller: Caller) -> None:
     """Refuse a job on a route that speaks for people or starts work."""
     if caller is not RefinementCaller.SERVICE:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "only the service may ask this")
+
+
+async def _job_only(caller: Caller) -> None:
+    """Refuse the service where a person's key or sign-in is handed out."""
+    if caller is not RefinementCaller.JOB:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only a job may ask this")
 
 
 async def _job_key(
@@ -84,6 +109,9 @@ async def _caller_left(request: Request) -> AsyncIterator[Callable[[], bool]]:
 
 
 ServiceOnly = Depends(_service_only)
+JobOnly = Depends(_job_only)
+#: A role's name in a path, which admission named.
+Role = Annotated[RoleName, Path()]
 JobKey = Annotated[str | None, Depends(_job_key)]
 CallerLeft = Annotated[Callable[[], bool], Depends(_caller_left)]
 
@@ -96,11 +124,26 @@ class TokenAsk(BaseModel):
     access: Literal["read", "write"]
 
 
+class SignInBack(BaseModel):
+    """A sign-in file as the role's CLI left it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+
+
 @router.post("/jobs", dependencies=[ServiceOnly])
-async def admit(body: JobAdmission, session: DbSession, github: Github) -> AdmittedJob:
+async def admit(
+    body: JobAdmission,
+    session: DbSession,
+    github: Github,
+    services: CoreServices,
+    api: ApiConfig,
+    catalogs: ModelCatalogs,
+) -> AdmittedJob:
     """Admit one job, or say why it may not start; nothing is recorded on a refusal."""
     try:
-        return await admit_job(session, github, body)
+        return await admit_job(session, github, services, api, catalogs, body)
     except (RefinementRefused, httpx.HTTPError) as exc:
         raise _answer(exc) from exc
 
@@ -121,6 +164,46 @@ async def github_token(
         return await job_token(session, github, job_id, key, body.access, caller_left)
     except (RefinementRefused, RefinementJobMissing, httpx.HTTPError) as exc:
         raise _answer(exc) from exc
+
+
+@router.post("/jobs/{job_id}/roles/{role}/access", dependencies=[JobOnly])
+async def access(
+    job_id: UUID,
+    role: Role,
+    body: RoleAsk,
+    key: JobKey,
+    session: DbSession,
+    services: CoreServices,
+    catalogs: ModelCatalogs,
+    response: Response,
+) -> RoleAccess:
+    """The model key or sign-in one role of a running job works with."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await role_access(session, services, catalogs, job_id, key, role, body)
+    except (RefinementRefused, RefinementJobMissing) as exc:
+        raise _answer(exc) from exc
+
+
+@router.post(
+    "/jobs/{job_id}/roles/{role}/sign-in",
+    dependencies=[JobOnly],
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def sign_in(
+    job_id: UUID,
+    role: Role,
+    body: SignInBack,
+    key: JobKey,
+    session: DbSession,
+    services: CoreServices,
+) -> Response:
+    """Take a sign-in its CLI renewed back; one it did not renew changes nothing."""
+    try:
+        await keep_sign_in(session, services, job_id, key, role, body.text)
+    except (RefinementRefused, RefinementJobMissing) as exc:
+        raise _answer(exc) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/jobs/{job_id}/finish", status_code=status.HTTP_204_NO_CONTENT)

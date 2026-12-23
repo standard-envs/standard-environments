@@ -59,6 +59,7 @@ from ge_api.db.tables import (
     JobSubmission,
     ModelEndpoint,
     PluginRunGatewayRoute,
+    RefinementJobRole,
     UserCredential,
 )
 from ge_api.db.tables.credentials import UserTailnet
@@ -73,6 +74,7 @@ from ge_api.services.api_proxy import (
 )
 from ge_api.services.gateway_cleanup import (
     discard_secret,
+    end_refinement_routes,
     request_gateway_cleanup,
     start_gateway_cleanup,
 )
@@ -359,6 +361,7 @@ _SECRET_REFERENCE_COPIES = (
     JobGatewayRoute.credential_secret_ref,
     PluginRunGatewayRoute.credential_secret_ref,
     GatewayLoginModel.credential_secret_ref,
+    RefinementJobRole.secret_ref,
 )
 #: Set once a row's material exists; until then its reference names nothing yet.
 _SECRET_OWNER_WRITTEN = {
@@ -661,6 +664,15 @@ class _StagedCredentialRefresh:
     refreshed: RefreshedAuth
 
 
+async def lock_credential_refresh(session: AsyncSession, credential_id: UUID) -> None:
+    """Wait for this sign-in's refresh in flight, and hold off the next one until this
+    transaction ends."""
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": refresh_lock_key(credential_id)},
+    )
+
+
 async def _stage_credential_refresh(
     session: AsyncSession,
     store: SecretStore,
@@ -672,10 +684,7 @@ async def _stage_credential_refresh(
     within: timedelta | None = None,
 ) -> _StagedCredentialRefresh | None:
     """Stage a due refresh while holding its transaction-scoped credential lock."""
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-        {"k": refresh_lock_key(credential_id)},
-    )
+    await lock_credential_refresh(session, credential_id)
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
@@ -2240,6 +2249,10 @@ async def revoke_credential(
             .with_for_update(key_share=True)
         )
     )
+    # A refinement job has no submission to cancel, so its keys end here.
+    await end_refinement_routes(
+        session, PluginRunGatewayRoute.credential_id == credential_id
+    )
     await lock_secret_registry(session)
     credential = await _read_credential_for_update(
         session, credential_id=credential_id, user_id=user_id
@@ -2317,8 +2330,9 @@ async def _launching_key_refs(
 ) -> set[str]:
     """The refs a launch writes before it commits the row naming them: a plugin route's
     key on this gateway, and an unfinished job's own-key judge."""
-    # Review (a key on another gateway is missed) does not hold: only the worker mints
-    # keys, on its own gateway alone, and a release stops it before the next one starts.
+    # Review (a key on another gateway is missed) does not hold: a process mints on its
+    # own gateway alone, a release stops it before the next one starts, and the API
+    # commits a refinement job's route before it mints.
     routes = await session.scalars(sa.select(PluginRunGatewayRoute.route_id))
     jobs = await session.scalars(
         sa.select(JobSubmission.job_id).where(

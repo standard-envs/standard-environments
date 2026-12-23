@@ -6,10 +6,14 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from functools import partial
+from typing import Any, cast
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.background import retry_beside, run_beside
+from ge_api.db.tables import PluginRunGatewayRoute
+from ge_api.services.gateway_cleanup_predicates import open_refinement_route
 from ge_core.ports.gateway_cleanup import CleanupVersion
 from ge_core.ports.secrets import SecretStore
 
@@ -35,6 +39,20 @@ def set_gateway_cleanup_starter(starter: Starter | None) -> None:
 def request_gateway_cleanup(session: AsyncSession) -> None:
     """Ask for the cleanup once this session's outermost commit succeeds."""
     session.sync_session.info[CLEANUP_KEY] = True
+
+
+async def end_refinement_routes(
+    session: AsyncSession, *which: sa.ColumnElement[bool]
+) -> None:
+    """End the refinement jobs' keys that *which* selects; the cleanup revokes them."""
+    ended = await session.execute(
+        sa.update(PluginRunGatewayRoute)
+        .where(open_refinement_route(), *which)
+        .values(ended_at=sa.func.now())
+        .execution_options(synchronize_session=False)
+    )
+    if cast(sa.CursorResult[Any], ended).rowcount:
+        request_gateway_cleanup(session)
 
 
 def discard_secret(session: AsyncSession, ref: str) -> None:
@@ -98,6 +116,7 @@ __all__ = [
     "ask_cleanup_beside",
     "destroy_secret",
     "discard_secret",
+    "end_refinement_routes",
     "request_gateway_cleanup",
     "set_gateway_cleanup_starter",
     "start_gateway_cleanup",
