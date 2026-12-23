@@ -358,8 +358,9 @@ After early cancellation or `/rewind`, the reader checks the last saved prompt's
 digest through its replies and walks back on mismatch. It rebuilds the cursor and
 adjacent user count at the first changed prompt. An empty batch recovers the
 acknowledged prefix of a changed pending batch. Older rows gain digests on read.
-Submit fingerprints cover the whole user text or, for a single ordered pair of
-`<user_query>` tags, the enclosed text minus one framing newline at each end.
+Submit fingerprints cover the whole user text and the text after the first
+`<user_query>`, minus one framing newline at each end. A closing tag must start
+a line and end the record or precede a new line opening a different tag.
 If a held line disappears or the file shrinks back to or before an unmatched
 submit, its mark expires. A cut position and fingerprint only detect a resubmit.
 After a switch, shell commands (`!`) lack a submit hook and stay private. A mark
@@ -370,6 +371,8 @@ Stop falls before that size or at or before the prompt start. A switch after a
 Stop with no size or reply bytes blocks new replies unless one was already sent.
 A private repeat can look like a late read if the prompt is identical, its hook
 never arrived, no read saw the cut and a line still ends at the old Stop size.
+Under those same conditions, typing a closing tag on its own line followed by
+another opening tag can make a matching prefix expose the private suffix and reply.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook

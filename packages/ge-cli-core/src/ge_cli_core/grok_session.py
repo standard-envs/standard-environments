@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -156,7 +157,7 @@ def _parse_records(data: bytes, *, force: bool) -> tuple[list[_Record], int, boo
     return records, start, False
 
 
-def grok_prompts(data: bytes, start: int) -> list[tuple[int, int, str]]:
+def grok_prompts(data: bytes, start: int) -> list[tuple[int, int, set[str]]]:
     """Locate complete user records and match their text to transient submit marks."""
     records, _, _ = _parse_records(data, force=True)
     prompts = []
@@ -165,18 +166,17 @@ def grok_prompts(data: bytes, start: int) -> list[tuple[int, int, str]]:
             continue
         step = _step_from_record(rec, step_id=0, results={})
         text = step["message"] if step else ""
-        opening, closing = "<user_query>", "</user_query>"
-        if text.count(opening) == text.count(closing) == 1:
-            query, end, _ = text.partition(opening)[2].partition(closing)
-            if end:
-                text = query.removeprefix("\n").removesuffix("\n")
-        prompts.append(
-            (
-                start + rec.start,
-                start + rec.stop,
-                hashlib.sha256(text.encode()).hexdigest(),
-            )
-        )
+        marks = {hashlib.sha256(text.encode()).hexdigest()}
+        query = text.partition("<user_query>")[2].removeprefix("\n")
+        # A typed tag can occur inside the query or again in attached metadata.
+        closing = r"\n</user_query>(?=\Z|\n<(?!user_query>)[\w.:-]+>)"
+        digest = hashlib.sha256()
+        offset = 0
+        for end in re.finditer(closing, query):
+            digest.update(query[offset : end.start()].encode())
+            marks.add(digest.hexdigest())
+            offset = end.start()
+        prompts.append((start + rec.start, start + rec.stop, marks))
     return prompts
 
 

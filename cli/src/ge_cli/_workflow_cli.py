@@ -1227,7 +1227,7 @@ def _grok_bind_marks(
             if held:
                 pos, mark = mark
             matches = [p for p in prompts if p[0] <= pos <= p[1]]
-            match = next((p for p in reversed(matches) if p[2] == mark), None)
+            match = next((p for p in reversed(matches) if mark in p[2]), None)
             if held and match and match[0] != pos:
                 continue
             if (

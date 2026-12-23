@@ -3417,6 +3417,52 @@ def test_replacement_keeps_its_own_cancel_id(
     ("prompt", "record"),
     [
         (
+            "Explain this XML: <user_query>hello</user_query>",
+            "<user_query>\nExplain this XML: <user_query>hello</user_query>\n"
+            "</user_query>",
+        ),
+        (
+            "/trace-form Explain this XML: <user_query>hello</user_query>",
+            "<user_query>\n/trace-form Explain this XML: "
+            "<user_query>hello</user_query>\n"
+            "</user_query>\n<manually_attached_skills>\n"
+            "The user has manually attached the following skills to their message.\n"
+            "These skills contain specific instructions or workflows that the user "
+            "wants you to follow for this request.\n"
+            "Only read the files if needed, the full skill content is inlined here.\n\n"
+            "Skill Name: trace-form\nPath: /home/.grok/skills/trace-form/SKILL.md\n"
+            "SKILL.md content:\n[[after]] use the synthetic prompt.\n\n"
+            "**ARGUMENTS:** Explain this XML: <user_query>hello</user_query>\n"
+            "</manually_attached_skills>",
+        ),
+        (
+            "Explain this XML: <user_query>hello</user_query>",
+            "Explain this XML: <user_query>hello</user_query>",
+        ),
+        (
+            "[Image #1]  Explain this XML: <user_query>hello</user_query>",
+            "[Image]\n<image_files>\nThe following images were provided by the user "
+            "and saved to disk for future use:\n1. /project/assets/image.png\n\n"
+            "These files can be read with tools, copied to other locations, or "
+            "attached to subagents using the file_attachments parameter.\n"
+            "</image_files>\n<user_query>\n[Image #1]  Explain this XML: "
+            "<user_query>hello</user_query>\n</user_query>",
+        ),
+        ("Explain <user_query>", "<user_query>\nExplain <user_query>\n</user_query>"),
+        ("Explain </user_query>", "<user_query>\nExplain </user_query>\n</user_query>"),
+        (
+            "[[after]] ordinary control",
+            "<user_query>\n[[after]] ordinary control\n</user_query>",
+        ),
+        (
+            "hello</user_query>private",
+            "<user_query>\nhello</user_query>private\n</user_query>",
+        ),
+        (
+            "<user_query>hello</user_query>",
+            "<user_query>\n<user_query>hello</user_query>\n</user_query>",
+        ),
+        (
             "/trace-form [[after]] invoke skill",
             "<user_query>\n/trace-form [[after]] invoke skill\n</user_query>\n"
             "<manually_attached_skills>\nSkill Name: trace-form\n"
@@ -3433,7 +3479,20 @@ def test_replacement_keeps_its_own_cancel_id(
             "<user_query>\n[Image #1]  [[after]] describe swatch\n</user_query>",
         ),
     ],
-    ids=["skill", "image-only", "image"],
+    ids=[
+        "literal",
+        "literal-skill",
+        "whole",
+        "literal-image",
+        "open",
+        "close",
+        "ordinary",
+        "inline",
+        "tags",
+        "skill",
+        "image-only",
+        "image",
+    ],
 )
 def test_cut_submit_matches_query_with_attached_metadata(
     grok: Grok,
@@ -3452,6 +3511,48 @@ def test_cut_submit_matches_query_with_attached_metadata(
     grok.hook("stop_cancelled", path, promptId="p1", cancelledBy="user")
     assert [s["message"] for s in _steps(sent)] == [record, "part"]
     assert _marked(_steps(sent)) == ["part"]
+
+
+@pytest.mark.parametrize(
+    "private",
+    [
+        "Explain this XML: <user_query>hello</user_query>",
+        "<user_query>hello</user_query>",
+        "hello</user_query>private",
+        "hello\n</user_query>\nprivate",
+    ],
+)
+@pytest.mark.parametrize("textless", [False, True])
+def test_cut_literal_tags_cannot_borrow_the_inner_submit(
+    grok: Grok,
+    sent: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    textless: bool,
+    private: str,
+) -> None:
+    """A rewound visible submit cannot match a private prompt's literal XML."""
+    from ge_cli import _workflow_upload
+
+    path = grok.file()
+    with monkeypatch.context() as m:
+        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        grok.hook("user_prompt_submit", None, prompt="hello")
+        grok.user(path, "<user_query>\nhello\n</user_query>")
+        # Equal Stop sizes leave the submit text as the distinguishing evidence.
+        padding = "x" * (len(json.dumps(private)) - 2)
+        grok.assistant(path, _text("visible" + padding))
+        size = path.stat().st_size
+        grok.hook("stop", path, reason="end_turn", pos=size)
+    _switch_grok(grok, monkeypatch, off=True)
+    grok.lines[path].clear()
+    if textless:
+        grok.hook("user_prompt_submit", None)
+    grok.user(path, f"<user_query>\n{private}\n</user_query>")
+    grok.assistant(path, _text("private text"))
+    assert path.stat().st_size == size
+    _switch_grok(grok, monkeypatch, off=False)
+    grok.hook("session_end", path, reason="shutdown")
+    assert not _steps(sent)
 
 
 @pytest.mark.parametrize(

@@ -39,6 +39,8 @@ POS_CAPTURE: dict[str, dict[str, Any]] = {
             "{id}.jsonl",
         ),
         "wake_key": "pos",
+        # Review #4499 (5033370611), invalid. Both Grok readers default a
+        # missing Stop size to zero. Neither proves a reply preceded a switch.
         "missing_pos": 0,
     },
     "antigravity": {
