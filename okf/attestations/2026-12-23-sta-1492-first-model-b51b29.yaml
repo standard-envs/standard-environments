@@ -1,0 +1,7 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1492-first-model"
+  at: "2026-12-23T16:00:32.040897Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against _openrouter_compatible and its two include_models=False callers in services/agents.py, and re-read the defer_models bullet around it. The rest of the note was not re-read."
+  details: "STA-1492: the deferred read stops checking OpenRouter models at the first that routes."
