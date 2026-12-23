@@ -204,7 +204,6 @@ from ge_api.services.retained_job_metrics import (
 from ge_api.services.retained_job_metrics import (
     PARTIAL_TRIAL_COST_KEY,
     copied_harness_estimate_cost,
-    copied_row_cost,
     harbor_inventory_matches,
     project_retained_job_metrics,
     settled_cost,
@@ -1327,38 +1326,6 @@ async def _receipt_replay_outcome(
     )
 
 
-def _beside_row_cost(
-    summary: dict[str, Any] | None,
-    row_cost: float | None,
-    *,
-    copied: bool,
-    metered: bool = False,
-    hub: TeamUsageSummary | None = None,
-) -> dict[str, Any] | None:
-    """A team summary made again from its traces, weighed against its row's cost, which
-    is no recorded cost when *copied* from estimates."""
-    hub = hub or TeamUsageSummary()
-    traced = summary or {}
-    # Not Harbor's sum: a row without a summary holds it, unless it copies estimates.
-    most, _, whole = settled_cost(
-        (
-            atif_number(traced, "known_cost_usd"),
-            None,
-            "total_cost_usd" in complete_metrics(traced),
-        ),
-        (hub.cost_usd, None, hub.covers_trial),
-        (None if copied else row_cost, None, metered),
-    )
-    if most is None:
-        return summary
-    # Pages show the row's cost as the total once the summary says every seat is priced.
-    row = (row_cost, None, not copied)
-    held = row_cost is None or settled_cost(row, (most, None, False))[2]
-    if summary is not None and whole and held:
-        return with_measured_trial_cost(summary, most)
-    return with_known_trial_cost(summary, most) if most else summary
-
-
 async def _backfill_replayed_usage(
     session: AsyncSession,
     job: Job,
@@ -1385,13 +1352,15 @@ async def _backfill_replayed_usage(
         if retained is None or not isinstance(candidate.result, dict):
             continue
         trial = await session.get(Trial, _uuid(candidate.result.get("id")))
-        if trial is None or RETAINED_METRICS_KEY in trial.harbor_payload:
+        if trial is None:
             continue
-        team = _any_team_trial([candidate])
-        hub = (candidate.evidence.team_usage if team else None) or TeamUsageSummary()
-        if hub.untraced_seats:
-            total = retained["total_trajectories"] + hub.untraced_seats
-            retained = {**retained, "total_trajectories": total}
+        stored = trial.harbor_payload.get(RETAINED_METRICS_KEY) or {}
+        # A team trial first read without its files stored only the amount it knew.
+        unread = stored.get("missing_trajectory_inventory") and _any_team_trial(
+            [candidate]
+        )
+        if RETAINED_METRICS_KEY in trial.harbor_payload and not unread:
+            continue
         summary = await estimate_retained_cost(
             session,
             pricing_job_id,
@@ -1402,21 +1371,10 @@ async def _backfill_replayed_usage(
             catalog_cache=catalog_cache,
             provider=trial.model_provider,
         )
-        cost, source = trial.cost_usd, trial.cost_measurement_source
-        metered = source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
-        self_hosted = trial.model_provider == SELF_HOSTED_MODEL_PREFIX
-        if team and self_hosted and metered and cost is not None:
-            # As at ingest: its harness only guesses a price.
-            summary = with_measured_trial_cost(retained, cost)
-        elif team:
-            summary = _beside_row_cost(
-                summary,
-                cost,
-                copied=copied_row_cost(cost, source, [candidate], 1),
-                # The gateway also logs $0 for a call it has no price for.
-                metered=metered and bool(cost),
-                hub=hub,
-            )
+        if unread:
+            # Its row holds no total, so the most either read knew stays a known part.
+            known = [atif_number(s or {}, "known_cost_usd") for s in (stored, summary)]
+            summary = with_known_trial_cost(summary, max(k or 0 for k in known))
         owned: dict[str, Any] = {RETAINED_METRICS_KEY: summary}
         # A trial that already has metrics skips this; the effort backfill reads its
         # logs, since it selects on the missing levels alone.
@@ -1491,35 +1449,13 @@ async def _backfill_replayed_usage(
             reported_cost, candidates, job.n_total_trials or 0
         )
     )
-    if team_run := _any_team_trial(candidates):
-        copied_estimate = copied_row_cost(
-            job.cost_usd,
-            job.cost_measurement_source,
-            candidates,
-            job.n_total_trials or 0,
-        )
     if (
         job.cost_usd is not None
         and job.cost_usd > 0
         and not copied_estimate
         and not job.harbor_payload.get(PARTIAL_TRIAL_COST_KEY)
-        # A team's stored sum may miss seats, so its trials' coverage decides.
-        and (
-            not team_run
-            or settled_cost(
-                (
-                    job.cost_usd,
-                    None,
-                    job.cost_measurement_source
-                    is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
-                ),
-                (atif_number(summary or {}, "known_cost_usd"), None, False),
-            )[2]
-        )
     ):
         summary = with_recorded_job_cost(summary, job.cost_usd)
-    elif team_run:
-        summary = _beside_row_cost(summary, job.cost_usd, copied=copied_estimate)
     if summary is not None:
         await patch_payload(session, job, {RETAINED_METRICS_KEY: summary})
 

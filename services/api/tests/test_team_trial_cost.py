@@ -30,6 +30,7 @@ from ge_api.services.retained_job_metrics import (
     project_retained_job_metrics,
 )
 from ge_core.harbor.trajectory_metrics import (
+    MISSING_INVENTORY,
     RETAINED_METRICS_KEY,
     with_measured_trial_cost,
 )
@@ -1077,21 +1078,17 @@ async def test_a_gateway_reading_below_what_is_known_is_not_the_run_total(
     assert _reads_whole(job) is whole
 
 
-async def _usage_backfill(
+async def _replay(
     monkeypatch: pytest.MonkeyPatch,
     candidate: results._TrialCandidate,
-    cost: float | None,
-    source: CostMeasurementSource | None = _HARBOR,
-    run_cost: float | None = None,
-    partial: bool = False,
-    provider: str | None = None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The summaries a replayed receipt gives a trial stored without one, and its run,
-    whose rows both hold *cost* unless the run has a *run_cost*, marked if *partial*."""
+    stored: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """The summaries a replayed receipt writes for a trial whose payload is *stored* and
+    then for its run, whose cost is partial; none when it changes nothing."""
     patches: list[dict[str, Any]] = []
 
     async def _patch(_session: Any, _row: Any, owned: dict[str, Any]) -> None:
-        """Keep what the backfill writes."""
+        """Keep what the replay writes."""
         patches.append(owned[RETAINED_METRICS_KEY])
 
     async def _scalars(_stmt: Any) -> list[Any]:
@@ -1099,35 +1096,21 @@ async def _usage_backfill(
         return patches[:1]
 
     monkeypatch.setattr(results, "patch_payload", _patch)
-    measured = source if cost is not None else None
-    stored = {"cost_usd": cost, "cost_measurement_source": measured}
     job = SimpleNamespace(
         job_id=uuid4(),
         n_total_trials=1,
-        harbor_payload={
-            "stats": {
-                "cost_usd": cast(dict[str, Any], candidate.result)["agent_result"][
-                    "cost_usd"
-                ]
-            }
-        }
-        | ({PARTIAL_TRIAL_COST_KEY: True} if partial else {}),
-        **stored
-        | (
-            {"cost_usd": run_cost, "cost_measurement_source": source}
-            if run_cost
-            else {}
-        ),
+        harbor_payload={PARTIAL_TRIAL_COST_KEY: True},
+        cost_usd=0.5,
+        cost_measurement_source=_HARBOR,
     )
     trial = SimpleNamespace(
         trial_id=uuid4(),
-        harbor_payload={},
+        harbor_payload=stored,
         agent_name="team-harness",
         model_name=None,
-        model_provider=provider,
+        model_provider=None,
         evaluation_config=None,
         evaluation_config_digest=None,
-        **stored,
     )
     session = SimpleNamespace(
         scalar=AsyncMock(return_value=None),
@@ -1138,213 +1121,47 @@ async def _usage_backfill(
     await results._backfill_replayed_usage(
         cast(AsyncSession, session), cast(Any, job), [candidate], None, None
     )
-    [trial_summary, job_summary] = patches
-    return trial_summary, job_summary
+    return patches
 
 
 @pytest.mark.parametrize(
-    ("team", "cost", "source", "whole"),
-    [
-        (True, _CLAUDE, _HARBOR, False),
-        (True, _CLAUDE, _GATEWAY, False),
-        (True, 1.0, _GATEWAY, True),
-        (False, _CLAUDE, _HARBOR, True),
-    ],
-    ids=["team", "team-gateway-below-known", "team-gateway", "single-agent"],
+    ("harbor", "known"), [(0.5, 0.6), (0.9, 0.9)], ids=["traces-more", "harbor-more"]
 )
-async def test_a_usage_backfill_never_completes_a_team_run(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    team: bool,
-    cost: float,
-    source: CostMeasurementSource,
-    whole: bool,
+async def test_a_team_trial_read_without_its_files_is_filled_in_when_they_come(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harbor: float, known: float
 ) -> None:
-    """A stored Harbor sum covers a single-agent run, but only some seats of a team."""
-    candidate = _candidate(tmp_path, traces=_PRICED)
-    if not team:
-        cast(dict[str, Any], candidate.result)["agent_info"]["name"] = "codex"
-    _, summary = await _usage_backfill(monkeypatch, candidate, cost, source)
-    assert (summary.get("recorded_cost_scope") == "job") is whole
-    assert _coverage(summary) == ((3, 3) if whole else (2, 3))
-
-
-@pytest.mark.parametrize(
-    ("hub", "cost", "source", "known", "whole"),
-    [
-        (None, 5.0, _HARBOR, 5.0, False),
-        ((5.0, 7), None, None, 5.0, False),
-        ((5.0, 0), 5.0, _HARBOR, 5.0, True),
-        ((5.0, 0), 0.3, _HARBOR, 5.0, False),
-        (None, 5.0, _GATEWAY, 5.0, True),
-    ],
-    ids=["row", "hub-found-more", "hub-counted-all", "row-is-lower", "metered"],
-)
-async def test_a_usage_backfill_keeps_the_most_known_for_a_team(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    hub: tuple[float, int] | None,
-    cost: float | None,
-    source: CostMeasurementSource | None,
-    known: float,
-    whole: bool,
-) -> None:
-    """The traces show $0.30 and guess $0.20 more, so neither figure may be shown."""
-    candidate = _candidate(
-        tmp_path,
-        traces={"orchestrator": 0.3, "agent10": 0.2, "agent8": None},
-        guessed=("agent10",),
-        harbor=None,
-        hub=_hub(*hub) if hub else None,
-    )
-    for summary in await _usage_backfill(monkeypatch, candidate, cost, source):
-        assert summary["known_cost_usd"] == known
-        assert summary["estimated_cost_usd"] is None
-        covered, total = _coverage(summary)
-        assert (covered == total) is whole
-
-
-async def test_a_usage_backfill_keeps_what_only_the_run_knows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The run's row holds more than its trial's, whose own estimate stays."""
-    candidate = _candidate(
-        tmp_path,
-        traces={"orchestrator": 0.3, "agent10": 0.2, "agent8": None},
-        guessed=("agent10",),
-        harbor=None,
-    )
-    trial, run = await _usage_backfill(monkeypatch, candidate, 0.3, run_cost=5.0)
-    assert (trial["known_cost_usd"], trial["estimated_cost_usd"]) == (0.3, 0.5)
-    assert (run["known_cost_usd"], run["estimated_cost_usd"]) == (5.0, None)
-    assert _coverage(run) == (1, 3)
-
-
-async def test_a_usage_backfill_keeps_a_run_marked_partial(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The gateway metered what it could, and an earlier read knew it was not all."""
-    candidate = _candidate(tmp_path, traces=_PRICED)
-    _, run = await _usage_backfill(
-        monkeypatch, candidate, None, _GATEWAY, run_cost=4.0, partial=True
-    )
-    assert run["known_cost_usd"] == 4.0
-    assert "recorded_cost_scope" not in run
-    assert _coverage(run)[0] < _coverage(run)[1]
-
-
-async def test_a_usage_backfill_counts_a_seat_that_left_no_trace(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The row holds what the other two seats cost, which is not the whole trial."""
-    traced = {"orchestrator": 0.3, "agent10": 0.2}
-    candidate = _candidate(
-        tmp_path, traces=traced, harbor=0.5, hub=_hub(0.2, 7), untraced="agent8"
-    )
-    for summary in await _usage_backfill(monkeypatch, candidate, 0.5):
-        assert summary["known_cost_usd"] == 0.5
-        assert _coverage(summary) == (2, 3)
-
-
-async def test_a_usage_backfill_never_records_a_copied_estimate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The row's $0.60 is Harbor's copy of a sum with estimates in it."""
-    candidate = _candidate(
-        tmp_path,
-        traces={"orchestrator": 0.3, "agent10": 0.2, "agent8": 0.1},
-        guessed=("agent10", "agent8"),
-        harbor=0.6,
-    )
-    for summary in await _usage_backfill(monkeypatch, candidate, 0.6):
-        assert summary["known_cost_usd"] == 0.3
-        assert summary["estimated_cost_usd"] == pytest.approx(0.6)
-
-
-@pytest.mark.parametrize(
-    ("team", "run_only"),
-    [(True, False), (True, True), (False, False)],
-    ids=["team", "only-the-run-has-it", "single-agent"],
-)
-async def test_a_usage_backfill_keeps_a_metered_total_equal_to_the_estimates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, team: bool, run_only: bool
-) -> None:
-    """The gateway charged a team's $0.60, so it is no copy; a single agent's row reads
-    as it did before."""
-    candidate = _candidate(
-        tmp_path,
-        traces={"orchestrator": 0.3, "agent10": 0.2, "agent8": 0.1},
-        guessed=("agent10", "agent8"),
-        harbor=0.6,
-    )
-    if not team:
-        cast(dict[str, Any], candidate.result)["agent_info"]["name"] = "codex"
-    trial, run = await _usage_backfill(
-        monkeypatch, candidate, None if run_only else 0.6, _GATEWAY, run_cost=0.6
-    )
-    for summary, metered in ((trial, team and not run_only), (run, team)):
-        assert summary["known_cost_usd"] == (0.6 if metered else 0.3)
-        assert (summary["estimated_cost_usd"] is None) is metered
-        assert _coverage(summary) == ((3, 3) if metered else (1, 3))
-
-
-@pytest.mark.parametrize(
-    ("unpriced", "source", "provider", "whole"),
-    [
-        (0, _HARBOR, None, True),
-        (7, _HARBOR, None, False),
-        (None, _GATEWAY, results.SELF_HOSTED_MODEL_PREFIX, True),
-        (None, _HARBOR, results.SELF_HOSTED_MODEL_PREFIX, False),
-        (None, _GATEWAY, None, False),
-    ],
-    ids=["hub-all", "hub-some", "self-hosted", "self-hosted-guess", "other-model"],
-)
-async def test_a_usage_backfill_takes_zero_for_a_total_only_when_it_is_whole(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    unpriced: int | None,
-    source: CostMeasurementSource,
-    provider: str | None,
-    whole: bool,
-) -> None:
-    """The row holds $0.00 and the traces guess $0.60; an ingest reads it the same."""
-    candidate = _candidate(
-        tmp_path,
-        traces={"orchestrator": 0.3, "agent10": 0.2, "agent8": 0.1},
-        guessed=tuple(_CLIS),
-        harbor=None,
-        hub=None if unpriced is None else _hub(0.0, unpriced),
-    )
-    for summary in await _usage_backfill(
-        monkeypatch, candidate, 0.0, source, provider=provider
-    ):
-        assert summary["known_cost_usd"] == (0.0 if whole else None)
-        assert summary["estimated_cost_usd"] == (None if whole else pytest.approx(0.6))
-        assert _coverage(summary) == ((3, 3) if whole else (0, 3))
-
-
-async def test_a_usage_backfill_takes_the_metered_cost_of_a_self_hosted_trial(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Its harness only guesses a price, so a lower metered cost is still the whole."""
-    candidate = _candidate(tmp_path, traces=_PRICED)
-    provider = results.SELF_HOSTED_MODEL_PREFIX
-    for summary in await _usage_backfill(
-        monkeypatch, candidate, 0.1, _GATEWAY, provider=provider
-    ):
-        assert summary["known_cost_usd"] == 0.1
-        assert _coverage(summary) == (3, 3)
-
-
-@pytest.mark.parametrize("cost", [0.6, None], ids=["row-agrees", "row-has-none"])
-async def test_a_usage_backfill_keeps_a_fully_priced_team_whole(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cost: float | None
-) -> None:
-    """Every seat's trace has its cost, and nothing else found more."""
+    """Its row has no total, so both pages keep the larger amount as partial; the next
+    replay finds a summary made from the files and changes nothing."""
     traces = {"orchestrator": 0.3, "agent10": 0.2, "agent8": 0.1}
-    candidate = _candidate(tmp_path, traces=traces, harbor=None)
-    for summary in await _usage_backfill(monkeypatch, candidate, cost):
-        assert _coverage(summary) == (3, 3)
+    candidate = _candidate(tmp_path, traces=traces, harbor=harbor)
+    bare = replace(candidate, evidence=results._TrialEvidence())
+    first = await _ingest_row(bare)
+    assert first["cost_usd"] is None
+    assert first["harbor_payload"][RETAINED_METRICS_KEY]["known_cost_usd"] == harbor
+
+    trial, run = await _replay(monkeypatch, candidate, first["harbor_payload"])
+    for summary in (trial, run):
+        assert summary["known_cost_usd"] == pytest.approx(known)
+        assert summary["observed_trajectories"] == 3
+        assert _coverage(summary) == (2, 3)
+    filled = {RETAINED_METRICS_KEY: trial}
+    assert await _replay(monkeypatch, candidate, filled) == []
+
+
+@pytest.mark.parametrize("team", [True, False], ids=["read-with-files", "single-agent"])
+async def test_a_replay_leaves_every_other_stored_summary_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, team: bool
+) -> None:
+    """A team trial's summary made from its files, and any a single agent's row has."""
+    candidate = _candidate(tmp_path, traces=_PRICED, harbor=_CLAUDE)
+    first = await _ingest_row(candidate)
+    stored = first["harbor_payload"]
+    if not team:
+        cast(dict[str, Any], candidate.result)["agent_info"]["name"] = "codex"
+        stored = {
+            RETAINED_METRICS_KEY: {**MISSING_INVENTORY, "known_cost_usd": _CLAUDE}
+        }
+    assert await _replay(monkeypatch, candidate, stored) == []
 
 
 @pytest.mark.parametrize("with_hub", [True, False], ids=["hub", "no-hub"])
