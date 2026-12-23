@@ -222,9 +222,9 @@ def test_antigravity_reads_each_calls_recorded_time(tmp_path, journal):
     assert _ttft(metrics) == (3_000.0, 3_400.0, 2, 3)
 
 
-def _logged(folder: Path) -> tuple[bytes, bytes]:
-    """A database with one call timed at 2.5 s, and a log that adds 3.5 s then 9 s."""
-    _antigravity(folder, 2_500)
+def _logged(folder: Path, *closed: int) -> tuple[bytes, bytes]:
+    """A database holding the *closed* calls, and a log that adds 3.5 s then 9 s."""
+    _antigravity(folder, *closed)
     path = folder / "made.db"
     database = sqlite3.connect(path)
     for i, seconds in ((1, 3), (2, 9)):
@@ -255,12 +255,23 @@ def test_antigravity_calls_still_in_the_write_ahead_log_are_read(
     tmp_path, damage, expected
 ):
     """A CLI stopped mid-turn leaves its last calls in the `-wal` file beside it."""
-    data, log = _logged(tmp_path)
+    data, log = _logged(tmp_path, 2_500)
     files = {
         f"agent/{ANTIGRAVITY}": data,
         f"agent/{ANTIGRAVITY}-wal": damage(log),
     }
     assert _ttft(_metrics(tmp_path, "antigravity-cli", files)) == expected
+
+
+def test_an_antigravity_run_whose_every_call_is_in_the_log_is_timed(tmp_path):
+    """A run stopped before SQLite copied its log back has no call in the database."""
+    data, log = _logged(tmp_path)
+    alone = {f"agent/{ANTIGRAVITY}": data}
+    metrics = _metrics(tmp_path / "alone", "antigravity-cli", alone)
+    assert "ttft_p50_ms" not in metrics
+    both = alone | {f"agent/{ANTIGRAVITY}-wal": log}
+    metrics = _metrics(tmp_path / "both", "antigravity-cli", both)
+    assert _ttft(metrics) == (6_250.0, 8_450.0, 2, 2)
 
 
 def test_a_log_that_claims_pages_it_lacks_is_not_expanded(tmp_path):
