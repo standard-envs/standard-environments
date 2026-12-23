@@ -14,6 +14,7 @@ function prefix(userId: string, roundId: string): string {
   return `ge.plan-comment.v1:${encodeURIComponent(userId)}:${encodeURIComponent(roundId)}:`;
 }
 
+/** *stored* read back as what was typed, or null where it is something else. */
 function parse(stored: string | null): Typed | null {
   const value: unknown = JSON.parse(stored ?? "null");
   if (typeof value !== "object" || value === null) return null;

@@ -104,6 +104,8 @@ async def get_refinement(
 
 
 NO_SUCH_PLAN = "Plan not found"
+#: A round's id as the service shapes one, so nothing that could name another address.
+ROUND_ID = r"[a-z0-9][a-z0-9_.-]*"
 
 
 async def _with_run_names(
@@ -111,6 +113,7 @@ async def _with_run_names(
 ) -> dict[str, Any]:
     """*document* with the app's name for each round's run, where it has one: the
     service knows a run by its folder alone (ADR-0093), a date and part of an id."""
+    # Review note: one query a round is kept. Both routes answer one round's document.
     for each in document.get("rounds") or []:
         if each.get("lane") and each.get("run"):
             named = NamedRun(lane=each["lane"], folder=each["run"])
@@ -121,11 +124,10 @@ async def _with_run_names(
 
 
 def _round_id(round_id: str) -> str:
-    """A round's id as the service shapes one, so nothing that could name another
-    address is put into one."""
+    """A round's id from a page's address, shaped as `ROUND_ID`."""
     # Review note: 404, not the retry press's 422, on purpose. This id comes from a page
     # address a person can type, so a bad one reads as no such plan.
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", round_id):
+    if not re.fullmatch(ROUND_ID, round_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_PLAN)
     return round_id
 
@@ -451,7 +453,7 @@ async def mark_run(sent: Mark, press: OwnerPress) -> dict[str, Any]:
 )
 async def retry_refinement_build(
     # The shape of the service's ids, so nothing that could name another address.
-    round_id: Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9_.-]*$")],
+    round_id: Annotated[str, Path(pattern=f"^{ROUND_ID}$")],
     press: OwnerPress,
 ) -> dict[str, Any]:
     """The round's records once the build is asked for. The claim names this workflow

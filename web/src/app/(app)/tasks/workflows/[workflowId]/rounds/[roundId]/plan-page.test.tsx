@@ -232,6 +232,23 @@ it("keeps the text and says why when a save is refused or gets no answer", async
   expect(made.saves).toEqual([{ item: "R1", text: "one more retry" }, { item: "R1", text: "one more retry" }]);
 });
 
+// Break: a save that finds no round read as an outage, with a Try again that can never work.
+it("says the plan is gone, not that refinement is down, when a save finds no round", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  made.onSave = () => {
+    made.read = { status: 404, body: { detail: "Plan not found" } };
+    return made.read;
+  };
+  folder();
+  renderPlan();
+  await user.type(await openBox(user, "R1"), "late words{Control>}{Enter}{/Control}");
+
+  expect(await screen.findByText("This plan was not found.")).toBeInTheDocument();
+  expect(screen.queryByText("Refinement is unavailable. Try again later.")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+});
+
 // Break: a re-read writing over what is being typed, or a silent overwrite of a comment saved elsewhere.
 it("shows both when the saved comment changes under unsaved text, and saves neither by itself", async () => {
   const user = userEvent.setup();

@@ -16,6 +16,8 @@ export interface PlanBlock {
 /** *text* cut at the lines of *points*. The app reads no headings of its own. */
 export function planBlocks(text: string, points: readonly PlanPoint[]): PlanBlock[] {
   const lines = text.split("\n");
+  // Review note: the first block stays when it is empty, as where a plan opens with a point:
+  // its button is then the only way to comment on the whole plan.
   const cuts = [{ item: WHOLE_PLAN, line: 0 }, ...points];
   const seen = new Map<string, number>();
   return cuts.map((cut, at) => {

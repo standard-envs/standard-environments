@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FocusEvent, type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
 
 import { refusalOf } from "@/components/workflow-refinement";
+import { DatasetRequestError } from "@/data/dataset-client";
 import { type PlanComment, refinementKeys, savePlanComment } from "@/data/refinement-client";
 import type { TypedComments } from "@/lib/plan-draft";
 import { WHOLE_PLAN } from "@/lib/plan-text";
@@ -64,6 +65,12 @@ export function PointComments({
       typed.saved(item, text);
       client.setQueryData(refinementKeys.round(userId, workflowId, roundId), plan);
     },
+    // A round that is gone is the page's to say, so it reads again and finds none.
+    onError: (error) => {
+      if (error instanceof DatasetRequestError && error.status === 404) {
+        void client.invalidateQueries({ queryKey: refinementKeys.round(userId, workflowId, roundId) });
+      }
+    },
     onSettled: (_plan, _error, text) => {
       if (onItsWay.current === text) onItsWay.current = null;
     },
@@ -94,6 +101,7 @@ export function PointComments({
     save.mutate(held.text);
   }
 
+  /** Focus left the box and its buttons: save, and close a box that holds nothing. */
   function leave(event: FocusEvent<HTMLDivElement>) {
     if (event.currentTarget.contains(event.relatedTarget)) return;
     // Saving over a comment that changed since is the reader's to decide.
@@ -101,6 +109,7 @@ export function PointComments({
     if (shown.trim() === "") setOpen(false);
   }
 
+  /** Ctrl or Cmd with Enter saves; Escape closes a box that holds nothing. */
   function keys(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();

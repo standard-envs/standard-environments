@@ -69,8 +69,7 @@ class RefinementService:
         missing: str | None = None,
     ) -> dict[str, Any]:
         """The records at *path* that *viewer_id* may see of *workflows*, 404 with
-        *missing* when it has nothing there, or 503; why goes to the log, without the
-        address, the claim or the service's own text."""
+        *missing* for none, or 503; logs why, without address, claim or its text."""
         try:
             headers = await self._headers(viewer_id, workflows)
             reply = await self._call("GET", path, headers, params=params)
@@ -90,9 +89,8 @@ class RefinementService:
         unhurried: bool = False,
         missing: str | None = None,
     ) -> dict[str, Any]:
-        """The service's records after a press, its sentence as a 409 or 422, 404 with
-        *missing* when it has nothing there, or 503. *changed* hears which rounds' pages
-        to tell, unless nothing was done."""
+        """The service's records after a press, its sentence as a 409 or 422, *missing*
+        as a 404, or 503. *changed* gets the rounds to tell, if anything was done."""
         try:
             headers = await self._headers(viewer_id, workflows)
         except _NoAnswer as exc:
