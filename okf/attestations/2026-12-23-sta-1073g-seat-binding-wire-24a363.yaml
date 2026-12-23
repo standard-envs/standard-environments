@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "codex/sta-1073g-seat-binding-wire"
+  at: "2026-12-23T00:24:05.929091Z"
+  kind: reread
+  status: pass
+  method: "Read the worker launch and private transport sections of ADR-0082 and the hosted team wire section of two-vm-gcp-batch against TeamSeatPayload, _team_credentials, _commit_team_seats, SecretPayload.for_phase and operator_exec._create. No other sections or deployed behavior attested."
+  details: "Document the optional seat binding, exact client model and gateway alias, private key sources, HTTPS endpoints and pricing. Login grants retain their existing shape."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1073g-seat-binding-wire"
+  at: "2026-12-23T00:24:05.929091Z"
+  kind: reread
+  status: pass
+  method: "Read the worker launch and private transport sections of ADR-0082 and the hosted team wire section of two-vm-gcp-batch against TeamSeatPayload, _team_credentials, _commit_team_seats, SecretPayload.for_phase and operator_exec._create. No other sections or deployed behavior attested."
+  details: "Document the optional seat binding, exact client model and gateway alias, private key sources, HTTPS endpoints and pricing. Login grants retain their existing shape."

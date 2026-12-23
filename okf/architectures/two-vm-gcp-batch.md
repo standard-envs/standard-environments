@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-12-22"
+timestamp: "2026-12-23"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -25,6 +25,8 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/scrubber.py"
   - resource: "packages/ge-core/tests/test_live_team_redaction.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
+  - resource: "packages/ge-core/src/ge_core/ports/runner.py"
+  - resource: "packages/ge-core/tests/test_gcp_batch_team_wire.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/operator_exec.py"
   - resource: "packages/ge-core/tests/test_gcp_batch_operator_exec.py"
   - resource: "services/api/src/ge_api/services/runner_handles.py"
@@ -1408,6 +1410,24 @@ entry. Encoding and VM reconstruction require matching job and contract,
 no more entries than seats and no shared agent credential, gateway runtime
 or LiteLLM key. The worker checks names against the stored roster before
 activation. The descriptor alone carries only a count.
+
+In `seats.json`, read the seat name from the map key and the optional
+`binding` from its entry. Older grants and CLI sign-ins omit this field.
+The [worker](../adrs/adr-0082-team-credentials.md#private-seat-transport)
+sets `protocol` to `messages`, `responses`, `chat_completions`, `openai`
+or `gemini`. The client requests `allowed_model`. The upstream receives
+`served_model`. They match except on BYOK seats.
+
+| `channel_kind` | HTTPS `upstream_base` | Where the operator reads the key |
+| --- | --- | --- |
+| `direct` | Provider origin | The provider key in `credential.env` |
+| `proxy` | Platform origin followed by `/api/cli-proxy/{credential_id}` | `credential.env[credential.proxy_key_env]` |
+| `byok` | Gateway origin from the seat runtime | `gateway_runtime.key` |
+
+The binding carries the header choice (`auth_mode` is `provider` or
+`bearer`). The key stays in the grant. The worker sets `model_pricing`
+to null when it has no rates. A price gives input and output USD per
+million tokens and may include cache read and write rates.
 
 The judge uses `judge_credential` and `judge_gateway_runtime`. For a team
 regrade, the worker omits the seat map and agent channels when it

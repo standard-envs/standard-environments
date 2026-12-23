@@ -310,6 +310,7 @@ from ge_core.adapters.model_catalogs import (
     ModelCatalogService,
     build_model_catalog_service,
 )
+from ge_core.adapters.provider_http_catalogs import GoogleModelsCatalog
 from ge_core.bundle import (
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_TREE_ENTRIES,
@@ -416,7 +417,9 @@ from ge_core.ports.runner import (
     RuntimeState,
     TeamExecutionDescriptor,
     TeamRolePayload,
+    TeamSeatBinding,
     TeamSeatPayload,
+    TeamSeatPricing,
 )
 from ge_core.ports.secrets import EnumerableSecretStore
 from ge_core.ports.storage import ObjectStorage
@@ -1769,8 +1772,32 @@ class JobService:
                 )
                 if route.mode == "login":
                     logins[key.credential_id] = material
+            transport = None
+            if route.mode != "login":
+                model = binding["model"]
+                protocol = binding["protocol"]
+                if route.mode == "proxy":
+                    base = material.proxy_url
+                    if not base:
+                        raise CredentialUnusable("missing seat relay")
+                elif route.mode == "gemini":
+                    base = GoogleModelsCatalog.ENDPOINT.removesuffix("/v1beta/models")
+                else:
+                    upstream = route.catalog_provider.upstream
+                    assert upstream is not None
+                    base = upstream.api_base.removesuffix("/v1")
+                transport = TeamSeatBinding(
+                    protocol=protocol,
+                    allowed_model=model,
+                    served_model=model,
+                    channel_kind="proxy" if route.mode == "proxy" else "direct",
+                    upstream_base=base,
+                    auth_mode="bearer"
+                    if route.mode == "proxy"
+                    else TeamSeatBinding.direct_auth(protocol),
+                )
             materials[seat.seat_name] = TeamSeatPayload(
-                credential=material.model_copy(deep=True)
+                credential=material.model_copy(deep=True), binding=transport
             )
 
         judge_id = bindings.get(CredentialRole.JUDGE)
@@ -1832,8 +1859,29 @@ class JobService:
             return False
         try:
             async with self._team_gateway_activation(session, job, seats) as runtimes:
-                for name, (_, runtime) in runtimes.items():
-                    materials[name] = TeamSeatPayload(gateway_runtime=runtime)
+                for seat in seats:
+                    name = seat.seat_name
+                    if name not in runtimes:
+                        continue
+                    alias, runtime = runtimes[name]
+                    binding = seat.binding
+                    assert binding is not None
+                    materials[name] = TeamSeatPayload(
+                        gateway_runtime=runtime,
+                        binding=TeamSeatBinding(
+                            protocol=binding["protocol"],
+                            allowed_model=binding["model"].partition("/")[2],
+                            served_model=alias,
+                            channel_kind="byok",
+                            upstream_base=runtime.base_url,
+                            auth_mode="bearer",
+                            model_pricing=(
+                                TeamSeatPricing.model_validate(runtime.model_pricing)
+                                if runtime.model_pricing is not None
+                                else None
+                            ),
+                        ),
+                    )
                 spec.team_roles = TeamRolePayload(
                     schema_version=1,
                     job_id=job.job_id,

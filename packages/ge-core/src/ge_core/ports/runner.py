@@ -19,6 +19,7 @@ plumbing differ. That is the whole reason the GCP move is cheap.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from enum import StrEnum
@@ -33,6 +34,7 @@ from typing import (
     Self,
     runtime_checkable,
 )
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import (
@@ -181,6 +183,72 @@ class TeamExecutionDescriptor(TeamExecutionIdentity):
     seat_count: int = Field(strict=True, gt=0)
 
 
+_Rate = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
+
+
+class TeamSeatPricing(BaseModel):
+    """Snapshot the gateway's USD rates per million tokens."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    input: _Rate
+    output: _Rate
+    cache_read: _Rate | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    cache_write: _Rate | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
+class TeamSeatBinding(BaseModel):
+    """Transport metadata for a seat whose key stays in its private grant."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    protocol: Literal["messages", "responses", "chat_completions", "openai", "gemini"]
+    allowed_model: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:-]*$")
+    served_model: str
+    channel_kind: Literal["direct", "proxy", "byok"]
+    upstream_base: str
+    auth_mode: Literal["provider", "bearer"]
+    model_pricing: TeamSeatPricing | None = None
+
+    @staticmethod
+    def direct_auth(protocol: str) -> Literal["provider", "bearer"]:
+        """Native Messages and Gemini clients use their provider's key header."""
+        return "provider" if protocol in ("messages", "gemini") else "bearer"
+
+    @model_validator(mode="after")
+    def _transport(self) -> Self:
+        """Keep the endpoint free of credentials and protocol-specific suffixes."""
+        base = self.upstream_base
+        url = urlsplit(base)
+        direct = self.channel_kind == "direct"
+        byok = self.channel_kind == "byok"
+        if (
+            base != f"https://{url.netloc}{url.path}"
+            or not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", url.netloc)
+            or not url.hostname
+            or url.port == 0
+            or ".." in base
+            or self.auth_mode
+            != (self.direct_auth(self.protocol) if direct else "bearer")
+            or ".." in self.allowed_model
+            or self.allowed_model.startswith("ge-seat-")
+            or (self.protocol == "gemini" and (byok or ":" in self.allowed_model))
+            or (not byok and self.served_model != self.allowed_model)
+        ):
+            raise ValueError("invalid seat transport")
+        if self.channel_kind == "proxy":
+            prefix, _, identifier = url.path.rpartition("/")
+            if prefix != "/api/cli-proxy" or str(UUID(identifier)) != identifier:
+                raise ValueError("invalid seat relay")
+        elif url.path:
+            raise ValueError("expected a seat upstream origin")
+        return self
+
+
 class TeamSeatPayload(BaseModel):
     """One private model grant for a single participant."""
 
@@ -188,6 +256,9 @@ class TeamSeatPayload(BaseModel):
 
     credential: CredentialMaterial | None = Field(default=None, repr=False)
     gateway_runtime: GatewayRuntime | None = Field(default=None, repr=False)
+    binding: TeamSeatBinding | None = Field(
+        default=None, repr=False, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _one_grant(self) -> Self:
@@ -196,6 +267,26 @@ class TeamSeatPayload(BaseModel):
             raise ValueError("expected one seat grant")
         if self.credential is not None and not self.credential.env:
             raise ValueError("empty seat credential")
+        binding = self.binding
+        if binding is None:
+            return self
+        if self.gateway_runtime is not None:
+            if (
+                binding.channel_kind != "byok"
+                or binding.upstream_base != self.gateway_runtime.base_url
+            ):
+                raise ValueError("seat gateway does not match its binding")
+        else:
+            assert self.credential is not None
+            proxy = binding.channel_kind == "proxy"
+            if (
+                binding.channel_kind == "byok"
+                or self.credential.source is not CredentialSource.BYO_API_KEY
+                or self.credential.proxy_url
+                != (binding.upstream_base if proxy else None)
+                or (proxy and self.credential.proxy_key_env not in self.credential.env)
+            ):
+                raise ValueError("seat credential does not match its binding")
         return self
 
 
