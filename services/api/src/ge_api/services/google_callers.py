@@ -34,9 +34,8 @@ class GoogleKeysUnavailable(Exception):
 
 
 class GoogleKeys:
-    """Google's public keys, kept only as long as Google's own answer allows. They are
-    no application data (Code rule 13): no stored row owns them, and the app's sign-in
-    keeps WorkOS's keys the same way (`oidc_identity.py`)."""
+    """Google's public keys, kept only as long as its answer allows. No application data
+    (Code rule 13): no stored row owns them, as with WorkOS's in `oidc_identity.py`."""
 
     def __init__(
         self,

@@ -180,9 +180,8 @@ async def _look_ask_look[Seen, Answer](
     ask: Callable[[GithubApp, Seen], Awaitable[tuple[str | None, Answer]]],
     fit: Callable[[Seen, Seen], None],
 ) -> tuple[Seen, Answer]:
-    """What *look* reads and GitHub answers to *ask*, which names the token to hand out,
-    if any. Rows change while GitHub answers, so a second look decides, and *fit*
-    refuses what must not differ. Every token but the one handed out ends."""
+    """What *look* finds once GitHub answered *ask*, and that answer; *fit* refuses what
+    must not differ from the look before. Every token but the one handed out ends."""
     first = await look()
     app = OneCallApp(github, asked_for)
     try:
