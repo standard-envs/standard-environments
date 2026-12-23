@@ -4,12 +4,10 @@ from datetime import UTC, date, datetime
 from uuid import UUID
 
 from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose
-from ge_api.routers.compute_usage import _attempt
 from ge_api.services.compute_usage import (
     AttemptFacts,
     AttemptNumbers,
     CloseFacts,
-    Markup,
     MonthLines,
     OrganizationFacts,
     PartCents,
@@ -313,10 +311,8 @@ def test_attempt_view_rows_preserves_snapshot_guard_and_sort_keys() -> None:
     ]
 
 
-def test_attempt_document_matches_rest_attempt_serializer_for_closed_attempt() -> None:
-    """Stored attempt projection and REST `_attempt` both match hand-built literals."""
-    from decimal import Decimal
-
+def test_attempt_document_of_a_closed_attempt() -> None:
+    """Every stored field, with the close row's machine over the launch's."""
     started = datetime(2026, 11, 10, 10, 0, 1, 125000, tzinfo=UTC)
     running = datetime(2026, 11, 10, 10, 0, 5, tzinfo=UTC)
     ended = datetime(2026, 11, 10, 10, 5, 0, tzinfo=UTC)
@@ -355,11 +351,6 @@ def test_attempt_document_matches_rest_attempt_serializer_for_closed_attempt() -
         machine_type="g2-standard-4",
         approximations=["launch_to_terminal"],
     )
-    markup = Markup(
-        markup_id=UUID("00000000-0000-4000-8000-000000000001"),
-        multiplier=Decimal("1.5"),
-        effective_from=date(2026, 8, 1),
-    )
     expected_base = {
         "attempt_id": "00000000-0000-4000-8000-000000000099",
         "attempt_key": "k-closed",
@@ -385,18 +376,10 @@ def test_attempt_document_matches_rest_attempt_serializer_for_closed_attempt() -
         "billed": {"cents": -15, "state": "value"},
         "allocated": {"cents": 0, "state": "value"},
     }
-    assert _attempt(view, attempt, close, markup).model_dump(mode="json") == {
-        **expected_base,
-        "estimate": {"cents": 15, "at_markup_cents": 23, "state": "value"},
-        "billed": {"cents": -15, "at_markup_cents": -23, "state": "value"},
-        "allocated": {"cents": 0, "at_markup_cents": 0, "state": "value"},
-    }
 
 
 def test_attempt_document_ignores_close_row_when_view_snapshot_is_open() -> None:
-    """When `view.close` is None, neither stored nor REST leaks close-row fields."""
-    from decimal import Decimal
-
+    """When `view.close` is None, no close-row field is stored."""
     started = datetime(2026, 11, 10, 10, 0, 1, tzinfo=UTC)
     running = datetime(2026, 11, 10, 10, 0, 5, tzinfo=UTC)
     ended = datetime(2026, 11, 10, 10, 5, 0, tzinfo=UTC)
@@ -430,11 +413,6 @@ def test_attempt_document_ignores_close_row_when_view_snapshot_is_open() -> None
         machine_type="g2-standard-4",
         approximations=["launch_to_terminal"],
     )
-    markup = Markup(
-        markup_id=UUID("00000000-0000-4000-8000-000000000001"),
-        multiplier=Decimal("1.5"),
-        effective_from=date(2026, 8, 1),
-    )
     expected_base = {
         "attempt_id": "00000000-0000-4000-8000-000000000098",
         "attempt_key": "k-open",
@@ -459,12 +437,6 @@ def test_attempt_document_ignores_close_row_when_view_snapshot_is_open() -> None
         "estimate": {"cents": 10, "state": "value"},
         "billed": {"cents": None, "state": "running"},
         "allocated": {"cents": None, "state": "running"},
-    }
-    assert _attempt(open_view, attempt, late_close, markup).model_dump(mode="json") == {
-        **expected_base,
-        "estimate": {"cents": 10, "at_markup_cents": 15, "state": "value"},
-        "billed": {"cents": None, "at_markup_cents": None, "state": "running"},
-        "allocated": {"cents": None, "at_markup_cents": None, "state": "running"},
     }
 
 

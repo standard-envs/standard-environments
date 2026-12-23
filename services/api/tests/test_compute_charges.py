@@ -9,11 +9,9 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import ComputeCharge, ComputeChargeTotal, ComputeUsageActive
-from ge_api.routers import charges as routes
 from ge_api.services import compute_charges as charges
 from ge_api.services.compute_usage import (
     AttemptFacts,
@@ -25,15 +23,12 @@ from ge_api.services.compute_usage import (
     _view,
 )
 from ge_core.metering.payer import AttemptOutcome, Payer
-from ge_core.metering.usage import BILL_DAY, month_of
-from ge_core.ports.identity import OrganizationKind, OrganizationRole, Principal, Role
 
 #: 2026-12-08 10:00 in Los Angeles, the bill's day.
 LAUNCHED = datetime(2026, 12, 8, 18, tzinfo=UTC)
 LAB = "00000000-0000-4000-8000-0000000000aa"
 STUDIO = "00000000-0000-4000-8000-0000000000bb"
 INTERNAL = "00000000-0000-4000-8000-0000000000cc"
-ANN = Principal(user_id="ann", role=Role.CONTRIBUTOR)
 
 
 def _attempt(
@@ -279,94 +274,6 @@ async def test_spend_alert_uses_organization_totals_and_only_new_claims(
         )
 
 
-def _organization(
-    kind: OrganizationKind | None, role: OrganizationRole | None
-) -> AsyncMock:
-    """A session where the caller has *role* in an organization of *kind*."""
-    session = AsyncMock()
-    session.scalar.side_effect = [kind, role]
-    return session
-
-
-@pytest.mark.parametrize(
-    ("kind", "role", "status"),
-    [
-        pytest.param(OrganizationKind.SHARED, None, 404, id="outsider"),
-        pytest.param(None, None, 404, id="no such organization"),
-        pytest.param(
-            OrganizationKind.SHARED, OrganizationRole.MEMBER, 403, id="member"
-        ),
-        pytest.param(
-            OrganizationKind.INTERNAL, OrganizationRole.OWNER, 403, id="internal owner"
-        ),
-    ],
-)
-async def test_only_an_owner_reads_an_organizations_charges(
-    kind: OrganizationKind | None, role: OrganizationRole | None, status: int
-) -> None:
-    """Both reads, and neither asks for a charge first."""
-    lab = UUID(LAB)
-    for read in (
-        lambda session: routes.read_organization_charges(lab, session, ANN),
-        lambda session: routes.read_charge_runs(
-            "2026-12", session, ANN, organization_id=lab
-        ),
-        lambda session: routes.read_in_flight_charges(
-            session, ANN, organization_id=lab
-        ),
-    ):
-        session = _organization(kind, role)
-        with pytest.raises(HTTPException) as refused:
-            await read(session)
-        assert refused.value.status_code == status
-        session.execute.assert_not_awaited()
-        session.scalars.assert_not_awaited()
-
-
-async def test_an_owner_reads_every_persons_total() -> None:
-    """Each field sent, so one that tells what a run cost us fails here."""
-    session = _organization(OrganizationKind.SHARED, OrganizationRole.OWNER)
-    row = _total(7, 2, 1, user_id="bob")
-    session.scalars.side_effect = [[ComputeChargeTotal(**row)], []]
-    read = await routes.read_organization_charges(UUID(LAB), session, ANN)
-    assert read.model_dump() == {"totals": [{**row, "in_flight_cents": 0}]}
-    [totals_stmt, active_stmt] = [
-        call.args[0] for call in session.scalars.await_args_list
-    ]
-    assert LAB in totals_stmt.compile().params.values()
-    assert LAB in active_stmt.compile().params.values()
-
-
-async def test_an_account_reads_its_own_charges() -> None:
-    """Its totals, and a page of its runs, never by a name the request gives."""
-    session = AsyncMock()
-    total, run = _total(7, 2, 1), _run("run", 7, "charged")
-    session.scalars.side_effect = [
-        [ComputeChargeTotal(**total)],
-        [],
-        [ComputeCharge(**run)],
-        [],
-    ]
-    session.scalar.return_value = 51
-    own = await routes.read_charges(session, ANN)
-    assert own.model_dump() == {"totals": [{**total, "in_flight_cents": 0}]}
-    page = await routes.read_charge_runs("2026-12", session, ANN, user_id="bob", page=2)
-    assert page.model_dump() == {
-        "runs": [{**run, "in_flight_cents": 0}],
-        "page": 2,
-        "page_size": 50,
-        "total": 51,
-    }
-    [totals, active, runs, runs_active] = [
-        set(call.args[0].compile().params.values())
-        for call in session.scalars.await_args_list
-    ]
-    assert "ann" in totals
-    assert "ann" in active
-    assert {"ann", "bob"} <= runs
-    assert "ann" in runs_active
-
-
 def _active(
     subject: str = "run-1",
     *,
@@ -462,91 +369,6 @@ async def test_in_flight_can_skip_work_launched_before_a_time(
     assert ("compute_usage_active.started_at >= " in sql) is (launched_from is not None)
     if launched_from is not None:
         assert launched_from in statement.compile().params.values()
-
-
-async def test_in_flight_endpoint_exposes_only_integer_cents() -> None:
-    """`GET /charges/in-flight` leaks zero cost, rate, markup, timestamp, or shape."""
-    session = _organization(OrganizationKind.SHARED, OrganizationRole.OWNER)
-    started = datetime.now(UTC) - timedelta(seconds=100)
-    active = _active(
-        "run-live",
-        user="bob",
-        started=started,
-        running=started,
-        charge_rate=Decimal(1000),
-        cost_rate=Decimal(800),
-    )
-    session.scalars.return_value = [active]
-    resp = await routes.read_in_flight_charges(
-        session,
-        ANN,
-        organization_id=UUID(LAB),
-        month=month_of(started.astimezone(BILL_DAY)),
-    )
-    payload = resp.model_dump()
-    assert set(payload.keys()) == {
-        "as_of",
-        "total_in_flight_cents",
-        "by_feature_cents",
-        "by_person_cents",
-        "by_run",
-    }
-    assert payload["total_in_flight_cents"] >= 10
-    assert payload["by_person_cents"]["bob"] == payload["total_in_flight_cents"]
-    [item] = payload["by_run"]
-    assert set(item.keys()) == {
-        "month",
-        "organization_id",
-        "user_id",
-        "feature",
-        "subject_kind",
-        "subject_id",
-        "in_flight_cents",
-    }
-    forbidden = {
-        "cost_micros_per_second",
-        "charge_micros_per_second",
-        "markup",
-        "running_at",
-        "machine_type",
-        "region",
-    }
-    assert forbidden.isdisjoint(payload.keys())
-    assert forbidden.isdisjoint(item.keys())
-
-
-async def test_rest_charges_include_in_flight_even_when_projection_lags() -> None:
-    """REST `/charges` and `/charges/runs` attach live in-flight cents even if persisted
-    totals/runs still show running=0 or non-running state before `sync_charges` runs."""
-    started = datetime.now(UTC) - timedelta(seconds=100)
-    month = month_of(started.astimezone(BILL_DAY))
-    active = _active(
-        "run-live", started=started, running=started, charge_rate=Decimal(1000)
-    )
-    session = AsyncMock()
-    lagging_total = _total(7, 1, 0, month=month)
-    session.scalars.side_effect = [[ComputeChargeTotal(**lagging_total)], [active]]
-    resp = await routes.read_charges(session, ANN)
-    assert resp.totals[0].in_flight_cents >= 10
-    assert session.scalars.await_count == 2
-
-    session2 = AsyncMock()
-    running_row = _run("run-live", 4, "running", month=month)
-    session2.scalar.return_value = 1
-    session2.scalars.side_effect = [[ComputeCharge(**running_row)], [active]]
-    page = await routes.read_charge_runs(month, session2, ANN, page=1)
-    assert page.runs[0].charge_cents == 4
-    assert page.runs[0].in_flight_cents >= 10
-
-
-async def test_a_page_past_the_last_run_is_empty() -> None:
-    """Not asked for: the database refuses an offset it cannot hold."""
-    session = AsyncMock()
-    session.scalar.return_value = 50
-    for page in (2, 10**30):
-        read = await routes.read_charge_runs("2026-12", session, ANN, page=page)
-        assert (read.runs, read.total) == ([], 50)
-    session.scalars.assert_not_awaited()
 
 
 def test_charge_rows_merges_transfer_events_with_compute_without_pk_collisions() -> (

@@ -11,7 +11,6 @@ sources:
   - "services/api/src/ge_api/db/tables/identity.py"
   - "services/api/src/ge_api/db/tables/ledger.py"
   - "services/api/src/ge_api/services/organizations.py"
-  - "services/api/src/ge_api/routers/charges.py"
 related:
   - "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
@@ -85,7 +84,8 @@ organizations, none enrolled, and no ledger entries (STA-917's read-only count).
    ```
 
 6. **Who reads it.** `GET /organizations/{organization_id}/balance` sends the plan and the
-   balance to an owner of a personal or shared organization (`require_billing_owner`). A
+   balance to an owner of a personal or shared organization. This repository has no such
+   route since STA-1061 slice 1.7; a build that offers balances brings it, with this rule. A
    plain member gets 403, because the balance sums teammates' charges (ADR-0020), and so does
    anyone asking about the internal organization; someone outside gets 404. No cost, markup
    or rate is read.

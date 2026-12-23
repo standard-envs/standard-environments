@@ -14,7 +14,6 @@ from pydantic import ValidationError
 from ge_api import deps
 from ge_api.routers import (
     analyses,
-    compute_usage,
     forks,
     jobs,
     people,
@@ -232,7 +231,6 @@ def test_destructive_admin_routes_use_fresh_guards_while_cancels_and_previews_do
 
     for router, path, method in (
         (people.router, "/admin/people/{user_id}/role", "PUT"),
-        (compute_usage.router, "/admin/compute-usage/months/{month}/close", "POST"),
     ):
         calls = _dep_calls(router, path, method)
         assert deps.require_fresh_owner in calls

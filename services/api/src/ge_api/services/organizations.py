@@ -17,13 +17,11 @@ from sqlalchemy.orm import aliased
 from ge_api.db.tables import (
     Identity,
     Organization,
-    OrganizationBilling,
     OrganizationInvitation,
     OrganizationMember,
     User,
 )
 from ge_api.schemas import (
-    OrganizationBalanceRead,
     OrganizationInvitationRead,
     OrganizationMemberRead,
     OrganizationMembersRead,
@@ -137,43 +135,6 @@ async def _require_owner(
     role = await _shared_role(session, user_id, organization_id, lock=lock)
     if role is not OrganizationRole.OWNER:
         raise OrganizationRefused("only an owner of the organization can do that")
-
-
-async def require_owner_to_read(
-    session: AsyncSession, user_id: str, organization_id: UUID
-) -> None:
-    """Refuse a reader who is not an owner of that shared organization."""
-    await _require_owner(session, user_id, organization_id, lock=False)
-
-
-async def require_billing_owner(
-    session: AsyncSession, user_id: str, organization_id: UUID
-) -> None:
-    """Refuse a caller who does not own that personal or shared organization; the
-    internal one is never billed (ADR-0043)."""
-    kind = await session.scalar(_kind(organization_id))
-    role = await _role(session, user_id, organization_id)
-    if kind is None or role is None:
-        raise OrganizationNotFound("no such organization")
-    if kind is OrganizationKind.INTERNAL:
-        raise OrganizationRefused("the internal organization is not billed")
-    if role is not OrganizationRole.OWNER:
-        raise OrganizationRefused("only an owner of the organization can do that")
-
-
-async def organization_balance(
-    session: AsyncSession, user_id: str, organization_id: UUID
-) -> OrganizationBalanceRead:
-    """An organization's plan and balance, for its owners; it holds no cost."""
-    await require_billing_owner(session, user_id, organization_id)
-    row = await session.execute(
-        sa.select(
-            OrganizationBilling.organization_id,
-            OrganizationBilling.plan,
-            OrganizationBilling.balance_cents,
-        ).where(OrganizationBilling.organization_id == organization_id)
-    )
-    return OrganizationBalanceRead.model_validate(row.one())
 
 
 async def _keep_an_owner(

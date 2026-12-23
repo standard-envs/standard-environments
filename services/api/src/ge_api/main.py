@@ -50,8 +50,6 @@ from ge_api.routers import (
     bundles,
     campaigns,
     catalog,
-    charges,
-    compute_usage,
     custom_benchmarks,
     dataset_pipelines,
     datasets,
@@ -875,7 +873,6 @@ def create_app(
     # Review finding (no in-app guide) does not hold: no page calls these session-only
     # routes yet, so nobody can use them, and the guide ships with the page.
     app.include_router(organizations.router)
-    app.include_router(charges.router)
     app.include_router(repo_sources.router)
     app.include_router(github_repo_webhook.router)
     app.include_router(prompt_workspaces.router)
@@ -886,7 +883,6 @@ def create_app(
     app.include_router(improvement_issues.router)
     app.include_router(run_purge.router)
     app.include_router(people.router)
-    app.include_router(compute_usage.router)
     app.include_router(activity.router)
     app.include_router(owned_run_deletion.router)
     app.include_router(task_deletion.router)

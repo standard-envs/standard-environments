@@ -1,0 +1,154 @@
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:36.454866Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole ADR after the edit; checked that services/compute_charges.py keeps the reads and that no router or openapi.json path names charges. The markup and sandbox figures were not re-checked."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:38.183165Z"
+  kind: reread
+  status: pass
+  method: "Re-read decision 6 after the edit and searched services/organizations.py for the balance and the billing-owner check (gone). The ledger, grant and reversal decisions were not re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:39.921558Z"
+  kind: reread
+  status: pass
+  method: "Re-read Status and decisions 1 to 5 after the edit; checked that in_flight_charges stays in services/compute_charges.py and running_charge_cents in ge_core/metering/charges.py. The worker's start recording was not re-checked."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:41.673916Z"
+  kind: reread
+  status: pass
+  method: "Re-read the month close section and the charges section after the edit against services/compute_usage.py, services/compute_charges.py and openapi.json. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:43.433209Z"
+  kind: reread
+  status: pass
+  method: "Re-read the balance bullet and the rollout paragraph after the edit against services/organizations.py, openapi.json and billingOwnedBy in services/zero/src. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:45.173216Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two edited paragraphs against the regenerated web/rest-inventory.json and openapi.json: 14 operations left. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:46.878127Z"
+  kind: reread
+  status: pass
+  method: "Re-read row TM-31 after the edit against deps.FreshOwner and its one remaining route in routers/people.py. The other rows were not re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:48.624242Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Charges paragraph after the edit; no Zero query changed. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:50.409645Z"
+  kind: reread
+  status: pass
+  method: "Re-read the fresh-authentication paragraph after the edit against deps.require_fresh_auth and the routes that use it. The rest of the runbook was not re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:52.228690Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:53.916858Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:55.637689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:57.386006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:40:59.159855Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:41:00.942975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:41:02.983589Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:41:04.852554Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:41:06.779241Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:41:08.695055Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:41:10.536292Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:41:12.234371Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1061-remove-billing-routes"
+  at: "2026-12-23T15:41:13.937072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for /charges, admin/compute-usage, the removed model names and the billing-owner check: no passage names a removed route or model. The note was not otherwise re-read."
+  details: "STA-1061 slice 1.7: this repository no longer has the /charges, organization charges and balance, or /admin/compute-usage routes, their response models, or the billing-owner checks in services/organizations.py."
