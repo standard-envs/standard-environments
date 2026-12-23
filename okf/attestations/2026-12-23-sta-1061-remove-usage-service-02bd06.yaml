@@ -1,0 +1,14 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-remove-usage-service"
+  at: "2026-12-23T16:58:22.856359Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the policy section and the month close section against services/compute_accounting.py, metering.py and the deleted services/compute_usage.py; searched the repository for current_markup and each function the sections name."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-1061-remove-usage-service"
+  at: "2026-12-23T16:58:24.818695Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read decisions 1 to 5 against transfer_metering.py and the deleted services/compute_usage.py, which held only the monthly transfer summary decision 5 gives to a build that keeps stored views."
