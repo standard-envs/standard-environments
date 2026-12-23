@@ -19,6 +19,7 @@ from ge_cli import _workflow_state as state
 from ge_cli._workflow_batches import Destination, Session, UploadFailed
 from ge_cli._workflow_cli import WORKFLOW_CLIS, _codex_parent
 from ge_cli._workflow_upload import _build_scrubber
+from ge_cli_core.claude_code_projection import _instant
 from ge_cli_core.harbor.safe_read import open_confined_bytes
 
 
@@ -97,7 +98,10 @@ def _found(paths: Iterable[Path], cli: str | None) -> dict[tuple[str, str], list
             # One conversation's full log holds what its short one cuts.
             logs[:] = [log for log in logs if log[1].stem == "transcript_full"] or logs
         # Only Codex writes a session into a further file, on a rewind.
-        if agent != "codex" and len(logs) > 1:
+        if agent == "codex":
+            # Rollout names begin with their start time, so a further log reads last.
+            logs.sort(key=lambda log: log[1].name)
+        elif len(logs) > 1:
             both = " and ".join(str(file) for _, file in logs[:2])
             raise _push.PushRefused(f"two logs of {agent} session {name}: {both}")
     return found
@@ -131,13 +135,14 @@ def _group(
 def _earliest(cli: str, group: list[tuple[Session, bytes]]) -> datetime | None:
     """The first step time in these logs, as their converter reads it."""
     project = WORKFLOW_CLIS[cli].project_session
+    # A time nothing can read is sent as it is, as live tracing does, and dates nothing.
     times = [
-        datetime.fromisoformat(step["timestamp"])
+        at
         for _, data in group
         for step in project(data, force=True).steps
-        if step.get("timestamp")
+        if (at := _instant(step.get("timestamp"))) is not None
     ]
-    return min((at for at in times if at.tzinfo), default=None)
+    return datetime.fromtimestamp(min(times), UTC) if times else None
 
 
 def _send(
@@ -185,6 +190,8 @@ def _send(
                 target.run["started_at"] = min(known).astimezone(UTC).isoformat()
         # Oldest first, so the run page lists the sessions as they began.
         for one in sorted(found, key=lambda one: (not starts[one], starts[one] or 0)):
+            # Review note: no `_parents_first` or `parent_turns` on purpose. A parent's
+            # turns only bound what a tracing-off period hides; `periods` holds none.
             for session, data in read(one):
                 try:
                     session.send(
@@ -253,7 +260,8 @@ def push(
     typer.echo(f"Pushed {sum(counts.values())} sessions to run {run}: {sent}")
     if made and not made[0]:
         typer.echo(
-            f"The lane already had a run named {run}: the sessions went into it."
+            f"The lane already had a run named {run}, from live tracing or an earlier "
+            "push: the sessions went into it."
         )
     typer.echo(
         "Ended the run and sent the run-ended event."

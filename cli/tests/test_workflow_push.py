@@ -210,6 +210,7 @@ def test_the_output_says_when_the_lane_already_had_the_run(saved, server):
 
     assert "already had" not in first.output
     assert "The lane already had a run named old run" in second.output
+    assert "from live tracing or an earlier push" in second.output
 
 
 def _every_agent(run: Path) -> None:
@@ -265,8 +266,9 @@ def test_each_agents_log_is_sent_under_the_id_its_hooks_use(saved, server):
 def test_a_rewound_codex_thread_is_one_session_across_its_logs(saved, server):
     """The further log of a rewind continues the first one's step numbers."""
     logs = saved / ".codex" / "sessions" / "2026" / "12" / "19"
+    further = logs / f"rollout-b-{THREAD}_again.jsonl"
     _write(
-        logs / f"rollout-b-{THREAD}_again.jsonl",
+        further,
         _codex(
             "session_meta",
             {"id": THREAD, "session_id": THREAD, "cli_version": "0.179.0"},
@@ -276,10 +278,27 @@ def test_a_rewound_codex_thread_is_one_session_across_its_logs(saved, server):
         _said("assistant", "done", "2026-12-19T23:05:02.000Z"),
     )
 
-    result = _push_run(saved, "--run", "old run")
+    result = _push_run(further, saved, "--run", "old run")  # newest named first
 
     assert result.exit_code == 0, result.output
     assert server.steps[("codex", THREAD)] == [1, 2, 3, 4]
+    said = [
+        s["message"] for b in server.sent if b["cli"] == "codex" for s in b["steps"]
+    ]
+    assert said == ["review it", "reviewed", "once more", "done"]
+
+
+def test_a_time_nothing_can_read_does_not_stop_the_push(saved, server):
+    """Live tracing sends such a line, so a push does too, and dates from the rest."""
+    lead = next((saved / ".claude").rglob(f"{LEAD}.jsonl"))
+    with lead.open("a") as log:
+        log.write(json.dumps(_claude("user", "and then", "soon")) + "\n")
+
+    result = _push_run(saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert server.steps[("claude-code", LEAD)] == [1, 2, 3]
+    assert {body["started_at"] for body in server.sent} == {"2026-12-19T23:00:01+00:00"}
 
 
 def test_a_copied_file_is_pushed_once_the_agent_is_named(saved, server, tmp_path):
