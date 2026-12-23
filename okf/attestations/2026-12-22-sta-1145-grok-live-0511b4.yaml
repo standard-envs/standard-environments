@@ -117,3 +117,17 @@
   status: pass
   method: "Read trace-data.md:280-325 in full without truncation against _entry.py (POS_CAPTURE, _capture_pos, launch_hook, main), _workflow.py (hook --capture-pos), _workflow_cli.py (_is_our_hook, _merge_command_hooks, _grok_accept_hook, _grok_add_hooks) and _workflow_upload.py (_parse_argv, upload). The rest of the note was not read again."
   details: "Updated Grok paragraph for UserPromptSubmit --capture-pos measuring confined transcript byte size via POS_CAPTURE before detaching and piping stdin with --pos to _workflow_upload."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-23T03:07:22.141839Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:285-330 and _workflow_upload.py:295-330 in full without truncation; the rest of trace-data.md was not reread."
+  details: "Added one sentence stating that a Grok session ending while tracing is off or killed before confirmation keeps its masked results on disk until resumed with tracing on, plus Review #4409 (5027060103) code note in _workflow_upload.py."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-23T03:07:24.799923Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md:135-145 and docs_seed/cli.json:48 in full without truncation; the rest of docs-authoring.md was not reread."
+  details: "Added one sentence to cli-workflow-grok stating that a Grok session ending while tracing is off or killed before confirmation keeps its masked results on disk until resumed with tracing on."

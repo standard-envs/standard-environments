@@ -316,7 +316,9 @@ private turns, and deleting unjoined results on `SessionEnd` only when no batch 
 pending), and excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]`
 entry per `UserPromptSubmit`, closed by `Stop` on the latest earlier open entry (holding an
 unmarked trailing user record until its hook arrives, another turn follows, or session
-end, and rechecking switches after reading the transcript). Sub-agents were not observed
+end, and rechecking switches after reading the transcript). A session that ends while
+tracing is off, or is killed before confirmation, keeps its masked results on disk
+until resumed with tracing on. Sub-agents were not observed
 and are not tracked.
 
 The worker resolves the configured Claude home once and accepts paths under

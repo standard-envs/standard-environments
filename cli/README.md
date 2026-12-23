@@ -470,7 +470,9 @@ trailing assistant record until `Stop` (`end_turn`) or until a later record foll
 with all of its tool results received, and keeps each tool result on your disk under
 `se`'s private config folder, masked before writing, until it is joined by `toolUseId`
 and confirmed by the server, then deletes it (and cleans up any unjoined results when
-session end is confirmed). `toolResultTruncated` can be true with nothing missing, so
+session end is confirmed). A session that ends while tracing is off, or is killed
+before confirmation, keeps its masked results on your disk until you resume it with
+tracing on. `toolResultTruncated` can be true with nothing missing, so
 results are kept whole and never labelled cut on that flag.
 
 Grok hooks inherit the terminal's `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`,

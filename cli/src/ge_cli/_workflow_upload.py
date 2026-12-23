@@ -335,6 +335,10 @@ def upload(
         return
     if off and kind == "SessionStart" and not lead.started:
         return
+    # Review #4409 (5027060103), invalid: off racing with record_hook matches
+    # off landing just after it; nothing private is sent, and keeping mode-0600
+    # masked results across an off SessionEnd preserves unsent visible turns
+    # (e.g., missing login with pending=None) until resumed with tracing on.
     if not off and adapter.record_hook is not None:
         adapter.record_hook(lead, event, lambda: _hook_scrubber(workflow))
     _enqueue(adapter, lead, accepted.wake, run, local=off, wait=wait)
