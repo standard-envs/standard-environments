@@ -1,0 +1,28 @@
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-04"
+  at: "2026-12-23T04:38:36.967894Z"
+  kind: reread
+  status: pass
+  method: "Read the Live reads section (its query table and the three paragraphs after it) against billingOrganizations.usable, detail, invitations and received in services/zero/src/queries.ts, and useBillingMembers in web/src/data/organizations-hooks.ts. Other sections were not re-read."
+  details: "Pending invitations have their own query, billingOrganizations.invitations. The page joins it with detail, and REST gives both lists when either read cannot answer or is withdrawn."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-04"
+  at: "2026-12-23T04:38:39.637170Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences of the Billing organizations paragraph against the four billingOrganizations queries in services/zero/src/queries.ts, useZeroOrganizationInvitations in web/src/lib/zero-reads.tsx and useBillingMembers in web/src/data/organizations-hooks.ts. The rest of the note was not re-read."
+  details: "The paragraph names billingOrganizations.invitations and its reader, and says one card waits for both reads."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1061-04"
+  at: "2026-12-23T04:38:42.222275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for billingOrganization, organization_invitations, invitation and organizations-hooks; none matched. Its text was not re-read."
+  details: "zero-display-sync.md gained the organization invitations query, which this note does not describe."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1061-04"
+  at: "2026-12-23T04:38:44.822194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for billingOrganization, organization_invitations, invitation and organizations-hooks; none matched. Its text was not re-read."
+  details: "zero-display-sync.md gained the organization invitations query, which this note does not describe."
