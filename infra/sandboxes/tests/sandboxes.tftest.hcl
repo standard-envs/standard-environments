@@ -183,6 +183,7 @@ run "the_launcher_only_reads_and_uses_the_vm_subnet_elsewhere" {
       "compute.instances.get",
       "compute.instances.list",
       "compute.zoneOperations.get",
+      "monitoring.timeSeries.list",
     ])
     error_message = "Project wide, the launcher reads and uses images, and changes nothing."
   }
@@ -317,6 +318,7 @@ run "each_project_has_the_services_its_own_resources_need" {
       "sandboxes-test iam.googleapis.com",
       "sandboxes-test iamcredentials.googleapis.com",
       "sandboxes-test logging.googleapis.com",
+      "sandboxes-test monitoring.googleapis.com",
       "sandboxes-test pubsub.googleapis.com",
     ])
     error_message = "Each service is on in the project whose resources use it."
@@ -338,9 +340,10 @@ run "one_project_for_both_plans_each_service_once" {
       "app-test iam.googleapis.com",
       "app-test iamcredentials.googleapis.com",
       "app-test logging.googleapis.com",
+      "app-test monitoring.googleapis.com",
       "app-test pubsub.googleapis.com",
       "app-test storage.googleapis.com",
-    ]) && length(google_project_service.apis) == 8
+    ]) && length(google_project_service.apis) == 9
     error_message = "With one project for both, no service is enabled twice."
   }
 }

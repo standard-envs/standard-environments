@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent7/sta-1164-egress-iam"
+  at: "2026-12-23T07:37:56.892888Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0048-per-user-transfer-metering.md in full (lines 1-117) after editing Decision item 9; source Python files in frontmatter were not read in this PR."
+  details: "Added Decision item 9 accepting a cloud monitor per-machine counter read from outside the machine while keeping eval machines unbilled."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent7/sta-1164-egress-iam"
+  at: "2026-12-23T07:40:13.238907Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0048-per-user-transfer-metering.md in full (lines 1-117) after fixing item 8 and adding item 9; source Python files in frontmatter were not read in this PR."
+  details: "Updated Decision item 8 to align with item 9 (cloud monitor per-machine counter accepted; eval machines stay unbilled)."

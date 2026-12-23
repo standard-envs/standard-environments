@@ -37,6 +37,7 @@ locals {
         "compute.instances.get",
         "compute.instances.list",
         "compute.zoneOperations.get",
+        "monitoring.timeSeries.list",
       ]
     }
     # Review (pre-push): no start right is missing, because a builder VM is stopped to save its
