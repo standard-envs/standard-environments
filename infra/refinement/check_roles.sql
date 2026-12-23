@@ -20,6 +20,16 @@ BEGIN
     SELECT oid, rolname FROM pg_roles
      WHERE rolname IN ('t2s_maker', 't2s_logins', current_setting('t2s.service')) OR rolname IN (SELECT name FROM person)
   ),
+  -- Whatever a person's schema holds or the person owns, of any kind, and each column by itself.
+  theirs(class, id, sub, person) AS (
+    SELECT classid, objid, sub, name FROM (
+      SELECT classid, objid, name FROM pg_depend JOIN person ON refobjid = to_regnamespace(name)
+        WHERE refclassid = 'pg_namespace'::regclass
+      UNION SELECT classid, objid, name FROM pg_shdepend JOIN person ON refobjid = to_regrole(name)
+        WHERE refclassid = 'pg_authid'::regclass AND deptype = 'o' AND classid <> 'pg_namespace'::regclass
+          AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))) x,
+      LATERAL (SELECT 0 UNION ALL SELECT attnum FROM pg_attribute WHERE classid = 'pg_class'::regclass AND attrelid = objid) y(sub)
+  ),
   acl(object, items) AS (
     SELECT 'the database', coalesce(datacl, acldefault('d', datdba)) FROM pg_database WHERE datname = current_database()
     UNION ALL SELECT 'schema ' || nspname, coalesce(nspacl, acldefault('n', nspowner)) FROM pg_namespace
@@ -47,8 +57,31 @@ BEGIN
     UNION ALL SELECT format('%s: %s to %s, by %s%s', object, privilege_type, e.name, g.name,
         CASE WHEN is_grantable THEN ', who may pass it on' END)
       FROM acl, aclexplode(items) x JOIN who e ON e.oid = x.grantee JOIN who g ON g.oid = x.grantor
-    -- What each schema holds, of any kind, but an extension's parts. Left out: Postgres's own schemas,
-    -- and a person's, which only that person's role may use (compared above).
+    -- Everything in a person's schema belongs to that person, and only the owner has a right to it, whatever
+    -- its kind. The schema alone doesn't keep others out: pg_stats shows them a granted table's values, and a
+    -- sequence or large object answers to its number. Left out: everyone's right to use a function or type,
+    -- which Postgres gives to each new one and which nobody can use without the schema's; and the owner of
+    -- what Postgres itself makes as part of something else, such as a range type's functions.
+    UNION ALL SELECT format('%s %s does not belong to %s', i.type, i.identity, person)
+      FROM theirs, pg_identify_object(class, id, 0) i
+     WHERE sub = 0 AND NOT EXISTS (SELECT FROM pg_shdepend
+       WHERE (classid, objid, refobjid, deptype) = (class, id, to_regrole(person), 'o') AND refclassid = 'pg_authid'::regclass)
+       AND NOT EXISTS (SELECT FROM pg_depend WHERE (classid, objid, deptype) = (class, id, 'i'))
+    UNION ALL SELECT format('%s %s: %s to %s', i.type, i.identity, privilege_type, e.name)
+      FROM theirs, aclexplode(pg_get_acl(class, id, sub)) a
+           JOIN who e ON e.oid = grantee, pg_identify_object(class, id, sub) i
+     WHERE e.name <> person AND NOT (grantee = 0 AND class IN ('pg_proc'::regclass, 'pg_type'::regclass))
+    -- Every other right one of our roles was given on anything, and everyone's on settings and tablespaces,
+    -- which are in no schema. Left out: everyone's on Postgres's own schemas, which only a superuser can change.
+    UNION ALL SELECT DISTINCT format('%s has a right on %s %s', who.name, i.type, i.identity)
+      FROM (SELECT classid, objid, objsubid, refobjid FROM pg_shdepend
+              WHERE refclassid = 'pg_authid'::regclass AND deptype = 'a' AND refobjid IN (SELECT oid FROM ours)
+                AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+                AND classid NOT IN ('pg_database'::regclass, 'pg_auth_members'::regclass)
+            UNION ALL SELECT 'pg_parameter_acl'::regclass, p.oid, 0, grantee FROM pg_parameter_acl p, aclexplode(paracl) WHERE grantee = 0
+            UNION ALL SELECT 'pg_tablespace'::regclass, t.oid, 0, grantee FROM pg_tablespace t, aclexplode(spcacl) WHERE grantee = 0
+           ) x(class, id, sub, grantee) JOIN who ON who.oid = grantee, pg_identify_object(class, id, sub) i
+    -- What each other schema holds, of any kind, but an extension's parts and Postgres's own.
     UNION ALL SELECT format('%s holds %s %s', nspname, i.type, i.identity)
       FROM pg_depend d JOIN pg_namespace n ON refclassid = 'pg_namespace'::regclass AND refobjid = n.oid,
            pg_identify_object(d.classid, d.objid, d.objsubid) i
@@ -96,6 +129,8 @@ BEGIN
       'schema t2s_shared: USAGE to cloudsqlsuperuser, by cloudsqlsuperuser',
       'schema t2s_shared: USAGE to everyone, by cloudsqlsuperuser',
       'schema t2s_shared: CREATE to t2s_maker, by cloudsqlsuperuser',
+      't2s_maker has a right on schema t2s_shared',
+      't2s_logins has a right on function t2s_shared.make_owner(pg_catalog.text)',
       't2s_shared holds extension vector',
       't2s_shared holds function t2s_shared.make_owner(pg_catalog.text)',
       'function make_owner belongs to t2s_maker, runs as its owner, search_path=pg_catalog, pg_temp, createrole_self_grant=',

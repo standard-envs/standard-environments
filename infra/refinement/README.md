@@ -49,15 +49,16 @@ each one, or, once that is agreed, pass it in `-v left_open=<name>,<name>`.
 
 It accepts two starting states only: a new database, or exactly what an earlier run made.
 `check_roles.sql` lists that state: what each role may do, every membership to and from it, who owns
-the database, its schemas and the function, every grant on them, and what the database holds outside
-people's own schemas. `public` must be empty. On any difference the script changes nothing and names
-each line that is unexpected or missing. Undo those lines and run it again. If roles with these names
-are left from something else, remove them all first. After its own changes it compares once more, and
-undoes them if anything differs.
+the database, its schemas and the function, every grant on them, any other right these roles were
+given, and what the database holds outside people's own schemas. `public` must be empty. Whatever a
+person's schema holds must belong to that person, with no right to it for anyone else. On any
+difference the script changes nothing and names each line that is unexpected or missing. Undo those
+lines and run it again. If roles with these names are left from something else, remove them all first.
+After its own changes it compares once more, and undoes them if anything differs.
 
-If the first run names something in `public`, or in the database itself, that nobody here made, Cloud
-SQL may have put it there. Don't remove it. Find out what it is and who may use it; if it is harmless,
-add its line to the expected state in `check_roles.sql` with a pull request, then run the script again.
+If the first run names something that nobody here made, in `public` or anywhere else, Cloud SQL may
+have put it there. Don't remove it. Find out what it is and who may use it; if it is harmless, add its
+line to the expected state in `check_roles.sql` with a pull request, then run the script again.
 
 A person's role, `t2s_<32 hex digits>`, is part of that state only if `t2s_maker` made it, which
 Postgres records itself, and only with the memberships and the schema that `make_owner` gives it.
