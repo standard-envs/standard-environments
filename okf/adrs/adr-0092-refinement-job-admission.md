@@ -369,10 +369,11 @@ another: every job's machine runs as the same Google account.
     The app logs in once before it keeps a connection. It looks a public name up once,
     refuses it unless every address is a public one, and connects to those addresses. A
     closed port, silence and a server that isn't Postgres get the same sentence, so that
-    saving a connection tells nobody which ports a machine has open. A server that answers
-    as Postgres gets a sentence of its own for no TLS, a certificate that does not fit, a
-    refused login, and being turned away before the password was checked. None holds the
-    server's words, the address or the login.
+    saving a connection tells nobody which ports a machine has open. A server whose TLS is
+    older than 1.2, or that wants Kerberos or OAuth and no password, shares it. No TLS, a
+    certificate that does not fit and a refused login have a sentence each. The one for a
+    login names every cause, since the driver does not say which it was and the server
+    writes in its own language. None holds the server's words, the address or the login.
 
     The password goes to the vault and never comes back to a page. It has to be typed again
     for every change, since one kept from before would go to whatever server the new address

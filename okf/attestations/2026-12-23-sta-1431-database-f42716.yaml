@@ -229,3 +229,10 @@
   status: pass
   method: "Read whole after the last edit. Decision 17, the route table and the count of ten routes against services/workflow_databases.py, refinement_jobs.admitted_run, routers/internal_refinement.py, the web relay and web/src/proxy.ts. Before the move onto STA-1441's decisions, a scratch Postgres with and without TLS, one whose access rules reject a login, and Tailscale's test control server gave the refusals decision 17 names; its code has not changed since. Decisions 1 to 16 were read, not checked against the code again."
   details: "STA-1431: decision 17, the team database a job opens itself; ten routes for nine."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1431-connection"
+  at: "2026-12-23T21:03:30.011224Z"
+  kind: reread
+  status: pass
+  method: "Read decision 17's paragraph on refusals after its last edit, against _sentence and _refusal in services/workflow_databases.py, and the count of ten routes against routers/internal_refinement.py. Scratch Postgres servers gave each refusal: a wrong login, password and database, both limits, no right, the access rules, a full server and one shutting down; three of these also in six other languages; Kerberos and OAuth; no TLS, four certificates and TLS 1.1; a closed port, silence, a web and a mail server. A server still starting was not tried. The rest of the note, which main has changed since 08:57 UTC, was not read again."
+  details: "STA-1431: decision 17, a refused login has one sentence that names every cause; old TLS and a server that wants no password share the closed port's."

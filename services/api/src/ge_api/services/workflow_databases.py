@@ -63,6 +63,9 @@ _ONE_NAME = re.compile(
 _CERTIFICATE = re.compile(
     r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.DOTALL
 )
+#: How libpq writes a server's own error: its severity, in the server's language, then
+#: a colon and two spaces. The driver gives no SQLSTATE for a login that failed.
+_REFUSED = re.compile(r" failed: [^\n:]+:  ")
 
 NOT_PUBLIC = (
     "This name does not lead to a public address. For a private machine, use its "
@@ -71,8 +74,9 @@ NOT_PUBLIC = (
 #: The same for a closed port, silence and a server that is no Postgres, so that saving
 #: a connection tells nobody which ports a machine has open.
 NO_ANSWER = (
-    "No Postgres server answered at this address and port. Check both, and that the "
-    "server is on and accepts connections."
+    "Couldn't connect to a Postgres server at this address and port. Check both, that "
+    "the server is on, accepts connections and takes a password for this login, and "
+    "that a public server offers TLS 1.2 or newer."
 )
 NO_TLS = (
     "This server does not offer TLS, so the password and your rows would cross the "
@@ -82,14 +86,12 @@ WRONG_CERTIFICATE = (
     "The server's certificate has expired, does not match its name, or is signed by a "
     "CA we don't know. Check the name, or add the server's CA certificate."
 )
+#: One sentence with every cause, since the driver does not say which it was.
 LOGIN_REFUSED = (
     "The server refused this login. Check the login, the password and the name of the "
-    "database."
-)
-#: What a full server, one still starting, or its access rules answer.
-TURNED_AWAY = (
-    "The server turned the connection away before it checked the password. It may be "
-    "full or still starting, or its access rules (pg_hba.conf) don't let this login in."
+    "database. If all three are right, the server may be full, starting or shutting "
+    "down, or may not let this login in: check its access rules (pg_hba.conf), its "
+    "connection limits and whether the login may open this database."
 )
 #: Only a developer's computer meets this: the deployed folder's path is short.
 FOLDER_TOO_LONG = (
@@ -463,17 +465,13 @@ async def _refusal(body: WorkflowDatabaseWrite, **way: str) -> str | None:
 
 
 def _sentence(exc: psycopg.Error) -> str:
-    """Our own words for what the driver reports. Those about TLS and the socket
-    are libpq's, in English in the pinned build; a server may write any language."""
+    """Our own words for what the driver reports, with every cause that can lead there.
+    Only libpq's words are read, which the pinned build has in English."""
     said = str(exc)
     if "server does not support SSL" in said:
         return NO_TLS
-    if "certificate verify failed" in said or "does not match host name" in said:
+    if "certificate verify failed" in said or "server certificate" in said:
         return WRONG_CERTIFICATE
     if "Unix-domain socket path" in said:
         return FOLDER_TOO_LONG
-    if exc.pgconn is not None and exc.pgconn.used_password:
-        return LOGIN_REFUSED
-    if "FATAL:" in said:
-        return TURNED_AWAY
-    return NO_ANSWER
+    return LOGIN_REFUSED if _REFUSED.search(said) else NO_ANSWER

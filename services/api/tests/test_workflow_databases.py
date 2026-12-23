@@ -76,25 +76,73 @@ WRONG_NAME = psycopg.OperationalError(
     f'{AT}server certificate for "db.example.test" does not match host name '
     '"db.example.com"'
 )
+NAMELESS = psycopg.OperationalError(
+    f"{AT}could not get server's host name from server certificate"
+)
 UNKNOWN_CA = psycopg.OperationalError(f"{AT}SSL error: certificate verify failed")
+OLD_TLS = psycopg.OperationalError(
+    f"{AT}SSL error: tlsv1 alert protocol version\nThis may indicate that the server "
+    "does not support any SSL protocol version between TLSv1.2 and TLSv1.3."
+)
+KERBEROS = psycopg.OperationalError(
+    f"{AT}GSSAPI continuation error: No credentials were supplied, or the credentials "
+    "were unavailable or inaccessible"
+)
+OAUTH = psycopg.OperationalError(
+    f"{AT}server requires OAuth authentication, but oauth_issuer and oauth_client_id "
+    "are not both set"
+)
 WRONG_LOGIN = psycopg.OperationalError(
-    f'{AT}FATAL:  password authentication failed for user "reader"',
-    pgconn=SimpleNamespace(used_password=True),  # type: ignore[arg-type]
+    f'{AT}FATAL:  password authentication failed for user "reader"'
 )
-#: The server's own access rules, read before it asks for a password.
-BARRED = psycopg.OperationalError(
-    f'{AT}FATAL:  pg_hba.conf rejects connection for host "198.51.100.4", '
-    'user "reader", database "evals", SSL encryption',
-    pgconn=SimpleNamespace(used_password=False),  # type: ignore[arg-type]
-)
+#: The words after AT when the server itself refused, and what its owner has to read.
+REFUSED = {
+    "wrong password": (
+        'FATAL:  password authentication failed for user "reader"',
+        "the password",
+    ),
+    "no such database": (
+        'FATAL:  database "evals" does not exist',
+        "the name of the database",
+    ),
+    "only reserved places left": (
+        "FATAL:  remaining connection slots are reserved for roles with the "
+        "SUPERUSER attribute",
+        "full",
+    ),
+    "shutting down": ("FATAL:  the database system is shutting down", "shutting down"),
+    "the login's own limit": (
+        'FATAL:  too many connections for role "reader"',
+        "connection limits",
+    ),
+    "no right to the database": (
+        'FATAL:  permission denied for database "evals"\n'
+        "DETAIL:  User does not have CONNECT privilege.",
+        "may open this database",
+    ),
+    "barred by its rules": (
+        'FATAL:  pg_hba.conf rejects connection for host "198.51.100.4", '
+        'user "reader", database "evals", SSL encryption',
+        "pg_hba.conf",
+    ),
+    "in Russian": (
+        'ВАЖНО:  база данных "evals" не существует',
+        "the name of the database",
+    ),
+    "in Chinese": ('致命错误:  数据库 "evals" 不存在', "the name of the database"),
+    "at the first of two addresses": (
+        "could not receive data from server: Connection refused\n"
+        "Multiple connection attempts failed. All failures were:\n"
+        "- host: 'db.example.com', port: '5432', hostaddr: '192.0.2.7': "
+        f'{AT}FATAL:  password authentication failed for user "reader"\n'
+        "- host: 'db.example.com', port: '5432', hostaddr: '192.0.2.8': "
+        f"{AT}could not receive data from server: Connection refused",
+        "the password",
+    ),
+}
 LONG_FOLDER = psycopg.OperationalError(
     'connection is bad: Unix-domain socket path "/a/b/.s.PGSQL.5432" is too long '
     "(maximum 103 bytes)"
-)
-#: The same from a server that writes German, once it was sent the password.
-WRONG_LOGIN_IN_GERMAN = psycopg.OperationalError(
-    f"{AT}FATAL-Fehler:  Passwort-Authentifizierung fehlgeschlagen",
-    pgconn=SimpleNamespace(used_password=True),  # type: ignore[arg-type]
 )
 
 
@@ -577,15 +625,28 @@ async def test_saving_tells_nobody_which_ports_a_machine_has_open(world):
     assert said == {workflow_databases.NO_ANSWER}
 
 
-async def test_a_postgres_server_that_refuses_says_which_part_to_fix(world):
-    """No TLS, a certificate that doesn't fit and a refused login are told apart, the
-    last also in another language; a right login that was barred isn't called wrong."""
+async def test_a_server_whose_tls_does_not_do_says_which_part_to_fix(world):
+    """None, a certificate that doesn't fit, and one version that is too old."""
     assert await _refusal(world, PLAIN) == workflow_databases.NO_TLS
-    for end in (WRONG_NAME, UNKNOWN_CA):
+    for end in (WRONG_NAME, NAMELESS, UNKNOWN_CA):
         assert await _refusal(world, end) == workflow_databases.WRONG_CERTIFICATE
-    for end in (WRONG_LOGIN, WRONG_LOGIN_IN_GERMAN):
-        assert await _refusal(world, end) == workflow_databases.LOGIN_REFUSED
-    assert await _refusal(world, BARRED) == workflow_databases.TURNED_AWAY
+    assert "TLS 1.2" in await _refusal(world, OLD_TLS)
+
+
+async def test_a_server_that_wants_no_password_is_not_called_silent(world):
+    """The driver gives up before the server refuses, so it reads like no answer."""
+    for end in (KERBEROS, OAUTH):
+        assert "takes a password for this login" in await _refusal(world, end)
+
+
+@pytest.mark.parametrize(("words", "cause"), REFUSED.values(), ids=REFUSED)
+async def test_a_login_the_server_refused_is_told_its_cause(world, words, cause):
+    """The driver doesn't say which cause it was, and the server may write any language,
+    so the one sentence names them all: no right part is called wrong."""
+    said = await _refusal(world, psycopg.OperationalError(AT + words))
+
+    assert said.startswith("The server refused this login.")
+    assert cause in said
 
 
 async def test_no_traceback_carries_the_drivers_words(world):
