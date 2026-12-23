@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { formatUsd } from "@/lib/utils";
 import type { RetainedMetrics } from "@/contracts";
 
 export type { RetainedMetrics } from "@/contracts";
@@ -26,6 +27,11 @@ function hasRecordedCost(cost: number | null, metrics?: RetainedMetrics | null):
   return cost !== null && (!metrics || metrics.recorded_cost_scope === "job" || (metrics.cost_usd_covered_trajectories === metrics.total_trajectories && !metrics.missing_trajectory_inventory));
 }
 
+/** Format recorded costs with enough precision to show positive sub-cent values. */
+function formatRecordedCost(cost: number): string {
+  return cost > 0 ? formatUsd(cost) : "$0.00";
+}
+
 /** Format a retained cost: an estimate prints bare like a recorded total, with optional coverage. */
 function formatRetainedCost(
   cost: number | null,
@@ -34,7 +40,7 @@ function formatRetainedCost(
   includeCoverage: boolean,
 ): string {
   if (hasRecordedCost(cost, metrics)) {
-    return `$${cost.toFixed(2)}`;
+    return formatRecordedCost(cost);
   }
   if (metrics?.estimated_cost_usd != null) {
     if (!includeCoverage) return `$${metrics.estimated_cost_usd.toFixed(4)}`;
@@ -92,7 +98,7 @@ export function retainedRunCostsLabel(runs: readonly RetainedRunCost[]): string 
   const partial = complete < runs.length;
   const sum = known.reduce((total, value) => total + value, 0);
   // Only a partial sum carries a qualifier; a recorded one says so.
-  return `$${sum.toFixed(estimated ? 4 : 2)}${!estimated && partial ? " recorded" : ""}${partial ? " · partial" : ""}`;
+  return `${estimated ? `$${sum.toFixed(4)}` : formatRecordedCost(sum)}${!estimated && partial ? " recorded" : ""}${partial ? " · partial" : ""}`;
 }
 
 /** Sum each job's usage once, preserving missing inventory and category coverage. */

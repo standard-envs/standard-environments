@@ -129,6 +129,18 @@ describe("header", () => {
     expect(screen.queryByText("Harbor context")).not.toBeInTheDocument();
   });
 
+  it("shows a sub-cent uploader estimate with retained precision", () => {
+    renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        costUsd: 0.0026,
+        costMeasurementSource: "uploader_estimate",
+        retainedMetrics: null,
+      }),
+    );
+    expect(screen.getByText("$0.0026")).toBeInTheDocument();
+    expect(screen.getByText("estimated")).toBeInTheDocument();
+  });
+
   it("hides the run duration when timings are off", () => {
     const { unmount } = renderViewer(fixtures.transcript, { showTimings: true });
     expect(screen.getByText("6.5s")).toBeInTheDocument();
