@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import * as identityStore from "@/lib/identity-store";
+import { formatViewerTimestamp } from "@/lib/utils";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 import { WorkflowRuns } from "./workflow-runs";
@@ -46,6 +47,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 it("groups runs by lane, newest first, and hides End run from someone the workflow is shared with", async () => {
@@ -88,6 +90,25 @@ it("shows a run's estimated cost and replaces it when a newer read arrives", asy
   act(() => emitChange([`trace_run:${open.run_id}`]));
   await waitFor(() => expect(within(row).queryByText(/estimated/)).not.toBeInTheDocument());
   expect(within(row).getByText(/1,200 tokens/)).toBeInTheDocument();
+});
+
+it("shows an open run's last event date and clock time and keeps ended rows relative", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-22T00:03:00Z"));
+  const open = run({ run_id: "r-open", name: "open-run", last_event_at: "2026-12-22T00:02:00Z" });
+  const ended = run({
+    run_id: "r-ended",
+    name: "ended-run",
+    last_event_at: "2026-12-22T00:02:00Z",
+    ended_at: "2026-12-22T00:02:30Z",
+  });
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([open, ended]);
+
+  renderList(false);
+  const openRow = await screen.findByRole("listitem", { name: "open-run" });
+  expect(openRow).toHaveTextContent(`· ${formatViewerTimestamp(open.last_event_at)}`);
+  const endedRow = within(openRow.parentElement!).getByRole("listitem", { name: "ended-run" });
+  expect(endedRow).toHaveTextContent("· 1m ago");
 });
 
 it("loads the next page on Show more and drops the button when that page is short", async () => {

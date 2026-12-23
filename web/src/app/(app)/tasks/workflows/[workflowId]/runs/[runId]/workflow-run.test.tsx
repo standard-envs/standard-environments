@@ -22,6 +22,7 @@ import {
   streamSubjects,
 } from "@/lib/live-events.test-support";
 import type { ModuleHostProps } from "@/modules/host";
+import { formatViewerTimestamp } from "@/lib/utils";
 
 import {
   pickDefaultSessionId,
@@ -72,6 +73,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 it("picks newest running lane by default, else first lead when all ended", () => {
@@ -158,6 +160,63 @@ it("renders running state, source_url link, structured steps, and updates URL", 
 
   const viewer = await screen.findByRole("status", { name: "transcript viewer" });
   expect(viewer).toHaveTextContent("running: think:hello world");
+});
+
+it("shows the date and clock time of an open run's last event instead of a relative age", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const lastEvent = "2026-12-22T00:02:00Z";
+  vi.setSystemTime(new Date(lastEvent));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json(makeRun({ last_event_at: lastEvent }))),
+  );
+  renderRun();
+  const header = await screen.findByText(/^2026-12-2[12] · 1 session/);
+  expect(header).toHaveTextContent(`updated ${formatViewerTimestamp(lastEvent)}`);
+  expect(header).not.toHaveTextContent(/just now|ago/);
+});
+
+it("keeps the ended time relative when a run has ended", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const endedAt = "2026-12-22T00:05:00Z";
+  vi.setSystemTime(new Date("2026-12-22T00:07:00Z"));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json(makeRun({ ended_at: endedAt }))),
+  );
+  renderRun();
+  expect(await screen.findByText(/^2026-12-2[12] · 1 session/)).toHaveTextContent(
+    "ended 2m ago",
+  );
+});
+
+it("shows each session's last event date and clock time in the sessions list", async () => {
+  const first = makeSession({
+    session_id: LEAD_SESSION_ID,
+    seat: "builder",
+    last_event_at: "2026-12-22T00:01:00Z",
+  });
+  const second = makeSession({
+    session_id: OTHER_SESSION_ID,
+    seat: "reviewer",
+    last_event_at: "2026-12-22T00:05:00Z",
+  });
+  const sse = openableSse();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) return sse.response;
+      return Response.json(makeRun({ sessions: [first, second] }));
+    }),
+  );
+  renderRun(LEAD_SESSION_ID);
+  const nav = await screen.findByRole("navigation", { name: "Sessions" });
+  expect(within(nav).getByRole("button", { name: /builder/ })).toHaveTextContent(
+    formatViewerTimestamp(first.last_event_at),
+  );
+  expect(within(nav).getByRole("button", { name: /reviewer/ })).toHaveTextContent(
+    formatViewerTimestamp(second.last_event_at),
+  );
 });
 
 it("shows the run's estimated cost in the header and leaves it out when unknown", async () => {

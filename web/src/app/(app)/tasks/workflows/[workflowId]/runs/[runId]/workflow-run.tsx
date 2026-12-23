@@ -23,7 +23,7 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatWorkflowGatewayCost, formatWorkflowRunCostParts } from "@/lib/retained-metrics";
-import { formatRelative, formatViewerDate } from "@/lib/utils";
+import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 
 /** Props for the client workflow run view. */
@@ -262,7 +262,7 @@ function WorkflowRunBody({
           {" · "}
           {run.data.ended_at
             ? `ended ${formatRelative(run.data.ended_at)}`
-            : `updated ${formatRelative(run.data.last_event_at)}`}
+            : `updated ${formatViewerTimestamp(run.data.last_event_at)}`}
         </span>
         {owned && run.data.ended_at === null ? (
           <EndRun
@@ -319,6 +319,8 @@ function WorkflowRunBody({
                       {session.cli}
                       {" · "}
                       {session.step_count === 1 ? "1 step" : `${session.step_count} steps`}
+                      {" · "}
+                      {formatViewerTimestamp(session.last_event_at)}
                     </span>
                   </button>
                 </li>
