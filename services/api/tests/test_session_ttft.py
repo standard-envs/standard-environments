@@ -194,6 +194,13 @@ def test_codex_times_each_call_from_its_input_to_its_first_output_item(tmp_path)
     assert _ttft(metrics) == (600.0, 760.0, 3, 3)
 
 
+def test_codex_rows_that_save_no_start_are_not_timed_by_their_end(tmp_path):
+    """Codex 0.147.0 saved only when each item ended, which is not its first token."""
+    data = Path(__file__).parents[3] / "packages/ge-core/tests/data"
+    session = (data / "codex_live/native.jsonl").read_bytes()
+    assert "ttft_p50_ms" not in _metrics(tmp_path, "codex", {f"agent/{CODEX}": session})
+
+
 def test_claude_times_only_calls_that_open_with_thinking(tmp_path):
     """Other calls record no first token, so they count as made but not as timed."""
     session = {f"agent/{CLAUDE}": _claude(500, None, 700)}

@@ -95,6 +95,10 @@ def _codex(data: bytes) -> Iterator[Call]:
             "custom_tool_call",
             "function_call",
         ):
+            # Review finding (use the row's `timestamp` when it has no `create_time`)
+            # does not hold: the row is written when the item ends, 15 s after its start
+            # in one committed 0.162.1 session. 0.147.0 saved no start; no board has it,
+            # and all 3,099 calls sampled from boards had one (2026-12-23).
             made = metric_number(
                 mapping(payload.get("internal_chat_message_metadata_passthrough")).get(
                     "create_time"
