@@ -154,11 +154,21 @@ revision, so a newer migration on hosted `main` can wait for its own release.
 For a pair, the `task=database-migration` Deployment records `public_commit`,
 `private_commit`, `release_id` and the control-plane image's comma-joined
 effective heads (`alembic_head`). The job stages both chains with
-`.hosted/scripts/assemble_migrations.py` and removes `.hosted` under `always()`.
+`.hosted/scripts/assemble_migrations.py`, sets up `.nvmrc`'s Node release,
+stages combined Zero sources with `.hosted/scripts/assemble_web_zero.py`
+(`--profile production`), removes the staged core copy of `publication.json`,
+installs Zero's locked non-dev dependencies without lifecycle scripts
+(`npm ci --omit=dev --ignore-scripts --no-audit --no-fund`), runs
+`npm run publication`, copies the generated file to
+`services/zero/publication.json`, and removes `.hosted` under `always()`.
+Zero publication assembly runs before Cloud SQL Auth Proxy setup, GCP
+authentication, and database access, so any assembly, install, or generation
+failure stops the job before the database is touched.
 If the selected scripts lack a hosted revision already in the database,
 Alembic stops at `Can't locate revision` before applying migrations. The
 Deployment is open by then, so the failure holds releases until a later
-migration succeeds. Without a pair the workflow uses public scripts.
+migration succeeds. Without a pair the workflow skips Node setup and both
+assembly steps, using public's committed scripts and `services/zero/publication.json`.
 
 The job installs the locked API environment before assembly. It exchanges
 GitHub's OIDC token for the dedicated Cloud SQL migrator identity, starts

@@ -359,6 +359,31 @@ jobs:
           rm -rf -- services/api/migrations
           cp -a "$staged/services/api/migrations" services/api/migrations
 
+      - name: Set up Node for combined Zero publication
+        if: needs.pending.outputs.hosted_commit != ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: services/zero/package-lock.json
+
+      - name: Assemble combined Zero publication
+        if: needs.pending.outputs.hosted_commit != ''
+        run: |
+          set -euo pipefail
+          staged="$RUNNER_TEMP/assembled-zero"
+          rm -rf -- "$staged"
+          PYTHONPATH=".hosted:${PYTHONPATH:-}" uv run --no-sync python -m scripts.assemble_web_zero \
+            "$staged" --profile production --core-dir "$GITHUB_WORKSPACE" \
+            --core-sha "$MIGRATION_SHA" --private-commit "$HOSTED_MIGRATION_SHA"
+          rm -f -- "$staged/services/zero/publication.json"
+          (
+            cd "$staged/services/zero"
+            npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+            npm run publication
+          )
+          cp "$staged/services/zero/publication.json" services/zero/publication.json
+
       - name: Install the pinned Cloud SQL Auth Proxy
         env:
           PROXY_SHA256: 091a9a12eddab6c028b6c563a4f2dacd067e8f7689c25a3fb4afce397e1f0c60

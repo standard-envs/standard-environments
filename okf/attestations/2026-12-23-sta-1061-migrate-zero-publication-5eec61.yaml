@@ -1,0 +1,7 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent9/sta-1061-migrate-zero-publication"
+  at: "2026-12-23T04:52:36.454074Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/approved-database-migrations.md lines 150-185 against .github/workflows/migrate-database.yml lines 350-390; rest of runbook not re-verified."
+  details: "Documented paired Migrate Zero publication assembly using .nvmrc Node, assemble_web_zero.py (--profile production), npm ci --omit=dev --ignore-scripts --no-audit --no-fund, and npm run publication before DB access; public-only runs skip both steps."
