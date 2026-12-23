@@ -113,6 +113,7 @@ attempt and `in_flight_charges` prices its running time; the balance moves only 
   decision 3 accepts, and the repo's Code rule 14 adds no refusal the principal did not ask
   for. A group admitted with credit left runs every child and may take the balance below zero.
 - **Gating in the worker at dequeue.** The person who asked would hear minutes later.
+- **For sandboxes.** Sandboxes lock the row and hold their time, see [ADR-0090](adr-0090-sandboxes.md).
 
 ## Consequences
 

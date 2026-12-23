@@ -11,6 +11,7 @@ sources:
   - "web/src/app/(app)/tasks/tasks-sections.ts"
 related:
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  - "okf/adrs/adr-0046-prepaid-launch-gate.md"
   - "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
   - "okf/adrs/adr-0083-combined-hosted-release.md"
 links:
@@ -120,6 +121,17 @@ figure after one minute and be set again while a charge runs, including while th
 is stopped. It stops once the sandbox ends. The timer reads no server state. The charges
 page retains its existing refresh behavior. [ADR-0020](adr-0020-accounts-see-charges-not-cost.md)
 defines the sandbox information sent to an authorized viewer.
+
+### Paid time and the balance
+
+For an organization that pays from a prepaid balance, a sandbox's expiry stays inside what the balance covers. A launch
+and `ttl` count the charges running now and the time already promised to the organization's other running sandboxes, and
+are refused past that. The sum is made while the organization's balance row is locked, so two requests cannot both spend
+the same credit.
+
+[ADR-0046](adr-0046-prepaid-launch-gate.md) takes neither step for evaluations. A sandbox differs: it is one machine
+with a known hourly price and a chosen expiry, so what it may spend is known when it starts. The hold covers sandboxes
+only: other work can still spend the balance first, and accepted work may still take it below zero.
 
 ### Release placement
 
