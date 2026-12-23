@@ -487,6 +487,16 @@ async def test_pause_allows_fresh_mint_after_old_keys_expire(
 
 
 OWNER_MODEL = "openrouter/inclusionai/ling-3.0-flash"
+#: A Codex sign-in's binding, where it differs from a gateway key's.
+LOGIN = {
+    "provider": "openai",
+    "kind": "oauth_subscription",
+    "route": "login",
+    "protocol": "responses",
+    "harness": "codex",
+    "version": "0.178.0",
+    "model": "gpt-6-luna",
+}
 SELF_HOSTED = ("self-hosted/qwen2.5-7b-instruct", "sh-0a1b2c3d-qwen2.5-7b-instruct")
 
 
@@ -589,6 +599,8 @@ class Launch(Attempt):
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Leave credential resolution and activation real and isolate external I/O."""
         super().__init__(monkeypatch)
+        #: The saved keys the sign-in refresh asked for.
+        self.looked_up: set[UUID] = set()
         #: What the release catalog recorded for a picked version.
         self.artifact: dict[str, Any] | None = None
         self.job.kind = "harbor_run"
@@ -669,7 +681,10 @@ class Launch(Attempt):
         if kind is JobTeamSeat:
             return self.seats
         if kind is UserCredential:
-            return self.keys
+            self.looked_up = set(
+                next(iter(statement.whereclause.get_children())).right.value
+            )
+            return [key for key in self.keys if key.credential_id in self.looked_up]
         return super().rows(statement)
 
     def credential(self, statement: Any) -> Any:
@@ -806,24 +821,40 @@ def _seat_rows(attempt: Launch, *names: str) -> None:
     ]
 
 
-@pytest.mark.parametrize("mixed", [False, True], ids=["owner only", "mixed"])
+@pytest.mark.parametrize(
+    "user, source",
+    [
+        (None, CredentialSource.OWNER_KEYS),
+        ("key", CredentialSource.BYO_API_KEY),
+        ("login", CredentialSource.BYO_OAUTH),
+    ],
+    ids=["owner only", "with a key", "with a sign-in"],
+)
 async def test_a_launch_delivers_owner_paid_seats_and_names_who_pays(
-    monkeypatch: pytest.MonkeyPatch, mixed: bool
+    monkeypatch: pytest.MonkeyPatch, user: str | None, source: CredentialSource
 ) -> None:
-    """The job is the owner's only when they pay for every model seat; one saved key
-    makes it the user's, and that key alone joins the secrets the log hides."""
+    """The job is the owner's only when they pay for every model seat. A user's seat
+    beside them is looked up for refresh and hidden from the log, and only it is."""
     attempt = Launch(monkeypatch)
     user_seats, user_routes = attempt.grants[:1], attempt.routes[:1]
     _only_owner_paid(attempt)
-    if mixed:
+    if user == "key":
         attempt.grants += user_seats
         attempt.routes += user_routes
     _seat_rows(attempt, "hosted", "local")
+    if user == "login":
+        binding = {**(user_seats[0].binding or {}), **LOGIN}
+        attempt.seat(1, "a", binding)
+        attempt.keys = attempt.keys[-1:]
+        members = attempt.lineup.effective_team["members"]
+        members.append({"name": "a", "cli": "codex", "model": LOGIN["model"]})
+    refresh = AsyncMock(return_value={})
+    monkeypatch.setattr("ge_worker.service.refresh_due_sign_ins", refresh)
     with pytest.raises(store.StaleRun, match="submitted"):
         await attempt.launch()
     spec = attempt.runner.submit.await_args.args[0]
     seats = spec.team_roles.seats
-    assert set(seats) == {"hosted", "local"} | ({"a"} if mixed else set())
+    assert set(seats) == {"hosted", "local"} | ({"a"} if user else set())
     for name, model in (("hosted", OWNER_MODEL), ("local", SELF_HOSTED[0])):
         seat = seats[name]
         assert seat.credential is None
@@ -832,10 +863,11 @@ async def test_a_launch_delivers_owner_paid_seats_and_names_who_pays(
             == f"sk-{uuid5(attempt.job.job_id, 'seat/' + name)}"
         )
         assert seat.binding.allowed_model == model.partition("/")[2]
-    source = CredentialSource.BYO_API_KEY if mixed else CredentialSource.OWNER_KEYS
     assert spec.credential_source is attempt.job.credential_source is source
     injected = attempt.service._capture_log_redaction_context.await_args.args[-1]
-    assert injected == ({UUID(int=1)} if mixed else set())
+    assert injected == attempt.looked_up == ({UUID(int=1)} if user else set())
+    refreshed = [call.args[2] for call in refresh.await_args_list]
+    assert refreshed == ([{UUID(int=1): "alice"}] if user == "login" else [])
 
 
 async def test_openai_gateway_seat_keeps_client_model_and_lane_root(
