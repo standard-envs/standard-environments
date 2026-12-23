@@ -33,3 +33,17 @@
   status: pass
   method: "Read only the paragraph on the refinement routes that skip AuthKit against web/src/proxy.ts, proxy-matcher.ts and the relay. The rest was not re-read."
   details: "Lists the two notice routes among the eight that skip AuthKit."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1390-change-notices"
+  at: "2026-12-23T05:55:22.247960Z"
+  kind: reread
+  status: pass
+  method: "Read whole after the move onto the pull request token (STA-1381, #4480). Decisions 5, 8 and 13 against internal_refinement.py, tell_of_changes, tell_of_job_changes and notify_refinement, the web relay, proxy-matcher.ts and proxy.ts. The rest was read, not checked against the code again."
+  details: "STA-1390 adds two notice routes, for the service and for a running job, that make open pages read again, as decision 13. Eight routes in all."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1390-change-notices"
+  at: "2026-12-23T05:55:23.831230Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement service's control row after the move onto the pull request token (#4480), its sentences on the routes and the notices against internal_refinement.py, tell_of_job_changes, the web relay and proxy.ts. The rest was not re-read."
+  details: "Eight routes with no session face the internet; the two new ones return nothing, and a job's reach only what it was admitted for."
