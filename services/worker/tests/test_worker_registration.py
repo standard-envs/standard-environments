@@ -158,13 +158,14 @@ def test_identity_replacement_takes_the_built_in_slots():
 
 
 def test_omitted_usage_delivery_keeps_today_recovery_order():
-    """None leaves remote_lanes bound to the unmodified service method."""
+    """None adds no usage step and leaves remote_lanes the service's own method."""
     service = Mock()
     steps = dict(
         JobActivities(
             service, Mock(), TemporalSettings(), host_queue=None
         )._reconcile_steps()
     )
+    assert _between(list(steps), "activity_counts", "remote_lanes") == []
     assert steps["remote_lanes"] is service.reconcile_remote_lanes
 
 

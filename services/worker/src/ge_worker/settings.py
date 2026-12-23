@@ -198,11 +198,6 @@ class WorkerSettings(BaseSettings):
         return value or None
 
     @property
-    def stripe_usage_enabled(self) -> bool:
-        """Enable delivery and its reconcile wake only with a key and meter name."""
-        return bool(self.stripe_meter_secret_key and self.stripe_meter_event_name)
-
-    @property
     def gateway_calls_retention_days(self) -> int | None:
         """Call-record retention from the file the bucket's lifecycle rule reads, so
         no environment value can set a second one."""
