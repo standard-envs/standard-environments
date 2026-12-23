@@ -254,9 +254,8 @@ async def test_stored_run_group_routes_hide_skill_overlay_from_non_owners(
     )
 
     detail_session = AsyncMock()
-    detail_session.execute = AsyncMock(
-        return_value=_Result([(group, stored, NOW, True)])
-    )
+    detail_session.execute = AsyncMock(return_value=_Result([(group, stored, NOW)]))
+    detail_session.scalars = AsyncMock(return_value=[group])
     detail_read = await summaries.read_stored_run_group(
         detail_session, group.group_id, principal
     )

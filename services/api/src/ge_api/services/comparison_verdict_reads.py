@@ -3,7 +3,6 @@ group they read, since each row's Holm-adjusted p carries its siblings'."""
 
 from __future__ import annotations
 
-import functools
 import math
 from collections.abc import Iterable, Sequence
 from typing import Any
@@ -16,10 +15,7 @@ from ge_api.db.tables import ComparisonOrigin, ComparisonVerdict, RunGroup
 from ge_api.schemas import ComparisonVerdictRead
 from ge_api.services.analyze_statistics import gap_error, match_holm, paired_p
 from ge_api.services.metric_registry import VERDICT_MEASURES
-from ge_api.services.run_group_visibility import (
-    BoundViewer,
-    group_trial_data_readable_to,
-)
+from ge_api.services.run_group_visibility import open_groups
 from ge_api.services.run_groups import RunGroupNotFound, evidence_readable_group_ids
 from ge_core.ports.identity import Principal
 
@@ -71,16 +67,6 @@ def _read(row: ComparisonVerdict) -> ComparisonVerdictRead:
     )
 
 
-@functools.cache
-def _open_groups_statement(*, admin: bool) -> sa.Select[tuple[RunGroup]]:
-    """The groups whose every trial a viewer of this kind may open, built once as
-    `_shared_grants_statement` is, the viewer and the groups bound on each call."""
-    return sa.select(RunGroup).where(
-        RunGroup.group_id.in_(sa.bindparam("group_ids", type_=sa.Uuid, expanding=True)),
-        group_trial_data_readable_to(BoundViewer(is_admin=admin)),
-    )
-
-
 async def _readable(
     session: AsyncSession, principal: Principal, rows: Sequence[ComparisonVerdict]
 ) -> set[tuple[UUID, str]]:
@@ -89,11 +75,8 @@ async def _readable(
     if not rows:
         return set()
     wanted = {group for row in rows for group in (row.group_id, row.baseline_group_id)}
-    groups = await session.scalars(
-        _open_groups_statement(admin=principal.is_admin),
-        {"viewer_id": principal.user_id, "group_ids": sorted(wanted)},
-    )
-    read = await evidence_readable_group_ids(session, list(groups), principal)
+    groups = await open_groups(session, wanted, principal)
+    read = await evidence_readable_group_ids(session, groups, principal)
     hidden = {
         (row.comparison_id, row.measure)
         for row in rows

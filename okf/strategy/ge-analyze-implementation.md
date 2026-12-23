@@ -234,12 +234,13 @@ same measure, so with two siblings a readable row's `p_holm` can be exactly twic
 every lane a comparison's rows on one measure therefore show only to a reader of every run group in
 that comparison, the baseline and each sibling (`evidence_readable_group_ids`, benchmark shares
 included), who also opens every contributing trial and trial-less job of those groups
-(`group_trial_data_readable_to`). One unreadable sibling or one owner-only trial withholds every row
+(`open_groups`). One unreadable sibling or one owner-only trial withholds every row
 of that measure, its readable siblings' rows included. The same check (`_readable` in
 `comparison_verdict_reads.py`) filters an issue's `measured` rows and the rows `issue_context` stages
 for an analysis, since both read through `_by_origin`. With no verdict row it asks the database
 nothing, and otherwise it reuses one statement per kind of viewer, operator or not, with the reader
-and the groups bound on each read (`_open_groups_statement`, STA-1242). Issue state is not withheld: it still moves on
+and the groups bound on each read (`open_groups`, the check a group's detail and lineage ask too; STA-1242,
+STA-954). Issue state is not withheld: it still moves on
 every sibling's mean reward, an unreadable sibling's included (the table above). The runs table also skips this
 route for a group whose trial data is withheld. The runs table, Analyze's saved comparison, and Task QA's proposal and
 evaluation cards read this route. An issue carries its own rows as `measured` on `GET

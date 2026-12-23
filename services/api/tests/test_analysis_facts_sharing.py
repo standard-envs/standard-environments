@@ -38,6 +38,7 @@ from ge_api.services.run_group_visibility import (
     _shared_grants_statement,
     _trialless_jobs,
     group_trial_data_readable_to,
+    open_groups,
     shared_analysis_grants,
     shared_analysis_grants_query,
     trial_data_visible_to_group_list,
@@ -653,7 +654,7 @@ async def test_untargeted_group_visibility_consumers_keep_join_arm_without_offse
         scalars=AsyncMock(return_value=[]),
     )
     asked = cast(Any, session)
-    assert await trial_data_visible_to_group_list(asked, group, principal=contrib)
+    assert await trial_data_visible_to_group_list(asked, group)
     assert await _hidden_shared_group_ids(asked, (group,)) == set()
     assert await _hidden_job_group_ids(asked, [group.group_id], contrib) == set()
     for captured, has_trials in (
@@ -674,12 +675,13 @@ async def test_untargeted_group_visibility_consumers_keep_join_arm_without_offse
 async def test_stored_group_reads_probe_each_contributing_trial(
     role: Role, read: str
 ) -> None:
-    """`GET /run-groups` and `GET /run-groups/{id}` ask the per-viewer trial-data check
-    through the `OFFSET 0` probe, so Postgres reads each contributing trial by key."""
+    """`GET /run-groups`, and `open_groups` behind `GET /run-groups/{id}`, ask the
+    trial-data check through the `OFFSET 0` probe, reading each trial by key."""
     principal = Principal(user_id="viewer", role=role)
     session = SimpleNamespace(
         execute=AsyncMock(return_value=MagicMock(all=MagicMock(return_value=[]))),
         scalar=AsyncMock(return_value=0),
+        scalars=AsyncMock(return_value=[]),
     )
 
     if read == "list":
@@ -691,11 +693,15 @@ async def test_stored_group_reads_probe_each_contributing_trial(
             limit=50,
             offset=100,
         ) == ([], 0)
+        statement = session.execute.await_args.args[0]
     else:
         with pytest.raises(RunGroupNotFound):
             await read_stored_run_group(cast(Any, session), uuid4(), principal)
+        assert await open_groups(cast(Any, session), [uuid4()], principal) == []
+        kept, values = session.scalars.await_args.args
+        statement = kept.params(values)
 
-    bound_sql, lint_warnings = _compile_linted(session.execute.await_args.args[0])
+    bound_sql, lint_warnings = _compile_linted(statement)
     assert lint_warnings == []
     _alias, _inner_from, inner_where = _extract_evidence_probe(bound_sql)
     _job_alias, _job_from, job_where = _extract_job_probe(bound_sql)

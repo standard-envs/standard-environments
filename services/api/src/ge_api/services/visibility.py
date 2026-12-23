@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from typing import Any, cast
 from uuid import UUID
 
@@ -85,7 +85,7 @@ def job_evidence_allowed(principal: QueryViewer | None) -> sa.ColumnElement[bool
     )
 
 
-def job_owned(principal: Principal) -> sa.ColumnElement[bool]:
+def job_owned(principal: QueryViewer) -> sa.ColumnElement[bool]:
     """`runs.viewer_owns` as a filter: the caller's own runs, and for an admin every
     run that is not private skill evidence."""
     if principal.is_admin:
@@ -305,10 +305,13 @@ def campaign_job(
 
 
 def job_detail_granted_to(
-    principal: Principal, job_ids: Collection[UUID], *, board: bool
+    principal: QueryViewer,
+    job_ids: Collection[UUID] | sa.Select[Any],
+    *,
+    board: bool,
 ) -> sa.ColumnElement[bool]:
     """Grant job detail beyond ownership, including board jobs when requested."""
-    candidates = tuple(job_ids)
+    candidates = job_ids if isinstance(job_ids, sa.Select) else tuple(job_ids)
     grants = [
         shared_job(principal, JobSubmission.job_id, candidate_job_ids=candidates),
         organization_run(principal, JobSubmission.job_id, candidate_job_ids=candidates),
@@ -319,7 +322,10 @@ def job_detail_granted_to(
 
 
 def job_readable_to(
-    principal: Principal, job_ids: Collection[UUID], *, board: bool
+    principal: QueryViewer,
+    job_ids: Collection[UUID] | sa.Select[Any],
+    *,
+    board: bool,
 ) -> sa.ColumnElement[bool]:
     """Authorize job detail by ownership, share, organization or campaign board."""
     return sa.or_(
@@ -328,28 +334,52 @@ def job_readable_to(
     )
 
 
-async def workbench_targets(
-    session: AsyncSession, principal: Principal, task_ids: set[UUID], job_ids: set[UUID]
-) -> WorkbenchTargets:
-    """Check exact task and job targets in one batch after authorizing the response."""
+def _targets_query(viewer: QueryViewer, tasks: bool, jobs: bool) -> sa.Select[Any]:
+    """The tasks in `task_ids` and the runs in `job_ids`, each asked for only when its
+    flag is set, whose workbench *viewer* may open."""
+    # Local: run_group_visibility imports this module.
+    from ge_api.services.run_group_visibility import bound_ids
+
     queries = []
-    if task_ids:
+    if tasks:
         queries.append(
-            sa.select(sa.cast(sa.null(), sa.Uuid()), Task.task_id).where(
-                Task.task_id.in_(task_ids), visible_to(principal)
-            )
+            sa.select(
+                sa.cast(sa.null(), sa.Uuid()).label("job_id"), Task.task_id
+            ).where(Task.task_id == sa.any_(bound_ids("task_ids")), visible_to(viewer))
         )
-    if job_ids:
+    if jobs:
+        asked = sa.select(sa.func.unnest(bound_ids("job_ids")).label("job_id")).cte()
         queries.append(
             sa.select(JobSubmission.job_id, Task.task_id)
             .join(Task, Task.task_id == JobSubmission.task_id)
             .where(
-                JobSubmission.job_id.in_(job_ids),
-                visible_to(principal),
-                job_readable_to(principal, job_ids, board=True),
+                JobSubmission.job_id == sa.any_(bound_ids("job_ids")),
+                visible_to(viewer),
+                job_readable_to(viewer, sa.select(asked.c.job_id), board=True),
             )
         )
-    rows = (await session.execute(sa.union_all(*queries))).all() if queries else ()
+    return sa.select(sa.union_all(*queries).subquery())
+
+
+async def workbench_targets(
+    session: AsyncSession, principal: Principal, task_ids: set[UUID], job_ids: set[UUID]
+) -> WorkbenchTargets:
+    """Check exact task and job targets in one batch after authorizing the response."""
+    # Local: run_group_visibility imports this module.
+    from ge_api.services.run_group_visibility import BoundViewer, viewer_statement
+
+    rows: Sequence[Any] = ()
+    if task_ids or job_ids:
+        viewer = BoundViewer(is_admin=principal.is_admin)
+        found = await session.execute(
+            viewer_statement(_targets_query, viewer, bool(task_ids), bool(job_ids)),
+            {
+                "viewer_id": principal.user_id,
+                "task_ids": sorted(task_ids),
+                "job_ids": sorted(job_ids),
+            },
+        )
+        rows = found.all()
     return WorkbenchTargets(
         tasks=[task for job, task in rows if job is None],
         jobs={job: task for job, task in rows if job is not None},

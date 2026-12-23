@@ -11,22 +11,19 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from ge_api.analysis_targets import MeasuredVerdict
-from ge_api.db.tables import ComparisonVerdict, RunGroup
+from ge_api.db.tables import ComparisonVerdict
 from ge_api.schemas import ComparisonVerdictRead
 from ge_api.services.analyze_statistics import gap_error, pair
 from ge_api.services.comparison_verdict_reads import (
-    _open_groups_statement,
     _paired,
     _read,
     _readable,
 )
 from ge_api.services.comparison_verdicts import _means, _scored, verdict_rows
 from ge_api.services.metric_registry import VERDICT_MEASURES, VerdictMeasure
-from ge_api.services.run_group_visibility import group_trial_data_readable_to
 from ge_core.ports.identity import Principal, Role
 
 BASE, EDIT, THIRD = uuid4(), uuid4(), uuid4()
@@ -325,42 +322,6 @@ def _verdict_rows(*groups: UUID) -> Any:
         )
         for group in groups
     ]
-
-
-def _verdict_sql(statement: Any) -> str:
-    """The statement as PostgreSQL gets it, with every value written in."""
-    return str(
-        statement.compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-        )
-    )
-
-
-async def test_verdict_access_check_is_reused_and_equals_a_fresh_one() -> None:
-    """Viewers of one kind run one statement, and each sends the SQL built for that
-    viewer and those groups alone, whatever ran before it."""
-    _open_groups_statement.cache_clear()
-    viewers = [
-        Principal(user_id=f"{role}-{name}", role=role)
-        for role in Role
-        for name in ("one", "two")
-    ]
-    sent: dict[bool, set[int]] = {True: set(), False: set()}
-    for viewer in viewers:
-        session = AsyncMock(scalars=AsyncMock(return_value=[]))
-        assert await _readable(session, viewer, _verdict_rows(EDIT)) == set()
-
-        sent_now = session.scalars.await_args_list[0].args
-        assert len(sent_now) == 2, "the viewer and the groups are bound per call"
-        statement, values = sent_now
-        fresh = sa.select(RunGroup).where(
-            RunGroup.group_id.in_(values["group_ids"]),
-            group_trial_data_readable_to(viewer),
-        )
-        assert set(values["group_ids"]) == {BASE, EDIT}
-        assert _verdict_sql(statement.params(values)) == _verdict_sql(fresh)
-        sent[viewer.is_admin].add(id(statement))
-    assert [len(ids) for ids in sent.values()] == [1, 1]
 
 
 async def test_no_verdict_rows_ask_the_database_nothing() -> None:

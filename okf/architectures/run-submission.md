@@ -4344,27 +4344,35 @@ candidate-anchored `_shared_job_ids` CTE (`shared_report_jobs`) shared with the 
 in one statement (`group_trial_data_readable_to` without `probe_each_trial`,
 `_hidden_job_group_ids`, `trial_data_visible_to_group_list`, and `_hidden_shared_group_ids`
 retain the join arms). `GET /run-groups`
-(`list_run_groups`) and `GET /run-groups/{id}` (`read_stored_run_group`) ask
-`group_trial_data_readable_to` with `probe_each_trial=True`, the same predicates and purge
-filter read through that probe: the list asks it for every group up to the page's end, the
-ones its offset skips too, and on a 16,824-trial fixture the join arm read about 16,000
-trials for each one (STA-1297, 2026-12-22). `_evidence_readable_groups`, the cohort and the
-verdict check keep the join arm. The group branch of `shared_analysis_grants` pairs that
+(`list_run_groups`) asks `group_trial_data_readable_to` with `probe_each_trial=True`, the same
+predicates and purge filter read through that probe: it asks it for every group up to the page's
+end, the ones its offset skips too, and on a 16,824-trial fixture the join arm read about 16,000
+trials for each one (STA-1297, 2026-12-22). `_evidence_readable_groups` and the cohort keep the
+join arm. `GET /run-groups/{id}` (`read_stored_run_group`), the execution lineage
+(`list_run_group_attempt_execution_history`) and the verdict check (`_readable` in
+`comparison_verdict_reads.py`) ask `open_groups` instead (STA-954, 2026-12-23): one statement for
+any number of groups, purge filter included, which reads those groups' trials and trial-less jobs
+once and works out sharing and organization access for their jobs alone. The lineage's check
+before it worked out every job shared with the reader. An id `open_groups` leaves out is refused:
+detail and verdicts withhold the values, and the lineage answers no rows and a total of 0. A group
+with no run, or with a run whose job row is gone, is open to its submitter alone, since a check that
+only looks for something hidden finds nothing there. The group branch of `shared_analysis_grants` pairs that
 evidence check with `shared_group` (alongside the `analyses.owner_only IS FALSE` and named-job
 branches in the same statement) to gate
 reports published over a group, where an unreadable input fails the group branch for
 non-submitters while a purge alone does not (2026-11-28, probe 2026-12-14, unified CTE 2026-12-23).
-That statement and the verdict check's (`_open_groups_statement` in `comparison_verdict_reads.py`)
-are each built once per process and shape, and reused (STA-1242, 2026-12-23): `_shared_grants_statement`
-is keyed on whether the viewer is an operator and whether there are group ids and job ids, the
-verdict one on operator alone. Both are built for a `BoundViewer`, which carries no account, and
-each read binds its own `viewer_id` and id arrays, so no reader's values stay in the process. A new
-input that changes either statement's SQL must join its key. The reason is garbage, not database
+That statement is built once per process and shape, and reused (STA-1242, 2026-12-23):
+`_shared_grants_statement` is keyed on whether the viewer is an operator and whether there are
+group ids and job ids. It is built for a `BoundViewer`, which carries no account, and each read
+binds its own `viewer_id` and id arrays, so no reader's values stay in the process. A new input
+that changes the statement's SQL must join its key. The reason is garbage, not database
 time: one build of the sharing statement for a non-operator left about 31,000 objects only the
 garbage collector frees (local measurement), and full collections of 697 to 786 ms fell inside 6 of
 7 measured history reads. `viewer_statement` beside `BoundViewer` keeps any other statement the
 same way, keyed on its builder, the kind of viewer and flags; the trial access check and the Run
-scores freshness check use it (STA-868, 2026-12-23). The Runs list reads
+scores freshness check use it (STA-868, 2026-12-23), and so do `open_groups` and the workbench links
+beside detail and lineage (`workbench_targets`, one statement for tasks, one for runs and one for
+both; STA-954, 2026-12-23). The Runs list reads
 this one shared Zero row for every reader, and for the submitter lays a REST read over their
 own withheld rows (STA-1516, 2026-12-23; both benchmark kinds, every lane).
 `useViewerRunGroups` (`web/src/data/run-groups-hooks.ts`) asks `GET /run-groups` with one
