@@ -370,7 +370,7 @@ class WorkflowRunEvent(Base):
     #: The SE key that sent it; NULL for the owner signed in.
     se_key_prefix: Mapped[str | None] = mapped_column(sa.Text)
     attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
-    #: NULL is due now; the owner's events still to send share one wait.
+    #: NULL is new: due now, and no call has known of it. The others share one wait.
     next_attempt_at: Mapped[datetime | None] = mapped_column(Timestamp)
     last_error: Mapped[str | None] = mapped_column(sa.Text)
     delivered_at: Mapped[datetime | None] = mapped_column(Timestamp)

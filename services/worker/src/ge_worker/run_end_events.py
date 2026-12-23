@@ -107,26 +107,43 @@ def worker_identity(core_settings: Any, audience: str) -> Callable[[], Awaitable
     """Google's identity token of the Batch worker account for *audience*, naming its
     email. The ambient account is the API's, whose events the service refuses."""
     credentials: Any = None
+    one_at_a_time = asyncio.Lock()
 
     async def token() -> str:
-        """The token held, or a new one once it runs out."""
+        """The token held, or a new one once it runs out; owners' calls that need one
+        together share it."""
         nonlocal credentials
         from google.auth.impersonated_credentials import IDTokenCredentials
         from google.auth.transport.requests import Request
 
         from ge_core.adapters.factory import gcp_worker_credentials
 
-        if credentials is None:
-            credentials = IDTokenCredentials(
-                await gcp_worker_credentials(core_settings),
-                target_audience=audience,
-                include_email=True,
-            )
-        if not credentials.valid:
-            await asyncio.to_thread(credentials.refresh, Request())
-        return str(credentials.token)
+        async with one_at_a_time:
+            if credentials is None:
+                credentials = IDTokenCredentials(
+                    await gcp_worker_credentials(core_settings),
+                    target_audience=audience,
+                    include_email=True,
+                )
+            if not credentials.valid:
+                await asyncio.to_thread(credentials.refresh, Request())
+            return str(credentials.token)
 
     return token
+
+
+def _others(owner_id: str, which: sa.ColumnElement[bool]) -> sa.Update:
+    """An update of the owner's events still to send that *which* picks."""
+    return (
+        sa.update(WorkflowRunEvent)
+        .where(
+            WorkflowRunEvent.workflow_id == TraceFolder.folder_id,
+            TraceFolder.owner_id == owner_id,
+            _TO_SEND,
+            which,
+        )
+        .execution_options(synchronize_session=False)
+    )
 
 
 class RunEndEvents:
@@ -143,9 +160,9 @@ class RunEndEvents:
         self._sessions = sessions
         self._send = send
         self._clock = clock
-        #: Failures in a row by owner, from 0 in a new worker (ADR-0093 decision 7). Not
-        #: the row's `attempts`, which count the early tries that new events cause too.
-        self._failures: dict[str, int] = {}
+        #: Failures in a row by owner, from 0 in a new worker (ADR-0093 decision 7), and
+        #: the end of the wait they led to. The row's `attempts` count early tries too.
+        self._failures: dict[str, tuple[int, datetime]] = {}
         self._sending: dict[str, asyncio.Task[None]] = {}
 
     async def run(self, stop: asyncio.Event) -> None:
@@ -177,14 +194,20 @@ class RunEndEvents:
         """Start on every owner with an event due and none being sent; the seconds to
         the next one's time, None when nothing waits for a time."""
         async with self._sessions() as session:
+            # One row for each owner, however many wait: a new event, else the first.
             waiting = (
                 await session.execute(
                     sa.select(TraceFolder.owner_id, WorkflowRunEvent.next_attempt_at)
+                    .distinct(TraceFolder.owner_id)
                     .join(
                         WorkflowRunEvent,
                         WorkflowRunEvent.workflow_id == TraceFolder.folder_id,
                     )
                     .where(_TO_SEND)
+                    .order_by(
+                        TraceFolder.owner_id,
+                        WorkflowRunEvent.next_attempt_at.nulls_first(),
+                    )
                 )
             ).all()
         now = self._clock()
@@ -215,8 +238,7 @@ class RunEndEvents:
 
     async def _send_oldest(self, owner_id: str) -> None:
         """Send the owner's oldest event with no connection held and keep the answer."""
-        theirs = sa.and_(TraceFolder.owner_id == owner_id, _TO_SEND)
-        async with self._sessions() as session:
+        async with self._sessions() as session, session.begin():
             found = (
                 await session.execute(
                     sa.select(WorkflowRunEvent, TraceRun)
@@ -225,21 +247,19 @@ class RunEndEvents:
                         TraceFolder,
                         TraceFolder.folder_id == WorkflowRunEvent.workflow_id,
                     )
-                    .where(theirs)
+                    .where(TraceFolder.owner_id == owner_id, _TO_SEND)
                     .order_by(WorkflowRunEvent.at, WorkflowRunEvent.event_id)
                     .limit(1)
                 )
             ).one_or_none()
             if found is None:
                 return
-            newest = await session.scalar(
-                sa.select(WorkflowRunEvent.at)
-                .join(
-                    TraceFolder, TraceFolder.folder_id == WorkflowRunEvent.workflow_id
+            # A time marks each event this call knows of. One that comes during it has
+            # none, whatever its `at` says, since two commits can cross.
+            await session.execute(
+                _others(owner_id, WorkflowRunEvent.next_attempt_at.is_(None)).values(
+                    next_attempt_at=self._clock()
                 )
-                .where(theirs)
-                .order_by(WorkflowRunEvent.at.desc())
-                .limit(1)
             )
         event, run = found
         answer = await self._send(
@@ -259,10 +279,10 @@ class RunEndEvents:
                 "attempts": event.attempts + 1,
             },
         )
-        await self._keep(owner_id, event, answer, seen=newest or event.at)
+        await self._keep(owner_id, event, answer)
 
     async def _keep(
-        self, owner_id: str, event: WorkflowRunEvent, answer: Answer, *, seen: datetime
+        self, owner_id: str, event: WorkflowRunEvent, answer: Answer
     ) -> None:
         """Write the answer and the wait it leaves the owner's other events, and tell
         open pages."""
@@ -285,17 +305,13 @@ class RunEndEvents:
             )
             if kept is None:  # Deleted, or another worker has its answer.
                 return
-            # An event that came during the call keeps its NULL, so it ends the wait.
+            # Only times that change are written. An event that came during the call has
+            # none, which neither condition picks, so it ends the wait.
+            time = WorkflowRunEvent.next_attempt_at
             await session.execute(
-                sa.update(WorkflowRunEvent)
-                .where(
-                    WorkflowRunEvent.workflow_id == TraceFolder.folder_id,
-                    TraceFolder.owner_id == owner_id,
-                    _TO_SEND,
-                    WorkflowRunEvent.at <= seen,
+                _others(owner_id, time > now if settled else time != due).values(
+                    next_attempt_at=due or now
                 )
-                .values(next_attempt_at=due)
-                .execution_options(synchronize_session=False)
             )
             await notify_refinement(session, event.workflow_id)
         if settled:
@@ -310,11 +326,14 @@ class RunEndEvents:
     ) -> datetime:
         """When to try again: a new event's early try keeps the wait it found, and any
         other failure in a row doubles it."""
-        if event.next_attempt_at is not None and event.next_attempt_at > now:
-            return event.next_attempt_at
-        failures = self._failures.get(owner_id, 0)
-        self._failures[owner_id] = failures + 1
-        return now + timedelta(seconds=DELIVERY_BACKOFF_SECONDS * 2**failures)
+        failures, wait = self._failures.get(owner_id, (0, now))
+        # The oldest can itself be the new event, which knows nothing of the wait.
+        found = max(event.next_attempt_at or now, wait)
+        if found > now:
+            return found
+        due = now + timedelta(seconds=DELIVERY_BACKOFF_SECONDS * 2**failures)
+        self._failures[owner_id] = failures + 1, due
+        return due
 
 
 def build_run_end_events(

@@ -579,6 +579,17 @@ def test_passes_refuses_exists() -> None:
         passes(STORED[2], statement)
 
 
+def test_distinct_on_keeps_the_first_row_of_each_key_in_the_order_asked() -> None:
+    """Each page's newest revision; a limit counts after the rest are dropped."""
+    each = sa.select(DocRevision.slug).distinct(DocRevision.page_id)
+    page = DocRevision.page_id
+    newest = each.order_by(page, DocRevision.position.desc())
+    last = each.order_by(page.desc(), DocRevision.position).limit(1)
+
+    assert selected_rows(newest, STORED) == [("new",), ("lone",)]
+    assert selected_rows(last, STORED) == [("lone",)]
+
+
 @pytest.mark.parametrize("stored", [STORED, []], ids=["rows", "no rows"])
 @pytest.mark.parametrize(
     "statement",
@@ -589,6 +600,10 @@ def test_passes_refuses_exists() -> None:
             DocPage, DocPage.revision_id == DocRevision.id
         ),
         sa.select(DocRevision.page_id).distinct(),
+        sa.select(DocRevision).distinct(DocRevision.page_id),
+        sa.select(DocRevision)
+        .distinct(DocRevision.page_id)
+        .order_by(DocRevision.position, DocRevision.page_id),
         sa.select(DocRevision.page_id).group_by(DocRevision.page_id),
         sa.select(DocRevision.page_id).having(DocRevision.position == 2),
         sa.select(DocRevision).where(sa.func.upper(DocRevision.slug) == "OLD"),
@@ -759,6 +774,8 @@ def test_passes_refuses_exists() -> None:
         "two unjoined tables",
         "outer join",
         "distinct",
+        "distinct on without an order",
+        "distinct on with another order first",
         "group by",
         "having",
         "unknown function",

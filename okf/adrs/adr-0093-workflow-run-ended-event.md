@@ -80,7 +80,9 @@ nothing to show why.
    ([ADR-0047](adr-0047-stripe-usage-meter-delivery.md)), and both read it from one place.
    A new event of the owner's ends it: the oldest goes out at once, so after a long outage
    nothing sits behind an old event's wait. If that early try fails too, the wait stays what
-   it was. A worker that restarts begins at 5 seconds again.
+   it was. A new event is one without a time: each call first gives one to every event that
+   has none, so what comes during the call is still new after it, whatever the clocks say.
+   A worker that restarts begins at 5 seconds again.
 8. **Nothing is held during the call.** No database connection and no lock is open while the
    service works. It may take 300 seconds, which is Cloud Run's own default request limit:
    after it Google answers in the service's place.

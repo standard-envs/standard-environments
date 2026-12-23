@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -30,6 +31,7 @@ from ge_worker.run_end_events import (
 
 NOW = datetime(2026, 12, 23, 6, tzinfo=UTC)
 URL = "https://refinement.test"
+ID_TOKEN = "e30.eyJleHAiOjQxMDI0NDQ4MDB9.c2ln"
 #: Longer than any step here takes, so a wait that nothing ends is a failure.
 SOON = 5
 
@@ -50,6 +52,9 @@ class World:
         self.status: dict[str, int | None] = {}
         self.held: dict[str, asyncio.Event] = {}
         self.delays: list[float | None] = []
+        #: The event numbers each update changed, and how many rows each read gave.
+        self.written: list[list[int]] = []
+        self.read: list[int] = []
         self.pass_ended = asyncio.Event()
 
     def event(self, number: int, owner: str = "ann", **more: Any) -> WorkflowRunEvent:
@@ -104,6 +109,7 @@ class World:
                 self.notices += value if isinstance(value, list) else [value]
             return None
         found = selected_rows(statement, self.rows, now=self.now)
+        self.read.append(len(found))
         return SimpleNamespace(
             all=lambda: found, one_or_none=lambda: found[0] if found else None
         )
@@ -125,6 +131,7 @@ class World:
             if isinstance(row, WorkflowRunEvent)
             and any(passes((row, folder), statement) for folder in folders)
         ]
+        self.written.append([row.event_id.int for row in picked])
         for row in picked:
             for column, value in statement._values.items():
                 setattr(row, column.key, getattr(value, "value", None))
@@ -294,6 +301,8 @@ async def test_one_owners_slow_answer_holds_up_only_their_own_events(
     world.held["ann"] = asyncio.Event()
     async with _running(world):
         await _until(lambda: bobs.delivered_at)
+        passes = len(world.delays)
+        await _until(lambda: len(world.delays) > passes)
         assert sorted(world.ids()) == [1, 2] and first.attempts == 0
         world.held["ann"].set()
         await _until(lambda: second.delivered_at)
@@ -307,7 +316,7 @@ async def test_one_owners_failure_leaves_the_others_events_due(world: World) -> 
     world.status["ann"], world.held["bob"] = 503, asyncio.Event()
     async with _running(world):
         await _until(lambda: anns.attempts == 1)
-        assert anns.next_attempt_at is not None and second.next_attempt_at is None
+        assert anns.next_attempt_at > NOW == second.next_attempt_at  # type: ignore[operator]
         world.held["bob"].set()
         await _until(lambda: second.delivered_at)
 
@@ -358,6 +367,71 @@ async def test_an_event_that_comes_during_a_failing_call_ends_the_wait(
         await _until(lambda: oldest.attempts == 2)
         await world.wake()
     assert world.ids() == [1, 1]
+
+
+async def test_an_older_event_stored_during_a_failing_call_is_tried_at_once(
+    world: World,
+) -> None:
+    """Two commits can cross, so an event's own time doesn't say what a call knew of."""
+    known = world.event(2)
+    world.status["ann"], world.held["ann"] = 503, asyncio.Event()
+    async with _running(world):
+        await _until(lambda: world.sent)
+        crossed = world.event(1)
+        world.held["ann"].set()
+        await _until(lambda: known.attempts == 1)
+        await world.wake()
+        assert world.ids() == [2, 1]
+        # Its early try failed as well, so the wait stays what the first one made it.
+        assert crossed.next_attempt_at == known.next_attempt_at
+        assert known.next_attempt_at == NOW + timedelta(seconds=5)
+
+
+async def test_a_new_worker_keeps_the_wait_an_early_try_finds(world: World) -> None:
+    """The wait is in the row, so it outlives the worker that set it."""
+    due = NOW + timedelta(hours=1)
+    oldest, new = world.event(1, next_attempt_at=due, attempts=9), world.event(2)
+    world.status["ann"] = 503
+    async with _running(world):
+        await _until(lambda: oldest.attempts == 10)
+        await world.wake()
+    assert world.ids() == [1]
+    assert oldest.next_attempt_at == new.next_attempt_at == due
+
+
+async def test_a_delivery_writes_no_other_event_whose_time_stays(world: World) -> None:
+    """A long backlog costs one write for each delivery, and a pass one row."""
+    events = [world.event(number) for number in range(1, 51)]
+    async with _running(world):
+        await _until(lambda: events[-1].delivered_at)
+        await world.wake()
+    everyone = list(range(1, 51))
+    assert [ids for ids in world.written if ids] == [
+        everyone,  # Marked as known before the first call.
+        *([number] for number in everyone),
+    ]
+    assert max(world.read) == 1
+
+
+async def test_an_answer_after_a_long_wait_frees_the_other_events_once(
+    world: World,
+) -> None:
+    """They shared the wait, so the first delivery ends it for all of them."""
+    events = [world.event(number) for number in range(1, 51)]
+    world.status["ann"] = 503
+    async with _running(world):
+        await _until(lambda: events[0].attempts == 1)
+        world.status["ann"] = 200
+        world.written.clear()
+        world.event(51)
+        await world.wake()
+    others = list(range(2, 51))
+    assert [ids for ids in world.written if ids] == [
+        [51],
+        [1],
+        others,
+        *([number] for number in range(2, 52)),
+    ]
 
 
 async def test_an_event_deleted_during_its_call_is_let_go(world: World) -> None:
@@ -441,44 +515,79 @@ def test_with_no_service_named_nothing_is_sent() -> None:
     assert build_run_end_events(settings, None, None) is None  # type: ignore[arg-type]
 
 
-async def test_the_token_is_the_batch_workers_and_names_its_email(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The service tells the worker from the API by the email in the token."""
-    from google.auth import credentials, impersonated_credentials
-    from google.auth.transport import requests
+class Google:
+    """Google's side of an identity token, behind google-auth's own classes."""
 
-    asked: list[tuple[str, dict[str, Any]]] = []
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Answer for the worker's account and for its identity tokens."""
+        from google.auth.transport import requests
 
-    class Source(credentials.Credentials):
-        """The host's own identity, already valid."""
+        self.made = 0
+        self.asked: list[tuple[str, dict[str, Any]]] = []
+        self.answered = asyncio.Event()
+        #: A second ask for a token is answered only after this.
+        self.go_on = threading.Event()
+        self._loop = asyncio.get_running_loop()
+        monkeypatch.setattr(
+            "ge_core.adapters.factory.gcp_worker_credentials", self.worker
+        )
+        monkeypatch.setattr(requests.AuthorizedSession, "post", self.post)
 
-        token = "host"
+    async def worker(self, _settings: Any) -> Any:
+        """The worker account, as `gcp_worker_credentials` impersonates it; a second
+        one comes only once the first has its token."""
+        from google.auth import credentials, impersonated_credentials
 
-        def refresh(self, request: Any) -> None:
-            """Nothing to do."""
+        class Source(credentials.Credentials):
+            """The host's own identity, already valid."""
 
-    async def worker(_settings: Any) -> Any:
-        """The worker account, as `gcp_worker_credentials` impersonates it."""
+            token = "host"
+
+            def refresh(self, request: Any) -> None:
+                """Nothing to do."""
+
+        self.made += 1
+        await (asyncio.sleep(0) if self.made == 1 else self.answered.wait())
         return impersonated_credentials.Credentials(
             source_credentials=Source(),
             target_principal="worker@p.iam.gserviceaccount.com",
             target_scopes=[],
         )
 
-    def post(_session: Any, url: str, **sent: Any) -> Any:
-        """Google's answer to one ask for an identity token."""
-        asked.append((url, json.loads(sent["data"])))
+    def post(self, url: str, **sent: Any) -> Any:
+        """Google's answer to one ask for an identity token, in the refresh's thread."""
+        self.asked.append((url, json.loads(sent["data"])))
+        if len(self.asked) > 1:
+            assert self.go_on.wait(SOON)
+        self._loop.call_soon_threadsafe(self.answered.set)
         # A token that says only when it ends: header {}, payload {"exp": 4102444800}.
-        return SimpleNamespace(
-            status_code=200, json=lambda: {"token": "e30.eyJleHAiOjQxMDI0NDQ4MDB9.c2ln"}
-        )
+        return SimpleNamespace(status_code=200, json=lambda: {"token": ID_TOKEN})
 
-    monkeypatch.setattr("ge_core.adapters.factory.gcp_worker_credentials", worker)
-    monkeypatch.setattr(requests.AuthorizedSession, "post", post)
+
+async def test_the_token_is_the_batch_workers_and_names_its_email(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The service tells the worker from the API by the email in the token."""
+    google = Google(monkeypatch)
     token = worker_identity(None, URL)
 
-    assert await token() == await token() == "e30.eyJleHAiOjQxMDI0NDQ4MDB9.c2ln"
-    ((url, body),) = asked
+    assert await token() == await token() == ID_TOKEN
+    ((url, body),) = google.asked
     assert "/worker@p.iam.gserviceaccount.com:generateIdToken" in url
     assert (body["audience"], body["includeEmail"]) == (URL, True)
+
+
+async def test_two_owners_calls_at_a_cold_start_both_get_a_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second credential, made later, never takes the first one's place before it
+    holds a token of its own."""
+    google = Google(monkeypatch)
+    token = worker_identity(None, URL)
+
+    async with asyncio.timeout(SOON):
+        calls = [asyncio.create_task(token()) for _ in range(2)]
+        first = await calls[0]
+        google.go_on.set()
+        assert [first, await calls[1]] == [ID_TOKEN, ID_TOKEN]
+    assert google.made == len(google.asked) == 1

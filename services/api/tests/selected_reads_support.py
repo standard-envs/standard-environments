@@ -425,6 +425,27 @@ def _ordered(rows: list[Any], clause: Any, judge: _Judge) -> list[Any]:
     return nulls + valued if leads else valued + nulls
 
 
+def _first_of_each(
+    rows: list[Any], keys: Sequence[Any], statement: Any, judge: _Judge
+) -> list[Any]:
+    """PostgreSQL's DISTINCT ON over ordered *rows*, which must be ordered by its keys
+    first, as PostgreSQL demands."""
+    leading = []
+    for clause in statement._order_by_clauses[: len(keys)]:
+        while getattr(clause, "modifier", None) is not None:
+            clause = clause.element
+        leading.append(clause)
+    if len(leading) != len(keys) or not all(
+        any(key.compare(clause) for clause in leading) for key in keys
+    ):
+        raise UnevaluatableError(f"cannot judge {statement}")
+    values = [judge.process(key) for key in keys]
+    first: dict[Any, Any] = {}
+    for row in rows:
+        first.setdefault(tuple(value(row) for value in values), row)
+    return list(first.values())
+
+
 def _reader(selected: Any, judge: _Judge) -> Any:
     """Reads one selected entity or column out of the joined rows."""
     entity = sa.inspect(selected, raiseerr=False)
@@ -459,9 +480,10 @@ def selected_rows(
             return found
         return [row for at, row in enumerate(found) if row not in found[:at]]
     sources = statement.get_final_froms()
+    kept_once = statement._distinct_on
     if (
         len(sources) != 1
-        or statement._distinct
+        or (statement._distinct and not kept_once)
         or statement._group_by_clauses
         or statement._having_criteria
         or statement._fetch_clause is not None
@@ -479,6 +501,8 @@ def selected_rows(
         readers = [_reader(column, judge) for column in selected]
     for clause in reversed(statement._order_by_clauses):
         rows = _ordered(rows, clause, judge)
+    if kept_once:
+        rows = _first_of_each(rows, kept_once, statement, judge)
     limit, start = (
         None if clause is None else judge.process(clause)(None) for clause in windowed
     )

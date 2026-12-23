@@ -173,3 +173,10 @@
   status: pass
   method: "Read the Status paragraph after its last edit, and decision 3 again, against RefinementSender and worker_identity in run_end_events.py and the read routes in routers/refinement.py. The rest was not re-read."
   details: "Status names the run-ended event as built, and no longer says that nothing else is."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T12:58:07.502918Z"
+  kind: reread
+  status: pass
+  method: "Read whole before the edit; decisions 5 to 9 again after it, decision 7 against _start_due, _send_oldest, _keep and _next_attempt in run_end_events.py. That a new event which commits during a failing call is sent at once was seen on a scratch Postgres."
+  details: "Decision 7 says how a new event is told from the ones a call already knew of."
