@@ -540,13 +540,15 @@ def test_a_find_that_deletes_or_executes_stays_a_run(command):
 
 
 def test_a_long_digit_run_classifies_in_linear_time():
-    """A model-controlled command of 40,000 digits must not backtrack quadratically."""
+    """A model-written command of 40,000 characters must not backtrack quadratically."""
     import time
 
     from ge_api.services.trace_tool_metrics import shell_class
 
     started = time.perf_counter()
     shell_class("cat " + "1" * 40_000)
+    shell_class("sed -n '" + "1p;\n" * 10_000 + "x' a.py")
+    shell_class("sed -n '1p" + "\n" * 40_000 + "x' a.py")
     assert time.perf_counter() - started < 0.5
 
 
@@ -719,6 +721,89 @@ def test_a_backslash_that_hides_a_command_stays_a_run(hidden):
     trace = _trace("claude-code", ("Bash", {"command": hidden}))
     values = _values(agent_name="claude-code", trace=trace)
     assert values["share_run"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Each of these three deleted files when run in bash (2026-12-23).
+        "cat a.py # don't\nrm -rf build # it's stale",
+        "cat $'\\'' x; rm y # '",
+        "find . \\\n-delete",
+        "case $x in a) rm y;; esac; cat z",
+        "for f do rm $f; done; cat z",
+        "cat a.py >&2x",
+        "env -S 'rm x' cat",
+        "cat a.py; env -S 'rm x'",
+        "cat run.sh | sudo -s",
+        "time -o out cat a.py",
+        "find . ';' cat -delete",
+        "sed -n 1p ';' cat -i",
+        "fd -xrm foo",
+        "fd -Hx rm",
+        "cat a.py | less -olog",
+        "less -No log a.py",
+        "less --log-file=log a.py",
+        "cat <<EOF",
+        "source 'a.py; cat'",
+    ],
+)
+def test_a_write_the_line_hides_stays_a_run(command):
+    """No quote, comment, joined line, launcher option or bundled flag hides a write."""
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    assert shell_class(command) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('for f in a b; do cat "$f"; done', "read"),
+        ("FOO=1; cat a.py", "read"),
+        ("cat a.py # don't rm it", "read"),
+        ("cat a.py \\\n  b.py", "read"),
+        ("(cd src && cat < a.py)", "read"),
+        ("sed -ne '1p;/a\\/b/,$p' a.py", "read"),
+        ("sed -n '1~2p\n5,+3p' a.py", "read"),
+        ("rg '#include' src", "search"),
+        ("rg '|' src", "search"),
+        ("rg 'a => `b` & $(c)' src", "search"),
+        ("rg 'end$' src 2>/dev/null", "search"),
+        ("find . \\( -name a -o -name b \\)", "search"),
+        ("fd -e xml -tx foo", "search"),
+        ("less -poops a.py", "read"),
+    ],
+)
+def test_a_line_that_only_reads_is_not_mistaken_for_a_write(command, expected):
+    """Quoted operators, comments, loops and flag values do not make a read a run."""
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    assert shell_class(command) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "loaded"),
+    [
+        ("sed -n -e '1,20p' {}", True),
+        ("sed -n --expression='1,20p' {}", True),
+        ("/usr/bin/sed -n '1,20p' {}", True),
+        ("sed -n '/needle/p' {}", True),
+        ("sed --quiet 1,20p {}", True),
+        ("sed -n '1,20p' {} 2>/dev/null", True),
+        ("cat {} # load", True),
+        ("for f in a; do cat {}; done", True),
+        ("(cat {})", True),
+        ("source '{}; cat'", False),
+        ("sed -n '1,20p' {} >/dev/null", False),
+        ("sed -n -e 1p -i {}", False),
+        ("sed -n 1p -e 2p {}", True),
+    ],
+)
+def test_a_skill_load_counts_however_the_read_is_spelled(command, loaded):
+    """Every spelling that prints the file loads the skill; `source` and `-i` do not."""
+    line = command.format("skills/pdf/SKILL.md")
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": line}))
+    assert trace["skills"] == ({"pdf": 1} if loaded else {})
 
 
 def _steps_trace(agent: str, *steps: dict[str, Any]) -> dict[str, Any]:

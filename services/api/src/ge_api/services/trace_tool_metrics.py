@@ -3,6 +3,7 @@
 import re
 from collections import Counter
 from collections.abc import Mapping
+from itertools import pairwise
 from typing import Any
 
 from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY
@@ -137,7 +138,7 @@ TOOL_CLASSES: dict[tuple[str, str], str] = {
 
 
 #: Shell programs that only read or search, for every harness: a `cat` through a run
-#: tool is a read. Programs that can also write (sed, awk, git) stay runs.
+#: tool is a read. Programs that can also write (awk, git, most sed) stay runs.
 COMMAND_CLASSES: dict[str, str] = {
     **dict.fromkeys(("cat", "head", "tail", "less", "more", "bat", "nl"), "read"),
     **dict.fromkeys(
@@ -222,45 +223,37 @@ def command_line(value: Any) -> str | None:
     return None
 
 
+#: Words that open or close a compound command; no program runs in their own clause.
+_CLAUSE_WORDS = {"for", "case", "select", "done", "fi", "esac", "}"}
+#: Words a program may follow in the same clause.
+_LEAD_WORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{"}
+_ASSIGNMENT = re.compile(r"\w+=")
+
+
+def find_program(words: list[str]) -> tuple[str, int] | None:
+    """The program one command runs, without its path, and where its word stands."""
+    if not words or words[0] in _CLAUSE_WORDS:
+        return None
+    i = 0
+    while i < len(words):
+        if _ASSIGNMENT.match(words[i]) or words[i] in _LEAD_WORDS:
+            i += 1
+            continue
+        wrapper = WRAPPERS.get(words[i])
+        if wrapper is None:
+            return words[i].strip("\"'()").split("/")[-1], i
+        valued, positional = wrapper
+        i += 1
+        while i < len(words) and words[i].startswith("-"):
+            i += 2 if words[i] in valued else 1
+        i += positional
+    return None
+
+
 def shell_program(line: str) -> str | None:
     """Find the first non-context program across shell clauses and launch wrappers."""
-    programs = []
-    for segment in re.split(r"&&|\|\||[;|\n]", line):
-        words, i = segment.split(), 0
-        if not words or words[0] in {
-            "for",
-            "case",
-            "select",
-            "done",
-            "fi",
-            "esac",
-            "}",
-        }:
-            continue
-        while i < len(words):
-            if re.match(r"\w+=", words[i]) or words[i] in {
-                "do",
-                "then",
-                "else",
-                "elif",
-                "if",
-                "while",
-                "until",
-                "!",
-                "{",
-            }:
-                i += 1
-                continue
-            wrapper = WRAPPERS.get(words[i])
-            if wrapper is None:
-                break
-            valued, positional = wrapper
-            i += 1
-            while i < len(words) and words[i].startswith("-"):
-                i += 2 if words[i] in valued else 1
-            i += positional
-        if i < len(words):
-            programs.append(words[i].strip("\"'()").split("/")[-1])
+    segments = re.split(r"&&|\|\||[;|\n]", line)
+    programs = [found[0] for s in segments if (found := find_program(s.split()))]
     return next(
         (p for p in programs if p not in {"cd", "export", "set", "source", "."}),
         programs[0] if programs else None,
@@ -337,144 +330,135 @@ def tool_usage(
     return dict(tools), dict(commands)
 
 
-#: Output redirections that write no file: to /dev/null or onto another descriptor.
-_HARMLESS_REDIRECT = re.compile(r"(?<!\d)\d*>>?\s*(?:/dev/null(?![^\s;&|)])|&\s*\d+)")
-#: Per searching program, the flags that make it write files or run other commands.
-_WRITING_FLAGS: dict[str, frozenset[str]] = {
-    "find": frozenset(
-        ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0")
-        + ("-fprintf", "-fls")
-    ),
-    "fd": frozenset(("-x", "-X", "--exec", "--exec-batch")),
-    "tree": frozenset(("-o",)),
-    "rg": frozenset(("--pre",)),
+#: Per searching or reading program, the flags that make it write files or run other
+#: commands; a short one counts inside a bundle, up to a letter that takes a value.
+_WRITING_FLAGS: dict[str, re.Pattern[str]] = {
+    "find": re.compile(r"-(?:delete|exec(?:dir)?|ok(?:dir)?|fprint[0f]?|fls)"),
+    "fd": re.compile(r"-[^-dtecjoES]*[xX].*|--exec(?:-batch)?(?:=.*)?", re.S),
+    "less": re.compile(r"-[^-bhjkpPtTxyzD#\"]*[oO].*|--(?:log|LOG).*", re.S),
+    "tree": re.compile(r"-[^-LPIHT]*o.*", re.S),
+    "rg": re.compile(r"--pre(?:=.*)?", re.S),
 }
-#: A lone `&` starts a command the program split misses, so the call stays a run.
-#: Substitutions (`$(…)`, backticks, `<(…)`) also run commands the split misses.
-_HIDDEN_COMMAND = re.compile(r"(?<![&>|])&(?![&>])|\$\(|`|<\(")
-#: What a print-only `sed -n` script may hold: an address and `p`, `l`, `=` or `q`.
-#: A `w`, `W` or `e` in the script fails this, so the call stays a run.
-_SED_PRINTS = re.compile(r"[0-9$,]*\s*[plq=]")
+#: The pieces of a shell line this reader knows. Any other text (a substitution, a
+#: redirect into a file, a heredoc, a lone `&`, an open quote) matches none of them.
+_SHELL_PIECE = re.compile(
+    r"""
+    (?P<gap>[ \t]+
+        # Output sent to /dev/null or another descriptor, which writes no file.
+        |(?:\d*|&)>>?[ \t]*(?:/dev/null|&[ \t]*\d+)(?![^\s;&|)])
+        # Input read from a file.
+        |\d*<[ \t]*[^\s'"\\`$;&|<>()\#]+(?=[\s;&|)]|$))
+    |(?P<end>&&|\|\|?|[;\n()])
+    |(?P<joined_line>\\\n)
+    |'(?P<single>[^']*)'
+    |"(?P<double>(?:[^"\\`$]|\\[^\n]|\$(?!\())*)"
+    |\\(?P<escaped>[^\n])
+    |(?P<plain>[^\s'"\\`$;&|<>()]+|\$(?![('"]))
+    """,
+    re.X,
+)
+#: One line or `/regex/` address of a sed script, and a script that only prints. A
+#: `w`, `e`, `s` or any other command fails it, so the call stays a run.
+_SED_ADDRESS = r"(?:\d+(?:~\d+)?|\$|/(?:[^/\\\n]|\\[^\n])*/)"
+_SED_PRINT = rf"(?:{_SED_ADDRESS}(?:,(?:{_SED_ADDRESS}|[+~]\d+))?)?[ \t]*[plq=]"
+_SED_PRINTS = re.compile(rf"[\s;]*{_SED_PRINT}(?:[ \t]*[;\n][\s;]*{_SED_PRINT})*[\s;]*")
+#: sed's short options that neither edit nor write, then `e` with its script, if any.
+_SED_OPTIONS = re.compile(r"-([nErsuz]*)(?:e(.*))?", re.S)
 
 
 def command_words(line: str) -> list[list[str]] | None:
-    """Each command's words as written, or None when a quote never closes.
-
-    A backslash escapes inside double quotes and outside quotes, and is literal
-    inside single quotes. A separator inside quotes stays part of its word.
-    """
-    words: list[list[str]] = [[]]
-    buf = ""
-    opened = ""
+    """Each command's words with their quotes removed, read once from left to right;
+    None when any of the line is text `_SHELL_PIECE` does not know."""
+    commands: list[list[str]] = [[]]
+    word: str | None = None
     i = 0
     while i < len(line):
-        char = line[i]
-        if opened:
-            if opened == '"' and char == "\\" and i + 1 < len(line):
-                buf += line[i + 1]
-                i += 2
-                continue
-            if char == opened:
-                opened = ""
-            else:
-                buf += char
-        elif char == "\\" and i + 1 < len(line):
-            buf += line[i + 1]
-            i += 2
+        if word is None and line[i] == "#":
+            newline = line.find("\n", i)
+            i = len(line) if newline < 0 else newline
             continue
-        elif char in "\"'":
-            opened = char
-        elif char in "|;\n" or line.startswith(("&&", "||"), i):
-            if buf:
-                words[-1].append(buf)
-                buf = ""
-            words.append([])
-            i += 2 if line.startswith(("&&", "||"), i) else 1
-            continue
-        elif char.isspace():
-            if buf:
-                words[-1].append(buf)
-                buf = ""
-        else:
-            buf += char
-        i += 1
-    if opened:
-        return None
-    if buf:
-        words[-1].append(buf)
-    return [group for group in words if group]
+        piece = _SHELL_PIECE.match(line, i)
+        if piece is None:
+            return None
+        i, kind = piece.end(), piece.lastgroup
+        if kind in ("gap", "end"):
+            if word is not None:
+                commands[-1].append(word)
+                word = None
+            if kind == "end":
+                commands.append([])
+        elif kind == "double":
+            word = (word or "") + re.sub(r'\\([$`"\\])', r"\1", piece["double"])
+        elif kind is not None and kind != "joined_line":
+            word = (word or "") + piece[kind]
+    if word is not None:
+        commands[-1].append(word)
+    return [words for words in commands if words]
 
 
-def _sed_prints_only(words: list[str]) -> bool:
+def _sed_prints_only(arguments: list[str]) -> bool:
     """`sed -n` whose script only prints, so it reads; one that can write does not."""
-    start = next((n for n, word in enumerate(words) if word == "sed"), None)
-    if start is None:
-        return False
-    scripts, quiet, i = [], False, start + 1
-    while i < len(words):
-        word = words[i]
+    quiet = False
+    scripts: list[str] = []
+    operands: list[str] = []
+    rest = iter(arguments)
+    for word in rest:
         if word == "--":
-            scripts.extend(words[i + 1 : i + 2])
-            i += 2
-            continue
-        if word in ("-n", "--quiet", "--silent"):
+            operands.extend(rest)
+        elif word in ("--quiet", "--silent"):
             quiet = True
-            i += 1
-        elif word in ("-e", "--expression") and i + 1 < len(words):
-            scripts.append(words[i + 1])
-            i += 2
+        elif word == "--expression":
+            scripts.append(next(rest, ""))
         elif word.startswith("--expression="):
             scripts.append(word.split("=", 1)[1])
-            i += 1
-        elif word.startswith("-"):
-            return False
+        elif word == "-" or not word.startswith("-"):
+            operands.append(word)
+        elif options := _SED_OPTIONS.fullmatch(word):
+            quiet = quiet or "n" in options[1]
+            if options[2] is not None:
+                scripts.append(options[2] or next(rest, ""))
         else:
-            scripts.append(word)
-            i += 1
-            break
-    if not quiet or not scripts or not all(_SED_PRINTS.fullmatch(s) for s in scripts):
-        return False
-    return all(not word.startswith("-") or word == "-" for word in words[i:])
+            return False
+    # With no script option, sed takes its first operand as the script.
+    scripts = scripts or operands[:1]
+    return quiet and bool(scripts) and all(map(_SED_PRINTS.fullmatch, scripts))
+
+
+def _runs_nothing(words: list[str]) -> bool:
+    """A loop or case header, a closing word, or bare assignments: no program runs."""
+    if words[0] in _CLAUSE_WORDS:
+        return len(words) == 1 or words[2:3] == ["in"]
+    return all(_ASSIGNMENT.match(word) or word in _LEAD_WORDS for word in words)
 
 
 def shell_class(line: str) -> str | None:
     """ "read" or "search" when every program in the line only reads or searches and
     nothing redirects into a file; otherwise None, and the call stays a run."""
-    if ">" in _HARMLESS_REDIRECT.sub("", line) or _HIDDEN_COMMAND.search(line):
+    commands = command_words(line)
+    if commands is None:
         return None
-    parsed = command_words(line)
-    if parsed is None:
-        return None
-    classes: list[str | None] = []
-    for words in parsed:
-        keywords = {
-            "if",
-            "then",
-            "else",
-            "elif",
-            "fi",
-            "for",
-            "while",
-            "until",
-            "do",
-            "done",
-            "case",
-            "esac",
-            "{",
-            "}",
-        }
-        if all(word in keywords for word in words):
-            continue
-        program = shell_program(" ".join(words)) or ""
-        flags = _WRITING_FLAGS.get(program, frozenset())
-        if any(word.split("=")[0] in flags for word in words):
-            return None
-        if program == "sed":
-            if not _sed_prints_only(words):
+    classes: set[str | None] = set()
+    for words in commands:
+        found = find_program(words)
+        if found is None:
+            if not _runs_nothing(words):
                 return None
-            classes.append("read")
+            continue
+        program, at = found
+        # `env -S` runs its value and `time -o` writes a file.
+        if any(
+            launcher in ("env", "time") and option.startswith("-")
+            for launcher, option in pairwise(words[:at])
+        ):
+            return None
+        arguments = words[at + 1 :]
+        writing = _WRITING_FLAGS.get(program)
+        if writing and any(map(writing.fullmatch, arguments)):
+            return None
+        if program == "sed" and _sed_prints_only(arguments):
+            classes.add("read")
         elif program not in {"cd", "export", "set"}:
-            classes.append(COMMAND_CLASSES.get(program))
+            classes.add(COMMAND_CLASSES.get(program))
     if not classes or None in classes:
         return None
     return "search" if "search" in classes else "read"

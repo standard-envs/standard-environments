@@ -324,6 +324,14 @@ def test_deep_code_mode_argument_does_not_recurse():
         ("FOO=1 BAR=2 node index.js", "node"),
         ("timeout 30 npm test | tail -5", "npm"),
         ("", None),
+        # Stored command counts split on every operator, quoted or not (STA-1239).
+        ("source 'a; cat'", "cat"),
+        ("/usr/bin/sed -n 1p a", "sed"),
+        ("(cd a && ls)", "ls"),
+        ("env -S 'rm x' cat", "x"),
+        ("case $x in a) rm y;; esac; cat z", "cat"),
+        ("time -o out make", "make"),
+        ("FOO=1; done", None),
     ],
 )
 def test_migrated_shell_program_cases(line, program):
