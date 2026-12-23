@@ -213,8 +213,8 @@ and trace-to-skill without slowing the single-process API.
        each file before publishing the lane and run folder locally.
      - If the workflow disappears during a write, `add_batch` tries to delete the
        batch, queues a fresh cleanup if that fails and returns 403.
-   - Live batches skip the prepaid credit check; session-end uploads (`se traces push`
-     via STA-1144) keep it so live copies stay viewable without credit.
+   - Live batches skip the prepaid credit check, so with no credit the live copy stays
+     viewable; session-end uploads (`se traces push` via STA-1144) keep the check.
    - Per ADR-0048, accepted batch bytes accumulate in `trace_sessions.byte_count`, and
      each end of a session records the bytes since its last end as one zero-cost
      `LocalTransfer.TRACE_PUSH` ingress event (`metered_bytes` holds how far they got).

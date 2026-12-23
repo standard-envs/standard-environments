@@ -1,13 +1,16 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { workflowHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
+import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
+import { useApiKeys, useCreateApiKey } from "@/data/api-keys-hooks";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
+  createTraceFolder,
   fetchTraceFolder,
   fetchTraceFolders,
   traceKeys,
@@ -15,11 +18,20 @@ import {
   type TraceGroup,
   type TraceStatus,
 } from "@/data/traces-client";
-import { useIdentity } from "@/lib/identity";
+import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { formatRelative } from "@/lib/utils";
 
 import { TraceDropZone } from "./trace-drop-zone";
+import {
+  CreateWorkflowForm,
+  DEFAULT_KEY_DAYS,
+  MAX_KEY_LABEL_LENGTH,
+  OneTimeKeyNotice,
+  WorkflowSetupPanel,
+  type ShownWorkflowKey,
+} from "./workflow-keys";
 import { RefinementNotice, useWorkflowRefinement, WorkflowRefinementLine } from "./workflow-refinement";
 import { WorkflowRepository } from "./workflow-repository";
 import { WorkflowRuns } from "./workflow-runs";
@@ -37,31 +49,155 @@ export function TraceStatusChip({ status }: { status: TraceStatus }) {
   return <Chip tone={STATUS_TONE[status]}>{status}</Chip>;
 }
 
-/** The section's card and heading, with the folder count once it is known. */
-function TracesSection({ count, children }: { count?: number; children: ReactNode }) {
+/** The section's card and heading, with the workflow count once it is known. */
+function TracesSection({ count, action, children }: { count?: number; action?: ReactNode; children: ReactNode }) {
   return (
     <section data-docs-target="tasks-agent-traces" tabIndex={-1} aria-label="Agent traces" className="surface-card mb-4 overflow-hidden">
-      <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
         <span className="section-label">Agent traces</span>
         {count === undefined ? null : <span className="font-mono text-[10.5px] text-faint">{count}</span>}
+        {action ? <div className="ml-auto">{action}</div> : null}
       </div>
       {children}
     </section>
   );
 }
 
-/** The caller's own and shared folders, re-read when one is created, renamed, deleted, shared or unshared. */
+/** The section's one key slot: free, held by a request, or holding a secret until it is copied.
+ * `workflowId` is null for a new workflow's request; `newWorkflowId` names it once it exists. */
+type KeySlot =
+  | { readonly step: "idle" }
+  | { readonly step: "creating"; readonly workflowId: string | null; readonly newWorkflowId?: string }
+  | { readonly step: "shown"; readonly secret: ShownWorkflowKey };
+
+/** The caller's own and shared workflows, re-read when one changes. */
 export function AgentTraces() {
   const { identity } = useIdentity();
+  const { canWrite } = capabilitiesFor(identity);
+  const queryClient = useQueryClient();
   const key = traceKeys.folders(identity.userId);
   const folders = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolders(signal) });
+  const apiKeys = useApiKeys(identity.userId);
+  const createKey = useCreateApiKey(identity.userId, apiKeys.data);
   useLiveSubjects([liveSubject.traceFolders(identity.userId)], key);
+  const [createdWorkflow, setCreatedWorkflow] = useState<TraceFolder | null>(null);
+  const [slot, setSlot] = useState<KeySlot>({ step: "idle" });
+  // The slot's synchronous side: two clicks before a re-render both read the old `slot`.
+  const slotHeld = useRef(false);
+  const [keyError, setKeyError] = useState<{ workflowId: string; message: string } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  // One wait at the nearest live key expiry, matching Settings -> API keys (Code rule 11).
+  useEffect(() => {
+    const current = Date.now();
+    const deadlines = (apiKeys.data ?? [])
+      .flatMap((row) => (row.revokedAt === null && row.expiresAt !== null ? [Date.parse(row.expiresAt)] : []))
+      .filter((at) => at > now);
+    if (deadlines.length === 0) return;
+    const delay = Math.min(...deadlines) - current;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, Math.min(delay, MAX_TIMEOUT_MS)));
+    return () => clearTimeout(timer);
+  }, [apiKeys.data, now]);
+
+  /** Take the key slot before any request is sent; false when another request or secret holds it. */
+  function takeSlot(workflowId: string | null): boolean {
+    if (slotHeld.current) return false;
+    slotHeld.current = true;
+    setSlot({ step: "creating", workflowId });
+    setKeyError(null);
+    return true;
+  }
+
+  /** Free the key slot once its request ends without a secret or the owner has copied it. */
+  function freeSlot() {
+    slotHeld.current = false;
+    setSlot({ step: "idle" });
+  }
+
+  /** Mint a key in the slot already taken: its secret stays there, or its error frees it. */
+  async function mintKey(workflow: TraceFolder, label: string, expiresInDays: number): Promise<boolean> {
+    try {
+      const created = await createKey.mutateAsync({ label, expiresInDays, workflowId: workflow.folder_id });
+      // Review note (#4291): leaving Workflows before this runs drops the secret, as leaving Settings,
+      // API keys mid-create does. Only the mounted section holds a one-time secret, so the owner makes
+      // another key and revokes the unused one.
+      setSlot({
+        step: "shown",
+        secret: {
+          workflowName: workflow.name,
+          key: created.key,
+          reachesModels: created.reachesModels,
+          gatewayBaseUrl: created.gatewayBaseUrl,
+        },
+      });
+      return true;
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Could not create an API key for this workflow.";
+      setKeyError({ workflowId: workflow.folder_id, message });
+      freeSlot();
+      return false;
+    }
+  }
+
+  /** Create a workflow, open its setup, and mint its first key when the account can write. */
+  async function createWorkflow(name: string): Promise<boolean> {
+    if (!takeSlot(null)) return false;
+    let workflow: TraceFolder;
+    try {
+      workflow = await createTraceFolder(name);
+    } catch (cause) {
+      freeSlot();
+      throw cause;
+    }
+    void queryClient.invalidateQueries({ queryKey: key });
+    setCreatedWorkflow(workflow);
+    if (canWrite) {
+      setSlot({ step: "creating", workflowId: null, newWorkflowId: workflow.folder_id });
+      await mintKey(workflow, Array.from(workflow.name.trim()).slice(0, MAX_KEY_LABEL_LENGTH).join("") || "workflow", DEFAULT_KEY_DAYS);
+    } else freeSlot();
+    return true;
+  }
+
+  /** One owned workflow's setup panel, the same after a create and behind its row's Setup. */
+  function setupPanel(workflow: TraceFolder, onClose?: () => void) {
+    const { folder_id: workflowId } = workflow;
+    return (
+      <WorkflowSetupPanel
+        workflow={workflow}
+        apiKeys={apiKeys}
+        canWrite={canWrite}
+        now={now}
+        keyBusy={slot.step !== "idle"}
+        keyPending={slot.step === "creating" && (slot.workflowId ?? slot.newWorkflowId) === workflowId}
+        keyError={keyError?.workflowId === workflowId ? keyError.message : null}
+        onCreateKey={async (label, days) => takeSlot(workflowId) && mintKey(workflow, label, days)}
+        onClose={onClose}
+      />
+    );
+  }
+
   return (
-    <TracesSection count={folders.data?.length}>
-      {/* A failed re-read keeps the folders it showed, as My tasks' other lists do. */}
+    <TracesSection
+      count={folders.data?.length}
+      action={
+        <CreateWorkflowForm
+          pending={slot.step === "creating" && slot.workflowId === null}
+          keyBusy={slot.step !== "idle"}
+          onCreate={createWorkflow}
+        />
+      }
+    >
+      {/* Drawn here, not in a panel: a panel can close, and a row can go on a 404. */}
+      {slot.step === "shown" ? <OneTimeKeyNotice shownKey={slot.secret} onDismiss={() => { createKey.reset(); freeSlot(); }} /> : null}
+      {createdWorkflow ? (
+        <div className="border-b border-border-soft px-4 pb-3 pt-1">
+          {setupPanel(createdWorkflow, () => setCreatedWorkflow(null))}
+        </div>
+      ) : null}
+      {/* A failed re-read keeps the workflows it showed, as My tasks' other lists do. */}
       {folders.isError ? (
         <p role="alert" className="flex flex-wrap items-center gap-2 px-4 py-3 font-mono text-[11.5px] text-err">
-          Could not load your trace folders.
+          Could not load your workflows.
           <button type="button" className="button-secondary" onClick={() => void folders.refetch()}>
             Retry
           </button>
@@ -70,12 +206,17 @@ export function AgentTraces() {
       {folders.data ? <TraceDropZone folders={folders.data} userId={identity.userId} /> : null}
       <RefinementNotice userId={identity.userId} />
       {folders.data?.length === 0 ? (
-        <p className="px-4 py-3 font-mono text-[11px] text-faint">No trace folders yet.</p>
+        <p className="px-4 py-3 font-mono text-[11px] text-faint">No workflows yet.</p>
       ) : null}
       {folders.data?.length ? (
         <ul className="divide-y divide-border-soft">
           {folders.data.map((folder) => (
-            <TraceFolderRow key={folder.folder_id} folder={folder} userId={identity.userId} />
+            <TraceFolderRow
+              key={folder.folder_id}
+              folder={folder}
+              userId={identity.userId}
+              setup={folder.owner_id === identity.userId ? setupPanel(folder) : null}
+            />
           ))}
         </ul>
       ) : null}
@@ -83,8 +224,10 @@ export function AgentTraces() {
   );
 }
 
-/** One folder and its groups, re-read when its own `trace_folder` subject changes. */
-function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: string }) {
+/** One workflow and its groups, re-read when its own `trace_folder` subject changes.
+ * *setup* is the panel its Setup button opens, null on a workflow shared with the caller. */
+function TraceFolderRow({ folder, userId, setup }: { folder: TraceFolder; userId: string; setup: ReactNode }) {
+  const [setupOpen, setSetupOpen] = useState(false);
   const [runsShown, setRunsShown] = useState(false);
   const reportRuns = useCallback((count: number) => setRunsShown(count > 0), []);
   const key = traceKeys.folder(userId, folder.folder_id);
@@ -93,23 +236,37 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
   const detail = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolder(folder.folder_id, signal) });
   useLiveSubjects([liveSubject.traceFolder(folder.folder_id)], key);
   const refinement = useWorkflowRefinement(folder.folder_id, userId, Boolean(detail.data?.refinement));
-  // A deleted or unshared folder answers 404 before the list's re-read drops its row.
+  // A deleted or unshared workflow answers 404 before the list's re-read drops its row.
   if (detail.error instanceof DatasetRequestError && detail.error.status === 404) return null;
   return (
     <li aria-label={folder.name} className="px-4 py-3">
-      <h3 className="mb-1.5 text-[13px] font-medium">
-        {detail.data?.refinement ? (
-          <Link className="text-accent hover:underline" href={workflowHref(folder.folder_id)}>
-            {folder.name}
-          </Link>
-        ) : (
-          folder.name
-        )}
-      </h3>
+      <div className="mb-1.5 flex flex-wrap items-center gap-2">
+        <h3 className="text-[13px] font-medium">
+          {detail.data?.refinement ? (
+            <Link className="text-accent hover:underline" href={workflowHref(folder.folder_id)}>
+              {folder.name}
+            </Link>
+          ) : (
+            folder.name
+          )}
+        </h3>
+        {setup ? (
+          <Button
+            type="button"
+            size="sm"
+            aria-expanded={setupOpen}
+            className="ml-auto"
+            onClick={() => setSetupOpen((open) => !open)}
+          >
+            Setup
+          </Button>
+        ) : null}
+      </div>
+      {setup && setupOpen ? <div className="mb-2">{setup}</div> : null}
       {refinement ? <WorkflowRefinementLine refinement={refinement} /> : null}
       {detail.isError ? (
         <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
-          Could not load this folder.
+          Could not load this workflow.
           <button type="button" className="button-secondary" onClick={() => void detail.refetch()}>
             Retry
           </button>

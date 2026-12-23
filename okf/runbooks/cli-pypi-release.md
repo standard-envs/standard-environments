@@ -102,8 +102,10 @@ workflow and environment.
    Pin both `uv tool install standardenvs==<version>` and `pip install standardenvs==<version>`
    to the verified version. Update the `uv tool install` command in the root
    `README.md` to match. Its version badge reads from PyPI automatically.
+   Update `WORKFLOW_CLI_VERSION` in `web/src/components/workflow-keys.tsx` to match.
    Update the expected commands in
-   `landing/tests/landing-build.test.mjs` and `services/api/tests/test_docs_seed_content.py`.
+   `landing/tests/landing-build.test.mjs` and `services/api/tests/test_docs_seed_content.py`,
+   and the expected version in `web/src/components/agent-traces.test.tsx`.
 
 ## Recover a partial upload
 

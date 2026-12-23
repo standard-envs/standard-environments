@@ -3,6 +3,7 @@ import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
 
+import * as apiKeysApi from "@/data/api-keys-client";
 import * as authoringApi from "@/data/authoring-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
@@ -93,5 +94,6 @@ export function mockPageDefaults() {
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
   vi.spyOn(organizationsApi, "fetchBillingOrganizations").mockResolvedValue({ organizations: [], invitations: [] });
   vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({ orgs: [], githubOrganizations: [] });
+  vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([]);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
 }

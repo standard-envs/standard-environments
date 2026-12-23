@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { buttonVariants } from "@/components/ui/button";
+import * as apiKeyHooks from "@/data/api-keys-hooks";
 import { apiKeyKeys } from "@/data/api-keys-hooks";
 import { apiUrl } from "@/data/test-support";
 import * as identityStore from "@/lib/identity-store";
@@ -153,6 +154,35 @@ describe("ApiKeys", () => {
     expect(screen.getByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "I have copied it" }));
     expect(screen.queryByText("ge-sk-0123456789ab.SECRET")).not.toBeInTheDocument();
+  });
+
+  it("keeps no secret in the create hook once the notice is dismissed", async () => {
+    const realHook = apiKeyHooks.useCreateApiKey;
+    let held: string | undefined;
+    const spy = vi.spyOn(apiKeyHooks, "useCreateApiKey").mockImplementation(
+      /** The real hook, noting the secret it holds on each render. */ (userId, current) => {
+        const create = realHook(userId, current);
+        held = create.data?.key;
+        return create;
+      },
+    );
+    onTestFinished(() => spy.mockRestore());
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response({ key: "ge-sk-0123456789ab.SECRET", api_key: LAPTOP }, 201))
+      .mockResolvedValue(response([LAPTOP]));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await user.type(await screen.findByPlaceholderText("laptop"), "laptop");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(await screen.findByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
+    expect(held).toBe("ge-sk-0123456789ab.SECRET");
+    await user.click(screen.getByRole("button", { name: "I have copied it" }));
+
+    await waitFor(() => expect(held).toBeUndefined());
   });
 
   it("drops the shown secret when that key is revoked", async () => {

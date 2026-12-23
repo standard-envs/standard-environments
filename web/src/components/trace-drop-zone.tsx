@@ -134,7 +134,7 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
   function readDestination(): { folderId?: string; folder?: string } | null {
     const trimmedFolder = newFolderName.trim();
     if (creatingFolder && !trimmedFolder) {
-      setError("Enter a folder name before uploading.");
+      setError("Enter a workflow name before uploading.");
       setNotice(null);
       return null;
     }
@@ -236,7 +236,7 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
       <div className="flex flex-wrap items-end gap-2.5">
         {ownedFolders.length > 0 ? (
           <label htmlFor={folderSelectId} className="grid gap-1 font-mono text-[11px] text-faint">
-            Target folder
+            Target workflow
             <select
               id={folderSelectId}
               className="input h-8 w-48"
@@ -249,13 +249,13 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
                   {folder.name}
                 </option>
               ))}
-              <option value={NEW_FOLDER_OPTION}>New folder…</option>
+              <option value={NEW_FOLDER_OPTION}>New workflow…</option>
             </select>
           </label>
         ) : null}
         {creatingFolder ? (
           <label htmlFor={newFolderInputId} className="grid gap-1 font-mono text-[11px] text-faint">
-            New folder name
+            New workflow name
             <input
               id={newFolderInputId}
               type="text"

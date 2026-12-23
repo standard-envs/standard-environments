@@ -274,9 +274,7 @@ async def _flush_folder_name(session: AsyncSession) -> None:
         await session.flush()
     except IntegrityError as exc:
         if "uq_trace_folders_owner_id_name" in str(exc):
-            raise TraceConflict(
-                "you already have a trace folder with that name"
-            ) from exc
+            raise TraceConflict("you already have a workflow with that name") from exc
         raise
 
 

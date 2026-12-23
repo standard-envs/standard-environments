@@ -15,6 +15,7 @@ from ge_api.schemas import (
     JobSubmitRequest,
     TrialTeamMemberRead,
 )
+from ge_api.services.api_keys import MAX_KEYS_PER_HOUR
 from ge_api.services.docs_content import walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.jobs import NO_STORED_ARCHIVE_REFUSAL
@@ -808,6 +809,20 @@ def test_cli_guide_tells_a_refused_workflow_key_to_get_a_new_one():
     assert "copy both the ID and key" not in text
 
 
+def test_cli_guide_says_how_to_make_a_workflow_its_key_and_add_the_plugin():
+    """The live tracing steps name the page's controls, key prompts and plugin."""
+    text = _section("cli", "cli-workflow")
+    assert "Create a key under Settings → API keys" in text
+    assert "when se auth asks for it; a workflow's key works too." in text
+    assert (
+        "/plugin marketplace add standard-envs/live-traces\n/plugin install live-traces"
+    ) in text
+    assert "open Evaluations → Workflows and select Create workflow" in text
+    assert "reopen the panel with Setup on the workflow" in text
+    assert "se workflow connect asks for your workflow-mapped API key" in text
+    assert "copy the ID with Copy id, create the key with Create key" in text
+
+
 def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
     """Check both PyPI install commands and the checkout setup."""
     declared = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text())
@@ -966,6 +981,15 @@ def test_tasks_guide_quotes_the_repository_link_as_the_page_and_api_say_it():
     ):
         assert words in source, f"the code no longer says {words!r}"
         assert words in text, f"the guide does not say {words!r}"
+
+
+def test_tasks_guide_says_the_hourly_key_limit():
+    """The page's Create key is refused past the limit, so the guide says it."""
+    text = _inline(_block("tasks", "tasks-agent-traces-p")["content"])
+    assert (
+        f"at most {MAX_KEYS_PER_HOUR} keys an hour, counting keys made in Settings"
+        in text
+    )
 
 
 def test_plugins_guide_names_the_open_code_review_traces_artifact():

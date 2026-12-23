@@ -287,7 +287,7 @@ async def test_duplicate_folder_name_is_a_conflict(rename: bool) -> None:
             await traces.create_trace_folder(OWNER, session, body)
 
     assert refused.value.status_code == 409
-    assert "uq_trace_folders_owner_id_name" not in refused.value.detail
+    assert refused.value.detail == "you already have a workflow with that name"
 
 
 @pytest.mark.parametrize("rename", [False, True])
