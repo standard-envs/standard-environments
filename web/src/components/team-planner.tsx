@@ -14,7 +14,7 @@ import { cardRow } from "@/lib/harness-versions";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { JudgeControls, useJudgeSetup, useTargetPick } from "./run-setup";
-import { ownKeyRoute } from "./target-refusal";
+import { ownKeyRoute, routeLacksModelRefusal } from "./target-refusal";
 import { TeamSeatPicker } from "./team-seat-picker";
 import { TeamLaunch } from "./team-launch";
 import type { BenchmarkSource } from "@/data/run-groups-client";
@@ -51,6 +51,8 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const [rounds, setRounds] = useState("1");
   const [parallel, setParallel] = useState("1");
   const [launchLocked, setLaunchLocked] = useState(false);
+  // Review findings shown invalid: lists are held by key id, so a pick copied to matching teams is
+  // judged too; one seat picker is mounted, reads uncached and stops on unmount: no older report.
   const [keyLists, setKeyLists] = useState<KeyLists>(() => new Map());
   /** Keep each key's list the seat pickers read; a picker that has read none removes nothing. */
   const keepKeyLists = useCallback((read: KeyLists) => setKeyLists((held) =>
@@ -243,9 +245,10 @@ function SeatRefusal({ user, pick, keyLists, id }: {
   const { roster, pickRefusal } = useTargetPick(user, targets, keyLists, vault.resources.credentials);
   const row = cardRow(roster, pick);
   const route = row && ownKeyRoute(row, pick);
-  // A model missing from a cut roster page may still be listed, so wait for a current copy of the key's list.
-  const unread = route?.catalog.truncated && !currentListing(route, keyLists.get(pick.credentialId ?? ""));
-  return unread || !pickRefusal ? null : <span id={id} className="mt-1 block break-words text-warn">{pickRefusal}</span>;
+  // A cut roster page proves no absence, so its "does not offer" waits for a current copy of the key's list.
+  const unproven = route?.catalog.truncated && !currentListing(route, keyLists.get(pick.credentialId ?? ""))
+    && pickRefusal === routeLacksModelRefusal(row!, pick);
+  return unproven || !pickRefusal ? null : <span id={id} className="mt-1 block break-words text-warn">{pickRefusal}</span>;
 }
 
 /** Keep the whole roster visible while editing just one member. */

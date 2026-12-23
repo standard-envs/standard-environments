@@ -136,6 +136,14 @@ it("judges a cut roster page only once the key's own list is read, and keeps tha
   expect(row).not.toHaveTextContent("does not offer");
 });
 
+it("shows a cut page's other refusals before the key's list is read", async () => {
+  picker.rows = new Map([["other", keyed(["vendor/model"], true)]]);
+  setup();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("other cannot set reasoning effort on this route.");
+});
+
 it("keeps a team prompt comparison preview-only in a selection run", async () => {
   lanes.supported = true;
   const teamTask = ownTask({ title: "Alpha", tags: ["team-harness"] });

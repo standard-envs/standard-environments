@@ -747,6 +747,24 @@ describe("useDelistedTargetConfirmation", () => {
     expect(result.current.size).toBe(0);
     expect(runTargetRefusal(roster, chosen, result.current)).toBeNull();
   });
+
+  it("shares one upstream lookup between hooks judging the same pick at once", async () => {
+    const search = vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh",
+    });
+
+    const { result } = renderHook(() => [
+      useDelistedTargetConfirmation("dev-user", roster, chosen),
+      useDelistedTargetConfirmation("dev-user", roster, chosen),
+    ]);
+
+    await waitFor(() => expect(result.current.map((delisted) => delisted.size)).toEqual([1, 1]));
+    expect(search).toHaveBeenCalledTimes(1);
+    // Only a lookup in flight is shared: a later card asks upstream again.
+    const later = renderHook(() => useDelistedTargetConfirmation("dev-user", roster, chosen));
+    await waitFor(() => expect(later.result.current.size).toBe(1));
+    expect(search).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("runTargetRefusal when the roster requires a credential choice (2026-09-14)", () => {

@@ -86,9 +86,10 @@ and available per-token rates before anyone allocates a machine. It counts seats
 without an established stored rate as unpriced. Where ordinary Run setup would
 refuse a seat's harness pick, the web planner shows that message on the seat's row
 and preview line, and blocks neither preview nor submission. For a key whose
-roster list is cut, the message waits for the key's own list. Benchmark contexts submit one
-run group per task with its reviewed seat choices. A ready lane must advertise
-team support; the standalone workbench remains preview-only.
+roster list is cut, only a "does not offer" message waits for the key's own list.
+Benchmark contexts submit one run group per task with its reviewed seat choices.
+A ready lane must advertise team support; the standalone workbench remains
+preview-only.
 On a lane whose registry row takes a provisioning model, GCP Batch today, the planner and
 `se task team-run --provisioning-model` may name STANDARD or SPOT VMs. A launch that names
 neither takes the deployment's default.
