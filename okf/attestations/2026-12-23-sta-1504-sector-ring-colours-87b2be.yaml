@@ -1,0 +1,32 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1504-sector-ring-colours"
+  at: "2026-12-23T21:48:53.474603Z"
+  kind: reread
+  status: pass
+  method: "Reread the ring passage this PR changed (colours, border, pick and hover, at lines 3569-3575) against chart-primitives.ts sectorSlices and sectorPie, board-theme.ts SECTOR_HUES, SECTOR_SECOND_STEPS and SECTOR_STEP_ORDER, the highlight effect in echart.tsx and landing analysis.ts pieOption. The rest of the note was not reread."
+  details: "The ring takes the sixteen sector colours again (three greys before), and the slice hovered or picked keeps its own colour and grows."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1504-sector-ring-colours"
+  at: "2026-12-23T21:48:58.274445Z"
+  kind: reread
+  status: pass
+  method: "Reread the ring sentences this PR changed (lines 701-709) against landing analysis.ts SECTOR_HUES, SECOND_STEPS, STEP_ORDER, solid and pieOption's colour, pick outline, border and emphasis. The rest of the note was not reread."
+  details: "The ring takes the app's sixteen sector colours again, which the bar rows share; the hovered slice keeps its colour and grows."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1504-sector-ring-colours"
+  at: "2026-12-23T21:49:09.821356Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing and OKF paths. Searched main-vm.md and campaigns.md for SECTOR_HUES, RING_SHADES, BAR_HUES, sector, ring, grey, gray, public-benchmark, analysis.ts, DESIGN.md, public-analysis, analyze.json and custom-benchmarks.json, with no match. The rest of both notes was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1504-sector-ring-colours"
+  at: "2026-12-23T21:49:09.821356Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing and OKF paths. Searched main-vm.md and campaigns.md for SECTOR_HUES, RING_SHADES, BAR_HUES, sector, ring, grey, gray, public-benchmark, analysis.ts, DESIGN.md, public-analysis, analyze.json and custom-benchmarks.json, with no match. The rest of both notes was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1504-sector-ring-colours"
+  at: "2026-12-23T21:49:14.795669Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for analyze.json and custom-benchmarks.json. Searched docs-authoring.md for the same terms and read lines 94-97: it says the guides describe how the composition ring names and colours its sectors, which stays true. The rest of the note was not read."
