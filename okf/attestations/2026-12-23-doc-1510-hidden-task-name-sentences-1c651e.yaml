@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/doc-1510-hidden-task-name-sentences"
+  at: "2026-12-23T22:13:45.705994Z"
+  kind: reread
+  status: pass
+  method: "Read the hidden task N bullet after editing it, against REDACTED_FIELDS and trial_read in trial_projection.py, indexed_snapshot and _project_trial in observability.py, and _hidden_tasks in analyze_stats.py. The rest of the note was not re-read."
+  details: "The trial-set read gives no stand-in: its rows still carry task_name and trial_name."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/doc-1510-hidden-task-name-sentences"
+  at: "2026-12-23T22:13:50.588033Z"
+  kind: reread
+  status: pass
+  method: "Read lines 500-599 before editing and the changed sentences after, against _analysis, _members and _member_labels in public_benchmarks.py, board_sectors and the member, thin and cell lines of _axis in analyze_sectors.py, and _trim_hidden_sectors in analyze_stats.py. The rest of the note was not read."
+  details: "Drops the claims that the public analysis part has no domain means and no figure per term."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/doc-1510-hidden-task-name-sentences"
+  at: "2026-12-23T22:13:55.208150Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for hidden task, trial-set read, indexed_snapshot, task_name, trial_read, _trim_hidden and alias, and read the line that cites analyze-board.md (round completion on a Standard saved group, not edited). The rest of the note was not read."

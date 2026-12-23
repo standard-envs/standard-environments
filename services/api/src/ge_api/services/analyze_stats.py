@@ -997,7 +997,7 @@ def _task_rows(
             # Only a case's tasks are paired, so only theirs name their graders. Review
             # finding (PR 1251, a hidden task's dimensions leak) does not hold: the
             # trial-set read gives this viewer every covered trial's reward dimensions
-            # under the same `authorize_trial_set` check, masking only the task's name.
+            # under the same `authorize_trial_set` check.
             "dimensions": sorted(dimensions.get(task, ())) if case else [],
         }
         for task, org, name, case in rows
@@ -5210,7 +5210,7 @@ async def _served(
     names, cases = await _hidden_tasks(session, principal, covered, benchmark_id)
     # Review finding (hidden tasks' `judge:<criterion>` keys stay unaliased) does not
     # hold: the trial-set read serves the same viewer every trial's `criterion_results`
-    # under the same check and hides only the task's org, name and digest, as this does.
+    # under the same check.
     return _spliced(status, texts, names, cases)
 
 
