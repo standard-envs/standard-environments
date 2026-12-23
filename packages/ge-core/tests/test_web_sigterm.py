@@ -7,11 +7,23 @@ import selectors
 import signal
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[3]
 REUSE_PORT = ROOT / "images" / "web" / "reuse-port.cjs"
+WITHOUT_REUSE_PORT = Path(__file__).parent / "fixtures/listen-without-reuse-port.cjs"
+# Node has no reusePort on macOS, so only there the option is dropped first.
+PRELOADS = [WITHOUT_REUSE_PORT] if sys.platform == "darwin" else []
+
+
+def _node() -> list[str]:
+    """Return the Node command that preloads reuse-port.cjs."""
+    paths = (*PRELOADS, REUSE_PORT)
+    return ["node", *(arg for path in paths for arg in ("--require", str(path)))]
 
 
 def _free_port() -> int:
@@ -72,7 +84,7 @@ def _start_node_server(
 ) -> tuple[subprocess.Popen[str], int, list[str]]:
     """Start Node with reuse-port.cjs preloaded and return (proc, port, lines)."""
     proc = subprocess.Popen(
-        ["node", "--require", str(REUSE_PORT), "-e", script, *args],
+        [*_node(), "-e", script, *args],
         cwd=ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -106,6 +118,7 @@ def _read_eof(sock: socket.socket, timeout: float = 1.5) -> bytes:
         chunks.append(chunk)
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="Node has no reusePort on macOS")
 def test_reuse_port_shares_a_port_between_two_servers() -> None:
     """Two Node HTTP servers preloading reuse-port.cjs bind the same loopback port."""
     script = (
@@ -279,7 +292,7 @@ def test_sigterm_exits_when_alone_before_listening_or_after_relisten() -> None:
         'process.emit("SIGTERM");\n'
     )
     res_pre = subprocess.run(
-        ["node", "--require", str(REUSE_PORT), "-e", pre_listen],
+        [*_node(), "-e", pre_listen],
         cwd=ROOT,
         capture_output=True,
         text=True,
