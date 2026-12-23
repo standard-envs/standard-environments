@@ -1,0 +1,56 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:39.488989Z"
+  kind: reread
+  status: pass
+  method: "Read the stored run-group passage (from 'Before storing a shared row' to 'An initially unreadable anchor') after its last edit against run_group_visibility.py, run_group_summaries.py, run_group_retries.py, comparison_verdict_reads.py, visibility.py and run_groups.py. The rest of the note was not read."
+  details: "Detail, lineage and verdicts ask open_groups; a group with no execution or a missing job is open to its submitter alone; workbench links use a kept statement."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:41.762658Z"
+  kind: reread
+  status: pass
+  method: "Read the measured-verdicts passage on GET /run-groups/{group_id}/verdicts after its last edit against comparison_verdict_reads.py and run_group_visibility.py. The rest of the note was not read."
+  details: "The verdict check is open_groups, which detail and lineage ask too."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
