@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -178,16 +179,26 @@ async def test_a_replay_or_regrade_clears_a_false_token_total(
     assert known == (_TRACED if files else _SEATS["orchestrator"])
 
 
-@pytest.mark.parametrize("hub", [tuple(_SEATS), None], ids=["whole", "partial"])
+@pytest.mark.parametrize(
+    ("hub", "files", "known"),
+    [
+        (tuple(_SEATS), True, _ALL),
+        (None, True, _TRACED),
+        (None, False, _SEATS["orchestrator"]),
+    ],
+    ids=["whole", "partial", "result-only"],
+)
 async def test_a_run_adds_up_its_trials_tokens_only_when_each_is_whole(
-    tmp_path: Path, hub: Collection[str] | None
+    tmp_path: Path, hub: Collection[str] | None, files: bool, known: tuple[int, ...]
 ) -> None:
     """The run's figures come from its trials, never from Harbor's sum of some seats."""
-    job = await _job_update(_candidate(tmp_path, hub=hub), reported=None)
+    candidate = _candidate(tmp_path, hub=hub)
+    if not files:
+        candidate = replace(candidate, evidence=results._TrialEvidence())
+    job = await _job_update(candidate, reported=None)
     assert tuple(job[field] for field in _FIELDS) == (_ALL if hub else (None,) * 3)
     summary = job[RETAINED_METRICS_KEY]
-    known = tuple(summary[f"known_{kind}"] for kind in _KINDS)
-    assert known == (_ALL if hub else _TRACED)
+    assert tuple(summary[f"known_{kind}"] for kind in _KINDS) == known
 
 
 async def test_the_cost_backfill_leaves_a_teams_tokens_as_ingested(

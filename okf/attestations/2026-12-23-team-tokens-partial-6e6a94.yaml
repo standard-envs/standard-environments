@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-23T15:39:54.582384Z"
+  kind: reread
+  status: pass
+  method: "Read the team token paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades', the scored + no_answer row and the completed-grade sentence. Checked them against parse_team_evidence (team_evidence.py), _team_tokens, ingest_trial_result and ingest_job_result (results.py), project_retained_job_metrics (retained_job_metrics.py), backfill_cost_metrics (cost_metrics_backfill.py) and agent_worked with its SQL form (trial_policy.py). The rest of the note was not re-read."
+  details: "A team trial's tokens are a total only from a source that counted every seat, else a known amount; the no-answer output test also reads a team's known output (STA-1077)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-23T15:39:57.587828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for read-a-trial, token and partial. The note body was not re-read."
+  details: "The first paragraph of read-a-trial.json gains two sentences on when a team trial's token counts are totals; no block, target, slug or authoring rule changed (STA-1077)."
