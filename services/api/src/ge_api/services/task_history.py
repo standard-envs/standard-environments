@@ -125,6 +125,8 @@ async def _team_evidence(
         # The parser skips a file over its own read bound, so none is fetched.
         and (e.size or 0) <= MAX_INGEST_JSON_BYTES
     ]
+    # Review finding shown invalid: an unreadable file fails here as in `_document`
+    # (corrupt: trial incomplete; storage error: import fails), so no gap is stored.
     # Read together: the import holds its task lock while it waits.
     read = await asyncio.gather(
         *(read_entry(storage, e, cap=MAX_INGEST_JSON_BYTES) for e in wanted)
@@ -343,7 +345,12 @@ async def _fill_team_seats(
             sa.select(TrialTeamMember).where(TrialTeamMember.trial_id == trial_id)
         )
     }
-    for row in _scrub_team_member_rows(trial_id, members, scrub=scrub):
+    try:
+        rows = _scrub_team_member_rows(trial_id, members, scrub=scrub)
+    except ValueError:
+        # Names that cannot be stored leave this reused trial's rows as they are.
+        return
+    for row in rows:
         seat = stored.get(row["seat_name"])
         if seat is None:
             session.add(TrialTeamMember(**row))

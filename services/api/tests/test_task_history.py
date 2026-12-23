@@ -693,6 +693,22 @@ async def test_a_repeated_import_fills_seats_and_keeps_stored_values():
     session.execute.assert_not_awaited()
 
 
+async def test_a_repeated_import_stays_reused_when_seat_names_cannot_be_stored():
+    """Two names that redact to one leave the stored rows as they are."""
+    from ge_api.services import task_history as history
+    from ge_core.harbor.team_evidence import TeamMemberEvidence
+
+    session, attempt, stored = _reimport(None)
+    # Both names are credential-shaped, so redaction makes them one.
+    attempt.evidence = history.replace(
+        attempt.evidence,
+        team_members=tuple(TeamMemberEvidence("ghp_" + c * 36) for c in "ab"),
+    )
+    assert await _import_again(session, attempt) == "reused"
+    session.add.assert_not_called()
+    assert stored.observed_cli is None
+
+
 @pytest.mark.parametrize(
     "purged, authoritative",
     [(True, True), (False, False)],
