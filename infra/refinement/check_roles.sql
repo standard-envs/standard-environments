@@ -181,6 +181,7 @@ BEGIN
       '%1$s %2$s: MAINTAIN to %3$s_rows',
       '%3$s_rows has a right on %1$s %2$s']) f
      WHERE jobs AND class = 'pg_class'::regclass AND sub = 0 AND relkind IN ('r', 'p', 'v', 'm', 'f')
+    -- A closed login may do nothing: format() writes a NULL as an empty text.
     UNION ALL SELECT format('role %s may: %s', name, CASE WHEN person IS NOT NULL THEN 'log in' END) FROM job
     UNION ALL SELECT format(f, name) FROM job, unnest(ARRAY[
       't2s_maker is in %1$s: admin, by the first superuser',

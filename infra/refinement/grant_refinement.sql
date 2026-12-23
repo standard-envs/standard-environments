@@ -102,6 +102,7 @@ BEGIN
   PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = login;
   -- Measured on a scratch server on 2026-12-23, never met in use: a job that signs in again just here and changes
   -- its own password holds this up for as long as it likes. An error means "not yet": call it again.
+  -- One that only signs in again just here keeps its rows role until drop_job, called next, ends its session.
   SET LOCAL lock_timeout = '1s';
   EXECUTE format('ALTER ROLE %I NOLOGIN PASSWORD NULL', login);
   FOR held IN SELECT rolname FROM pg_auth_members JOIN pg_roles r ON r.oid = roleid WHERE member = to_regrole(login) LOOP
@@ -166,6 +167,7 @@ BEGIN
     END;
   END LOOP;
   IF to_regrole(login) IS NULL THEN
+    -- No limit on its connections, on purpose: gcp-control-plane.md has what one job was seen to hold.
     EXECUTE format('CREATE ROLE %I LOGIN NOINHERIT PASSWORD %L VALID UNTIL %L', login, verifier, until);
     EXECUTE format('GRANT %I TO CURRENT_USER WITH INHERIT TRUE, SET FALSE', login);  -- to end its sessions
     EXECUTE format('GRANT %I TO %I WITH SET TRUE, INHERIT FALSE', rows_role, login);
