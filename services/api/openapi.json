@@ -5448,6 +5448,53 @@
         "title": "ClaudeModelJobEnvSelectors",
         "type": "object"
       },
+      "CliCredentialsRead": {
+        "description": "What one agent CLI can run on, and what it runs on when nothing is chosen.",
+        "properties": {
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialRead"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "default_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Id"
+          },
+          "default_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Problem"
+          }
+        },
+        "required": [
+          "cli",
+          "credentials",
+          "default_id",
+          "default_problem"
+        ],
+        "title": "CliCredentialsRead",
+        "type": "object"
+      },
       "CliListingRead": {
         "description": "One CLI version a sign-in's list is being refreshed at.",
         "properties": {
@@ -7387,6 +7434,92 @@
         "title": "CostMeasurementSource",
         "type": "string"
       },
+      "CredentialChoiceRead": {
+        "description": "What the owner chose for one role and CLI.",
+        "properties": {
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "credential": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "enum": [
+                  "choice_removed",
+                  "choice_unusable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane",
+          "role",
+          "cli",
+          "credential",
+          "problem"
+        ],
+        "title": "CredentialChoiceRead",
+        "type": "object"
+      },
+      "CredentialChoiceWrite": {
+        "additionalProperties": false,
+        "description": "What to run one role on, for a lane or, with an empty one, the workflow.",
+        "properties": {
+          "cli": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Cli",
+            "type": "string"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "lane": {
+            "pattern": "^[^\\x00]*$",
+            "title": "Lane",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane",
+          "cli",
+          "credential_id"
+        ],
+        "title": "CredentialChoiceWrite",
+        "type": "object"
+      },
       "CredentialHealth": {
         "description": "Current credential health and the reason a credential cannot run.\nLaunch, retry and the vault display use the same health rule.",
         "enum": [
@@ -7643,6 +7776,30 @@
         ],
         "title": "CredentialProvider",
         "type": "string"
+      },
+      "CredentialRead": {
+        "description": "One of the caller's own credentials, by the name they gave it.",
+        "properties": {
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CredentialKind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_id",
+          "label",
+          "kind"
+        ],
+        "title": "CredentialRead",
+        "type": "object"
       },
       "CredentialSource": {
         "description": "Whose credential paid for a trial's model spend (SPEC 5.3c, D14).\n\nThe question this answers is **accounting**: which credential paid for the\nmodel spend, so a cost row can be attributed and a contributor's own\nsubscription is never billed to us. It is *not* delivery eligibility --\nthat reading was overturned on 2026-08-26; see\n`DELIVERY_ELIGIBLE_CREDENTIAL_SOURCES`.\n\n\u00a75.3c lets a contributor authenticate with a subscription they already pay\nfor so the barrier to trying the platform is near zero. Combining resources\nthat way is the point of the product, not a degraded mode, so what a run\nwas paid with says nothing about whether its result can be delivered.\n\n**The tiers are OAuth-first, per R24.** OAuth is the primary credential\npath for both `codex` and `claude-code` -- it is materially cheaper than\nAPI keys for Gemini, Claude, and Codex -- and R27 has users supplying both\nan OAuth credential and provider keys for LiteLLM. So the BYO half splits\non *which of the two the run used*, not on some other axis; naming the\nsubscription tier `byo_oauth` rather than `byo_subscription` keeps the\nlabel pointing at the credential the run actually presented, which is the\nonly thing a recorded value can honestly claim.\n\n**`unknown` is a value, not a NULL.** Every trial this platform backfilled\nfrom Harbor's corpus output predates the concept, and Harbor's\n`result.json` does not record which credential paid -- so the honest answer\nis \"we do not know\". It stays ineligible after the 2026-08-26 widening, and\nfor a reason that survives it: a run whose provenance was never recorded\nhas no receipt chain to stand on, which is a different objection from whose\ncard was charged. A NULL would say the same thing while letting every\n`WHERE credential_source <> 'platform'` filter silently miss it, so the\ndefault is the safe answer rather than the common one.",
@@ -38899,6 +39056,31 @@
         "title": "WorkflowConnectionRead",
         "type": "object"
       },
+      "WorkflowCredentialsRead": {
+        "description": "The choices saved for a workflow and one of its lanes, and what there is to\nchoose from.",
+        "properties": {
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialChoiceRead"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "clis": {
+            "items": {
+              "$ref": "#/components/schemas/CliCredentialsRead"
+            },
+            "title": "Clis",
+            "type": "array"
+          }
+        },
+        "required": [
+          "clis",
+          "choices"
+        ],
+        "title": "WorkflowCredentialsRead",
+        "type": "object"
+      },
       "WorkflowGatewayCost": {
         "description": "Recorded spend on the opening key and the number of calls with a price.",
         "properties": {
@@ -56220,6 +56402,143 @@
           }
         },
         "summary": "One workflow's refinement records",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/credentials": {
+      "get": {
+        "description": "The workflow's choices and *lane*'s, for its owner alone; a chosen one that was\nremoved since is still there, with the reason.",
+        "operationId": "getWorkflowCredentials",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "default": "",
+              "pattern": "^[^\\x00]*$",
+              "title": "Lane",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowCredentialsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Which sign-in or key the agents of the caller's workflow use",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/credentials/{role}": {
+      "put": {
+        "description": "For the workflow or one of its lanes; the next job uses it, a running one keeps\nwhat it was admitted with.",
+        "operationId": "putWorkflowCredential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "enum": [
+                "planner",
+                "builder"
+              ],
+              "title": "Role",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialChoiceWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowCredentialsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "Not a saved credential that can run this CLI"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Choose or clear the sign-in or key one agent role uses",
         "tags": [
           "refinement"
         ]

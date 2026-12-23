@@ -1,5 +1,5 @@
 """What the app admitted for the refinement service (ADR-0092): the repository each
-round works on, and the jobs that may ask for its GitHub token."""
+round works on, the jobs that may ask for its GitHub token, and whose key each uses."""
 
 from __future__ import annotations
 
@@ -118,3 +118,45 @@ class RefinementJobRole(Base):
     #: null for an API key, for a sign-in the app cannot renew, and once one came back.
     secret_ref: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
+
+
+class RefinementCredentialChoice(Base):
+    """The sign-in or key a workflow's owner chose for one role and CLI: for one eval,
+    for one lane, or for the whole workflow."""
+
+    __tablename__ = "refinement_credential_choices"
+    __table_args__ = (
+        sa.CheckConstraint("eval_id IS NULL OR lane = ''", name="one_scope"),
+        sa.Index(
+            "one_refinement_choice_per_scope",
+            "workflow_id",
+            "role",
+            "cli",
+            "lane",
+            "eval_id",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+        sa.Index("ix_refinement_credential_choices_credential_id", "credential_id"),
+    )
+
+    choice_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    workflow_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trace_folders.folder_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    #: The lane it is for; empty for the whole workflow, and for one eval.
+    lane: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="")
+    #: The eval it is for, which is its `round_id`; that round is stored after this row.
+    eval_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    role: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    cli: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: Null once the credential's row is deleted. The choice stays, so that the next job
+    #: is refused instead of running on another credential.
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
+    )
+    chosen_at: Mapped[datetime] = created_at()

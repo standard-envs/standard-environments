@@ -3,6 +3,7 @@ and which renewed sign-in is saved."""
 
 from __future__ import annotations
 
+import ast
 import base64
 import hashlib
 import json
@@ -37,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api import deps
 from ge_api.db.tables import (
     PluginRunGatewayRoute,
+    RefinementCredentialChoice,
     RefinementJob,
     RefinementJobRole,
     RefinementRound,
@@ -63,6 +65,7 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.launch_admission import admission_scope
 from ge_api.services.refinement_jobs import JOB_ACCESS
+from ge_api.services.refinement_roles import role_refused
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.credentials import oauth_refresh
@@ -192,6 +195,8 @@ class App:
         self.refreshed: list[tuple[dict[UUID, str], float]] = []
         #: Whether the owner's account may still sign in.
         self.active = True
+        #: The lane every job is admitted for.
+        self.lane = ""
         #: Where a sign-in the owner saves later is kept.
         self.newer = ""
         self.store = Store(
@@ -224,6 +229,16 @@ class App:
         """The owner's own API key for codex's provider."""
         return await self.save(
             CredentialProvider.OPENAI, CredentialKind.API_KEY, SAVED_KEY
+        )
+
+    def choose(self, credential: UserCredential | None, **where: Any) -> None:
+        """Have the owner choose *credential* for the writer's codex, or as told."""
+        scope = {"workflow_id": WORKFLOW, "lane": "", "eval_id": None}
+        self.store.rows.append(
+            RefinementCredentialChoice(
+                **scope | {"role": "writer", "cli": "codex"} | where,
+                credential_id=credential and credential.credential_id,
+            )
         )
 
     def role(self, name: str = "writer") -> RefinementJobRole:
@@ -281,7 +296,7 @@ class App:
             "round_id": str(ROUND),
             "user_id": OWNER,
             "workflow_id": str(WORKFLOW),
-            "lane": "",
+            "lane": self.lane,
             "machine_type": "n2-standard-4",
             "batch_job": f"refinement-{job}",
             "region": "us-east1",
@@ -668,6 +683,158 @@ async def test_a_credential_changed_while_github_answers_is_not_used(app: App) -
     assert _code(await app.admit()) == (409, "credential_unusable")
     assert app.store.of(RefinementJob) == []
     assert len(app.github.revoked) == 1
+
+
+async def test_a_saved_choice_comes_before_the_default(app: App) -> None:
+    """The one the owner chose for this role runs, also with no default to go by; the
+    role they chose nothing for still takes the default."""
+    default, chosen = await app.codex(is_default=True), await app.codex()
+    app.choose(chosen)
+    assert (await app.admit()).status_code == 200
+    assert app.role().credential_id == chosen.credential_id
+    assert app.role("critic").credential_id == default.credential_id
+    default.is_default = False
+    assert (await app.admit(SECOND, writer=CODEX)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("lane", "scopes", "wins"),
+    [
+        ("a", [{}, {"lane": "a"}], 1),
+        ("a", [{"lane": "a"}, {}], 0),
+        ("b", [{"lane": "a"}, {}], 1),
+        ("", [{"lane": "a"}, {}], 1),
+        ("a", [{"lane": "a"}, {}, {"eval_id": ROUND}], 2),
+        ("a", [{"eval_id": UUID(int=99)}, {"lane": "a"}], 1),
+        ("", [{"eval_id": UUID(int=99)}, {}], 1),
+        ("", [{"cli": "claude-code"}, {"role": "critic"}, {}], 2),
+        ("", [{"workflow_id": UUID(int=98)}, {}], 1),
+    ],
+    ids=[
+        "the lane's over the workflow's",
+        "whichever was saved first",
+        "another lane's",
+        "a round without a lane",
+        "the eval's over both",
+        "another eval's, beside the lane's",
+        "another eval's, beside the workflow's",
+        "another CLI's or role's",
+        "another workflow's",
+    ],
+)
+async def test_the_nearest_choice_wins(
+    app: App, lane: str, scopes: list[dict[str, Any]], wins: int
+) -> None:
+    """This eval's, then the lane's, then the workflow's, and no one else's."""
+    app.lane = lane
+    saved = [await app.codex() for _ in scopes]
+    for credential, scope in zip(saved, scopes, strict=True):
+        app.choose(credential, **scope)
+    assert (await app.admit(writer=CODEX)).status_code == 200
+    assert app.role().credential_id == saved[wins].credential_id
+
+
+async def _gone(app: App) -> UserCredential | None:
+    """The chosen credential's row was deleted, which empties the choice."""
+    return None
+
+
+async def _taken_back(app: App) -> UserCredential | None:
+    """The owner removed it."""
+    return await app.codex(revoked_at=NOW)
+
+
+async def _anothers(app: App) -> UserCredential | None:
+    """It is another person's, whom the refusal must not give away."""
+    return await app.codex(user_id="someone-else")
+
+
+async def _expired(app: App) -> UserCredential | None:
+    """A key that ended."""
+    ended = NOW - timedelta(days=1)
+    key = CredentialKind.API_KEY
+    return await app.save(CredentialProvider.OPENAI, key, SAVED_KEY, expires_at=ended)
+
+
+async def _for_another_cli(app: App) -> UserCredential | None:
+    """A sign-in codex cannot use."""
+    return await app.save(CredentialProvider.ANTHROPIC, SIGN_IN, CLAUDE_TOKEN)
+
+
+async def _proxy(app: App) -> UserCredential | None:
+    """An API proxy, whose own key the job would hold."""
+    kind = CredentialKind.API_PROXY
+    return await app.save(
+        CredentialProvider.OPENAI, kind, SAVED_KEY, proxy_models=["gpt-6-luna"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("chosen", "code"),
+    [
+        (_gone, "choice_removed"),
+        (_taken_back, "choice_removed"),
+        (_anothers, "choice_removed"),
+        (_expired, "choice_unusable"),
+        (_for_another_cli, "choice_unusable"),
+        (_proxy, "choice_unusable"),
+    ],
+)
+async def test_a_choice_that_cannot_run_is_never_replaced(
+    app: App, chosen: Any, code: str
+) -> None:
+    """The lane's choice is gone, while the workflow's and the default would both run:
+    the job is refused before GitHub is asked, and no name is given."""
+    app.lane = "a"
+    app.choose(await app.codex(is_default=True))
+    app.choose(await chosen(app), lane="a")
+    answer = await app.admit(writer=CODEX)
+    assert _code(answer) == (409, code)
+    assert LABEL not in answer.text
+    assert (app.store.of(RefinementJob), app.github.asked) == ([], [])
+
+
+async def test_a_choice_made_while_github_answers_is_not_skipped(app: App) -> None:
+    """The model was checked with the credential in use a moment ago."""
+    await app.codex(is_default=True)
+    second = await app.codex()
+    app.github.meanwhile = lambda: app.choose(second)
+    assert _code(await app.admit()) == (409, "credential_unusable")
+    assert app.store.of(RefinementJob) == []
+
+
+def _launch_codes(*names: str) -> set[str]:
+    """Each code these launch functions, and those of their module they call, refuse
+    with."""
+    tree = ast.parse(Path(plugin_runs.__file__).read_text())
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+    codes, waiting, seen = set(), list(names), set()
+    while waiting:
+        name = waiting.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for call in ast.walk(functions[name]):
+            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+                continue
+            if call.func.id in functions:
+                waiting.append(call.func.id)
+            if call.func.id == "PluginRunRefused":
+                (code,) = (word.value for word in call.keywords if word.arg == "code")
+                codes.add(ast.literal_eval(code))
+    return codes
+
+
+def test_every_launch_refusal_at_admission_has_words_of_its_own() -> None:
+    """A code the launch code gains and this table lacks would answer a bare 500."""
+    raised = _launch_codes("check_pick_credential", "admit_role")
+    assert {"route_not_offered", "gateway_required"} <= raised
+    for code in raised:
+        assert role_refused(code, "writer").code == code
 
 
 async def test_no_connection_is_held_for_a_jobs_roles_while_github_answers(

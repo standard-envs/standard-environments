@@ -1,5 +1,4 @@
-"""The roles a refinement job is admitted with, and whose saved credential each one
-runs on (ADR-0092)."""
+"""The roles a refinement job is admitted with, and why one may not run (ADR-0092)."""
 
 from __future__ import annotations
 
@@ -18,10 +17,8 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services.credentials import (
-    CredentialRole,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
-    select_credentials_for_job,
 )
 from ge_api.services.gateway_activation import PluginRunUnavailable
 from ge_api.services.jobs import JobSubmissionRefused, OwnKeyCatalogRetryable
@@ -29,7 +26,6 @@ from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
     admit_role,
-    check_pick_credential,
 )
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
@@ -39,7 +35,6 @@ from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
 )
-from ge_core.models.credential import CredentialKind
 from ge_core.pinned_clis import PinnedCli, pinned_cli, plugin_harnesses_for
 from ge_core.run_plugins import refinement_role
 
@@ -79,6 +74,10 @@ _WHY = {
     "no_credential": "this account has no saved credential that runs this CLI",
     "credential_ambiguous": (
         "more than one saved credential runs this CLI and none is the default"
+    ),
+    "choice_removed": "the sign-in or key chosen for this role was removed",
+    "choice_unusable": (
+        "the sign-in or key chosen for this role has expired or cannot run its CLI"
     ),
     "proxy_not_offered": (
         "the saved credential is an API proxy, whose own key a job would hold; "
@@ -137,34 +136,6 @@ def covered_cli(name: str) -> PinnedCli | None:
     return pinned_cli(name) if name in plugin_harnesses_for(()) else None
 
 
-async def choose_credentials(
-    session: AsyncSession, owner: str, roles: Mapping[str, RolePick]
-) -> dict[str, UUID]:
-    """Which of *owner*'s saved credentials each role runs on: the choice a launch
-    makes when it names none."""
-    return {
-        role: await _credential_for(session, owner, role, pick.cli)
-        for role, pick in roles.items()
-    }
-
-
-async def _credential_for(
-    session: AsyncSession, owner: str, role: str, cli: str
-) -> UUID:
-    """The saved credential that runs *cli*, or a refusal that says why none does."""
-    if covered_cli(cli) is None:
-        raise role_refused("cli_not_covered", role)
-    with role_refusals(role):
-        chosen = await select_credentials_for_job(session, user_id=owner, agents=[cli])
-        credential = chosen.get(CredentialRole.AGENT)
-        if credential is None:
-            raise role_refused("no_credential", role)
-        if credential.kind is CredentialKind.API_PROXY:
-            raise role_refused("proxy_not_offered", role)
-        check_pick_credential(cli, credential)
-        return credential.credential_id
-
-
 async def admit_roles(
     session: AsyncSession,
     services: Services,
@@ -211,7 +182,6 @@ __all__ = [
     "RolePick",
     "Text",
     "admit_roles",
-    "choose_credentials",
     "covered_cli",
     "role_refusals",
     "role_refused",
