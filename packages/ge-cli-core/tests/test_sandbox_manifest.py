@@ -1,10 +1,12 @@
 """Check the sandbox contract without a launch or a connected repository."""
 
 import json
+import tomllib
 from datetime import timedelta
 
 import pytest
 
+from ge_cli_core import sandbox_manifest
 from ge_cli_core.repo_manifest import MAX_MANIFEST_BYTES
 from ge_cli_core.sandbox_manifest import (
     SandboxInvalid,
@@ -140,6 +142,46 @@ def test_required_fields_and_invalid_toml() -> None:
         with pytest.raises(SandboxInvalid, match=field):
             read_sandbox(raw)
     assert duration("90m") == timedelta(minutes=90)
+
+
+@pytest.mark.parametrize("field", ["start.prompt", "start.command", "branch"])
+def test_sandbox_text_rejects_nul_without_echoing_the_value(field: str) -> None:
+    """A TOML escape must not smuggle a NUL into a saved setting."""
+    with pytest.raises(SandboxInvalid) as caught:
+        _read(f'{field}="private\\u0000text"')
+    assert f"sandbox.{field}" in str(caught.value)
+    assert "private" not in str(caught.value)
+
+
+@pytest.mark.parametrize("text", ["private\ud800", "private\udfff"])
+def test_decoded_table_rejects_lone_surrogates(text: str) -> None:
+    """JSON can decode a lone surrogate that cannot be stored as UTF-8."""
+    table = {"name": "demo", "size": "small", "start": {"prompt": text}}
+    with pytest.raises(SandboxInvalid, match="sandbox.start.prompt") as caught:
+        sandbox_manifest.validate_sandbox(table)
+    assert "private" not in str(caught.value)
+
+
+def test_toml_and_decoded_tables_share_results_and_errors() -> None:
+    """Both entry points preserve the same emoji and report the same settings."""
+    raw = BASE + 'start.prompt="Ship 🚀"'
+    table = tomllib.loads(raw)["sandbox"]
+    section = sandbox_manifest.validate_sandbox(table)
+    assert section == read_sandbox(raw.encode())
+    assert section.start.prompt == "Ship 🚀"
+    table["start"]["prompt"] = "a\x00b"
+    with pytest.raises(SandboxInvalid) as decoded:
+        sandbox_manifest.validate_sandbox(table)
+    with pytest.raises(SandboxInvalid) as parsed:
+        _read(r'start.prompt="a\u0000b"')
+    assert str(decoded.value) == str(parsed.value)
+
+
+def test_invalid_text_in_a_field_name_stays_out_of_the_error() -> None:
+    """The enclosing setting is enough when the key itself cannot be stored."""
+    with pytest.raises(SandboxInvalid, match="sandbox.start:") as caught:
+        _read(r'start."private\u0000key"="unused"')
+    assert "private" not in str(caught.value)
 
 
 def test_errors_never_repeat_bad_values_or_key_shaped_field_names() -> None:

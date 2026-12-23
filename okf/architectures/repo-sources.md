@@ -143,7 +143,9 @@ is `Dockerfile`, `stop_after` defaults to `1h` and `privileged` defaults to
 Write `{name}`, `{repo}`, `{branch}` and `{prompt}` bare in the start command.
 The renderer quotes their environment references and supplies `SE_PROMPT`
 only when the command requests it. Keep secret values out of the file.
-The check rejects known credential shapes and invalid connection names.
+The TOML reader passes the decoded table to `validate_sandbox`. This shared
+check rejects NUL, lone surrogates, known credential shapes and invalid
+connection names. Errors name the setting without echoing its value.
 It cannot recognize arbitrary passwords.
 
 An eval set is keyed by its manifest's path under the newest name (`MANIFEST_PREFIXES`, `se` then `ge`), whichever file the commit holds. So `a/ge.toml` is the set `a/se.toml`, read from `a/ge.toml` until the repository renames it. A source naming its own file reads that file or, while it is missing, the older-named file beside it (`manifest_candidates`). Renaming `ge.toml` to `se.toml` keeps a set's imports, benchmark links and prompt picks. Migration `20261104_se_toml_manifest_paths.py` rewrote the stored `manifest_path` of sources, imports and benchmark links (71 rows on 2026-11-04) and the `repo_sources` default from `ge` names to `se`. It also rewrote the copy each skill refinement froze in `target.prompt_snapshot` and in its apply receipts (21 refinements, 5 receipts), because applying a Prompts refinement compares that snapshot with the import's current path and answers 409 on any difference. Its downgrade restores all of them.

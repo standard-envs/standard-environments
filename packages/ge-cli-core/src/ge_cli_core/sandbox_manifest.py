@@ -25,6 +25,7 @@ _DISKS = {"micro": 50, "small": 50, "medium": 50, "large": 100, "xl": 100}
 _REFERENCE = re.compile(r"(?<!\$)\{(\w+)\}")
 _VARIABLES = {key: "SE_" + key.upper() for key in ("name", "repo", "branch", "prompt")}
 _PLATFORM = platform_key(DEFAULT_KEY_PREFIX)
+_INVALID_TEXT = re.compile(r"[\x00\ud800-\udfff]")
 _RepoPath = Annotated[str, AfterValidator(relative_repo_path)]
 
 
@@ -174,8 +175,11 @@ def _check_text(value: object, field: str) -> None:
     elif isinstance(value, list):
         for item in value:
             _check_text(item, field)
-    elif isinstance(value, str) and _credential(value):
-        raise SandboxInvalid(f"{field}: looks like a credential")
+    elif isinstance(value, str):
+        if _INVALID_TEXT.search(value):
+            raise SandboxInvalid(f"{field}: use valid Unicode text without NUL")
+        if _credential(value):
+            raise SandboxInvalid(f"{field}: looks like a credential")
 
 
 def read_sandbox(raw: bytes) -> SandboxSection | None:
@@ -188,14 +192,21 @@ def read_sandbox(raw: bytes) -> SandboxSection | None:
         raise SandboxInvalid("expected valid UTF-8 TOML") from None
     if "sandbox" not in document:
         return None
+    return validate_sandbox(document["sandbox"])
+
+
+def validate_sandbox(table: object) -> SandboxSection:
+    """Validate the decoded sandbox table from a manifest or a page edit."""
     try:
-        section = SandboxSection.model_validate(document["sandbox"])
+        section = SandboxSection.model_validate(table)
     except ValidationError as exc:
         problems = []
         for error in exc.errors(include_input=False, include_url=False):
             path = ["sandbox"]
             for part in error["loc"]:
-                if isinstance(part, str) and _credential(part):
+                if isinstance(part, str) and (
+                    _INVALID_TEXT.search(part) or _credential(part)
+                ):
                     break
                 path.append(str(part))
             problems.append(f"{'.'.join(path)}: {error['msg']}")
