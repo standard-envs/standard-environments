@@ -184,8 +184,8 @@ export function WorkflowSharing({
       if ("userId" in action) await unshareTraceFolder(folder.folder_id, action.userId);
       else await shareTraceFolder(folder.folder_id, action.email);
     },
-    onSuccess: async () => {
-      setEmail("");
+    onSuccess: async (_data, action) => {
+      if ("email" in action) setEmail("");
       await queryClient.invalidateQueries({ queryKey: key });
     },
   });
@@ -261,7 +261,7 @@ export function WorkflowSharing({
             {(change.error ?? shares.error)?.message}
           </p>
         ) : null}
-        {change.isSuccess ? <p role="status" className="text-sm text-muted">Access updated.</p> : null}
+        {change.isSuccess ? <p role="status" className="text-sm text-ok">Access updated.</p> : null}
         <div className="flex justify-end">
           <Button variant="ghost" onClick={onClose}>
             Done

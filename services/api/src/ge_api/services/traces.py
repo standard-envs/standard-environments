@@ -284,9 +284,7 @@ async def _flush_folder_name(session: AsyncSession) -> None:
         await session.flush()
     except IntegrityError as exc:
         if "uq_trace_folders_owner_id_name" in str(exc):
-            raise TraceConflict(
-                "you already have a trace folder with that name"
-            ) from exc
+            raise TraceConflict("you already have a workflow with that name") from exc
         raise
 
 
@@ -382,7 +380,7 @@ async def share_trace_folder(
 ) -> None:
     """Idempotently grant a non-operator reader under folder and recipient locks."""
     await _owned_folder(session, principal, folder_id)
-    refusal = "trace folders cannot be shared with their owner or operators"
+    refusal = "workflows cannot be shared with their owner or operators"
     if email is not None:
         recipient = await resolve_share_account(
             session,
