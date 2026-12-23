@@ -641,7 +641,12 @@ def _reimport(purged_at, *, authoritative=True):
         history._TrialEvidence(),
         team_evidence_authoritative=authoritative,
         team_members=(
-            TeamMemberEvidence("agent1", observed_cli="claude", assignment_count=1),
+            TeamMemberEvidence(
+                "agent1",
+                observed_cli="claude",
+                observed_version="unknown",
+                assignment_count=1,
+            ),
             TeamMemberEvidence("agent2", lifecycle_status="unknown", n_steps=7),
         ),
     )
@@ -672,6 +677,8 @@ async def test_a_repeated_import_fills_seats_and_keeps_stored_values():
     session, attempt, stored = _reimport(None)
     assert await _import_again(session, attempt) == "reused"
     assert (stored.observed_cli, stored.assignment_count) == ("claude", 1)
+    # An empty column takes what a first import would store, "unknown" included.
+    assert stored.observed_version == "unknown"
     assert (stored.lifecycle_status, stored.n_steps, stored.cost_usd) == (
         "completed",
         4,

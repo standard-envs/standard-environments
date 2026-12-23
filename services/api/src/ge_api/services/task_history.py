@@ -349,7 +349,10 @@ async def _fill_team_seats(
             session.add(TrialTeamMember(**row))
             continue
         for column, value in row.items():
-            if value not in (None, "unknown"):
+            # "unknown" is stored only where nothing is, never over a stored value.
+            if value is not None and (
+                value != "unknown" or getattr(seat, column) is None
+            ):
                 setattr(seat, column, value)
 
 
