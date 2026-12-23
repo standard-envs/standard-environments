@@ -90,6 +90,14 @@ async def test_facts_google_leaves_out(job: dict[str, Any]) -> None:
     assert (found.provisioning_model, found.boot_disk_gib) == ("STANDARD", None)
 
 
+async def test_a_preemptible_machine_is_a_spot_one(job: dict[str, Any]) -> None:
+    """Google runs the older model as spot, and only "SPOT" gets the spot price."""
+    machine = job["status"]["taskGroups"]["group0"]["instances"][0]
+    machine["provisioningModel"] = "PREEMPTIBLE"
+    found = await _machine(job)
+    assert found is not None and found.provisioning_model == "SPOT"
+
+
 @pytest.mark.filterwarnings("ignore:Unrecognized ProvisioningModel")
 async def test_a_model_newer_than_this_library_does_not_stop_the_read(
     job: dict[str, Any],

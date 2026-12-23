@@ -366,10 +366,14 @@ def _machine(job: Any) -> BatchMachine | None:
     machine_type = next((m.machine_type for m in named if m.machine_type), None)
     if machine_type is None:
         return None
+    # Google attaches the policy's accelerators to every VM, whatever type it names.
     if asked and asked.accelerators and gpu_of(machine_type) is None:
         gpu = asked.accelerators[0]
         machine_type = attached_shape(machine_type, gpu.type_, gpu.count)
     model = next((m.provisioning_model for m in named if m.provisioning_model), None)
+    models = batch_v1.AllocationPolicy.ProvisioningModel
+    if model == models.PREEMPTIBLE:  # the older name of what Google now runs as spot
+        model = models.SPOT
     where = next(iter(allocation.location.allowed_locations), None)
     kind, _, place = (where or "").rpartition("/")
     networks = allocation.network.network_interfaces

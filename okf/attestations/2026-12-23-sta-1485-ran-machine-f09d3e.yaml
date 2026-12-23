@@ -19,3 +19,10 @@
   status: pass
   method: "Reread TM-40's row against refinement_ends, _start_job and _not_the_apps_own; did not reread other rows"
   details: "TM-40 names the charges, what is checked and what stays open"
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1485-ran-machine"
+  at: "2026-12-23T13:34:56.105095Z"
+  kind: reread
+  status: pass
+  method: "Reread decision 15 with its table after the review's edits, against refinement_jobs.record_machine, refinement_ends._book and the client's _machine; did not reread the other decisions"
+  details: "Says that a job of which Google names no machine has no line until it ends"

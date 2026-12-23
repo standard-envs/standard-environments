@@ -262,19 +262,21 @@ another: every job's machine runs as the same Google account.
     of the day of admission, for the machine Google names: the type, its GPUs, the region,
     spot or standard, the boot disk and the external address. The job's status says what it
     got, and until it does, the job's own allocation policy says what was asked for. What
-    the service said at admission is taken only where Google names nothing. When the two
-    differ, the worker logs both, once. A machine the price table doesn't have is on the
-    line by Google's name, with no rate, and nobody is charged for it; of a GPU the app
-    doesn't know, only the machine around it is priced. Admission refuses a Batch id that
-    is on another launch's line, since this job's end would close that line and charge its
-    owner. It also refuses every id that starts with `ge-`, as those of the app's own
-    launchers do: the next phase of a trial has an id that can be known before its line is
-    written. The worker learns of an end in two ways: Google's message about the job, and a
-    check at every reconcile (5 minutes by default) of each job whose line is open or
-    missing. The check never goes by the job's own row, which may say that the job ended
-    long ago. Both ask Google Batch for the job and take the times from its own history,
-    since a message may be missing. One commit then closes the line, writes the charge and
-    ends the job. A line closes once, so a second message changes nothing.
+    the service said at admission is taken only where Google names nothing. A job of which
+    Google names no machine at all has no line until it ends, and until then the balance
+    doesn't count it. Where Google and the service differ, the worker logs both, once. A
+    machine the price table doesn't have is on the line by Google's name, with no rate, and
+    nobody is charged for it; of a GPU the app doesn't know, only the machine around it is
+    priced. Admission refuses a Batch id that is on another launch's line, since this job's
+    end would close that line and charge its owner. It also refuses every id that starts
+    with `ge-`, as those of the app's own launchers do: the next phase of a trial has an id
+    that can be known before its line is written. The worker learns of an end in two ways:
+    Google's message about the job, and a check at every reconcile (5 minutes by default)
+    of each job whose line is open or missing. The check never goes by the job's own row,
+    which may say that the job ended long ago. Both ask Google Batch for the job and take
+    the times from its own history, since a message may be missing. One commit then closes
+    the line, writes the charge and ends the job. A line closes once, so a second message
+    changes nothing.
 
     | How the job ends | Who pays | Who closes the line |
     | -- | -- | -- |
