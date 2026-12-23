@@ -525,6 +525,7 @@ def test_a_reply_cut_short_counts_zero_in_a_later_read(
     usage = {"input_tokens": 10, "output_tokens": 5}
     info = {"total_token_usage": {"total_tokens": 15}, "last_token_usage": usage}
     counted = ("event_msg", {"type": "token_count", "info": info})
+    codex.write(path, ("event_msg", {"type": "task_started"}))
     codex.write(path, ("turn_context", {"model": "made-up-model"}))
     codex.write(path, _said("user", "ask"), _said("assistant", "whole"), counted)
     with monkeypatch.context() as broken:
@@ -549,6 +550,7 @@ def test_reset_keeps_the_tokens_of_a_stored_compaction(
     """The server stored a batch with no steps, but its reply was lost."""
     path = codex.file(LEAD)
     codex.open(path, LEAD)
+    codex.write(path, ("event_msg", {"type": "task_started"}))
     codex.turn(path, "ask", "answer")
     codex.hook("Stop", path)
     _compact(codex, path)
@@ -565,6 +567,7 @@ def test_reset_keeps_the_tokens_of_a_stored_compaction(
         codex.hook("PostModelRequest", path)
     periods = TracingPeriods((-sys.float_info.max, 1.0))
     monkeypatch.setattr(state, "off_periods", lambda project: periods)
+    codex.write(path, ("event_msg", {"type": "task_started"}))
     codex.turn(path, "more", "done")
     codex.hook("Stop", path)
     assert _shown(sent, LEAD) == ["ask", "answer", "more", "done"]

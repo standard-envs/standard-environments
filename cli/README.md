@@ -294,8 +294,9 @@ have a saved key for, the project sends sessions there unless you run
 while it is off is never sent.
 Connect again to resume. Once tracing is off at any point of a Claude Code or
 Codex turn, nothing more of that turn is sent, sub-agents included, and sending
-resumes with your next prompt. Pi skips a turn that spans either switch, including
-its tool results. A prompt queued in Claude Code while tracing is off is not sent,
+resumes with your next prompt. If a Claude Code session that only hooks wake is
+running at a switch, it sends nothing more until you type a prompt in it. Pi skips a
+turn that spans either switch, including its tool results. A prompt queued in Claude Code while tracing is off is not sent,
 even if work on it starts after you reconnect. After a switch, a session's
 compaction summaries and its notices that a sub-agent or background task finished
 are not sent, since they can repeat private work. The agent remembers that work,

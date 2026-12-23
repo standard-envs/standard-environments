@@ -536,6 +536,35 @@ def test_a_subagent_with_copied_history_is_judged_by_its_own_prompt(
     assert _shown(log, subagent=True, **known) == ["task", "work", "more", "late"]
 
 
+def test_an_old_checkpoint_sends_nothing_before_the_next_prompt() -> None:
+    """An earlier build saved an offset past the prompt, and nothing about it."""
+    log = _at(Log(first=9), 5).message("assistant", "late").close()
+    _at(log, 7).prompt("next").message("assistant", "answer").close()
+    piece = project_codex_session(
+        log.data,
+        force=True,
+        periods=TracingPeriods((START + 2, START + 4)),
+        previous=0,
+    )
+    assert _texts(piece.steps) == ["next", "answer"]
+
+
+@pytest.mark.parametrize("known", [{}, {"parent": ["2026-12-22T00:00:04.000Z"]}])
+def test_the_version_is_sent_after_a_switch(known: dict[str, Any]) -> None:
+    """The record that names it comes before the first turn and holds no work."""
+    log = _at(Log(), 5).meta().add("event_msg", type="thread_settings_applied")
+    log.prompt("ask").message("assistant", "answer").close()
+    assert _shown(log, 2, 4, subagent=bool(known), **known) == ["ask", "answer"]
+    piece = project_codex_session(
+        log.data,
+        subagent=bool(known),
+        force=True,
+        periods=TracingPeriods((START + 2, START + 4)),
+        carried=known,
+    )
+    assert piece.agent_version == "0.179.0"
+
+
 def test_malformed_record_does_not_stop_the_reader() -> None:
     """One unreadable line is passed over and the rest is sent."""
     log = Log().meta()

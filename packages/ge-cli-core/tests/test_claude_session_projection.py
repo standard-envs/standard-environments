@@ -495,9 +495,93 @@ def test_a_recap_is_sent_only_before_a_switch(text: str, event: dict[str, Any]) 
     assert _shown([recap, _said("next", 7)], 2, 4) == ["next"]
 
 
-def test_with_no_prompt_known_a_reply_written_while_on_is_sent() -> None:
-    """Saved state from an older version does not say which turn is open."""
-    assert _shown([_reply("answer", 5)], 2, 4) == ["answer"]
+@pytest.mark.parametrize("carried", [None, {"sent_id": "m"}])
+def test_an_old_checkpoint_sends_nothing_before_the_next_prompt(
+    carried: dict[str, Any] | None,
+) -> None:
+    """An earlier build saved an offset past the prompt, and nothing about it."""
+    calls = [{"type": "tool_use", "id": "a", "name": "Bash", "input": {}}]
+    done = {"type": "tool_result", "tool_use_id": "a", "content": "late"}
+    held = [
+        _reply("late", 5),
+        _at(5, _line("assistant", {"id": "m", "content": calls})),
+    ]
+    lines = [*held, _said([done], 5), _said("next", 7), _reply("answer", 8)]
+    piece = project_claude_session(
+        b"".join(lines),
+        force=True,
+        periods=TracingPeriods((2, 4)),
+        previous=0,
+        carried=carried,
+    )
+    assert [step["message"] for step in piece.steps] == ["next", "answer"]
+
+
+#: What a session is started with when a hook wakes it and nobody types.
+WAKE = "<task-notification>\n<summary>Stop hook feedback</summary>"
+
+
+def _woken(second: int) -> bytes:
+    """The line a program's prompt leaves."""
+    return _said(WAKE, second, promptSource="system")
+
+
+#: Dated lines that start no work, as `/clear` leaves them.
+CLEARED = [
+    ("<local-command-caveat>made up", {"isMeta": True}),
+    ("<command-name>/clear</command-name>", {}),
+]
+
+
+@pytest.mark.parametrize("cleared", [False, True], ids=["new", "cleared"])
+@pytest.mark.parametrize(
+    ("woken", "expected"), [(3, []), (1, []), (5, ["work", WAKE, "more"])]
+)
+def test_the_first_work_of_a_log_without_a_prompt_opens_its_turn(
+    woken: int, expected: list[str], cleared: bool
+) -> None:
+    """A hook woke it. The first notice may be about work before the log began."""
+    lines = [_woken(woken), _reply("work", max(woken, 5))]
+    if expected:
+        lines += [_woken(7), _reply("more", 8)]
+    if cleared:
+        lines = [_said(text, woken, **event) for text, event in CLEARED] + lines
+    assert _shown(lines, 2, 4) == expected
+
+
+def test_a_wake_does_not_reopen_a_private_turn() -> None:
+    """It can carry on what the prompt before it asked."""
+    lines = [_said("private", 3), _woken(5), _reply("late", 6)]
+    assert _shown([*lines, _said("next", 7)], 2, 4) == ["next"]
+
+
+def test_a_reply_alone_opens_a_logs_first_turn() -> None:
+    """Nothing before it says otherwise, and a sub-agent's line there does not count."""
+    aside = _at(3, _line("assistant", {"id": "s", "content": []}, isSidechain=True))
+    assert _shown([_reply("work", 5)], 2, 4) == ["work"]
+    assert _shown([_reply("begun", 3), _reply("late", 5)], 2, 4) == []
+    assert _shown([aside, _reply("work", 5)], 2, 4) == ["work"]
+
+
+def test_a_log_that_opens_with_a_summary_waits_for_a_prompt() -> None:
+    """The summary can repeat private turns of the log before it."""
+    summary = _said("This session is being continued", 5, isCompactSummary=True)
+    lines = [summary, _reply("late", 6), _woken(6), _reply("later", 6)]
+    assert _shown([*lines, _said("next", 7)], 2, 4) == ["next"]
+
+
+def test_a_woken_session_read_before_the_switch_stays_private_after() -> None:
+    """The first read knew of no switch and still kept when the turn began."""
+    first = project_claude_session(_woken(1), periods=TracingPeriods())
+    assert [step["message"] for step in first.steps] == [WAKE]
+    rest = project_claude_session(
+        _reply("late", 5) + _said("next", 7),
+        force=True,
+        periods=TracingPeriods((2, 4)),
+        previous=first.interval,
+        carried=first.carried,
+    )
+    assert [step["message"] for step in rest.steps] == ["next"]
 
 
 @pytest.mark.parametrize(

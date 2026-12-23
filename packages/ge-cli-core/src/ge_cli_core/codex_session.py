@@ -220,6 +220,9 @@ def project_codex_session(
             named = record.payload.get("model")
             if kind == "session_meta":
                 before = known["tokens"] = 0
+                if not (record.interval or 0) % 2:
+                    # It names the version before any turn, and holds no work.
+                    projector.feed_line(record.raw)
             elif record.payload.get("type") == "token_count":
                 known["tokens"] = _total(record)
             elif kind == "turn_context" and isinstance(named, str):

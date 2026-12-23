@@ -510,8 +510,13 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   switches, and a record is sent only if one of them is in its own interval. It is
   saved as of the last consumed byte, so a held reply is judged again without the
   turns after it. With switch history, a sub-agent's records are sent only from its
-  own first prompt on, so one with no prompt sends nothing. Any other log with no
-  prompt known sends what was written while on. A Claude Code fork's log opens with a
+  own first prompt on, so one with no prompt sends nothing. A Claude Code lead that a
+  hook woke has no typed prompt, so its log's first work (a reply, or a line with
+  `promptSource: system`) opens its first turn. `carried.unopened` marks a log read
+  from its start with no work yet. A log that opens with a compaction summary, and a
+  checkpoint with neither key, send nothing before the next prompt. So a session that
+  only hooks wake, running at a switch, sends nothing more until a person types in it. The
+  Codex version comes from `session_meta`, read whenever tracing was on. A Claude Code fork's log opens with a
   copy of its parent's call, so that call and the task on its result's line are not
   sent there; the parent's own call holds the task.
   A prompt with no usable time opens no turn: with switch history, its reply is held

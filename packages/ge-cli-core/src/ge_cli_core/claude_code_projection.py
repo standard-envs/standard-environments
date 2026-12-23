@@ -494,17 +494,13 @@ class TracingPeriods:
             known["turns"] = [*turns, now]
 
     def shows(self, interval: int | None, known: dict[str, Any], recap: bool) -> bool:
-        """Whether tracing is on and the turn began since. With no turn known, on is
-        enough unless a parent is. A *recap* needs the first prompt since then too."""
+        """Whether tracing is on and a known turn began since. A *recap* needs the
+        first prompt since then too."""
         if not self.boundaries:
             return True
-        turns = known.get("turns")
-        if recap:
-            turns = (turns or [])[:1]
-        elif turns is None and known.get("parent") is not None:
-            turns = []
+        turns = known.get("turns") or []
         on = interval is not None and interval % 2 == 0
-        return on and (turns is None or bool(self._within(interval, turns)))
+        return on and bool(self._within(interval, turns[:1] if recap else turns))
 
     def _within(self, interval: int | None, turns: list[str] | None) -> list[str]:
         """Those of *turns* that fall in *interval*."""
@@ -561,6 +557,15 @@ def _opens_turn(event: dict[str, Any]) -> bool:
     return bool(text) and not system and not text.startswith(_NOT_TYPED)
 
 
+def _starts_work(event: dict[str, Any]) -> bool:
+    """Whether a lead works from here without a person's prompt: a program woke it, a
+    summary continues another log, or its reply is all there is."""
+    if event.get("isSidechain"):
+        return False
+    woken = event.get("promptSource") == "system" or event.get("isCompactSummary")
+    return event.get("type") == "assistant" or bool(woken and _user_text(event))
+
+
 @dataclass(slots=True)
 class SessionLine:
     """A parsed record and its original end offset, including excluded bytes."""
@@ -597,6 +602,9 @@ def session_lines(
             event = {}
         events.append((event, stop))
         start = stop
+    if previous is None and not subagent and "turns" not in known:
+        # Saved, as a later read or an old checkpoint cannot tell where the log began.
+        known["unopened"] = True
     if periods.boundaries and previous is None:
         # Lines before the first date take its interval; without one, wait for it.
         dates = (periods.interval(event.get("timestamp")) for event, _ in events)
@@ -611,7 +619,16 @@ def session_lines(
         if _opens_turn(event) and (subagent or not event.get("isSidechain")):
             sent = event.get("sentAtMs")
             periods.open_turn(known, event.get("timestamp"), sent, subagent=subagent)
-        visible = periods.shows(previous, known, _recaps(event))
+        recap = _recaps(event)
+        # Judged first, as a recap that opens the log's turn may repeat work before it.
+        visible = recap and periods.shows(previous, known, recap)
+        if known.get("unopened") and ("turns" in known or _starts_work(event)):
+            del known["unopened"]
+            if "turns" not in known:
+                at = None if event.get("isCompactSummary") else event.get("timestamp")
+                periods.open_turn(known, at, subagent=False)
+        if not recap:
+            visible = periods.shows(previous, known, recap)
         lines.append(SessionLine(event, stop, previous, visible))
     if not periods.boundaries:
         return lines

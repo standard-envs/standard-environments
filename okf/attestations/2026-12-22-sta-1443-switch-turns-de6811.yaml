@@ -75,3 +75,10 @@
   status: pass
   method: "Read trace-data.md:186-203 against _claude_calls, _claude_own_call and _claude_read_group in _workflow_cli.py. The rest was not read again."
   details: "A child's own call never counts as one it made, so a fork shows under the agent that started it."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-23T02:28:38.007316Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:487-512 against shows, open_turn, _starts_work and session_lines in claude_code_projection.py and close in codex_session.py. The rest was not read again."
+  details: "Nothing is sent after a switch without a known turn; the first work of a lead log with no prompt opens its first turn."
