@@ -35,11 +35,15 @@ from ge_api.services.metric_registry import (
 )
 from ge_api.services.trace_tool_metrics import CODE_MODE_MCP
 from ge_core.harbor.attempt_outcome import (
+    AGENT_ENVIRONMENT_ERROR,
     ATTEMPT_FAILURE_KEY,
     ENVIRONMENT_IMAGE_UNAVAILABLE,
+    PROVIDER_UNAVAILABLE,
     TASK_IMAGE_BUILD_FAILED,
     TASK_IMAGE_BUILD_SETUP_FAILED,
+    recorded_exception,
 )
+from ge_core.harbor.error_policy import platform_ended
 from ge_core.metering.payer import failure_class
 
 logger = logging.getLogger(__name__)
@@ -59,6 +63,12 @@ IMAGE_FAILURES = frozenset(
         ENVIRONMENT_IMAGE_UNAVAILABLE,
     }
 )
+
+#: Agent-phase failure codes whose message starts with the exception's kind; any other
+#: code's message can be the agent's own text.
+EXCEPTION_FAILURES = frozenset({AGENT_ENVIRONMENT_ERROR, PROVIDER_UNAVAILABLE})
+#: The exit code a shell gives a command it cannot find.
+COMMAND_NOT_FOUND = 127
 
 
 def agent_wrote_nothing(payload: Any, n_output_tokens: int | None) -> bool:
@@ -102,8 +112,14 @@ def class_of_failure(
         return "grader"
     if recorded.get("code") in IMAGE_FAILURES:
         return "system"
-    # A quota, sign-in or network stop before the first token is not the agent's
-    # (STA-1222); a harness that crashes that early is indistinguishable and joins it.
+    if recorded.get("code") in EXCEPTION_FAILURES:
+        # The kind decides even after output began (STA-1512); one that tells no cause
+        # stays the agent's.
+        kind, exit_code = recorded_exception(recorded.get("message"))
+        if platform_ended(kind) or exit_code == COMMAND_NOT_FOUND:
+            return "system"
+    # A stop before the first token is not the agent's (STA-1222); a harness that
+    # crashes that early is indistinguishable and joins it.
     return "system" if agent_wrote_nothing(payload, n_output_tokens) else "agent"
 
 
@@ -173,7 +189,11 @@ def input_rows(
 def _selected_evidence(row: Any) -> dict[str, Any]:
     """The payload `class_of_failure` reads, holding only *row*'s selected facts."""
     evidence: dict[str, Any] = {
-        ATTEMPT_FAILURE_KEY: {"phase": row.phase, "code": row.code}
+        ATTEMPT_FAILURE_KEY: {
+            "phase": row.phase,
+            "code": row.code,
+            "message": row.message,
+        }
     }
     if row.windowed:
         evidence["agent_execution"] = {"started_at": row.started}
@@ -182,7 +202,7 @@ def _selected_evidence(row: Any) -> dict[str, Any]:
 
 async def misclassed_families(session: AsyncSession) -> list[tuple[str, str]]:
     """The (org, name) families holding a failed outcome stored under another class than
-    `class_of_failure` gives its evidence, as projected before 2026-12-22."""
+    `class_of_failure` gives its evidence, as projected before the rule last changed."""
     # Only the facts the rule reads: on production (read-only, 2026-12-22) the 1,996
     # whole payloads came to 22 MB, loaded at every worker start.
     failure = Trial.harbor_payload[ATTEMPT_FAILURE_KEY]
@@ -196,6 +216,7 @@ async def misclassed_families(session: AsyncSession) -> list[tuple[str, str]]:
             JobSubmission.retry_of_trial_id,
             failure["phase"].astext.label("phase"),
             failure["code"].astext.label("code"),
+            failure["message"].astext.label("message"),
             Trial.harbor_payload.has_key("agent_execution").label("windowed"),
             sa.func.jsonb_path_exists(Trial.harbor_payload, started).label("started"),
             Trial.n_output_tokens,

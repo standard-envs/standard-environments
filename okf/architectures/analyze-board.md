@@ -2382,8 +2382,9 @@ start-up pass against the same database, or the live drain), so the pass goes on
 later start-up marks. It sets no class: `queue_failure_classes`, a later step of the same
 start-up pass, applies `class_of_failure` to every stored failed outcome and queues each
 family holding one stored under another class or none, so the ordinary drain re-projects it
-and marks its boards (STA-1222; 1,530 of 1,996 failed outcomes in 469 families, 2026-12-22).
-It selects the four facts the rule reads from each payload (the recorded phase and code, whether an agent
+and marks its boards (STA-1222; 1,530 of 1,996 failed outcomes in 469 families, 2026-12-22; STA-1512:
+164 of the 466 classed `agent`, in at most 109 families, 2026-12-23).
+It selects the five facts the rule reads from each payload (the recorded phase, code and message, whether an agent
 window is recorded, and whether the agent started), never the payload, since every worker start reads them all.
 A corrected family no longer matches. One an older worker projects after the pass waits for
 the family's next change or a worker restart.
@@ -3714,7 +3715,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   None counts in reward, cost, tokens, wall time, reward Sectors cells, or the public `measures`, `bytask`, and sectors parts (which read reward cells and `MEASURED` only).
   Only a failed attempt takes a failure
   class, so a scored attempt in a job with a reason stays plain
-  scored. The first rule that matches decides, on every lane (`class_of_failure`, STA-1222):
+  scored. The first rule that matches decides, on every lane (`class_of_failure`, STA-1222, STA-1512):
   1. `system` when the payer rule (`payer.failure_class`) names the job's reason the
      platform's, whatever phase the attempt recorded.
   2. `grader` when the job is a regrade (`retry_of_trial_id`), which runs no agent, or the
@@ -3722,13 +3723,24 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   3. `system` when its code says the task's image never came up (`IMAGE_FAILURES`:
      `task_image_build_failed`, `task_image_build_setup_failed`,
      `environment_image_unavailable`).
-  4. `system` when the agent wrote nothing (`agent_wrote_nothing`): `trials.n_output_tokens`
+  4. `system`, even after output began, when the exception recorded for the agent names a cause
+     outside it. For the codes `agent_environment_error` and `provider_unavailable`,
+     `recorded_exception` reads the exception's kind and the failed command's exit code back from the
+     start of the stored message, where `exception_detail` wrote them. The kind is the platform's
+     (`error_policy.platform_ended`) when it is `OSError`, or when Harbor's error table has a row for it,
+     that row's reward does not count, and it is not one of `UNTOLD_CAUSE_TYPES`. Exit code 127, a
+     command the shell could not find, is the platform's under any kind.
+  5. `system` when the agent wrote nothing (`agent_wrote_nothing`): `trials.n_output_tokens`
      is exactly 0, or it is null and neither the trial nor any step records an agent start.
-  5. `agent` for the rest, an attempt whose agent started with no output count recorded and
+  6. `agent` for the rest, an attempt whose agent started with no output count recorded and
      one with no reason or record included.
 
-  Rule 4 reads no message or exception name, so a harness that crashes before its first token
-  is `system` too, and a quota, billing or network stop after output began stays `agent`.
+  Rule 4 matches no error text: which text means which kind is Harbor's `ERROR_PATTERNS`. A time,
+  context or output limit and a refusal stay `agent`, since their rows count the reward. So do the
+  `UNTOLD_CAUSE_TYPES`: a plain non-zero exit, an unknown provider error, a request the provider
+  refused, and the two memory limits. A usage limit or cut stream that Harbor recorded as a plain exit
+  therefore still reads `agent` (5 of RandomBench's 34 on 2026-12-23). Rule 5 reads no exception name, so a
+  harness that crashes before its first token is `system` too.
   Export CSV classes each trial it reads with the same function (`observability._project_trial`, STA-1228),
   but counts an `agent` failure as reward 0 ([export statistics](../strategy/ge-analyze-implementation.md)).
   The payer rule itself is unchanged, so no charge moves. An `agent` failure counts in the outcome

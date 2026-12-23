@@ -22,6 +22,21 @@ REWARD_VALID_TYPES = frozenset(
     if row.has_valid_reward
 )
 
+#: Rows whose name leaves open whose fault it was: a bare exit or provider error, a
+#: request the provider refused, and memory, which the agent's own work can fill.
+UNTOLD_CAUSE_TYPES = frozenset(
+    {
+        "NonZeroAgentExitCodeError",
+        "ApiError",
+        "UnknownApiError",
+        "APIError",
+        "BadRequestError",
+        "UnprocessableEntityError",
+        "MemoryLimitExceededError",
+        "SandboxLikelyOutOfMemoryError",
+    }
+)
+
 
 def error_policy(exception_type: str) -> ErrorPolicy:
     """SE's row for its own exception, else Harbor's (its unknown row for any other)."""
@@ -52,3 +67,16 @@ def exhausted_budget(exception_type: str) -> bool:
     and the verifier still grades (a timeout, or a context or output limit)."""
     row = error_policy(exception_type)
     return row.has_valid_reward and row.should_grade
+
+
+def platform_ended(exception_type: str | None) -> bool:
+    """Whether *exception_type* names a cause outside the agent: a Harbor row whose
+    reward does not count, or `OSError`, the host refusing to launch the agent."""
+    # Review finding (litellm's `BudgetExceededError` and unsupported parameters are the
+    # agent's) does not hold: the budget is the provider account's, which Harbor also
+    # files as a usage limit, and the run's settings, not the agent, pick parameters.
+    return exception_type == "OSError" or (
+        exception_type in ERROR_POLICIES
+        and exception_type not in UNTOLD_CAUSE_TYPES
+        and not reward_counts(exception_type)
+    )

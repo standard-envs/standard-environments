@@ -1,0 +1,27 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1512-failure-kinds"
+  at: "2026-12-23T22:04:21.839270Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-inputs passage on queue_failure_classes and the 'A failed attempt changes only the failure figures' rule list against class_of_failure, agent_wrote_nothing and misclassed_families in board_inputs.py, platform_ended in error_policy.py and recorded_exception in attempt_outcome.py. The rest of the note was not re-read."
+  details: "Adds the rule that a recorded exception kind or exit code 127 makes a failure the platform's after output began, and which kinds stay the agent's."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1512-failure-kinds"
+  at: "2026-12-23T22:04:25.132296Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on how the Analyze board splits failed attempts against class_of_failure in board_inputs.py. The rest of the note was not re-read."
+  details: "Names the exception kind and exit code among the facts the split reads."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1512-failure-kinds"
+  at: "2026-12-23T22:04:28.213250Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on what the Analyze guide says about failed attempts against the edited paragraphs of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "Names the guide's text on recorded errors that count as the platform's."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1512-failure-kinds"
+  at: "2026-12-23T22:04:31.233244Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched the note for failure class, agent failure, class_of_failure, grading failure, usage limit and recorded_exception. The note was not re-read."

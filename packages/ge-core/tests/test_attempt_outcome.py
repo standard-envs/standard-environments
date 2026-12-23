@@ -23,6 +23,8 @@ from ge_core.harbor.attempt_outcome import (
     classify_step_failures,
     collect_agent_final_message,
     collect_agent_model_calls,
+    exception_detail,
+    recorded_exception,
     trajectory_final_message,
     trajectory_model_calls,
 )
@@ -3050,3 +3052,45 @@ def test_team_checkout_failure_streams_ledger_past_64_mib(tmp_path: Path) -> Non
         assert collect_team_checkout_failure(tmp_path) == expected_error
     finally:
         ledger.unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("prefix", ["", "step build: "])
+@pytest.mark.parametrize(
+    ("kind", "text", "exit_code"),
+    [
+        ("ApiRateLimitError", "Command failed (exit 3): agy\nstdout: exit 1", 3),
+        ("NonZeroAgentExitCodeError", f"Command failed (exit 127): {'x' * 900}", 127),
+        ("OSError", "[Errno 7] Argument list too long: 'docker'", None),
+        ("OSError", "wrapped: Command failed (exit 1): x", None),
+        ("AgentTimeoutError", None, None),
+    ],
+)
+def test_a_stored_failure_message_reads_back_its_kind_and_exit(
+    prefix: str, kind: str, text: str | None, exit_code: int | None
+) -> None:
+    """The kind and exit code `exception_detail` wrote come back from the stored text,
+    cut or not, on a step too; only the failed command's own exit counts."""
+    stored = prefix + exception_detail(kind, {"exception_message": text})
+    assert recorded_exception(stored) == (kind, exit_code)
+
+
+@pytest.mark.parametrize("message", [None, "", "Network error", ": x", 7])
+def test_a_message_that_names_no_exception_reads_as_none(message: object) -> None:
+    """Free text, an empty or a malformed message names no kind."""
+    assert recorded_exception(message) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("text", "exit_code"), [("", None), ("Command failed (exit 3): agy", 3)]
+)
+def test_a_failure_of_several_steps_reads_back_its_kind(
+    text: str, exit_code: int | None
+) -> None:
+    """`classify_step_failures` counts the failed steps after the first one's detail,
+    which may be the bare kind; the kind still comes back."""
+    info = {"exception_type": "ApiRateLimitError", "exception_message": text}
+    steps = [{"step_name": name, "exception_info": info} for name in ("a", "b")]
+    failure = classify_step_failures({"step_results": steps})
+    assert failure is not None
+    assert failure.message is not None and failure.message.endswith("(2 steps failed)")
+    assert recorded_exception(failure.message) == ("ApiRateLimitError", exit_code)

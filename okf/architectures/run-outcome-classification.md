@@ -305,8 +305,8 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 
 The Analyze board splits failed attempts into `agent`, `grader` and `system`
 (`board_inputs.class_of_failure`) from, in this order, the job's failure reason, the regrade
-link and recorded phase, the recorded image code, and whether the agent started and what
-output it recorded. Only `agent` raises its agent failure rate; [Analyze board](analyze-board.md)
+link and recorded phase, the recorded image code, the exception kind and exit code in the recorded
+message, and whether the agent started and what output it recorded. Only `agent` raises its agent failure rate; [Analyze board](analyze-board.md)
 lists the rule.
 
 The SFT and DPO export on both benchmark pages excludes failed attempts, no answers, refusals and errored rewards. A graded zero can serve as a rejected completion if the agent answered and the verifier scored it. The export leaves the original classification unchanged.

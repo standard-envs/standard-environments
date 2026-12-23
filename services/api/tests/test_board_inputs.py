@@ -68,11 +68,15 @@ STARTED = {"started_at": "2026-12-22T00:00:00Z", "finished_at": None}
 
 
 def _payload(
-    phase: str, code: str, ran: Any = STARTED, steps: list[Any] | None = None
+    phase: str,
+    code: str,
+    ran: Any = STARTED,
+    steps: list[Any] | None = None,
+    message: str | None = None,
 ) -> dict[str, Any]:
     """A failed trial's payload as ingest stores it: the failure record, and the agent
     window Harbor writes on the trial or, for a multi-step one, on each step."""
-    record = {"phase": phase, "code": code, "message": None, "retryable": True}
+    record = {"phase": phase, "code": code, "message": message, "retryable": True}
     return {
         ATTEMPT_FAILURE_KEY: record,
         "agent_execution": ran,
@@ -160,6 +164,54 @@ def test_an_image_failure_with_no_job_reason_is_classed_by_its_phase(code: str):
     assert class_of_failure("failed", None, verifier, 9) == "grader"
 
 
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        # A limit, a cut network, a sign-in and a refused launch, as Harbor names them.
+        ("ApiUsageLimitError: Command failed (exit 1): claude", "system"),
+        ("ApiRateLimitError: Command failed (exit 3): agy", "system"),
+        ("ApiOverloadedError: Command failed (exit 3): agy", "system"),
+        ("ApiConnectionClosedError: Command failed (exit 1): claude", "system"),
+        ("ApiResponseStalledError: Command failed (exit 3): agy", "system"),
+        ("NetworkConnectionError: Command failed (exit 1): codex", "system"),
+        ("AgentAuthenticationError: Command failed (exit 1): codex", "system"),
+        ("OSError: [Errno 7] Argument list too long: 'docker'", "system"),
+        # The shell found no agent command: 127 whatever Harbor called the exit.
+        ("NonZeroAgentExitCodeError: Command failed (exit 127): agy", "system"),
+        # A step's failure, and a message cut to its kind for other readers.
+        ("step build: ApiRateLimitError: Command failed (exit 1): x", "system"),
+        ("ApiRateLimitError", "system"),
+        # Out of time, out of context and a refusal are the agent's own.
+        ("AgentTimeoutError: Agent execution timed out after 3600.0 seconds", "agent"),
+        ("ContextWindowExceededError: Command failed (exit 1): claude", "agent"),
+        ("AgentSafetyRefusalError: Command failed (exit 1): claude", "agent"),
+        # Names that do not say whose fault it was.
+        ("NonZeroAgentExitCodeError: Command failed (exit 1): claude", "agent"),
+        ("UnknownApiError: Command failed (exit 137): grok", "agent"),
+        ("BadRequestError: rejected", "agent"),
+        ("MemoryLimitExceededError: killed", "agent"),
+        ("SomeNewError: Command failed (exit 1): x", "agent"),
+        # A command that prints another exit or kind is not the one that failed.
+        ("NonZeroAgentExitCodeError: Command failed (exit 1): exit 127", "agent"),
+        ("NonZeroAgentExitCodeError: Command failed (exit 1): ApiError: x", "agent"),
+        (None, "agent"),
+    ],
+)
+def test_a_named_cause_decides_whose_failure_it_was_after_output(
+    message: str | None, expected: str
+):
+    """After output began, the kind Harbor recorded says whether the platform ended the
+    run; grading and a regrade stay the grader's, and a free-text code names no kind."""
+    code = "agent_environment_error"
+    failed = _payload("agent", code, message=message)
+    assert class_of_failure("failed", code, failed, 900) == expected
+    assert class_of_failure("failed", code, failed, 900, regrade=True) == "grader"
+    grading = _payload("verifier", "verifier_not_scored", message=message)
+    assert class_of_failure("failed", None, grading, 900) == "grader"
+    printed = _payload("agent", "agent_no_model_calls", message=message)
+    assert class_of_failure("failed", None, printed, 900) == "agent"
+
+
 def test_a_grading_failure_is_still_the_users_to_pay():
     """The statistics rule moves no charge: the payer rule reads the same reasons."""
     for code in ("verifier_not_scored", "task_image_build_failed"):
@@ -178,6 +230,7 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
         output: int | None = 9,
         windowed: bool = True,
         started: bool = True,
+        message: str | None = None,
     ):
         """One failed outcome of family *name* beside the facts the pass selects."""
         return SimpleNamespace(
@@ -188,6 +241,7 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
             retry_of_trial_id=retry_of,
             phase=phase,
             code="agent_environment_error",
+            message=message,
             windowed=windowed,
             started=started,
             n_output_tokens=output,
@@ -205,6 +259,9 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
             row("unstarted", "agent", "agent", output=None, started=False),
             row("uncounted", "agent", "agent", output=None),
             row("unknown", "agent", "agent", None, None, False, False),
+            row("limited", "agent", "agent", message="ApiRateLimitError: x"),
+            row("timed", "agent", "agent", message="AgentTimeoutError: x"),
+            row("moved", "system", "agent", message="ApiRateLimitError: x"),
         ]
     )
     queued: list[tuple[str, str]] = []
@@ -228,8 +285,8 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
         """One stub session."""
         yield Session()
 
-    assert await score_projection.queue_failure_classes(sessions) == 5  # type: ignore[arg-type]
-    families = ("grading", "regrade", "silent", "unclassed", "unstarted")
+    assert await score_projection.queue_failure_classes(sessions) == 6  # type: ignore[arg-type]
+    families = ("grading", "limited", "regrade", "silent", "unclassed", "unstarted")
     assert queued == [("org", name) for name in families]
     # A payload can be large and every failure is read, so none is loaded whole.
     [read] = [call.args[0] for call in Session.execute.await_args_list]
