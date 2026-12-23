@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-868-run-scores"
+  at: "2026-12-23T20:05:02.023429Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, the access check's functions (_left_to_lineage, _any_inaccessible, trial_set_readable, readable_trial_sets, authorize_trial_set), the freshness check's (_finished_trial_missing, _missing_trial), the round scope helpers, STA-868 and STA-1242: no match. The rest of each body was not read."
+  details: "analyze-board.md and run-submission.md gain sentences saying the trial access check and the Run scores freshness check are built once per kind of viewer; no text change here."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-868-run-scores"
+  at: "2026-12-23T20:05:02.023429Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, the access check's functions (_left_to_lineage, _any_inaccessible, trial_set_readable, readable_trial_sets, authorize_trial_set), the freshness check's (_finished_trial_missing, _missing_trial), the round scope helpers, STA-868 and STA-1242: no match. The rest of each body was not read."
+  details: "analyze-board.md and run-submission.md gain sentences saying the trial access check and the Run scores freshness check are built once per kind of viewer; no text change here."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-868-run-scores"
+  at: "2026-12-23T20:05:02.023429Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, the access check's functions (_left_to_lineage, _any_inaccessible, trial_set_readable, readable_trial_sets, authorize_trial_set), the freshness check's (_finished_trial_missing, _missing_trial), the round scope helpers, STA-868 and STA-1242: no match. The rest of each body was not read."
+  details: "analyze-board.md and run-submission.md gain sentences saying the trial access check and the Run scores freshness check are built once per kind of viewer; no text change here."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-868-run-scores"
+  at: "2026-12-23T20:05:02.023429Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, the access check's functions (_left_to_lineage, _any_inaccessible, trial_set_readable, readable_trial_sets, authorize_trial_set), the freshness check's (_finished_trial_missing, _missing_trial), the round scope helpers, STA-868 and STA-1242: no match. The rest of each body was not read."
+  details: "analyze-board.md and run-submission.md gain sentences saying the trial access check and the Run scores freshness check are built once per kind of viewer; no text change here."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-868-run-scores"
+  at: "2026-12-23T20:05:02.023429Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, the access check's functions (_left_to_lineage, _any_inaccessible, trial_set_readable, readable_trial_sets, authorize_trial_set), the freshness check's (_finished_trial_missing, _missing_trial), the round scope helpers, STA-868 and STA-1242: no match. The rest of each body was not read."
+  details: "analyze-board.md and run-submission.md gain sentences saying the trial access check and the Run scores freshness check are built once per kind of viewer; no text change here."
