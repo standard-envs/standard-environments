@@ -334,7 +334,8 @@ def test_a_priced_step_and_a_zero_step_sum() -> None:
 
 def test_tokens_on_an_unpriced_model_stay_unpriced() -> None:
     """Tokens with no known price stay without a price."""
-    step = _priced_step(1, "deepseek-flash")
+    # j2-light's row names ai21 and the list has no ai21/j2-light row.
+    step = _priced_step(1, "j2-light")
     assert trace_ingest._step_cost(step) is None
 
 

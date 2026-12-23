@@ -811,15 +811,19 @@ for the current models that list lacks: Claude Sonnet 5.6, Opus 5.6 and Fable 5.
 write rates are `None` and fail closed if non-zero). A `gemini-api://<id>` name is looked
 up as `gemini/<id>` in the bundled list then the table, without changing the stored or
 shown model name; only on a miss is a trailing `-xhigh`, `-high`, `-medium` or `-low`
-(from `agy 1.6.2` `agy models`) stripped and the lookup retried. The bundled list still
-wins where it has the model, so `gemini/gemini-4-argon` keeps LiteLLM 1.109.0's $2/$10/$0.10
-per 1M promotional rate rather than Vertex AI's $4/$20/$0.20 rate starting 2026-12-01. The
-`us.`, `eu.`, `apac.`, `au.`, `jp.`, `ca.` and `in.` Bedrock forms are 1.1x and `global.`
-and the plain `anthropic.` and `anthropic/` forms are 1x, as the bundled list prices Sonnet 5.5 and Haiku
-5.5. AWS's Bedrock offer file of that day lists no Claude 5 model, so the Bedrock rows
-rest on those two sources. A user step costs nothing. An agent step whose built token counts are all zero costs nothing, whatever the model. One step whose model or usage has
-no price, or a total that is not finite, clears the session's figure, and a session that stored a batch while it had no
-figure stays empty. A run has no estimate while any session has stored a batch and has no
+(from `agy 1.6.2` `agy models`) stripped and the lookup retried. A bare name is priced with its
+row's provider when `provider/name` is also in the list, since `cost_per_token` cannot infer
+one and raises; a name the list lacks stays unpriced.
+A `github_copilot` or `chatgpt` name stays unpriced, because pricing it starts a sign-in.
+The bundled list still wins where it has the model, so `gemini/gemini-4-argon` keeps
+LiteLLM 1.109.0's $2/$10/$0.10 per 1M promotional rate rather than Vertex AI's
+$4/$20/$0.20 rate starting 2026-12-01. The `us.`, `eu.`, `apac.`, `au.`, `jp.`, `ca.` and
+`in.` Bedrock forms are 1.1x and `global.` and the plain `anthropic.` and `anthropic/` forms are
+1x, as the bundled list prices Sonnet 5.5 and Haiku 5.5. AWS's Bedrock offer file of that day
+lists no Claude 5 model, so the Bedrock rows rest on those two sources. A user step costs
+nothing. An agent step whose built token counts are all zero costs nothing, whatever the
+model. One step whose model or usage has no price, or a total that is not finite, clears the
+session's figure, and a session that stored a batch while it had no figure stays empty. A run has no estimate while any session has stored a batch and has no
 figure; a session with no batch yet does not blank it. A cost the client sends is stored
 as sent, including a finite non-negative `metrics.cost_usd` on an agent step.
 `GET /workflows/{workflow_id}/runs/{run_id}` orders sessions by `(started_at ASC, session_id ASC)`,

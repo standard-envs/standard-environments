@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-1147-bare-model-price"
+  at: "2026-12-23T09:53:42.061721Z"
+  kind: reread
+  status: pass
+  method: "Read the Cost (STA-1147) section, lines 666 to 700 and the edited lines 810 to 820, against cost.py at this head; the rest of the note was not re-read."
+  details: "A bare name is priced from its row's provider when provider/name is also listed; github_copilot and chatgpt names stay unpriced because pricing them starts a sign-in (STA-1147)."
