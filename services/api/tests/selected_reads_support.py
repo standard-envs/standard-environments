@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import datetime
@@ -374,6 +375,22 @@ class _Judge(_EvaluatorCompiler):
         """IN's opposite, NULL where IN is."""
         member = self.visit_in_op_binary_op(operator, left, right, clause)
         return lambda rows: None if (found := member(rows)) is None else not found
+
+    def visit_icontains_op_binary_op(
+        self, _operator: Any, left: Any, right: Any, clause: Any
+    ) -> Any:
+        """`icontains(text, autoescape=True)`: the text in the column, in any case."""
+        if clause.modifiers != {"escape": "/"}:
+            _refuse(clause)  # Text that is not escaped can hold a wildcard.
+
+        def holds(rows: dict[Any, Any]) -> bool | None:
+            """Whether the row's value has the text, or NULL when either is NULL."""
+            value, escaped = left(rows), right(rows)
+            if value is None or escaped is None:
+                return None
+            return re.sub(r"/(.)", r"\1", escaped).lower() in value.lower()
+
+        return holds
 
     visit_add_binary_op = _EvaluatorCompiler._straight_evaluate
     visit_sub_binary_op = _EvaluatorCompiler._straight_evaluate

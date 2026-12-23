@@ -41,6 +41,7 @@ sources:
   - resource: "services/api/src/ge_api/services/refinement_service.py"
   - resource: "services/api/src/ge_api/services/trace_ingest.py"
   - resource: "services/api/src/ge_api/services/run_end_calls.py"
+  - resource: "services/api/src/ge_api/services/workflow_events.py"
   - resource: "services/api/src/ge_api/services/trace_reads.py"
   - resource: "packages/ge-core/src/ge_core/gateway_key_runs.py"
   - resource: "services/api/migrations/versions/20261222_workflow_deletion.py"
@@ -502,19 +503,35 @@ not found. `workflow_repositories` keeps one row per workflow and cascades from 
 `trace_folders` and `repo_sources`.
 
 The app passes on what the refinement service knows (STA-1380,
-[ADR-0086](../adrs/adr-0086-refinement-service.md)) through three routes of its own:
-`GET /refinement/workflows` for every workflow the caller may read,
-`GET /refinement/workflows/{id}` for one, and `GET /refinement/workflows/{id}/events` for
-its events, a page at a time. `_read_access` decides first, so a workflow the caller can't
-read answers 404 and the service is never asked. Each call carries a signed claim with the
-caller, the owner and the workflows; only the owner's says they may act. The list makes one
-call for each owner and each 200 of their workflows, one after another, and answers with
-the service's documents as they came. A page of events is asked for by the id of the event
-it comes after (`before`) and a count (`limit`); one the service refuses answers 422. If
-the service fails, is slow or refuses anything else, all three answer 503 with one
-sentence, and the reason goes to the log; the list makes no further call. They answer 404
-while `GE_API_REFINEMENT_SERVICE_URL` is empty. The settings and the key are in
-[the runbook](../runbooks/refinement-service.md).
+[ADR-0086](../adrs/adr-0086-refinement-service.md)) through two routes of its own:
+`GET /refinement/workflows` for every workflow the caller may read and
+`GET /refinement/workflows/{id}` for one. `_read_access` decides first, so a workflow the
+caller can't read answers 404 and the service is never asked. Each call carries a signed
+claim with the caller, the owner and the workflows; only the owner's says they may act. The
+list makes one call for each owner and each 200 of their workflows, one after another, and
+answers with the service's documents as they came. If the service fails, is slow or refuses
+anything, both answer 503 with one sentence, and the reason goes to the log; the list makes
+no further call. They answer 404 while `GE_API_REFINEMENT_SERVICE_URL` is empty. The
+settings and the key are in [the runbook](../runbooks/refinement-service.md).
+
+`GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
+[ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the
+same 404s. The app's `workflow_run_events` are the list: newest first by `at` and then by id,
+50 to a page, and `next` is the id to pass as `before` for the page after. Each event has its
+run, its `delivery` (`waiting`, `retrying`, `delivered` or `refused`, with a sentence and never
+the code) and its `result`, which is what the service's record says came of it. The service is
+asked once, for the records of the page's events. An event it has no record of has a null
+`result`. So has one it refused: a record under that id would be of other facts.
+
+- **Searches:** `run` is text in the run's lane or name, `from` and `to` are times, and
+  `outcome` is what the row shows. `not_delivered` is the app's own answer, `refused` is either
+  side's and the others are the service's. For those the app reads the service's own search on
+  until the page is full or it has no more.
+- **The service doesn't answer:** the rows still come, with `results` as `unavailable` in place
+  of `ok`. A search for an outcome that only the service knows answers 503.
+- **`before` is no event of this workflow:** 422.
+- **Not in the list:** calls to the end route that were refused or repeated. `kind` is `event`
+  on every row, so that they can come later as another kind.
 
 Two routes press a button (STA-1393): `POST /refinement/workflows/{id}/switch` with a lane
 and `on`, and `POST /refinement/workflows/{id}/settings/{name}` with a value and, for a

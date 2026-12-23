@@ -14,6 +14,7 @@ sources:
   - "services/worker/src/ge_worker/run_end_events.py"
   - "services/api/src/ge_api/services/trace_ingest.py"
   - "services/api/src/ge_api/services/run_end_calls.py"
+  - "services/api/src/ge_api/services/workflow_events.py"
   - "services/api/src/ge_api/routers/workflows.py"
   - "services/api/src/ge_api/db/tables/traces.py"
 related:
@@ -25,6 +26,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-1364"
   - "https://linear.app/standard-environments/issue/STA-1372"
+  - "https://linear.app/standard-environments/issue/STA-1421"
 ---
 
 # ADR-0093: A workflow's owner says when a run has ended, and the app delivers it
@@ -101,6 +103,10 @@ nothing to show why.
     too, since nobody can tell what it was meant to be. The row holds a code and never what the
     caller sent, since that can be a secret in the wrong place. The codes are in
     [trace data](../architectures/trace-data.md#the-run-ended-event-sta-1364).
+12. **A workflow's event log is the app's list** (STA-1421). The app's rows are what a page
+    holds and its order; the service adds what came of each, by its `id`. So an event the
+    service never got is there, and the log still opens while the service is down. The
+    service's own list could do neither.
 
 ## Alternatives considered
 
@@ -126,6 +132,6 @@ nothing to show why.
   ([runbook](../runbooks/refinement-service.md#the-day-the-address-is-set)).
 - A worker with a local service's address sends it the events of the database it reads. Such
   a worker needs a database of its own.
-- An owner who forgets `type` gets a 200 with a null `event_id`, and no round. The log can't
-  show it: the CLI's own ends look the same.
-- The log grows with every call a key makes. It goes with its workflow, and has no limit.
+- An owner who forgets `type` gets a 200 with a null `event_id`, and no round. The log of
+  calls can't show it: the CLI's own ends look the same.
+- The log of calls grows with every call a key makes. It goes with its workflow, and has no limit.
