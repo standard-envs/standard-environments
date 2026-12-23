@@ -517,7 +517,14 @@ change. This keeps other users' private traces out of operator access (STA-1136)
 on each read. The REST routes return 404 for both missing and denied IDs.
 The stream checks `trace_folder` access when the subscription opens.
 Only the owner can rename or delete a folder, grant or revoke a share, upload
-a group or delete one.
+a group or delete one. The owner reads its sharees with `GET /trace-folders/{id}/
+shares`, which returns each account's `user_id`, `email` and `display_name`; any
+other caller gets the same 404 as the other owner-only routes. Sharing accepts a
+`user_id` or an exact email on `POST /trace-folders/{id}/shares`. The email path
+reuses the benchmark sharing lookup in `services/share_accounts.py`: trimmed and
+case-insensitive, it needs one active non-owner account, and missing, deleted,
+duplicate or the owner's own email answer 422; an admin or dev account answers
+409; a `user_id` that names no account grants nothing.
 
 `GET /trace-folders/{id}` also carries `refinement` (STA-1419,
 [ADR-0088](../adrs/adr-0088-workflow-repository-link.md)). It is null while
@@ -869,8 +876,18 @@ is held in component state and drawn once in a notice at the top of the section,
 outside every panel, so closing a panel or losing a row to a 404 does not remove
 it; **I have copied it** does, and so does a reload or leaving the Workflows
 section. The latest attempt's error shows in its own workflow's panel and clears
-when an attempt starts. Shared rows show no `Setup` toggle, workflow id, or
-keys.
+when an attempt starts. Owned rows carry an Actions menu
+(`web/src/components/workflow-manage.tsx`) with Rename…, Share… and Delete….
+Rename… opens an inline Workflow name form and updates the cached row. Share…
+opens the Share workflow dialog, which reads `GET /trace-folders/{id}/shares`,
+shares by exact email and removes a recipient. Delete… asks in the row, naming the
+workflow and saying its runs and saved traces will be deleted while stored files
+are removed later by cleanup; the server removes the rows and queues the file
+sweep, so the wording does not promise copies are gone at once. While a delete
+runs the row stops its detail and live reads and hides its body; on success it
+leaves the list at once without a 404, and on refusal it shows the server's error
+and restores its body. Shared rows show no Actions menu, `Setup` toggle, workflow
+id, or keys.
 The target workflow selector includes only workflows the caller owns (`owner_id === userId`)
 plus a "New workflow…" option (or a direct "New workflow name" field when the caller owns
 none), keeping shared workflows read-only; a blank new workflow name shows an inline alert

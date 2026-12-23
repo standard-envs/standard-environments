@@ -2,8 +2,13 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import {
   createTraceFolder,
+  deleteTraceFolder,
+  fetchTraceFolderShares,
   fetchTraceLaneTrajectory,
   normalizeTraceUploadFiles,
+  renameTraceFolder,
+  shareTraceFolder,
+  unshareTraceFolder,
   uploadTraceGroup,
 } from "./traces-client";
 
@@ -790,4 +795,63 @@ it("posts a new workflow name to /trace-folders and returns the created folder",
       body: JSON.stringify({ name: "My workflow" }),
     }),
   );
+});
+
+
+it("reads a workflow's sharees from the encoded shares route", async () => {
+  const shares = [{ user_id: "u-2", email: "reader@example.com", display_name: "Reader" }];
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify(shares), { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchTraceFolderShares("f/one")).resolves.toEqual(shares);
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/ge/trace-folders/f%2Fone/shares",
+    expect.objectContaining({ method: "GET" }),
+  );
+});
+
+it("renames a workflow with PATCH and returns the updated folder", async () => {
+  const folder = {
+    folder_id: "f-1",
+    owner_id: "u-1",
+    name: "Renamed",
+    created_at: "2026-12-22T01:00:00Z",
+  };
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify(folder), { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(renameTraceFolder("f/one", "Renamed")).resolves.toEqual(folder);
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/ge/trace-folders/f%2Fone",
+    expect.objectContaining({
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Renamed" }),
+    }),
+  );
+});
+
+it("deletes, shares by email and unshares a workflow with encoded paths and 204 handling", async () => {
+  const calls: { url: string; method: string; body?: string }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method ?? "GET",
+      body: init?.body ? String(init.body) : undefined,
+    });
+    return new Response(null, { status: 204 });
+  }));
+
+  await expect(deleteTraceFolder("f/one")).resolves.toBeUndefined();
+  await expect(shareTraceFolder("f/one", "reader@example.com")).resolves.toBeUndefined();
+  await expect(unshareTraceFolder("f/one", "u/2")).resolves.toBeUndefined();
+  expect(calls).toEqual([
+    { url: "/api/ge/trace-folders/f%2Fone", method: "DELETE", body: undefined },
+    {
+      url: "/api/ge/trace-folders/f%2Fone/shares",
+      method: "POST",
+      body: JSON.stringify({ email: "reader@example.com" }),
+    },
+    { url: "/api/ge/trace-folders/f%2Fone/shares/u%2F2", method: "DELETE", body: undefined },
+  ]);
 });

@@ -32415,18 +32415,71 @@
         "title": "TraceFolderRead",
         "type": "object"
       },
-      "TraceFolderShareWrite": {
-        "additionalProperties": false,
-        "description": "The account receiving folder read access.",
+      "TraceFolderShareRead": {
+        "description": "One account with read access to a workflow.",
         "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
           "user_id": {
             "title": "User Id",
             "type": "string"
           }
         },
         "required": [
-          "user_id"
+          "user_id",
+          "email",
+          "display_name"
         ],
+        "title": "TraceFolderShareRead",
+        "type": "object"
+      },
+      "TraceFolderShareWrite": {
+        "additionalProperties": false,
+        "description": "The account receiving folder read access, by user id or exact email.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
         "title": "TraceFolderShareWrite",
         "type": "object"
       },
@@ -63777,6 +63830,52 @@
       }
     },
     "/trace-folders/{folder_id}/shares": {
+      "get": {
+        "description": "List the accounts a folder is shared with, to its owner.",
+        "operationId": "listTraceFolderShares",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Folder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TraceFolderShareRead"
+                  },
+                  "title": "Response Listtracefoldershares",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Trace Folder Shares",
+        "tags": [
+          "traces"
+        ]
+      },
       "post": {
         "description": "Grant a reader access to a folder owned by the caller.",
         "operationId": "shareTraceFolder",

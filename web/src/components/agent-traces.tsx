@@ -24,6 +24,7 @@ import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { formatRelative } from "@/lib/utils";
 
 import { TraceDropZone } from "./trace-drop-zone";
+import { useWorkflowDeletion, WorkflowManage } from "./workflow-manage";
 import {
   CreateWorkflowForm,
   DEFAULT_KEY_DAYS,
@@ -227,17 +228,22 @@ export function AgentTraces() {
 /** One workflow and its groups, re-read when its own `trace_folder` subject changes.
  * *setup* is the panel its Setup button opens, null on a workflow shared with the caller. */
 function TraceFolderRow({ folder, userId, setup }: { folder: TraceFolder; userId: string; setup: ReactNode }) {
+  const deletion = useWorkflowDeletion(userId, folder.folder_id);
   const [setupOpen, setSetupOpen] = useState(false);
   const [runsShown, setRunsShown] = useState(false);
   const reportRuns = useCallback((count: number) => setRunsShown(count > 0), []);
   const key = traceKeys.folder(userId, folder.folder_id);
   // Review note: one read per folder, kept without a measured cost (CLAUDE.md Code 12, Evidence 4):
   // a folder's notice re-reads only that folder, and no incident has shown a caller with many folders.
-  const detail = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolder(folder.folder_id, signal) });
-  useLiveSubjects([liveSubject.traceFolder(folder.folder_id)], key);
+  const detail = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => fetchTraceFolder(folder.folder_id, signal),
+    enabled: !deletion.deleting,
+  });
+  useLiveSubjects([liveSubject.traceFolder(deletion.deleting ? null : folder.folder_id)], key);
   const refinement = useWorkflowRefinement(folder.folder_id, userId, Boolean(detail.data?.refinement));
   // A deleted or unshared workflow answers 404 before the list's re-read drops its row.
-  if (detail.error instanceof DatasetRequestError && detail.error.status === 404) return null;
+  if (!deletion.deleting && detail.error instanceof DatasetRequestError && detail.error.status === 404) return null;
   return (
     <li aria-label={folder.name} className="px-4 py-3">
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
@@ -250,7 +256,7 @@ function TraceFolderRow({ folder, userId, setup }: { folder: TraceFolder; userId
             folder.name
           )}
         </h3>
-        {setup ? (
+        {setup && !deletion.deleting ? (
           <Button
             type="button"
             size="sm"
@@ -261,42 +267,47 @@ function TraceFolderRow({ folder, userId, setup }: { folder: TraceFolder; userId
             Setup
           </Button>
         ) : null}
+        <WorkflowManage folder={folder} userId={userId} deletion={deletion} />
       </div>
-      {setup && setupOpen ? <div className="mb-2">{setup}</div> : null}
-      {refinement ? <WorkflowRefinementLine refinement={refinement} /> : null}
-      {detail.isError ? (
-        <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
-          Could not load this workflow.
-          <button type="button" className="button-secondary" onClick={() => void detail.refetch()}>
-            Retry
-          </button>
-        </p>
-      ) : null}
-      {detail.data?.refinement ? (
-        <WorkflowRepository
-          workflowId={folder.folder_id}
-          userId={userId}
-          repository={detail.data.refinement.repository}
-          owned={folder.owner_id === userId}
-        />
-      ) : null}
-      {detail.data?.groups.length === 0 && !runsShown ? (
-        <p className="font-mono text-[11px] text-faint">No uploads yet.</p>
-      ) : null}
-      {detail.data ? (
-        <WorkflowRuns
-          workflowId={folder.folder_id}
-          userId={userId}
-          owned={folder.owner_id === userId}
-          onRuns={reportRuns}
-          refinement={refinement}
-        />
-      ) : null}
-      {detail.data?.groups.length ? (
-        <ul className="space-y-1.5">
-          {detail.data.groups.map((group) => <TraceGroupRow key={group.group_id} group={group} />)}
-        </ul>
-      ) : null}
+      {setup && setupOpen && !deletion.deleting ? <div className="mb-2">{setup}</div> : null}
+      {deletion.deleting ? null : (
+        <>
+          {refinement ? <WorkflowRefinementLine refinement={refinement} /> : null}
+          {detail.isError ? (
+            <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+              Could not load this workflow.
+              <button type="button" className="button-secondary" onClick={() => void detail.refetch()}>
+                Retry
+              </button>
+            </p>
+          ) : null}
+          {detail.data?.refinement ? (
+            <WorkflowRepository
+              workflowId={folder.folder_id}
+              userId={userId}
+              repository={detail.data.refinement.repository}
+              owned={folder.owner_id === userId}
+            />
+          ) : null}
+          {detail.data?.groups.length === 0 && !runsShown ? (
+            <p className="font-mono text-[11px] text-faint">No uploads yet.</p>
+          ) : null}
+          {detail.data ? (
+            <WorkflowRuns
+              workflowId={folder.folder_id}
+              userId={userId}
+              owned={folder.owner_id === userId}
+              onRuns={reportRuns}
+              refinement={refinement}
+            />
+          ) : null}
+          {detail.data?.groups.length ? (
+            <ul className="space-y-1.5">
+              {detail.data.groups.map((group) => <TraceGroupRow key={group.group_id} group={group} />)}
+            </ul>
+          ) : null}
+        </>
+      )}
     </li>
   );
 }
