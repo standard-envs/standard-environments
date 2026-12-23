@@ -3758,7 +3758,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   breakdown and the agent failure rate; a void, unscored, grading-failed or platform-failed
   attempt shows in the outcome breakdown only, a grading failure as Failed (grading). Reward, cost, tokens, time and criteria come from scored attempts, as the
   leaderboard's usage does.
-- **A failed attempt launched again counts in the retry cost, in a new run or not (STA-1518).**
+- **A failed attempt launched again as a new run counts in the retry cost and in Trial outcomes (STA-1518).**
   `analyze_relaunches.launched_again` is the one rule. An errored attempt was launched again when a run
   the configuration counts has the same task family and the same launcher (`submitted_by`), is in another
   run group (another job, outside one), and started at or after the moment the failed attempt ended. A
