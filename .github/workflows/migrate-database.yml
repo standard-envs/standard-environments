@@ -102,7 +102,8 @@ jobs:
           }
           if [ "$EVENT" = schedule ]; then
             # From main's tip back to the last release's commit, so a tick never ships an older
-            # one; with no release on record, the tip alone.
+            # one; with no release on record, the tip alone. Review, shown not a defect: main takes
+            # only squash merges, so rev-list names each commit before its parent, whatever the dates.
             last="$(infra/main-vm/last-release.sh sha)"
             commits="$SHA"
             [ -z "$last" ] || commits="$(git rev-list "${last}..${SHA}") ${last}"

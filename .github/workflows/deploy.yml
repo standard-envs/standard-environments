@@ -74,8 +74,9 @@ jobs:
           fi
           HEAD_SHA="${TITLE##* }"
           if [[ "$TICK" == true ]]; then
-            # Review (pre-push), shown not a defect: a missing artifact fails here, since the
-            # title names main's tip, which may be unbuilt. The next tick ships it.
+            # Review, shown not defects: a paused tick's Migrate concludes `skipped`, so this job's
+            # `if` stops it first; and a missing artifact fails here, since the title names main's
+            # tip, which may be unbuilt. The next tick ships it.
             scripts/retry_network.sh gh run download "$MIGRATE_RUN" -R "$GITHUB_REPOSITORY" \
               -n tick-commit -D "$RUNNER_TEMP/tick"
             HEAD_SHA="$(<"$RUNNER_TEMP/tick/tick-commit")"
