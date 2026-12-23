@@ -1,8 +1,7 @@
 """Category B -- the compute usage books (okf/architectures/compute-usage-metering.md).
 
-Append-only tables record every attempt that starts platform-paid compute, what its
-machine used and what it moved. A trigger refuses every UPDATE and DELETE: a
-correction is a new row. What the use costs is a billing build's to map.
+Append-only tables of every attempt that starts platform-paid compute, what its machine
+used and what it moved. A trigger refuses UPDATE and DELETE; a billing build maps cost.
 
 References to runs, analyses, Task QA sessions and users are soft (text ids, no
 foreign keys), as `ledger_entries.ref_id` is: the books must outlive the rows

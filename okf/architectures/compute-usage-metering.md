@@ -89,7 +89,8 @@ analysis or user keeps its usage (R20). Since STA-1061 slice 1.16
 `services/api/src/ge_api/db/tables/compute_usage.py` maps six of them: attempts, starts,
 closes, measurements, month closes and transfer events. A build that prices usage maps the
 amounts, bill lines, prices and markups, and the charge, view and Stripe delivery tables.
-`services/api/src/ge_api/db/unmapped_tables.py` names every table that has no class here:
+Autogenerate leaves a table with no class here alone
+(`services/api/src/ge_api/db/unmapped_tables.py`). The ten are:
 
 - `compute_usage_attempts`, written before the machine starts; one per Batch job
   (`batch_job_id`, `ge-<job>-<phase>[-rN]`), per plugin run (`plugin_run:<id>` on Cloud Run;

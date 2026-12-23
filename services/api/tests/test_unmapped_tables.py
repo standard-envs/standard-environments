@@ -9,13 +9,14 @@ from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 
 from ge_api.db import unmapped_tables
-from ge_api.db.tables import Base
-from ge_api.db.unmapped_tables import UNMAPPED_TABLES
 from ge_api.testing import API_ROOT
 
 
 def _online_filter() -> str:
-    """The name `env.py` passes as `include_name` where it reads a live database."""
+    """The name `env.py` passes as `include_name` where it reads a live database.
+
+    Importing `env.py` migrates, so this reads its source.
+    """
     tree = ast.parse((API_ROOT / "migrations" / "env.py").read_text())
     calls = [
         {each.arg: each.value for each in node.keywords}
@@ -26,11 +27,17 @@ def _online_filter() -> str:
     return ast.unparse(online["include_name"])
 
 
-def test_autogenerate_drops_a_stray_table_and_none_of_these() -> None:
-    """With env.py's own filter, only a table nobody lists is proposed for a drop."""
-    database = sa.MetaData()
-    for name in ("ledger_entries", "organization_billing", "a_stray_table"):
+def test_autogenerate_compares_mapped_tables_and_drops_no_other() -> None:
+    """With env.py's own filter, `users` gains its column and no table is dropped."""
+    database, classes = sa.MetaData(), sa.MetaData()
+    for name in ("ledger_entries", "another_builds_table", "users"):
         sa.Table(name, database, sa.Column("id", sa.Integer, primary_key=True))
+    sa.Table(
+        "users",
+        classes,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("added", sa.Integer),
+    )
     engine = sa.create_engine("sqlite://")
     with engine.connect() as connection:
         database.create_all(connection)
@@ -38,13 +45,6 @@ def test_autogenerate_drops_a_stray_table_and_none_of_these() -> None:
             connection,
             opts={"include_name": getattr(unmapped_tables, _online_filter())},
         )
-        changes = compare_metadata(context, sa.MetaData())
+        changes = compare_metadata(context, classes)
 
-    assert [(each[0], each[1].name) for each in changes] == [
-        ("remove_table", "a_stray_table")
-    ]
-
-
-def test_no_mapped_table_is_hidden_from_autogenerate() -> None:
-    """A listed table that gains a class here would drift with nobody told."""
-    assert not UNMAPPED_TABLES & set(Base.metadata.tables)
+    assert [each[0] for each in changes] == ["add_column"]
