@@ -2151,7 +2151,7 @@ draws from the first view and reads the rest later. `useZeroBoardView` returns a
 `first_view` (`isStoredWhole`). Measure ranges and the frontier cards' task counts then come
 from `first_view`. The two By task cards, Tools called and the tasks under Where to look need
 more, so each shows its title and one loading line (`LaterLine`). The first such line to come
-within one screen height of the screen asks for the later parts (`useZeroLaterParts`); one in
+within 1,300 px of the screen asks for the later parts (`useZeroLaterParts`); one in
 a closed fold does not ask until the fold opens. They are joined (`withLater`) only when the SHA-256 of
 their part names and digests is the board's `first_view.later` (`laterDigest`). A result
 counts only for the parts it was taken of. Until they match, a page that has already drawn

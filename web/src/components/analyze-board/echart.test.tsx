@@ -93,7 +93,7 @@ it("watches from the box the page scrolls in, so its margin reaches past that bo
   }
 });
 
-it("asks for the task values a whole screen ahead, since they have to travel, and starts a chart 400 px ahead", () => {
+it.each([900, 1400])("asks for the task values 1,300 px ahead, since they have to travel, and starts a chart 400 px ahead, on a %i px screen", (height) => {
   const margins: unknown[] = [];
   vi.stubGlobal("IntersectionObserver", class {
     /** Note how far past its box it looks. */
@@ -103,12 +103,11 @@ it("asks for the task values a whole screen ahead, since they have to travel, an
     /** Stop watching. */
     disconnect() {}
   });
-  // A tall, narrow screen: the margin is its height, not its width.
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+  // A taller screen asks no further ahead, so opening the page there loads no more.
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(height);
   try {
     render(<><LaterLine name="task values" /><EChart built={{ h: 100, opt: {} }} hub={new Set()} onPick={() => undefined} label="bars" configOf={() => null} labelOf={(key) => key} /></>);
-    expect(margins).toEqual(["900px 0px", "400px 0px"]);
+    expect(margins).toEqual(["1300px 0px", "400px 0px"]);
   } finally { vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
