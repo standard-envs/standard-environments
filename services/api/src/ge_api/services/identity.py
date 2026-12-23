@@ -5,11 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -19,7 +18,6 @@ from ge_api.db.tables.identity import (
     Identity,
     IdentityDeletion,
     Organization,
-    OrganizationInvitation,
     OrganizationMember,
     SessionRevocation,
     User,
@@ -133,83 +131,6 @@ async def ensure_personal_organization(session: AsyncSession, user_id: str) -> N
             ]
         )
     )
-
-
-#: How long an organization's invitation can be accepted, the same as WorkOS's own.
-ORGANIZATION_INVITATION_LIFETIME = timedelta(days=7)
-
-
-def invitation_open() -> sa.ColumnElement[bool]:
-    """Whether an organization's invitation can still be accepted."""
-    return (
-        OrganizationInvitation.created_at
-        > sa.func.now() - ORGANIZATION_INVITATION_LIFETIME
-    )
-
-
-async def lock_joining_account(session: AsyncSession, user_id: str) -> None:
-    """Hold the account before it joins an organization: the join stores a key on it
-    last, so two joins taking it last could deadlock."""
-    await session.execute(
-        sa.select(User.user_id)
-        .where(User.user_id == user_id)
-        .with_for_update(key_share=True)
-    )
-
-
-async def join_invited_organizations(
-    session: AsyncSession,
-    user_id: str,
-    verified_email: str,
-    *,
-    invitation_id: UUID,
-) -> list[UUID]:
-    """Turn *invitation_id* into a membership, when it is to *verified_email*.
-
-    Deleting the row claims it, so a revoke or a second accept finds nothing."""
-    await lock_joining_account(session, user_id)
-    # Review finding (whoever holds the email later can take its invitation), left as
-    # is: it expires after 7 days, WorkOS must verify the email when Accept is clicked,
-    # every member sees pending invitations, and an owner can revoke them.
-    taken = sa.delete(OrganizationInvitation).where(
-        OrganizationInvitation.email == verified_email,
-        OrganizationInvitation.invitation_id == invitation_id,
-        invitation_open(),
-    )
-    invitations = (
-        await session.execute(
-            taken.returning(
-                OrganizationInvitation.organization_id, OrganizationInvitation.role
-            )
-        )
-    ).all()
-    if invitations:
-        await session.execute(
-            pg_insert(OrganizationMember)
-            .values(
-                [
-                    {
-                        "organization_id": organization_id,
-                        "user_id": user_id,
-                        "role": role,
-                    }
-                    for organization_id, role in invitations
-                ]
-            )
-            .on_conflict_do_nothing(
-                index_elements=[
-                    OrganizationMember.organization_id,
-                    OrganizationMember.user_id,
-                ]
-            )
-        )
-    return [organization_id for organization_id, _ in invitations]
-
-
-def joined_another(refused: IntegrityError) -> bool:
-    """Whether a join was refused because the person is in a shared organization."""
-    # 23505 is unique_violation: in a join, only `one_shared_organization` raises it.
-    return getattr(refused.orig, "sqlstate", None) == "23505"
 
 
 async def _create_identity(

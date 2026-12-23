@@ -93,8 +93,8 @@ share a table, enum, Batch label, ledger prefix, or URL segment.
   A partial unique index (`uq_organizations_personal_owner`) guarantees at most
   one `personal` organization per `created_by` user, and a check constraint
   (`ck_organizations_personal_has_creator`) forbids a `NULL` `created_by`.
-- `shared`: multi-user customer organization, made and managed through the
-  `/organizations` routes (step 3, below). A person is in at most one
+- `shared`: multi-user customer organization, made and managed by a build that has
+  the routes for it (step 3, below). A person is in at most one
   ([ADR-0014](../adrs/adr-0014-private-means-organization.md)).
 - `internal`: singleton platform organization (`Standard Environments`),
   enforced by `uq_organizations_internal_singleton`. `created_by` is nullable
@@ -125,8 +125,8 @@ There is no separate `billing` role (principal decision, 2026-12-03).
   for every `admin` (`owner`) and `dev` (`member`) as of migration time. Later
   role changes do not sync `organization_members` in PR A; step 2's
   `launch_organization(user_id)` routes `admin`/`dev` launches directly by
-  current `users.role`, and step 3's membership routes refuse to change the
-  `internal` organization. All four backfill statements are idempotent
+  current `users.role`, and step 3's membership routes, in a build that has them, refuse to
+  change the `internal` organization. All four backfill statements are idempotent
   (`WHERE NOT EXISTS` / `ON CONFLICT DO NOTHING`).
 
 ## Launch attribution and backfill (step 2, PR B)
@@ -474,12 +474,24 @@ Since no organization is enrolled, nothing is refused yet.
 
 ## Members and invitations (step 3, STA-65)
 
-`services/api/src/ge_api/routers/organizations.py` answers a browser session only;
-an API key gets 403 (`deps.require_session`).
+Since STA-1061 slice 1.12 this repository has only `GET /organizations`
+(`services/api/src/ge_api/routers/organizations.py`), and its `invitations` list is always
+empty. A build of this repository alone cannot create a shared organization, invite anyone or
+change a member. The other eight routes, with the rules and refusals in this section, belong to
+a build that creates and manages shared organizations. So do the functions and the schema named
+here for them: `check_invite`, `invite`, `decline_invitation`, `lock_joining_account`,
+`remove_member` (task orgs keep their own) and `OrganizationInvitationCreate`. That build serves
+`GET /organizations` itself, with the caller's pending invitations.
+
+The tables, the triggers on them and the Zero queries stay here. An organization made by such a
+build is therefore a full one in this repository's code: launches are filed under it and its
+members use its work.
+
+Every route answers a browser session only; an API key gets 403 (`deps.require_session`).
 
 | Route | Who may call it | What it does |
 | --- | --- | --- |
-| `GET /organizations` | any account | Lists the caller's organizations, and the pending invitations sent to their stored email. An admin or dev also gets `internal`, whether or not they have a member row; nobody else gets it |
+| `GET /organizations` | any account | Lists the caller's organizations, and, in a build that sends invitations, the pending ones sent to their stored email. An admin or dev also gets `internal`, whether or not they have a member row; nobody else gets it |
 | `POST /organizations` | any account in no `shared` organization | Creates a `shared` organization the caller owns |
 | `GET /organizations/{id}/members` | any member, but not of `internal` | Lists members by name, never email, and pending invitations with their email |
 | `POST /organizations/{id}/invitations` | an owner | Invites an email as `owner` or `member` |
@@ -536,8 +548,8 @@ account's `users` row, through the key trigger above, as the last step.
 `one_shared_organization()`) runs before each insert into `organization_members`. For a
 `shared` organization it takes an advisory lock on the person, held until the transaction
 ends, then raises `unique_violation` (23505) if they are already in another. When one person
-joins two at once, the second waits for the first to commit and is refused. `_joining()` in
-`services/organizations.py` turns that error into the 409. The request rolls back, so a
+joins two at once, the second waits for the first to commit and is refused. The route turns
+that error into the 409. The request rolls back, so a
 refused create leaves no organization and a refused accept leaves its invitation pending.
 Sending an invitation to someone in another organization is not refused.
 
@@ -545,8 +557,9 @@ Sending an invitation to someone in another organization is not refused.
 and lowercased email. `people_invitations` cannot hold them, because its sync deletes
 accepted rows. Joining and withdrawing both delete the row, so only one of them can take it.
 
-**An invitation expires 7 days after it is sent** (`ORGANIZATION_INVITATION_LIFETIME` in
-`services/identity.py`), which is how long WorkOS's own last. From then on:
+**An invitation expires 7 days after it is sent** (`ORGANIZATION_INVITATION_MS` in
+`services/zero/src/queries.ts`, which the API of a build that accepts them must match), which
+is how long WorkOS's own last. From then on:
 
 - Accepting or declining it answers 404.
 - Neither the person invited nor the organization's members see it, over REST or Zero.
@@ -604,7 +617,8 @@ Withdrawing the organization's invitation leaves any WorkOS invitation open. Peo
 ## Live reads (step 3, STA-65)
 
 Zero publishes named columns of `organizations`, `organization_members` and
-`organization_invitations`. Four queries give the same rows as the two REST reads above.
+`organization_invitations`. Four queries give the same rows as the two REST reads of a build
+that manages organizations.
 `usable` and `detail` are in `services/zero/src/queries.ts`, `invitations` and `received` in
 `services/zero/src/queries-extensions.ts`:
 
@@ -619,12 +633,11 @@ Zero publishes named columns of `organizations`, `organization_members` and
 list, so an open tab asks for a new token and Zero runs its queries again
 (`okf/architectures/zero-display-sync.md`).
 
-The page takes members from `detail` and pending invitations from `invitations`, and shows them once both answer. If
+That build's page takes members from `detail` and pending invitations from `invitations`, and shows them once both answer. If
 either cannot answer or is withdrawn, REST gives both. A tab opened before `invitations` shipped reads them from `detail`,
 which no longer returns them, so it lists none until it is reloaded (STA-1061).
 
-`invitations` and `received` leave out expired invitations by `ORGANIZATION_INVITATION_MS`, which
-`services/zero/tests/billing-organizations.test.ts` checks against the API's lifetime.
+`invitations` and `received` leave out expired invitations by `ORGANIZATION_INVITATION_MS`.
 
 For `received`, the query server reads the viewer's own `users.email`, which is in no
 publication and only ever stores a verified email on new writes (`email_verified` literally `true` from the signed token or WorkOS user profile; pre-existing rows from invite-only accounts update on the next verified token or WorkOS refresh, with no backfill migration). The browser runs the same query with its session's email, so when the two
@@ -644,9 +657,8 @@ that calls them since STA-1061 slice 1.1.
 The browser opens `usable` and `received` only when the identity carries an email; local
 `dev_header` sign-in has none, so there the list reads `GET /organizations`.
 
-The `/organizations` API routes (including their 403/404/409/503 refusals and the verified
-email requirement for `/organizations/invitations/{id}/accept` and `/decline`) and the
-`billingOrganizations.*` Zero queries stay.
+`GET /organizations` and the `billingOrganizations.*` Zero queries stay. Slice 1.12
+removed the other `/organizations` routes.
 
 ## Rollout boundary
 

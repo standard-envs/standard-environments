@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {mustGetQuery} from '@rocicorp/zero';
 import {Database, QueryDelegate} from '@rocicorp/zero/zqlite';
@@ -108,13 +107,6 @@ test('an invitation shows for 7 days, to the person invited and to the organizat
     }
     assert.equal((await answer('invitations', viewer('bob'), {organizationId: ACME}, sent)).length, shown, `invitations, ${left} ms left`);
   }
-});
-
-test('the queries use the API’s invitation lifetime', /** One rule, checked across the two languages. */ () => {
-  const source = readFileSync(new URL('../../api/src/ge_api/services/identity.py', import.meta.url), 'utf8');
-  const match = /ORGANIZATION_INVITATION_LIFETIME = timedelta\(days=(\d+)\)/.exec(source);
-  assert.ok(match, 'the API must state how long an invitation lasts');
-  assert.equal(Number(match[1]) * 24 * 60 * 60 * 1000, ORGANIZATION_INVITATION_MS);
 });
 
 test('the server matches invitations to the email stored for the token’s account, whatever the request says', /** The transformed query carries that email. */ async () => {

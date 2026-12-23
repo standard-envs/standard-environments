@@ -149,9 +149,9 @@ active state, role and capability grants from its own database on every resoluti
 WorkOS organization roles and browser dev headers cannot grant GE permissions.
 
 First login creates a separate minimum-privilege GE account without email-based
-linking or automatic adoption of dev-user data. That first login also joins the shared
-[organizations](../architectures/organizations.md) that invited the email WorkOS says is verified
-(STA-65, 2026-12-07). Existing approved identity mappings
+linking or automatic adoption of dev-user data. Since 2026-12-12 (STA-830) that first login joins
+no shared [organization](../architectures/organizations.md), whatever invitations wait for its
+email. Existing approved identity mappings
 are honored. An inactive user fails both request authentication and worker lookup.
 No migration of existing owners occurs automatically. New accounts receive a qualifying
 contributor profile with zero earned standing, so first-time authors enter the qualifying
@@ -540,7 +540,7 @@ for local fixtures.
 
 The pending list follows WorkOS's `after` cursor, 100 rows a page, to the last page, so older pending invitations are not dropped. Since 2026-12-19 the client sets no page limit and no id length limit. An id must still be `invitation_` followed by letters or digits: one outside that form makes the list a 503 and a resend or revoke a 400, and a long id in that form does neither.
 
-Since 2026-12-07 (STA-65) `POST /organizations/{organization_id}/invitations` also requests a sign-up when the platform owner invites someone to a shared organization they own, no account that can sign in has that email and no unexpired WorkOS invitation is on file. If WorkOS says the user already exists, the organization invitation still goes through without a new People entry ([Billing organizations](../architectures/organizations.md)). A direct invitation from People still reports the refusal.
+Since 2026-12-07 (STA-65), in a build that manages organizations (this repository does not since STA-1061 slice 1.12), `POST /organizations/{organization_id}/invitations` also requests a sign-up when the platform owner invites someone to a shared organization they own, no account that can sign in has that email and no unexpired WorkOS invitation is on file. If WorkOS says the user already exists, the organization invitation still goes through without a new People entry ([Billing organizations](../architectures/organizations.md)). A direct invitation from People still reports the refusal.
 
 ## Custom benchmark routes (2026-09-30)
 

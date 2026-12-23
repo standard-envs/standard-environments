@@ -47,7 +47,6 @@ from pydantic import (
     model_validator,
 )
 from pydantic.json_schema import SkipJsonSchema
-from pydantic_core import PydanticCustomError
 
 from ge_api.analysis_targets import (
     ANALYZE_PLUGIN,
@@ -67,7 +66,6 @@ from ge_api.retry_spend import (
     RETRY_SPEND_DECIMAL_PLACES,
     RETRY_SPEND_MAX_DIGITS,
 )
-from ge_api.services.blog_reviews import EMAIL_SHAPE
 from ge_api.services.effective_effort import effective_effort
 from ge_api.services.evaluation_config import (
     NO_STORED_REASON_TEXT,
@@ -1211,74 +1209,10 @@ class ReceivedInvitationRead(BaseModel):
 
 
 class OrganizationsRead(BaseModel):
-    """The caller's organizations, and the invitations sent to their email."""
+    """The caller's organizations, and any invitations a build that sends them lists."""
 
     organizations: list[OrganizationRead]
     invitations: list[ReceivedInvitationRead]
-
-
-class OrganizationCreate(BaseModel):
-    """Name a new shared organization."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-
-
-class OrganizationMemberRead(BaseModel):
-    """One member, by name and never by email."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    user_id: str
-    display_name: str | None
-    role: OrganizationRole
-
-
-class OrganizationInvitationRead(BaseModel):
-    """One pending invitation, as the organization's members see it."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    invitation_id: UUID
-    email: str
-    role: OrganizationRole
-    created_at: datetime
-
-
-class OrganizationMembersRead(BaseModel):
-    """Who is in an organization, and who is invited to it."""
-
-    members: list[OrganizationMemberRead]
-    invitations: list[OrganizationInvitationRead]
-
-
-def _email_shaped(value: str) -> str:
-    """Refuse an address with no name, @ or domain, in words the page shows as is."""
-    if not EMAIL_SHAPE.match(value):
-        raise PydanticCustomError("email_shape", "needs a name, an @ and a domain")
-    return value
-
-
-class OrganizationInvitationCreate(BaseModel):
-    """Invite one email to a shared organization, in a role."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    email: Annotated[
-        str,
-        StringConstraints(strip_whitespace=True, to_lower=True, min_length=3),
-        AfterValidator(_email_shaped),
-    ]
-    role: OrganizationRole
-
-
-class OrganizationMemberUpdate(BaseModel):
-    """A member's new role."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    role: OrganizationRole
 
 
 class RepoSetBenchmarkRead(BaseModel):

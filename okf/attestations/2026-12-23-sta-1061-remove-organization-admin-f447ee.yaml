@@ -1,0 +1,140 @@
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:23.870906Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the kinds, provisioning, members and invitations, live reads, Settings and rollout sections against routers/organizations.py, services/organizations.py, services/identity.py, schemas.py and queries.ts, and searched services, packages, web, scripts and cli for each function the members section names. The launch, plan, checkout and launch gate sections were not read again."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:26.015751Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the paragraph on the organizations operations against the regenerated openapi.json and web/rest-inventory.json, which keep only GET /organizations. The rest of the note was not read again."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:28.001119Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the organization invitations entry against the router, service and schemas that remain and the Zero queries. Its rules for the removed routes are now said to be another build's. The rest of the note was not read again."
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:31.107290Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the whole decision against routers/organizations.py, services/organizations.py and the one_shared_organization trigger. Decision 5 now says which build has its routes; the trigger and the read rules are still here."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:33.960218Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the sentences on organization invitations only, against the removed routes in routers/organizations.py. The rest of each note was not read again."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:33.960218Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the sentences on organization invitations only, against the removed routes in routers/organizations.py. The rest of each note was not read again."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:37.448532Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the first-login paragraph against _create_identity and resolve in services/identity.py, which add no shared membership, and the sentence on the invitation route against the router. The rest of the note was not read again."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:40.574492Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the paragraph on the organization queries and the one on public's own extension files against queries.ts and queries-extensions.ts. Only the comment on the invitation lifetime changed. The rest of the note was not read again."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:43.384139Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because schemas.py lost six organization models and one validator. Searched the notes for each removed name: no match. The notes were not read again."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:43.384139Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because schemas.py lost six organization models and one validator. Searched the notes for each removed name: no match. The notes were not read again."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:43.384139Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because schemas.py lost six organization models and one validator. Searched the notes for each removed name: no match. The notes were not read again."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:43.384139Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because schemas.py lost six organization models and one validator. Searched the notes for each removed name: no match. The notes were not read again."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:43.384139Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because schemas.py lost six organization models and one validator. Searched the notes for each removed name: no match. The notes were not read again."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:46.322196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because one comment changed in queries.ts and schemas.py lost six organization models and one validator. Searched the notes for each removed name and for the invitation lifetime constants: no match. The notes were not read again."
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:46.322196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because one comment changed in queries.ts and schemas.py lost six organization models and one validator. Searched the notes for each removed name and for the invitation lifetime constants: no match. The notes were not read again."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:46.322196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because one comment changed in queries.ts and schemas.py lost six organization models and one validator. Searched the notes for each removed name and for the invitation lifetime constants: no match. The notes were not read again."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:46.322196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because one comment changed in queries.ts and schemas.py lost six organization models and one validator. Searched the notes for each removed name and for the invitation lifetime constants: no match. The notes were not read again."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:46.322196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because one comment changed in queries.ts and schemas.py lost six organization models and one validator. Searched the notes for each removed name and for the invitation lifetime constants: no match. The notes were not read again."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T18:11:46.322196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because one comment changed in queries.ts and schemas.py lost six organization models and one validator. Searched the notes for each removed name and for the invitation lifetime constants: no match. The notes were not read again."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-remove-organization-admin"
+  at: "2026-12-23T21:01:14.025535Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the opening of the members and invitations section, where the functions and the schema that left are now named, against services/organizations.py and schemas.py, and searched services, packages, web, scripts and cli for each: none is defined here, except the separate remove_member of task orgs in services/orgs.py. The rest of the note was not read again since the record above."
