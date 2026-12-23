@@ -13,7 +13,9 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Contributor,
     DraftQualityCheckRun,
@@ -25,6 +27,7 @@ from ge_api.db.tables import (
     GateHistoryTrial,
     JobSubmission,
     Review,
+    RunGroup,
     RunGroupTaskRevision,
     Submission,
     Task,
@@ -113,15 +116,17 @@ def _published_job_ids(draft_id: UUID) -> sa.CompoundSelect[tuple[UUID]]:
     )
 
 
+def _bound_jobs(draft_id: UUID) -> sa.Select[tuple[UUID]]:
+    """Jobs that ran the revisions themselves, excluding published versions."""
+    return sa.select(DraftRevisionRun.job_id).where(
+        DraftRevisionRun.revision_id.in_(_revisions(draft_id))
+    )
+
+
 def _job_ids(draft_id: UUID) -> sa.Select[tuple[UUID]]:
     """The harbor runs of the draft's revisions and of its published versions, with
     their regrades and retries."""
-    seed = sa.union(
-        sa.select(DraftRevisionRun.job_id).where(
-            DraftRevisionRun.revision_id.in_(_revisions(draft_id))
-        ),
-        _published_job_ids(draft_id),
-    ).subquery()
+    seed = sa.union(_bound_jobs(draft_id), _published_job_ids(draft_id)).subquery()
     return regrade_lineage(sa.select(seed.c.job_id))
 
 
@@ -328,7 +333,10 @@ async def delete_draft(
         # A draft another confirm deleted meanwhile is gone, not kept.
         gone = await session.get(TaskDraft, draft_id) is None
         return DraftDeletionResult(deleted, failed, 0, "deleted" if gone else "kept")
-    # Counted under the locks, so a run or gate launched before them keeps the draft.
+    # A launch must take a foreign key lock on its revision before adding a binding.
+    await session.execute(
+        _revisions(draft_id).order_by(DraftRevision.revision_id).with_for_update()
+    )
     remaining = len(await _open_jobs(session, draft_id)) + await _live_gates(
         session, draft_id
     )
@@ -365,12 +373,51 @@ async def _uncount_reviews(session: AsyncSession, submissions: sa.Select) -> Non
         )
 
 
+async def _keep_runs_private(session: AsyncSession, draft_id: UUID) -> None:
+    """Preserve privacy on the surviving rows before deleting the draft bindings."""
+    pins = sa.select(RunGroupTaskRevision.group_id).where(
+        RunGroupTaskRevision.revision_id.in_(_revisions(draft_id))
+    )
+    for group in await session.scalars(
+        sa.select(RunGroup)
+        .options(load_only(RunGroup.owner_only))
+        .where(RunGroup.group_id.in_(pins))
+        .order_by(RunGroup.group_id)
+        .with_for_update()
+    ):
+        group.owner_only = True
+    jobs = []
+    for job in await session.scalars(
+        sa.select(JobSubmission)
+        .options(load_only(JobSubmission.task_id, JobSubmission.harbor_job_config))
+        .where(JobSubmission.job_id.in_(regrade_lineage(_bound_jobs(draft_id))))
+        .order_by(JobSubmission.job_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ):
+        # A lone draft has no task to open its runs through once the binding goes.
+        if job.task_id is not None:
+            job.harbor_job_config = {**job.harbor_job_config, "owner_only": True}
+            jobs.append(job.job_id)
+    if jobs:
+        for trial in await session.scalars(
+            sa.select(Trial)
+            .options(load_only(Trial.owner_only))
+            .where(Trial.job_id == sa.any_(uuid_array(jobs)))
+            .order_by(Trial.trial_id)
+            .with_for_update(key_share=True)
+        ):
+            trial.owner_only = True
+    await session.flush()
+
+
 async def _remove(
     session: AsyncSession, draft: TaskDraft, published: list[Task]
 ) -> None:
     """Delete the draft's records child before parent, its published versions, then
     the draft with its revisions; the append-only triggers allow it only here."""
     await session.execute(sa.text("SELECT set_config('ge.draft_delete', 'on', true)"))
+    await _keep_runs_private(session, draft.draft_id)
     revisions = _revisions(draft.draft_id)
     tasks = [task.task_id for task in published]
     histories = sa.select(GateHistory.history_id).where(

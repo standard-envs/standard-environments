@@ -1091,6 +1091,11 @@ distinct siblings. A group retry copies the source's `draft_revision_runs` row, 
 the worker's ingest stamps such a job's trials with the slot's task id
 (`slot_task_id`), because the draft's digest names no task row.
 
+Deleting a draft keeps the entire group out of shared rankings and Analyze
+on every lane, including results for committed tasks in that group.
+[Draft deletion](../architectures/run-submission.md#deleting-a-draft-with-everything-it-alone-holds-2026-10-12)
+records who can still read the group and its runs.
+
 A counted regrade grades on the task's newest version (`latest_regrade_choice`), so benchmark
 scoring (`private_group_scope` in `custom_benchmark_run_scores.py`, read by the leaderboard,
 model groups, Run scores and Analyze) keys each trial to the slot its lineage root launched in,

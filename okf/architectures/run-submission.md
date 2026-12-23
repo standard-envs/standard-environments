@@ -393,6 +393,7 @@ covers:
   - "services/api/src/ge_api/db/tables/model_routes.py"
   - "services/api/src/ge_api/db/tables/gateway_routes.py"
   - "services/api/src/ge_api/services/run_group*.py"
+  - "services/api/src/ge_api/services/draft_deletion.py"
   - "services/api/src/ge_api/services/jobs.py"
   - "services/api/src/ge_api/services/job_env.py"
   - "services/api/src/ge_api/services/task_runtime.py"
@@ -2191,7 +2192,20 @@ answers 404. The delete works in rounds like a benchmark delete:
   still queued or running, or a run past the cap keeps the draft (outcome `kept`,
   `remaining` > 0).
 
-With no run left, one transaction removes, children first:
+The final recount locks the draft's revisions so a launch cannot add a binding
+between the count and removal. On every lane, before removing the bindings,
+`_keep_runs_private` sets `owner_only` on each group pinned to a revision.
+It sets the same flag in the job configuration and on retained trials for
+draft runs with a task ID, including retries and regrades. Standalone draft
+runs without a task ID keep their existing access.
+
+The submitter keeps the group and the deleted job records. Other admins lose
+access to the group and its draft jobs and trials. Organization membership
+also stops granting job detail for a committed task in that group. If the
+task is public, members still see the run in the list and can open its trial.
+The usual key refresh removes the old grants from open pages.
+
+With no run left, the same transaction removes, children first:
 1. its submissions;
 2. draft gate results;
 3. validity gate results;
