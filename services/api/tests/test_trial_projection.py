@@ -19,6 +19,7 @@ from row_shape_support import (
     scored_reward,
     unset_required,
 )
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -39,6 +40,7 @@ from ge_api.schemas import (
 from ge_api.services import trial_projection as projection
 from ge_api.services.evaluation_config import UnrecordedReason
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
+from ge_api.services.visibility import job_readable_to
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
     ATTEMPT_FAILURE_KEY,
@@ -50,6 +52,7 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 STRANGER = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
@@ -842,3 +845,104 @@ async def test_team_detail_recomputes_pass_with_current_reward() -> None:
         0.0,
         False,
     )
+
+
+async def _listed(
+    monkeypatch: pytest.MonkeyPatch,
+    viewer: Principal,
+    trials: list[Trial],
+    jobs: list[tuple[Any, ...]],
+    running: tuple[UUID, ...] = (),
+) -> tuple[list[Any], Any]:
+    """`GET /trials` over *trials*; *jobs* are its job read's rows."""
+    for name, answer in (
+        ("trial_reward_summaries", {}),
+        ("family_versions", {}),
+        ("judge_selectors_for_jobs", {}),
+        ("trial_preferences", {}),
+        ("leaderboard_counted_trial_ids", set()),
+    ):
+        monkeypatch.setattr(trial_routes, name, AsyncMock(return_value=answer))
+    session = _session(
+        scalar=(len(trials),), scalars=(trials, list(running)), execute=([], jobs)
+    )
+    settings = cast(Any, SimpleNamespace(max_page_size=50))
+    page = await trial_routes.list_trials(viewer, session, settings)
+    return page.items, session
+
+
+async def test_the_list_says_each_rows_job_status_and_whether_an_analysis_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One list read says what each row's two follow-up reads would have."""
+    busy, idle = _trial(), _trial()
+    jobs = [
+        (busy.job_id, True, RunStatus.SUCCEEDED),
+        (idle.job_id, True, RunStatus.RUNNING),
+    ]
+    items, session = await _listed(
+        monkeypatch, OWNER, [busy, idle], jobs, running=(busy.trial_id,)
+    )
+    assert [(read.job_status, read.analysis_running) for read in items] == [
+        (RunStatus.SUCCEEDED, True),
+        (RunStatus.RUNNING, False),
+    ]
+    asked = session.scalars.await_args_list[1].args[0].compile()
+    assert [RunStatus.PENDING, RunStatus.RUNNING] in asked.params.values()
+
+
+async def test_an_admin_reads_neither_row_field_on_a_private_trial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Private skill evidence: no job status, and no analysis is asked about."""
+    private = _trial(owner_only=True)
+    items, session = await _listed(
+        monkeypatch, ADMIN, [private], [(private.job_id, True, None)]
+    )
+    assert (items[0].can_analyze, items[0].job_status, items[0].analysis_running) == (
+        False,
+        None,
+        None,
+    )
+    assert session.scalars.await_count == 1
+
+
+async def test_a_row_in_an_unreadable_job_says_only_whether_an_analysis_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A viewer's trial in a job they may not read still says its analysis state."""
+    trial = _trial()
+    items, _ = await _listed(
+        monkeypatch,
+        OWNER,
+        [trial],
+        [(trial.job_id, True, None)],
+        running=(trial.trial_id,),
+    )
+    assert (items[0].can_analyze, items[0].job_status, items[0].analysis_running) == (
+        True,
+        None,
+        True,
+    )
+
+
+def _sql(clause: Any) -> tuple[str, dict[str, Any]]:
+    """A predicate's Postgres text and the values bound to it."""
+    compiled = clause.compile(dialect=postgresql.dialect())
+    return str(compiled), compiled.params
+
+
+@pytest.mark.parametrize("viewer", [OWNER, STRANGER, ADMIN])
+async def test_the_list_answers_job_status_by_the_job_routes_own_rule(
+    monkeypatch: pytest.MonkeyPatch, viewer: Principal
+) -> None:
+    """A status is selected exactly where `GET /jobs/{id}` would serve this viewer."""
+    trial = _trial()
+    _, session = await _listed(
+        monkeypatch, viewer, [trial], [(trial.job_id, True, None)]
+    )
+    status = session.execute.await_args_list[1].args[0].selected_columns[2]
+    ((when, then),) = status.whens
+    rule = job_readable_to(viewer, {trial.job_id}, board=True)
+    assert _sql(when.element) == _sql(rule)
+    assert str(then) == "job_submissions.status"
