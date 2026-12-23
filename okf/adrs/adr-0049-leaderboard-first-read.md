@@ -176,7 +176,7 @@ only a REST answer brings it back.
 
 On a custom benchmark, a lineup left before the REST rows arrive reaches Task QA
 as it does under Standard. Metrics reserves the groups with the stored page's
-revision. If Analyze closes first, Task QA reads the model page over REST and
+revision. If Analyze closes first, Task QA reads every model group over REST and
 takes the reserved groups only when the revision matches. Dataset Analyze has no
 Task QA handoff, so it reserves nothing.
 

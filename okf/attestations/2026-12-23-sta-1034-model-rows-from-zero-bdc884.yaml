@@ -127,3 +127,38 @@
   status: pass
   method: "Read the model-groups endpoint passage (lines 2121-2130) after its last edit, against fetchModelGroupPage in leaderboard-model-groups.ts, its four callers, and max_page_size in settings.py and the routes. The rest of the note was not re-read."
   details: "Names the page limit each model-groups reader asks for."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:16:32.538152Z"
+  kind: reread
+  status: pass
+  method: "Read the 'SE Analyze tab of a custom benchmark' passage (about lines 2049-2068) after its last edit and the rebase, against fetchEveryModelGroup in leaderboard-model-groups.ts and modelPage and modelSplit in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Analyze reads every saved model group: whole from Zero, and over REST page by page until it has total."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:16:35.611116Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups hand-over passage (about lines 618-625) after its last edit and the rebase, against the page query in task-qa-analyze.ts and fetchEveryModelGroup. The rest of the note was not re-read."
+  details: "Task QA reads every saved model group when it finishes a hand-over, 500 to a page."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:16:38.784341Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups Metrics lines (about 532-535) and the first sentences of the useZeroLeaderboardPage paragraph after their last edit and the rebase, against modelSplit in benchmark-analyze.tsx and the limit lines of pageForRead and usePage in zero-leaderboard-page.ts. The rest of the note was not re-read."
+  details: "Model groups Metrics asks for every row of the stored page."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:16:42.005087Z"
+  kind: reread
+  status: pass
+  method: "Read the model-groups endpoint passage (about lines 2121-2130) after its last edit and the rebase, against fetchModelGroupPage and fetchEveryModelGroup in leaderboard-model-groups.ts and the limit handling in routers/leaderboard_model_groups.py. The rest of the note was not re-read."
+  details: "Analyze and Task QA follow total through the later pages."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T19:16:45.014234Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Model groups Metrics (2026-12-23)' section after its last edit, against the page query in task-qa-analyze.ts and modelPage and modelSplit in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Task QA reads every model group over REST when Analyze closes first."
