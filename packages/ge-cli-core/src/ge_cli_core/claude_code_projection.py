@@ -428,7 +428,8 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
         self, event: dict[str, Any], text: str, steps: list[dict[str, Any]]
     ) -> None:
         """Mark the held reply when the line says the user cancelled it. A line naming
-        another message cancelled a reply the file never got."""
+        another message cancelled a reply the file never got. A cancelled call's reply
+        is still held: 2.1.354 fired no PostToolBatch for it (captured 2026-12-23)."""
         named = event.get("interruptedMessageId", self.pending_id)
         ours = named == self.pending_id and self.saw_content
         if ours and text.startswith(_INTERRUPTED):
