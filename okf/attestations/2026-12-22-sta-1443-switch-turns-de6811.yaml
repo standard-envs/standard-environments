@@ -61,3 +61,10 @@
   status: pass
   method: "Read trace-data.md:470-512 against _flush in _workflow_upload.py, open_turn and shows in claude_code_projection.py and _codex_read_group in _workflow_cli.py. The rest was not read again."
   details: "With switch history, a sub-agent whose parent has no saved turns stays private."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-23T01:46:02.387316Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:470-518 against open_turn and shows in claude_code_projection.py, session_lines there, and one real Claude Code 2.1.354 fork log. The rest was not read again."
+  details: "With switch history, a sub-agent is shown only from its own first prompt on."

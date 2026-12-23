@@ -508,8 +508,11 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   `carried.turns` holds the time of the first prompt in each interval between
   switches, and a record is sent only if one of them is in its own interval. It is
   saved as of the last consumed byte, so a held reply is judged again without the
-  turns after it. With no prompt known, a sub-agent's records need a turn of its
-  parent in their interval, and any other log sends what was written while on.
+  turns after it. With switch history, a sub-agent's records are sent only from its
+  own first prompt on, so one with no prompt sends nothing. Any other log with no
+  prompt known sends what was written while on. A Claude Code fork's log opens with a
+  copy of its parent's call, so that call and the task on its result's line are not
+  sent there; the parent's own call holds the task.
   A prompt with no usable time opens no turn: with switch history, its reply is held
   back unless an earlier prompt shares its interval, and a sub-agent whose first
   prompt has no time stays private.

@@ -578,12 +578,58 @@ def test_a_prompt_without_a_time_stays_private_after_a_switch(
     assert _shown(lines, subagent=subagent, carried=carried)[0] == "ask"
 
 
-def test_a_subagent_with_no_prompt_known_follows_its_parents_turns() -> None:
-    """Its reply is sent only in an interval where the parent was prompted."""
-    for parent, expected in (([3], []), ([4], ["work"])):
-        carried = _times({"parent": parent})
-        lines = [_reply("work", 5)]
-        assert _shown(lines, 2, 4, subagent=True, carried=carried) == expected
+@pytest.mark.parametrize("parent", [[3], [3, 10], [4], [4, 10]])
+@pytest.mark.parametrize("start", ["", "[Request interrupted by user]"])
+def test_a_subagent_with_no_prompt_known_stays_private_after_a_switch(
+    start: str, parent: list[int]
+) -> None:
+    """Its log does not say which of its parent's turns started it."""
+    lines = [_reply("work", 5), _reply("more", 6), _reply("later", 11)]
+    if start:
+        lines.insert(0, _said(start, 5))
+    carried = _times({"parent": parent})
+    assert _shown(lines, 2, 4, subagent=True, carried=carried) == []
+    sent = [start] * bool(start) + ["work", "more", "later"]
+    assert _shown(lines, subagent=True, carried=carried) == sent
+
+
+def _fork(call: int, start: int) -> list[bytes]:
+    """How a fork's log opens: its parent's call, dated as there, then its task."""
+    ref = {"type": "fork-context-ref", "agentId": "a1", "contextLength": 19}
+    spawn = {"type": "tool_use", "id": "c1", "name": "Agent", "input": {}}
+    result = [{"type": "text", "text": "Fork started"}]
+    started = {"type": "tool_result", "tool_use_id": "c1", "content": result}
+    task = {"type": "text", "text": "<fork-boilerplate>\ntask"}
+    return [
+        json.dumps(ref).encode() + b"\n",
+        _at(call, _assistant(spawn, "tool_use", msg_id="spawn")),
+        _said([started, task], start, isSidechain=True),
+    ]
+
+
+def test_a_fork_started_while_off_stays_private() -> None:
+    """Its parent's call at 1 was public, and so is the message it gets at 7."""
+    lines = [*_fork(1, 3), _reply("work", 5), _said("more", 7), _reply("late", 8)]
+    carried = _times({"parent": [1, 6]})
+    assert _shown(lines, 2, 4, subagent=True, carried=carried) == []
+    sent = ["", "<fork-boilerplate>\ntask", "work", "more", "late"]
+    assert _shown(lines, subagent=True, carried=carried) == sent
+
+
+def test_a_public_fork_sends_its_reply_and_its_parent_the_task() -> None:
+    """The task shares a line with the result of the call it copies, which is held."""
+    spawn = {"type": "tool_use", "id": "c1", "name": "Agent"}
+    call = _assistant({**spawn, "input": {"prompt": "task"}}, "tool_use", msg_id="m")
+    lead = _said("ask", 5) + _at(6, call)
+    parent = project_claude_session(lead, force=True, periods=TracingPeriods((2, 4)))
+    [_, step] = parent.steps
+    assert step["tool_calls"][0]["arguments"] == {"prompt": "task"}
+    lines = [*_fork(6, 6), _reply("work", 7), _said("more", 9), _reply("late", 9)]
+    known = {"parent": (parent.carried or {})["turns"]}
+    sent = ["work", "more", "late"]
+    assert _shown(lines, 2, 4, subagent=True, carried=known) == sent
+    whole = ["", "<fork-boilerplate>\ntask", *sent]
+    assert _shown(lines, subagent=True, carried=known) == whole
 
 
 def test_a_line_before_the_first_date_follows_the_turns_already_known() -> None:

@@ -505,12 +505,35 @@ def test_a_prompt_without_a_time_stays_private_after_a_switch(
     assert _shown(log)[0] == "ask"
 
 
-def test_a_subagent_with_no_prompt_known_follows_its_parents_turns() -> None:
-    """Its reply is sent only in an interval where the parent was prompted."""
+@pytest.mark.parametrize("parent", [[3], [3, 10], [4], [4, 10]])
+def test_a_subagent_with_no_prompt_known_stays_private_after_a_switch(
+    parent: list[int],
+) -> None:
+    """Its log does not say which of its parent's turns started it."""
     log = _at(Log(), 5).meta("child").message("assistant", "work").close()
-    for parent, expected in ((3, []), (4, ["work"])):
-        known = [f"2026-12-22T00:00:{parent:02d}.000Z"]
-        assert _shown(log, 2, 4, subagent=True, parent=known) == expected
+    _at(log, 11).message("assistant", "later").close()
+    known = {"parent": [f"2026-12-22T00:00:{at:02d}.000Z" for at in parent]}
+    assert _shown(log, 2, 4, subagent=True, **known) == []
+    assert _shown(log, subagent=True, **known) == ["work", "later"]
+
+
+@pytest.mark.parametrize(
+    ("parent", "expected"),
+    [([1, 3, 10], []), ([4, 10], ["task", "work", "more", "late"])],
+    ids=["private", "public"],
+)
+def test_a_subagent_with_copied_history_is_judged_by_its_own_prompt(
+    parent: list[int], expected: list[str]
+) -> None:
+    """The copy opens with the parent's prompts, all dated when the child began."""
+    log = _at(Log(), 5).meta("child", subagent_history_start_ordinal=6)
+    log.meta("lead").prompt("copied").message("assistant", "copied")
+    assert log.ordinal == 6
+    log.prompt("task").message("assistant", "work").close()
+    _at(log, 11).prompt("more").message("assistant", "late").close()
+    known = {"parent": [f"2026-12-22T00:00:{at:02d}.000Z" for at in parent]}
+    assert _shown(log, 2, 4, subagent=True, **known) == expected
+    assert _shown(log, subagent=True, **known) == ["task", "work", "more", "late"]
 
 
 def test_malformed_record_does_not_stop_the_reader() -> None:

@@ -274,6 +274,7 @@ def test_grandchild_with_private_work_first_keeps_its_parent(
         codex.write(path, ("event_msg", {"type": "task_started"}))
         codex.turn(path, "public", "answer")
         codex.hook("PostToolUse", path, name if parent else "")
+    codex.write(grand, ("event_msg", {"type": "task_started"}))
     codex.turn(grand, "ask", "answer")
     codex.hook("PostToolUse", grand, GRANDCHILD)
     assert _shown(sent, GRANDCHILD) == ["ask", "answer"]

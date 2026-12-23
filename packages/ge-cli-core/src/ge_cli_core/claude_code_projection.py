@@ -494,15 +494,15 @@ class TracingPeriods:
             known["turns"] = [*turns, now]
 
     def shows(self, interval: int | None, known: dict[str, Any], recap: bool) -> bool:
-        """Whether tracing is on and the turn, or else the parent's, began since; with
-        neither known, on is enough. A *recap* needs the first prompt since then too."""
+        """Whether tracing is on and the turn began since. With no turn known, on is
+        enough unless a parent is. A *recap* needs the first prompt since then too."""
         if not self.boundaries:
             return True
         turns = known.get("turns")
         if recap:
             turns = (turns or [])[:1]
-        elif turns is None:
-            turns = known.get("parent")
+        elif turns is None and known.get("parent") is not None:
+            turns = []
         on = interval is not None and interval % 2 == 0
         return on and (turns is None or bool(self._within(interval, turns)))
 
