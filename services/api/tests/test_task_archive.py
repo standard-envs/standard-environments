@@ -23,10 +23,11 @@ from ge_api.main import create_app
 from ge_api.routers import tasks
 from ge_api.routers.tasks import download_task_archive
 from ge_api.schemas import CredentialProvenanceRead
-from ge_api.services import launch_admission, launch_gate, transfer_metering
+from ge_api.services import transfer_metering
 from ge_api.services.task_archive import _blob_chunks
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
-from ge_core.ports.identity import BillingPlan, Principal, Role
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import CorruptObject, VerifyingReader
 
@@ -38,9 +39,15 @@ _MEMBER_BYTES = {
 
 
 @pytest.fixture
-def archives(monkeypatch):
+def admission():
+    """The launch policy the app binds, which allows a pull under no organization."""
+    return AsyncMock(return_value=None)
+
+
+@pytest.fixture
+def archives(monkeypatch, admission):
     """Wire the real app to an owner and a query/storage double."""
-    app = create_app()
+    app = create_app(launch_admission=admission)
     session = AsyncMock()
     session.execute.return_value = MagicMock()
     session.execute.return_value.one_or_none.return_value = None
@@ -161,27 +168,14 @@ async def test_legacy_task_archive_passes_through_stored_bytes(archives):
     assert readers[digest].closed
 
 
-async def test_spent_prepaid_org_cannot_pull_task_archive(archives, monkeypatch):
+async def test_a_refused_task_archive_reads_no_storage(archives, admission):
     """Refuse an authorized task pull before touching storage when credit is spent."""
     app, session, storage = archives
     data = _legacy_tar()
     digest = digest_bytes(data)
     _mock_objects(session, storage, digest, {digest: data})
-    session.execute.return_value.one_or_none.return_value = SimpleNamespace(
-        organization_id=UUID("f834127f-bfff-4def-a8ca-6da66931c3b9"),
-        charges_from=datetime(2026, 1, 1, tzinfo=UTC),
-        plan=BillingPlan.PREPAID,
-        balance_cents=10,
-    )
-    monkeypatch.setattr(
-        launch_gate,
-        "in_flight_charges",
-        AsyncMock(return_value=SimpleNamespace(total_in_flight_cents=10)),
-    )
-    monkeypatch.setattr(
-        launch_admission,
-        "require_prepaid_launch_balance",
-        launch_gate.require_prepaid_launch_balance,
+    admission.side_effect = SpendRefused(
+        CeilingDecision(allowed=False, estimated_usd=0.0)
     )
 
     response = await _get(app)
@@ -192,25 +186,15 @@ async def test_spent_prepaid_org_cannot_pull_task_archive(archives, monkeypatch)
 
 
 async def test_task_archive_meters_wire_bytes_against_the_checked_org(
-    archives, monkeypatch
+    archives, admission
 ):
-    """Count the actual gzip body using the organization returned by the gate."""
+    """Count the actual gzip body using the organization the policy returns."""
     app, session, storage = archives
     data = _legacy_tar()
     digest = digest_bytes(data)
     _mock_objects(session, storage, digest, {digest: data})
     organization_id = UUID("f834127f-bfff-4def-a8ca-6da66931c3b9")
-    session.execute.return_value.one_or_none.return_value = SimpleNamespace(
-        organization_id=organization_id,
-        charges_from=None,
-        plan=None,
-        balance_cents=None,
-    )
-    monkeypatch.setattr(
-        launch_admission,
-        "require_prepaid_launch_balance",
-        launch_gate.require_prepaid_launch_balance,
-    )
+    admission.return_value = organization_id
 
     response = await _get(app)
 
@@ -225,7 +209,7 @@ async def test_task_archive_meters_wire_bytes_against_the_checked_org(
         str(_TASK_ID),
         len(data),
     )
-    assert session.execute.await_count == 1
+    admission.assert_awaited_once_with(session, user_id="owner", organization_id=None)
 
 
 async def test_task_detail_returns_null_for_the_legacy_bundle_url(

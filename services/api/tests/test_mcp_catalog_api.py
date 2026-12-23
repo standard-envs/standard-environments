@@ -5,7 +5,6 @@ import io
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from uuid import UUID
 
 import httpx
 import pytest
@@ -15,9 +14,11 @@ from ge_api import deps
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.main import _apply_private_cache_boundary
 from ge_api.routers import harnesses, mcp_catalog
-from ge_api.services import launch_admission, launch_gate, transfer_metering
+from ge_api.services import transfer_metering
+from ge_api.services.launch_admission import admission_scope
 from ge_cli_core.harness_package import pack
-from ge_core.ports.identity import BillingPlan, Principal, Role
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import CeilingDecision, SpendRefused
 
 FILES = {"README.md": b"A server.\n", "docs/README.md": b"nested\n", "s.py": b"x\n"}
 ARCHIVE = pack(FILES)
@@ -345,32 +346,20 @@ async def test_the_archive_head_matches_get_without_a_body(client):
     assert head.headers["content-disposition"] == got.headers["content-disposition"]
 
 
-async def test_prepaid_mcp_source_gate_applies_only_to_get_downloads(
-    client, session, monkeypatch
-):
-    """An empty prepaid balance leaves source previews and HEAD available."""
-    session.execute.return_value.one_or_none.return_value = SimpleNamespace(
-        organization_id=UUID("f834127f-bfff-4def-a8ca-6da66931c3b9"),
-        charges_from=datetime(2026, 1, 1, tzinfo=UTC),
-        plan=BillingPlan.PREPAID,
-        balance_cents=0,
-    )
-    monkeypatch.setattr(
-        launch_gate,
-        "in_flight_charges",
-        AsyncMock(return_value=SimpleNamespace(total_in_flight_cents=0)),
-    )
-    monkeypatch.setattr(
-        launch_admission,
-        "require_prepaid_launch_balance",
-        launch_gate.require_prepaid_launch_balance,
+async def test_a_refusal_stops_only_get_downloads_of_mcp_source(client):
+    """A refusing launch policy leaves source previews and HEAD available."""
+    policy = AsyncMock(
+        side_effect=SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
     )
     url = "/mcp-catalog/archipelago-calendar"
     async with client:
-        archive = await client.get(f"{url}/archive", headers=SIGNED_IN)
-        raw = await client.get(f"{url}/file?path=README.md&raw=true", headers=SIGNED_IN)
-        head = await client.head(f"{url}/archive", headers=SIGNED_IN)
-        preview = await client.get(f"{url}/file?path=README.md", headers=SIGNED_IN)
+        with admission_scope(policy):
+            archive = await client.get(f"{url}/archive", headers=SIGNED_IN)
+            raw = await client.get(
+                f"{url}/file?path=README.md&raw=true", headers=SIGNED_IN
+            )
+            head = await client.head(f"{url}/archive", headers=SIGNED_IN)
+            preview = await client.get(f"{url}/file?path=README.md", headers=SIGNED_IN)
     assert (
         archive.status_code,
         raw.status_code,
@@ -379,7 +368,7 @@ async def test_prepaid_mcp_source_gate_applies_only_to_get_downloads(
     ) == (402, 402, 200, 200)
     assert not head.content
     assert preview.content == b"A server.\n"
-    assert session.execute.await_count == 2
+    assert policy.await_count == 2
     transfer_metering._record_best_effort.assert_not_awaited()
 
 

@@ -16,14 +16,14 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
     anyio_backend,
     bundle_dir,
     bundle_storage,
-    prepaid_credit_left,
+    launches_admitted,
 )
 
 
 @pytest.fixture(autouse=True)
-def _prepaid_credit_left(request: pytest.FixtureRequest) -> None:
-    """No API test's mock session answers the prepaid gate (`prepaid_credit_left`)."""
-    request.getfixturevalue("prepaid_credit_left")
+def _launches_admitted(request: pytest.FixtureRequest) -> None:
+    """No API test's mock session answers the payer read (`launches_admitted`)."""
+    request.getfixturevalue("launches_admitted")
 
 
 @pytest.fixture(autouse=True)

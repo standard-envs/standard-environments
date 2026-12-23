@@ -1082,10 +1082,11 @@ failed asks stay queued for the existing failure backoff and shared reconcile (S
 STA-1144).
 
 A build that delivers usage registers a [Stripe usage consumer](../adrs/adr-0047-stripe-usage-meter-delivery.md)
-on the control worker; this repository has none since STA-1061 slice 1.5. It
-subscribes to `queue:stripe-usage` before its startup read. A metering close
-with an enrolled charge inserts a pending delivery and sends the notice in
-the same commit. The consumer reads the pending index on wake or reconnect.
+on the control worker; this repository has none since STA-1061 slice 1.5, and
+since slice 1.6 nothing here sends `queue:stripe-usage` either. The consumer
+subscribes to `queue:stripe-usage` before its startup read. In that build a
+metering close with an enrolled charge inserts a pending delivery and sends the
+notice in the same commit. The consumer reads the pending index on wake or reconnect.
 With an empty queue it waits for an event. With future retries it also waits
 for the first stored retry time. The existing `remote-lane-reconcile` step
 runs the `WorkerRegistration.usage_delivery_recovery` steps that build registers,

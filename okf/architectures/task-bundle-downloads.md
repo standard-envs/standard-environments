@@ -38,7 +38,8 @@ the route returns 409 for an indexed task with a missing or invalid archive and 
 is temporarily unreachable.
 
 Task detail's legacy `bundle_url` field always returns null. The archive route first authorizes
-the task and checks the caller's launch organization. An enrolled prepaid organization with
+the task and resolves the caller's launch organization. In a build that registers the
+[prepaid gate](../adrs/adr-0046-prepaid-launch-gate.md), an enrolled prepaid organization with
 no available credit receives HTTP 402. The API copies the checked organization and archive digest,
 releases the database connection and checks the CAS object type. A legacy gzip tar uses the
 object's stored size and verified reader to return the original bytes. The last chunk is

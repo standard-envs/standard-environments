@@ -522,15 +522,17 @@ notifies the job dispatcher in the same commit, so the conversion worker
 (STA-283, step 5 of STA-172) consumes uploaded groups without polling. `UploadSession.kind` loads and binds
 through an `UploadSessionKind` `TypeDecorator` over the text column. Repeat
 finalize returns HTTP 200 with the same `TraceGroupRead`.
-The successful finalize records the verified size of needed files as zero-charge
-ingress once per upload session. Repeat finalize and reused stored files add no ingress
+The successful finalize records the verified size of needed files as ingress once per
+upload session: a registered transfer writer prices it at zero, and with none the event
+has no price. Repeat finalize and reused stored files add no ingress
 volume. [Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
 
 Since STA-950 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)), once the folder is
-found to be the caller's and before any staged file is read, a new group's finalize reads the
-prepaid launch gate for the caller, who owns the folder and pays for the conversion. An
-enrolled prepaid organization with no credit left gets 402, and the upload stays open. The
-inserted group and its ingress event use the organization the gate read. The conversion's
+found to be the caller's and before any staged file is read, a new group's finalize calls
+`admit_launch` for the caller, who owns the folder and pays for the conversion. In a build that
+registers the prepaid gate, an enrolled prepaid organization with no credit left gets 402, and
+the upload stays open. The
+inserted group and its ingress event use the organization that call returned. The conversion's
 compute attempt uses the group's stored `trace_groups.organization_id`
 ([organizations](organizations.md#prepaid-launch-gate-sta-950)). A repeat finalize and the
 conversion of a group already finalized are not gated.

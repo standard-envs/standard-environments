@@ -27,16 +27,12 @@ from ge_api.db.tables import (
     ComputeUsageMeasurement,
     ComputeUsageStart,
     JobSubmission,
-    LedgerEntry,
-    Organization,
-    StripeUsageDelivery,
 )
 from ge_api.services.compute_accounting import (
     current_compute_accounting,
     payer_decision_for,
 )
 from ge_api.services.launch_records import Launch, record_launch
-from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as BATCH_JOB_PREFIX
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionState,
@@ -46,21 +42,14 @@ from ge_core.adapters.cloud_run_jobs import (
 )
 from ge_core.bundle import task_reference_digest
 from ge_core.gcp_batch.usage import PhaseUsage
-from ge_core.metering.charges import charge_cents
-from ge_core.metering.payer import AttemptOutcome, Payer
-from ge_core.metering.pricing import (
-    CLOUD_RUN_LANE,
-    estimate_from_rate,
-)
+from ge_core.metering.payer import AttemptOutcome
+from ge_core.metering.pricing import CLOUD_RUN_LANE
 from ge_core.metering.usage import (
     BILL_DAY,
-    PLATFORM_COMPUTE_ACCOUNT,
     AmountKind,
-    account_for,
     month_of,
     open_month,
 )
-from ge_core.models.market import LedgerEntryKind
 from ge_core.ports.runner import LaunchRecord, PhaseEnding, RunStatus
 from ge_core.retry_policy import SystemErrorKind
 
@@ -120,114 +109,6 @@ async def load_closed_months(
     return frozenset(await session.scalars(stmt))
 
 
-async def _record_estimate(
-    session: AsyncSession,
-    attempt: ComputeUsageAttempt,
-    payer: Payer,
-    running_at: datetime | None,
-    ended_at: datetime,
-    *,
-    closed_months: Container[str] | None = None,
-) -> None:
-    """Write *attempt*'s pre-markup cost estimate from its fixed launch rate."""
-    if attempt.cost_micros_per_second is None:
-        return
-    seconds = (
-        Decimal(0)
-        if running_at is None
-        else Decimal(str(max((ended_at - running_at).total_seconds(), 0.0)))
-    )
-    cents = estimate_from_rate(
-        attempt.lane, Decimal(attempt.cost_micros_per_second), seconds
-    )
-    start_month = month_of(attempt.started_at.astimezone(BILL_DAY))
-    # Review note (PR 3162): deliberately skips IMPORT_LOCK, which ge-billing holds up
-    # to 5 min and close_month holds across BigQuery; blocking record_close would stall
-    # job terminal acks behind billing. close_month and month_lines never read estimate
-    # rows, and no reader filters kind='estimate' by booked_month.
-    closed = (
-        await load_closed_months(session, start_month)
-        if closed_months is None
-        else closed_months
-    )
-    row = estimate_amount_row(
-        attempt.attempt_id,
-        account=account_for(
-            payer, attempt.user_id or "", organization_id=attempt.organization_id
-        ),
-        cents=cents,
-        started_at=attempt.started_at,
-        closed_months=closed,
-    )
-    await insert_estimate_amounts(session, [row])
-
-
-async def _record_charge(
-    session: AsyncSession,
-    attempt: ComputeUsageAttempt,
-    payer: Payer,
-    running_at: datetime | None,
-    ended_at: datetime,
-) -> None:
-    """Post *attempt*'s charge to the ledger when its organization was enrolled at
-    launch; the charge is the one Settings → Charges shows (ADR-0039)."""
-    cents = charge_cents(
-        lane=attempt.lane,
-        charge_micros_per_second=attempt.charge_micros_per_second,
-        payer=payer,
-        started_at=attempt.started_at,
-        running_at=running_at,
-        ended_at=ended_at,
-    )
-    if not cents or attempt.organization_id is None:
-        return
-    organization_id = UUID(attempt.organization_id)
-    enrollment = (
-        await session.execute(
-            sa.select(Organization.charges_from, Organization.stripe_usage_from).where(
-                Organization.organization_id == organization_id
-            )
-        )
-    ).one_or_none()
-    if enrollment is None:
-        return
-    charges_from, stripe_usage_from = enrollment
-    if charges_from is None or attempt.started_at < charges_from:
-        return
-    entry_id = await session.scalar(
-        sa.insert(LedgerEntry)
-        .values(
-            kind=LedgerEntryKind.COMPUTE_CHARGE,
-            amount_usd_cents=cents,
-            debit_account=account_for(
-                payer, attempt.user_id or "", organization_id=attempt.organization_id
-            ),
-            credit_account=PLATFORM_COMPUTE_ACCOUNT,
-            transaction_id=attempt.attempt_id,
-            ref_type="compute_usage_attempt",
-            ref_id=attempt.attempt_id,
-        )
-        .returning(LedgerEntry.entry_id)
-    )
-    if stripe_usage_from is None or attempt.started_at < stripe_usage_from:
-        return
-    await session.execute(
-        pg_insert(StripeUsageDelivery)
-        .values(
-            entry_id=entry_id,
-            attempt_id=attempt.attempt_id,
-            organization_id=organization_id,
-            amount_usd_cents=cents,
-            identifier=f"ge:attempt:{attempt.attempt_id}",
-            event_occurred_at=min(ended_at, datetime.now(UTC)),
-        )
-        .on_conflict_do_nothing(index_elements=[StripeUsageDelivery.entry_id])
-    )
-    await session.execute(
-        sa.select(sa.func.pg_notify(QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT))
-    )
-
-
 async def record_missing_starts(
     session: AsyncSession, starts: Mapping[str, datetime]
 ) -> int:
@@ -279,8 +160,8 @@ async def record_close(
     usage: Mapping[str, Any] | None = None,
     closed_months: Container[str] | None = None,
 ) -> bool:
-    """Close *attempt_key* once and write its estimate and any ledger charge from its
-    launch rate; False when the attempt was never recorded."""
+    """Close *attempt_key* once and let the bound policy, if any, write its amounts;
+    False when the attempt was never recorded."""
     attempt = await session.scalar(
         sa.select(ComputeUsageAttempt).where(
             ComputeUsageAttempt.attempt_key == attempt_key
@@ -313,29 +194,16 @@ async def record_close(
         .on_conflict_do_nothing(index_elements=["attempt_id"])
         .returning(ComputeUsageClose.attempt_id)
     )
-    # Review note (PR 3162): live close estimate writes are covered by mock unit tests
-    # in test_metering_shadow_charges.py; DB-backed tests are barred by Tests rule 9.
-    if closed_id is not None:
-        policy = current_compute_accounting()
-        if policy is not None:
-            await policy.record_close_accounting(
-                session,
-                attempt,
-                payer=payer,
-                running_at=running_at,
-                ended_at=ended_at,
-                closed_months=closed_months,
-            )
-        else:
-            await _record_estimate(
-                session,
-                attempt,
-                payer,
-                running_at,
-                ended_at,
-                closed_months=closed_months,
-            )
-            await _record_charge(session, attempt, payer, running_at, ended_at)
+    policy = current_compute_accounting()
+    if closed_id is not None and policy is not None:
+        await policy.record_close_accounting(
+            session,
+            attempt,
+            payer=payer,
+            running_at=running_at,
+            ended_at=ended_at,
+            closed_months=closed_months,
+        )
     if usage:
         await _record_measurement(session, attempt, PhaseUsage.model_validate(usage))
     return True

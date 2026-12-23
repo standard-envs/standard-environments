@@ -20,7 +20,6 @@ from ge_worker.metering import (
     JobUsageMeter,
     Launch,
     cloud_run_recorder,
-    record_close,
     record_launch,
 )
 from ge_worker.usage_allocate import _Attempt
@@ -249,45 +248,6 @@ async def test_launch_paths_forward_the_vms_public_address() -> None:
             )
 
     assert [launch.external_ip for launch in captured] == [True, True, False, False]
-
-
-async def test_record_close_books_estimate_to_organization_fallback_or_platform() -> (
-    None
-):
-    """Estimate rows post to `organization:<id>`, fallback `user:<id>`, or platform."""
-    cases = [
-        ("alice", ORG, AttemptOutcome.COMPLETED, f"organization:{ORG}"),
-        ("alice", None, AttemptOutcome.COMPLETED, "user:alice"),
-        ("alice", ORG, AttemptOutcome.NEVER_STARTED, PLATFORM_COMPUTE_ACCOUNT),
-        (None, ORG, AttemptOutcome.COMPLETED, PLATFORM_COMPUTE_ACCOUNT),
-    ]
-    for user_id, org_id, outcome, expected_account in cases:
-        attempt = _attempt_row(user_id=user_id, organization_id=org_id)
-        session = _FakeMeterSession(attempt=attempt, closed_id=attempt.attempt_id)
-        captured_rows: list[list[dict[str, object]]] = []
-
-        async def capture_estimates(
-            _session: object,
-            rows: list[dict[str, object]],
-            *,
-            sink: list[list[dict[str, object]]] = captured_rows,
-        ) -> None:
-            """Capture estimate amount dicts passed to `insert_estimate_amounts`."""
-            sink.append(rows)
-
-        with patch(
-            "ge_worker.metering.insert_estimate_amounts", side_effect=capture_estimates
-        ):
-            ok = await record_close(
-                session,  # type: ignore[arg-type]
-                attempt.attempt_key,
-                running_at=None if outcome is AttemptOutcome.NEVER_STARTED else NOW,
-                ended_at=NOW + timedelta(seconds=60),
-                outcome=outcome,
-                closed_months=frozenset(),
-            )
-        assert ok is True
-        assert captured_rows[0][0]["account"] == expected_account
 
 
 def test_usage_allocate_attempt_account_uses_organization_or_fallback_or_platform() -> (

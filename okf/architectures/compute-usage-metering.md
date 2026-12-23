@@ -148,7 +148,7 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 - `compute_bill_lines`: the export summed per import key, in micro-dollars, so a
   month's lines sum to the invoice exactly.
 - `compute_prices` (tagged by `source`: `bill_export` or `catalog`), `compute_markups` (2.0 from 2026-08-01, 1.25 from 2026-12-08) and `compute_month_closes`.
-- `transfer_usage_events` (since 2026-12-14, STA-957, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), recording per-user/org transfer events (`task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, `vm_transfer`, `task_push`, `trace_push`) with exact `bytes` and `Numeric` micro-dollar cost/charge (`cost_micros_per_gib`, `charge_micros_per_gib`, `cost_micros`, `charge_micros`) plus optional unique `event_key` for idempotency. An `AFTER INSERT` statement trigger appends affected Pacific `YYYY-MM` months into `compute_usage_view_asks`. Its mutable companion `transfer_ledger_watermarks(organization_id, unposted_micros, updated_at)` accumulates sub-cent micro-dollars per enrolled organization and settles whole-cent `transfer_charge` ledger debits (`organization:<id>` -> `platform:transfer`) atomically in `record_transfer_event` (`services/api/src/ge_api/services/transfer_metering.py`), also enqueuing `stripe_usage_deliveries` (`attempt_id = NULL`, `transfer_event_id = event_id`, `identifier = ge:transfer:{event_id}`) and sending `queue:stripe-usage` when `stripe_usage_from` covers `occurred_at` (STA-983). `MeteredStreamingResponse` and `MeteredResponse` wrap ASGI `send` to count exact transmitted body bytes on non-`HEAD` 2xx responses and record once in a shielded `finally:` session.
+- `transfer_usage_events` (since 2026-12-14, STA-957, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), recording per-user/org transfer events (`task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, `vm_transfer`, `task_push`, `trace_push`) with exact `bytes` and `Numeric` micro-dollar cost/charge (`cost_micros_per_gib`, `charge_micros_per_gib`, `cost_micros`, `charge_micros`) plus optional unique `event_key` for idempotency. An `AFTER INSERT` statement trigger appends affected Pacific `YYYY-MM` months into `compute_usage_view_asks`. Its mutable companion `transfer_ledger_watermarks(organization_id, unposted_micros, updated_at)` accumulates sub-cent micro-dollars per enrolled organization and settles whole-cent `transfer_charge` ledger debits (`organization:<id>` -> `platform:transfer`) atomically in the registered `TransferAccounting` writer that `record_transfer_event` (`services/api/src/ge_api/services/transfer_metering.py`) calls, also enqueuing `stripe_usage_deliveries` (`attempt_id = NULL`, `transfer_event_id = event_id`, `identifier = ge:transfer:{event_id}`) and sending `queue:stripe-usage` when `stripe_usage_from` covers `occurred_at` (STA-983). `MeteredStreamingResponse` and `MeteredResponse` wrap ASGI `send` to count exact transmitted body bytes on non-`HEAD` 2xx responses and record once in a shielded `finally:` session.
 
 Pass `transfer_accounting=` to `ge_api.main.create_app`, `ge_api.cli.main` and
 `ge_worker.main.main` to register a `TransferAccounting` writer (STA-1050).
@@ -158,17 +158,18 @@ and byte count to the writer. The writer returns `RecordedTransfer` and owns
 the event and settlement described above. A writer error does not trigger a
 second recording attempt. Downloads log recording failures and uploads catch
 SQLAlchemy errors inside the upload transaction.
-Without a writer, transfer pricing uses `public_markup` on the Pacific event
-date for priced egress and NAT, independent of the compute policy.
+Without a writer the recorder inserts the event with its bytes and attribution and leaves
+the cost and charge columns NULL for every kind, ingress included, independent of the
+compute policy (STA-1061 slice 1.6).
 
 STA-958 records local upload and download traffic in that book. The owner transfer
-reconciliation includes zero-cost ingress for accepted task, harness, skill overlay and
+reconciliation includes ingress, which a writer prices at zero, for accepted task, harness, skill overlay and
 trace uploads, and for each live workflow session when it first ends (STA-1139), under
 the same `TRACE_PUSH` member as a trace upload. `LocalTransfer` assigns the stored feature and subject pair before the
 recorder writes each event. User-visible Charges includes the paid download features.
 
 For each saved workflow manifest or ATIF request (STA-1279), `paid_download` checks the
-reader's prepaid credit before storage opens. A refusal returns 402. The response meters
+reader's credit through the registered `launch_admission` policy before storage opens. A refusal returns 402. The response meters
 bytes sent to the reader under `artifact_download` for the organization returned by that
 check. The `upload_session` subject holds the workflow run ID.
 
@@ -278,12 +279,16 @@ rates at the pricing instant (`rates_at` or `started_at`), `record_close` stores
 and asks `record_close_accounting` for the winning close's estimate and ledger/Stripe
 writes, `current_markup` asks it for the compute markup row, and run-group retries
 read its payer. The compute policy returns `(None, None)` for an unpriced shape.
-With no compute policy
-bound, the public pricing, markup, payer and close-accounting functions run unchanged.
+With no compute policy bound (STA-1061 slice 1.6), `_launch_rates` returns `(None, None)`,
+so the attempt is stored with no rates, and `record_close` stores the close, its payer and its
+measurement but no estimate, ledger entry or Stripe delivery. `current_markup` still reads the
+stored `compute_markups` row and the payer still comes from the public rule.
 Public reconciliation and backfill (`write_estimates`, the billing job) stay outside
-this seam until STA-1049-PRIVATE replaces them.
+this seam until STA-1061 removes them, so a build that runs them can still price such an
+attempt later.
 
-A close carries what the attempt used when its lane measured it. `record_launch` fixes
+A close carries what the attempt used when its lane measured it. With a policy bound,
+`record_launch` fixes
 `cost_micros_per_second` and `charge_micros_per_second` (exact `Numeric` micro-dollars per second,
 from `compute_prices` and `compute_markups` on the launch's bill day; both stay NULL when unpriced,
 and `charge_micros_per_second` stays NULL if no markup row is in effect then, with no backfill by a
@@ -291,7 +296,7 @@ later markup because attempts are append-only) on the `compute_usage_attempts` r
 price change never reprices a running attempt. A launch may name optional `rates_at` to read its
 rates at that instant instead of `started_at`; its running window still starts at `started_at`. An
 attempt with no stored rate that `write_estimates` prices later uses `started_at`'s bill day. When
-`record_close` closes an attempt that carries a stored rate, it appends its pre-markup `estimate`
+`record_close` closes an attempt that carries a stored rate, the policy appends its pre-markup `estimate`
 row to `compute_usage_amounts` in the same transaction (booked to the first open month, without
 reading `compute_prices`, `price_ids` left NULL), which immediately wakes `queue:compute-usage` to
 refresh `compute_usage_attempt_numbers`. The Batch runner reads
@@ -640,7 +645,8 @@ that:
 - launched with no charge rate;
 - launched before 2026-12-08 on the bill day's calendar (`CHARGES_FROM`).
 
-Since STA-831 ([ADR-0039](../adrs/adr-0039-compute-charges-post-to-ledger.md)) `record_close`
+Since STA-831 ([ADR-0039](../adrs/adr-0039-compute-charges-post-to-ledger.md)) the
+`ComputeAccounting` policy that `record_close` calls
 also posts that charge to `ledger_entries` as one `compute_charge` entry, debiting
 `organization:<id>` and crediting `platform:compute`, with the attempt as `ref_id` and
 `transaction_id`. It writes it in the close's transaction, only when that call inserted the close,
@@ -652,7 +658,7 @@ enrollment becomes an entry. Since STA-920 ([ADR-0043](../adrs/adr-0043-organiza
 each entry moves its organization's `organization_billing.balance_cents` at commit.
 [Stripe Checkout](organizations.md#stripe-checkout-sta-937) funds that same balance, and
 successful refunds and dispute withdrawals lower it. A failed or canceled refund restores its posted debit.
-Since STA-950 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)) the launch gate reads it,
+Since STA-950 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)) the launch gate, in a build that registers it, reads it,
 subtracts that organization's running work (`in_flight_charges` with `launched_from` set to
 `charges_from`), and refuses new work for an enrolled prepaid organization left at 0 cents or
 less ([organizations](organizations.md#prepaid-launch-gate-sta-950)).
@@ -668,7 +674,8 @@ close or backfill. `stripe_usage_from` defaults to NULL, accepts a future time
 for billable organizations, and excludes attempts launched before that time.
 A build that registers usage delivery sends the ledger's whole cents to the configured
 Stripe meter from its control worker and records delivery and failures in the private
-outbox. This repository has no sender since STA-1061 slice 1.5, so its rows stay pending.
+outbox. This repository has no sender since STA-1061 slice 1.5 and writes no delivery row
+since slice 1.6.
 
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
 unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them (`VIEWS_VERSION = 5` in STA-957 adds transfer charges and the owner-only `transfer` reconciliation summary; `VIEWS_VERSION = 6` in STA-993 recomputes stored owner month views after Cloud NAT processing classification, and the shared attempt projection version moves with it). Both leave out launches before

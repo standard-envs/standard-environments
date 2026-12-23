@@ -96,15 +96,17 @@ running product or its data.
      `ge_api.services.compute_accounting` (STA-1049). The policy receives the
      caller's session and supplies launch rates, current markup, a payer decision
      with its rule version, and the winning close's estimate and ledger/Stripe
-     accounting. Attempts, starts, closes and measurements stay public; with no
-     policy bound, the public pricing, markup, payer and close-accounting
-     functions run unchanged. Public reconciliation and backfill stay outside this
-     seam until STA-1049-PRIVATE replaces them.
+     accounting. Attempts, starts, closes and measurements stay public. Since
+     STA-1061 slice 1.6, with no policy bound a launch is recorded with no rates and
+     a close with no estimate, charge or ledger entry; the close still names its
+     payer. Public reconciliation and backfill stay outside this seam until
+     STA-1061 removes them.
    - Transfer adapters count bytes and pass them to `record_transfer_event`
      (STA-1050). A deployment can supply a `TransferAccounting` writer from
      `ge_api.services.transfer_accounting`. It receives the caller's session,
      `TransferMeta`, byte count and event time. It owns pricing, the event
-     insert and settlement in that transaction.
+     insert and settlement in that transaction. With none bound the event is
+     inserted unpriced.
 
 3. **Composition.** The private hosted repository is a separate Git checkout in the
    gitignored `.hosted/` directory of a public checkout, with its own commit, branch,
@@ -149,12 +151,12 @@ running product or its data.
    `transfer_accounting=` bindings to
    `ge_api.main.create_app`, `ge_worker.main.main` and `ge_api.cli.main`. Each ASGI
    scope, worker or command binds the policies for the duration of its work. Child
-   tasks inherit them, including those that open a fresh session. Omitting
-   `launch_admission` keeps the
-   [prepaid gate](adr-0046-prepaid-launch-gate.md) during the transition; omitting
-   `compute_accounting` keeps public compute pricing and close accounting.
-   Omitting `transfer_accounting` keeps the public transfer recorder and its
-   stored markup, independent of the compute policy.
+   tasks inherit them, including those that open a fresh session. Since STA-1061
+   slice 1.6 each default is neutral and independent of the others: omitting
+   `launch_admission` resolves the payer and refuses nothing (no
+   [prepaid gate](adr-0046-prepaid-launch-gate.md)), omitting `compute_accounting`
+   records use with no price or charge, and omitting `transfer_accounting` records
+   bytes with no price or charge.
 
    Web and Zero build-time seams (STA-1046) keep core definitions in place and pair each
    surface with an extension module (`settings-extensions.ts`,
