@@ -1,0 +1,63 @@
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T05:10:11.616717Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Live reads section (its opening, the query table and the three paragraphs after it) against billingOrganizations.usable and detail in services/zero/src/queries.ts and invitations and received in services/zero/src/queries-extensions.ts. Other sections were not re-read."
+  details: "invitations and received are declared in queries-extensions.ts, and detail no longer returns invitations."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T05:10:14.415367Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Build-time composition seams section and the Billing organizations paragraph against schema.ts, schema-extensions.ts, queries.ts (coreQueryHelpers, composeQueries), queries-extensions.ts and services/zero/tests/composition.test.ts. The rest of the note was not re-read."
+  details: "Says which tables and queries public's own extension files declare, that coreQueryHelpers carries their argument validators, and that detail no longer lists invitations."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T05:10:17.125071Z"
+  kind: reread
+  status: pass
+  method: "Re-read the web and Zero build-time seams paragraph against the eight extension files under web/src and services/zero/src, and composition.test.ts and handler.test.ts in services/zero/tests. The rest of the ADR was not re-read."
+  details: "Two Zero extension files are no longer empty in public, and two Zero tests name what they declare."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T05:10:32.048339Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Extension permissions and Composition invariants bullets, after editing them, against defineValidatedQuery and composeQueries in queries.ts, charges.runs in queries-extensions.ts and services/zero/tests/composition.test.ts. The rest of the note was not re-read this time."
+  details: "charges.runs applies its row rule in the query builder, and one composition test names what public's own extension files declare."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T05:10:55.081981Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for the extension file names, coreTables, people.accounts, computeUsage, charges, billingOrganizations and organization_invitations; none matched. Its text was not re-read."
+  details: "zero-display-sync.md now says where the People, charge, compute usage and invitation Zero reads are declared, which this note does not describe."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T05:10:57.710315Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for the extension file names, coreTables, people.accounts, computeUsage, charges, billingOrganizations and organization_invitations; none matched. Its text was not re-read."
+  details: "zero-display-sync.md now says where the People, charge, compute usage and invitation Zero reads are declared, which this note does not describe."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T06:44:59.280763Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto #4479, re-read the web and Zero build-time seams paragraph against settings-extensions.ts, settings-surface-extensions.tsx, settings-sections.test.ts, schema-extensions.ts, queries-extensions.ts, and the lists in services/zero/tests/composition.test.ts and handler.test.ts. The rest of the ADR was not re-read."
+  details: "Keeps the Settings text from #4479 and says which tables and queries public's two Zero modules declare. This replaces the wording the 05:10 stamp describes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T06:45:01.934437Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto #4479, re-read the Build-time composition seams section against schema-extensions.ts, queries-extensions.ts, the exports of queries.ts, and the organization types and readers at the top of web/src/lib/zero-settings-reads.ts. The rest of the note was not re-read this time."
+  details: "In zero-settings-reads.ts only the comment on ZeroBillingDetail changed: detail returns members, not invitations."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T06:45:04.635049Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto #4479, re-read the Live reads section against invitations and received in queries-extensions.ts, and the section id sentence of Settings > Organizations against settings-extensions.ts. The other sections were not re-read."
+  details: "Both this branch's Live reads text and #4479's section id path are kept."

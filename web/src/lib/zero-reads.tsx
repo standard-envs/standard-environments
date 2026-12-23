@@ -118,7 +118,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
   const scope = viewerScope(identity);
   // Invitations store their email in lower case.
   // Review findings left as is. It cannot arrive late and restart the client: the server sends it with `userId`. Dropping the match
-  // because `users.email` may differ would list other people's invitations, which `billingOrganizations.detail` syncs.
+  // because `users.email` may differ would list other people's invitations, which `billingOrganizations.invitations` syncs.
   const email = identity.email?.toLowerCase();
   const cacheURL = process.env.NEXT_PUBLIC_GE_ZERO_URL;
   const [connection, setConnection] = useState<{ generation: number; userId?: string; zero?: Zero<Schema>; revokedAt?: number; failed?: boolean; cause?: FallbackReason; keyPrefix?: string }>({ generation: 0 });

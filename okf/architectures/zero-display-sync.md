@@ -929,7 +929,7 @@ Since 2026-12-02 (STA-217) Settings → People reads accounts, pending invitatio
 
 ## Billing organizations
 
-Since 2026-12-07 (STA-65) `organizations`, `organization_members` and `organization_invitations` are published, and `billingOrganizations.usable`, `billingOrganizations.detail`, `billingOrganizations.invitations` and `billingOrganizations.received` read them. The last three leave out an invitation sent more than 7 days before the page opened (STA-64). Settings → Organizations reads them through `useZeroUsableOrganizations`, `useZeroReceivedInvitations`, `useZeroOrganizationDetail` and `useZeroOrganizationInvitations`, and calls `GET /organizations` or `GET /organizations/{id}/members` only when no replica answers or a write outlives its one shot; a write's answer stays on the page until the replica shows it, or until its one shot ends and REST answers. The members read, `billingOrganizations.detail`, also reads REST while the replica is disconnected and until the reconnect's re-sync completes, the one display read that opts in (`fallbackOnDisconnect` on `useZeroDisplay`): it subscribes only while connected and stamps each snapshot with its connection's epoch, as `useZeroRowsAnswer` does. An organization's card shows once `detail` and `invitations` both answer, and REST gives both lists when either cannot (STA-1061). Since 2026-12-12 (STA-830) `organization_invitations.invited_by` is published as well, and `received` relates it to the sender's published `users` row, so the page names who sent each invitation. [Billing organizations](organizations.md#live-reads-step-3-sta-65) says who gets which rows.
+Since 2026-12-07 (STA-65) `organizations`, `organization_members` and `organization_invitations` are published, and `billingOrganizations.usable`, `billingOrganizations.detail`, `billingOrganizations.invitations` and `billingOrganizations.received` read them. The last two leave out an invitation sent more than 7 days before the page opened (STA-64). Settings → Organizations reads them through `useZeroUsableOrganizations`, `useZeroReceivedInvitations`, `useZeroOrganizationDetail` and `useZeroOrganizationInvitations`, and calls `GET /organizations` or `GET /organizations/{id}/members` only when no replica answers or a write outlives its one shot; a write's answer stays on the page until the replica shows it, or until its one shot ends and REST answers. The members read, `billingOrganizations.detail`, also reads REST while the replica is disconnected and until the reconnect's re-sync completes, the one display read that opts in (`fallbackOnDisconnect` on `useZeroDisplay`): it subscribes only while connected and stamps each snapshot with its connection's epoch, as `useZeroRowsAnswer` does. An organization's card shows once `detail` and `invitations` both answer, and REST gives both lists when either cannot (STA-1061). Since 2026-12-12 (STA-830) `organization_invitations.invited_by` is published as well, and `received` relates it to the sender's published `users` row, so the page names who sent each invitation. [Billing organizations](organizations.md#live-reads-step-3-sta-65) says who gets which rows.
 
 ## Activity counts
 
@@ -1024,13 +1024,14 @@ build time without editing public table or query declarations for each new featu
 ([ADR-0062](../adrs/adr-0062-public-core-private-hosted-boundary.md)):
 
 - **Schema:** `services/zero/src/schema.ts` exports `coreTables`, `coreRelationships`,
-  `coreSchemaTables`, and `composeSchema`, and imports empty `extraTables` and
+  `coreSchemaTables`, and `composeSchema`, and imports `extraTables` and
   `createExtraRelationships` from `services/zero/src/schema-extensions.ts` so every build
   produces one `createSchema`, `Schema`, `zql` builder, and `@rocicorp/zero` `DefaultTypes`.
 - **Queries and handler:** Each core query in `coreQueryDefinitions` supplies its own Zod
   validator to both Zero and the request handler. `services/zero/src/queries.ts` exports `CORE_KEYED_QUERIES`,
   `coreQueries`, `defineValidatedQuery`, `composeQueries`, and shared predicates
-  (`viewerArgs`, `lowerUuid`, `ownedBy`, `billingOwnedBy`), deriving both `queries` and
+  (`viewerArgs`, `lowerUuid`, `ownedBy`, `billingOwnedBy`), and hands extensions the
+  billing, charge and usage argument validators in `coreQueryHelpers`, deriving both `queries` and
   `KEYED_QUERIES` together from `services/zero/src/queries-extensions.ts`
   (`createExtraQueries`) so each extension query stays paired with its Zod validator and
   schema type, preserves its typed call arguments through `ExtraQueryNamespaces`, and
@@ -1044,6 +1045,13 @@ build time without editing public table or query declarations for each new featu
   `schema.ts`) is the schema `composeSchema` builds with no extensions. The build's own
   `Schema` extends it. `composeQueries` takes the same constraint, so any schema built
   from core tables fits it, with or without this build's own extension tables.
+- **What public's own extension files declare (STA-1061):** the People, compute usage, charge,
+  organization billing and organization invitation tables with their relationships, and the
+  queries that read them (`people.accounts`, `people.invitations`, `people.state`,
+  `charges.*`, `computeUsage.*`, `billingOrganizations.invitations` and
+  `billingOrganizations.received`). Core declares none of them, and a build that replaces
+  both files has only what its replacements declare. `services/zero/tests/composition.test.ts`
+  lists them.
 - **Publication and web hooks:** `services/zero/src/publication.ts` reads
   `services/zero/src/publication-extensions.ts` (`EXTRA_SERVER_READS`,
   `PUBLICATION_OVERRIDES`) and accepts `PublicationDocumentOptions` on
@@ -1057,11 +1065,12 @@ build time without editing public table or query declarations for each new featu
 - **Extension permissions:** `defineValidatedQuery` requires a row policy alongside the
   argument validator and query builder. The policy receives the selected rows and the
   viewer context each time the query runs. The extension supplies the predicate for its
-  own tables. Publication options add columns to the core and build-specific server
+  own tables. `charges.runs` applies its rule in the query builder instead, because the rule
+  depends on the organization asked for and a policy is not given the arguments. Publication options add columns to the core and build-specific server
   grants. Each table and column appears once.
 - **Composition invariants:** `composeQueries` throws if an extension reuses a core
   `namespace.query` key; uniqueness of table/relationship names and 1:1 parity between
   `coreQueries` and `CORE_KEYED_QUERIES`, and between `queries` and `KEYED_QUERIES`, are
   checked by tests (`services/zero/tests/composition.test.ts` for core sets, and hosted
   tests for composed sets). The test compares the core sets with each other and the composed
-  query tree with the composed key map, so it holds with the `*-extensions.ts` seams filled.
+  query tree with the composed key map, so it holds with the `*-extensions.ts` seams filled. A second test there names what public's own files declare, and holds only for those.

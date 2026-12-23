@@ -47,7 +47,7 @@ const viewer = (userId: string, role = 'contributor'): SyncContext => ({userId, 
 /** The organizations an answer lists, in its order. */
 const ids = (rows: any[]): string[] => rows.map(/** The organization's id. */ row => row.organizationId);
 
-test('a plain member reads who is in their organization by name, and who is invited by email', /** The whole answer, so a column or row too many fails. */ async () => {
+test('a plain member reads who is in their organization by name', /** The whole answer, so a column or row too many fails. */ async () => {
   // Through JSON, which drops the reference count Zero keeps on each row.
   assert.deepEqual(JSON.parse(JSON.stringify(await answer('detail', viewer('bob'), {organizationId: ACME}))), {
     organizationId: ACME, name: 'Acme', kind: 'shared', createdAt: 3,
@@ -55,7 +55,6 @@ test('a plain member reads who is in their organization by name, and who is invi
       {organizationId: ACME, userId: 'ann', role: 'owner', createdAt: 3, user: {userId: 'ann', displayName: 'Ann', role: 'contributor', displayScrubGeneration: 1, permissionsGeneration: 1}},
       {organizationId: ACME, userId: 'bob', role: 'member', createdAt: 4, user: {userId: 'bob', displayName: 'Bob', role: 'contributor', displayScrubGeneration: 1, permissionsGeneration: 1}},
     ],
-    invitations: [{invitationId: TO_ZED, organizationId: ACME, email: 'zed@example.com', role: 'member', invitedBy: 'ann', createdAt: SENT}],
   });
 });
 
@@ -107,7 +106,6 @@ test('an invitation shows for 7 days, to the person invited and to the organizat
     for (const ctx of [viewer('ann'), {userId: 'ann', email: 'ann@example.com'}]) {
       assert.equal((await answer('received', ctx, {}, sent)).length, shown, `received, ${left} ms left`);
     }
-    assert.equal((await answer('detail', viewer('bob'), {organizationId: ACME}, sent)).invitations.length, shown, `detail, ${left} ms left`);
     assert.equal((await answer('invitations', viewer('bob'), {organizationId: ACME}, sent)).length, shown, `invitations, ${left} ms left`);
   }
 });

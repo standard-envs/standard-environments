@@ -719,7 +719,7 @@ it("marks useZeroDisplay reads withdrawn when a row is removed while unmounted w
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "trials.display")).toBe(true));
     act(() => {
       deliverComplete("trials.display", { trialId: UUID, state: "ready" }, undefined);
-      deliverComplete("billingOrganizations.detail", { organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1, members: [], invitations: [] }, undefined);
+      deliverComplete("billingOrganizations.detail", { organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1, members: [] }, undefined);
     });
     expect(screen.getByTestId("display-state")).toHaveTextContent("row:row");
     view.rerender(page(false));
@@ -843,7 +843,6 @@ it("masks cached REST members in useBillingMembers when billingOrganizations.det
       deliverComplete("billingOrganizations.detail", {
         organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1,
         members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
-        invitations: [],
       }, undefined);
       deliverComplete("billingOrganizations.invitations", [], []);
     });
@@ -1005,7 +1004,6 @@ it.each(["mounted", "remounted", "still denied"])("rechecks a recorded 403 once 
       deliverComplete("billingOrganizations.detail", {
         organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1,
         members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
-        invitations: [],
       }, undefined);
       deliverComplete("billingOrganizations.invitations", [], []);
       deliverComplete("plugins.cards", [{
@@ -1116,7 +1114,7 @@ it("expires display, list and leaderboard history one minute after their last re
   try {
     await waitFor(() => expect(harness.views.filter((v) => v.active && v.name === "leaderboards.page")).toHaveLength(2));
     act(() => {
-      deliverComplete("billingOrganizations.detail", { organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1, members: [], invitations: [] }, undefined);
+      deliverComplete("billingOrganizations.detail", { organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1, members: [] }, undefined);
       deliverComplete("runGroups.forSource", [{ groupId: UUID, summary: storedRunGroupSummary(UUID) }], []);
       deliverComplete("runGroups.idsForSource", [{ groupId: UUID }], []);
       deliverComplete("leaderboards.page", pageRow({ benchmarkId: UUID, groupId: null, partitionId: null }), undefined);

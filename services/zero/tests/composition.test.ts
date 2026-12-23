@@ -50,6 +50,23 @@ test('core schema tables, relationships and keyed queries have unique names and 
   }
 });
 
+/** What `schema-extensions.ts` and `queries-extensions.ts` declare in a public build, so a build that replaces those files replaces all of it. */
+const EXTENSION_TABLES = ['billingOrganizationInvitations', 'computeChargeTotals', 'computeCharges', 'computeUsageAttemptViews',
+  'computeUsageMarkupViews', 'computeUsageMonthAsks', 'computeUsageMonthViews', 'computeUsageViewAsks', 'computeUsageViewState',
+  'organizationBilling', 'peopleDirectory', 'peopleDirectoryState', 'peopleInvitations'];
+const EXTENSION_QUERIES = ['billingOrganizations.invitations', 'billingOrganizations.received',
+  'charges.balance', 'charges.mine', 'charges.organization', 'charges.runs',
+  'computeUsage.attempts', 'computeUsage.index', 'computeUsage.markups', 'computeUsage.month', 'computeUsage.pendingMonths', 'computeUsage.pendingViews',
+  'people.accounts', 'people.invitations', 'people.state'];
+
+test('core builds without the People, charges, compute usage and invitation tables and queries, and the public build adds them', /** Both halves are named, so a table or query left in core, or lost from the build, fails. */ () => {
+  const core = composeSchema();
+  const added = /** The names the build has and core does not. */ (all: object, own: object) => Object.keys(all).filter(name => !Object.hasOwn(own, name)).sort();
+  assert.deepEqual(added(schema.tables, core.tables), EXTENSION_TABLES);
+  assert.deepEqual(added(KEYED_QUERIES, CORE_KEYED_QUERIES), EXTENSION_QUERIES);
+  assert.deepEqual(Object.keys(core.relationships.billingOrganizations), ['members']);
+});
+
 test('composes a private table, relationship, query, handler registry and publication without changing public defaults', /** Exercise end-to-end Zero composition including authorization, denial, revocation and publication output. */ async () => {
   const privateProbe = table('privateProbe').from('private_probe_rows').columns({
     probeId: string().from('probe_id'),
@@ -91,8 +108,8 @@ test('composes a private table, relationship, query, handler registry and public
 
   assert.throws(
     /** Verify composeQueries rejects a runtime collision with a core query name. */ () =>
-      composeQueries({charges: {balance: extraQueries.privateFeature.probe}} as never),
-    /Duplicate Zero query name: charges\.balance/,
+      composeQueries({apiKeys: {own: extraQueries.privateFeature.probe}} as never),
+    /Duplicate Zero query name: apiKeys\.own/,
   );
 
   // Compile-time checks: non-core schemas, schema mismatches, unvalidated queries, core-name collisions, and unbranded registries fail tsc.
@@ -114,7 +131,7 @@ test('composes a private table, relationship, query, handler registry and public
     // @ts-expect-error extension query without a Zod validator cannot compose
     composeQueries<typeof composedSchema, {privateFeature: {unvalidated: typeof unvalidated}}>({privateFeature: {unvalidated}});
     // @ts-expect-error extension cannot reuse an existing core query name
-    composeQueries<typeof composedSchema, {charges: {balance: typeof extraQueries.privateFeature.probe}}>({charges: {balance: extraQueries.privateFeature.probe}});
+    composeQueries<typeof composedSchema, {apiKeys: {own: typeof extraQueries.privateFeature.probe}}>({apiKeys: {own: extraQueries.privateFeature.probe}});
     // @ts-expect-error extension query call requires its typed argument object
     composed.queries.privateFeature.probe();
     // @ts-expect-error extension query call rejects an argument of the wrong type
