@@ -2061,7 +2061,8 @@ does under Standard. Analyze reads every saved model group: whole from Zero's st
 from REST in pages of 500 until it has `total` (`fetchEveryModelGroup`). If a rebuild replaces
 the page between two of those reads, the read fails and the query client's one retry reads the
 list again. A second replacement hides the board behind "The model groups changed while they were
-loading. Try again." until a Refresh or the next rebuild notice reads it again. Only a setup of
+loading. Try again." The list is read again on a rebuild notice, a Refresh, or the live stream's
+next heartbeat, which re-reads every failed read ([live events](live-events.md)). Only a setup of
 more than 500 groups can meet this. The Leaderboard tab pages them 50 at a time.
 If a custom benchmark's saved lineup names a group the stored page lacks, "Load the remaining
 pages" shows until REST answers. In both groupings, custom

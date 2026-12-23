@@ -176,3 +176,10 @@
   status: pass
   method: "Read the hand-over passage (lines 598-632) against useQaAnalyzeSelection, fetchEveryModelGroup, query-client.ts and the two places that show Retry Analyze selection. The rest of the note was not re-read."
   details: "The Model groups read takes the client's one retry; the Standard read has none."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T20:09:01.406108Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2049-2075 after their last edit against fetchEveryModelGroup, the modelPage query, the query client's retry default, and retryFailed in live-events.tsx; a browser run showed the heartbeat re-read. The rest of the note was not re-read."
+  details: "Adds that the live stream's heartbeat re-reads the failed list."
