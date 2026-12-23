@@ -534,6 +534,9 @@ def _step_cost(step: dict[str, Any]) -> float | None:
         "cache_write_input_tokens": writes,
         "cache_write_1h_input_tokens": hour,
     }
+    # Zero tokens cost nothing on any model; a missing count is None and stays unpriced.
+    if all(type(count) is int and count == 0 for count in usage.values()):
+        return 0.0
     return estimate_live_cost(step.get("model_name"), usage)
 
 

@@ -289,6 +289,67 @@ def _priced_step(step_id: int, model: str) -> dict[str, Any]:
     }
 
 
+def test_a_cancelled_zero_token_step_on_an_unpriced_model_costs_nothing() -> None:
+    """A reply with every token count zero costs nothing, whatever its model.
+    The metrics are what the Pi reader builds from `ZERO_USAGE`."""
+    step = {
+        "step_id": 1,
+        "source": "agent",
+        "model_name": "deepseek-flash",
+        "message": "",
+        "metrics": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "cached_tokens": 0,
+            "extra": {"cache_creation_input_tokens": 0, "reasoning_tokens": 0},
+        },
+    }
+    assert trace_ingest._step_cost(step) == 0.0
+
+
+def test_a_zero_step_with_no_cache_write_key_costs_nothing() -> None:
+    """A reader that sends no cache-write count still costs nothing at zero."""
+    step = {
+        "step_id": 1,
+        "source": "agent",
+        "model_name": "deepseek-flash",
+        "message": "",
+        "metrics": {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0},
+    }
+    assert trace_ingest._step_cost(step) == 0.0
+
+
+def test_a_priced_step_and_a_zero_step_sum() -> None:
+    """One priced step plus a cancelled zero-token step keeps the priced sum."""
+    priced = _priced_step(1, "claude-sonnet-5-6")
+    cancelled = {
+        "step_id": 2,
+        "source": "agent",
+        "model_name": "deepseek-flash",
+        "message": "",
+        "metrics": {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0},
+    }
+    assert trace_ingest._price_steps([priced, cancelled]) == pytest.approx(2.0)
+
+
+def test_tokens_on_an_unpriced_model_stay_unpriced() -> None:
+    """Tokens with no known price stay without a price."""
+    step = _priced_step(1, "deepseek-flash")
+    assert trace_ingest._step_cost(step) is None
+
+
+def test_a_missing_count_on_an_unpriced_model_stays_unpriced() -> None:
+    """A missing prompt or completion count stays without a price."""
+    step = {
+        "step_id": 1,
+        "source": "agent",
+        "model_name": "deepseek-flash",
+        "message": "",
+        "metrics": {"completion_tokens": 0, "cached_tokens": 0},
+    }
+    assert trace_ingest._step_cost(step) is None
+
+
 def test_a_codex_log_is_priced_by_the_model_of_each_reply() -> None:
     """Its steps, as the CLI's reader makes them, carry all that a price needs; a reply
     cut short, which Codex counts as nothing, costs nothing."""
@@ -406,6 +467,49 @@ async def test_a_session_is_priced_per_step_and_blanked_by_one_unpriced(
         ),
     )
     assert row.estimated_cost_usd is None
+
+
+async def test_a_cancelled_reply_keeps_the_session_cost(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A later batch of one zero-token step on an unpriced model adds nothing and
+    leaves the earlier priced total in place."""
+    await _add(
+        database,
+        store,
+        SessionBatch(
+            run="r",
+            cli="pi",
+            session="s",
+            batch=1,
+            steps=[_priced_step(1, "claude-sonnet-5-6")],
+        ),
+    )
+    row = database.session
+    await _add(
+        database,
+        store,
+        SessionBatch(
+            run="r",
+            cli="pi",
+            session="s",
+            batch=2,
+            steps=[
+                {
+                    "step_id": 2,
+                    "source": "agent",
+                    "model_name": "deepseek-flash",
+                    "message": "",
+                    "metrics": {
+                        "prompt_tokens": 0,
+                        "completion_tokens": 0,
+                        "cached_tokens": 0,
+                    },
+                }
+            ],
+        ),
+    )
+    assert row is not None and row.estimated_cost_usd == pytest.approx(2.0)
 
 
 async def test_a_session_with_steps_and_no_figure_stays_empty(
