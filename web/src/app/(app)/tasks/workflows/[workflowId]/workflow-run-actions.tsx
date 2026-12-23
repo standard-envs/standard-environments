@@ -41,8 +41,9 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
   const pressed = { lane: run.lane, run: run.folder };
   const refine = usePress(userId, run.workflow_id, (seen: string | null) => refineRun(run.workflow_id, pressed, seen));
   const mark = usePress(userId, run.workflow_id, (refined: boolean) => markRun(run.workflow_id, pressed, refined));
-  // A run the service has no record of offers nothing, and can be refined all the same.
-  // Review note: so too where it holds nothing of the workflow, which a click makes known to it.
+  // Review note: a run the service has no record of offers nothing, and can be refined all the same:
+  // also where it holds nothing of the workflow, which a click makes known to it, and with no
+  // repository linked, as the service offers Refine then and the run's row says why not.
   const offer = record ? record.refine : { label: "Refine this run", enabled: true, whyNot: null };
   const marking = record?.mark;
   if (!offer && !marking) return null;
