@@ -734,7 +734,7 @@ def test_credentials_guide_sends_compute_questions_to_who_pays():
     assert "meters container compute" not in _inline(lead)
 
 
-def test_compute_usage_guide_names_what_the_page_shows():
+def test_compute_usage_guide_explains_each_label():
     """The guide explains each label; the Compute usage page is not in this repo."""
     parts = _table("settings-admin", "settings-admin-compute-usage-table")
     lines = _table("settings-admin", "settings-admin-compute-usage-lines")

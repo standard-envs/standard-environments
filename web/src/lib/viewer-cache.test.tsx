@@ -32,7 +32,7 @@ function ClientProbe() {
   return null;
 }
 
-/** Read a month list, counting each fetch. */
+/** Read a month list, counting each fetch; a viewer change replaces the whole client, so any key shows it. */
 function MonthsProbe() {
   const months = useQuery({
     queryKey: ["months"],
