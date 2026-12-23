@@ -177,25 +177,47 @@ def team_execution_contracts(
     plan = LineupPlan(authored_workflow(team), experiment.model_copy(deep=True))
     required = {member.name for member in workflow.members}
     for digest, effective in plan.targets():
-        seats = {
-            member["name"]: FrozenSeat.model_validate(
-                {k: v for k, v in member.items() if k != "name"}
-            )
-            for member in effective["members"]
-        }
-        if seats.keys() != required:
-            raise ValueError("incomplete team lineup")
-        yield TeamExecutionContract(
-            schema_version=1,
-            harness=TEAM_HARNESS,
+        contract = effective_contract(
+            effective,
+            digest,
             contract_id=contract_id,
             task_digest=task_digest,
             package_fingerprint=package_fingerprint,
-            lineup_digest=digest,
             resources=resources,
-            seats=seats,
-            can_message=workflow.can_message,
-            ends_when=workflow.ends_when,
-            build=TaskImageBuild(),
-            isolated_verifier=True,
         )
+        if contract.seats.keys() != required:
+            raise ValueError("incomplete team lineup")
+        yield contract
+
+
+def effective_contract(
+    effective: dict[str, Any],
+    digest: Digest,
+    *,
+    contract_id: UUID,
+    task_digest: Digest,
+    package_fingerprint: str,
+    resources: TeamResources | None = None,
+) -> TeamExecutionContract:
+    """Freeze a resolved roster without recomputing its selection-dependent identity."""
+    workflow = _Workflow.model_validate(effective)
+    seats = {
+        member.name: FrozenSeat.model_validate(member.model_dump(exclude={"name"}))
+        for member in workflow.members
+    }
+    if len(seats) != len(workflow.members):
+        raise ValueError("duplicate team member")
+    return TeamExecutionContract(
+        schema_version=1,
+        harness=TEAM_HARNESS,
+        contract_id=contract_id,
+        task_digest=task_digest,
+        package_fingerprint=package_fingerprint,
+        lineup_digest=digest,
+        resources=resources,
+        seats=seats,
+        can_message=workflow.can_message,
+        ends_when=workflow.ends_when,
+        build=TaskImageBuild(),
+        isolated_verifier=True,
+    )

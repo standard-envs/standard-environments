@@ -366,6 +366,7 @@ from ge_core.harbor.regrade_policy import (
     recorded_trial_complete,
 )
 from ge_core.harbor.task_env import required_host_vars
+from ge_core.harbor.team_contract import effective_contract
 from ge_core.harbor.team_environment import is_team_job_config
 from ge_core.harbor.trajectory_metrics import checked_cache_writes
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
@@ -448,6 +449,7 @@ from ge_core.runner_images import (
     RunnerImageRequest,
     RunnerPreparationFailed,
     RunnerPreparationPending,
+    installed_team_operator,
     probe_failed,
     repairable,
     repository_of,
@@ -1698,6 +1700,42 @@ class JobService:
             except Exception:  # noqa: BLE001 -- preserve the activation failure
                 logger.error("could not record seat key cleanup for job %s", job_id)
             raise
+
+    async def _frozen_team(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+    ) -> tuple[TeamExecutionDescriptor, bytes]:
+        """Match the archive, installation and roster to the admitted attempt."""
+        config = job.harbor_job_config
+        descriptor = TeamExecutionDescriptor.model_validate(
+            config.get("team_execution")
+        )
+        installed = installed_team_operator(
+            getattr(self._services.settings, "gcpbatch", None)
+        )
+        lineup = await session.get(JobTeamLineup, job.job_id)
+        tasks = config.get("tasks") or []
+        if (
+            job.environment != RunnerEnvironment.GCPBATCH.value
+            or installed is None
+            or installed.contract_id != descriptor.contract_id
+            or lineup is None
+            or len(tasks) != 1
+            or task_reference_digest(tasks[0]["path"]) != descriptor.task_digest
+        ):
+            raise ValueError("stale hosted team approval")
+        contract = effective_contract(
+            lineup.effective_team,
+            lineup.lineup_digest,
+            contract_id=installed.contract_id,
+            task_digest=descriptor.task_digest,
+            package_fingerprint=descriptor.package_fingerprint,
+            resources=descriptor.resources,
+        )
+        if contract.descriptor() != descriptor:
+            raise ValueError("changed hosted team roster")
+        return descriptor, contract.canonical_bytes()
 
     async def _team_credentials(
         self,
@@ -3187,12 +3225,35 @@ class JobService:
         # and record provenance that is a guess (SPEC 5.3c, ticket 101).
         source = job.source_agent_job_id
         team_job = runs_team(job.harbor_job_config)
+        team_contract = None
+        if team_job and source is None and "team_execution" in job.harbor_job_config:
+            try:
+                team_execution, team_contract = await self._frozen_team(session, job)
+            except ValueError:
+                team_execution = None
         if source is not None:
             # CAS regrades have no agents. Read the source identity, never its grants.
             team_job = team_job or await session.get(JobTeamLineup, source) is not None
             team_execution = None
-        if (source is None and team_job != (team_execution is not None)) or (
-            team_job and (job.gateway_route is not None or job.litellm_key is not None)
+        unavailable = False
+        if source is not None and "team_execution" in job.harbor_job_config:
+            installed = installed_team_operator(
+                getattr(self._services.settings, "gcpbatch", None)
+            )
+            unavailable = (
+                not team_job
+                or job.environment != RunnerEnvironment.GCPBATCH.value
+                or installed is None
+                or str(installed.contract_id)
+                != job.harbor_job_config["team_execution"].get("contract_id")
+            )
+        if (
+            unavailable
+            or (source is None and team_job != (team_execution is not None))
+            or (
+                team_job
+                and (job.gateway_route is not None or job.litellm_key is not None)
+            )
         ):
             await self._nack(
                 session,
@@ -3505,6 +3566,7 @@ class JobService:
             job.job_id,
             job,
             team_execution=team_execution,
+            team_contract=team_contract,
             team_regrade=team_job and source is not None,
             # Rows name tasks by reference; only the local lane needs host paths.
             harbor_job_config=(
@@ -7727,6 +7789,15 @@ class JobService:
             )
             runner = None if row is None else self._services.runner_for(row.environment)
             derive = getattr(runner, "launch_need", None)
+            if (
+                row is not None
+                and runs_team(row.harbor_job_config)
+                and "team_execution" in row.harbor_job_config
+            ):
+                try:
+                    team_execution, _ = await self._frozen_team(session, row)
+                except ValueError:
+                    return
             # Review finding shown invalid: `submit` adds only `dataset` (the boot
             # image) and, for a job naming no type, the group's type marked placement,
             # so these columns give the same need and `floor`; a retry copies its shape,

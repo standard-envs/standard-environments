@@ -93,8 +93,8 @@ Both issue `ProxyUse(kind="team", ...)` grants. Each signature covers
 `job_id`, `workflow_run_id`, `role` (`agent` or `judge`), `seat` (for agents),
 one exact model slug, `channel`, and explicit `protocol` (`messages`,
 `responses`, `chat_completions`, `openai`, or native `gemini`, pairing
-`antigravity-cli` with `antigravity` and `gemini-cli` with `google`). Hosted execution remains disabled
-on every lane (`supports_team_harness` is `False`, [ADR-0080](adr-0080-hosted-team-harness-execution.md)).
+`antigravity-cli` with `antigravity` and `gemini-cli` with `google`). Hosted team grants require an installed
+Batch operator ([ADR-0080](adr-0080-hosted-team-harness-execution.md)).
 `ProxyUse.job` refuses `team-harness` jobs so team launches cannot fall back to
 a credential's full saved model list.
 

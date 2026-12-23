@@ -250,6 +250,8 @@ def _build_spec(
     return JobSpec(
         job_id=manifest.job_id,
         team_execution=manifest.team_execution,
+        team_regrade=manifest.team_regrade is not None,
+        team_contract=payload.approval.contract if payload.approval else None,
         team_roles=payload.team_roles,
         harbor_job_config=config,
         # The VM is the Docker host; Harbor runs its docker provider there.
@@ -1236,15 +1238,25 @@ async def hosted_team_image(
 ) -> AsyncIterator[HostedTeamImage]:
     """Prepare one attempt's image without starting the hosted operator or a trial."""
     from ge_core.harbor.image_build import TaskImageBuilder, make_task_image_builder
-    from ge_core.harbor.source_approval import approved_team_images
+    from ge_core.harbor.source_approval import (
+        approved_team_images,
+        team_verifier_images,
+    )
 
     team = manifest.team_execution
-    if team is None or manifest.source_build_protocol != 3:
+    if (
+        team is None and manifest.team_regrade is None
+    ) or manifest.source_build_protocol != 3:
         raise PhaseSetupError(
             "hosted team image requires a descriptor and source-build protocol 3"
         )
     (digest,) = manifest.task_archive_digests
     root = await materialise_bundle(task_cas, digest, work / "bundles")
+    if team is None:
+        yield HostedTeamImage(
+            "", await asyncio.to_thread(team_verifier_images, root, manifest.images)
+        )
+        return
     approved = await asyncio.to_thread(
         approved_team_images, root, digest, team, manifest.images
     )
@@ -1360,6 +1372,11 @@ async def run_phase(
     manifest = PhaseManifest.model_validate_json(raw)
     if manifest.job_id != job_id or manifest.phase is not phase:
         raise PhaseSetupError("manifest does not describe this job and phase")
+    if secret and secret.approval:
+        try:
+            operator = secret.approval.bind(manifest)
+        except ValueError:
+            raise PhaseSetupError("invalid hosted operator approval") from None
     work = Path(work).resolve() if operator is not None else Path(work)
     bundle_root = work / "bundles"
     source_root = work / "source"
@@ -1372,7 +1389,7 @@ async def run_phase(
         return _build_spec(manifest, config, secret)
 
     spec = None
-    team = manifest.team_execution
+    team = manifest.team_execution or manifest.team_regrade
     if (
         operator is not None
         or team is not None
@@ -1381,6 +1398,7 @@ async def run_phase(
         if (
             operator is None
             or team is None
+            or (manifest.team_regrade is not None and not (secret and secret.approval))
             or operator.runner_image != runner_image
             or not matches_operator(manifest, operator)
         ):

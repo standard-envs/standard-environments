@@ -1368,3 +1368,41 @@ def test_a_single_agent_launch_compares_no_lineup() -> None:
     assert jobs_service._incompatible_active_fields(
         job, **compared, team_lineup=("digest", {}, {})
     ) == ["team lineup"]
+
+
+async def test_installed_slot_freezes_archive(
+    launch: Launch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bind the original lineup to the package without publishing commands."""
+    from ge_core.config import GcpBatchSettings
+
+    launch.services.settings.gcpbatch = GcpBatchSettings(
+        team_operator=dict(
+            contract_id=str(TASK_ID),
+            image="registry.example/operator@sha256:" + "d" * 64,
+            agent="example:Agent",
+            environment="example:Environment",
+            verifier="example:Verifier",
+        )
+    )
+    launch.task.state = ReviewState.ACCEPTED
+    launch.task.archive_digest = "sha256:" + "e" * 64
+    raw = TEAM + b"\n# se-team-package-sha256=" + b"b" * 64 + b"\n"
+    monkeypatch.setattr(
+        team_submission, "read_bundle_files", AsyncMock(return_value={"task.toml": raw})
+    )
+    approved = AsyncMock(return_value={})
+    monkeypatch.setattr(team_submission, "hosted_team_images", approved, raising=False)
+    job = await launch.submit(_body())
+    assert job.sandbox_graded_in_place
+    [lineup] = launch.session.of(JobTeamLineup)
+    public = job.harbor_job_config["team_execution"]
+    assert public["task_digest"] == "sha256:" + "e" * 64
+    assert public["lineup_digest"] == lineup.lineup_digest
+    assert public["package_fingerprint"] == "b" * 64
+    assert "members" not in public and "seats" not in public
+    approved.assert_awaited_once()
+    _replay(launch, job)
+    launch.ceiling.reset_mock()
+    assert await launch.submit(_body()) is job
+    launch.ceiling.assert_not_awaited()

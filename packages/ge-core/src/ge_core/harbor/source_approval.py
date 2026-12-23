@@ -176,6 +176,18 @@ def approved_team_images(
         raise ImageSourceError(
             "team package fingerprint differs from the frozen version"
         )
+    return _team_pins(root, sources, selected)
+
+
+def team_verifier_images(root: TaskPath, selected: dict[str, str]) -> dict[str, str]:
+    """Select the admitted verifier inputs of the regrade's chosen task version."""
+    return _team_pins(root, inspect_team_sources(root), selected).verifier_images
+
+
+def _team_pins(
+    root: TaskPath, sources: ImageSources, selected: dict[str, str]
+) -> ApprovedTeamImages:
+    """Separate the two roles after checking every base against the task approvals."""
     pins = approved_mirrors(approved_source_images(root, sources), selected)
     task = ImageSources(sources.ordered("environment"), ())
     verifier = ImageSources(sources.ordered("tests"), sources.external_images)

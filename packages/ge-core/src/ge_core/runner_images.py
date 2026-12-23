@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from uuid import UUID
 
+from ge_core.gcp_batch.manifest import InstalledTeamOperator
 from ge_core.gcp_batch.registry import ImageMetadata, ImageResolver
 from ge_core.lanes import LANES, RUNNER_IMAGE_LANES
 from ge_core.runner_contract import (
@@ -28,7 +29,7 @@ from ge_core.runner_contract import (
 )
 
 if TYPE_CHECKING:
-    from ge_core.ports.runner import JobRunner, TeamExecutionDescriptor
+    from ge_core.ports.runner import JobRunner, TeamExecutionDescriptor, TeamRegrade
 
 
 @runtime_checkable
@@ -230,18 +231,45 @@ def configured_references(provider: str, settings: Any) -> tuple[str, ...]:
     return (reference,) if reference else ()
 
 
+def installed_team_operator(batch: Any) -> InstalledTeamOperator | None:
+    """Expose Batch team execution only for a complete deployment configuration."""
+    from ge_core.harbor.source_approval import image_digest
+
+    raw = getattr(batch, "team_operator", None)
+    if not isinstance(raw, dict):
+        return None
+    try:
+        operator = InstalledTeamOperator.model_validate(raw)
+        runner = getattr(batch, "runner_image", None)
+        if (
+            runner
+            and "@" in runner
+            and image_digest(runner) == image_digest(operator.image)
+        ):
+            return None
+        return operator
+    except ValueError:
+        return None
+
+
 @dataclass(frozen=True)
 class TeamOperatorBinding:
     """An installed runtime's approval, supplied independently of the phase manifest."""
 
-    descriptor: TeamExecutionDescriptor
+    descriptor: TeamExecutionDescriptor | TeamRegrade
     runner_image: str
     operator_image: str = field(repr=False)
+    installed: InstalledTeamOperator | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         """Require distinct digests even across different registries."""
         from ge_core.harbor.source_approval import image_digest, pinned_image
 
+        if self.installed and (
+            self.installed.image != self.operator_image
+            or self.descriptor.contract_id != self.installed.contract_id
+        ):
+            raise ValueError("different operator revision")
         if image_digest(self.runner_image) == image_digest(self.operator_image):
             raise ValueError("the operator and runner require distinct image digests")
         for reference in (self.runner_image, self.operator_image):

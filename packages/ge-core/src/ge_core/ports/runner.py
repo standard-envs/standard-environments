@@ -144,6 +144,14 @@ class TeamResources(BaseModel):
     seal_sec: _Amount = 0
 
 
+class TeamRegrade(BaseModel):
+    """Verifier-only approval for a selected version without a participant roster."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    contract_id: UUID
+    task_digest: Digest
+
+
 class TeamExecutionIdentity(BaseModel):
     """Public references to one approved operator revision and frozen target."""
 
@@ -361,6 +369,7 @@ class JobSpec(BaseModel):
     task_secrets: dict[str, str] = Field(default_factory=dict, repr=False)
 
     #: Seat credentials cross the wire only through the private Batch payload.
+    team_contract: bytes | None = Field(default=None, repr=False, exclude=True)
     team_roles: TeamRolePayload | None = Field(default=None, repr=False, exclude=True)
     team_execution: TeamExecutionDescriptor | None = Field(
         default=None, exclude_if=lambda value: value is None

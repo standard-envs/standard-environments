@@ -169,6 +169,7 @@ class FakeBatch:
         view = BatchJobView(
             name=name,
             uid=f"uid-{len(self.jobs)}",
+            task_group=f"{name}/taskGroups/group0",
             state=QUEUED,
             labels=dict(request.labels),
             create_time=datetime(2026, 8, 28, 12, 0, tzinfo=UTC),
@@ -202,6 +203,10 @@ class FakeBatch:
     async_cancel: bool = False
     #: Number of leading cancel_job calls that raise (transient API failure).
     cancel_failures: int = 0
+
+    async def spot_preempted(self, name: str) -> bool:
+        """Default to an ordinary failure unless the test supplies a task event."""
+        return False
 
     async def cancel_job(self, name: str) -> None:
         self.cancel_attempts += 1

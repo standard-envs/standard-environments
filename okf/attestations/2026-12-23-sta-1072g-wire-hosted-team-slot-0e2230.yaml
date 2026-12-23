@@ -1,0 +1,128 @@
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:35.140263Z"
+  kind: reread
+  status: pass
+  method: "Read changed team passages against submission, lane readiness, worker claim, Batch placement, operator file creation and retry registry. Other sections and live deployment not verified."
+  details: "Describe installed Batch teams, per-slot grading, private approval and Spot replacement."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:35.140263Z"
+  kind: reread
+  status: pass
+  method: "Read changed team passages against submission, lane readiness, worker claim, Batch placement, operator file creation and retry registry. Other sections and live deployment not verified."
+  details: "Describe installed Batch teams, per-slot grading, private approval and Spot replacement."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:35.140263Z"
+  kind: reread
+  status: pass
+  method: "Read changed team passages against submission, lane readiness, worker claim, Batch placement, operator file creation and retry registry. Other sections and live deployment not verified."
+  details: "Describe installed Batch teams, per-slot grading, private approval and Spot replacement."
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:35.140263Z"
+  kind: reread
+  status: pass
+  method: "Read changed team passages against submission, lane readiness, worker claim, Batch placement, operator file creation and retry registry. Other sections and live deployment not verified."
+  details: "Describe installed Batch teams, per-slot grading, private approval and Spot replacement."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:35.140263Z"
+  kind: reread
+  status: pass
+  method: "Read changed team passages against submission, lane readiness, worker claim, Batch placement, operator file creation and retry registry. Other sections and live deployment not verified."
+  details: "Describe installed Batch teams, per-slot grading, private approval and Spot replacement."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:35.140263Z"
+  kind: reread
+  status: pass
+  method: "Read changed team passages against submission, lane readiness, worker claim, Batch placement, operator file creation and retry registry. Other sections and live deployment not verified."
+  details: "Describe installed Batch teams, per-slot grading, private approval and Spot replacement."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:35.140263Z"
+  kind: reread
+  status: pass
+  method: "Read changed team passages against submission, lane readiness, worker claim, Batch placement, operator file creation and retry registry. Other sections and live deployment not verified."
+  details: "Describe installed Batch teams, per-slot grading, private approval and Spot replacement."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:35.140263Z"
+  kind: reread
+  status: pass
+  method: "Read changed team passages against submission, lane readiness, worker claim, Batch placement, operator file creation and retry registry. Other sections and live deployment not verified."
+  details: "Describe installed Batch teams, per-slot grading, private approval and Spot replacement."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/architectures/review-runners.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1072g"
+  at: "2026-12-23T01:47:37.747773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."

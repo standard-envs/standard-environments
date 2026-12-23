@@ -10,19 +10,19 @@ import os
 import shutil
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_core.config import RunnerEnvironment, StorageBackend
+from ge_core.config import GcpBatchSettings, RunnerEnvironment, StorageBackend
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.models.sandbox_images import ImagePullPolicy
 from ge_core.process_logging import info_line
-from ge_core.runner_images import repairable
+from ge_core.runner_images import installed_team_operator, repairable
 
 # Every API test's conftest loads this module, and jobs, db.tables and the adapters
 # package cost ~2 s to import, so only the functions that use them do (STA-749).
@@ -185,9 +185,7 @@ class ExecutionLane:
     accepts_drafts: bool = True
     #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
     sizes_boot_disk: bool = False
-    #: True once the lane can run a `team-harness` job; a team launch elsewhere is
-    #: refused before any row is written. Review finding shown invalid (PR 4338): it
-    #: stays false until STA-1072 and STA-1073 make a lane run teams (ADR-0080).
+    #: The deployment supplies the installed operator at request time.
     supports_team_harness: bool = False
     #: Sandbox kwargs admission derives per task, so a group's children may differ.
     per_task_kwargs: frozenset[str] = frozenset({"images", "resources"})
@@ -242,11 +240,25 @@ def lane_providers() -> tuple[str, ...]:
     return tuple(lane.provider for lane in EXECUTION_LANES)
 
 
-def team_lane_refusal(provider: str) -> str | None:
+def _configured_lanes(batch: GcpBatchSettings | None) -> tuple[ExecutionLane, ...]:
+    """Apply the same installation to discovery and admission."""
+    if installed_team_operator(batch) is None:
+        return EXECUTION_LANES
+    return tuple(
+        replace(lane, supports_team_harness=True)
+        if lane.provider == RunnerEnvironment.GCPBATCH.value
+        else lane
+        for lane in EXECUTION_LANES
+    )
+
+
+def team_lane_refusal(
+    provider: str, batch: GcpBatchSettings | None = None
+) -> str | None:
     """Why a team launch cannot use this lane; one with no row runs no team."""
     if any(
         lane.provider == provider and lane.supports_team_harness
-        for lane in EXECUTION_LANES
+        for lane in _configured_lanes(batch)
     ):
         return None
     return f"the {provider} lane cannot run team lineups yet"
@@ -283,5 +295,5 @@ async def lane_readiness(services: Services, session: AsyncSession) -> list[Lane
             if (refusal := services.settings.runner.lane_refusal(lane.provider))
             else await lane.readiness(services, session),
         )
-        for lane in EXECUTION_LANES
+        for lane in _configured_lanes(getattr(services.settings, "gcpbatch", None))
     ]

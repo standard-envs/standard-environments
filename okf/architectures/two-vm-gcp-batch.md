@@ -1392,7 +1392,9 @@ Skill2Env conversion was removed on 2026-11-21 (see [Skill2Env](skill2env-author
 manifest schema 2 for an agent phase with a version 1 `team_execution`
 descriptor. The task archive list must contain just its task digest,
 concurrency must be one and the three regrade source fields must be absent
-or null. A grader gets a schema 1 manifest without the descriptor.
+or null. A hosted regrade uses manifest schema 3 and handle schema 11.
+Its `team_regrade` identifies the operator revision and the new task archive.
+It names one source job and tree, optionally one trial. Ordinary graders use schema 1.
 
 A schema 10 handle carries that descriptor for an agent graded in place.
 The worker checks the phase and grading mode. It rejects a grader record
@@ -1434,9 +1436,18 @@ regrade, the worker omits the seat map and agent channels when it
 serializes the secret. The VM rejects seat grants paired with a grader manifest.
 Ordinary regrades retain their existing gateway fields.
 
-Fresh hosted submissions stop before writes. Recovered team handles cannot
-enter placement. Without an approved operator binding, `run_phase` refuses
-the team before materializing the task.
+The worker checks the installed revision before placement, including on recovery.
+`SecretPayload.approval` holds the installation, actual runner pin and SHA-256
+of the phase manifest. It carries the effective contract for the agent only.
+The VM checks these inputs before materializing the task.
+
+Batch does not retry a hosted operator task. On a failed Spot job, after
+checking cancellation, the worker reads task zero in the reported group.
+A status event with exit code 50001 records `spot_preempted`. The job releases
+its secret and capacity. The group can replace one slot under its existing
+retry and spend limits even if the failed attempt retained partial evidence.
+Zero retries leaves it failed. A standalone job has no group replacement.
+A duplicate terminal notice reads back the saved outcome.
 
 ## Hosted team image preparation
 
@@ -1463,7 +1474,7 @@ platform. The separate verifier needs a main recipe or image under the
 Hosted preparation rejects separate step verifiers even when a fallback
 grader exists under `tests/`.
 
-The VM helper `hosted_team_image` requires the team descriptor and source
+For the agent, `hosted_team_image` requires the team descriptor and source
 build protocol 3. It materializes the manifest's archive and runs
 `TaskImageBuilder` once with `--platform linux/amd64 --output type=docker`.
 The task image stays in the local daemon. The builder neither exports an
@@ -1474,8 +1485,8 @@ the helper logs the cleanup error and preserves the original exception.
 
 ## Hosted team operator
 
-The installed runtime must pass `run_phase` a [binding](../adrs/adr-0080-hosted-team-harness-execution.md#implementation-boundary)
-that matches the runner reference and the complete team descriptor.
+`run_phase` restores a [binding](../adrs/adr-0080-hosted-team-harness-execution.md#implementation-boundary)
+from the phase secret. For the agent it matches the runner reference and the complete team descriptor.
 `matches_operator` requires protocol 3, the descriptor's CAS task and
 one `team-harness` agent without options. Attempts and concurrency default
 to one and must equal one. The VM ignores `debug` and refuses other config
@@ -1490,10 +1501,13 @@ or tag ends the phase before the operator container exists. A name that
 already contains a digest is pulled but gets no tag.
 The source builder keeps any registry token on the VM. The operator
 receives the local task image ID, verifier pins and selectors in
-`request.json`. Its `judge_cli_env` holds the selected CLI judge's pinned
-version and artifacts and the variables that stop a CLI updating itself.
-All of Harbor's judge pins are listed there, and an unset one is empty.
-Separate `seats.json` and `judge.json` files hold the role
+`request.json` alongside the resolved contract. Its `judge_cli_env` holds the
+selected CLI judge's pinned version and artifacts and the variables that stop
+a CLI updating itself. All of Harbor's judge pins are listed there, and an
+unset one is empty. A regrade skips the task image build. It receives the
+verifier pins, `judge_cli_env`, a read-only source tree and a local Harbor
+regrade request, with no agent or `seats.json`.
+For the initial trial, separate `seats.json` and `judge.json` files hold the role
 payloads. These owner-only files live outside the job and task trees.
 The VM mounts their directory at `/run/ge-operator` read-only. It also
 mounts the task read-only and gives the trusted operator access to the
