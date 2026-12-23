@@ -23,7 +23,6 @@ sources:
   - "services/api/src/ge_api/services/transfer_accounting.py"
   - "services/api/src/ge_api/services/transfer_metering.py"
   - "services/api/src/ge_api/services/local_transfer.py"
-  - "services/api/src/ge_api/services/compute_usage.py"
 related:
   - "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
