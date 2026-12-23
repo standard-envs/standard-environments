@@ -509,7 +509,6 @@ def _open_groups_query(viewer: QueryViewer) -> sa.Select[tuple[RunGroup]]:
     trials, jobs = _group_evidence(group_ids, "open")
     trial_readable = trial_evidence_allowed(viewer)
     job_readable = job_evidence_allowed(viewer)
-    rules = [RunGroup.group_id == sa.any_(group_ids)]
     if not viewer.is_admin:
         named = sa.union(*_evidence_jobs(trials, jobs)).cte("open_group_jobs")
         candidates = sa.select(named.c.job_id)
@@ -536,23 +535,8 @@ def _open_groups_query(viewer: QueryViewer) -> sa.Select[tuple[RunGroup]]:
                 candidate_job_ids=candidates,
             ),
         )
-        # A run whose job row is gone would never show up as hidden, so it closes its
-        # group. A deleted run keeps its row, and a group with no run stays open.
-        job_gone = (
-            sa.select(RunGroupAttemptExecution.job_id)
-            .outerjoin(
-                JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id
-            )
-            .where(
-                RunGroupAttemptExecution.group_id == RunGroup.group_id,
-                JobSubmission.job_id.is_(None),
-            )
-            .correlate(RunGroup)
-            .exists()
-        )
-        rules.append(sa.or_(RunGroup.submitted_by == viewer.user_id, ~job_gone))
     return sa.select(RunGroup).where(
-        *rules,
+        RunGroup.group_id == sa.any_(group_ids),
         _evidence_open(viewer, trials, jobs, trial_readable, job_readable),
     )
 

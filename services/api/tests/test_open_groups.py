@@ -147,27 +147,6 @@ def test_a_workbench_link_passes_its_task_rule_and_a_run_its_own_too() -> None:
     assert ") AND (job_submissions.submitted_by = %(viewer_id)s OR " in runs
 
 
-def test_a_run_whose_job_is_gone_closes_its_group_to_all_but_operators() -> None:
-    """A run with no job row is a no, since nothing behind it can be found hidden. A
-    group with no run has no such row, and an operator may open every run anyway."""
-    operator, reader = (
-        _flat(_open_groups_query(BoundViewer(is_admin=admin)))
-        for admin in (True, False)
-    )
-    asked = "WHERE run_groups.group_id = ANY (%(group_ids)s::UUID[]) AND "
-    own = "(run_groups.submitted_by = %(viewer_id)s OR NOT (EXISTS ("
-
-    assert (
-        f"{asked}{own}SELECT run_group_attempt_executions.job_id "
-        "FROM run_group_attempt_executions LEFT OUTER JOIN job_submissions "
-        "ON job_submissions.job_id = run_group_attempt_executions.job_id "
-        "WHERE run_group_attempt_executions.group_id = run_groups.group_id "
-        f"AND job_submissions.job_id IS NULL))) AND {own}"
-    ) in reader
-    assert f"{asked}{own}" in operator
-    assert "LEFT OUTER JOIN job_submissions" not in operator
-
-
 async def test_no_ids_asked_opens_nothing() -> None:
     """An empty list is bound as an empty list, never left out as "any group", and no
     workbench link is asked for when a page names no task or job."""

@@ -4354,13 +4354,12 @@ join arm. `GET /run-groups/{id}` (`read_stored_run_group`), the execution lineag
 any number of groups, purge filter included, which reads those groups' trials and trial-less jobs
 once and works out sharing and organization access for their jobs alone. The lineage's check
 before it worked out every job shared with the reader. An id `open_groups` leaves out is refused:
-detail and verdicts withhold the values, and the lineage answers no rows and a total of 0. On every
-lane, an execution whose job row is gone closes its group there to everyone but its submitter and
-operators, since a check that only looks for something hidden finds nothing in it. The app leaves no
-such row: the owner's delete and the operator's purge keep the job and set `purged_at`, and the
-foreign key on `run_group_attempt_executions.job_id` is `RESTRICT`. A group with no execution stays
-open to whoever `GET /run-groups` lists it for, because each of the three routes asks the group rule
-first and answers 404 to anyone else. The group branch of `shared_analysis_grants` pairs the
+detail and verdicts withhold the values, and the lineage answers no rows and a total of 0. The check
+does not look for a run whose job row is missing, because the database refuses that state: the
+foreign key on `run_group_attempt_executions.job_id` is `RESTRICT` (`db/tables/run_groups.py:662`).
+A group with no execution stays open to whoever `GET /run-groups` lists it for, because each of the
+three routes asks the group rule first and answers 404 to anyone else. The group branch of
+`shared_analysis_grants` pairs the
 evidence check with `shared_group` (alongside the `analyses.owner_only IS FALSE` and named-job
 branches in the same statement) to gate
 reports published over a group, where an unreadable input fails the group branch for
