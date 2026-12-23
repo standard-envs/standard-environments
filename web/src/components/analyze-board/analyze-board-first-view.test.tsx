@@ -85,7 +85,7 @@ afterEach(() => { cleanup(); given.length = 0; resetSync(); watched.clear(); vi.
 /** The page for *source*, its lineup every run group; with *worth*, the "Worth analyzing" block over it. */
 function page(client: QueryClient, source: Parameters<typeof AnalyzeBoard>[0]["source"] = SOURCE, worth = false) {
   return <QueryClientProvider client={client}><ZeroReadProvider><AnalyzeBoard source={source} userId="alice" selected={configs.map((c) => c.id)} rowIdOf={(c) => c.id}
-    select={vi.fn()} limit={20} attention={worth ? (model, at) => <WorthAnalyzing model={model} board={source} source={{ kind: "custom", id: BENCHMARK }} computedAt={at} userId="alice" /> : undefined} />
+    select={vi.fn()} limit={20} actions={(_lineup, at) => <output>{at}</output>} attention={worth ? (model, at) => <WorthAnalyzing model={model} board={source} source={{ kind: "custom", id: BENCHMARK }} computedAt={at} userId="alice" /> : (_model, at) => <output>{at}</output>} />
   </ZeroReadProvider></QueryClientProvider>;
 }
 /** A fresh query client that does not retry. */
@@ -320,6 +320,36 @@ it("keeps the drawn build while REST is asked for the next one, not an older RES
   expect(cards()).toEqual(page.drawn);
   await act(async () => { page.asked[1](answer(16, 240)); });
   await waitFor(() => expect(byTask().textContent).toContain("36000"));
+});
+
+/** The calculation time the page prints, and those it hands to `actions` and `attention`. */
+const times = () => [new Date(screen.getByText(/^Calculated /).textContent!.slice("Calculated ".length)), ...[...document.querySelectorAll("output")].map((o) => new Date(o.textContent!))].map((at) => at.toISOString().slice(11, 16));
+
+it("keeps a held board's own calculation time everywhere, until the next build is drawn", async () => {
+  const page = await afterRest();
+  expect(times()).toEqual(["15:00", "15:00", "15:00"]);
+  await yields(page);
+  expect(cards()).toEqual(page.drawn);
+  expect(times()).toEqual(["15:00", "15:00", "15:00"]);
+  await act(async () => { page.asked[1](answer(16, 240)); });
+  await waitFor(() => expect(byTask().textContent).toContain("36000"));
+  expect(times()).toEqual(["16:00", "16:00", "16:00"]);
+});
+
+it("shows the new time of a refresh that changes no part", async () => {
+  let status = built(14);
+  const { client, paths } = await openView(serve(undefined, () => status));
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  const drawn = cards();
+  expect(times()).toEqual(["14:00", "14:00", "14:00"]);
+  status = built(15);
+  await act(async () => { await client.refetchQueries({ type: "active" }); });
+  await waitFor(() => expect(times()).toEqual(["15:00", "15:00", "15:00"]));
+  expect(cards()).toEqual(drawn);
+  expect(paths).not.toContain("board");
 });
 
 it("shows the next build's first view and why its values are missing when REST fails after an older answer", async () => {

@@ -2161,7 +2161,9 @@ which it then draws whole, and report the fallback reason `mismatch`; later part
 arrive go to REST the same way under the read's own reason. When that REST read fails the
 loading line says why and the first view stays, except for a refusal, which hides the board.
 While REST is asked for one build, its answer for an earlier build never replaces a board
-already drawn and never stands in for the later parts.
+already drawn and never stands in for the later parts. A board kept on screen for the next
+build keeps its own ids and calculation time, on the page, in Export and in the Worth analyzing
+card; its flags and the viewer's own stats come from the status.
 The rule is the same for a custom group, a dataset, a model setup and a shared answer.
 
 The loading lines and the charts share one hook (`useNearScreen`), which measures from the

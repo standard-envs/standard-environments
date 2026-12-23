@@ -454,9 +454,13 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const shown = drawn?.read, first = drawn?.first;
   // Bound to the drawn document, not the status, so kept controls only reopen beside the labels they were chosen on.
   const choices = useHeldBoard(shown ? JSON.stringify([...board, shown.board_id]) : null, masked);
-  // The status read is the fresher of the two for the flags, the calculation time and the viewer's own stats.
-  const early = useMemo(() => withStatus(first, ids), [first, ids]);
-  const data = useMemo(() => (shown === first ? early : withStatus(shown, ids)), [shown, first, early, ids]);
+  // The status read is the fresher of the two for the flags, the calculation time and the viewer's own stats. A board held for
+  // the next build keeps its own ids and time, which are its figures'; by value, so equal ones set no chart again.
+  const { board_id, judge_board_id, computed_at } = (fresh ? ids : shown) ?? {};
+  const stamp = useMemo(() => (ids && board_id && computed_at ? { ...ids, board_id, judge_board_id: judge_board_id ?? null, computed_at } : ids),
+    [ids, board_id, judge_board_id, computed_at]);
+  const early = useMemo(() => withStatus(first, stamp), [first, stamp]);
+  const data = useMemo(() => (shown === first ? early : withStatus(shown, stamp)), [shown, first, early, stamp]);
   const restError = restAnswering ? rest.error : null;
   const read = { data, error: status.error ?? restError,
     isPending: status.isPending || (!shown && !status.error && !restError), isRefetchError: status.isRefetchError || (restAnswering && rest.isRefetchError) };
