@@ -692,12 +692,14 @@ def test_a_run_recorded_before_iojs_joined_matches_one_recorded_now():
     from ge_core.harbor.harness_hosts import harness_hosts
 
     stored = _payload("claude_code_byo_oauth")
-    assert "iojs.org" not in stored["config"]["environment"]["extra_allowed_hosts"]
+    assert {"iojs.org"}.isdisjoint(
+        stored["config"]["environment"]["extra_allowed_hosts"]
+    )
     now = deepcopy(stored)
     now["config"]["environment"]["extra_allowed_hosts"] = list(
         harness_hosts("claude-code").setup
     )
-    assert "iojs.org" in now["config"]["environment"]["extra_allowed_hosts"]
+    assert {"iojs.org"} <= {*now["config"]["environment"]["extra_allowed_hosts"]}
 
     expected = _own_sign_in(stored, CredentialProvider.ANTHROPIC)
     assert expected is not None
