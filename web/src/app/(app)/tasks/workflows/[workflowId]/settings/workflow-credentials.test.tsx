@@ -308,3 +308,15 @@ it("reads again when a notice says a credential changed", async () => {
 
   await waitFor(async () => expect((await select("Planner")).shows).toBe("team_key (removed)"));
 });
+
+it("reads again when another tab saves a choice", async () => {
+  const made = app({ choices: [choice("", "planner", TEAM)] });
+  renderPage();
+  expect((await select("Planner")).shows).toBe("team_key · API key");
+
+  made.choices = [choice("", "planner", WORK)];
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => emitChange([`refinement:${WF}`]));
+
+  await waitFor(async () => expect((await select("Planner")).shows).toContain("work_account"));
+});

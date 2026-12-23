@@ -183,6 +183,8 @@ async def put_workflow_credential(
     what it was admitted with."""
     try:
         await save_choice(session, principal, workflow_id, role, body)
+        # The owner's other tabs read the choice again; the notice goes out on commit.
+        await notify_refinement(session, workflow_id)
         await session.commit()
         return await read_choices(session, principal, workflow_id, body.lane)
     except TraceNotFound as exc:

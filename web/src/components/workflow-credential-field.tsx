@@ -67,7 +67,8 @@ export function WorkflowCredentialField({ agent, place }: { agent: RefinementSet
     queryFn: ({ signal }) => fetchRefinementCredentials(workflowId, lane, signal),
     enabled: asked,
   });
-  useLiveSubjects([asked && liveSubject.credentials(userId)], key);
+  // A choice saved in another tab is announced for the workflow, not as a credential.
+  useLiveSubjects([asked && liveSubject.credentials(userId), asked && liveSubject.refinement(workflowId)], key);
   // Where refinement is not set up the route is not there, and there is nothing to say.
   const absent = credentials.error instanceof DatasetRequestError && credentials.error.status === 404;
   if (!asked || absent) return null;
