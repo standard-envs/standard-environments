@@ -1,0 +1,21 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1462-cancelled-mark"
+  at: "2026-12-23T04:15:47.776724Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for final answer, extra.stop_reason, transcript rows and transcriptFromAtif and found nothing about them; read the hooks.ts diff against origin/main. The note bodies were not re-read."
+  details: "hooks.ts marks a cancelled step's row and shows no Final answer for a reply up to it (STA-1462); these notes describe neither."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1462-cancelled-mark"
+  at: "2026-12-23T04:15:47.776724Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for final answer, extra.stop_reason, transcript rows and transcriptFromAtif and found nothing about them; read the hooks.ts diff against origin/main. The note bodies were not re-read."
+  details: "hooks.ts marks a cancelled step's row and shows no Final answer for a reply up to it (STA-1462); these notes describe neither."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1462-cancelled-mark"
+  at: "2026-12-23T04:15:47.776724Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for final answer, extra.stop_reason, transcript rows and transcriptFromAtif and found nothing about them; read the hooks.ts diff against origin/main. The note bodies were not re-read."
+  details: "hooks.ts marks a cancelled step's row and shows no Final answer for a reply up to it (STA-1462); these notes describe neither."
