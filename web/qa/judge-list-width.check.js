@@ -4,6 +4,7 @@
     document.querySelectorAll('[aria-label="Judge configuration"] select, [aria-label="Start A Campaign"] > fieldset label select'),
   ).filter((select) => select.getBoundingClientRect().width > 0);
   if (!lists.length) throw new Error('Open a page that shows the judge lists first.');
+  // One list's right edge against the column that holds its label.
   const edges = lists.map((select) => {
     const label = select.closest('label');
     let box = label.parentElement;
