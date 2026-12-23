@@ -263,7 +263,7 @@ def _send(
             # A parent's turns bound what tracing would show of its sub-agents.
             for session, data in _parents_first(group):
                 parent = session.row.get("parent_session")
-                above = sent.get((cli, parent))
+                above = sent.get((cli, parent)) if parent else None
                 if parent and target.periods.boundaries:
                     carried = above.row.get("carried") if above else None
                     session.parent_turns = (carried or {}).get("turns") or []
