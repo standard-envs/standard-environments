@@ -1,0 +1,14 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1469-empty-gateway-list"
+  at: "2026-12-23T04:54:31.748952Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two passages on the worker's start pass and on empty or unread lists (from 'fetch live and store through refresh_platform_catalogs' to 'whether its list is empty or non-empty') against refresh_platform_catalogs in platform_catalogs.py and _sync_platform_catalogs_at_start in ge_worker/main.py. The rest of the note was not re-read."
+  details: "STA-1469: the start pass asks again only for a list it could not read; a list read with no models keeps its row, is logged with its reason and is not asked again."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1469-empty-gateway-list"
+  at: "2026-12-23T04:54:34.499441Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it lists ge_worker/main.py as a source. Searched it for catalog, _sync_platform_catalogs, _backoff_delay and PlatformCatalogUnavailable: its only start pass with a catalog (public-catalog providers) is request_stale_listings, not the changed function. The note was not re-read."
+  details: "STA-1469 changed only _sync_platform_catalogs_at_start in main.py."
