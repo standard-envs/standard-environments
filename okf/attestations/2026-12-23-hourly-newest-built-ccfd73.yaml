@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/hourly-newest-built"
+  at: "2026-12-23T04:37:13.358339Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three bodies with rg for tick, hourly, every hour, titled, run title, After merge, migrate database and tip. Only agent-and-review.md rule 14 states the release path (a scheduled run, a release or a dispatch runs Migrate and Deploy), and it still holds. None was re-read in full."
+  details: "CLAUDE.md After merge rule 2 gains one clause: a tick's title names main's tip, and its log the built commit it chose."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/hourly-newest-built"
+  at: "2026-12-23T04:37:13.358339Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three bodies with rg for tick, hourly, every hour, titled, run title, After merge, migrate database and tip. Only agent-and-review.md rule 14 states the release path (a scheduled run, a release or a dispatch runs Migrate and Deploy), and it still holds. None was re-read in full."
+  details: "CLAUDE.md After merge rule 2 gains one clause: a tick's title names main's tip, and its log the built commit it chose."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/hourly-newest-built"
+  at: "2026-12-23T04:37:13.358339Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three bodies with rg for tick, hourly, every hour, titled, run title, After merge, migrate database and tip. Only agent-and-review.md rule 14 states the release path (a scheduled run, a release or a dispatch runs Migrate and Deploy), and it still holds. None was re-read in full."
+  details: "CLAUDE.md After merge rule 2 gains one clause: a tick's title names main's tip, and its log the built commit it chose."

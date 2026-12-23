@@ -53,7 +53,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          # Migrate's run name carries the commit it decided on (its head_sha is main's tip).
+          # Migrate's run name carries the commit it decided on (its head_sha is main's tip),
+          # except a tick's, which chose its commit after GitHub fixed that name.
           TITLE: ${{ github.event.workflow_run.display_title }}
           RELEASE: ${{ inputs.release }}
           MIGRATE_RUN: ${{ github.event.workflow_run.id }}
@@ -72,6 +73,14 @@ jobs:
             exit 0
           fi
           HEAD_SHA="${TITLE##* }"
+          if [[ "$TICK" == true ]]; then
+            # Review, shown not defects: a paused tick's Migrate concludes `skipped`, so this job's
+            # `if` stops it first; and a missing artifact fails here, since the title names main's
+            # tip, which may be unbuilt. The next tick ships it.
+            scripts/retry_network.sh gh run download "$MIGRATE_RUN" -R "$GITHUB_REPOSITORY" \
+              -n tick-commit -D "$RUNNER_TEMP/tick"
+            HEAD_SHA="$(<"$RUNNER_TEMP/tick/tick-commit")"
+          fi
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Migrate run names no commit: $TITLE" >&2; exit 1; }
           echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
           app_commit="$HEAD_SHA"

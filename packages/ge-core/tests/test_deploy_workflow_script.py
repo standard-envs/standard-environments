@@ -327,7 +327,11 @@ def test_a_release_migrates_and_deploys_its_tag_commit() -> None:
     (check,) = [
         s for s in migrate["jobs"]["pending"]["steps"] if s.get("id") == "check"
     ]
-    selected = "${{ steps.pair.outputs.public_sha || steps.commit.outputs.sha }}"
+    # The preflight's choice (a tick's may be behind the tip); a dispatch skips it.
+    named = "steps.built.outputs.sha || steps.commit.outputs.sha"
+    selected = f"${{{{ steps.pair.outputs.public_sha || {named} }}}}"
+    (pair,) = [s for s in migrate["jobs"]["pending"]["steps"] if s.get("id") == "pair"]
+    assert pair["env"]["SHA"] == f"${{{{ {named} }}}}"
     assert check["env"]["TESTED_SHA"] == selected
     assert migrate["jobs"]["pending"]["outputs"]["commit"] == selected
     jobs = _workflow()["jobs"]
@@ -391,7 +395,7 @@ def test_a_dispatched_migrate_takes_main(tmp_path: Path) -> None:
 
 
 def test_a_scheduled_migrate_takes_mains_tip(tmp_path: Path) -> None:
-    """A tick ships main's tip: its run name and Deploy's commit read the same sha."""
+    """A tick starts from main's tip; the preflight then picks the newest built one."""
     done = _name_commit(tmp_path, "schedule", "")
     assert done.returncode == 0, done.stderr
     assert (tmp_path / "output").read_text() == f"sha={'b' * 40}\n"
@@ -843,6 +847,14 @@ esac
 """
 
 
+#: Migrate run 77's tick-commit artifact, extracted where `gh run download` puts it.
+TICK_COMMIT_STUB = """#!/usr/bin/env bash
+want="run download 77 -R o/r -n tick-commit"
+[ "${*:1:7}" = "$want" ] || { echo "unexpected: $*" >&2; exit 2; }
+mkdir -p "$9" && printf '%s\\n' "$TICK_COMMIT" > "$9/tick-commit"
+"""
+
+
 def _run_deploy_step(
     tmp_path: Path, name: str, job: str, last_release: str, **env: str
 ) -> tuple[subprocess.CompletedProcess, str, str]:
@@ -854,10 +866,14 @@ def _run_deploy_step(
     script.write_text(last_release)
     script.chmod(0o755)
     (repo / "scripts/deploy_decide.py").write_text("")
+    retry = repo / "scripts/retry_network.sh"
+    retry.write_text((ROOT / "scripts/retry_network.sh").read_text())
+    retry.chmod(0o755)
     binaries = tmp_path / "bin"
     binaries.mkdir(exist_ok=True)
-    (binaries / "uv").write_text(UV_STUB)
-    (binaries / "uv").chmod(0o755)
+    for binary, text in (("uv", UV_STUB), ("gh", TICK_COMMIT_STUB)):
+        (binaries / binary).write_text(text)
+        (binaries / binary).chmod(0o755)
     output, log = tmp_path / "output", tmp_path / "uv.log"
     output.write_text("")
     log.write_text("")
@@ -877,6 +893,10 @@ def _run_deploy_step(
             "TITLE": f"Migrate database {'a' * 40}",
             "RELEASE": "",
             "TICK": "true",
+            "TICK_COMMIT": "a" * 40,
+            "MIGRATE_RUN": "77",
+            "GITHUB_REPOSITORY": "o/r",
+            "RUNNER_TEMP": str(tmp_path),
             "COMMIT": "a" * 40,
             **env,
         },
@@ -911,6 +931,41 @@ def test_a_noop_tick_needs_every_decision_to_find_nothing(tmp_path: Path) -> Non
             tmp_path, DECIDE, "pending", LAST_RELEASE_STUB, **change
         )
         assert "noop=true" not in outputs, change
+
+
+def test_deploy_takes_a_ticks_commit_from_migrate_not_from_its_title(
+    tmp_path: Path,
+) -> None:
+    """A tick's title names main's tip, which may still be building; Deploy ships the
+    commit Migrate chose, and a release's or a dispatch's from the title as before."""
+    chosen = {"TICK_COMMIT": "b" * 40}
+    done, outputs, log = _run_deploy_step(
+        tmp_path, DECIDE, "pending", LAST_RELEASE_STUB, **chosen
+    )
+    assert done.returncode == 0, done.stderr
+    assert outputs.startswith(f"commit={'b' * 40}\n")
+    assert log.count(f"--head {'b' * 40}") == 2
+    assert f"--commit {'b' * 40}" in log
+
+    done, outputs, _ = _run_deploy_step(
+        tmp_path, DECIDE, "pending", LAST_RELEASE_STUB, TICK="false", **chosen
+    )
+    assert done.returncode == 0, done.stderr
+    assert outputs.startswith(f"commit={'a' * 40}\n")
+
+
+def test_the_ticks_commit_travels_under_one_artifact_name() -> None:
+    """Migrate uploads the file its preflight writes, on a tick alone, under the name
+    and path Deploy downloads."""
+    steps = _workflow(WORKFLOWS / "migrate-database.yml")["jobs"]["pending"]["steps"]
+    (upload,) = [
+        s for s in steps if s.get("with", {}).get("path", "").endswith("/tick-commit")
+    ]
+    assert upload["if"] == "github.event_name == 'schedule'"
+    assert upload["with"]["name"] == "tick-commit"
+    (choose,) = [s for s in steps if s.get("id") == "built"]
+    assert '> "$RUNNER_TEMP/tick-commit"' in choose["run"]
+    assert steps.index(choose) < steps.index(upload)
 
 
 def test_a_tick_reads_the_failed_attempt_and_skips_only_when_it_succeeded(

@@ -61,8 +61,8 @@ from a dispatch, or after `Release` for a published release's tag commit, and `D
 follows it (ADR-0028; a tick's or a release's run is skipped while `DEPLOY_PAUSED` is
 `true`, a dispatch runs through it so Deploy stays paused, and nothing retries it after the
 pause; `pending` first refuses a commit not on `main` or without a successful Build images
-`build` job). A tick that arrives while the tip's images are still building is refused, and
-the next tick ships it. Its `pending` job starts the migrate
+`build` job; a tick instead takes the newest commit since the last release that has one).
+The `pending` job starts the migrate
 job when `services/api/migrations/versions/` (whose scripts name the schema head) or
 `services/zero/publication.json` changed since the last successful `task=database-migration`
 deployment in `production`, or when the newest such

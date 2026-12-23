@@ -504,11 +504,16 @@ fi
 PREFLIGHT = "Refuse a commit off main or without a built image"
 #: The preflight's own reads answer from the test; the real last-release.sh's
 #: Deployments reads go to FAKE_GH, which serves the releases the test recorded.
+#: RUNS_<sha> answers for one commit's Build runs, and `error` fails that read.
 STUB_GH = """#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$*" in
   "api repos/"*/compare/*) echo "$COMPARE" ;;
-  "api --paginate repos/"*/actions/workflows/*) printf '%s\\n' $RUN_IDS ;;
+  "api --paginate repos/"*/actions/workflows/*)
+    sha="$*"; sha="${sha#*head_sha=}"; runs="RUNS_${sha%%&*}"
+    ids="${!runs-$RUN_IDS}"
+    [ "$ids" != error ] || { echo "HTTP 403: rate limited" >&2; exit 1; }
+    printf '%s\\n' $ids ;;
   "run view "*) eval "echo \\"\\$BUILT_$3\\"" ;;
   *) exec "$(dirname "$0")/fake-gh" "$@" ;;
 esac
@@ -591,6 +596,9 @@ def _preflight(
         "GH_LOG": str(tmp_path / "gh.log"),
         "FAKE_API": str(api),
         "GITHUB_REPOSITORY": "davidbzyk/general-environments",
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "RUNNER_TEMP": str(tmp_path),
+        "EVENT": "workflow_run",
         "SHA": "a" * 40,
         "COMPARE": "ahead",
         "RUN_IDS": "",
@@ -770,6 +778,120 @@ def test_the_release_preflight_takes_a_built_run_over_a_skipped_one(
 
     assert done.returncode == 0, done.stderr
     assert "needs no new images" not in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("runs", "chosen", "run_id"),
+    [
+        ({"app": "8", "infra": "7"}, "app", "8"),
+        ({"infra": "7"}, "infra", "7"),
+        ({"app": "9", "infra": "7"}, "infra", "7"),
+        ({"released": "6"}, "released", "6"),
+    ],
+    ids=["tip-built", "tip-building", "tip-superseded", "nothing-new-built"],
+)
+def test_a_tick_ships_the_newest_built_commit(
+    tmp_path: Path,
+    release_repo: dict[str, str],
+    runs: dict[str, str],
+    chosen: str,
+    run_id: str,
+) -> None:
+    """A tip still building, or superseded before its images were built, no longer fails
+    the tick: it ships the newest built commit and hands that commit to Deploy."""
+    done = _preflight(
+        tmp_path,
+        cwd=Path(release_repo["cwd"]),
+        releases=[(release_repo["released"], "success")],
+        EVENT="schedule",
+        SHA=release_repo["app"],
+        BUILT_6="success",
+        BUILT_7="success",
+        BUILT_8="success",
+        BUILT_9="skipped",
+        **{f"RUNS_{release_repo[name]}": ids for name, ids in runs.items()},
+    )
+
+    assert done.returncode == 0, done.stderr
+    sha = release_repo[chosen]
+    assert (tmp_path / "output").read_text() == f"sha={sha}\nrun_id={run_id}\n"
+    assert (tmp_path / "tick-commit").read_text() == f"{sha}\n"
+
+
+def test_a_tick_never_ships_a_commit_older_than_the_last_release(
+    tmp_path: Path, release_repo: dict[str, str]
+) -> None:
+    """The walk stops at the last release, so an older built commit is not taken."""
+    done = _preflight(
+        tmp_path,
+        cwd=Path(release_repo["cwd"]),
+        releases=[(release_repo["infra"], "success")],
+        EVENT="schedule",
+        SHA=release_repo["app"],
+        BUILT_6="success",
+        **{f"RUNS_{release_repo['released']}": "6"},
+    )
+
+    assert done.returncode == 1
+    assert f"{release_repo['infra']} has no Build images run" in done.stderr
+    assert not (tmp_path / "output").exists()
+
+
+def test_a_tick_with_no_release_on_record_judges_only_the_tip(
+    tmp_path: Path, release_repo: dict[str, str]
+) -> None:
+    """With no last release to stop at, the walk would read all of main's history."""
+    done = _preflight(
+        tmp_path,
+        cwd=Path(release_repo["cwd"]),
+        EVENT="schedule",
+        SHA=release_repo["app"],
+        BUILT_7="success",
+        **{f"RUNS_{release_repo['infra']}": "7"},
+    )
+
+    assert done.returncode == 1
+    assert f"{release_repo['app']} has no Build images run" in done.stderr
+    assert f"head_sha={release_repo['infra']}" not in (tmp_path / "gh.log").read_text()
+
+
+def test_a_tick_stops_when_a_build_lookup_fails(
+    tmp_path: Path, release_repo: dict[str, str]
+) -> None:
+    """A failed GitHub read is not an unbuilt commit, so the tick takes no older one."""
+    done = _preflight(
+        tmp_path,
+        cwd=Path(release_repo["cwd"]),
+        releases=[(release_repo["released"], "success")],
+        EVENT="schedule",
+        SHA=release_repo["app"],
+        BUILT_7="success",
+        **{
+            f"RUNS_{release_repo['app']}": "error",
+            f"RUNS_{release_repo['infra']}": "7",
+        },
+    )
+
+    assert done.returncode == 1
+    assert "HTTP 403" in done.stderr
+    assert not (tmp_path / "output").exists()
+
+
+def test_an_unbuilt_release_is_refused_even_with_an_older_commit_built(
+    tmp_path: Path, release_repo: dict[str, str]
+) -> None:
+    """Only a tick chooses its commit; a release ships the one it names or nothing."""
+    done = _preflight(
+        tmp_path,
+        cwd=Path(release_repo["cwd"]),
+        releases=[(release_repo["released"], "success")],
+        SHA=release_repo["app"],
+        BUILT_7="success",
+        **{f"RUNS_{release_repo['infra']}": "7"},
+    )
+
+    assert done.returncode == 1
+    assert f"{release_repo['app']} has no Build images run" in done.stderr
 
 
 def test_deploy_and_the_preflight_read_one_set_of_pending_arguments() -> None:
