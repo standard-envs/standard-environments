@@ -47,3 +47,38 @@
   status: pass
   method: "Checked the saved-run download sections against download_workflow_run_file, resolve_saved_run and the CLI manifest, download and publication code. Other sections were outside this check."
   details: "The API streams the requested object in the authorized run folder. The CLI selects files from the manifest and verifies their hashes."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-23T02:57:50.430380Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved-run download and local transfer passages against the route, LocalTransfer, paid_download, the ASGI meter and the CLI guide. Other subjects were outside this check."
+  details: "The reader gets a credit check before each file opens. The meter attributes transmitted bytes to artifact downloads for that run."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-23T02:57:50.430380Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved-run download and local transfer passages against the route, LocalTransfer, paid_download, the ASGI meter and the CLI guide. Other subjects were outside this check."
+  details: "The reader gets a credit check before each file opens. The meter attributes transmitted bytes to artifact downloads for that run."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-23T02:57:50.430380Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved-run download and local transfer passages against the route, LocalTransfer, paid_download, the ASGI meter and the CLI guide. Other subjects were outside this check."
+  details: "The reader gets a credit check before each file opens. The meter attributes transmitted bytes to artifact downloads for that run."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-23T02:57:50.430380Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved-run download and local transfer passages against the route, LocalTransfer, paid_download, the ASGI meter and the CLI guide. Other subjects were outside this check."
+  details: "The reader gets a credit check before each file opens. The meter attributes transmitted bytes to artifact downloads for that run."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-23T02:57:50.430380Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved-run download and local transfer passages against the route, LocalTransfer, paid_download, the ASGI meter and the CLI guide. Other subjects were outside this check."
+  details: "The reader gets a credit check before each file opens. The meter attributes transmitted bytes to artifact downloads for that run."

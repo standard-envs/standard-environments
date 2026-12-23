@@ -181,6 +181,11 @@ trace uploads, and for each live workflow session when it first ends (STA-1139),
 the same `TRACE_PUSH` member as a trace upload. `LocalTransfer` assigns the stored feature and subject pair before the
 recorder writes each event. User-visible Charges includes the paid download features.
 
+For each saved workflow manifest or ATIF request (STA-1279), `paid_download` checks the
+reader's prepaid credit before storage opens. A refusal returns 402. The response meters
+bytes sent to the reader under `artifact_download` for the organization returned by that
+check. The `upload_session` subject holds the workflow run ID.
+
 `TRANSFER_SKU` classifies the documented Cloud Storage within-zone and cross-zone
 transfer SKUs, Artifact Registry inter-region SKUs and Cloud NAT processing SKUs by
 route. Cloud NAT processing matches the verified global `Networking Cloud Nat Data

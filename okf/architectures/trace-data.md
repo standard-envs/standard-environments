@@ -852,9 +852,11 @@ differs from `run.json` until then.
 
 **Pulling a saved run (STA-1279).** `GET /workflows/{workflow_id}/runs/{run_id}/files/{path}`
 uses the live workflow reader rule and streams `run.json` or an ATIF file in the run's folder.
-The API opens the requested object directly, so a reader can fetch an earlier save at
-`atif/<cli>/<file>` even if the current manifest omits it. An open run or a request for
-a missing `run.json` gives 409. An unreadable run, invalid path or missing ATIF gives 404.
+An unreadable run returns 404, an open run 409 and an invalid path 404. The API then checks
+the reader's prepaid credit for each file and returns 402 on refusal before opening storage.
+A missing `run.json` returns 409 and a missing ATIF returns 404. The API meters bytes sent
+as artifact downloads. It opens the requested object directly, so a reader can fetch an
+earlier save at `atif/<cli>/<file>` even if the current manifest omits it.
 `se workflow pull <run-id> --root <directory>` validates the manifest and stages the ATIF
 files it names. It checks each SHA-256 and publishes `run.json` last under
 `<directory>/<lane>/<folder>`. On a missing or changed file it rereads the manifest and

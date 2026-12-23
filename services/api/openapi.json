@@ -69423,6 +69423,9 @@
           "200": {
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {

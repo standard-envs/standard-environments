@@ -192,6 +192,8 @@ and trace-to-skill without slowing the single-process API.
        a separate ticket.
      - `GET /workflows/{workflow_id}/runs/{run_id}/files/{path}` streams `run.json`
        or an ATIF file in the run's folder under the existing workflow read rule.
+       Each file requires the reader's credit check and counts as an artifact
+       download under ADR-0048.
        `se workflow pull` reads the file names and hashes from `run.json` and verifies
        each file before publishing the lane and run folder locally.
      - If the workflow disappears during a write, `add_batch` tries to delete the

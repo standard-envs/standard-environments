@@ -104,10 +104,9 @@ def test_pull_creates_private_files_without_changing_existing_root(
     assert (target / "run.json").stat().st_mode & 0o777 == 0o600
 
 
-def test_pull_command_uses_project_workflow_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The CLI sends its connected workflow key to the saved-run route."""
+@pytest.fixture
+def connected_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+    """Connect the CLI to a workflow with a saved run."""
     workflow = "12345678-1234-4234-8234-123456789abc"
     run = "12345678-1234-4234-8234-123456789abd"
     monkeypatch.chdir(tmp_path)
@@ -120,6 +119,39 @@ def test_pull_command_uses_project_workflow_key(
     key = state.key_path(workflow)
     key.parent.mkdir(parents=True)
     key.write_text("workflow-key")
+    return workflow, run
+
+
+@pytest.mark.parametrize("refused", ["run.json", NAME])
+def test_pull_command_reports_credit_refusal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    connected_run: tuple[str, str],
+    refused: str,
+) -> None:
+    """A refusal at either request explains how to replenish credit."""
+    _, run = connected_run
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Refuse either the manifest or its named file."""
+        if request.url.path.endswith(refused):
+            return httpx.Response(402)
+        return httpx.Response(200, content=_manifest(b"safe"))
+
+    _client(monkeypatch, respond)
+    root = tmp_path / "runs"
+    result = CliRunner().invoke(app, ["workflow", "pull", run, "--root", str(root)])
+    assert result.exit_code == 1
+    assert "no prepaid credit left" in result.output
+    assert "Settings → Charges" in result.output
+    assert not (root / "review/2026-12-22-120000-12345678").exists()
+
+
+def test_pull_command_uses_project_workflow_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, connected_run: tuple[str, str]
+) -> None:
+    """The CLI sends its connected workflow key to the saved-run route."""
+    workflow, run = connected_run
     requests: list[httpx.Request] = []
 
     def respond(request: httpx.Request) -> httpx.Response:

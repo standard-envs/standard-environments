@@ -121,8 +121,8 @@ The CLI guide explains trace group discovery, local masking, named-folder upload
 and the trace folder listing (STA-174). Its layout paragraph names a Harbor trial's
 `agent/trajectory.json` or a step's `steps/<step>/agent/trajectory.json` as uploading
 to the trial's `trajectory.json` (STA-425).
-Its `cli-workflow-pull` paragraph gives the saved-run command, destination, file checks
-and states another program can read the manifest and ATIF files (STA-1279).
+Its `cli-workflow-pull` paragraph covers the saved-run command, destination, file checks,
+artifact charges and how to retry after a credit refusal (STA-1279).
 Its command table includes the MCP and trace commands; its options explain that
 `--skip-run` still runs the quality check unless `--skip-quality` is passed, and
 list the run, grading and trust-judge options. Its Live gateway tracing section

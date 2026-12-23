@@ -42,6 +42,8 @@ def _request(client: httpx.Client, url: str, key: str) -> httpx.Response:
     """Read the current saved run manifest or describe a server refusal."""
     response = client.get(f"{url}/run.json", headers=workflow_headers(key))
     if response.status_code != 200:
+        if response.status_code == 402:
+            raise _push.PushRefused(_push.archive_error_detail(response))
         if response.status_code == 409:
             try:
                 body = response.json()
@@ -111,6 +113,8 @@ def _download(
         with client.stream(
             "GET", f"{url}/{quote(name, safe='/')}", headers=workflow_headers(key)
         ) as response:
+            if response.status_code == 402:
+                raise _push.PushRefused(_push.archive_error_detail(response))
             if response.status_code == 404:
                 raise _SavedAgain
             if response.status_code != 200:

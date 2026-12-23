@@ -31,6 +31,11 @@ from ge_api.deps import (
 )
 from ge_api.services import trace_ingest, trace_reads
 from ge_api.services.api_keys import key_opens_workflow
+from ge_api.services.local_transfer import (
+    PAYMENT_REQUIRED,
+    LocalTransfer,
+    paid_download,
+)
 from ge_api.services.repo_sources import RepoSourceNotFound
 from ge_api.services.task_qa_commands import command_listener_available
 from ge_api.services.trace_ingest import (
@@ -46,6 +51,7 @@ from ge_api.services.trace_reads import (
     WorkflowSessionRead,
 )
 from ge_api.services.traces import TraceNotFound
+from ge_api.services.transfer_metering import MeteredStreamingResponse
 from ge_api.services.trial_stream import (
     open_trial_stream_wakes,
     reauthenticate_stream,
@@ -380,6 +386,7 @@ def _saved_file_path(path: str) -> bool:
 @router.get(
     "/{workflow_id}/runs/{run_id}/files/{path:path}",
     response_class=StreamingResponse,
+    responses={402: PAYMENT_REQUIRED},
     summary="Download a file from an ended workflow run",
 )
 async def download_workflow_run_file(
@@ -401,6 +408,9 @@ async def download_workflow_run_file(
         raise HTTPException(status.HTTP_409_CONFLICT, "run has not ended")
     if not _saved_file_path(path):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")
+    transfer = await paid_download(
+        session, principal.user_id, LocalTransfer.WORKFLOW_DOWNLOAD, run_id
+    )
     prefix = workflow_run_prefix(run.owner_id, workflow_id, run.lane, run.folder)
     await session.commit()
     await session.close()
@@ -418,8 +428,9 @@ async def download_workflow_run_file(
         with handle:
             yield from iter(lambda: handle.read(1024 * 1024), b"")
 
-    return StreamingResponse(
+    return MeteredStreamingResponse(
         iterate_in_threadpool(chunks()),
+        transfer=transfer,
         media_type="application/octet-stream",
         headers={"Cache-Control": "private, no-store", "Vary": "X-Dev-User"},
     )

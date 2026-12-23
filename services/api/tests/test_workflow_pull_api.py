@@ -8,7 +8,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 from uuid import UUID
 
 import httpx
@@ -17,16 +17,20 @@ from fastapi import FastAPI, HTTPException
 
 from ge_api import deps
 from ge_api.routers import workflows
-from ge_api.services import trace_reads
+from ge_api.services import local_transfer, trace_reads, transfer_metering
 from ge_api.services.trace_reads import ResolvedSavedRun
 from ge_api.services.traces import TraceNotFound
+from ge_api.services.transfer_metering import TransferMeta
 from ge_cli import _push
 from ge_cli._workflow_pull import pull_run
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import CeilingDecision, SpendRefused
 
 WORKFLOW = UUID(int=1)
 RUN = UUID(int=2)
+PAYER = UUID(int=3)
+READER = Principal(user_id="reader", role=Role.CONTRIBUTOR)
 PREFIX = f"users/owner/workflows/{WORKFLOW}/review/2026-12-22-run/"
 ATIF = "atif/codex/session.json"
 ATIF_BYTES = b'{"session_id":"session","steps":[{"step_id":1}]}'
@@ -93,6 +97,38 @@ class Store:
         return handle
 
 
+@pytest.fixture(autouse=True)
+def admission(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Resolve the reader's payer without a database."""
+    admit = AsyncMock(return_value=PAYER)
+    monkeypatch.setattr(local_transfer, "admit_launch", admit)
+    return admit
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["run.json", ATIF])
+async def test_download_requires_credit_before_open(
+    monkeypatch: pytest.MonkeyPatch, admission: AsyncMock, path: str
+) -> None:
+    """A refused reader cannot start a manifest or ATIF download."""
+    run = ResolvedSavedRun("owner", "review", "2026-12-22-run", datetime.now(UTC))
+    monkeypatch.setattr(
+        workflows.trace_reads, "resolve_saved_run", AsyncMock(return_value=run)
+    )
+    admission.side_effect = SpendRefused(
+        CeilingDecision(allowed=False, estimated_usd=0)
+    )
+    session = SimpleNamespace(commit=AsyncMock(), close=AsyncMock())
+    store = Store({PREFIX + "run.json": MANIFEST, PREFIX + ATIF: ATIF_BYTES})
+    with pytest.raises(HTTPException) as error:
+        await workflows.download_workflow_run_file(
+            WORKFLOW, RUN, path, READER, session, store
+        )
+    assert error.value.status_code == 402
+    assert store.opened == []
+    store.read.assert_not_called()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("path", "data"),
@@ -115,7 +151,7 @@ async def test_streams_only_requested_object(
     session = SimpleNamespace(commit=AsyncMock(), close=AsyncMock())
     store = Store({PREFIX + "run.json": MANIFEST, PREFIX + path: data})
     response = await workflows.download_workflow_run_file(
-        WORKFLOW, RUN, path, object(), session, store
+        WORKFLOW, RUN, path, READER, session, store
     )
     assert b"".join([chunk async for chunk in response.body_iterator]) == data
     store.read.assert_not_called()
@@ -142,7 +178,7 @@ async def test_rejects_paths_outside_saved_files(
     store = Store({})
     with pytest.raises(HTTPException) as error:
         await workflows.download_workflow_run_file(
-            WORKFLOW, RUN, path, object(), session, store
+            WORKFLOW, RUN, path, READER, session, store
         )
     assert error.value.status_code == 404
     store.read.assert_not_called()
@@ -158,14 +194,14 @@ async def test_run_access_and_save_states(monkeypatch: pytest.MonkeyPatch) -> No
     store = Store({})
     with pytest.raises(HTTPException) as error:
         await workflows.download_workflow_run_file(
-            WORKFLOW, RUN, "run.json", object(), session, store
+            WORKFLOW, RUN, "run.json", READER, session, store
         )
     assert error.value.status_code == 404
     resolver.side_effect = None
     resolver.return_value = ResolvedSavedRun("owner", "review", "2026-12-22-run", None)
     with pytest.raises(HTTPException) as error:
         await workflows.download_workflow_run_file(
-            WORKFLOW, RUN, "run.json", object(), session, store
+            WORKFLOW, RUN, "run.json", READER, session, store
         )
     assert error.value.status_code == 409
     assert error.value.detail == "run has not ended"
@@ -176,13 +212,13 @@ async def test_run_access_and_save_states(monkeypatch: pytest.MonkeyPatch) -> No
     store.read.assert_not_called()
     with pytest.raises(HTTPException) as error:
         await workflows.download_workflow_run_file(
-            WORKFLOW, RUN, "run.json", object(), session, store
+            WORKFLOW, RUN, "run.json", READER, session, store
         )
     assert error.value.status_code == 409
     assert error.value.detail == "run not saved"
     with pytest.raises(HTTPException) as error:
         await workflows.download_workflow_run_file(
-            WORKFLOW, RUN, ATIF, object(), session, store
+            WORKFLOW, RUN, ATIF, READER, session, store
         )
     assert error.value.status_code == 404
     assert store.opened == [PREFIX + "run.json", PREFIX + ATIF]
@@ -234,7 +270,7 @@ async def test_saved_run_location_comes_from_authorized_row(
     ],
 )
 def test_http_route_keeps_encoded_session_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, admission: AsyncMock
 ) -> None:
     """The pull and real route preserve a dot, space and percent in a session ID."""
     manifest = MANIFEST.replace(ATIF.encode(), name.encode())
@@ -251,9 +287,9 @@ def test_http_route_keeps_encoded_session_name(
     session = SimpleNamespace(commit=AsyncMock(), close=AsyncMock())
     app = FastAPI()
     app.include_router(workflows.router)
-    app.dependency_overrides[deps.get_current_user] = lambda: Principal(
-        user_id="owner", role=Role.CONTRIBUTOR
-    )
+    record = AsyncMock()
+    monkeypatch.setattr(transfer_metering, "_record_best_effort", record)
+    app.dependency_overrides[deps.get_current_user] = lambda: READER
     app.dependency_overrides[deps.get_session] = lambda: session
     app.dependency_overrides[deps.get_workflow_trace_store] = lambda: store
 
@@ -290,3 +326,11 @@ def test_http_route_keeps_encoded_session_name(
     assert (target / name).read_bytes() == ATIF_BYTES
     assert store.opened == [PREFIX + "run.json", PREFIX + name]
     store.read.assert_not_called()
+    meta = TransferMeta(
+        "reader", str(PAYER), "artifact_download", "upload_session", str(RUN)
+    )
+    assert record.await_args_list == [
+        call(meta, len(manifest), None),
+        call(meta, len(ATIF_BYTES), None),
+    ]
+    assert admission.await_args_list == [call(session, user_id="reader")] * 2
