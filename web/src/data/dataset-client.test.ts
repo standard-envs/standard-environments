@@ -1694,6 +1694,18 @@ describe("fetchTaskRuns", () => {
     expect(secondPage?.[1]?.signal?.aborted).toBe(true);
   });
 
+  it("carries the list's row facts, null where an older answer has none", async () => {
+    const run = { task_id: UNCOVERED_TASK_ID, agent_name: "codex", model_name: null, exception_type: null, finished_at: "2026-11-21T12:01:00Z", cost_usd: 1 };
+    stubTrialRead(vi.fn().mockResolvedValue(trialsPage([
+      { ...run, trial_id: "00000000-0000-4000-8000-000000000001", started_at: "2026-11-21T12:00:00Z", job_status: "succeeded", analysis_running: true, analysis_history_readable: false },
+      { ...run, trial_id: "00000000-0000-4000-8000-000000000002", started_at: "2026-11-20T12:00:00Z" },
+    ])));
+
+    const { items } = await fetchTaskRuns(UNCOVERED_FAMILY);
+
+    expect(items.map((item) => [item.jobStatus, item.analysisRunning, item.analysisHistoryReadable])).toEqual([["succeeded", true, false], [null, null, null]]);
+  });
+
   it("merges the caller's API trials with the bundled corpus, keeping the source", async () => {
     stubTrialRead(
       vi.fn().mockResolvedValue(

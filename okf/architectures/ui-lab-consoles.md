@@ -302,8 +302,11 @@ A row reads its job only for a viewer who may launch and while the list does not
 ended, and follows that job's events until it ends. It reads its trial analysis only when the
 list does not call it idle, or once its panel or a linked report is opened. An analysis
 started elsewhere after the list loaded leaves the button reading Analyze, and that click
-returns the running attempt. Each row's GE analyze history stays one batched read. A linked Harbor report scrolls the analysis panel into view
-when the report renders. Each row offers GE analyze on the run's job and, where `can_analyze` allows,
+returns the running attempt. The list also answers `analysis_history_readable` by running the
+history read's own rule (`readable_history_jobs`) once for the page: a row told false sends no
+GE analyze history read, and the other rows share one batched read. Access granted after the
+list loaded counts from the list's next read. A linked Harbor report scrolls the analysis panel
+into view when the report renders. Each row offers GE analyze on the run's job and, where `can_analyze` allows,
 Harbor's Analyze, whose report opens under the table. On every lane, the run pane's
 **Outputs** tab lists the retained outputs the artifacts endpoint serves to the viewer,
 including on shared runs. It opens the run folder only when the selected retained trial's

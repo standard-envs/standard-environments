@@ -1740,6 +1740,8 @@ export interface TaskRun {
   readonly jobStatus?: string | null;
   /** Whether a Harbor analysis of the trial is pending or running; null where the list does not say. */
   readonly analysisRunning?: boolean | null;
+  /** False where the list says the job's analysis history would be refused. */
+  readonly analysisHistoryReadable?: boolean | null;
   /** The route that reads this run's trajectory. */
   readonly href: string;
 }
@@ -1860,6 +1862,7 @@ function taskRunFromTrial(trial: z.infer<typeof trialWireSchema>): TaskRun {
     submittedBy: trial.submitted_by,
     jobStatus: trial.job_status,
     analysisRunning: trial.analysis_running,
+    analysisHistoryReadable: trial.analysis_history_readable,
     stepCount: null,
     toolCallCount: null,
     durationMs: millisBetween(trial.started_at, trial.finished_at),

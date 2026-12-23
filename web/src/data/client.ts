@@ -322,9 +322,10 @@ export const trialWireSchema = z.object({
     .default(null),
   redacted: z.boolean().optional(),
   can_analyze: z.boolean().default(false),
-  // The list's two row facts (TrialRead); null where that read does not say.
+  // The list's row facts (TrialRead); null where that read does not say.
   job_status: z.string().nullable().optional().default(null),
   analysis_running: z.boolean().nullable().optional().default(null),
+  analysis_history_readable: z.boolean().nullable().optional().default(null),
   agent_phase_folder: z.boolean().default(false),
   // Null on the public view of someone else's trial (TrialRead.submitted_by).
   submitted_by: z.string().nullable().optional().default(null),

@@ -3653,10 +3653,11 @@ class TrialRead(ORMModel):
     #: The trial the latest regrade produced, once that regrade succeeded.
     grading_retry_trial_id: UUID | None = None
     can_analyze: bool = False
-    #: List rows only: the job's status for a viewer who may read the job, and whether
-    #: a `can_analyze` row's analysis is pending or running. Null says nothing.
+    #: List rows only, null says nothing: job status for who may read the job, whether a
+    #: `can_analyze` row's analysis runs, and whether its job's history read is served.
     job_status: RunStatus | None = None
     analysis_running: bool | None = None
+    analysis_history_readable: bool | None = None
     #: #2281: whether the viewer can open the agent-tree folder this regraded trial
     #: came from, where a failed image build leaves its log (`?phase=agent`).
     agent_phase_folder: bool = False

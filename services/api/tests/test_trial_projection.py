@@ -38,6 +38,11 @@ from ge_api.schemas import (
     TrialRewardRead,
 )
 from ge_api.services import trial_projection as projection
+from ge_api.services.analyses import (
+    AnalysisTargetMissing,
+    readable_history_jobs,
+    target_spec,
+)
 from ge_api.services.evaluation_config import UnrecordedReason
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
 from ge_api.services.visibility import job_readable_to
@@ -853,6 +858,7 @@ async def _listed(
     trials: list[Trial],
     jobs: list[tuple[Any, ...]],
     running: tuple[UUID, ...] = (),
+    history: tuple[UUID, ...] = (),
 ) -> tuple[list[Any], Any]:
     """`GET /trials` over *trials*; *jobs* are its job read's rows."""
     for name, answer in (
@@ -864,7 +870,9 @@ async def _listed(
     ):
         monkeypatch.setattr(trial_routes, name, AsyncMock(return_value=answer))
     session = _session(
-        scalar=(len(trials),), scalars=(trials, list(running)), execute=([], jobs)
+        scalar=(len(trials),),
+        scalars=(trials, list(history), list(running)),
+        execute=([], jobs),
     )
     settings = cast(Any, SimpleNamespace(max_page_size=50))
     page = await trial_routes.list_trials(viewer, session, settings)
@@ -887,7 +895,7 @@ async def test_the_list_says_each_rows_job_status_and_whether_an_analysis_runs(
         (RunStatus.SUCCEEDED, True),
         (RunStatus.RUNNING, False),
     ]
-    asked = session.scalars.await_args_list[1].args[0].compile()
+    asked = session.scalars.await_args_list[2].args[0].compile()
     assert [RunStatus.PENDING, RunStatus.RUNNING] in asked.params.values()
 
 
@@ -904,7 +912,8 @@ async def test_an_admin_reads_neither_row_field_on_a_private_trial(
         None,
         None,
     )
-    assert session.scalars.await_count == 1
+    # The rows and the history rule, and no question about a running analysis.
+    assert session.scalars.await_count == 2
 
 
 async def test_a_row_in_an_unreadable_job_says_only_whether_an_analysis_runs(
@@ -924,6 +933,35 @@ async def test_a_row_in_an_unreadable_job_says_only_whether_an_analysis_runs(
         None,
         True,
     )
+
+
+async def test_the_list_says_whether_each_rows_history_read_would_be_served(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One call to the history read's own function answers every row of the page."""
+    mine, theirs = _trial(), _trial()
+    asked = AsyncMock(wraps=trial_routes.readable_history_jobs)
+    monkeypatch.setattr(trial_routes, "readable_history_jobs", asked)
+    jobs = [(trial.job_id, True, None) for trial in (mine, theirs)]
+    items, _ = await _listed(
+        monkeypatch, OWNER, [mine, theirs], jobs, history=(mine.job_id,)
+    )
+    assert [read.analysis_history_readable for read in items] == [True, False]
+    (call,) = asked.await_args_list
+    assert set(call.args[1].job_ids) == {mine.job_id, theirs.job_id}
+    assert (call.args[2], call.kwargs) == (OWNER, {"refuse": False})
+
+
+async def test_the_history_read_still_refuses_a_target_with_one_unreadable_job() -> (
+    None
+):
+    """Asking without refusing is the list's alone; the read still names the job."""
+    readable, unreadable = uuid4(), uuid4()
+    session = _session(scalars=([readable], [readable]))
+    spec = target_spec(round_id=None, group_id=None, job_ids=[readable, unreadable])
+    with pytest.raises(AnalysisTargetMissing, match=str(unreadable)):
+        await readable_history_jobs(session, spec, OWNER)
+    assert await readable_history_jobs(session, spec, OWNER, refuse=False) == [readable]
 
 
 def _sql(clause: Any) -> tuple[str, dict[str, Any]]:

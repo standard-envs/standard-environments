@@ -76,6 +76,7 @@ from ge_api.schemas import (
     UserCredentialRead,
 )
 from ge_api.services import transcript_projection
+from ge_api.services.analyses import readable_history_jobs, target_spec
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -951,6 +952,15 @@ async def list_trials(
             ).where(JobSubmission.job_id.in_(source_job_ids))
         )
     }
+    # The history read's own function, once for the page; no jobs name no target.
+    history_job_ids: set[UUID] = set()
+    if source_job_ids:
+        target = target_spec(
+            round_id=None, group_id=None, job_ids=list(source_job_ids), max_jobs=None
+        )
+        history_job_ids = set(
+            await readable_history_jobs(session, target, principal, refuse=False)
+        )
     judge_by_job_id = await judge_selectors_for_jobs(session, source_job_ids)
     preferences = await trial_preferences(
         session, principal, [(row.trial_id, row.job_id) for row in rows]
@@ -965,6 +975,8 @@ async def list_trials(
         read.can_analyze = (
             not read.redacted and row.finished_at is not None and retained
         )
+        if row.job_id is not None:
+            read.analysis_history_readable = row.job_id in history_job_ids
         reward_dimension, reward = summaries.get(row.trial_id, (None, None))
         apply_trial_grade_summary(
             read,

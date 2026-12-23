@@ -504,6 +504,7 @@ function RunAnalysisActions({ run, devUserId, harborShown, onHarborShow }: { run
         <AnalyzeControl
           target={{ kind: "jobs", jobIds: [run.jobId] }}
           launchable={mayLaunch && ended}
+          historyRefused={run.analysisHistoryReadable === false}
           picked={picked}
           onPick={setPicked}
           onView={(analysisId) => router.push(`/benchmarks/analyses/${analysisId}`)}

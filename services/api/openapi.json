@@ -34071,6 +34071,17 @@
               }
             ]
           },
+          "analysis_history_readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis History Readable"
+          },
           "analysis_running": {
             "anyOf": [
               {
@@ -35384,6 +35395,17 @@
                 "type": "null"
               }
             ]
+          },
+          "analysis_history_readable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis History Readable"
           },
           "analysis_running": {
             "anyOf": [

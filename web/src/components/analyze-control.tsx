@@ -122,7 +122,7 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
 
 /** An Analyze button for one target that also links its newest analysis, following
  *  its `analysis:` changes while it is queued or running, with Cancel beside it. */
-export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, launchable = true, docsTarget, onView, onLaunched, picked, onPick }: {
+export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, launchable = true, docsTarget, onView, onLaunched, picked, onPick, historyRefused }: {
   target: AnalysisTarget;
   label?: string;
   /** The documentation target this control anchors; it is hidden while it draws nothing. */
@@ -137,12 +137,15 @@ export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, l
   picked?: string;
   /** Chooses one of the target's ready analyses to view, newest by default. */
   onPick?: (analysisId: string) => void;
+  /** A list already says the history read would be refused, so none is sent. */
+  historyRefused?: boolean;
 }) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
   const key = analysesKey(identity.userId, target);
   const analyses = useQuery({
     ...analysesQuery(identity.userId, target),
+    enabled: !historyRefused,
     staleTime: 0,
     // Review (PR 817/819, raised five times), shown edge-case: a jobs list holds every analysis
     // naming these jobs, so only fifty newer ones of larger sets can push this target's past its

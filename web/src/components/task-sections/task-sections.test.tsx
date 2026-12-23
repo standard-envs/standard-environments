@@ -620,18 +620,44 @@ describe("TaskRunsSection", () => {
     expect(within(farRow).queryByRole("button", { name: "SE analyze" })).toBeNull();
   });
 
+  /** *count* ended, idle runs, each its own job, changed by *change*. */
+  function listed(count: number, change: (n: number) => Partial<TaskRuns["items"][number]> = () => ({})) {
+    return Array.from({ length: count }, (_, n) => {
+      const id = String(n).padStart(12, "0");
+      return { ...analyzable(USER).items[0], trialId: `22222222-2222-4222-8222-${id}`, jobId: `33333333-3333-4333-8333-${id}`, href: `/trials/${id}`, jobStatus: "succeeded", analysisRunning: false, analysisHistoryReadable: true, ...change(n) };
+    });
+  }
+
+  it("sends no history read for forty runs whose history would be refused", async () => {
+    const history = vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: listed(40, () => ({ submittedBy: null, canAnalyze: false, jobStatus: null, analysisRunning: null, analysisHistoryReadable: false })) });
+    stubLaunchOptions();
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+    await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(41));
+    await act(async () => {});
+    expect(history).not.toHaveBeenCalled();
+  });
+
+  it("sends one history read, naming only the runs the list does not refuse", async () => {
+    const history = vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+    // The second run's list answer predates the field, so it reads as before.
+    const items = listed(3, (n) => ({ analysisHistoryReadable: [true, undefined, false][n] }));
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items });
+    stubLaunchOptions();
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+    await waitFor(() => expect(history).toHaveBeenCalled());
+    await act(async () => {});
+    expect(history.mock.calls.map(([target]) => target)).toEqual([{ kind: "jobs", jobIds: [items[0].jobId, items[1].jobId] }]);
+  });
+
   it("sends no more row reads for forty ended runs than for one", async () => {
-    const row = analyzable(USER).items[0];
     const trial = vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
     const history = vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
     const jobRead = vi.mocked(api.fetchJob);
     stubLaunchOptions();
     /** The job, analysis and batched history reads one open of *count* ended runs sends. */
     async function readsFor(count: number) {
-      vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: Array.from({ length: count }, (_, n) => {
-        const id = String(n).padStart(12, "0");
-        return { ...row, trialId: `22222222-2222-4222-8222-${id}`, jobId: `33333333-3333-4333-8333-${id}`, href: `/trials/${id}`, jobStatus: "succeeded", analysisRunning: false };
-      }) });
+      vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: listed(count) });
       const view = show(<TaskRunsSection task={task()} devUserId={USER} />);
       await waitFor(() => expect(screen.getAllByText("SE analyze")).toHaveLength(count));
       const sent = [jobRead.mock.calls.length, trial.mock.calls.length, history.mock.calls.length];
