@@ -1326,6 +1326,37 @@ async def _receipt_replay_outcome(
     )
 
 
+def _beside_row_cost(
+    summary: dict[str, Any] | None,
+    row_cost: float | None,
+    *,
+    copied: bool,
+    metered: bool = False,
+    hub: TeamUsageSummary | None = None,
+) -> dict[str, Any] | None:
+    """A team summary made again from its traces, weighed against its row's cost, which
+    is no recorded cost when *copied* from estimates."""
+    hub = hub or TeamUsageSummary()
+    traced = summary or {}
+    most, _, whole = settled_cost(
+        (
+            atif_number(traced, "known_cost_usd"),
+            None,
+            "total_cost_usd" in complete_metrics(traced),
+        ),
+        (hub.cost_usd, None, hub.covers_trial),
+        (None if copied else row_cost, None, metered),
+    )
+    if not most:
+        return summary
+    # Pages show the row's cost as the total once the summary says every seat is priced.
+    row = (row_cost, None, not copied)
+    held = row_cost is None or settled_cost(row, (most, None, False))[2]
+    if summary is not None and whole and held:
+        return with_measured_trial_cost(summary, most)
+    return with_known_trial_cost(summary, most)
+
+
 async def _backfill_replayed_usage(
     session: AsyncSession,
     job: Job,
@@ -1354,6 +1385,11 @@ async def _backfill_replayed_usage(
         trial = await session.get(Trial, _uuid(candidate.result.get("id")))
         if trial is None or RETAINED_METRICS_KEY in trial.harbor_payload:
             continue
+        team = _any_team_trial([candidate])
+        hub = (candidate.evidence.team_usage if team else None) or TeamUsageSummary()
+        if hub.untraced_seats:
+            total = retained["total_trajectories"] + hub.untraced_seats
+            retained = {**retained, "total_trajectories": total}
         summary = await estimate_retained_cost(
             session,
             pricing_job_id,
@@ -1364,6 +1400,15 @@ async def _backfill_replayed_usage(
             catalog_cache=catalog_cache,
             provider=trial.model_provider,
         )
+        if team:
+            summary = _beside_row_cost(
+                summary,
+                trial.cost_usd,
+                copied=copied_harness_estimate_cost(trial.cost_usd, [candidate], 1),
+                metered=trial.cost_measurement_source
+                is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+                hub=hub,
+            )
         owned: dict[str, Any] = {RETAINED_METRICS_KEY: summary}
         # A trial that already has metrics skips this; the effort backfill reads its
         # logs, since it selects on the missing levels alone.
@@ -1458,6 +1503,8 @@ async def _backfill_replayed_usage(
         )
     ):
         summary = with_recorded_job_cost(summary, job.cost_usd)
+    elif _any_team_trial(candidates):
+        summary = _beside_row_cost(summary, job.cost_usd, copied=copied_estimate)
     if summary is not None:
         await patch_payload(session, job, {RETAINED_METRICS_KEY: summary})
 
@@ -3292,8 +3339,6 @@ async def ingest_trial_result(
             retained["total_trajectories"] += hub.untraced_seats
         if cost is not None:
             retained = with_measured_trial_cost(retained, cost)
-        elif team_known:
-            retained = with_known_trial_cost(retained, team_known)
         for field, value in (
             ("prompt_tokens", n_input),
             ("cached_tokens", n_cache),
@@ -3304,7 +3349,7 @@ async def ingest_trial_result(
                 retained[f"{field}_covered_trajectories"] = retained[
                     "total_trajectories"
                 ]
-        harbor_payload[RETAINED_METRICS_KEY] = await estimate_retained_cost(
+        retained = await estimate_retained_cost(
             session,
             source_agent_job_id or job_id,
             agent_info.get("name", ""),
@@ -3314,6 +3359,10 @@ async def ingest_trial_result(
             catalog_cache=context.catalog_cache,
             provider=model_info.get("provider"),
         )
+        if cost is None and team_known:
+            # After the estimate, which adds up the traces alone and can fall below it.
+            retained = with_known_trial_cost(retained, team_known)
+        harbor_payload[RETAINED_METRICS_KEY] = retained
 
     from ge_api.services.visibility import job_evidence_allowed
 

@@ -3119,9 +3119,9 @@ incomplete-trajectory coverage check.
 
 A `team-harness` trial's Harbor cost adds up only the seats that report one to Harbor, and the hub's
 total skips calls it has no price for, so neither is the trial's cost by itself (STA-1077).
-`settled_cost` decides for the trial, the run and `backfill_cost_metrics`: it takes the largest amount
-any source found, and calls it the whole cost only when a source that counted everything reports as
-much, rounding aside. For a trial those sources are:
+`settled_cost` decides for the trial, the run, `backfill_cost_metrics` and `_backfill_replayed_usage`:
+it takes the largest amount any source found, and calls it the whole cost only when a source that
+counted everything reports as much, rounding aside. For a trial those sources are:
 
 - the seat traces, when each is priced and no seat is missing
 - the hub, when `TeamUsageSummary.covers_trial` holds: it counted calls, none is unpriced, and its count
@@ -3138,7 +3138,9 @@ its own CLI login, whose calls pass no hub, is not missed. A self-hosted agent's
 `_ge_retained_metrics.known_cost_usd` keeps the amount (`with_known_trial_cost`), with at least one
 trace counted as unpriced because pages read full coverage as a whole cost. The trial page then reads
 `$X recorded · partial`, or shows the token-price estimate where `estimate_retained_cost` made one.
-`backfill_cost_metrics` skips such a trial.
+Pages show an estimate before a known amount, and an estimate adds up the traces alone. So
+`with_known_trial_cost` drops one that is below the known amount, for a team trial and its run.
+`backfill_cost_metrics` skips a trial whose cost is not whole.
 A replay never takes over a stored `harbor_context` total as whole, because an older version stored
 Harbor's sum and partial hub totals that way: the trial has a total again only when the replay's own
 sources show one. It also clears a stored total from transcripts when it finds a seat they missed, and
@@ -3160,8 +3162,12 @@ gateway logs $0 for a call it has no price for; a self-hosted trial stores its m
 the trials' sum carries it. When a trial was not read or recorded nothing, Harbor reported no cost and
 the job had none before, the job stores no cost and the limit counts a retry's launch estimate. When
 every trial was read, a gateway reading also counts as a reported cost, and Harbor's `$0.00` does not.
-`_backfill_replayed_usage` gives a team job's summary its stored gateway total only when its trials
-know of no more.
+`_backfill_replayed_usage` makes the summary of a trial stored without one when its receipt is replayed,
+and leaves the row's cost as it is. For a team trial, `_beside_row_cost` weighs the traces, the hub's
+amount and the row's cost by the same rule, and a seat that worked and left no trace counts as unpriced.
+The summary is whole only when the row's cost is the whole cost too, because pages then show that cost
+as the total. The job's summary follows the same rule, and takes a stored gateway total as whole only
+when its trials know of no more.
 Two limits: a replay that carries only `result.json` marks a whole hub total as partial, because
 nothing stored shows that the hub counted every call. It also keeps a total that an older version took
 from transcripts or the gateway when the hub knew of more, because the larger amount was not stored.

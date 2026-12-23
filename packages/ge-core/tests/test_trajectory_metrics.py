@@ -2,7 +2,10 @@
 
 import pytest
 
-from ge_core.harbor.trajectory_metrics import trajectory_metrics
+from ge_core.harbor.trajectory_metrics import (
+    trajectory_metrics,
+    with_known_trial_cost,
+)
 
 
 @pytest.mark.parametrize("invalid", [None, -1, True, "0.3", float("nan"), float("inf")])
@@ -227,3 +230,26 @@ def test_served_by_calls_refuses_a_malformed_mapping(invalid: object) -> None:
     from ge_core.harbor.trajectory_metrics import served_by_calls
 
     assert served_by_calls(invalid) is None
+
+
+@pytest.mark.parametrize(
+    ("known", "kept"), [(5.0, False), (0.1 + 0.2, True), (0.2, True)]
+)
+def test_an_estimate_stays_only_when_it_reaches_the_known_cost(
+    known: float, kept: bool
+) -> None:
+    """A lower one goes with its price notes; a rounding difference is not lower."""
+    summary = {
+        "total_trajectories": 3,
+        "cost_usd_covered_trajectories": 1,
+        "estimated_cost_usd": 0.3,
+        "estimated_trajectories": 2,
+        "pricing_basis": "Frozen catalog token rates",
+        "pricing_sources": [{"model_name": "m"}],
+    }
+    result = with_known_trial_cost(summary, known)
+    assert result["known_cost_usd"] == known
+    assert result["estimated_cost_usd"] == (0.3 if kept else None)
+    assert result["estimated_trajectories"] == (2 if kept else 0)
+    assert (result["pricing_basis"] is not None) is kept
+    assert ("pricing_sources" in result) is kept

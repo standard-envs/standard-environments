@@ -40,3 +40,10 @@
   status: pass
   method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against ingest_trial_result in results.py (copied_previous_partial, preserve_previous_cost and both settled_cost calls) and _project_team_run in retained_job_metrics.py (the gateway reading and the recorded condition). The section's other paragraphs and the rest of the note were not re-read."
   details: "A replay no longer takes over a stored harbor_context total of a team trial as whole, keeps the larger amount its own transcripts show, and a run counts a gateway reading as a reported cost; a $0.00 gateway reading is no total (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T18:31:36.670145Z"
+  kind: reread
+  status: pass
+  method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against with_known_trial_cost in trajectory_metrics.py, ingest_trial_result, _beside_row_cost and _backfill_replayed_usage in results.py, _project_team_run in retained_job_metrics.py, and formatRetainedCost in web/src/lib/retained-metrics.ts. The section's other paragraphs and the rest of the note were not re-read."
+  details: "An estimate below a team trial's or run's known amount is dropped, and the usage backfill weighs a team trial's traces, hub amount and row cost by the shared rule, counting a seat that left no trace (STA-1077)."

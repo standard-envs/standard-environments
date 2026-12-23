@@ -335,8 +335,8 @@ def with_measured_trial_cost(
 def with_known_trial_cost(
     summary: Mapping[str, Any] | None, cost: int | float
 ) -> dict[str, Any]:
-    """`summary` with *cost* known but not whole, so one trajectory at least is short;
-    with none, one that says the trajectories are missing."""
+    """`summary` with *cost* known but not whole, so one trajectory at least is short
+    and an estimate below *cost* is none; with no summary, one that says so."""
     result = dict(MISSING_INVENTORY if summary is None else summary)
     covered = result.get("cost_usd_covered_trajectories", 0)
     short = max(result.get("total_trajectories", 0) - 1, 0)
@@ -344,6 +344,12 @@ def with_known_trial_cost(
         known_cost_usd=cost, cost_usd_covered_trajectories=min(covered, short)
     )
     result.pop("recorded_cost_scope", None)
+    estimate = metric_number(result.get("estimated_cost_usd"))
+    if estimate is not None and estimate * (1 + 1e-12) < cost:
+        result.update(
+            estimated_cost_usd=None, estimated_trajectories=0, pricing_basis=None
+        )
+        result.pop("pricing_sources", None)
     return result
 
 
