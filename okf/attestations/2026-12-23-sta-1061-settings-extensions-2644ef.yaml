@@ -1,0 +1,24 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1061-settings-extensions"
+  at: "2026-12-23T04:46:21.253609Z"
+  kind: reread
+  status: pass
+  method: "Checked only lines 185\u2013188 on Settings against page.tsx, auth-config.ts, both tab registries and both renderer modules. Plugins and Activity remain core. People still receives openSignUp through its extension renderer. Did not review the rest of Task QA."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1061-settings-extensions"
+  at: "2026-12-23T04:46:24.824512Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for docs-rendering, DOCS_TARGETS, zero-display-sync, zero-settings-reads, settings-extensions, billingOrganizations and computeUsage. Did not reread these notes or verify guide authoring, campaigns or the historical comparison."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1061-settings-extensions"
+  at: "2026-12-23T04:46:24.824512Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for docs-rendering, DOCS_TARGETS, zero-display-sync, zero-settings-reads, settings-extensions, billingOrganizations and computeUsage. Did not reread these notes or verify guide authoring, campaigns or the historical comparison."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1061-settings-extensions"
+  at: "2026-12-23T04:46:24.824512Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for docs-rendering, DOCS_TARGETS, zero-display-sync, zero-settings-reads, settings-extensions, billingOrganizations and computeUsage. Did not reread these notes or verify guide authoring, campaigns or the historical comparison."

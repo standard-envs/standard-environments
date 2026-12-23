@@ -157,7 +157,7 @@ running product or its data.
    stored markup, independent of the compute policy.
 
    Web and Zero build-time seams (STA-1046) keep core definitions in place and pair each
-   surface with an empty extension module (`settings-extensions.ts`,
+   surface with an extension module (`settings-extensions.ts`,
    `settings-surface-extensions.tsx`, `tasks-extensions.ts`,
    `tasks-surface-extensions.tsx`, `nav-extensions.ts`, `schema-extensions.ts`,
    `queries-extensions.ts`, `publication-extensions.ts`) and pure compose helpers
@@ -183,8 +183,11 @@ running product or its data.
    `composeQueries` throws on core `namespace.query` collisions; table/relationship
    uniqueness and core keyed-query parity are checked by tests. Those tests compare
    core lists with core lists (`CORE_NAV`, `CORE_SETTINGS_SECTIONS`, `CORE_TASKS_SECTIONS`, `CORE_KEYED_QUERIES`).
-   They check a composed list only for starting with its core list or for matching its
-   composed query tree, so they hold with every `*-extensions.ts` filled.
+   Settings extensions may name a core tab in `before`. Tabs that name the same core tab
+   keep registration order. Tabs without `before` follow the core tabs.
+   Tests check the relative order of core tabs and the complete Settings order.
+   During STA-1061, the Settings extension modules register Organizations and
+   Charges before Task orgs, and People and Compute usage before Activity.
 
 4. **One database, two migration chains.** Production keeps one database, and each
    repository owns one Alembic branch with one tip. Hosted revisions use `branch_labels`

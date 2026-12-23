@@ -103,6 +103,7 @@ covers:
   - "web/src/lib/zero-revocation-gate.ts"
   - "web/src/lib/zero-reads.test.tsx"
   - "web/src/lib/zero-reads.tsx"
+  - "web/src/lib/zero-settings-reads.ts"
   - "web/src/lib/zero-dataset-pipelines.test.tsx"
   - "web/src/app/(app)/settings/dataset-imports.tsx"
   - "services/zero/tests/dataset-pipelines.test.ts"
@@ -1050,6 +1051,9 @@ build time without editing public table or query declarations for each new featu
   committed `services/zero/publication.json`. `web/src/lib/zero-reads.tsx` exports
   `useZeroDisplay`, `DisplayView`, `ZeroRowsOptions`, and `UUID_PATTERN` beside
   `useZeroRows` and `isZeroRevoked` so external hooks share the same display lifecycle.
+  It also re-exports the organization detail, invitation, People, Charges and Compute
+  usage readers from `web/src/lib/zero-settings-reads.ts`. The usable organization
+  list and person names stay in `zero-reads.tsx` for pages outside Settings.
 - **Extension permissions:** `defineValidatedQuery` requires a row policy alongside the
   argument validator and query builder. The policy receives the selected rows and the
   viewer context each time the query runs. The extension supplies the predicate for its

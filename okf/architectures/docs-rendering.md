@@ -121,7 +121,10 @@ before a later workspace fragment is written, so closing Docs preserves output l
 including same-route filter changes. Legacy fragment passages are carried into fallback URLs as docsBlock. The reader uses its
 own white paper palette (`docs-surface.module.css`) in both app themes and receives published live updates. Page rows and section
 rows keep one left edge, with the expand control after the label. A target's `audience` (`write`, `admin` or `owner`) matches the
-settings section it opens, so a reader never gets a control for a section they cannot see. `settings-charges` and `settings-charges-balance` open the all-account Charges section and bind to the Charges and Balance and add credit passages in the Organizations guide.
+settings section it opens, so a reader never gets a control for a section they cannot see.
+`DOCS_TARGETS` omits links to Settings sections absent from the build, including links
+to controls within those sections. A direct URL to an unknown section still opens Credentials.
+When the build includes Charges, `settings-charges` and `settings-charges-balance` open the all-account Charges section and bind to the Charges and Balance and add credit passages in the Organizations guide.
 `tasks-agent-traces` has no `audience` restriction. Every signed-in user can
 reveal Agent traces under Workflows at `/tasks?section=workflows`.
 

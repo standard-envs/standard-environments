@@ -646,7 +646,7 @@ differ it shows no invitations.
 
 ## Settings › Organizations (step 3, STA-65)
 
-The tab is section id `organizations` in `web/src/app/(app)/settings/settings-sections.ts`,
+The tab is section id `organizations` in `web/src/app/(app)/settings/settings-extensions.ts`,
 open to every signed-in account (`audience: "all"`), at `settings?section=organizations`.
 Settings → Task orgs (`task-orgs`, `okf/architectures/task-orgs.md`) is a separate tab, and
 the old alias that sent `?section=organizations` there is gone.

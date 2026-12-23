@@ -350,3 +350,24 @@ describe("SettingsSurface", () => {
     void rejectCoreBodyOverride;
   });
 });
+
+it("omits documentation links for absent Settings panels, including their nested controls", async () => {
+  vi.resetModules();
+  vi.doMock("./settings-extensions", () => ({ EXTRA_SETTINGS_SECTIONS: [] }));
+  try {
+    const { DOCS_TARGETS, docsTargetAccessible } = await import("@/lib/docs-targets");
+    const keys = DOCS_TARGETS.map((target) => target.key);
+    for (const key of [
+      "settings-organizations", "settings-organizations-create", "settings-organizations-invitations",
+      "settings-organizations-members", "settings-charges", "settings-charges-balance",
+      "settings-people", "settings-compute-usage",
+    ]) {
+      expect(keys).not.toContain(key);
+      expect(docsTargetAccessible(key, { isOwner: true })).toBe(false);
+    }
+    expect(keys).toEqual(expect.arrayContaining(["settings", "settings-credentials-add", "settings-activity", "tasks"]));
+  } finally {
+    vi.doUnmock("./settings-extensions");
+    vi.resetModules();
+  }
+});

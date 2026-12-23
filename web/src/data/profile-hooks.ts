@@ -2,7 +2,7 @@ import { useEffect } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { peopleKeys } from "./people-hooks";
+import { peopleKeys } from "./people-keys";
 import { personNamesKeys } from "./person-names-hooks";
 import {
   fetchProfile,

@@ -84,13 +84,15 @@ it("makes Charges accessible from Settings to read-only accounts", () => {
 it("keeps unique core section ids and composes extra sections without changing public defaults", /** Verify core uniqueness, extra section lookup, href round-trip, and public absence. */ () => {
   const coreIds = CORE_SETTINGS_SECTIONS.map(/** Extract section id. */ (section) => section.id);
   expect(new Set(coreIds).size).toBe(coreIds.length);
-  expect(SETTINGS_SECTIONS.slice(0, CORE_SETTINGS_SECTIONS.length)).toEqual(CORE_SETTINGS_SECTIONS);
+  const core = new Set<string>(coreIds);
+  expect(SETTINGS_SECTIONS.filter(/** Keep core tabs in display order. */ (section) => core.has(section.id))).toEqual(CORE_SETTINGS_SECTIONS);
   expect(settingsSectionFrom("private-probe")).toBe("credentials");
 
   const composed = composeSettingsSections([
     { id: "private-probe", label: "Private probe", audience: "owner" },
     { id: "billing&plan#1", label: "Billing & Plan", audience: "owner" },
   ] as const);
+  expect(composed.slice(0, CORE_SETTINGS_SECTIONS.length)).toEqual(CORE_SETTINGS_SECTIONS);
   expect(settingsSectionFrom("private-probe", composed)).toBe("private-probe");
   expect(settingsSectionHref("private-probe")).toBe("/settings?section=private-probe");
   const encodedHref = settingsSectionHref("billing&plan#1");
@@ -110,4 +112,24 @@ it("keeps unique core section ids and composes extra sections without changing p
     { id: "custom-dup", label: "Second", audience: "owner" },
   ];
   expect(() => composeSettingsSections(widenedExtraDuplicate)).toThrow("Duplicate settings section id: custom-dup");
+});
+
+it("places extensions before a core tab in registration order and appends unpositioned tabs", () => {
+  const sections = composeSettingsSections([
+    { id: "first", label: "First", audience: "all", before: "activity" },
+    { id: "last", label: "Last", audience: "all" },
+    { id: "second", label: "Second", audience: "owner", before: "activity" },
+  ]);
+  expect(sections.slice(-4).map((section) => section.id)).toEqual(["first", "second", "activity", "last"]);
+});
+
+it("keeps the complete Settings order while core works without the four optional panels", () => {
+  expect(SETTINGS_SECTIONS.map((section) => section.id)).toEqual([
+    "profile", "credentials", "api-keys", "repositories", "organizations", "charges",
+    "task-orgs", "dataset-imports", "failed-runs", "plugins", "people", "compute-usage", "activity",
+  ]);
+  expect(composeSettingsSections([]).map((section) => section.id)).toEqual([
+    "profile", "credentials", "api-keys", "repositories", "task-orgs",
+    "dataset-imports", "failed-runs", "plugins", "activity",
+  ]);
 });

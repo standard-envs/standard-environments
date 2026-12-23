@@ -8,6 +8,7 @@ export interface SettingsSectionMeta {
   readonly id: string;
   readonly label: string;
   readonly audience: SettingsAudience;
+  readonly before?: CoreSettingsSection;
 }
 
 /** Public core settings sections, one row each. Server-safe: `page.tsx` reads it too. */
@@ -16,31 +17,29 @@ export const CORE_SETTINGS_SECTIONS = [
   { id: "credentials", label: "Credentials", audience: "all" },
   { id: "api-keys", label: "API keys", audience: "all" },
   { id: "repositories", label: "Repositories", audience: "all" },
-  { id: "organizations", label: "Organizations", audience: "all" },
-  { id: "charges", label: "Charges", audience: "all" },
   { id: "task-orgs", label: "Task orgs", audience: "write" },
   { id: "dataset-imports", label: "Dataset imports", audience: "admin" },
   { id: "failed-runs", label: "Failed runs", audience: "admin" },
   { id: "plugins", label: "Plugins", audience: "all" },
-  { id: "people", label: "People", audience: "owner" },
-  { id: "compute-usage", label: "Compute usage", audience: "owner" },
   { id: "activity", label: "Activity", audience: "owner" },
 ] as const satisfies readonly SettingsSectionMeta[];
 
 export type CoreSettingsSection = (typeof CORE_SETTINGS_SECTIONS)[number]["id"];
 
-/** Append private settings section metadata after core sections, throwing on any duplicate id. */
+/** Insert extensions before their named core tab or append them in registration order. */
 export function composeSettingsSections<const Extra extends readonly SettingsSectionMeta[]>(
   extra: Extra,
 ): readonly ((typeof CORE_SETTINGS_SECTIONS)[number] | Extra[number])[] {
-  const seen = new Set<string>(CORE_SETTINGS_SECTIONS.map(/** Extract core section id. */ (section) => section.id));
+  const sections: ((typeof CORE_SETTINGS_SECTIONS)[number] | Extra[number])[] = [...CORE_SETTINGS_SECTIONS];
   for (const section of extra) {
-    if (seen.has(section.id)) {
+    if (sections.some(/** Check both core and earlier extensions. */ (tab) => tab.id === section.id)) {
       throw new Error(`Duplicate settings section id: ${section.id}`);
     }
-    seen.add(section.id);
+    const index = sections.findIndex(/** Locate the core tab after this extension. */ (tab) => tab.id === section.before);
+    if (index < 0) sections.push(section);
+    else sections.splice(index, 0, section);
   }
-  return [...CORE_SETTINGS_SECTIONS, ...extra];
+  return sections;
 }
 
 /** The active build's settings sections, composed from core and build-time extensions. */

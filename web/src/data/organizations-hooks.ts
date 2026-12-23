@@ -40,7 +40,7 @@ export const billingOrganizationKeys = {
 };
 
 /** The pending-write key for one account's organization list. */
-const listKey = (userId: string) => `billing-organizations:${userId}`;
+export const listKey = (userId: string) => `billing-organizations:${userId}`;
 /** The pending-write key for one organization's members and invitations. */
 const membersKey = (organizationId: string) => `billing-members:${organizationId}`;
 
