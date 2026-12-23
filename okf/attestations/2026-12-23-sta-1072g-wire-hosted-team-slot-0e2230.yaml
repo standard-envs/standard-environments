@@ -133,3 +133,10 @@
   status: pass
   method: "Read the Hosted team operator section and the first paragraph of Hosted team sizing against operator_exec._create, runner.run_phase, runner.hosted_team_image and GcpBatchRunner.submit after the rebase onto 325fce77e. Other sections and any live deployment not verified."
   details: "Join the judge CLI pins with the contract and regrade inputs, say a regrade stages verifier images, and say a fresh submission is refused only with no installed operator."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/sta-1072g"
+  at: "2026-12-23T13:20:02.002256Z"
+  kind: reread
+  status: pass
+  method: "Read the whole body against this PR's change to gcp_batch_runner.py: submit places no grader phase when graded_in_place, _operator_payload, and _submit_grading_only for a regrade. The Phase 1 and 2 image, artifact and attestation-header sentences were not re-checked against code."
+  details: "Adds hosted team trials to the runs that grade on the agent VM; the two-VM rule for ordinary tasks is unchanged."
