@@ -3,7 +3,6 @@
 import re
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
-from itertools import islice
 from typing import Any
 
 from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY
@@ -360,6 +359,8 @@ _SHELL_COMMAND = re.compile(
     rf"((?:{_SHELL_GAP}|{_WORD_PIECE}++[ \t]*+)*+)(?:&&|\|\|?|[;\n]++|\Z)", re.X
 )
 _SHELL_WORDS = re.compile(rf"{_SHELL_GAP}*+({_WORD_PIECE}++)?+", re.X)
+#: A word of one plain or one quoted piece, as most are.
+_ONE_PIECE = re.compile(r"""([^'"\\]++)|'([^']*+)'|"([^"\\]*+)\"""")
 #: A word in parts, so a long one is never held as a list of all its letters.
 _WORD_PARTS = re.compile(rf"{_WORD_PIECE}{{1,4096}}+", re.X)
 _QUOTED = re.compile(
@@ -378,8 +379,8 @@ _SED_PRINT = re.compile(
 
 def _unquoted(word: str) -> str:
     """One word of `command_words` without its quotes and escapes."""
-    if re.search(r"['\"\\]", word) is None:
-        return word
+    if (one := _ONE_PIECE.fullmatch(word)) is not None:
+        return one[1] or one[2] or one[3] or ""
 
     def double(match: re.Match[str]) -> str:
         """Inside double quotes a backslash goes only before one of these four."""
@@ -499,8 +500,8 @@ CODE_MODE_MCP = {"codex": "exec"}
 SKILL_FILE = re.compile(r"(?<![\w.-])skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
 #: A variable that begins a path, as in `cat "$HOME/skills/pdf/SKILL.md"`.
 _PATH_VARIABLE = re.compile(r"(?<![^\s\"<])\$(?:\w++|\{\w++\})/")
-#: Output sent to /dev/null or to another descriptor, which writes no file.
-_HARMLESS_REDIRECT = re.compile(r"(?<!\d)\d*>>?\s*(?:/dev/null(?![^\s;&|)])|&\s*\d+)")
+#: Line numbers a code-mode script fills in: `${a}` is JavaScript in these quotes.
+_FILLED_RANGE = re.compile(r"(?<=sed -n ')\$\{\w++\},\$\{\w++\}p(?=')")
 #: Standard output sent to /dev/null (`>`, `1>`, `&>`), so nothing reaches the agent.
 _DISCARDED_STDOUT = re.compile(r"(?:^|[\s;&|])(?:1?>|&>)\s*/dev/null")
 #: Harnesses that load a skill by reading its SKILL.md through the shell.
@@ -539,19 +540,8 @@ def reads_skill_file(line: str) -> bool:
     SKILL.md in it is loaded rather than listed, searched or written."""
     if _DISCARDED_STDOUT.search(line):
         return False
-    line = _PATH_VARIABLE.sub("/", line)
-    if shell_class(line) == "read":
-        return True
-    # Any other lone `sed -n` counts as before STA-1239: no `-i`, and none of these even
-    # inside quotes, so `sed -n 'w out; q'` loads nothing.
-    bare = _HARMLESS_REDIRECT.sub("", line)
-    if re.search(r"[;&|\n>`]|\$\(|<\(", bare) or shell_program(line) != "sed":
-        return False
-    words, *more = [*islice(command_words(line), 2)] or [None]
-    if words is None or more:
-        return False
-    flags = [_unquoted(word) for word in words if _FLAG_WORD.match(word)]
-    return "-n" in flags and not any(f.startswith(("-i", "--in-place")) for f in flags)
+    line = _FILLED_RANGE.sub("1,2p", _PATH_VARIABLE.sub("/", line))
+    return shell_class(line) == "read"
 
 
 def reports_mcp_servers(harness: str | None, tools: Mapping[str, Any]) -> bool:

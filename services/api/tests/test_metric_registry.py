@@ -960,8 +960,8 @@ def test_a_line_that_only_reads_is_not_mistaken_for_a_write(command, expected):
 @pytest.mark.parametrize(
     ("command", "loaded"),
     [
-        ("sed -n -e '1,20p' {}", True),
-        ("sed -n --expression='1,20p' {}", True),
+        ("sed -n -e '1,20p' {}", False),
+        ("sed -n --expression='1,20p' {}", False),
         ("/usr/bin/sed -n '1,20p' {}", True),
         ("sed -n '/needle/p' {}", True),
         ("sed --quiet 1,20p {}", True),
@@ -974,27 +974,30 @@ def test_a_line_that_only_reads_is_not_mistaken_for_a_write(command, expected):
         ("sed -n -e 1p -i {}", False),
         ("sed -n 'w out; q' {}", False),
         ("sed -n 'w out\nq' {}", False),
-        ("sed -n 1p -e 2p {}", True),
+        ("sed -n 1p -e 2p {}", False),
         ("sed -n '1!p' {}", True),
         ("sed -n '1, 20p' {}", True),
-        ("sed --posix -n '/needle/Ip' {}", True),
+        ("sed --posix -n '/needle/Ip' {}", False),
         ("sed -n 'w {}&&q' a.py", False),
         ("sed -n 'w {}||q' a.py", False),
         ("sed -n 'w {}&q' a.py", False),
         ("sed -n 'w {}>q' a.py", False),
         ("sed -n 'w {}`q' a.py", False),
-        ("sed -n -e 1p {} 2>&1", True),
+        ("sed -n 1p {} 2>&1", True),
+        ("sed -n 'w /tmp/copy' {}", False),
+        ("env -u PAGER sed -n '1p' {}", False),
+        ("time -o out sed -n 1p {}", False),
         ("env PAGER= cat {}", True),
         ("time cat {}", True),
         ("env -u PAGER cat {}", False),
-        ("sed -n -e 1p {} && rm x", False),
-        ("sed -n -e 1p {} `rm x`", False),
+        ("sed -n 1p {} && rm x", False),
+        ("sed -n 1p {} `rm x`", False),
         ("cat a.md {}\r\n", True),
     ],
 )
 def test_a_skill_load_counts_however_the_read_is_spelled(command, loaded):
-    """Every spelling that prints the file loads the skill; a script that only writes,
-    `source` and `-i` do not."""
+    """A line that Tool mix calls a read loads the skill; a `sed` it calls a run does
+    not, whatever its script prints."""
     line = command.format("skills/pdf/SKILL.md")
     trace = _steps_trace("codex", _call("exec_command", {"cmd": line}))
     assert trace["skills"] == ({"pdf": 1} if loaded else {})
@@ -1445,6 +1448,25 @@ def test_a_skill_loads_through_a_variable_that_begins_its_path(command, loaded):
     trace = _steps_trace("codex", _call("exec_command", {"cmd": line}))
     assert trace["skills"] == ({"pdf": 1} if loaded else {})
     assert shell_class(line) is None
+
+
+@pytest.mark.parametrize(
+    ("script", "loaded"),
+    [
+        ("'${a},${b}p'", True),
+        ("'${a},${b}w out'", False),
+        ("'${a}p'", False),
+        ('"${a},${b}p"', False),
+        ("''${a},${b}p''", False),
+        ("' '${a},${b}p' '", False),
+    ],
+)
+def test_a_skill_read_in_ranges_a_script_fills_in_loads_it(script, loaded):
+    """A Codex script read a SKILL.md in parts, with JavaScript line numbers."""
+    cmd = f"sed -n {script} /root/.codex/skills/pdf/SKILL.md"
+    code = f"await tools.exec_command({{cmd:`{cmd}`}});"
+    trace = _steps_trace("codex", _call("exec", {"input": code}))
+    assert trace["skills"] == ({"pdf": 1} if loaded else {})
 
 
 def test_a_glob_over_skill_files_names_no_skill():

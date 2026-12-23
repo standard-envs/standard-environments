@@ -2064,9 +2064,13 @@ to drop. Each one's source is a data row, so the next harness is a row:
   its MCP naming),
   from a harness's MCP tool names (`MCP_TOOL_NAMES`: Claude Code, Hermes and Codex
   `mcp__server__tool`, Goose, Grok Build and Cline `server__tool`), or from a shell line that prints
-  `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or one
-  lone `sed` with a `-n`, no `-i` and no `;`, `|`, `&`, newline, backtick, `$(` or `>` even inside quotes, a redirect to /dev/null or another descriptor aside, whatever its script; listing, searching, writing, staging or moving the file is not a load; since version 10 neither is a read behind a launcher's option, `env -u PAGER cat`, in parentheses, or beside any other variable; a variable that begins an argument's path, `cat $HOME/…`, is read as `/` here, so that is still a load, but one after `=`, `HOME=$HOME/… cat x`, is not). Skill metrics stay unknown for a harness that is
-  neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
+  `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a line
+  Tool mix calls a read, such as `cat`, `head` or `sed -n '1,200p' FILE`). Two things are read more kindly here than
+  in Tool mix: a variable that begins an argument's path, `cat $HOME/…`, and the line numbers a code-mode script fills
+  in, `sed -n '${a},${b}p' FILE`. Listing, searching, writing, staging or moving the file is not a load. Since version
+  10 neither is any other `sed` (`-n -e 1,20p`, `--posix`, `s/a/b/p`, a script that writes), a read behind a launcher's
+  option (`env -u PAGER cat`), in parentheses or beside any other variable, `HOME=$HOME/… cat x` included.
+  Skill metrics stay unknown for a harness that is neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
   name longer than the key limit is shortened (`label_key`) and never refuses the
   projection.
 - **`tool_errors`.** Counted from each harness's result flag (`RESULT_ERROR_FIELDS`:

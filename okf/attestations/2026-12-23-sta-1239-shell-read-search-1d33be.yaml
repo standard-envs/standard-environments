@@ -110,3 +110,10 @@
   status: pass
   method: "Read the shell-class paragraphs and the skills bullet after editing them, against _WORD_PIECE, _SHELL_GAP, command_words, shell_class, _PATH_VARIABLE and reads_skill_file in trace_tool_metrics.py. The rest was not read again."
   details: "The reader takes one command at a time; a variable after an equals sign loads no skill."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T18:49:09.050748Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraphs and the skills bullet after editing them, against reads_skill_file, _PATH_VARIABLE, _FILLED_RANGE, shell_class and _sed_prints_only in trace_tool_metrics.py. The rest was not read again."
+  details: "A skill loads only when Tool mix calls the line a read; the separate rule for a lone sed is gone."
