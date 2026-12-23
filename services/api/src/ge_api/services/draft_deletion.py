@@ -392,7 +392,7 @@ async def _keep_runs_private(session: AsyncSession, draft_id: UUID) -> None:
         .options(load_only(JobSubmission.task_id, JobSubmission.harbor_job_config))
         .where(JobSubmission.job_id.in_(regrade_lineage(_bound_jobs(draft_id))))
         .order_by(JobSubmission.job_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     ):
         # A lone draft has no task to open its runs through once the binding goes.
@@ -405,7 +405,7 @@ async def _keep_runs_private(session: AsyncSession, draft_id: UUID) -> None:
             .options(load_only(Trial.owner_only))
             .where(Trial.job_id == sa.any_(uuid_array(jobs)))
             .order_by(Trial.trial_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
         ):
             trial.owner_only = True
     await session.flush()
