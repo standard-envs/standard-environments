@@ -1187,3 +1187,18 @@ changes only the `harbor` and `harbor-rewardkit` revisions.
   `scripts/harbor_patch_trailers.toml` needs no row for it.
 - Not verified: the two benchmark references on the pinned commit itself, a Batch trial, and any
   provider other than local Docker.
+
+## 2026-12-23 pin move for files changing during collection
+
+The pin moves from `a97c9a32` to `224266b20bc8e458f35bd9a278895037fd16adab`
+(`patched/v0.28.0`, harbor-patches#149). A folder changing while GNU tar packed it
+could fail a trial during collection.
+
+- Docker streaming, Boxd, Snowflake and Superserve accept exit 1 only when every
+  diagnostic is GNU tar's `file changed as we read it` warning, and log that the
+  archive may be incomplete. Other pack errors remain failures.
+- Extraction still checks the archive; draining the gzip stream also exposes a
+  truncated trailer or a bad CRC. The fork includes regression tests for the
+  warning, other errors and invalid gzip trailers.
+- The squash merge has no `Patch`, `Why` or `Proof` trailers; its row in
+  `scripts/harbor_patch_trailers.toml` records them for the pin tool.

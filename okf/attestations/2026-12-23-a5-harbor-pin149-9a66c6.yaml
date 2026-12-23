@@ -1,0 +1,21 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "codex/a5-harbor-pin149"
+  at: "2026-12-23T10:06:36.067549Z"
+  kind: reread
+  status: pass
+  method: "Read the current pin paragraph against the updated ge-core and ge-criteria requirements and lockfile; other sections were not reread."
+  details: "Current pin advances to 224266b2."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "codex/a5-harbor-pin149"
+  at: "2026-12-23T10:06:55.483696Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin section against the fork commit diff, tar_pack_succeeded, extract_dir and the trailer registry; older sections were not reread and fork tests were not rerun."
+  details: "Record the collector warning and gzip trailer behavior."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/a5-harbor-pin149"
+  at: "2026-12-23T10:07:07.423209Z"
+  kind: reread
+  status: pass
+  method: "Read the Harbor pin paragraph against the updated requirement and fork collector diff; other sections were not reread."
+  details: "Record the 224266b2 pin."

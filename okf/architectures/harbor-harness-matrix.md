@@ -521,8 +521,9 @@ GE pinned Harbor 0.28.0 at fork commit `6d793796` (`patched/v0.28.0`, harbor-pat
 STA-377; GE's port is STA-378), moved to `463b2365` (`harbor-patches#127`,
 `F-agent-install-drift`) and `41ce858c` (`harbor-patches#128`–`#134`, `F-agent-token-gap` / `STA-521`),
 `1bf9a50b` (`harbor-patches#135`, muse-code on tasks with skills and an allowlist),
-`5dc6e129` (`harbor-patches#136`–`#146`; codex and opencode take Node from nvm alone on glibc), and now pins
-`a97c9a3266c7759d4a9baa78c9ff720f04d49f55` (`harbor-patches#148`; a folder artifact keeps its own relative symlinks). [Harbor fork pin history](harbor-fork-pin-history.md)
+`5dc6e129` (`harbor-patches#136`–`#146`; codex and opencode take Node from nvm alone on glibc),
+`a97c9a32` (`harbor-patches#148`; a folder artifact keeps its own relative symlinks), and now pins
+`224266b20bc8e458f35bd9a278895037fd16adab` (`harbor-patches#149`; a changing file does not fail collection on the accepted tar warning). [Harbor fork pin history](harbor-fork-pin-history.md)
 holds the error-policy, environment, install-drift, and token-reporting changes (`aider` and
 `mcode` now emit ATIF `trajectory.json` and `AgentContext` usage; `swe-agent`, `hermes`, `vibe`,
 and `openclaw` populate token/cache metrics from `model_stats`, session totals, unified stores,
