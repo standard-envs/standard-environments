@@ -111,10 +111,13 @@ and trace-to-skill without slowing the single-process API.
    `se workflow connect` calls `GET /workflows/{workflow_id}` with the workflow key
    at the address saved by `se auth`. A failed check preserves the previous connection.
    Success prints the workflow name, ID and address. `status` also shows that address.
-   The project config file holds
-   only the workflow id (safe to commit); the key stays in the user's `se` config folder
-   and the server URL comes only from their `se` login so a cloned repo cannot redirect
-   traces. Hooks detach immediately, coalesce changes within a second, and run no
+   The project config file holds only the workflow ID. A nonempty `SE_WORKFLOW_ID`
+   overrides it. Each CLI can also supply a default ID and seat from
+   `standardenvs.json` in its user folder (STA-1272). A file key travels only to
+   its own API address for its own workflow. Saved keys still use the login
+   address. If a file names a different address, the client withholds the saved key.
+   A project cannot set either address or key.
+   Hooks detach immediately, coalesce changes within a second, and run no
    background daemon or polling loop. A Claude Code reply with tool calls goes out once
    its `PostToolBatch` hook has listed those calls and the session file has their results;
    no line in that file marks a reply's last call. Claude Code ships first through its
@@ -129,6 +132,9 @@ and trace-to-skill without slowing the single-process API.
    trusts the project folder, masked tool results are kept privately on disk until
    joined by `toolUseId` and confirmed by the server, and `SE_WORKFLOW_` terminal
    variables apply.
+   Setting `enabled` to false pauses that CLI across projects. Hooks can miss
+   both edits of a pause and resume, so the client drops unsent work through
+   the file's change time on any edit. Removing it restores ordinary lookup.
    The client keeps per-project off periods in private user state. It excludes
    lead and subagent messages written while off, including their tool results.
    Once tracing is off at any point of a Claude Code or Codex turn, nothing more

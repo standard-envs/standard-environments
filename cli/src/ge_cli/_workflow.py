@@ -35,13 +35,46 @@ def _check_platform() -> None:
         raise typer.Exit(1) from exc
 
 
-def _connection() -> tuple[Path, str]:
-    """Read the project workflow ID and its project directory."""
+def _connections(
+    cli: str | None, *, errors: dict[str, str] | None = None
+) -> list[state.Connection]:
+    """Collect independent CLI errors for status and stop at the first for done."""
+    if cli is not None and cli not in WORKFLOW_CLIS:
+        raise _push.PushRefused(f"Choose --cli from {', '.join(WORKFLOW_CLIS)}")
+    connections = []
+    uses_project = False
+    for name, row in WORKFLOW_CLIS.items():
+        if cli is not None and name != cli:
+            continue
+        try:
+            file = state.Settings.read(row)
+            if file.changed is None:
+                uses_project = True
+            else:
+                connections.append(_connection(file))
+        except (OSError, _push.PushRefused) as exc:
+            if errors is None:
+                raise _push.PushRefused(str(exc)) from exc
+            errors[name] = str(exc)
+    if uses_project:
+        # Include the shared project once when any selected CLI falls back to it.
+        try:
+            connections.insert(0, _connection())
+        except _push.PushRefused:
+            if not connections and not errors:
+                raise
+    return connections
+
+
+def _connection(file: state.Settings | None = None) -> state.Connection:
+    """Resolve the workflow without exposing malformed configuration values."""
     try:
-        return state.connection(Path.cwd())
+        return state.connection(Path.cwd(), file)
     except (state.WorkflowConfigLink, state.WorkflowUnsupportedPlatform) as exc:
         raise _push.PushRefused(str(exc)) from exc
     except (OSError, ValueError, KeyError, TypeError) as exc:
+        if file:
+            raise _push.PushRefused("Missing or invalid workflow_id") from exc
         raise _push.PushRefused("no workflow connected in this project") from exc
 
 
@@ -63,7 +96,7 @@ def _workflow_endpoint(workflow_id: str) -> tuple[str, str]:
         raise _push.PushRefused(
             f"Sign in first with `{COMMAND} auth --url https://<site>/api/ge`."
         ) from exc
-    return state.workflow_url(login.url, workflow_id), state.display_address(login.url)
+    return state.workflow_url(login.url, workflow_id), login.url.rstrip("/")
 
 
 def _display_name(name: str) -> str:
@@ -125,17 +158,60 @@ def _replace_settings(path: Path, content: str) -> None:
     state.replace_file(path, content, mode=mode)
 
 
+def _save_project(
+    project: Path, path: Path, key_path: Path, key: str, workflow_id: str
+) -> None:
+    """Save a project connection and close its private interval."""
+    with state.tracing_switch(project, off=False):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
+        try:
+            flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(path.name, flags, 0o666, dir_fd=dir_fd)
+        finally:
+            os.close(dir_fd)
+        with os.fdopen(fd, "w") as handle:
+            _private_write(key_path, key)
+            handle.seek(0)
+            handle.truncate()
+            json.dump({"workflow_id": workflow_id}, handle)
+            handle.write("\n")
+
+
+def _checked_settings(
+    name: str, key: str, workflow_id: str, base_url: str
+) -> state.Settings:
+    """Read the current defaults and refuse to reassign an inline key."""
+    file = state.Settings.read(WORKFLOW_CLIS[name])
+    if file.key and (
+        file.key != key
+        or file.data.get("workflow_id") != workflow_id
+        or file.data.get("api_url", "").rstrip("/") != base_url
+    ):
+        raise _push.PushRefused(
+            f"Remove or update api_key privately in {file.path} first"
+        )
+    return file
+
+
 @app.command()
 def connect(
     workflow_id: str,
     key_stdin: bool = typer.Option(
         False, "--key-stdin", help="Read the key from stdin."
     ),
+    all_projects: Annotated[
+        bool,
+        typer.Option(
+            "--all-projects",
+            help="Set the default for each selected CLI across projects.",
+        ),
+    ] = False,
     cli: Annotated[
         list[str] | None,
         typer.Option(
-            help="Also add the hooks to this CLI's own settings: "
-            f"{', '.join(_INSTALLERS)}."
+            help=f"Select from {', '.join(WORKFLOW_CLIS)} with --all-projects. "
+            f"Install hooks for {', '.join(_INSTALLERS)}."
         ),
     ] = None,
 ) -> None:
@@ -145,12 +221,16 @@ def connect(
     except ValueError as exc:
         raise typer.BadParameter("give a workflow UUID") from exc
     chosen = list(dict.fromkeys(cli or []))
-    if unknown := [name for name in chosen if name not in _INSTALLERS]:
+    allowed = WORKFLOW_CLIS if all_projects else _INSTALLERS
+    if all_projects and not chosen:
+        raise typer.BadParameter("--all-projects requires --cli")
+    if unknown := [name for name in chosen if name not in allowed]:
         raise typer.BadParameter(
-            f"--cli {unknown[0]}: choose from {', '.join(_INSTALLERS)}"
+            f"--cli {unknown[0]}: choose from {', '.join(allowed)}"
         )
     try:
-        url, address = _workflow_endpoint(workflow_id)
+        url, base_url = _workflow_endpoint(workflow_id)
+        address = state.display_address(base_url)
     except _push.PushRefused as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
@@ -164,43 +244,50 @@ def connect(
     project = state.project_root(Path.cwd())
     path = project / ".se" / "workflow.json"
     try:
-        # Check every settings file before changing anything.
-        for name in chosen:
+        # Read every settings file before changing anything.
+        installers = [name for name in chosen if name in _INSTALLERS]
+        for name in installers:
             _INSTALLERS[name]()
-        for relative in (".se", ".se/workflow.json"):
+        if all_projects:
+            for name in chosen:
+                _checked_settings(name, key, workflow_id, base_url)
+        for relative in () if all_projects else (".se", ".se/workflow.json"):
             if linked_path(project, relative):
                 raise _push.PushRefused(f"{project / relative} is a symlink")
         key_path = state.key_path(workflow_id)
         if key_path.is_symlink():
             raise _push.PushRefused(f"{key_path} is a symlink")
         workflow_name = _verify_workflow(url, address, workflow_id, key)
-        with state.tracing_switch(project, off=False):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
-            try:
-                flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-                fd = os.open(path.name, flags, 0o666, dir_fd=dir_fd)
-            finally:
-                os.close(dir_fd)
-            with os.fdopen(fd, "w") as handle:
-                _private_write(key_path, key)
-                handle.seek(0)
-                handle.truncate()
-                json.dump({"workflow_id": workflow_id}, handle)
-                handle.write("\n")
+        if all_projects:
+            # Recheck every file after verification before saving the key.
+            for name in chosen:
+                _checked_settings(name, key, workflow_id, base_url)
+            _private_write(key_path, key)
+            # Review #4417 (5039259660), not built: every file is checked before the
+            # first write; a write error exits 1 naming the failed path and rerunning
+            # writes the same values, so no rollback is needed.
+            for name in chosen:
+                file = _checked_settings(name, key, workflow_id, base_url)
+                data = file.data.copy()
+                data.setdefault("agent_id", name)
+                data.update(enabled=True, workflow_id=workflow_id, api_url=base_url)
+                if data != file.data or file.readable:
+                    state.write_state(file.path, data)
+        else:
+            _save_project(project, path, key_path, key, workflow_id)
     except (_push.PushRefused, OSError, ValueError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Connected workflow {workflow_name} ({workflow_id}) at {address}")
     # Hooks go last, so a connection that fails never leaves them behind. The file is
     # read again here, as the user can edit it while the server answers.
-    for name in chosen:
+    for name in installers:
         try:
             _replace_settings(*_INSTALLERS[name]())
         except (OSError, ValueError) as exc:
+            saved = "defaults saved" if all_projects else "the project is connected"
             typer.secho(
-                f"error: the project is connected, but the {name} hooks were not "
-                f"added: {exc}",
+                f"error: {saved}, but the {name} hooks were not added: {exc}",
                 fg=typer.colors.RED,
                 err=True,
             )
@@ -212,41 +299,84 @@ def connect(
 def off() -> None:
     """Stop sending from this project. Work done while it is off is never sent."""
     try:
-        project, _ = _connection()
+        project = state.project_for(state.project_config(Path.cwd()))
         with state.tracing_switch(project, off=True):
             pass
-    except (_push.PushRefused, OSError) as exc:
+    except (state.WorkflowConfigLink, OSError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo("Workflow tracing is off for this project")
 
 
 @app.command()
-def status() -> None:
-    """Show this project's connected workflow and its latest upload state."""
+def status(cli: str | None = None) -> None:
+    """Show the source of each setting and the latest upload state."""
+    errors: dict[str, str] = {}
     try:
-        project, workflow_id = _connection()
+        for connection in _connections(cli, errors=errors):
+            try:
+                _status(connection, cli=cli)
+            except _push.PushRefused as exc:
+                if not connection.settings:
+                    raise
+                errors[connection.settings.cli] = str(exc)
+        for name, message in errors.items():
+            typer.secho(f"CLI: {name}\nerror: {message}", fg=typer.colors.RED, err=True)
+        if errors:
+            raise typer.Exit(1)
     except _push.PushRefused as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
-    typer.echo(f"Workflow: {workflow_id}")
-    try:
-        address = state.display_address(_push.load_login().url)
-    except _push.PushRefused:
+
+
+def _status(connection: state.Connection, *, cli: str | None = None) -> None:
+    """Report the resolved settings without printing any key."""
+    project, workflow_id, source, file = connection
+    auth = connection.credentials()
+    filename = str(file.path) if file else ""
+    if file:
+        typer.echo(f"CLI: {file.cli}")
+    address = state.display_address(auth.address)
+    if not auth.signed_in and not auth.inline:
         address = "not signed in"
-    typer.echo(f"Address: {address}")
-    try:
-        key = state.key_path(workflow_id).read_text().strip()
-    except OSError:
-        key = ""
-    periods = state.off_periods(project)
+    seat = file.seat if file else os.environ.get("SE_WORKFLOW_SEAT")
+    seat_source = "SE_WORKFLOW_SEAT" if os.environ.get("SE_WORKFLOW_SEAT") else filename
+    periods = file.periods(project) if file else state.off_periods(project)
     sending = "off" if periods.off else "on"
-    if not key:
-        sending = "off (no key)"
-    typer.echo(f"Sending: {sending}")
+    try:
+        connection.endpoint(auth)
+    except _push.PushRefused as exc:
+        sending = f"off ({exc})"
+    typer.echo(auth.redact(f"Workflow: {workflow_id} ({source})"))
+    typer.echo(
+        auth.redact(f"Address: {address} ({filename if auth.inline else 'se auth'})")
+    )
+    key_source = (
+        filename if auth.inline else "saved by connect" if auth.key else "missing"
+    )
+    typer.echo(auth.redact(f"Key: {key_source}"))
+    typer.echo(auth.redact(f"Seat: {seat} ({seat_source})" if seat else "Seat: unset"))
+    if file:
+        typer.echo(
+            auth.redact(
+                f'Set "enabled": false in {filename} to stop this CLI everywhere.'
+            )
+        )
+        if file.key and file.readable:
+            typer.secho(
+                "Warning: others can read api_key. Use chmod 600 on this file.",
+                fg=typer.colors.YELLOW,
+            )
+    origin = (
+        "se workflow off" if state.off_periods(project).off else filename or "default"
+    )
+    typer.echo(auth.redact(f"Sending: {sending} ({origin})"))
     if periods.damaged:
         typer.echo(state.HISTORY_REPAIR)
     rows = state.sessions(project, workflow_id)
+    selected_cli = file.cli if file else cli
+    if selected_cli:
+        rows = [row for row in rows if row[1].get("cli") == selected_cli]
     sent = max(
         rows, key=lambda row: str(row[1].get("last_sent_at") or ""), default=None
     )
@@ -261,10 +391,43 @@ def status() -> None:
     )
     if error:
         message = str(error[1]["last_error"].get("message") or "upload failed")
-        message = scrub(message.replace(key, "[redacted]")) if key else "upload failed"
+        message = scrub(auth.redact(message)) if auth.key else "upload failed"
         typer.echo(f"Last error: {message}")
     else:
         typer.echo("Last error: none")
+
+
+def _connection_target(
+    connection: state.Connection,
+) -> tuple[state.Credentials, str | None, str | None]:
+    """Resolve a connection's credentials and endpoint or its refusal text."""
+    auth = connection.credentials()
+    try:
+        return auth, connection.endpoint(auth), None
+    except _push.PushRefused as exc:
+        return auth, None, str(exc)
+
+
+def _single_connection(cli: str | None) -> tuple[state.Connection, state.Credentials]:
+    """Resolve one unambiguous connection for commands targeting a single endpoint."""
+    connections = _connections(cli)
+    if len(connections) == 1:
+        return connections[0], connections[0].credentials()
+    targets = [(item, *_connection_target(item)) for item in connections]
+    if any(error is None for _, _, _, error in targets):
+        targets = [
+            entry
+            for entry in targets
+            if entry[0].settings is not None or entry[3] is None
+        ]
+    connection, auth, url, error = targets[0]
+    if any(
+        other.workflow != connection.workflow
+        or (other_auth.key, other_url, other_error) != (auth.key, url, error)
+        for other, other_auth, other_url, other_error in targets[1:]
+    ):
+        raise _push.PushRefused("Choose --cli to select the workflow connection")
+    return connection, auth
 
 
 @app.command()
@@ -273,16 +436,16 @@ def pull(
     root: Annotated[
         Path, typer.Option(help="Directory to receive the saved run.")
     ] = Path("."),
+    cli: str | None = None,
 ) -> None:
     """Download a finished run into its lane and dated folder."""
     from ge_cli._workflow_pull import pull_run
 
     try:
-        _, workflow_id = _connection()
+        connection, auth = _single_connection(cli)
         run_id = str(UUID(run_id))
-        url, _ = _workflow_endpoint(workflow_id)
-        key = state.key_path(workflow_id).read_text().strip()
-        destination = pull_run(f"{url}/runs/{run_id}/files", key, root)
+        url = connection.endpoint(auth)
+        destination = pull_run(f"{url}/runs/{run_id}/files", auth.key, root)
     except (ValueError, OSError, httpx.HTTPError, httpx.InvalidURL) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
@@ -290,11 +453,14 @@ def pull(
 
 
 @app.command()
-def done() -> None:
+def done(cli: str | None = None) -> None:
     """End the named run, or this project's most recently sent run."""
     try:
-        project, workflow_id = _connection()
+        connection, auth = _single_connection(cli)
+        project, workflow_id = connection.project, connection.workflow
         rows = state.sessions(project, workflow_id)
+        if cli is not None:
+            rows = [row for row in rows if row[1].get("cli") == cli]
         sent = [row for row in rows if row[1].get("last_sent_at") and row[1].get("run")]
         latest = max(sent, key=lambda row: str(row[1]["last_sent_at"]), default=None)
         named_run = state.run_name()
@@ -307,12 +473,11 @@ def done() -> None:
         body = {"run": run}
         if lane:
             body["lane"] = lane
-        key = state.key_path(workflow_id).read_text().strip()
-        login = _push.load_login()
+        url = connection.endpoint(auth)
         with _push.client() as client:
             response = client.post(
-                f"{state.workflow_url(login.url, workflow_id)}/end",
-                headers=state.workflow_headers(key),
+                f"{url}/end",
+                headers=state.workflow_headers(auth.key),
                 json=body,
             )
         if response.status_code == 404:
@@ -325,15 +490,18 @@ def done() -> None:
             returned_run_id = UUID(response.json().get("run_id"))
         except (AttributeError, TypeError, ValueError):
             returned_run_id = None
-    except (_push.PushRefused, OSError, httpx.HTTPError, httpx.InvalidURL) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        typer.secho("error: could not send end", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from exc
+    except (_push.PushRefused, OSError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
-    typer.echo(f"Ended run {run}")
+    typer.echo(auth.redact(f"Ended run {run}"))
     if returned_run_id is not None:
-        typer.echo(
-            "Once the site has saved it, download it with: "
-            f"se workflow pull {returned_run_id}"
-        )
+        pull_cmd = f"se workflow pull {returned_run_id}"
+        if cli is not None:
+            pull_cmd = f"{pull_cmd} --cli {cli}"
+        typer.echo(f"Once the site has saved it, download it with: {pull_cmd}")
 
 
 @app.command()

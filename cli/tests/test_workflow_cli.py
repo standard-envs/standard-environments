@@ -14,6 +14,13 @@ PULLED_RUN_ID = "87654321-4321-4321-8321-876543210abc"
 API_URL = "https://example.test/api/ge"
 
 
+@pytest.fixture(autouse=True)
+def _agent_homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep workflow lookups inside the test's own CLI homes."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+
+
 def _stub_connect_api(
     monkeypatch,
     *,
@@ -628,11 +635,12 @@ def test_environment_workflow_overrides_project_and_off_still_wins(
     tmp_path, monkeypatch
 ):
     """The environment can connect worktrees without a project file."""
-    from ge_cli import _workflow_state
+    from ge_cli import _push, _workflow_state
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW_ID)
+    _push.save_login(_push.Login(url=API_URL, key="login-token"))
     key = _workflow_state.key_path(WORKFLOW_ID)
     key.parent.mkdir(parents=True)
     key.write_text("secret")

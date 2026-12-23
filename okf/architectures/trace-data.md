@@ -120,7 +120,7 @@ or tracing history. Success prints the workflow name, ID and address.
 Displayed addresses omit userinfo. The CLI replaces the submitted key in
 the name and turns nonprintable characters into spaces.
 
-Workflow requests append their path to the saved URL. A non-string value
+Workflow requests append their path to the selected API URL. A non-string value
 or a literal `?` or `#`, even at the end, makes that URL invalid. In this
 case `connect` refuses before prompting and `done` cannot send an end.
 If tracing is on and a workflow key is saved, the uploader records the error
@@ -128,7 +128,7 @@ when the next hook attempts an upload. `status` shows
 `invalid API address` and exits normally. Run `se auth --url https://<site>/api/ge`
 again to correct the address.
 
-The command stores the UUID in `.se/workflow.json` at the
+By default the command stores the UUID in `.se/workflow.json` at the
 Git root, or the current directory outside Git. It prompts for the workflow key
 and saves that key in the user's `se` config folder with owner-only permissions;
 `--key-stdin` reads it from standard input. `--cli codex`, `--cli antigravity`,
@@ -144,17 +144,47 @@ worker it starts. Python still reads `PYTHONUSERBASE` under `-E`: it says where
 command sets it to the folder Python used at `connect`.
 Connecting again from another installation updates our own entry in its place; only a
 command of exactly this shape counts as ours (`is_hook_command`).
-A nonempty `SE_WORKFLOW_ID` overrides
-the project file and must be a UUID.
-The project's file contains no key or server URL. A clone naming a workflow
-uses the key saved for that workflow unless tracing is off for the project.
+
+`--all-projects` requires at least one `--cli`. Each registry row supplies
+the home for `standardenvs.json`. Claude Code uses `CLAUDE_CONFIG_DIR` or
+`~/.claude`. Codex uses `CODEX_HOME` or `~/.codex`. Antigravity uses `~/.gemini/config`.
+Pi uses `PI_CODING_AGENT_DIR` or `~/.pi/agent`. Grok uses `GROK_HOME` or `~/.grok`,
+separate from its `hooks/standardenvs.json`. The command leaves the
+project and its switch alone, verifies the key, saves it privately and
+sets `enabled`, `api_url` and `workflow_id` in each selected file. It
+defaults `agent_id` to the CLI name and preserves existing fields. An existing
+inline key must agree with the submitted key, address and workflow.
+The command checks this before verification and reads the file again
+before writing to preserve unrelated fields edited during verification.
+The configured home can be linked. The file itself must be regular and unlinked.
+
+The first available ID wins and must be a UUID. Lookup checks nonempty
+`SE_WORKFLOW_ID`, the project file, then the CLI default. A project supplies
+only the ID. A clone naming a workflow uses the key saved for that workflow
+by default unless tracing is off for the project or CLI. Run `se workflow off`
+in the clone to stop sending. For a matching ID, the CLI file's optional
+`api_key` takes precedence and requires its own `api_url`. Otherwise the workflow's
+saved key uses the current login address, as before. If the file also names
+an address it must match, ignoring trailing slashes. The client sends nothing
+on mismatch. Both routes use the selected pair.
+`SE_WORKFLOW_SEAT` overrides `agent_id` for new sessions.
+
+`enabled: false` pauses this CLI across projects, including environment
+overrides. Project off intervals still apply. Because both edits can happen
+between hooks, the uploader discards unsent history through the file's ctime
+on each edit, including permission changes. It uses the existing reset and
+pending receipt recovery below. A missing file supplies no cutoff.
+The uploader rechecks the switch before posting each batch and end.
+
 Lookup walks from the current directory to the Git root. Outside Git it checks
 the current directory. Reads and writes refuse linked `.se` directories and
 workflow files.
 Workflow commands and connection lookup are refused where the platform cannot
 open relative to a directory fd; the fast hook still exits quietly.
 `se workflow off` starts a private interval in the user's config for that project.
-With a steady clock, repeating it keeps the first start. A successful
+It needs just the project folder, even if a CLI file is broken. In that case
+`status` reports the error by CLI, shows the other configurations and exits 1.
+With a steady clock, repeating `off` keeps the first start. A successful project
 `connect` closes the interval. The old plain `off` marker uses its modification
 time. New histories are replaced atomically. Unreadable or invalid histories
 disable uploads. `status` explains how to repair one with `se workflow off`
@@ -170,14 +200,17 @@ next hook for that lead after reconnect sends the end for an uploaded session
 unless a resume supersedes it.
 Without another hook, the owner can end the run on the page.
 
-`status` shows the saved API address or `not signed in` without a network request.
-It shows sending off during an open interval or if the user's workflow
-key is absent. It reads the connected workflow and its saved session
+`status` reports the sources of the workflow ID, API address, seat, key and
+sending state without printing keys or contacting the server. It warns about
+group or other read permission on a file with a key. Use `--cli` on `status`
+to select one CLI or on `done` and `pull` to disambiguate connections.
+It shows sending off during an open interval or when the endpoint cannot be
+used (no key, signed out, invalid address or address mismatch). It reads the connected workflow and its saved session
 batch and error state. `done` ends the run named
-by `SE_WORKFLOW_RUN`, or the most recently sent session's run for that project.
+by `SE_WORKFLOW_RUN`, or the most recently sent session's run for that project
+(filtered to `--cli` when specified).
 It sends `SE_WORKFLOW_LANE` when set, or the selected session's lane when
-ending that session's run. It sends the workflow key to the URL from `se auth`;
-a 404 means nothing to end.
+ending that session's run. A 404 means nothing to end.
 The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
 its original stdin and inherited environment, with `-PE` as above for every CLI, so a
 package reached only through `PYTHONPATH` sends nothing; that uploader owns
@@ -250,14 +283,14 @@ terminal that started it. So before the uploader is detached, `_entry.py` asks `
 the first caller that is not a shell, for each CLI in its `SHARED_SERVERS` table (`codex`
 and `antigravity`).
 It drops every `SE_WORKFLOW_` variable if that caller has no terminal, is the shared server
-or cannot be read, and the session is then its own run in the project file's workflow. A
+or cannot be read, and the session is then its own run in the project's workflow or the CLI default. A
 seat in its own process (`codex --no-daemon`, or the team's flags) keeps them. If the caller
 cannot be read in the middle of a named session (`ps` fails or takes over half a second),
-the session so far is copied into a run of its own in the project file's workflow, which
+the session so far is copied into a run of its own in the project file's workflow or the CLI default, which
 stays open until someone ends it. The next hook whose caller can be read sends the named run
 what it missed.
 `status` and `done` run in the user's own terminal: of these, `status` reads
-only `SE_WORKFLOW_ID`, and `done` reads the ID, run and lane.
+`SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`, and `done` reads the ID, run and lane.
 
 For Antigravity, `connect --cli antigravity` adds a named handler in
 `~/.gemini/config/hooks.json`. PostInvocation, PostToolUse and Stop name one
@@ -288,7 +321,7 @@ Antigravity right after canceling leaves that reply unsent. Without a named run,
 lead conversation starts a new run.
 Antigravity hooks keep `SE_WORKFLOW_` variables from their own terminal process, and
 ignore them for a shared server, headless process or unreadable caller. `status` still
-reads `SE_WORKFLOW_ID`; `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
+reads `SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`. `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
 Installed hook commands keep the Python, `se` package and user package folder used
 by connect; `Stop` adds `--capture-pos` (leaving `PostInvocation` and `PostToolUse`
 plain) and reconnecting updates or upgrades existing commands in place.
@@ -303,12 +336,14 @@ A switch while work is open holds that session until its own idle Stop, even
 when the Stop arrives while tracing is off. On `Stop` with `fullyIdle` set to `true`,
 `_entry.py` reads the hook payload from stdin, resolves `event["cwd"]`, measures the
 confined transcript byte size via `POS_CAPTURE["antigravity"]`, reads that project's
-current switch count via `state.off_boundaries(project)` (avoiding heavy imports), and
-pipes the payload with `--pos <n>` and `--generation <k>` before detaching
+current switch count and reset time via `Settings.read_home("antigravity", cli_settings_home("antigravity")).boundaries(project)`
+(or `state.off_boundaries(project)` when `settings_home` is unset, avoiding heavy imports), and
+pipes the payload with `--pos <n>`, `--generation <k>`, and (when a reset boundary is active) `--reset <t>` before detaching
 `ge_cli._workflow_upload`; non-idle Stops, unusable `"cwd"` values, missing files and
 refused links pass neither flag, and `_antigravity_accept_hook` adds `"idle_boundary"`
 only when `idle` is `True`. The worker applies `--pos` to `"idle_boundary"` and
-`--generation` (falling back to `len(periods.boundaries)` when omitted) before both
+`--generation` (falling back to `len(periods.boundaries)` when omitted, or `0` if `--reset`
+no longer matches `state.reset_time(periods)` after a later settings edit) before both
 off-period recording and enqueuing, so each idle Stop keeps the boundary and switch
 generation from when the hook ran and clears only work whose record started before that
 boundary; a delayed Stop behind already-read work is ignored. During `_take_wakes()`'s
@@ -367,7 +402,8 @@ names or token counts (so Grok sessions show no estimated cost), and rewrites th
 trailing assistant record in place. The `grok` row masks each `PostToolUse` /
 `PostToolUseFailure` result with `credential_materials` (including env vars ending in
 KEY, SECRET, TOKEN or PASSWORD) before writing it privately (mode `0600`) under the
-session's state folder, joins it by `toolUseId` once a later record follows (with all
+session's state folder. It masks the same inline, saved and login keys as the uploader.
+It joins the result by `toolUseId` once a later record follows (with all
 calls answered) or at `Stop` (`end_turn`), `StopCancelled`, `StopFailure` or
 `SessionEnd` (without letting a prior turn's `Stop` finalize a trailing open turn
 whose `stop_ts` is unset), deletes result files once the byte cursor advances past their confirmed or
@@ -405,14 +441,15 @@ never arrived, no read saw the cut and a line still ends at the old Stop size.
 Under those same conditions, typing a closing tag on its own line followed by
 another opening tag can make a matching prefix expose the private suffix and reply.
 
-The worker resolves the configured Claude home once and accepts paths under
-either spelling. It refuses links below that root. When an enabled hook
+The worker resolves the configured Claude home and accepts paths under
+either spelling. It refuses links below that root. When an enabled hook using a saved key
 finds no saved login it records an error asking the user to run `se auth`.
 `status` displays that saved error separately from the current login address.
 
 The uploader masks known credential shapes and uses the same login key,
 provider environment values, other environment secrets and nested tokens as
-`se traces push` (`credential_materials`), plus the workflow key. Other secrets are
+`se traces push` (`credential_materials`), plus the saved workflow key and the CLI file's key.
+Other secrets are
 the values of variables whose names end in KEY, SECRET, TOKEN or PASSWORD, in any case.
 It skips exact matches shorter than eight characters or with fewer than five distinct
 characters, and may miss a value that a tool has re-encoded, for example as base64.

@@ -110,7 +110,12 @@ def connected_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str,
     workflow = "12345678-1234-4234-8234-123456789abc"
     run = "12345678-1234-4234-8234-123456789abd"
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "pi"))
+    monkeypatch.setenv("GROK_HOME", str(tmp_path / "grok"))
     monkeypatch.delenv("SE_WORKFLOW_ID", raising=False)
     project = tmp_path / ".se"
     project.mkdir()

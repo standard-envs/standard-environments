@@ -285,11 +285,54 @@ key is saved, the uploader records the error when the next hook attempts
 an upload.
 If status shows `invalid API address`, sign in again with
 `se auth --url https://<site>/api/ge`.
-A project without a saved workflow key is off.
-Set `SE_WORKFLOW_ID` to a nonempty UUID to override the project
-file or supply the ID without one. If a project's file names a workflow you
-have a saved key for, the project sends sessions there unless you run
-`se workflow off` for that project.
+
+To trace every project in a CLI, run
+`se workflow connect <workflow-id> --cli claude-code --all-projects`.
+Choose `claude-code`, `codex`, `antigravity`, `pi` or `grok`. Repeat `--cli` for
+multiple CLIs. This sets a default without changing the current project's file
+or its off switch. Keep the Claude Code plugin installed. For other CLIs,
+follow the hook or extension instructions below.
+
+You can also edit `standardenvs.json` in the CLI's user folder. Claude Code uses
+`CLAUDE_CONFIG_DIR` or `~/.claude`, Codex uses `CODEX_HOME` or `~/.codex`,
+Antigravity uses `~/.gemini/config`, Pi uses `PI_CODING_AGENT_DIR` or `~/.pi/agent`,
+and Grok uses `GROK_HOME` or `~/.grok`. Grok's `hooks/standardenvs.json` is
+a separate file. Use a regular file, replace the example values and keep
+any unrelated settings.
+
+```json
+{"enabled": true, "agent_id": "editor", "api_url": "https://example.org/api/ge", "workflow_id": "12345678-1234-4234-8234-123456789abc"}
+```
+
+A nonempty `SE_WORKFLOW_ID` takes precedence over the project's
+`.se/workflow.json`, which supplies just the ID and overrides the CLI default.
+Use a UUID. `SE_WORKFLOW_SEAT` overrides `agent_id`. The command keeps an
+existing seat and otherwise uses the CLI name.
+
+If a project's file names a workflow you have a saved key for, the project
+sends sessions there unless you run `se workflow off` for that project.
+This applies even to a fresh clone when tracing is enabled, the project
+ID wins and the key and address match.
+
+By default, the key saved for that workflow goes to the address from `se auth`.
+If the file gives a different address, sending stops. To use the file without
+signing in, add `api_key` privately and use `chmod 600` on the file. Never
+paste the key into chat. This key takes precedence for the file's workflow
+and goes to its own `api_url` only. To change that pairing with the command,
+remove or update the key yourself first. Without a matching key, sending stops.
+
+Run `se workflow status --cli <cli>` to see where each value came from.
+Status warns if others can read the file's key. Without
+`--cli`, status reports a broken file under its CLI name, shows the other
+configurations and exits 1. Use the same selector with `se workflow done`
+or `se workflow pull` if the CLIs have different connections.
+
+Set `enabled` to `false` to pause this CLI in every project, even with an
+environment override. Leave the file in place and set it to `true` to resume.
+Each change to the file, even a seat or permissions change, discards unsent
+work through the time of that change. A change to the file counts as a switch,
+so an open Antigravity session sends again after its next idle stop.
+Removing the file restores project and environment lookup without that cutoff.
 
 In a connected project, run `se workflow pull <run-id> --root <directory>` to save an
 ended run under `<directory>/<lane>/<folder>`; `se workflow done` prints `<run-id>`, which
@@ -304,9 +347,9 @@ checks their hashes, retries one changed save, and reports when a run has not en
 not saved or is being saved again. New directories and files are private to your user.
 Existing directories keep their permissions.
 
-`se workflow off` stops tracing for this project for your user. Work done
-while it is off is never sent.
-Connect again to resume. Once tracing is off at any point of a Claude Code or
+`se workflow off` stops tracing for this project for your user, even
+if a CLI settings file is broken. Work done while it is off is never sent.
+Connect again without `--all-projects` to resume. Once tracing is off at any point of a Claude Code or
 Codex turn, nothing more of that turn is sent, sub-agents included, and sending
 resumes with your next prompt. If a Claude Code session that only hooks wake is
 running at a switch, it sends nothing more until you type a prompt in it. Pi skips a
@@ -341,8 +384,8 @@ skips values too short or repetitive to replace safely, and may miss a
 value that a tool has re-encoded, for example as base64.
 
 If the API is unavailable, the next hook retries the outstanding batch.
-Check `se workflow status` for the last error. A hook that finds no saved
-login also records an error there. Run `se auth` to sign in. A batch refused for size
+Check `se workflow status` for the last error. A hook using a saved workflow key
+records an error there if you are signed out. Run `se auth` to sign in. A batch refused for size
 splits between steps. If one step is too large, status gives its ID and size.
 A malformed batch or oversized step pauses that session.
 Other sessions can still upload and the run can end.
@@ -363,7 +406,8 @@ they are and ours go after them. Without `--cli`, `connect` leaves your Codex se
 alone. If only the hooks cannot be written, `connect` says so and the project stays
 connected. Codex runs a new hook only after you approve it: open Codex in the project
 and, when it asks or under `/hooks`, trust the nine that end in `workflow hook codex`.
-Approving during a session, or resuming an older one, sends that session from its start.
+Approving during a session, or resuming an older one, sends earlier turns
+subject to the switches and file cutoff above.
 Codex ties approval to a hook's place in the list, so approve again if you add or remove
 a hook above ours. The hooks keep the Python, the `se` package and the user package
 folder that `connect` ran with, and ignore other Python settings. If you move to another
@@ -383,7 +427,8 @@ stays open after `/clear`, end it on the run page.
 Plain `codex` runs every terminal's hooks in one background process that keeps the
 settings of the terminal that started it. Hooks from that process ignore
 `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`: the
-project comes from `.se/workflow.json`, and each lead session is its own run. To join a
+workflow comes from `.se/workflow.json` or the Codex default. Each lead session
+is its own run. To join a
 named run, set them and start `codex --no-daemon`. A named Codex run needs a terminal,
 so `codex exec` in a script or CI is its own run. `se workflow status` does read
 `SE_WORKFLOW_ID`, and `se workflow done` reads the ID, run and lane, so unset those
@@ -415,7 +460,8 @@ in the same second as `connect` or `off` are not sent.
 Antigravity hooks use `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
 `SE_WORKFLOW_SEAT` from their own terminal process. Hooks from a shared server, a
 headless process or an unreadable caller ignore them, so each lead session uses the
-project file and its own run. `se workflow status` still reads `SE_WORKFLOW_ID`;
+project file or the Antigravity default and starts its own run.
+`se workflow status` still reads `SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`.
 `se workflow done` reads the ID, run and lane. Unset those overrides before checking
 or ending a run that ignored them. The installed hooks keep the Python, the `se`
 package and the user package folder that ran connect. Run connect again after moving
@@ -440,8 +486,8 @@ resend records copied from the parent before its new session header. If a turn
 crosses a tracing switch, replies and tool results after the switch are skipped
 until your next prompt. The four
 `SE_WORKFLOW_` variables are seen by the extension's hooks, so named runs, lane
-and seat work as they do for Claude Code; the project comes from
-`.se/workflow.json`. The worker reads only the session file the extension names
+and seat work as they do for Claude Code. Pi uses the same workflow ID precedence.
+The worker reads only the session file the extension names
 under `$PI_CODING_AGENT_SESSION_DIR` or the agent folder's `sessions`, never
 through a link. `--no-session` has no session file and sends nothing. Tracing has
 these Pi limits: a `--session-dir` passed only on the command line, or a
