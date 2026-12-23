@@ -326,9 +326,10 @@ Of these accounts, only the service reaches the bucket, reads the secret `ge-ref
 has a user in the database. All its jobs run as one account and work on files an agent wrote: with
 more, one job could read every other job's data. So that account may read the images, report to Batch,
 write logs, call the service and open the way to the database server, where it has no user. A job's
-VM asks the service for its own run's access and gets a database login on its owner's rows, which ends
-with the job, a storage token for its run's folder, which lasts an hour at most, and a key for the
-app's internal routes ([README](../../infra/refinement/README.md)).
+VM asks the service for its own run's access and gets a database login on its owner's rows, a storage
+token for its run's folder, which lasts an hour at most, and a key for the app's internal routes.
+Nothing closes the login at the job's end yet (STA-1371): until then it can sign in for as long as the
+job could have run ([README](../../infra/refinement/README.md)).
 
 The database, `refinement`, is on `ge-dev-pg` and shares that instance's 400 connections. On
 2026-12-22 the instance held about 125 connections, and at most 200 over the seven days before

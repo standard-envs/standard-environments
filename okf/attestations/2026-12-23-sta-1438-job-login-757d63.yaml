@@ -33,3 +33,17 @@
   status: unknown
   method: "Dependency-only: Searched both notes for connection, Cloud SQL, Cloud Run, Batch and control plane, and read the matching lines; not otherwise re-read."
   details: "Named because gcp-control-plane.md changed. No text change: this starts no job and adds no metered run, and the refinement jobs' connections are counted in gcp-control-plane.md."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T13:37:48.245848Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section's paragraphs on who may call the service, on the jobs' account and on connections against infra/refinement/main.tf, README.md and the login functions in grant_refinement.sql. The rest was not re-read."
+  details: "Says that nothing closes a job's login at the job's end yet, and how long it can sign in until then."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T13:37:50.027899Z"
+  kind: reread
+  status: pass
+  method: "Read the TB6 row against infra/refinement/main.tf, README.md and the login functions in grant_refinement.sql, and rows TM-40 and STA-1381 for a contradiction. The rest was not re-read."
+  details: "TB6 says that nothing closes a job's login at the job's end yet, and how long it can sign in until then."

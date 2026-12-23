@@ -17,11 +17,14 @@ account has no user. A job asks the service for its own run's access, with the i
 signs for its VM. The service checks with Batch that the VM is that job's and that the job hasn't
 ended. It then gives three things, for that job only: a key for the app's internal routes, a login on
 its owner's rows, and a storage token that creates files in the job's folder and reads its run's. The
-login ends with the job. The token can't be taken back, and lasts an hour at most.
+token can't be taken back, and lasts an hour at most.
+
+Nothing closes the login at the job's end yet (STA-1371). Until then it can sign in for as long as the
+job could have run, counted from its first ask, and the next job's start removes it after that.
 
 A hijacked job can still read and change all of its owner's rows, in all of that owner's workflows,
-until the job ends. Postgres shares its advisory locks across the database, so it can also hold up
-another person's work by taking a lock under their name, until it ends.
+until its login ends. Postgres shares its advisory locks across the database, so it can also hold up
+another person's work by taking a lock under their name, for as long.
 
 A file deleted from the bucket is gone at once, with no copy to restore.
 
