@@ -377,6 +377,20 @@ async def test_visible_grades_scopes_candidates_with_both_job_ids_using_in() -> 
 
 
 @pytest.mark.asyncio
+async def test_visible_grades_reads_its_candidate_jobs_once() -> None:
+    """The candidate jobs are one CTE every access rule reads; inlined, PostgreSQL
+    walked the board's grades again for each rule (STA-1351)."""
+    session = _Session([])
+    assert await visible_grades(session, CONTRIBUTOR, [uuid4()]) == []
+
+    [sql] = session.sql
+    flat = " ".join(sql.split())
+    assert flat.count("grade_candidates AS (") == 1
+    # The union's two branches, and no copy of them anywhere else.
+    assert flat.count("trial_grades AS candidate_grade ") == 2
+
+
+@pytest.mark.asyncio
 async def test_visible_grades_admin_preserves_subquery_and_skips_candidates() -> None:
     """Admins keep the original grade_roots subquery and build no unused candidates."""
     session = _Session([])

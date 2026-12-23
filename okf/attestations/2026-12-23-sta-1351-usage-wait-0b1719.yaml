@@ -96,3 +96,10 @@
   status: pass
   method: "Read the shared_job_exists sentence against visibility.trial_visible_to_candidates and _trial_readable_with; the rest of the note was not re-read."
   details: "Names the organization set trial_visible_to_candidates still builds whole (STA-1351 local review)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T19:37:48.630951Z"
+  kind: reread
+  status: pass
+  method: "Read the regrades and judging paragraph on visible_grades and its STA-894/STA-949 timing history against analyze_judging.visible_grades; the rest of the note was not re-read."
+  details: "The candidate jobs are one CTE, grade_candidates, which every access rule reads (STA-1351)."
