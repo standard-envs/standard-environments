@@ -706,6 +706,8 @@ export interface AgentVerdictList {
 export interface AgentRosterEntry extends AgentVerdict {
   /** Client-only order of the actual request that produced this row. */
   readonly clientReadSequence?: number;
+  /** Client-only: a plugin hands its level straight to the CLI, so no model list bounds it. */
+  readonly ownLevels?: boolean;
   readonly credentialChoices?: readonly AgentCredentialChoice[];
   /** Present only while version picking is on and the installer honors a pick. */
   readonly harnessVersions?: HarnessVersions;

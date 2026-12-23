@@ -25,9 +25,8 @@ AGENT_FORMAT = "agent-review-v1"
 _REF_BASE = re.compile(r"[^\s0-9a-f][^\s]* \(merge-base ([0-9a-f]{40})\)")
 _NOT_JSON = object()
 # An absolute path in a tool call's input or output, as a review names its run folder.
-# No space is matched: the skill's run folders and this repo's .notes/scratch ones have
-# none, as all 14 receipts saved on 2026-10-26 show.
-_PATH = re.compile(r"/[\w.@/-]+")
+# No space is matched: no run folder in the 14 receipts saved on 2026-10-26 has one.
+_PATH = re.compile(r"/[\w.@+/-]+")
 # A fence opens and closes on a line of its own, so a ``` inside a string never ends it.
 _FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
 # The built-in review's array may follow a fence in any language; only it reads these.

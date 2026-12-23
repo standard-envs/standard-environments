@@ -309,7 +309,8 @@ class StoredAccountCatalogs:
     async def read(
         self, provider: ModelProvider, credential: ModelCredentialRef
     ) -> ModelCatalog | None:
-        """The key's stored result, or None if the key is gone."""
+        """The key's stored result, or None if the key is gone; a row stored without
+        a provider takes the list's, as a live listing names it."""
         async with self._turn:
             row = await self._session.get(UserCredential, credential.credential_id)
             if row is None:
@@ -319,9 +320,20 @@ class StoredAccountCatalogs:
                 user_id=row.user_id,
                 harness=listing_provider_id(provider),
             )
-            return await listed_catalog(
+            catalog = await listed_catalog(
                 self._session, provider, row, stored, version=None
             )
+        # Review finding (`user_listed_catalog` keeps None), shown invalid: it serves
+        # CLI sign-ins, and only a gateway pick, read here, is matched by provider.
+        return replace(
+            catalog,
+            models=tuple(
+                model
+                if model.provider is not None
+                else replace(model, provider=provider.credential_provider)
+                for model in catalog.models
+            ),
+        )
 
 
 def credential_ref(credential: UserCredential) -> ModelCredentialRef:

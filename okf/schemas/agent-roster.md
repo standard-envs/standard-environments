@@ -713,6 +713,10 @@ default, the roster no longer hides the native path. Each item carries:
   Since 2026-12-22 a `plugin_picks` read adds a required `reasoning_effort` whose choices are the
   pinned row's `[cli.run] efforts` (OpenCode only), because Harbor types that agent's effort as a
   free string and lists no option for it (`plugin_launch_options`). The run form lists none.
+  On a plugin's pick, a gateway model whose row lists no efforts takes the option's own `choices`,
+  optional, when the option has no `catalog_field` (claude-code, opencode, pi); the web marks those
+  picks with the client-only `AgentRosterEntry.ownLevels` (ADR-0068). The Harbor checks picker and
+  the run form still show no level for such a model.
 - `compaction` (2026-10-06): true when the agent's registry row states a compaction
   setting (`harness_takes_compaction`). The web maps it to `AgentRosterEntry.compaction`
   (absent when false) and shows the launch form's compaction checkbox on a card only

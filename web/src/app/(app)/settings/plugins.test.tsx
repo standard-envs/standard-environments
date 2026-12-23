@@ -1204,7 +1204,7 @@ const PROXY_CREDENTIAL: Credential = {
 
 /** A CLI that takes no sign-in, as `GET /agents?plugin_picks=true` answered OpenCode and Pi on
  *  2026-12-22: a CLI API proxy as a credential, an API key as a gateway route. */
-const onProxyOrKey = (name: "opencode" | "pi"): AgentRosterEntry => ({
+const onProxyOrKey = (name: "opencode" | "pi" | "claude-code"): AgentRosterEntry => ({
   ...LANGGRAPH_ROSTER,
   name,
   credentialChoiceRequired: true,
@@ -1222,6 +1222,10 @@ const onProxyOrKey = (name: "opencode" | "pi"): AgentRosterEntry => ({
 });
 
 const PROXY_LISTING: api.CredentialModelListing = { total: 1, freshness: "fresh", items: [PROXY_MODEL] };
+/** An Anthropic key's list as the API answered it on 2026-12-22: a provider and no levels. */
+const KEY_LISTING: api.CredentialModelListing = {
+  ...ANTHROPIC_LISTING, items: ANTHROPIC_LISTING.items.map((item) => ({ ...item, provider: "anthropic" })),
+};
 
 const ON_PROXY = { row: /team_cli_proxy — /, model: /GPT 6 Luna/, shown: "team_cli_proxy · GPT 6 Luna", gateway: null,
   pick: { credentialId: PROXY_CREDENTIAL.id, model: "openai/gpt-6-luna", pickedModel: "gpt-6-luna" } };
@@ -1249,7 +1253,7 @@ it.each([
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([PROXY_CREDENTIAL, { ...ANTHROPIC_KEY, listsModels: true }]);
   vi.spyOn(api, "fetchCredentialModels").mockImplementation(async (id) => id === PROXY_CREDENTIAL.id
     ? PROXY_LISTING
-    : { ...ANTHROPIC_LISTING, items: ANTHROPIC_LISTING.items.map((item) => ({ ...item, efforts: AGY_MODEL.efforts, provider: "anthropic" })) });
+    : KEY_LISTING);
   stubAgentRoster({ items: [onProxyOrKey("opencode"), onProxyOrKey("pi")] });
   identityStore.setIdentity(identityStore.PRESETS.admin);
   nav.go("/settings?section=plugins&plugin=open-code-review");
@@ -1273,6 +1277,23 @@ it.each([
   renderPage();
   expect(await screen.findByRole("button", { name: `Agent: ${cli} · ${shown}` })).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: `${cli} reasoning effort` })).toHaveValue("low");
+});
+
+/** Harbor refuses a level a key's list doesn't name, so its card must not offer one the plugin cards do. */
+it("offers no effort on a Harbor checks key pick whose model lists none", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue({
+    ...NO_CHECKER, clis: ["claude-code"], agent: "claude-code", gateway: "litellm", ...ON_KEY.pick,
+  });
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([{ ...ANTHROPIC_KEY, listsModels: true }]);
+  vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(KEY_LISTING);
+  stubAgentRoster({ items: [onProxyOrKey("claude-code")] });
+  nav.go("/settings?section=plugins&plugin=harbor-checks");
+  renderPage();
+
+  expect(await screen.findByRole("button", { name: `Agent: claude-code · ${ON_KEY.shown}` })).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "claude-code reasoning effort" })).not.toBeInTheDocument();
 });
 
 /** A stored langgraph card carries either the whole key list or the first page and a total. */
