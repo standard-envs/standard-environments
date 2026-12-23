@@ -1170,6 +1170,8 @@ export interface TranscriptStep {
   readonly result?: string;
   /** Tool rows: the result reads as a failure. */
   readonly failed?: boolean;
+  /** The user cancelled this row's step; one row of the step carries it (STA-1462). */
+  readonly cancelled?: boolean;
   /** When the step was written or, failing that, when the tail first saw it. */
   readonly timestamp?: string;
 }
