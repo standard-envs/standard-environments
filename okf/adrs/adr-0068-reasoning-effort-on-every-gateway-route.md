@@ -1,16 +1,17 @@
 ---
 type: adr
 title: "ADR-0068: Reasoning effort on every gateway route"
-description: "A gateway route takes a reasoning level on every registry provider whose model list names tiers, bounded by those tiers; an own-key route with no public list reads its key's listing."
+description: "A gateway route takes a reasoning level on every registry provider whose model list names tiers, bounded by those tiers; an own-key route with no public list reads its key's listing. A plugin's pick of a model with no tiers takes the harness's own levels."
 resource: "packages/ge-core/src/ge_core/harbor/launch_options.py"
 tags: [adr, gateway, reasoning-effort, launch-options, own-key]
 status: stable
-timestamp: "2026-12-19"
+timestamp: "2026-12-22"
 sources:
   - "packages/ge-core/src/ge_core/harbor/launch_options.py"
   - "services/api/src/ge_api/services/jobs.py"
   - "services/api/src/ge_api/services/harbor_checks.py"
   - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
+  - "services/api/src/ge_api/services/model_catalogs.py"
   - "web/src/lib/launch-options.ts"
   - "infra/litellm/config.yaml"
 related:
@@ -35,9 +36,16 @@ own-key route showed "This harness cannot set reasoning effort on the selected r
    picked model's fresh catalog row lists that the harness also accepts; a model with no tiers
    offers no control. OpenRouter, CheaperInference, DeepSeek and Gradiated list tiers. OpenAI,
    Anthropic and Google key listings carry none, so those routes show no level until a tier
-   source exists.
+   source exists. A plugin's CLI pick is the exception since 2026-12-22: the plugin hands the
+   level to the CLI itself and admission does not read it, so for a model with no tiers the card
+   offers the harness's own list, with "Harness default" first. That covers a harness whose list
+   is fixed (claude-code, opencode, pi). codex, antigravity-cli, grok-build and muse-code take
+   their list from the model's row, so they still show no level there. The Harbor checks picker
+   and trial launches keep the rule above.
 3. **Listing rows name their provider.** Every provider HTTP listing sets
-   `CatalogModel.provider`, so the page can match an own-key model to the provider list.
+   `CatalogModel.provider`, so the page can match an own-key model to the provider list. A list
+   stored before 2026-12-19 names none, and `StoredAccountCatalogs.read` fills in the key's
+   provider.
 4. **An own-key route falls back to its key's listing.** `gateway_option_models` reads the public
    list first, so OpenRouter is unchanged. When that list is not fresh it reads the listing
    `admit_own_key_price` kept on the `ModelAdmission`, and lists the key live only when nothing was
