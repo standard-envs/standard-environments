@@ -2676,7 +2676,8 @@ def test_codex_grandchild_follows_parent_across_two_cuts(
         for b in platform.batches
         if b["session"] != sid
     ] == [(sid, "parent", sid), (sid, "grand", "parent"), ("lead-3", "sibling", sid)]
-    assert not state.leads(root, WORKFLOW)[0][1].get("closed")
+    closed = state.leads(root, WORKFLOW)[0][1]["closed"]
+    assert [run for run, _ in closed] == [sid, "lead-2"]
 
 
 def test_antigravity_first_seen_breaks_timestamp_tie(
@@ -2861,6 +2862,44 @@ def test_previous_antigravity_child_discovered_late(
         == 1
     )
     assert platform.ends == [{"run": "lead"}]
+
+
+@pytest.mark.parametrize("seen_before_cut", [False, True])
+def test_first_child_upload_after_lead_end(
+    env: tuple[Path, _FakePlatform], seen_before_cut: bool
+) -> None:
+    """A delayed child log uses its start time, with first sighting breaking a tie."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path, sid = _codex_log(root, "lead")
+    path.write_text(_codex_user("first", _iso_at(100)))
+    upload(_codex_event(path, sid, "Stop"), cli="codex")
+    child = _codex_child_log(root, sid, "child")
+    header = json.loads(child.read_text())
+    header["timestamp"] = _iso_at(300 if seen_before_cut else 200)
+    child.unlink()
+    if seen_before_cut:
+        upload(_codex_event(child, sid, "SubagentStart", agent_id="child"), cli="codex")
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with path.open("a") as f:
+        f.write(_codex_user("second", _iso_at(300)))
+    upload(_codex_event(path, sid, "UserPromptSubmit"), cli="codex")
+    upload(_codex_event(path, sid, "SessionEnd"), cli="codex")
+    child.write_text(json.dumps(header) + "\n" + _codex_user("late", _iso_at(301)))
+    stop = _codex_event(
+        path, sid, "SubagentStop", agent_id="child", agent_transcript_path=str(child)
+    )
+    upload(stop, cli="codex")
+    upload(stop, cli="codex")
+    assert [
+        (b["run"], b["reopen"], s["message"])
+        for b in platform.batches
+        if b["session"] == "child"
+        for s in b["steps"]
+    ] == [("lead", False, "late")]
+    assert platform.runs["default", sid]["ended"]
+    assert platform.runs["default", sid + "-2"]["ended"]
 
 
 def test_late_bytes_after_lead_end(env: tuple[Path, _FakePlatform]) -> None:

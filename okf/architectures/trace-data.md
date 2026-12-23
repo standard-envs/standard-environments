@@ -518,9 +518,10 @@ any `parentSession` fork cutoff; Grok `role=="user"` matched against hook-saved
 The new run (`<session>-2`, …) starts at `start_offset` (batch 1, step 1, 0 tokens),
 carrying session state (`carried`, `saved`, `antigravity_idle`, `reset`, `interval`,
 `fork_cutoff`, `turns >= split_at`; Antigravity passes `tail=False` on mid-file cut).
-The lead keeps each closed run and the time of the prompt that opened the next
-one until session end. The sender keeps child files and pending stops through
-the cut. It uses the lead's sequence number to find a child's checkpoint and
+The lead record keeps each closed run, the time of the prompt that opened the
+next one and each child's first sighting, even after session end. The sender
+keeps child files and pending stops through the cut. It uses the lead's
+sequence number to find a child's checkpoint and
 resume at the saved byte, even after the lead ends. Across a cut, a child
 without a checkpoint follows its parent. For a direct child the first timestamp
 in its log selects the run, with first sighting breaking a tie. An undated child

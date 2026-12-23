@@ -326,9 +326,6 @@ def _flush(
         return None
     if (not lead.cutting and ending) or stopped != row.get("stopped", {}):
         lead.save(ending=lead.cutting and ending, stopped=stopped)
-    if ending and not lead.cutting and meta.pop("closed", None):
-        meta.pop("first_seen", None)
-        state.write_state(meta_path, meta)
     return group
 
 
