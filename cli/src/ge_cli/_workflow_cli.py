@@ -256,7 +256,12 @@ def child_start(data: bytes) -> float | None:
 
 
 def find_next_prompt(
-    cli: WorkflowCli, lead: Session, data: bytes, done_at: float, done_pos: int | None
+    cli: WorkflowCli,
+    lead: Session,
+    data: bytes,
+    done_at: float,
+    done_pos: int | None,
+    prompt_at: float | None,
 ) -> tuple[int, float | None]:
     """Return the checked prefix length and the next prompt's time."""
     if cli.prompt_time is None:
@@ -280,6 +285,8 @@ def find_next_prompt(
                     return (pending if pending is not None else pos), ts
                 pending = None
         pos += len(raw)
+    if pending is not None and prompt_at is not None and prompt_at >= done_at:
+        return pending, prompt_at
     return (pending if pending is not None else pos), None
 
 

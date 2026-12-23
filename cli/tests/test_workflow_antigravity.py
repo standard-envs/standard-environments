@@ -1587,8 +1587,6 @@ def test_antigravity_idle_stop_arriving_during_post_invocation_wait_keeps_queued
     agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An idle Stop wake written during PostInvocation's wait unblocks a queued turn."""
-    from ge_cli._workflow_upload import _digest
-
     agy.switches(100.0, 200.0)
     agy.write("USER_INPUT", "private q", 150)
     agy.write("GENERIC", "private running", 151, status="RUNNING")
@@ -1605,7 +1603,7 @@ def test_antigravity_idle_stop_arriving_during_post_invocation_wait_keeps_queued
     generation = int(child_argv[child_argv.index("--generation") + 1])
     assert (pos, generation) == (boundary_at_stop, 2)
 
-    identity = _digest(WORKFLOW, "default", SESSION, "antigravity", SESSION)
+    identity = state.digest(WORKFLOW, "default", SESSION, "antigravity", SESSION)
     wake_dir = state.home() / "sessions" / identity
     injected = False
 

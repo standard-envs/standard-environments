@@ -201,8 +201,8 @@ def _flush(
     meta: dict[str, Any],
     lead: Session,
     target: Destination,
-    *,
     batches: list[list[str]],
+    *,
     waiting: bool = False,
 ) -> list[tuple[Session, bytes]] | None:
     """Flush one run's lead and subagent group; return the group on success."""
@@ -353,7 +353,12 @@ def _cut_and_flush(
         ):
             lead_data = b""
         checked, found = find_next_prompt(
-            target.cli, lead, lead_data, done_at, meta.get("done_pos")
+            target.cli,
+            lead,
+            lead_data,
+            done_at,
+            meta.get("done_pos"),
+            meta.get("last_prompt_at"),
         )
         # A group read or retry can see bytes appended after this scan.
         split_at = lead.read_through = lead.row["offset"] + checked
@@ -362,7 +367,7 @@ def _cut_and_flush(
             or not target.cli.new_work_events
         ):
             lead.cutting = True
-            group = _flush(meta_path, meta, lead, target, batches=batches)
+            group = _flush(meta_path, meta, lead, target, batches)
             if group is None or lead.row.get("pending"):
                 return
             meta.setdefault("closed", []).append((meta["run"], found))
@@ -410,9 +415,9 @@ def _cut_and_flush(
             state.write_state(meta_path, meta)
             lead, target = new_lead, replace(target, run=_run_dict(meta))
         elif found is not None:
-            _flush(meta_path, meta, lead, target, batches=batches, waiting=True)
+            _flush(meta_path, meta, lead, target, batches, waiting=True)
             return
-    _flush(meta_path, meta, lead, target, batches=batches)
+    _flush(meta_path, meta, lead, target, batches)
 
 
 def _take_wakes(
@@ -680,19 +685,6 @@ def upload(
         settings.seat,
         folder=state.lead_folder(meta_path),
     )
-    if (
-        kind == "UserPromptSubmit"
-        and "pos" in accepted.wake
-        and accepted.wake["pos"] is None
-        and lead.file != lead.root
-    ):
-        from ge_cli_core.harbor import safe_read
-
-        try:
-            with safe_read.open_confined_bytes(lead.file, root=lead.root) as stream:
-                accepted.wake["pos"] = stream.seek(0, 2)
-        except (OSError, safe_read.ConfinedReadRefusedError):
-            pass
     if off and kind not in ("SessionEnd", "SessionStart"):
         if adapter.record_off_hook is not None:
             adapter.record_off_hook(lead, accepted)

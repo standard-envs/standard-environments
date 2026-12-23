@@ -513,15 +513,17 @@ the unread records. The next run starts once the uploader sees the prompt and a
 `new_work_events` wake at or after `done_at` (any wake for Antigravity and Pi).
 `WorkflowCli.prompt_time` counts a top-level image without text in a Claude Code
 or Pi user record, and an `input_image` in a Codex user record. It identifies
-prompts (Claude slash commands included,
+prompts, including Claude slash commands,
 skipping `tool_result`, `isMeta`, `isCompactSummary`,
 `isVisibleInTranscriptOnly`, local-command/bash output, `[Request interrupted
 by user`, `<task-notification>`, and Codex injected context/notification blocks; Antigravity `USER_INPUT`; Pi `message`/`user` after
-any `parentSession` fork cutoff; Grok `role=="user"` matched against hook-saved
-`turns` with `pos` backfilled from the known transcript path when omitted).
+any `parentSession` fork cutoff. Grok matches a user record to a saved turn
+position or uses the latest prompt wake since the cut when no position matches.
+A missing path does not borrow a position from a previous file.
 The new run (`<session>-2`, …) starts at `start_offset` (batch 1, step 1, 0 tokens),
 carrying session state (`carried`, `saved`, `antigravity_idle`, `reset`, `interval`,
-`fork_cutoff`, `turns >= split_at`; Antigravity passes `tail=False` on mid-file cut).
+`fork_cutoff`, Grok turns with their marks and stop positions). Antigravity passes
+`tail=False` at a mid-file cut.
 The lead record keeps each closed run, the time of the prompt that opened the
 next one and each child's first sighting, even after session end. The sender
 keeps child files and pending stops through the cut. It uses the lead's

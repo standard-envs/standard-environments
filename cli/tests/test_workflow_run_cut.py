@@ -2442,7 +2442,10 @@ def test_grok_run2_off_hook_uses_shared_send_lock(
     runner = CliRunner()
     path = _grok_log(root, "grok-lock")
 
-    upload(_grok_event("user_prompt_submit", "grok-lock", now[0]), cli="grok")
+    upload(
+        _grok_event("user_prompt_submit", "grok-lock", now[0], path, prompt="r1"),
+        cli="grok",
+    )
     path.write_text(
         _grok_rec("user", [{"type": "text", "text": "r1"}])
         + _grok_rec("assistant", [{"type": "text", "text": "a1"}])
@@ -2456,7 +2459,10 @@ def test_grok_run2_off_hook_uses_shared_send_lock(
     assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
 
     now[0] += 2
-    upload(_grok_event("user_prompt_submit", "grok-lock", now[0]), cli="grok")
+    upload(
+        _grok_event("user_prompt_submit", "grok-lock", now[0], path, prompt="r2 pub"),
+        cli="grok",
+    )
     with path.open("a") as handle:
         handle.write(
             _grok_rec("user", [{"type": "text", "text": "r2 pub"}])
@@ -2471,7 +2477,12 @@ def test_grok_run2_off_hook_uses_shared_send_lock(
     now[0] += 2
     with state.tracing_switch(root, off=True):
         pass
-    upload(_grok_event("user_prompt_submit", "grok-lock", now[0] + 1), cli="grok")
+    upload(
+        _grok_event(
+            "user_prompt_submit", "grok-lock", now[0] + 1, path, prompt="r2 secret"
+        ),
+        cli="grok",
+    )
     with path.open("a") as handle:
         handle.write(
             _grok_rec("user", [{"type": "text", "text": "r2 secret"}])
@@ -2493,7 +2504,12 @@ def test_grok_run2_off_hook_uses_shared_send_lock(
     now[0] += 5
     with state.tracing_switch(root, off=False):
         pass
-    upload(_grok_event("user_prompt_submit", "grok-lock", now[0] + 1), cli="grok")
+    upload(
+        _grok_event(
+            "user_prompt_submit", "grok-lock", now[0] + 1, path, prompt="r2 after"
+        ),
+        cli="grok",
+    )
     with path.open("a") as handle:
         handle.write(
             _grok_rec("user", [{"type": "text", "text": "r2 after"}])
@@ -3104,17 +3120,36 @@ def test_child_first_batch_finishes_saved_end(
     monkeypatch.setattr(
         state, "off_periods", lambda project: TracingPeriods((100.0, 110.0))
     )
+
+    def started(at: int) -> str:
+        """Give Codex a dated turn opening after the tracing switch."""
+        return (
+            json.dumps(
+                dict(
+                    type="event_msg",
+                    timestamp=_iso_at(at),
+                    payload={"type": "task_started"},
+                )
+            )
+            + "\n"
+        )
+
+    path.write_text(started(115))
+    opening = _codex_event(path, sid, "UserPromptSubmit")
     child = _codex_child_log(root, sid, "child")
     with child.open("a") as f:
         f.write(
-            _codex_user("request", _iso_at(120))
+            started(119)
+            + _codex_user("request", _iso_at(120))
             + _codex_assistant("reply", ts=_iso_at(121))
         )
     event = _codex_event(child, sid, "PostToolUse", agent_id="child")
     with monkeypatch.context() as lane:
         lane.setenv("SE_WORKFLOW_LANE", "other")
+        upload(opening, cli="codex")
         upload(event, cli="codex")
     assert platform.runs["other", sid]["ended"] is False
+    upload(opening, cli="codex")
     platform.next_batch_status.append(httpx.ConnectError("offline"))
     upload(event, cli="codex")
     monkeypatch.setenv("CODEX_THREAD_ID", sid)
@@ -3125,7 +3160,7 @@ def test_child_first_batch_finishes_saved_end(
     if retry:
         platform.next_end_status.append(500)
     if rotate:
-        path.write_text(_codex_user("next", _iso_at(140)))
+        path.write_text(started(115) + started(139) + _codex_user("next", _iso_at(140)))
         upload(_codex_event(path, sid, "UserPromptSubmit"), cli="codex")
         assert ("default", sid + "-2") in platform.runs
     else:
