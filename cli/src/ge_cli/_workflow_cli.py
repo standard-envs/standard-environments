@@ -1267,6 +1267,7 @@ def _grok_read_group(
         return []
     target.check_periods()
     lead.read_window = (start, data)
+    previous = row["offset"]
     if cut is not None:
         with lead.record_refusal():
             _grok_recover(lead, target, data, cut)
@@ -1277,6 +1278,7 @@ def _grok_read_group(
     _grok_bind_marks(lead, target.periods, cut)
     if cut is not None:
         lead.save()
+        _grok_confirm_steps(lead, data[previous : row["offset"]])
     return [(lead, data[row["offset"] - start :])]
 
 

@@ -2670,6 +2670,10 @@ def test_cut_pending_batch_does_not_consume_the_replacement(
             last_batch = body["batch"]
             for step in body["steps"]:
                 assert step["step_id"] == len(stored) + 1
+                if step["message"] == "prefix reply" and mode != "mutable":
+                    assert step["observation"]["results"] == [
+                        {"source_call_id": "call1", "content": "saved output"}
+                    ]
                 stored.append(step["message"])
         if not failed:
             failed = True
@@ -2684,14 +2688,17 @@ def test_cut_pending_batch_does_not_consume_the_replacement(
     )
     path = grok.file()
     grok.user(path, "prefix")
-    grok.assistant(path, _text("prefix reply"))
     if mode == "mutable":
-        grok.rewrite_last(path, _text("mutable" * 40))
+        grok.assistant(path, _text("mutable" * 40))
         grok.hook("pre_tool_use", path)
     else:
+        grok.assistant(path, _text("prefix reply"), _call("call1", "Read", path="f"))
+        grok.hook("post_tool_use", None, toolUseId="call1", toolResult="saved output")
         grok.user(path, "cancelled" * 40)
         grok.hook("stop_cancelled", path, reason="user_interrupt")
     assert failed
+    if mode != "mutable":
+        assert len(_result_files(Path.cwd())) == 1
     if mode == "reset":
         state.write_state(
             state.marker(Path.cwd()), {"boundaries": [state._ALL_PAST, grok.now]}
@@ -2710,6 +2717,7 @@ def test_cut_pending_batch_does_not_consume_the_replacement(
     if mode == "lost":
         prefix.append("cancelled" * 40)
     assert stored == [*prefix, "next", "reply"]
+    assert _result_files(Path.cwd()) == []
 
 
 def test_cut_detector_preserves_stream_queue_compact_and_resume_batches(
