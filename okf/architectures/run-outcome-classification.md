@@ -2294,7 +2294,9 @@ that checks `analyses.owner_only IS FALSE`, each distinct candidate `run_group` 
 `MATERIALIZED` CTEs for contributing trials and trial-less jobs with `OFFSET 0` probes so
 groups with zero trial-less jobs never execute the job probe), and each distinct candidate
 named job against one candidate-anchored `MATERIALIZED` `_shared_job_ids` CTE
-(`shared_report_jobs`); `analysis_facts` skips sharing early only for rows refused by their
+(`shared_report_jobs`). The statement is built once per shape and each read binds its own viewer
+and ids (`_shared_grants_statement`; the keys and the reason are in
+`okf/architectures/run-submission.md`). `analysis_facts` skips sharing early only for rows refused by their
 own loaded columns or non-admin `jobs` reports whose immutable `job_submissions.submitted_by`
 belongs to the caller, while keeping denial reads (`run_groups` and `private_jobs`) after the
 sharing statement. `list_analyses` runs `analysis_facts` once

@@ -1,0 +1,57 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent1/sta-1242-reuse"
+  at: "2026-12-23T08:07:34.489654Z"
+  kind: reread
+  status: pass
+  method: "Read the sharing-statement paragraph around the new passage against run_group_visibility.py, comparison_verdict_reads.py and visibility.py; the rest of the note was not reread."
+  details: "The sharing and verdict access statements are built once per shape and bind the viewer and ids on each read; the reason is garbage collection."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent1/sta-1242-reuse"
+  at: "2026-12-23T08:07:37.092006Z"
+  kind: reread
+  status: pass
+  method: "Read the shared_report_jobs and analysis_facts paragraph against run_group_visibility.py and analyses.py; the rest of the note was not reread."
+  details: "Says the sharing statement is reused, with the keys in run-submission.md."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "agent1/sta-1242-reuse"
+  at: "2026-12-23T08:07:39.707872Z"
+  kind: reread
+  status: pass
+  method: "Read the verdict access paragraph against _readable and _open_groups_statement in comparison_verdict_reads.py; the rest of the note was not reread."
+  details: "No verdict row asks the database nothing; otherwise one statement per kind of viewer is reused."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-1242-reuse"
+  at: "2026-12-23T08:08:34.265810Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for shared_analysis_grants, _shared_grants, comparison_verdict_reads, _readable, run_group_visibility, group_trial_data_readable_to, trial_visible_to, analysis_facts and shared_report_jobs; the hits describe access rules this change leaves as they were. The notes were not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent1/sta-1242-reuse"
+  at: "2026-12-23T08:08:34.265810Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for shared_analysis_grants, _shared_grants, comparison_verdict_reads, _readable, run_group_visibility, group_trial_data_readable_to, trial_visible_to, analysis_facts and shared_report_jobs; the hits describe access rules this change leaves as they were. The notes were not read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent1/sta-1242-reuse"
+  at: "2026-12-23T08:08:34.265810Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for shared_analysis_grants, _shared_grants, comparison_verdict_reads, _readable, run_group_visibility, group_trial_data_readable_to, trial_visible_to, analysis_facts and shared_report_jobs; the hits describe access rules this change leaves as they were. The notes were not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/sta-1242-reuse"
+  at: "2026-12-23T08:08:34.265810Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for shared_analysis_grants, _shared_grants, comparison_verdict_reads, _readable, run_group_visibility, group_trial_data_readable_to, trial_visible_to, analysis_facts and shared_report_jobs; the hits describe access rules this change leaves as they were. The notes were not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-1242-reuse"
+  at: "2026-12-23T08:08:34.265810Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for shared_analysis_grants, _shared_grants, comparison_verdict_reads, _readable, run_group_visibility, group_trial_data_readable_to, trial_visible_to, analysis_facts and shared_report_jobs; the hits describe access rules this change leaves as they were. The notes were not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent1/sta-1242-reuse"
+  at: "2026-12-23T08:08:34.265810Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for shared_analysis_grants, _shared_grants, comparison_verdict_reads, _readable, run_group_visibility, group_trial_data_readable_to, trial_visible_to, analysis_facts and shared_report_jobs; the hits describe access rules this change leaves as they were. The notes were not read."

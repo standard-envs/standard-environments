@@ -4334,7 +4334,16 @@ verdict check keep the join arm. The group branch of `shared_analysis_grants` pa
 evidence check with `shared_group` (alongside the `analyses.owner_only IS FALSE` and named-job
 branches in the same statement) to gate
 reports published over a group, where an unreadable input fails the group branch for
-non-submitters while a purge alone does not (2026-11-28, probe 2026-12-14, unified CTE 2026-12-23). The Runs list reads
+non-submitters while a purge alone does not (2026-11-28, probe 2026-12-14, unified CTE 2026-12-23).
+That statement and the verdict check's (`_open_groups_statement` in `comparison_verdict_reads.py`)
+are each built once per process and shape, and reused (STA-1242, 2026-12-23): `_shared_grants_statement`
+is keyed on whether the viewer is an operator and whether there are group ids and job ids, the
+verdict one on operator alone. Both are built for a `BoundViewer`, which carries no account, and
+each read binds its own `viewer_id` and id arrays, so no reader's values stay in the process. A new
+input that changes either statement's SQL must join its key. The reason is garbage, not database
+time: one build of the sharing statement for a non-operator left about 31,000 objects only the
+garbage collector frees (local measurement), and full collections of 697 to 786 ms fell inside 6 of
+7 measured history reads. The Runs list reads
 this one shared Zero row, including for the submitting owner. The owner sees full values
 on the group page and its expansion; direct REST detail reads for other readers apply trial
 visibility per reader; for a benchmark-share reader that check runs in the statement that looks
