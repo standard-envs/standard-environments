@@ -1,0 +1,25 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-preview-lacks"
+  at: "2026-12-23T13:53:29.745400Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked its web planner and web editor sentences, including the new ones, against team-planner.tsx, team-seat-picker.tsx, team-launch.tsx and team-plans-client.ts. The CLI, API, grading and persistence sentences were not checked against code."
+  details: "The web planner shows Run setup's refusal of a seat's harness pick on its row and preview line, blocking nothing (TEAM-PREVIEW-LACKS)."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/team-preview-lacks"
+  at: "2026-12-23T13:53:32.385174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because landing/public/llms.txt gained one sentence on the team preview. Searched the note for team and preview and read its Decision and Consequences sections; no code was checked against it."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/team-preview-lacks"
+  at: "2026-12-23T13:53:35.006387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because landing/public/llms.txt gained one sentence. Searched the runbook for llms and read that one line; the rest was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-preview-lacks"
+  at: "2026-12-23T13:53:37.625723Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Custom benchmarks guide gained sentences in its team paragraph. Searched the note for team, custom-benchmarks and preview and read its Custom benchmarks coverage sentence, which still names the trial preview; the rest was not read."

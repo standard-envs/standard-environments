@@ -9,6 +9,7 @@ import type { RunTargetSelection } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
 import { useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
+import { currentListing } from "@/lib/harness-routing";
 import { cardRow } from "@/lib/harness-versions";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
@@ -233,7 +234,7 @@ function description(member: Seat, pick?: SeatPick) {
   return fields.filter(Boolean).join(" · ");
 }
 
-/** What Run setup says against this seat's harness pick, by its own rule; it blocks nothing here. */
+/** Run setup's refusal of this seat's harness pick, from its own rule; nothing here is blocked. */
 function SeatRefusal({ user, pick, keyLists, id }: {
   user: string; pick: RunTargetSelection; keyLists: KeyLists; id?: string;
 }) {
@@ -241,8 +242,9 @@ function SeatRefusal({ user, pick, keyLists, id }: {
   const vault = useVault(user);
   const { roster, pickRefusal } = useTargetPick(user, targets, keyLists, vault.resources.credentials);
   const row = cardRow(roster, pick);
-  // A cut roster page proves no absence, so the key's own list has to be read first.
-  const unread = row && !keyLists.has(pick.credentialId ?? "") && ownKeyRoute(row, pick)?.catalog.truncated;
+  const route = row && ownKeyRoute(row, pick);
+  // A model missing from a cut roster page may still be listed, so wait for a current copy of the key's list.
+  const unread = route?.catalog.truncated && !currentListing(route, keyLists.get(pick.credentialId ?? ""));
   return unread || !pickRefusal ? null : <span id={id} className="mt-1 block break-words text-warn">{pickRefusal}</span>;
 }
 

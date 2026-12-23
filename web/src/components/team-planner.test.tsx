@@ -91,14 +91,14 @@ function keyed(choices: string[], truncated = false): AgentRosterEntry {
     satisfyingCredentialSource: undefined,
     modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
     modelRoutes: [{ provider: "openrouter", credentialId: key, credentialLabel: "Lab key", gateway: "litellm",
-      catalog: { state: "gateway_proven", choices, freshness: "fresh", truncated } }],
+      catalog: { state: "gateway_proven", choices, freshness: "fresh", truncated, observedAt: "2026-12-23T12:00:00Z" } }],
   };
 }
 
 /** Deliver the key's own list, holding these models, as the open seat picker reports it. */
-function readKeyList(...ids: string[]) {
+function readKeyList(ids: string[], observedAt = "2026-12-23T13:00:00Z") {
   const listing: CredentialModelListing = {
-    items: ids.map((id) => ({ ...model(id), efforts: ["medium"] })), total: ids.length, freshness: "fresh",
+    items: ids.map((id) => ({ ...model(id), efforts: ["medium"] })), total: ids.length, freshness: "fresh", observedAt,
   };
   picker.read = [[key, listing]];
   fireEvent.click(screen.getByText("Read key list"));
@@ -125,11 +125,14 @@ it("judges a cut roster page only once the key's own list is read, and keeps tha
   fireEvent.click(screen.getByText("Pick alternate"));
   const row = screen.getByLabelText("Configure lead");
   expect(row).not.toHaveTextContent("does not offer");
-  readKeyList("vendor/other");
+  readKeyList(["vendor/other"]);
   expect(row).toHaveTextContent(lacks);
   fireEvent.click(screen.getByLabelText("Configure worker"));
   expect(row).toHaveTextContent(lacks);
-  readKeyList("vendor/other", "vendor/model");
+  readKeyList(["vendor/other", "vendor/model"]);
+  expect(row).not.toHaveTextContent("does not offer");
+  // A list older than the latest roster read is not applied, which leaves only the cut page.
+  readKeyList(["vendor/other"], "2026-12-23T11:00:00Z");
   expect(row).not.toHaveTextContent("does not offer");
 });
 
