@@ -204,8 +204,8 @@ Without another hook, the owner can end the run on the page.
 sending state without printing keys or contacting the server. It warns about
 group or other read permission on a file with a key. Use `--cli` on `status`
 to select one CLI or on `done` and `pull` to disambiguate connections.
-It shows sending off during an open interval or if the user's workflow
-key is absent. It reads the connected workflow and its saved session
+It shows sending off during an open interval or when the endpoint cannot be
+used (no key, signed out, invalid address or address mismatch). It reads the connected workflow and its saved session
 batch and error state. `done` ends the run named
 by `SE_WORKFLOW_RUN`, or the most recently sent session's run for that project.
 It sends `SE_WORKFLOW_LANE` when set, or the selected session's lane when

@@ -56,8 +56,8 @@ def _connections(
             if errors is None:
                 raise _push.PushRefused(str(exc)) from exc
             errors[name] = str(exc)
-    if uses_project and (errors is not None or not connections):
-        # Status includes the shared project once. Some projects have only CLI defaults.
+    if uses_project:
+        # Include the shared project once when any selected CLI falls back to it.
         try:
             connections.insert(0, _connection())
         except _push.PushRefused:
@@ -343,8 +343,7 @@ def _status(connection: state.Connection) -> None:
     try:
         connection.endpoint(auth)
     except _push.PushRefused as exc:
-        if file or not auth.key:
-            sending = f"off ({exc})"
+        sending = f"off ({exc})"
     typer.echo(auth.redact(f"Workflow: {workflow_id} ({source})"))
     typer.echo(
         auth.redact(f"Address: {address} ({filename if auth.inline else 'se auth'})")
@@ -394,16 +393,34 @@ def _status(connection: state.Connection) -> None:
         typer.echo("Last error: none")
 
 
+def _connection_target(
+    connection: state.Connection,
+) -> tuple[state.Credentials, str | None, str | None]:
+    """Resolve a connection's credentials and endpoint or its refusal text."""
+    auth = connection.credentials()
+    try:
+        return auth, connection.endpoint(auth), None
+    except _push.PushRefused as exc:
+        return auth, None, str(exc)
+
+
 def _single_connection(cli: str | None) -> tuple[state.Connection, state.Credentials]:
     """Resolve one unambiguous connection for commands targeting a single endpoint."""
     connections = _connections(cli)
-    connection = connections[0]
-    auth = connection.credentials()
+    if len(connections) == 1:
+        return connections[0], connections[0].credentials()
+    targets = [(item, *_connection_target(item)) for item in connections]
+    if any(error is None for _, _, _, error in targets):
+        targets = [
+            entry
+            for entry in targets
+            if entry[0].settings is not None or entry[3] is None
+        ]
+    connection, auth, url, error = targets[0]
     if any(
         other.workflow != connection.workflow
-        or other.credentials() != auth
-        or other.endpoint(auth) != connection.endpoint(auth)
-        for other in connections[1:]
+        or (other_auth.key, other_url, other_error) != (auth.key, url, error)
+        for other, other_auth, other_url, other_error in targets[1:]
     ):
         raise _push.PushRefused("Choose --cli to select the workflow connection")
     return connection, auth

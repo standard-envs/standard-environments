@@ -254,7 +254,12 @@ def test_recipients(
     )
     upload(event)
     monkeypatch.setenv("SE_WORKFLOW_RUN", "named")
+    needs_cli = source != "home" and expected == INLINE and saved and login is not None
     result = CliRunner().invoke(app, ["workflow", "done"])
+    if needs_cli:
+        assert result.exit_code == 1 and "--cli" in result.output
+        assert len(calls) == 1
+        result = CliRunner().invoke(app, ["workflow", "done", "--cli", "claude-code"])
     if expected is None:
         assert result.exit_code == 1
         assert calls == []
@@ -1047,3 +1052,91 @@ def test_pull_command_uses_cli_default_and_disambiguates(
         str(seen[0].url)
         == f"{URL}/other/workflows/{OTHER}/runs/{run_id}/files/run.json"
     )
+
+
+def test_done_requires_cli_when_project_fallback_conflicts_with_inline_settings(
+    settings: Path, calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`done` compares the project fallback when another CLI lacks a settings file."""
+    state.write_state(Path(".se/workflow.json"), {"workflow_id": WORKFLOW})
+    _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+    saved = state.key_path(WORKFLOW)
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(SAVED)
+    state.write_state(
+        settings,
+        dict(
+            enabled=True,
+            agent_id="editor",
+            workflow_id=WORKFLOW,
+            api_url=URL + "/other",
+            api_key=INLINE,
+        ),
+    )
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "run")
+    runner = CliRunner()
+
+    ambiguous = runner.invoke(app, ["workflow", "done"])
+    assert ambiguous.exit_code == 1 and "--cli" in ambiguous.output
+    assert not calls
+
+    claude = runner.invoke(app, ["workflow", "done", "--cli", "claude-code"])
+    assert claude.exit_code == 0, claude.output
+    assert [str(r.url) for r in calls] == [f"{URL}/other/workflows/{WORKFLOW}/end"]
+    assert calls[0].headers["Authorization"] == f"Bearer {INLINE}"
+
+    calls.clear()
+    codex = runner.invoke(app, ["workflow", "done", "--cli", "codex"])
+    assert codex.exit_code == 0, codex.output
+    assert [str(r.url) for r in calls] == [f"{URL}/workflows/{WORKFLOW}/end"]
+    assert calls[0].headers["Authorization"] == f"Bearer {SAVED}"
+
+
+def test_done_allows_project_and_inline_matching_same_target(
+    settings: Path, calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Matching project and inline workflow, key and address need no `--cli`."""
+    state.write_state(Path(".se/workflow.json"), {"workflow_id": WORKFLOW})
+    _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+    saved = state.key_path(WORKFLOW)
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(SAVED)
+    state.write_state(
+        settings,
+        dict(
+            enabled=True,
+            agent_id="editor",
+            workflow_id=WORKFLOW,
+            api_url=URL + "/",
+            api_key=SAVED,
+        ),
+    )
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "run")
+    result = CliRunner().invoke(app, ["workflow", "done"])
+    assert result.exit_code == 0, result.output
+    assert [str(r.url) for r in calls] == [f"{URL}/workflows/{WORKFLOW}/end"]
+    assert calls[0].headers["Authorization"] == f"Bearer {SAVED}"
+
+
+def test_status_reports_sending_off_when_project_connection_refused(
+    settings: Path,
+) -> None:
+    """Signed-out or invalid-URL project connections report Sending: off."""
+    settings.unlink()
+    state.write_state(Path(".se/workflow.json"), {"workflow_id": WORKFLOW})
+    saved = state.key_path(WORKFLOW)
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(SAVED)
+    runner = CliRunner()
+
+    signed_out = runner.invoke(app, ["workflow", "status"])
+    assert signed_out.exit_code == 0, signed_out.output
+    assert "Address: not signed in (se auth)" in signed_out.output
+    assert "Key: saved by connect" in signed_out.output
+    assert "Sending: off (not signed in: run se auth) (default)" in signed_out.output
+
+    login = _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+    login.write_text(json.dumps({"url": f"{URL}?bad=1", "key": "login-fixture-value"}))
+    bad_url = runner.invoke(app, ["workflow", "status"])
+    assert bad_url.exit_code == 0, bad_url.output
+    assert "Sending: off (invalid API address) (default)" in bad_url.output

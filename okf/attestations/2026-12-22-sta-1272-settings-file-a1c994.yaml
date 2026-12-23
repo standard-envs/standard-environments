@@ -52,3 +52,10 @@
   status: pass
   method: "Compared the merged CLI sections with five registry homes, settings lookup, key selection, connect, status and Grok masking before disk and upload. Did not reread unrelated sections or run vendor clients."
   details: "Grok keeps workflow defaults outside hooks. Pi uses its agent directory and Antigravity uses its config folder. Each CLI selects its own settings and masks configured keys."
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1272-settings-file"
+  at: "2026-12-23T20:34:33.739610Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md lines 200-220 and 330-355 beside _workflow.py lines 37-68, 335-355, 400-450 and _entry.py lines 160-180. Did not reread unrelated sections or run hosted services."
+  details: "Updated status sending-off conditions, pull --cli parity, and Antigravity pre-detach generation reading Settings.read_home."
