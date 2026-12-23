@@ -11,6 +11,7 @@ from google.auth.credentials import AnonymousCredentials
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.gcp_batch.objects import GcsNamedObjectStore
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
+from ge_core.google_http import GoogleHTTPAdapter
 
 
 @pytest.mark.parametrize("store_type", [GcsStorage, GcsNamedObjectStore])
@@ -78,6 +79,7 @@ def test_configured_pool_size_reaches_storage_factories(monkeypatch, tmp_path, b
         assert adapter.max_retries.total == 0
         if backend == "vault":
             kms = vault._session.get_adapter("https://cloudkms.googleapis.com/")
+            assert isinstance(kms, GoogleHTTPAdapter)
             assert kms.poolmanager.connection_pool_kw["maxsize"] == 1000
             assert kms.max_retries.total == 0
     finally:

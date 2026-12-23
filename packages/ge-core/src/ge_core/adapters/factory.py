@@ -300,15 +300,14 @@ def build_secret_store(settings: Settings) -> EnumerableSecretStore:
         case SecretsBackend.FILE:
             return LocalFileSecretStore(settings.secrets_root)
         case SecretsBackend.KMS:
-            from requests.adapters import HTTPAdapter
-
             from ge_core.gcp_batch.objects import GcsNamedObjectStore
+            from ge_core.google_http import GoogleHTTPAdapter
 
             vault = settings.secrets
             project = vault.kms_project
             pool_size = settings.storage.http_pool_size
             kms = AuthorizedSession(_vault_credentials(project))
-            kms.mount("https://", HTTPAdapter(pool_maxsize=pool_size))
+            kms.mount("https://", GoogleHTTPAdapter(pool_maxsize=pool_size))
             gcs = gcs_client(
                 credentials=_vault_credentials(project),
                 project=project,

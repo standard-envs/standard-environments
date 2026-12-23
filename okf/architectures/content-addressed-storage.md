@@ -5,6 +5,7 @@ description: "Repository-wide Content-Addressed Storage (CAS) design using SHA-2
 resource: "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
 covers:
   - "packages/ge-core/src/ge_core/gcs_http.py"
+  - "packages/ge-core/src/ge_core/google_http.py"
   - "packages/ge-core/src/ge_core/gcs_locations.py"
   - "packages/ge-core/src/ge_core/config.py"
 tags:
@@ -128,7 +129,13 @@ blocking pool of 10,000 threads (`storage_stream.run_blocking`), in every proces
 threads start only as calls arrive, and adapters made per manifest share it. Since
 2026-12-09 a named object's `read` (vault secrets included) and the vault's KMS calls
 run on that pool too. The KMS session keeps `GE_STORAGE__HTTP_POOL_SIZE` connections, as the
-GCS clients do. See [vault credential refresh](oidc-byok-vaulting.md#implemented-boundary)
+GCS clients do. Since 2026-12-23 each of these sessions parses the default certificate
+authority list once and shares it across its connections (`google_http.GoogleHTTPAdapter`);
+stock requests parses it again for every new connection. A list replaced on disk therefore
+reaches these sessions only when they are rebuilt. Certificate and host name checks
+are the same, and `REQUESTS_CA_BUNDLE`, a chosen `verify` or a client certificate takes
+stock requests' path. An `https://` proxy's own certificate is checked against the same
+list, parsed again for each connection. See [vault credential refresh](oidc-byok-vaulting.md#implemented-boundary)
 for how these sessions prepare Google credentials. The named store's other calls
 still use asyncio's default executor. Local disk work (hashing, staging, materialisation) stays on asyncio's default executor.
 `GE_STORAGE__HTTP_POOL_SIZE` changes the connection pool and the adapter's call
