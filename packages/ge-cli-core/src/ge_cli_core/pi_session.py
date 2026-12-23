@@ -142,13 +142,16 @@ def _start_interval(message: dict[str, Any], periods: TracingPeriods) -> int | N
 
 
 def _reply_intervals(
+    turn_interval: int | None,
     start_interval: int | None,
     lines: list[_Line],
 ) -> list[int | None]:
-    """Intervals bound to one reply: its start when it carries ms time, and lines."""
+    """Intervals bound to one reply: its turn, start, and lines."""
     intervals: list[int | None] = [line.interval for line in lines]
     if start_interval is not None:
         intervals.insert(0, start_interval)
+    if turn_interval is not None:
+        intervals.insert(0, turn_interval)
     return intervals
 
 
@@ -328,7 +331,9 @@ def _close_pending(
     known: dict[str, Any],
 ) -> bool:
     """Emit the held assistant step when its turn shares one enabled interval."""
-    intervals = _reply_intervals(pending["start_interval"], pending["group"])
+    intervals = _reply_intervals(
+        pending["turn_interval"], pending["start_interval"], pending["group"]
+    )
     if not _visible_group(intervals, periods, known):
         return False
     results = [
@@ -370,11 +375,16 @@ def project_pi_session(
     carried_cutoff = (
         _instant(carried.get("fork_cutoff")) if isinstance(carried, dict) else None
     )
+    raw_turn_ts = carried.get("turn_timestamp") if isinstance(carried, dict) else None
+    turn_timestamp = raw_turn_ts if isinstance(raw_turn_ts, str) else None
     known: dict[str, Any] = {}
     raw_turns = carried.get("turns") if isinstance(carried, dict) else None
     if isinstance(raw_turns, list):
         known["turns"] = [turn for turn in raw_turns if isinstance(turn, str)]
     periods = periods or TracingPeriods()
+    turn_interval = (
+        periods.interval(turn_timestamp) if turn_timestamp is not None else None
+    )
     lines, cutoff = _lines(data, periods, previous, force, carried_cutoff)
     steps: list[dict[str, Any]] = []
     consumed, interval = 0, previous
@@ -424,11 +434,15 @@ def project_pi_session(
         timestamp = timestamp if isinstance(timestamp, str) else None
         if role == "user":
             start_interval = _start_interval(message, periods)
-            periods.open_turn(reading, _ms_iso(message) or timestamp, subagent=False)
+            turn_timestamp = _ms_iso(message) or timestamp
+            turn_interval = (
+                periods.interval(turn_timestamp) if turn_timestamp is not None else None
+            )
+            periods.open_turn(reading, turn_timestamp, subagent=False)
             line.turns = reading.get("turns")
             text = _join_text(message.get("content"))
             if text is not None and _visible_group(
-                _reply_intervals(start_interval, [line]), periods, reading
+                _reply_intervals(None, start_interval, [line]), periods, reading
             ):
                 step = _make_step(next_step_id + len(steps), "user", timestamp, text)
                 steps.append(step)
@@ -454,6 +468,7 @@ def project_pi_session(
                 "results": {},
                 "errors": {},
                 "group": [line],
+                "turn_interval": turn_interval,
                 "start_interval": start_interval,
             }
             if message.get("stopReason") in _TERMINAL_TOOL_STOPS:
@@ -473,7 +488,9 @@ def project_pi_session(
         ):
             consumed, interval = line.stop, line.interval
             continue
-        if _visible_group(_reply_intervals(start_interval, [line]), periods, reading):
+        if _visible_group(
+            _reply_intervals(turn_interval, start_interval, [line]), periods, reading
+        ):
             step = _make_step(
                 next_step_id + len(steps),
                 "agent",
@@ -509,6 +526,8 @@ def project_pi_session(
     next_carried: dict[str, Any] = {}
     if cutoff is not None:
         next_carried["fork_cutoff"] = cutoff.isoformat()
+    if turn_timestamp is not None:
+        next_carried["turn_timestamp"] = turn_timestamp
     if "turns" in known:
         next_carried["turns"] = known["turns"]
     return SessionPiece(

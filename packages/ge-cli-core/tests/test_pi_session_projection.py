@@ -688,7 +688,10 @@ def test_carried_state_is_accepted_and_ignored() -> None:
     log = Log().header().user("go", second=1).assistant("done", second=2)
     piece = project_pi_session(log.data, carried={"model": "stale", "usage": {}})
     assert _messages(piece) == ["go", "done"]
-    assert piece.carried == {"turns": ["2026-12-22T00:00:01.000Z"]}
+    assert piece.carried == {
+        "turn_timestamp": "2026-12-22T00:00:01.000Z",
+        "turns": ["2026-12-22T00:00:01.000Z"],
+    }
     assert piece.model_name == "made-up-model"
     assert piece.steps[1]["metrics"] == METRICS
 
@@ -735,6 +738,7 @@ def test_fork_cutoff_carries_across_reads_and_through_switch() -> None:
     ]
     assert second.carried == {
         **first.carried,
+        "turn_timestamp": "2026-12-22T00:00:21.000Z",
         "turns": [
             "2026-12-22T00:00:11.000Z",
             "2026-12-22T00:00:16.000Z",
@@ -1056,3 +1060,121 @@ def test_undated_prompt_without_an_earlier_turn_stays_private_after_a_switch() -
 
     steps = _at_every_split(log.data, periods)
     assert [step["message"] for step in steps] == []
+
+
+def _stamp(second: float) -> str:
+    """An ISO UTC timestamp on the test clock."""
+    return (
+        datetime.fromtimestamp(EPOCH + second, UTC).isoformat().replace("+00:00", "Z")
+    )
+
+
+def _timed_user(text: str, at: float, typed: float) -> bytes:
+    """A dated user record whose message carries when it was typed."""
+    return _line(
+        {
+            "type": "message",
+            "id": text,
+            "timestamp": _stamp(at),
+            "message": {
+                "role": "user",
+                "content": [{"type": "text", "text": text}],
+                "timestamp": int((EPOCH + typed) * 1000),
+            },
+        }
+    )
+
+
+def _timed_assistant(
+    text: str,
+    at: float,
+    typed: float,
+    *,
+    calls: list[tuple[str, str, dict[str, Any]]] | None = None,
+) -> bytes:
+    """A dated assistant record whose message carries its start time."""
+    content: list[dict[str, Any]] = []
+    if text:
+        content.append({"type": "text", "text": text})
+    for call_id, name, arguments in calls or []:
+        content.append(
+            {"type": "toolCall", "id": call_id, "name": name, "arguments": arguments}
+        )
+    return _line(
+        {
+            "type": "message",
+            "id": text,
+            "timestamp": _stamp(at),
+            "message": {
+                "role": "assistant",
+                "content": content,
+                "timestamp": int((EPOCH + typed) * 1000),
+                "model": "made-up-model",
+                "stopReason": "toolUse" if calls else "stop",
+                "usage": dict(USAGE),
+            },
+        }
+    )
+
+
+def _tool_result(text: str, at: float) -> bytes:
+    """A dated tool result record for call c1."""
+    return _line(
+        {
+            "type": "message",
+            "id": "c1-result",
+            "timestamp": _stamp(at),
+            "message": {
+                "role": "toolResult",
+                "toolCallId": "c1",
+                "toolName": "bash",
+                "content": [{"type": "text", "text": text}],
+                "isError": False,
+            },
+        }
+    )
+
+
+def _probe_log(*, tool_call: bool) -> bytes:
+    """The private follow-up delivered after a public steering prompt."""
+    log = Log().header(second=0)
+    log.data += _timed_user("PRIVATE-1", 2.5, 2.5)
+    log.data += _timed_user("public-steer", 5, 5)
+    log.data += _timed_assistant("public-reply", 6, 6)
+    log.data += _timed_user("PRIVATE-followup", 7, 3)
+    if tool_call:
+        log.data += _timed_assistant(
+            "REPLY-TO-PRIVATE", 8, 8, calls=[("c1", "bash", {"cmd": "ls"})]
+        )
+        log.data += _tool_result("out", 8)
+    else:
+        log.data += _timed_assistant("REPLY-TO-PRIVATE", 8, 8)
+    log.data += _timed_user("public-2", 9, 9)
+    log.data += _timed_assistant("public-reply-2", 10, 10)
+    return log.data
+
+
+EXPECTED_PROBE = [
+    ("user", "public-steer"),
+    ("agent", "public-reply"),
+    ("user", "public-2"),
+    ("agent", "public-reply-2"),
+]
+
+
+def test_private_followup_after_public_steer_stays_private_at_every_split() -> None:
+    """The private follow-up and its reply never show, whole or at any split."""
+    periods = TracingPeriods((EPOCH + 2, EPOCH + 4))
+
+    steps = _at_every_split(_probe_log(tool_call=False), periods)
+
+    assert [(step["source"], step["message"]) for step in steps] == EXPECTED_PROBE
+
+
+def test_private_followup_tool_reply_stays_private_at_every_split() -> None:
+    """A tool-call reply to the private follow-up also stays hidden at every split."""
+    periods = TracingPeriods((EPOCH + 2, EPOCH + 4))
+
+    steps = _at_every_split(_probe_log(tool_call=True), periods)
+
+    assert [(step["source"], step["message"]) for step in steps] == EXPECTED_PROBE
