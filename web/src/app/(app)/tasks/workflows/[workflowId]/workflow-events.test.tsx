@@ -128,6 +128,19 @@ it("says what came of each event and how far its delivery got", async () => {
   expect(await row("started")).toHaveTextContent(`${formatViewerTimestamp(CAME)}web`);
 });
 
+// Break: the round's id dropped on the way to the row, or a link made where no round is named.
+it("links what an event started to that round's plan, and nothing where no round is named", async () => {
+  app(() => page([
+    event("started"),
+    event("off", { result: { outcome: "workflow_off", summary: "This workflow is off.", round: null } }),
+  ]));
+  renderLog();
+
+  const started = within(await row("started")).getByRole("link", { name: "A round started from this run." });
+  expect(started).toHaveAttribute("href", `/tasks/workflows/${WF}/rounds/round-1`);
+  expect(within(await row("off")).getAllByRole("link").map((link) => link.textContent)).toEqual(["off"]);
+});
+
 it("says what an event started is not known only of one the service can hold", async () => {
   app(() => page([
     event("never-tried", { delivery: delivery("waiting"), result: null }),

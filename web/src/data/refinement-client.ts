@@ -131,7 +131,7 @@ const eventsSchema = z.object({
         delivered_at: z.string().nullable(),
         problem: z.string().nullable(),
       }),
-      result: z.object({ outcome: z.string(), summary: z.string() }).nullable(),
+      result: z.object({ outcome: z.string(), summary: z.string(), round: z.string().nullable() }).nullable(),
     }),
   ),
   next: z.string().nullable(),

@@ -702,7 +702,8 @@ record and not the service's (ADR-0092). The page reads
 no row where that read answers 404.
 
 A round's plan has its own page, `/tasks/workflows/{id}/rounds/{round}` (STA-1398), which
-the workflow's page links to from each round whose planner has started. The page reads `GET
+the workflow's page links to from each round whose planner has started, and an event log
+line links to where its result names a round. The page reads `GET
 /refinement/workflows/{id}/rounds/{round}` under the read rules above and reads it again
 only on `refinement:<id>:<round>`. The service knows a run by its folder alone, so both
 plan routes add the run's own name to the round, and the page shows that name. The owner's

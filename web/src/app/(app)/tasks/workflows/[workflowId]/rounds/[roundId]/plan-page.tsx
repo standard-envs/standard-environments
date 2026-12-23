@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
-import { counted, UNAVAILABLE } from "@/components/workflow-refinement";
+import { counted, Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { RoundChip } from "@/components/workflow-round";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { fetchRoundPlan, type PlanVersion, refinementKeys, type RoundPlan } from "@/data/refinement-client";
@@ -13,7 +13,7 @@ import { useTypedComments } from "@/lib/plan-draft";
 import { formatRelative } from "@/lib/utils";
 
 import { workflowHref } from "../../../workflow-addresses";
-import { Failure, WorkflowFolder } from "../../workflow-page";
+import { WorkflowFolder } from "../../workflow-page";
 import type { CommentMode, CommentPlace } from "./plan-comment";
 import { PlanPoints } from "./plan-points";
 
