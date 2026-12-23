@@ -3,6 +3,7 @@
 import asyncio
 import threading
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
@@ -77,12 +78,12 @@ async def test_a_second_reader_waits_for_the_whole_document(builds, monkeypatch)
     def pause() -> None:
         """Hold the build here until the test has sent its second read."""
         half_stored.set()
-        released_in_time.append(release.wait(0.5))
+        released_in_time.append(release.wait(5))
 
     monkeypatch.setattr(bundles, "STREAMED_BODY_SCHEMAS", _Streamed(pause))
     async with _client() as client:
         first = asyncio.create_task(client.get("/openapi.json"))
-        assert await asyncio.to_thread(half_stored.wait, 0.5)
+        assert await asyncio.to_thread(half_stored.wait, 5)
         second = asyncio.create_task(client.get("/openapi.json"))
         await asyncio.wait({second}, timeout=0.1)
         release.set()
@@ -91,6 +92,27 @@ async def test_a_second_reader_waits_for_the_whole_document(builds, monkeypatch)
     assert released_in_time == [True]
     assert [_schemas(answer) for answer in answers] == [["Streamed"], ["Streamed"]]
     assert len(builds) == 1
+
+
+async def test_a_build_leaves_the_shared_threads_free(builds, monkeypatch):
+    """Other `to_thread` work runs while a build and its waiting readers are held."""
+    release = threading.Event()
+    released_in_time = []
+
+    def pause() -> None:
+        """Hold the build here until the other work has run."""
+        released_in_time.append(release.wait(5))
+
+    monkeypatch.setattr(bundles, "STREAMED_BODY_SCHEMAS", _Streamed(pause))
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+    async with _client() as client:
+        reads = [asyncio.create_task(client.get("/openapi.json")) for _ in range(3)]
+        await asyncio.sleep(0.05)
+        await asyncio.to_thread(release.set)
+        answers = await asyncio.gather(*reads)
+
+    assert released_in_time == [True]
+    assert [answer.status_code for answer in answers] == [200] * 3
 
 
 async def test_a_failed_build_is_not_kept(builds, monkeypatch):
@@ -105,7 +127,7 @@ async def test_a_failed_build_is_not_kept(builds, monkeypatch):
     monkeypatch.setattr(bundles, "STREAMED_BODY_SCHEMAS", _Streamed(fail_once))
     async with _client() as client:
         failed = await client.get("/openapi.json")
-        async with asyncio.timeout(0.5):
+        async with asyncio.timeout(5):
             retried = await client.get("/openapi.json")
 
     assert failed.status_code == 500

@@ -17,8 +17,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from typing import Any
 
@@ -774,21 +774,20 @@ def _accounting(
 
 def _build_openapi_off_the_loop(app: ASGIApp, *, api: FastAPI) -> ASGIApp:
     """Build the API description in a thread: on the loop it stalled every request."""
-    building = threading.Lock()
+    builder = ThreadPoolExecutor(max_workers=1, thread_name_prefix="openapi")
 
     def build() -> None:
-        """One build at a time: FastAPI stores its document before ours is whole."""
-        with building:
-            try:
-                api.openapi()
-            except BaseException:
-                api.openapi_schema = None
-                raise
+        """Run on the one thread: FastAPI stores its document before ours is whole."""
+        try:
+            api.openapi()
+        except BaseException:
+            api.openapi_schema = None
+            raise
 
     async def bound(scope: Scope, receive: Receive, send: Send) -> None:
         """Have the document built before FastAPI's own route reads it."""
         if scope.get("path") == api.openapi_url:
-            await asyncio.to_thread(build)
+            await asyncio.get_running_loop().run_in_executor(builder, build)
         await app(scope, receive, send)
 
     return bound
