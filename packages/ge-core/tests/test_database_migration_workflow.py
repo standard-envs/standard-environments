@@ -1229,7 +1229,7 @@ def test_migrate_hosted_checkout_and_assembly_match_build_contract() -> None:
 
 
 def test_migrate_zero_publication_steps_gate_on_hosted_commit_and_precede_db() -> None:
-    """Paired migrate sets up Node and assembles Zero publication before DB access."""
+    """Paired migrate assembles Zero publication before opening Deployment or DB."""
     steps = workflow()["jobs"]["migrate"]["steps"]
     names = [step.get("name", step.get("uses")) for step in steps]
     by_name = {step.get("name", step.get("uses")): step for step in steps}
@@ -1247,14 +1247,17 @@ def test_migrate_zero_publication_steps_gate_on_hosted_commit_and_precede_db() -
         "cache": "npm",
         "cache-dependency-path": "services/zero/package-lock.json",
     }
-    assert "scripts.assemble_web_zero" in zero_step["run"]
+    assert "scripts/assemble_web_zero.py" in zero_step["run"]
     assert "--profile production" in zero_step["run"]
     assert "npm ci --omit=dev --ignore-scripts --no-audit --no-fund" in zero_step["run"]
     assert "npm run publication" in zero_step["run"]
     assert (
-        names.index("Assemble combined migrations")
+        names.index("Require main's migrations and successful CI before setup")
         < names.index("Set up Node for combined Zero publication")
         < names.index("Assemble combined Zero publication")
+        < names.index("Open the Deployment")
+        < names.index("Authenticate to the private Harbor fork")
+        < names.index("Assemble combined migrations")
         < names.index("Install the pinned Cloud SQL Auth Proxy")
         < names.index(
             "Require main's migrations and successful CI before authentication"
@@ -1270,33 +1273,17 @@ def test_migrate_zero_publication_steps_gate_on_hosted_commit_and_precede_db() -
 def _zero_assembly_fixture(
     tmp_path: Path, *, mode: str = "ok"
 ) -> tuple[Path, Path, str, str, Path]:
-    """Create minimal public + .hosted git checkouts and offline uv/npm shims."""
-    import sys
-
+    """Create minimal public + .hosted trees and an offline npm shim (<1s)."""
     workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    for args in (
-        ("init", "-q", "-b", "main"),
-        ("config", "user.email", "t@example.com"),
-        ("config", "user.name", "t"),
-    ):
-        _git(workspace, *args)
-
     zero_src = workspace / "services" / "zero" / "src"
     zero_src.mkdir(parents=True)
-    shutil.copy2(
-        ROOT / "services/zero/src/write-publication.ts",
-        zero_src / "write-publication.ts",
-    )
-    shutil.copy2(ROOT / "services/zero/src/publication.ts", zero_src / "publication.ts")
-    shutil.copy2(
-        ROOT / "services/zero/src/publication-extensions.ts",
-        zero_src / "publication-extensions.ts",
-    )
-    shutil.copy2(
-        ROOT / "services/zero/src/schema-extensions.ts",
-        zero_src / "schema-extensions.ts",
-    )
+    for name in (
+        "write-publication.ts",
+        "publication.ts",
+        "publication-extensions.ts",
+        "schema-extensions.ts",
+    ):
+        shutil.copy2(ROOT / "services/zero/src" / name, zero_src / name)
     (zero_src / "schema.ts").write_text(
         "import {createSchema, string, table} from '@rocicorp/zero';\n"
         "import {createExtraRelationships, extraTables} "
@@ -1340,20 +1327,11 @@ def _zero_assembly_fixture(
     (workspace / "services/zero/publication.json").write_text(
         json.dumps(core_pub, indent=2) + "\n", encoding="utf-8"
     )
-    _git(workspace, "add", "-A")
-    _git(workspace, "commit", "-qm", "core zero")
-    public_sha = _git(workspace, "rev-parse", "HEAD")
+    public_sha = "a" * 40
+    private_sha = "b" * 40
 
     hosted = workspace / ".hosted"
-    hosted.mkdir()
-    for args in (
-        ("init", "-q", "-b", "main"),
-        ("config", "user.email", "t@example.com"),
-        ("config", "user.name", "t"),
-    ):
-        _git(hosted, *args)
     (hosted / "scripts").mkdir(parents=True)
-    (hosted / "scripts" / "__init__.py").write_text("", encoding="utf-8")
     private_schema = (
         "throw new Error('broken private schema');\n"
         if mode == "publication_fail"
@@ -1379,7 +1357,7 @@ def _zero_assembly_fixture(
         "import sys; sys.exit('assemble_web_zero failed')\n"
         if mode == "assemble_fail"
         else (
-            "import argparse, io, pathlib, subprocess, tarfile\n"
+            "import argparse, os, pathlib, shutil\n"
             "p = argparse.ArgumentParser()\n"
             "p.add_argument('dest', type=pathlib.Path)\n"
             "p.add_argument('--profile', required=True)\n"
@@ -1387,25 +1365,15 @@ def _zero_assembly_fixture(
             "p.add_argument('--core-sha', required=True)\n"
             "p.add_argument('--private-commit', required=True)\n"
             "a = p.parse_args()\n"
-            "assert a.profile == 'production', a.profile\n"
-            "a.dest.mkdir(parents=True, exist_ok=True)\n"
-            "def extract(repo, sha, dest, *paths):\n"
-            "    raw = subprocess.check_output(\n"
-            "        ['git', '-C', str(repo), 'archive', '--format=tar', sha, *paths]\n"
-            "    )\n"
-            "    with tarfile.open(fileobj=io.BytesIO(raw)) as tf:\n"
-            "        tf.extractall(dest, filter='data')\n"
-            "extract(a.core_dir, a.core_sha, a.dest, 'services/zero')\n"
             "repo = pathlib.Path(__file__).resolve().parents[1]\n"
-            "priv = a.dest / 'priv'\n"
-            "priv.mkdir()\n"
-            "extract(\n"
-            "    repo, a.private_commit, priv, 'hosted_web/features/billing/zero'\n"
-            ")\n"
+            "assert pathlib.Path.cwd() == repo\n"
+            "assert os.environ.get('PYTHONPATH') == str(repo)\n"
+            "assert a.profile == 'production', a.profile\n"
+            f"assert a.core_sha == {public_sha!r}, a.core_sha\n"
+            f"assert a.private_commit == {private_sha!r}, a.private_commit\n"
+            "shutil.copytree(a.core_dir / 'services/zero', a.dest / 'services/zero')\n"
             "dst = a.dest / 'services/zero/src/hosted/billing'\n"
-            "dst.mkdir(parents=True)\n"
-            "for f in (priv / 'hosted_web/features/billing/zero').iterdir():\n"
-            "    (dst / f.name).write_bytes(f.read_bytes())\n"
+            "shutil.copytree(repo / 'hosted_web/features/billing/zero', dst)\n"
             "(a.dest / 'services/zero/src/schema-extensions.ts').write_text(\n"
             '    "import {createRelationships as r0, tables as t0} "\n'
             "    \"from './hosted/billing/schema.ts';\\n\"\n"
@@ -1424,22 +1392,10 @@ def _zero_assembly_fixture(
     (hosted / "scripts" / "assemble_web_zero.py").write_text(
         assembler_body, encoding="utf-8"
     )
-    _git(hosted, "add", "-A")
-    _git(hosted, "commit", "-qm", "private zero")
-    private_sha = _git(hosted, "rev-parse", "HEAD")
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     npm_log = tmp_path / "npm.log"
-    (bin_dir / "uv").write_text(
-        f"#!/usr/bin/env bash\nset -euo pipefail\n"
-        f'if [[ "$1" == "run" ]]; then shift; fi\n'
-        f'if [[ "$1" == "--no-sync" ]]; then shift; fi\n'
-        f'if [[ "$1" == "python" ]]; then shift; fi\n'
-        f'exec {shlex.quote(sys.executable)} "$@"\n',
-        encoding="utf-8",
-    )
-    (bin_dir / "uv").chmod(0o755)
     zero_shim = (
         "const col = (type, extra = {}) => {\n"
         "  const c = {type, ...extra};\n"
@@ -1485,8 +1441,6 @@ def test_assembled_zero_publication_includes_private_table_for_migrate(
     tmp_path: Path,
 ) -> None:
     """Running Migrate's Zero assembly step publishes a private-only Zero table."""
-    from ge_api.db import zero_publication
-
     steps = workflow()["jobs"]["migrate"]["steps"]
     (step,) = [
         s for s in steps if s.get("name") == "Assemble combined Zero publication"
@@ -1516,8 +1470,8 @@ def test_assembled_zero_publication_includes_private_table_for_migrate(
         "ci --omit=dev --ignore-scripts --no-audit --no-fund",
         "run publication",
     ]
-    loaded = zero_publication.load_document(
-        workspace / "services/zero/publication.json"
+    loaded = json.loads(
+        (workspace / "services/zero/publication.json").read_text(encoding="utf-8")
     )
     tables = {item["table"]: item["columns"] for item in loaded["tables"]}
     assert tables == {

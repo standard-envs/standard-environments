@@ -300,6 +300,34 @@ jobs:
           HOSTED_GH_TOKEN: ${{ steps.reader.outputs.token }}
         run: '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
 
+      - name: Set up Node for combined Zero publication
+        if: needs.pending.outputs.hosted_commit != ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: services/zero/package-lock.json
+
+      - name: Assemble combined Zero publication
+        if: needs.pending.outputs.hosted_commit != ''
+        run: |
+          set -euo pipefail
+          staged="$RUNNER_TEMP/assembled-zero"
+          rm -rf -- "$staged"
+          (
+            cd .hosted
+            PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 python3 scripts/assemble_web_zero.py \
+              "$staged" --profile production --core-dir "$GITHUB_WORKSPACE" \
+              --core-sha "$MIGRATION_SHA" --private-commit "$HOSTED_MIGRATION_SHA"
+          )
+          rm -f -- "$staged/services/zero/publication.json"
+          (
+            cd "$staged/services/zero"
+            npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+            npm run publication
+          )
+          cp "$staged/services/zero/publication.json" services/zero/publication.json
+
       # Record MIGRATION_SHA in production (no branch policy; matches deploy.yml's tasks).
       # Actions' own database-migration-dev Deployment stamps GITHUB_SHA (main's tip, STA-245).
       - name: Open the Deployment
@@ -358,31 +386,6 @@ jobs:
             --core-sha "$MIGRATION_SHA" --private-commit "$HOSTED_MIGRATION_SHA"
           rm -rf -- services/api/migrations
           cp -a "$staged/services/api/migrations" services/api/migrations
-
-      - name: Set up Node for combined Zero publication
-        if: needs.pending.outputs.hosted_commit != ''
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: services/zero/package-lock.json
-
-      - name: Assemble combined Zero publication
-        if: needs.pending.outputs.hosted_commit != ''
-        run: |
-          set -euo pipefail
-          staged="$RUNNER_TEMP/assembled-zero"
-          rm -rf -- "$staged"
-          PYTHONPATH=".hosted:${PYTHONPATH:-}" uv run --no-sync python -m scripts.assemble_web_zero \
-            "$staged" --profile production --core-dir "$GITHUB_WORKSPACE" \
-            --core-sha "$MIGRATION_SHA" --private-commit "$HOSTED_MIGRATION_SHA"
-          rm -f -- "$staged/services/zero/publication.json"
-          (
-            cd "$staged/services/zero"
-            npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-            npm run publication
-          )
-          cp "$staged/services/zero/publication.json" services/zero/publication.json
 
       - name: Install the pinned Cloud SQL Auth Proxy
         env:

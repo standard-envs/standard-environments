@@ -151,19 +151,23 @@ still checks CI and the schema files against public `main`. The hosted guard
 accepts hosted `main` or an ancestor. Build already checked the hosted
 revision, so a newer migration on hosted `main` can wait for its own release.
 
-For a pair, the `task=database-migration` Deployment records `public_commit`,
+For a pair, after the first guard passes and before the production Deployment
+opens, the job sets up `.nvmrc`'s Node release, stages combined Zero sources
+with `.hosted/scripts/assemble_web_zero.py` (`--profile production`), removes
+the staged core copy of `publication.json`, installs Zero's locked non-dev
+dependencies without lifecycle scripts
+(`npm ci --omit=dev --ignore-scripts --no-audit --no-fund`), runs
+`npm run publication`, and copies the generated file to
+`services/zero/publication.json`. Because this runs before `Open the
+Deployment`, Harbor auth, Cloud SQL Auth Proxy setup, GCP authentication, and
+database access, an assembly, install, or generation failure stops Migrate
+without touching the database and records no failed migration Deployment that
+would hold later releases or rollbacks.
+
+Once open, the `task=database-migration` Deployment records `public_commit`,
 `private_commit`, `release_id` and the control-plane image's comma-joined
 effective heads (`alembic_head`). The job stages both chains with
-`.hosted/scripts/assemble_migrations.py`, sets up `.nvmrc`'s Node release,
-stages combined Zero sources with `.hosted/scripts/assemble_web_zero.py`
-(`--profile production`), removes the staged core copy of `publication.json`,
-installs Zero's locked non-dev dependencies without lifecycle scripts
-(`npm ci --omit=dev --ignore-scripts --no-audit --no-fund`), runs
-`npm run publication`, copies the generated file to
-`services/zero/publication.json`, and removes `.hosted` under `always()`.
-Zero publication assembly runs before Cloud SQL Auth Proxy setup, GCP
-authentication, and database access, so any assembly, install, or generation
-failure stops the job before the database is touched.
+`.hosted/scripts/assemble_migrations.py` and removes `.hosted` under `always()`.
 If the selected scripts lack a hosted revision already in the database,
 Alembic stops at `Can't locate revision` before applying migrations. The
 Deployment is open by then, so the failure holds releases until a later
