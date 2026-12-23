@@ -147,3 +147,12 @@ never logs the address, a claim or the service's own text.
 
 An owner's events wait for each other: the oldest goes first. A new event of that owner sends
 the oldest at once, whatever its time says.
+
+**After a wrong setting is put right,** the events still wait for their time, which can be as
+long again as the setting was wrong. To send them now:
+
+```sql
+UPDATE workflow_run_events SET next_attempt_at = NULL
+WHERE delivered_at IS NULL AND refused_at IS NULL;
+SELECT pg_notify('ge_worker_queues', 'queue:run-end-events');
+```

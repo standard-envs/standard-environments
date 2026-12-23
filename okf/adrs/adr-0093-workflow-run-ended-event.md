@@ -108,7 +108,10 @@ nothing to show why.
 - The app can't promise that the event comes after the last batch. Only the sender knows
   which batch is the last.
 - The service can get one event twice, also while it still works on the first call. It has
-  to tell by the `id`.
+  to tell by the `id`. A repeat has the same facts, only `attempts` may differ, so its answer
+  must be the first one's or a 503, never a 409: a 409 is final.
+- The wait after a long outage can be as long as the outage was. The runbook says
+  [how to end it](../runbooks/refinement-service.md#when-a-run-ended-event-doesnt-arrive).
 - On the day the address is set, every event kept until then goes out, oldest first
   ([runbook](../runbooks/refinement-service.md#the-day-the-address-is-set)).
 - A worker with a local service's address sends it the events of the database it reads. Such

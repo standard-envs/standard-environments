@@ -142,7 +142,9 @@ class RunEndEvents:
         self._sessions = sessions
         self._send = send
         self._clock = clock
-        #: Failures in a row by owner; a new worker starts at the first wait again.
+        #: Failures in a row by owner; a new worker starts at the first wait again. Not
+        #: the row's `attempts`: those count the early tries that new events cause too,
+        #: so a busy owner's wait would grow by days. The wait itself is in the row.
         self._failures: dict[str, int] = {}
         self._sending: dict[str, asyncio.Task[None]] = {}
 

@@ -364,8 +364,8 @@ class WorkflowRunEvent(Base):
     )
     #: When the app took the event, which can be after the run's own end.
     at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
-    #: The run's end as it was then: a reopened run gets another one, and an event sent
-    #: again must say the same.
+    #: The run's end when the event came. A reopened run ends again later but keeps this
+    #: one event, which must say the same each time it is sent.
     ended_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     #: The SE key that sent it; NULL for the owner signed in.
     se_key_prefix: Mapped[str | None] = mapped_column(sa.Text)

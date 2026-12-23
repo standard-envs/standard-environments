@@ -152,3 +152,17 @@
   status: unknown
   method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
   details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:28:02.179995Z"
+  kind: reread
+  status: pass
+  method: "Written with the code; read whole against run_end_events.py, _keep_event and end_run, RunEnd, the end route, the WorkflowRunEvent table and DELIVERY_BACKOFF_SECONDS, then its Consequences again after the last edit. That a repeat has the same facts was seen in a run against a scratch Postgres."
+  details: "New: the event, its one row a run, and its delivery."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:28:04.746091Z"
+  kind: reread
+  status: pass
+  method: "Read the opening, the day the address is set and the section on an event that doesn't arrive against run_end_events.py and gcp_worker_credentials. The statement that sends waiting events now was run on a scratch Postgres. The key steps and the table of the API's log lines were not re-read. No step was run against a deployed service."
+  details: "Says what goes out on the day the address is set, how to read an event that doesn't arrive, and how to end its wait."
