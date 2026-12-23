@@ -1113,6 +1113,34 @@ it("shows a refused rename as an alert and keeps its form", async () => {
   expect(within(row).getByLabelText("Workflow name")).toHaveValue("Taken");
 });
 
+it("closes the created workflow's setup panel when that workflow is deleted from its row", async () => {
+  const lab = identityStore.PRESETS.lab;
+  identityStore.setIdentity(lab);
+  const created = {
+    folder_id: "f0000000-0000-4000-8000-000000000020",
+    owner_id: lab.userId,
+    name: "Lab walk",
+    created_at: "2026-12-22T02:00:00Z",
+  };
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([created]);
+  vi.spyOn(tracesApi, "createTraceFolder").mockResolvedValue(created);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...created, groups: [] });
+  vi.spyOn(tracesApi, "deleteTraceFolder").mockResolvedValue(undefined);
+
+  renderSection();
+  fireEvent.click(await screen.findByRole("button", { name: "Create workflow" }));
+  fireEvent.change(screen.getByLabelText("Workflow name"), { target: { value: "Lab walk" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  expect(await screen.findByRole("region", { name: "Workflow setup" })).toBeVisible();
+  const row = await screen.findByRole("listitem", { name: "Lab walk" });
+  fireEvent.click(within(row).getByRole("button", { name: "Actions for Lab walk" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: "Lab walk" })).toBeNull());
+  expect(screen.queryByRole("region", { name: "Workflow setup" })).toBeNull();
+});
+
 it("shares a workflow by email, lists recipients and removes one", async () => {
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));

@@ -217,6 +217,16 @@ export function AgentTraces() {
               folder={folder}
               userId={identity.userId}
               setup={folder.owner_id === identity.userId ? setupPanel(folder) : null}
+              onWorkflowRenamed={(workflow) =>
+                setCreatedWorkflow((current) =>
+                  current?.folder_id === workflow.folder_id ? workflow : current,
+                )
+              }
+              onWorkflowDeleted={(folderId) =>
+                setCreatedWorkflow((current) =>
+                  current?.folder_id === folderId ? null : current,
+                )
+              }
             />
           ))}
         </ul>
@@ -227,8 +237,22 @@ export function AgentTraces() {
 
 /** One workflow and its groups, re-read when its own `trace_folder` subject changes.
  * *setup* is the panel its Setup button opens, null on a workflow shared with the caller. */
-function TraceFolderRow({ folder, userId, setup }: { folder: TraceFolder; userId: string; setup: ReactNode }) {
-  const deletion = useWorkflowDeletion(userId, folder.folder_id);
+function TraceFolderRow({
+  folder,
+  userId,
+  setup,
+  onWorkflowRenamed,
+  onWorkflowDeleted,
+}: {
+  folder: TraceFolder;
+  userId: string;
+  setup: ReactNode;
+  onWorkflowRenamed?: (workflow: TraceFolder) => void;
+  onWorkflowDeleted?: (folderId: string) => void;
+}) {
+  const deletion = useWorkflowDeletion(userId, folder.folder_id, () =>
+    onWorkflowDeleted?.(folder.folder_id),
+  );
   const [setupOpen, setSetupOpen] = useState(false);
   const [runsShown, setRunsShown] = useState(false);
   const reportRuns = useCallback((count: number) => setRunsShown(count > 0), []);
@@ -267,7 +291,12 @@ function TraceFolderRow({ folder, userId, setup }: { folder: TraceFolder; userId
             Setup
           </Button>
         ) : null}
-        <WorkflowManage folder={folder} userId={userId} deletion={deletion} />
+        <WorkflowManage
+          folder={folder}
+          userId={userId}
+          deletion={deletion}
+          onRenamed={onWorkflowRenamed}
+        />
       </div>
       {setup && setupOpen && !deletion.deleting ? <div className="mb-2">{setup}</div> : null}
       {deletion.deleting ? null : (
