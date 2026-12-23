@@ -557,3 +557,13 @@ it("never says Not saved yet while there is nothing to save, not for one commit"
   await waitFor(() => expect(state).toHaveTextContent("Saved, not sent"));
   expect(odd).toBe(0);
 });
+
+// Break: a plan headed by its run's folder, a date and a session's id, not the name the run has on its page.
+it("heads the plan with the run's name, not the folder the service knows it by", async () => {
+  const body = roundDoc();
+  Object.assign(body.rounds[0]!, { run: "2026-12-23-101500-ab12cd34", run_name: "nightly" });
+  app({ body });
+  renderPlan();
+  await point("R1");
+  expect(screen.getByRole("heading", { name: "web · nightly" })).toBeInTheDocument();
+});

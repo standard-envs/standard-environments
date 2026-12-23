@@ -106,6 +106,20 @@ async def get_refinement(
 NO_SUCH_PLAN = "Plan not found"
 
 
+async def _with_run_names(
+    session: DbSession, workflow_id: UUID, document: dict[str, Any]
+) -> dict[str, Any]:
+    """*document* with the app's name for each round's run, where it has one: the
+    service knows a run by its folder alone (ADR-0093), a date and part of an id."""
+    for each in document.get("rounds") or []:
+        if each.get("lane") and each.get("run"):
+            named = NamedRun(lane=each["lane"], folder=each["run"])
+            run = await named_run(session, workflow_id, named)
+            if run is not None:
+                each["run_name"] = run.name
+    return document
+
+
 def _round_id(round_id: str) -> str:
     """A round's id as the service shapes one, so nothing that could name another
     address is put into one."""
@@ -124,13 +138,15 @@ async def get_refinement_round(
     workflow: OneWorkflow,
     round_id: Annotated[str, Depends(_round_id)],
     principal: CurrentUser,
+    session: DbSession,
     refinement: Refinement,
 ) -> dict[str, Any]:
     """The service's document for a round of this workflow: the claim names no other.
     Someone who may not act is sent no buttons and no drafts."""
-    return await refinement.read(
+    document = await refinement.read(
         principal.user_id, workflow, f"/v1/rounds/{round_id}", missing=NO_SUCH_PLAN
     )
+    return await _with_run_names(session, workflow_id, document)
 
 
 @router.get(
@@ -457,15 +473,18 @@ class PointComment(BaseModel):
     responses=_REFUSED,
 )
 async def save_plan_comment(
+    workflow_id: UUID,
     round_id: Annotated[str, Depends(_round_id)],
     sent: PointComment,
+    session: DbSession,
     press: OwnerPress,
 ) -> dict[str, Any]:
     """The round's records once the draft is kept. The claim names this workflow alone,
     so the service finds no round of another."""
-    return await press(
+    document = await press(
         "comments",
         sent.model_dump(),
         of=f"/v1/rounds/{round_id}",
         missing=NO_SUCH_PLAN,
     )
+    return await _with_run_names(session, workflow_id, document)

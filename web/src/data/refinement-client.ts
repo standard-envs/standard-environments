@@ -151,7 +151,8 @@ export interface EventSearch {
 
 // One round with its plan, its comments and their words. A version or an answer the service keeps back says why.
 const roundDocumentSchema = z.object({
-  rounds: z.array(z.object({ lane: z.string().nullable(), run: z.string().nullable(), status: z.string(), failure: noteSchema })),
+  // `run` is the folder the service knows the run by; the app adds the run's own name where it has one.
+  rounds: z.array(z.object({ lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional(), status: z.string(), failure: noteSchema })),
   plans: z.array(
     z.object({
       versions: z.array(z.object({ version: z.number(), source: z.string(), at: z.string().nullable(), withheld: noteSchema })),
@@ -220,7 +221,7 @@ function roundPlanOf(payload: unknown): RoundPlan {
   const [plan] = document.plans;
   return {
     lane: round.lane,
-    run: round.run,
+    run: round.run_name ?? round.run,
     status: round.status,
     failure: round.failure?.summary ?? null,
     versions: (plan?.versions ?? []).map((version) => {

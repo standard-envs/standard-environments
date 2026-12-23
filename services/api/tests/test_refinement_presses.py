@@ -572,3 +572,26 @@ async def test_a_comment_of_another_shape_is_not_sent(
     """Break: a missing text sent on as an empty one, which removes the draft."""
     answer = await world.press(OWNER, f"{ONE}/rounds/{ROUND}/comments", body)
     assert (answer.status_code, world.calls) == (422, [])
+
+
+@pytest.mark.parametrize("how", ["read", "comment"])
+async def test_a_round_names_its_run_as_the_app_does(world: Presses, how: str) -> None:
+    """Break: a plan headed by its run's folder, which the service knows it by, or
+    by the name of another workflow's or lane's run in a folder spelled alike."""
+    rounds = [
+        {"lane": "mac", "run": "f-nightly"},
+        {"lane": "mac", "run": "f-theirs"},
+        {"lane": "linux", "run": "f-nightly"},
+        {"lane": None, "run": None},
+    ]
+    world.answer = lambda _r: httpx.Response(
+        200,
+        json={"rounds": rounds},
+        headers={"X-Refinement-Changed": str(WORKFLOW)},
+    )
+    if how == "read":
+        answer = await world.get(OWNER, f"{ONE}/rounds/{ROUND}")
+    else:
+        answer = await world.press(OWNER, *COMMENT)
+    named = [each.get("run_name") for each in answer.json()["rounds"]]
+    assert (answer.status_code, named) == (200, ["nightly", None, None, None])

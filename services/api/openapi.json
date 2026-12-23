@@ -53862,20 +53862,20 @@
         "parameters": [
           {
             "in": "path",
-            "name": "round_id",
-            "required": true,
-            "schema": {
-              "title": "Round Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
             "name": "workflow_id",
             "required": true,
             "schema": {
               "format": "uuid",
               "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "title": "Round Id",
               "type": "string"
             }
           }

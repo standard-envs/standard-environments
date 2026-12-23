@@ -704,7 +704,9 @@ no row where that read answers 404.
 A round's plan has its own page, `/tasks/workflows/{id}/rounds/{round}` (STA-1398), which
 the workflow's page links to from each round whose planner has started. The page reads `GET
 /refinement/workflows/{id}/rounds/{round}` under the read rules above and reads it again
-only on `refinement:<id>:<round>`. The owner's draft comment on a point is saved with
+only on `refinement:<id>:<round>`. The service knows a run by its folder alone, so both
+plan routes add the run's own name to the round, and the page shows that name. The owner's
+draft comment on a point is saved with
 `POST .../rounds/{round}/comments` `{item, text}`, under the buttons' rule of who may;
 an empty text removes the draft. The round's id must have the service's shape, so it can
 name no other address, and the service's `not_found` answers 404 where any other 404
