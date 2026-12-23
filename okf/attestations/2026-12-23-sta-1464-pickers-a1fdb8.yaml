@@ -42,3 +42,10 @@
   status: pass
   method: "Read only the added sentence after the edit, against the changed paragraph settings-plugins-plugins-p of docs_seed/settings-plugins.json. The rest of the note was not re-read."
   details: "The Plugins guide says the button names a removed sign-in."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1464-pickers"
+  at: "2026-12-23T04:37:00.026424Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentence about model rows after the last edit, against the row's tabIndex and the search box's disabled in openrouter-model-combobox.tsx. The rest of the note was not re-read."
+  details: "Rows stay tab stops where the search box is disabled."
