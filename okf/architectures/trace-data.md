@@ -474,6 +474,29 @@ or just its sessions when `SE_WORKFLOW_RUN` names a shared run.
 After the uploader ends the lead, its next `UserPromptSubmit` also requests reopening
 if the resume hook was lost. Late tool and stop events leave it ended.
 Ending on the page sets no local flag.
+
+A forked Claude Code or Grok session has its own id and a log that opens with a copy
+of the parent's turns. The uploader finds where the copy ends once, before the reader
+runs, and saves that byte as `copy_end` with the cursor there. Step numbers and tokens
+cover only the fork's own turns, and a replay from the start goes back to `copy_end`.
+The parent's turns stay out whether or not `se` ever sent the parent session.
+
+- Claude Code (`_claude_copy_end`): the copy ends at the first line dated at or after
+  the fork's start. `launch_hook` takes that time before it detaches and passes it as
+  `--at=<time>`; only a `SessionStart` with source `fork` saves it, as `fork_at`. While
+  the log holds only copied lines, nothing is sent. The copied turns' dates stay in
+  `carried`, so a summary the fork writes after a switch is still held back when it can
+  repeat the parent's private work. If that hook never came, came from
+  an `se` that passes no time, or its time is damaged or in the future, the whole log
+  is sent, the parent's turns included.
+- Grok (`_grok_copy_end`): `agent-host/sessions/<session>/grok-fork` names the parent.
+  The copy is the whole lines at the start that both logs share, up to the size recorded
+  at the first prompt `se` saw. The fork waits for that prompt or its end. If the mark
+  or the parent's log is missing or unreadable, the whole log is sent.
+
+A resume is not a fork and sends what it did before. State is kept per run and lane, so
+a Claude Code fork resumed under another run name or lane sends its whole log there.
+Codex and Pi logs mark their own copies, as above.
 Blank run and lane values count as unset. `SE_WORKFLOW_LANE` selects
 the lane for both writes and ends, and `SE_WORKFLOW_SEAT` labels the session.
 

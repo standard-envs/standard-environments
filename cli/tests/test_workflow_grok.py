@@ -917,6 +917,7 @@ def test_hook_detaches_in_own_session_from_both_start_paths(
         return _FakeProc(len(calls) - 1)
 
     monkeypatch.setattr(_entry.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(_entry.time, "time", lambda: 7.5)
     for argv, waited in (
         (["workflow", "hook", "grok"], False),
         (["workflow", "hook", "grok", "--wait"], True),
@@ -934,6 +935,7 @@ def test_hook_detaches_in_own_session_from_both_start_paths(
                 "ge_cli._workflow_upload",
                 "grok",
                 *(["--wait"] if waited else []),
+                "--at=7.5",
             ],
             True,
             waited,
@@ -1660,10 +1662,12 @@ def test_post_tool_use_inherits_stdin_without_reading(
     )
     monkeypatch.setattr(sys, "argv", ["se", "workflow", "hook", "grok"])
     monkeypatch.setattr(sys, "stdin", _NoReadStdin())
+    monkeypatch.setattr(_entry.time, "time", lambda: 7.5)
     _entry.main()
     assert len(calls) == 1
     args, kw = calls[0]
-    assert args == [sys.executable, "-PE", "-m", "ge_cli._workflow_upload", "grok"]
+    worker = [sys.executable, "-PE", "-m", "ge_cli._workflow_upload"]
+    assert args == [*worker, "grok", "--at=7.5"]
     assert kw["stdin"] is None
     assert "--pos" not in args
 
@@ -3598,3 +3602,164 @@ def test_cut_larger_old_stop_cannot_authorize_a_unique_position(
     grok.hook("stop_cancelled", path, ts=old_time + 0.5, pos=old_size)
     grok.hook("session_end", path, reason="shutdown")
     assert not sent
+
+
+def _turn(grok: Grok, path: Path, prompt: str, sid: str = SID) -> None:
+    """One whole turn: its prompt, a reply that names it, and its stop."""
+    grok.hook("user_prompt_submit", path, sid=sid, prompt=prompt)
+    grok.user(path, prompt)
+    grok.assistant(path, _text(f"{prompt} done"))
+    grok.hook("stop", path, sid=sid, reason="end_turn")
+
+
+def _fork(grok: Grok, parent: Path, *, marked: bool = True) -> Path:
+    """Copy *parent*'s log into a new session, as grok 2.0.25 does before its hooks."""
+    path = grok.file(OTHER_SID, slug="another-worktree")
+    grok.lines[path] = list(grok.lines[parent])
+    grok._flush_file(path)
+    if marked:
+        mark = grok.home / "agent-host" / "sessions" / OTHER_SID / "grok-fork"
+        mark.parent.mkdir(parents=True)
+        mark.write_text(parent.stem)
+    return path
+
+
+def _forked_messages(sent: list[tuple[str, dict[str, Any]]]) -> list[str]:
+    """What the fork's own session sent."""
+    mine = [item for item in sent if item[1].get("session") == OTHER_SID]
+    return [step["message"] for step in _steps(mine)]
+
+
+@pytest.mark.parametrize("seen", [True, False])
+def test_a_fork_sends_only_its_own_steps(
+    grok: Grok, sent: list[tuple[str, dict[str, Any]]], seen: bool
+) -> None:
+    """The parent's turns stay out, also when its own session was never traced."""
+    parent = grok.file()
+    if seen:
+        _turn(grok, parent, "parent")
+    else:
+        grok.user(parent, "parent")
+        grok.assistant(parent, _text("parent done"))
+    path = _fork(grok, parent)
+    grok.hook("session_start", path, sid=OTHER_SID, source="load")
+    assert _forked_messages(sent) == []
+    _turn(grok, path, "fork", OTHER_SID)
+    _turn(grok, path, "again", OTHER_SID)
+    grok.hook("session_end", path, sid=OTHER_SID)
+    assert _forked_messages(sent) == ["fork", "fork done", "again", "again done"]
+    assert sent[-1] == ("end", {"run": OTHER_SID})
+
+
+@pytest.mark.parametrize("missing", ["mark", "parent log"])
+def test_a_fork_that_cannot_be_compared_drops_nothing(
+    grok: Grok, sent: list[tuple[str, dict[str, Any]]], missing: str
+) -> None:
+    """Without the parent's name or log, a copied turn may be new, so it is sent."""
+    parent = grok.file()
+    _turn(grok, parent, "parent")
+    path = _fork(grok, parent, marked=missing != "mark")
+    if missing == "parent log":
+        parent.unlink()
+    grok.hook("session_start", path, sid=OTHER_SID, source="load")
+    _turn(grok, path, "fork", OTHER_SID)
+    assert _forked_messages(sent) == ["parent", "parent done", "fork", "fork done"]
+
+
+def test_a_fork_given_the_same_prompt_as_its_parent_keeps_its_turn(
+    grok: Grok, sent: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """A script can send both on with the same words, and the replies can match too."""
+    parent = grok.file()
+    _turn(grok, parent, "parent")
+    path = _fork(grok, parent)
+    _turn(grok, parent, "go on")
+    grok.user(path, "go on")
+    grok.hook("session_start", path, sid=OTHER_SID, source="load")
+    grok.hook(
+        "user_prompt_submit",
+        path,
+        sid=OTHER_SID,
+        prompt="go on",
+        pos=len(b"".join(grok.lines[parent][:2])),
+    )
+    grok.assistant(path, _text("go on done"))
+    grok.hook("stop", path, sid=OTHER_SID, reason="end_turn")
+    assert _forked_messages(sent) == ["go on", "go on done"]
+
+
+def test_a_fork_first_seen_late_keeps_its_earlier_turns(
+    grok: Grok, sent: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """Turns the fork had before its hooks were trusted are its own."""
+    parent = grok.file()
+    _turn(grok, parent, "parent")
+    path = _fork(grok, parent)
+    grok.user(path, "unseen")
+    grok.assistant(path, _text("unseen done"))
+    _turn(grok, path, "seen", OTHER_SID)
+    assert _forked_messages(sent) == ["unseen", "unseen done", "seen", "seen done"]
+
+
+def test_a_fork_closed_without_a_prompt_sends_nothing(
+    grok: Grok, sent: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """A log that holds only the copy starts no session and ends no run."""
+    parent = grok.file()
+    _turn(grok, parent, "parent")
+    path = _fork(grok, parent)
+    before = len(sent)
+    grok.hook("session_start", path, sid=OTHER_SID, source="load")
+    grok.hook("session_end", path, sid=OTHER_SID)
+    assert len(sent) == before
+
+
+@pytest.mark.parametrize("into_copy", [False, True])
+def test_a_forks_rewind_and_replay_never_bring_the_copy_back(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch, into_copy: bool
+) -> None:
+    """After `/rewind`, a server that lost the session gets the fork's turns alone."""
+    counts: dict[str, int] = {}
+    kept: list[str] = []
+    lost = False
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Count steps per session, and forget the fork once when it says "last"."""
+        nonlocal lost
+        body = json.loads(request.content)
+        texts = [step["message"] for step in body["steps"]]
+        if not lost and "last" in texts:
+            lost = True
+            kept.clear()
+            counts.clear()
+            return httpx.Response(
+                409, json={"detail": {"last_batch": 0, "last_step_id": 0}}
+            )
+        if body["session"] == OTHER_SID:
+            kept.extend(texts)
+        for step in body["steps"]:
+            assert step["step_id"] == counts.get(body["session"], 0) + 1
+            counts[body["session"]] = step["step_id"]
+        return httpx.Response(
+            200,
+            json=dict(
+                stored=True,
+                last_batch=body["batch"],
+                last_step_id=counts.get(body["session"], 0),
+            ),
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    parent = grok.file()
+    _turn(grok, parent, "one")
+    _turn(grok, parent, "two")
+    path = _fork(grok, parent)
+    _turn(grok, path, "fork", OTHER_SID)
+    del grok.lines[path][2 if into_copy else 4 :]
+    grok._flush_file(path)
+    _turn(grok, path, "instead", OTHER_SID)
+    assert kept == ["fork", "fork done", "instead", "instead done"]
+    _turn(grok, path, "last", OTHER_SID)
+    assert kept == ["instead", "instead done", "last", "last done"]

@@ -143,7 +143,7 @@ named runs, seats, lanes and ending a run. It explains per-CLI defaults,
 credential and address selection, permission warnings and the loss of unsent
 work through the latest change to `standardenvs.json`.
 It lists the credentials the uploader masks, the symlink rules and how
-to sign back in. It covers resumed sessions, retries and which session pauses
+to sign back in. It covers resumed sessions, forks that send only their own turns, retries and which session pauses
 when a batch is malformed or a step is too large.
 It says what a tracing switch in the middle of a Claude Code or Codex turn keeps back, that a Claude Code prompt queued while tracing is off is not sent, and that a later reply can still mention private work.
 It says which reply the run page labels cancelled in Claude Code, Codex, Antigravity, Pi and Grok, and that no reply up to it shows as Final answer (STA-1462); Read a trial's Transcript row says the same of a finished Pi trial's cut-off reply.

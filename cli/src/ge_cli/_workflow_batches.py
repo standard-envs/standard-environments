@@ -108,6 +108,17 @@ class Session:
         """Whether this session has attempted a batch, even if the reply was lost."""
         return bool(self.row["last_batch"] or self.row.get("pending"))
 
+    @property
+    def unread(self) -> bool:
+        """Whether nothing of the log was used, nor a fork's copied turns skipped."""
+        row = self.row
+        return not (self.started or row["offset"] or "copy_end" in row)
+
+    def skip_copy(self, end: int, carried: dict[str, Any] | None = None) -> None:
+        """Start a fork's reading at *end*, after the turns copied from its parent.
+        *carried* is what the reader has to know of them."""
+        self.row.update(offset=end, copy_end=end, carried=carried, copy_carried=carried)
+
     def read(self) -> bytes:
         """Read from the last complete piece, retaining pending lines on disk."""
         skip, parts = self.row["offset"], []
@@ -192,13 +203,18 @@ class Session:
         reset: float | None = None,
     ) -> None:
         """Align saved reader state with a rewind or a repaired switch history."""
+        start = self.row.get("copy_end", 0)
         changes: dict[str, Any] = (
-            dict(self.INITIAL_CURSOR)
+            {
+                **self.INITIAL_CURSOR,
+                "offset": start,
+                "carried": self.row.get("copy_carried"),
+            }
             if rewind
             else dict(
                 reset=reset,
                 # With nothing read yet, a reader takes no interval as the log's start.
-                interval=1 if self.row["offset"] else None,
+                interval=1 if self.row["offset"] > start else None,
                 pending=None,
                 base_step=self.row["last_step_id"],
             )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import runpy
@@ -115,7 +116,7 @@ def test_lost_reply_does_not_drop_later_steps(transcript, monkeypatch):
     def launch(args, **kwargs):
         """Run the child in-process to observe requests from the hook entry point."""
         monkeypatch.setattr(sys, "argv", args[3:])
-        runpy.run_module(args[-1], run_name="__main__")
+        runpy.run_module(args[3], run_name="__main__")
 
     monkeypatch.setattr(httpx.Client, "post", post)
     monkeypatch.setattr(_entry.subprocess, "Popen", launch)
@@ -1968,3 +1969,209 @@ def test_non_grok_pending_retry_keeps_original_bytes(transcript, monkeypatch):
         ["one"],
         ["later"],
     ]
+
+
+#: When the forks in these tests start, on the clock `_dated` uses.
+FORKED_AT = 1767225600 + 10
+
+
+def _copied(transcript, shape):
+    """The parent's finished turn as Claude Code 2.1.354 copies it into a fork's log."""
+    extra = {"promptId": "the-forks-own-prompt"}
+    if shape == "/branch":
+        extra = {"forkedFrom": {"sessionId": "parent", "messageUuid": "copied"}}
+    lines = [_line("user", "parent asks"), _answer("parent replies", "msg-parent")]
+    return "".join(
+        json.dumps({**json.loads(_dated(line, second)), **extra}) + "\n"
+        for second, line in enumerate(lines, 1)
+    )
+
+
+def _start_fork(transcript, at=FORKED_AT):
+    """Run the start hook as its worker does, which ignores a log not written yet."""
+    from ge_cli._workflow_upload import upload
+
+    with contextlib.suppress(FileNotFoundError):
+        upload(_event(transcript, "SessionStart", source="fork"), at=at)
+
+
+def _own_turn(second=11, name="msg-fork"):
+    """A fork's first new turn, which its log dates after its start."""
+    return _dated(_line("user", "fork asks"), second) + _dated(
+        _answer("fork replies", name), second + 1
+    )
+
+
+def _messages(sent):
+    """Every step sent, in order."""
+    return [
+        (step["step_id"], step["message"])
+        for route, body in sent
+        if route == "batches"
+        for step in body["steps"]
+    ]
+
+
+OWN = [(1, "fork asks"), (2, "fork replies")]
+ALL = [
+    (1, "parent asks"),
+    (2, "parent replies"),
+    (3, "fork asks"),
+    (4, "fork replies"),
+]
+
+
+@pytest.mark.parametrize("shape", ["--fork-session", "/branch"])
+def test_a_fork_sends_only_its_own_steps(transcript, sent, shape):
+    """Its parent's turns, copied into its log, add no step, number or token."""
+    from ge_cli._workflow_upload import upload
+
+    copied = _copied(transcript, shape)
+    if shape == "/branch":
+        transcript.write_text(copied)
+    _start_fork(transcript)
+    assert not sent
+    transcript.write_text(copied + _own_turn())
+    upload(_event(transcript, "Stop"))
+    assert _messages(sent) == OWN
+    assert sent[-1][1]["total_tokens"] == 5
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "again"), 13))
+    upload(_event(transcript, "SessionEnd"))
+    assert _messages(sent) == [*OWN, (3, "again")]
+    assert sent[-1] == ("end", {"run": transcript.stem})
+
+
+@pytest.mark.parametrize("at", ["hook lost", None, float("nan"), float("inf"), 9e11])
+def test_a_fork_without_a_usable_start_drops_nothing(transcript, sent, at):
+    """With no start to tell the copy by, the whole log is sent as before."""
+    from ge_cli._workflow_upload import upload
+
+    if at != "hook lost":
+        _start_fork(transcript, at)
+    transcript.write_text(_copied(transcript, "--fork-session") + _own_turn())
+    upload(_event(transcript, "Stop"))
+    assert _messages(sent) == ALL
+
+
+def test_a_fork_closed_without_a_prompt_sends_nothing(transcript, sent):
+    """A log that holds only the copy starts no session and ends no run."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_copied(transcript, "/branch"))
+    _start_fork(transcript)
+    upload(_event(transcript, "SessionEnd"))
+    assert not sent
+
+
+def test_a_fork_started_while_off_keeps_its_parents_turns_back(
+    transcript, sent, monkeypatch
+):
+    """Turns the parent had while tracing was on are not sent again after a switch."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_copied(transcript, "/branch"))
+    _switch(monkeypatch, 5, off=True)
+    _start_fork(transcript)
+    _switch(monkeypatch, 15, off=False)
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "private"), 12) + _own_turn(16))
+    upload(_event(transcript, "Stop"))
+    assert _messages(sent) == OWN
+
+
+def test_a_fork_replayed_from_its_start_still_skips_the_copy(transcript, monkeypatch):
+    """A server that lost the session gets the fork's own steps again, no others."""
+    from ge_cli._workflow_upload import upload
+
+    bodies = []
+
+    def accept(request):
+        """Forget everything once, when the second turn arrives."""
+        body = json.loads(request.content)
+        bodies.append([step["message"] for step in body["steps"]])
+        if len(bodies) == 2:
+            return httpx.Response(
+                409, json={"detail": {"last_batch": 0, "last_step_id": 0}}
+            )
+        return _receipt(body["batch"], body["steps"][-1]["step_id"])
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    _start_fork(transcript)
+    transcript.write_text(_copied(transcript, "--fork-session") + _own_turn())
+    upload(_event(transcript, "Stop"))
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "again"), 13))
+    upload(_event(transcript, "UserPromptSubmit"))
+    assert bodies[2] == ["fork asks", "fork replies", "again"]
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_forks_summary_of_its_parents_private_turns_stays_back(
+    transcript, monkeypatch, lost
+):
+    """A compacted fork can repeat what its parent did while tracing was off."""
+    from ge_cli._workflow_upload import upload
+
+    bodies = []
+
+    def accept(request):
+        """Keep each batch, or forget everything when the second one arrives."""
+        body = json.loads(request.content)
+        bodies.append([step["message"] for step in body["steps"]])
+        if lost and len(bodies) == 2:
+            return httpx.Response(
+                409, json={"detail": {"last_batch": 0, "last_step_id": 0}}
+            )
+        return _receipt(body["batch"], body["steps"][-1]["step_id"])
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    _switch(monkeypatch, 0, off=True)
+    _switch(monkeypatch, 5, off=False)
+    _start_fork(transcript)
+    transcript.write_text(_copied(transcript, "--fork-session") + _own_turn())
+    upload(_event(transcript, "Stop"))
+    recap = {**json.loads(_line("user", "parent asked")), "isCompactSummary": True}
+    with transcript.open("a") as stream:
+        stream.write(_dated(json.dumps(recap), 13) + _dated(_line("user", "again"), 14))
+    upload(_event(transcript, "UserPromptSubmit"))
+    own = [text for _, text in OWN]
+    assert bodies == [own, ["again"], *([[*own, "again"]] if lost else [])]
+
+
+def test_a_forks_start_is_noted_before_the_hook_lets_go(transcript, sent, monkeypatch):
+    """Claude Code writes the first prompt once the hook returns, so a worker that
+    looks at the clock later would take that prompt for a copied one."""
+    launched = []
+    monkeypatch.setattr(
+        _entry.subprocess, "Popen", lambda args, **kwargs: launched.append(args)
+    )
+    monkeypatch.setattr(time, "time", lambda: float(FORKED_AT))
+    _entry.launch_hook()
+    # An older worker takes the first word that is no option for the CLI's name.
+    assert all(arg.startswith("-") for arg in launched[0][4:])
+    transcript.write_text(_copied(transcript, "--fork-session") + _own_turn())
+    for name, extra in (("SessionStart", {"source": "fork"}), ("Stop", {})):
+        monkeypatch.setattr(time, "time", lambda: FORKED_AT + 30.0)
+        monkeypatch.setattr(sys, "argv", launched[0][3:])
+        monkeypatch.setattr(
+            sys, "stdin", io.StringIO(json.dumps(_event(transcript, name, **extra)))
+        )
+        runpy.run_module("ge_cli._workflow_upload", run_name="__main__")
+    assert _messages(sent) == OWN
+
+
+def test_a_resume_still_sends_its_whole_log(transcript, sent):
+    """Only a fork's log opens with another session's turns."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_copied(transcript, "--fork-session"))
+    upload(_event(transcript, "SessionStart", source="resume"), at=FORKED_AT)
+    with transcript.open("a") as stream:
+        stream.write(_own_turn())
+    upload(_event(transcript, "Stop"))
+    assert _messages(sent) == ALL
