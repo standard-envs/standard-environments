@@ -28257,6 +28257,11 @@
             "default": false,
             "title": "Supports Team Harness",
             "type": "boolean"
+          },
+          "takes_provisioning_model": {
+            "default": false,
+            "title": "Takes Provisioning Model",
+            "type": "boolean"
           }
         },
         "required": [

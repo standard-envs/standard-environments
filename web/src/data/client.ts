@@ -143,14 +143,19 @@ export type StartRunInput = RunSubject & {
 /** A lane provider from the server registry (`fetchRunGroupLaneReadiness`). */
 export type SandboxProvider = string;
 
-/** The `sandbox` request body: a lane, plus a boot disk only when named (415). */
+/** A Batch VM's `sandbox.provisioning_model`. */
+export type ProvisioningModel = "STANDARD" | "SPOT";
+
+/** The `sandbox` request body: a lane, plus a boot disk (415) or VM provisioning only when named. */
 export function sandboxBody(
   provider: SandboxProvider,
   diskGb?: number,
-): { provider: string; disk_gb?: number } {
+  provisioningModel?: ProvisioningModel,
+): { provider: string; disk_gb?: number; provisioning_model?: ProvisioningModel } {
   return {
     provider,
     ...(diskGb !== undefined ? { disk_gb: diskGb } : {}),
+    ...(provisioningModel !== undefined ? { provisioning_model: provisioningModel } : {}),
   };
 }
 

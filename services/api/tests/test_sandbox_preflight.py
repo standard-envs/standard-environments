@@ -236,6 +236,37 @@ def test_gcpbatch_selection_needs_only_the_provider() -> None:
     }
 
 
+def test_only_a_lane_whose_row_says_so_takes_a_provisioning_model() -> None:
+    """The request check agrees with the lane registry, and only Batch says so."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.run_group_lanes import EXECUTION_LANES
+
+    for lane in EXECUTION_LANES:
+        named = {"provider": lane.provider, "provisioning_model": "SPOT"}
+        if lane.takes_provisioning_model:
+            assert SandboxSelection(**named).kwargs()["provisioning_model"] == "SPOT"
+        else:
+            with pytest.raises(ValueError, match="takes no"):
+                SandboxSelection(**named)
+    taking = [row.provider for row in EXECUTION_LANES if row.takes_provisioning_model]
+    assert taking == ["gcpbatch"]
+
+
+async def test_readiness_tells_the_launcher_which_lanes_take_one(monkeypatch) -> None:
+    """The web offers the choice from this read, so the flag must reach it."""
+    from ge_api.routers import run_groups
+    from ge_api.services.run_group_lanes import EXECUTION_LANES, LaneStatus
+
+    statuses = [LaneStatus(lane, []) for lane in EXECUTION_LANES]
+    monkeypatch.setattr(run_groups, "lane_readiness", AsyncMock(return_value=statuses))
+    read = await run_groups.read_run_group_lane_readiness(None, None, None)
+
+    assert {lane.provider: lane.takes_provisioning_model for lane in read.lanes} == {
+        "docker": False,
+        "gcpbatch": True,
+    }
+
+
 async def test_run_group_resolves_indexed_images_in_one_query(monkeypatch) -> None:
     from ge_api.schemas import SandboxSelection
     from ge_api.services.sandbox import resolve_run_group_sandboxes

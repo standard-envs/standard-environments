@@ -15,7 +15,10 @@ const wire = { harness: "other", provider_model_id: "vendor/model", options: { r
 const vault = vi.hoisted(() => ({ credentials: [] as { id: string; label: string; usable: boolean; provider: string; kind: string }[] }));
 const lanes = vi.hoisted(() => ({ supported: false }));
 vi.mock("@/data/run-groups-hooks", () => ({
-  useExecutionLanes: () => ({ data: { lanes: [{ provider: "docker", label: "Docker", ready: true, supportsTeamHarness: lanes.supported }] }, isPending: false, error: null }),
+  useExecutionLanes: () => ({ data: { lanes: [
+    { provider: "docker", label: "Docker", ready: true, supportsTeamHarness: lanes.supported },
+    { provider: "gcpbatch", label: "GCP Batch", ready: true, supportsTeamHarness: lanes.supported, takesProvisioningModel: true },
+  ] }, isPending: false, error: null }),
 }));
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
   MAX_SUBSET_TASKS: 500,
@@ -171,6 +174,38 @@ it("submits the reviewed seat, judge, rounds and concurrency", async () => {
     env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.4", CODEX_MODEL_EFFORT: "high" },
     judgeCredentialId: key,
   }));
+});
+
+it("sends the picked VM provisioning only on a lane that takes one", async () => {
+  lanes.supported = true;
+  const submit = vi.spyOn(runGroups, "submitRunGroup").mockResolvedValue({ groupId: "first-group" } as runGroups.RunGroup);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: {
+    first: { members, lineups: "1", trials: "1", experiment: "" },
+  }, trials: "1" })));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TeamSetup tasks={[task]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
+  </QueryClientProvider>);
+  await screen.findByText("1 trial");
+  const pick = (name: string, value: string) =>
+    fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
+  const launch = async (calls: number) => {
+    fireEvent.click(await screen.findByRole("button", { name: /^submit team/i }));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(calls));
+    return submit.mock.calls[calls - 1][0].run;
+  };
+
+  expect(screen.queryByRole("combobox", { name: "VM provisioning" })).toBeNull();
+  pick("Execution lane", "gcpbatch");
+  expect(screen.getByRole("combobox", { name: "VM provisioning" })).toHaveDisplayValue("Default");
+  expect(await launch(1)).not.toHaveProperty("sandboxProvisioningModel");
+  pick("VM provisioning", "SPOT");
+  expect(await launch(2)).toMatchObject({ sandbox: "gcpbatch", sandboxProvisioningModel: "SPOT" });
+  pick("VM provisioning", "STANDARD");
+  expect(await launch(3)).toMatchObject({ sandbox: "gcpbatch", sandboxProvisioningModel: "STANDARD" });
+  pick("Execution lane", "docker");
+  const elsewhere = await launch(4);
+  expect(elsewhere).toMatchObject({ sandbox: "docker" });
+  expect(elsewhere).not.toHaveProperty("sandboxProvisioningModel");
 });
 
 it("leaves ordinary tasks alone", () => {

@@ -222,6 +222,7 @@ async def read_run_group_lane_readiness(
                 description=status.lane.description,
                 accepts_drafts=status.lane.accepts_drafts,
                 sizes_boot_disk=status.lane.sizes_boot_disk,
+                takes_provisioning_model=status.lane.takes_provisioning_model,
                 supports_team_harness=status.lane.supports_team_harness,
                 ready=status.ready,
                 can_prepare=status.can_prepare,

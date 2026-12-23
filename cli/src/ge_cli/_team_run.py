@@ -50,6 +50,7 @@ def run(
     version: int | None,
     sandbox: str,
     disk_gb: int | None,
+    provisioning_model: str | None,
     dry_run: bool,
     task_dir: Path | None,
     idempotency_key: str | None,
@@ -113,6 +114,8 @@ def run(
         sandbox_body: dict[str, Any] = {"provider": sandbox}
         if disk_gb is not None:
             sandbox_body["disk_gb"] = disk_gb
+        if provisioning_model is not None:
+            sandbox_body["provisioning_model"] = provisioning_model.upper()
         run_body: dict[str, Any] = {
             "team_lineup": lineup,
             "profile_credentials": credentials,

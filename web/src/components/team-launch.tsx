@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import type { ProvisioningModel } from "@/data/client";
 import { sourceHref, submitRunGroup, type BenchmarkSource, type SubmitRunGroupInput } from "@/data/run-groups-client";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { wirePick, type TeamRequest } from "@/data/team-plans-client";
@@ -18,6 +19,7 @@ export function TeamLaunch({ source, user, tasks, request, confirmed, onLockChan
   const readiness = useExecutionLanes(user);
   const [provider, setProvider] = useState("");
   const [retry, setRetry] = useState(true);
+  const [provisioning, setProvisioning] = useState<ProvisioningModel | "">("");
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Record<string, Result>>({});
   const batch = useRef<Record<string, SubmitRunGroupInput> | null>(null);
@@ -44,6 +46,7 @@ export function TeamLaunch({ source, user, tasks, request, confirmed, onLockChan
             teamLineup: { seats: Object.fromEntries(Object.entries(seats).map(([name, pick]) => [name, wirePick(pick)])) },
             nAttempts: request.rounds, maxConcurrency: request.concurrency, sandbox: selected.provider,
             automaticRetryMaxRetries: retry ? 1 : 0,
+            ...(selected.takesProvisioningModel && provisioning && { sandboxProvisioningModel: provisioning }),
             ...(request.judge && { env: request.judge.env, judgeCredentialId: request.judge.credential_id }),
           },
         };
@@ -85,6 +88,15 @@ export function TeamLaunch({ source, user, tasks, request, confirmed, onLockChan
           {readiness.data?.lanes.map((lane) => <option key={lane.provider} value={lane.provider}>{lane.label}</option>)}
         </select>
       </label>
+      {selected?.takesProvisioningModel && <label className="grid gap-1">VM provisioning
+        <select aria-label="VM provisioning" className="rounded border border-border bg-elev px-2 py-1"
+          value={provisioning} disabled={busy || failures}
+          onChange={(event) => setProvisioning(event.target.value as ProvisioningModel | "")}>
+          <option value="">Default</option>
+          <option value="STANDARD">Standard</option>
+          <option value="SPOT">Spot</option>
+        </select>
+      </label>}
       <label><input type="checkbox" checked={retry} disabled={busy || failures}
         onChange={(event) => setRetry(event.target.checked)} /> Automatic retry</label>
       <Button type="button" variant="primary" disabled={busy || !available || !confirmed} onClick={() => void submit()}>
