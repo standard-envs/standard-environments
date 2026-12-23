@@ -259,6 +259,22 @@ class TeamSeatBinding(BaseModel):
         return self
 
 
+class TeamSeatRun(BaseModel):
+    """One seat as an ordinary run's agent entry, for Harbor's own agent class. The
+    operator fills the `{key}` and `{base_url}` in a hub seat's `env` and `kwargs`."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    name: str
+    model_name: str
+    kwargs: dict[str, Any]
+    env: dict[str, str]
+    #: Hosts the seat itself calls; the hub's upstream is not one of them.
+    extra_allowed_hosts: tuple[str, ...]
+    #: Hosts its install calls.
+    setup_hosts: tuple[str, ...]
+
+
 class TeamSeatPayload(BaseModel):
     """One private model grant for a single participant."""
 
@@ -267,6 +283,9 @@ class TeamSeatPayload(BaseModel):
     credential: CredentialMaterial | None = Field(default=None, repr=False)
     gateway_runtime: GatewayRuntime | None = Field(default=None, repr=False)
     binding: TeamSeatBinding | None = Field(
+        default=None, repr=False, exclude_if=lambda value: value is None
+    )
+    run: TeamSeatRun | None = Field(
         default=None, repr=False, exclude_if=lambda value: value is None
     )
 

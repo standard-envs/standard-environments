@@ -1432,6 +1432,19 @@ The binding carries the header choice (`auth_mode` is `provider` or
 to null when it has no rates. A price gives input and output USD per
 million tokens and may include cache read and write rates.
 
+Each entry also has an optional `run`, the seat as an ordinary run's
+[agent entry](../adrs/adr-0082-team-credentials.md#each-seats-agent-entry).
+Grants written before it omit the field, and an operator that does not know it can ignore it.
+
+| `run` field | Value |
+| --- | --- |
+| `name` | Harbor's name for the harness |
+| `model_name` | The model as Harbor's agent class takes it |
+| `kwargs` | The class's options, with the picked version, its digests and the effort |
+| `env` | Variables for the class. Hub seats read `{key}` and `{base_url}`, which the operator fills |
+| `extra_allowed_hosts` | Hosts the seat calls, without the hub's upstream |
+| `setup_hosts` | Hosts its install calls |
+
 The judge uses `judge_credential` and `judge_gateway_runtime`. For a team
 regrade, the worker omits the seat map and agent channels when it
 serializes the secret. The VM rejects seat grants paired with a grader manifest.

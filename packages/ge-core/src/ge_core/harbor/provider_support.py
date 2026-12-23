@@ -13,6 +13,7 @@ from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, cast
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION
@@ -52,6 +53,7 @@ from ge_core.ports.gateway_route import (
     gateway_protocol_definition,
 )
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+from ge_core.ports.runner import TeamSeatRun
 
 __all__ = [
     "HARBOR_PINNED_VERSION",
@@ -74,6 +76,7 @@ __all__ = [
     "resolve_team_judge",
     "resolve_team_seat",
     "team_cli_route",
+    "team_seat_run",
     "harness_accepts_provider",
     "credentialless_harnesses",
     "direct_route_records_no_provider",
@@ -521,8 +524,9 @@ def _team_cli_choice(
     requested: str | None,
     effort: str | None,
     funding: TeamCredential,
+    options: Mapping[str, Any] = MappingProxyType({}),
 ) -> TeamModelChoice:
-    """Check a selected model and effort against this credential's own list."""
+    """Check a selected model, effort and options against this credential's own list."""
     from ge_core.harbor.launch_options import (
         EFFORT_OPTION,
         admit_launch_options,
@@ -562,6 +566,13 @@ def _team_cli_choice(
             catalog_choices=catalog_choices_for([item]),
             gateway_provider=funding.provider.value if mediated else None,
         )
+    # As in an ordinary run, a proxy takes every option and the gateway only its own.
+    admit_launch_options(
+        route.harness,
+        {name: value for name, value in options.items() if name != EFFORT_OPTION},
+        catalog_choices=catalog_choices_for([item]),
+        gateway_provider=funding.provider.value if route.mode == "byok" else None,
+    )
     return TeamModelChoice(
         funding.role,
         funding.credential_id,
@@ -598,20 +609,21 @@ def resolve_team_seat(
     funding = _team_funding(
         credential, selection.credential_id if selection else None, CredentialRole.AGENT
     )
+    options: Mapping[str, Any] = {}
     if isinstance(selection, SeatTarget):
-        if selection.compaction is not None or selection.options.keys() - {
-            "reasoning_effort"
-        }:
+        if selection.compaction is not None:
             raise ValueError("unsupported team seat option")
         if (selection.gateway == "litellm") != (funding.route == "byok"):
             raise ValueError("seat gateway and credential route disagree")
         member = selection.runtime()
+        options = selection.options
     return _team_cli_choice(
         member.get("cli", ""),
         version,
         member.get("model"),
         member.get("reasoning"),
         funding,
+        options,
     )
 
 
@@ -676,6 +688,66 @@ def proxy_launch(
         **kwargs,
         **channel.agent_kwargs,
     }
+
+
+#: How a harness on Gemini's own API receives the key and address of a team's hub.
+_TEAM_GEMINI_CHANNEL = GatewayChannel(
+    harbor_provider="gemini",
+    harbor_model_prefix="google",
+    reported_model_prefix=None,
+    api_key_env="GEMINI_API_KEY",
+    base_url_env="GOOGLE_GEMINI_BASE_URL",
+    base_url_suffix="",
+)
+
+
+def team_seat_run(
+    route: TeamCliRoute,
+    model: str,
+    *,
+    upstream: str | None = None,
+    effort: str | None = None,
+    options: Mapping[str, Any] = MappingProxyType({}),
+    version: str | None = None,
+    digests: str | None = None,
+) -> TeamSeatRun:
+    """The agent entry an ordinary run of this pick gives Harbor. *upstream* is what
+    the hub relays this seat to, or None for a seat that signs in itself."""
+    from ge_core.harbor.harness_hosts import run_hosts
+    from ge_core.harbor.harness_releases import harness_release
+    from ge_core.harbor.launch_options import EFFORT_OPTION
+    from ge_core.pinned_clis import UPDATE_OFF
+
+    kwargs = dict(options)
+    if effort is not None:
+        kwargs[EFFORT_OPTION] = effort
+    release = harness_release(route.harness)
+    if release is not None and version is not None:
+        kwargs[release.version_kwarg] = version
+        if release.digests_kwarg is not None and digests is not None:
+            kwargs[release.digests_kwarg] = digests
+    env: dict[str, str] = {}
+    if upstream is None:
+        model_name = route.catalog_provider.harbor_model_name(model)
+    else:
+        gemini = route.mode == "gemini"
+        channel = _TEAM_GEMINI_CHANNEL if gemini else gateway_channel_for(route.harness)
+        model_name = channel.harbor_model(model)
+        hub = "{base_url}"
+        kwargs |= channel.agent_kwargs_for(base_url=hub, gateway_model=model)
+        env = channel.runtime_env(key="{key}", base_url=hub)
+    hosts = run_hosts(route.harness, model_name, (upstream,) if upstream else ())
+    relayed = urlsplit(upstream).hostname if upstream else None
+    return TeamSeatRun(
+        name=route.harness,
+        model_name=model_name,
+        kwargs=kwargs,
+        env={**env, **UPDATE_OFF.get(route.harness, {})},
+        extra_allowed_hosts=tuple(
+            host for host in (hosts.inference if hosts else ()) if host != relayed
+        ),
+        setup_hosts=hosts.setup if hosts else (),
+    )
 
 
 def recorded_gateway_channels(harness: str) -> tuple[GatewayChannel, ...]:

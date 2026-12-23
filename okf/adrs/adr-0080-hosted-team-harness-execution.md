@@ -177,4 +177,5 @@ socket and role files out of task and verifier containers. The trusted
 operator owns that isolation and the private Harbor integration.
 It builds the verifier on the VM's Docker daemon, so the VM first stages the
 approved verifier images there. The operator image does not contain `ge_core`,
-so `request.json` carries the judge CLI pins and update switches it applies.
+so `request.json` carries the judge CLI pins and update switches it applies, and
+`seats.json` carries each seat's [agent entry](adr-0082-team-credentials.md#each-seats-agent-entry).

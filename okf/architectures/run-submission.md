@@ -5812,7 +5812,8 @@ key's provider and kind, reads that key's own model list, and refuses with 409 a
   here reads the image;
 - the key's list is stale or failed, does not name the model exactly once, or names levels
   for it and not the seat's;
-- the seat sets compaction, or any option but `reasoning_effort`.
+- the seat sets compaction, or an option an ordinary run of that harness refuses on that route. A gateway key
+  takes only `reasoning_effort`.
 
 Before anything is stored, `_freeze_seats` writes each admitted seat's model and effort into the seat row and into
 the team the VM runs. A tier in the model's name (`gpt-x-high`) moves to the effort. The name is kept when the seat's
@@ -5843,7 +5844,8 @@ and the run group's grader retry carry only the judge's, so a dead seat key does
 
 With an explicit execution descriptor, the worker checks the lineup and roster
 before resolving model seats. It refreshes each shared sign-in once per launch
-batch and gives each proxy seat its own signed grant. It keeps the independent
+batch and gives each proxy seat its own signed grant. Each grant carries the seat's
+[agent entry](../adrs/adr-0082-team-credentials.md#each-seats-agent-entry). It keeps the independent
 judge on its own channel and refuses a partial selector and key pair. For a
 regrade without agents in its config, the worker looks up the source lineup
 without reading its seat grants. Historical log reads still scrub source files
