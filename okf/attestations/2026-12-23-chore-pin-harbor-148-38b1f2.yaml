@@ -1,0 +1,56 @@
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:57:02.159459Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-12-23 section against the installed Harbor at a97c9a32 (MAX_STEPS and MAX_LINK_BYTES), MAX_INGEST_JSON_BYTES, collection_failed in regrade_policy.py, the uv.lock diff and the local Docker output: oracle and regrade on the new pin, and on the old pin an oracle that failed, after which no regrade ran. The earlier sections were not re-read."
+  details: "New section for harbor-patches#148."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:57:03.886643Z"
+  kind: reread
+  status: pass
+  method: "Read the Current pin paragraph against packages/ge-core/pyproject.toml and uv.lock. The other sections were not re-read."
+  details: "Current pin moves to a97c9a32."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:57:05.944938Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph that names the pinned commit against packages/ge-core/pyproject.toml. The other sections were not re-read."
+  details: "Current pin moves to a97c9a32."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:57:07.896493Z"
+  kind: reread
+  status: pass
+  method: "Read the artifacts bullet against the installed Harbor at a97c9a32 (trial/artifact_handler.py, utils/artifact_links.py) and the local Docker proof. The other bullets were not re-read."
+  details: "Says which symlinks of a folder entry are kept and where the dropped ones are counted."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:57:10.360158Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for task-format, artifact, link and docs_seed, the names around the changed artifacts row in task-format.json; no sentence describes that row. The rest was not re-read."
+  details: "One table cell of the task format guide gains text; no change to authoring."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:58:49.828118Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-12-23 section after its last edit against _upload_tree and check_links in the installed Harbor at a97c9a32. The earlier sections were not re-read."
+  details: "Says that any failed upload with links is repeated without them, not only a folder clash."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T04:02:39.244210Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-12-23 section after its last edit; read the trailers of a97c9a32 with git interpret-trailers and the diff from 49fab1e1 to a97c9a32 in a clone of the fork. The earlier sections were not re-read."
+  details: "Says #148 needs no trailer row and that the two references were not rerun on the pinned commit."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T04:31:26.660874Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-12-23 section after its last edit against the logs of the local Docker runs on 5dc6e129 (oracle RewardFileNotFoundError, no regrade) and on a97c9a32 (oracle and regrade 1.0). The earlier sections were not re-read."
+  details: "Corrects the Docker result: on the old pin the oracle failed and no regrade ran."
