@@ -103,3 +103,10 @@
   status: pass
   method: "Read the skills bullet after editing it, against _PATH_VARIABLE and reads_skill_file in trace_tool_metrics.py. The rest was not read again."
   details: "A variable that begins a path still loads a skill."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T18:05:33.775079Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraphs and the skills bullet after editing them, against _WORD_PIECE, _SHELL_GAP, command_words, shell_class, _PATH_VARIABLE and reads_skill_file in trace_tool_metrics.py. The rest was not read again."
+  details: "The reader takes one command at a time; a variable after an equals sign loads no skill."

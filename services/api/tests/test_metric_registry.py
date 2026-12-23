@@ -613,6 +613,50 @@ def test_a_word_of_many_pieces_is_kept_as_one_text(piece):
         tracemalloc.stop()
 
 
+@pytest.mark.parametrize("piece", [r"\a", "''", "'a'"])
+def test_a_flag_of_many_pieces_is_unquoted_in_parts(piece):
+    """Taken off in one go, the quotes of a flag needed 26 times its size."""
+    import tracemalloc
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = "rg -" + piece * 100_000
+    shell_class(r"rg -\a")
+    tracemalloc.start()
+    try:
+        assert shell_class(line) == "search"
+        assert tracemalloc.get_traced_memory()[1] < 5 * len(line)
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize("piece", [r"\a", "''", "'a'"])
+@pytest.mark.parametrize("start", ["cat ", "rg -"])
+def test_a_word_of_many_pieces_takes_no_step_for_each(start, piece):
+    """32 MB of escapes took 8.6 s when Python joined them one by one."""
+    import sys
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    steps: list[str] = []
+    before = sys.getprofile()
+    sys.setprofile(lambda _frame, event, _arg: steps.append(event))
+    try:
+        shell_class(start + piece * 20_000)
+    finally:
+        sys.setprofile(before)
+    assert len(steps) < 1_000
+
+
+@pytest.mark.parametrize("flag", ["'-delete'", '"-delete"', r"\-delete", "''-del'ete'"])
+def test_a_flag_hidden_in_quotes_still_makes_the_call_a_run(flag):
+    """The shell passes `find` the same `-delete` however it is quoted."""
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    assert shell_class(f"find . {flag}") is None
+    assert shell_class(f"find . {flag.replace('-', '')}") == "search"
+
+
 def test_a_word_of_many_pieces_is_joined_once():
     """1.28 MB of escapes took 3.6 s when each piece copied the word so far."""
     import time
@@ -1388,6 +1432,8 @@ def test_the_kept_trace_facts_survive_the_projection_read():
         ('cat "${{CODEX_HOME}}/{}"', True),
         ('cat < "$HOME/{}"', True),
         ("find $HOME/{} -delete", False),
+        # An assignment names the file and reads none of it.
+        ("HOME=$HOME/{} cat unrelated.txt", False),
         ("p='w out'; sed -n \"$p\" {}", False),
     ],
 )

@@ -2,8 +2,7 @@
 
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping
-from io import StringIO
+from collections.abc import Callable, Iterator, Mapping
 from itertools import islice
 from typing import Any
 
@@ -233,22 +232,26 @@ _LEAD_WORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{"}
 _ASSIGNMENT = re.compile(r"\w+=")
 
 
-def find_program(words: list[str]) -> tuple[str, int] | None:
-    """The program one command runs, without its path, and where its word stands."""
-    if not words or words[0] in _CLAUSE_WORDS:
+def find_program(
+    words: list[str], text: Callable[[str], str] = str
+) -> tuple[str, int] | None:
+    """The program one command runs, without its path, and where its word stands;
+    *text* gives a word without its quotes."""
+    if not words or text(words[0]) in _CLAUSE_WORDS:
         return None
     i = 0
     while i < len(words):
-        if _ASSIGNMENT.match(words[i]) or words[i] in _LEAD_WORDS:
+        word = text(words[i])
+        if _ASSIGNMENT.match(word) or word in _LEAD_WORDS:
             i += 1
             continue
-        wrapper = WRAPPERS.get(words[i])
+        wrapper = WRAPPERS.get(word)
         if wrapper is None:
-            return words[i].strip("\"'()").split("/")[-1], i
+            return word.strip("\"'()").split("/")[-1], i
         valued, positional = wrapper
         i += 1
-        while i < len(words) and words[i].startswith("-"):
-            i += 2 if words[i] in valued else 1
+        while i < len(words) and (option := text(words[i])).startswith("-"):
+            i += 2 if option in valued else 1
         i += positional
     return None
 
@@ -342,26 +345,28 @@ _WRITING_FLAGS: dict[str, re.Pattern[str]] = {
     "tree": re.compile(r"-[^-LPIHT]*o.*", re.S),
     "rg": re.compile(r"--pre(?:=.*)?", re.S),
 }
-#: The pieces of a shell line this reader knows. Any other text (a substitution, a
-#: redirect into a file, a heredoc, a lone `&`, `(`, an open quote) matches none.
-_SHELL_PIECE = re.compile(
-    # Repeats are possessive (`++`), so a long word keeps no state to backtrack to.
-    r"""
-    (?P<gap>[ \t]++
-        # Output sent to /dev/null or another descriptor, which writes no file.
-        |(?:\d*+|&)>>?[ \t]*+(?:/dev/null|&[ \t]*+\d++)(?![^ \t\n;&|)])
-        # Input read from a file.
-        |\d*+<[ \t]*+(?:[^ \t\n'"\\`$;&|<>()\#]++|'[^']*+'
-            |"(?:[^"\\`$]++|\\[^\n])*+")++(?![^ \t\n;&|)]))
-    |(?P<end>&&|\|\|?|[;\n]++)
-    |(?P<joined_line>\\\n)
-    |'(?P<single>[^']*+)'
-    |"(?P<double>(?:[^"\\`$]++|\\[^\n])*+)"
-    |\\(?P<escaped>[^\n])
-    |(?P<plain>[^ \t\n'"\\`$;&|<>()]++)
-    """,
-    re.X,
+#: One word as written, and what may stand between words. Any other text (a
+#: substitution, a redirect into a file, a heredoc, a lone `&`, `(`) matches neither.
+# Repeats are possessive (`++`), so a long line keeps no state to backtrack to.
+_WORD_PIECE = r"""(?:[^ \t\n'"\\`$;&|<>()]++|'[^']*+'|"(?:[^"\\`$]++|\\[^\n])*+"
+    |\\[\s\S])"""
+_SHELL_GAP = r"""(?:[ \t]++|\\\n|\#[^\n]*+
+    # Output sent to /dev/null or another descriptor, which writes no file.
+    |(?:\d*+|&)>>?[ \t]*+(?:/dev/null|&[ \t]*+\d++)(?![^ \t\n;&|)])
+    # Input read from a file.
+    |\d*+<[ \t]*+(?:[^ \t\n'"\\`$;&|<>()\#]++|'[^']*+'
+        |"(?:[^"\\`$]++|\\[^\n])*+")++(?![^ \t\n;&|)]))"""
+_SHELL_COMMAND = re.compile(
+    rf"((?:{_SHELL_GAP}|{_WORD_PIECE}++[ \t]*+)*+)(?:&&|\|\|?|[;\n]++|\Z)", re.X
 )
+_SHELL_WORDS = re.compile(rf"{_SHELL_GAP}*+({_WORD_PIECE}++)?+", re.X)
+#: A word in parts, so a long one is never held as a list of all its letters.
+_WORD_PARTS = re.compile(rf"{_WORD_PIECE}{{1,4096}}+", re.X)
+_QUOTED = re.compile(
+    r"""(?:(')|(")|\\)((?(1)[^']*+|(?(2)(?:[^"\\]++|\\.)*+|.?)))(?(1)'|(?(2)"|\n?))"""
+)
+#: A word that begins with `-` once its quotes are removed.
+_FLAG_WORD = re.compile(r"""(?:''|""|\\\n)*+['"\\]?-""")
 #: One line or `/regex/` address of a sed command, and a command that only prints.
 #: `q` may stand beside one; `w`, `e`, `s`, `=` or any other keeps the call a run.
 _SED_ADDRESS = r"(?:\d++(?:~\d++)?|\$|/(?:[^/\\\n]++|\\[^\n])*+/[IM]*+)"
@@ -371,51 +376,44 @@ _SED_PRINT = re.compile(
 )
 
 
+def _unquoted(word: str) -> str:
+    """One word of `command_words` without its quotes and escapes."""
+    if re.search(r"['\"\\]", word) is None:
+        return word
+
+    def double(match: re.Match[str]) -> str:
+        """Inside double quotes a backslash goes only before one of these four."""
+        text = match[3]
+        return re.sub(r'\\([$`"\\])', r"\1", text) if match[2] else text
+
+    return "".join(
+        _QUOTED.sub(double if '"' in part and "\\" in part else r"\3", part)
+        for part in _WORD_PARTS.findall(word)
+    )
+
+
 def command_words(line: str) -> Iterator[list[str] | None]:
-    """Each command's words with their quotes removed, one command at a time, then
-    None and no more at text `_SHELL_PIECE` does not know."""
-    words: list[str] = []
-    # The open word as one growing text; `''` opens an empty word.
-    word: StringIO | None = None
+    """Each command's words as written, one command at a time, then None and no more
+    at text neither `_WORD_PIECE` nor `_SHELL_GAP` knows."""
     i = 0
     while i < len(line):
-        if word is None and line[i] == "#":
-            newline = line.find("\n", i)
-            i = len(line) if newline < 0 else newline
-            continue
-        piece = _SHELL_PIECE.match(line, i)
-        if piece is None:
+        if (command := _SHELL_COMMAND.match(line, i)) is None:
             yield None
             return
-        i, kind = piece.end(), piece.lastgroup
-        if kind in ("gap", "end"):
-            if word is not None:
-                words.append(word.getvalue())
-                word = None
-            if kind == "end" and words:
-                yield words
-                words = []
-        elif kind is not None and kind != "joined_line":
-            text = piece[kind]
-            if kind == "double":
-                text = re.sub(r'\\([$`"\\])', r"\1", text)
-            word = word or StringIO()
-            word.write(text)
-    if word is not None:
-        words.append(word.getvalue())
-    if words:
-        yield words
+        i = command.end()
+        if words := [word for word in _SHELL_WORDS.findall(command[1]) if word]:
+            yield words
 
 
 def _sed_prints_only(arguments: list[str]) -> bool:
     """`sed -n SCRIPT [FILE...]` whose script only prints; any other spelling, or a
     `;` or newline inside an address, keeps the call a run."""
-    if len(arguments) < 2 or arguments[0] not in ("-n", "--quiet", "--silent"):
+    if len(arguments) < 2 or any(map(_FLAG_WORD.match, arguments[1:])):
         return False
-    if any(word.startswith("-") for word in arguments[1:]):
+    if _unquoted(arguments[0]) not in ("-n", "--quiet", "--silent"):
         return False
     prints = False
-    for part in re.split(r"[;\n]", arguments[1]):
+    for part in re.split(r"[;\n]", _unquoted(arguments[1])):
         if command := part.strip(" \t"):
             if (found := _SED_PRINT.fullmatch(command)) is None:
                 return False
@@ -426,17 +424,22 @@ def _sed_prints_only(arguments: list[str]) -> bool:
 def _writes(program: str, arguments: list[str]) -> bool:
     """Whether a flag among *arguments* makes *program* write or run a command."""
     flags = _WRITING_FLAGS.get(program)
-    return flags is not None and any(map(flags.fullmatch, arguments))
+    return flags is not None and any(
+        flags.fullmatch(_unquoted(word)) for word in arguments if _FLAG_WORD.match(word)
+    )
 
 
 def _runs_nothing(words: list[str]) -> bool:
     """A loop or case header, a closing word alone, or bare assignments."""
-    if words[0] in _CLOSING_WORDS:
+    first = _unquoted(words[0])
+    if first in _CLOSING_WORDS:
         return len(words) == 1
-    if words[0] in _CLAUSE_WORDS:
+    if first in _CLAUSE_WORDS:
         # `for f` with no list loops over the arguments, as `for f in "$@"` does.
-        return words[2:3] in ([], ["in"])
-    return all(_ASSIGNMENT.match(word) or word in _LEAD_WORDS for word in words)
+        return [*map(_unquoted, words[2:3])] in ([], ["in"])
+    return all(
+        _ASSIGNMENT.match(word) or word in _LEAD_WORDS for word in map(_unquoted, words)
+    )
 
 
 def shell_class(line: str) -> str | None:
@@ -446,7 +449,7 @@ def shell_class(line: str) -> str | None:
     for words in command_words(line):
         if words is None:
             return None
-        found = find_program(words)
+        found = find_program(words, _unquoted)
         if found is None:
             if not _runs_nothing(words):
                 return None
@@ -454,7 +457,7 @@ def shell_class(line: str) -> str | None:
         program, at = found
         arguments = words[at + 1 :]
         # A launcher's option can run or write: `env -S rm cat`, `time -o FILE cat`.
-        if any(word.startswith("-") for word in words[:at]):
+        if any(map(_FLAG_WORD.match, words[:at])):
             return None
         if _writes(program, arguments):
             return None
@@ -495,7 +498,7 @@ CODE_MODE_MCP = {"codex": "exec"}
 #: A skill loaded by reading its file through the shell, as Codex does.
 SKILL_FILE = re.compile(r"(?<![\w.-])skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
 #: A variable that begins a path, as in `cat "$HOME/skills/pdf/SKILL.md"`.
-_PATH_VARIABLE = re.compile(r"(?<![^\s\"<=])\$(?:\w++|\{\w++\})/")
+_PATH_VARIABLE = re.compile(r"(?<![^\s\"<])\$(?:\w++|\{\w++\})/")
 #: Output sent to /dev/null or to another descriptor, which writes no file.
 _HARMLESS_REDIRECT = re.compile(r"(?<!\d)\d*>>?\s*(?:/dev/null(?![^\s;&|)])|&\s*\d+)")
 #: Standard output sent to /dev/null (`>`, `1>`, `&>`), so nothing reaches the agent.
@@ -545,12 +548,10 @@ def reads_skill_file(line: str) -> bool:
     if re.search(r"[;&|\n>`]|\$\(|<\(", bare) or shell_program(line) != "sed":
         return False
     words, *more = [*islice(command_words(line), 2)] or [None]
-    return (
-        words is not None
-        and not more
-        and "-n" in words
-        and not any(w.startswith(("-i", "--in-place")) for w in words)
-    )
+    if words is None or more:
+        return False
+    flags = [_unquoted(word) for word in words if _FLAG_WORD.match(word)]
+    return "-n" in flags and not any(f.startswith(("-i", "--in-place")) for f in flags)
 
 
 def reports_mcp_servers(harness: str | None, tools: Mapping[str, Any]) -> bool:
@@ -601,7 +602,7 @@ def invocations(
             and (match := pattern.match(tool))
         ):
             count_key(found["mcp_servers"], label_key(match[1]))
-        if line is None or not reads_skill_file(line):
+        if line is None or "/SKILL.md" not in line or not reads_skill_file(line):
             continue
         seen: set[str] = set()
         # Lazily, so a hostile line hits the map cap before every match is built.

@@ -2043,7 +2043,7 @@ gateway usage counts as one trial's own. An agent with no `TOOL_CLASSES` rows st
 tool-class shares, and a shell call counts as a read or search only when every program
 in it only reads or searches and nothing redirects into a file (`shell_classes` in the
 trace projection). This holds for every harness with `TOOL_CLASSES` rows. `command_words`
-reads the line once, and text it does not know keeps the call a run: a substitution, a
+reads one command at a time, and text it does not know keeps the call a run: a substitution, a
 heredoc, a lone `&`, `$'…'` or an open quote. So does a flag in `_WRITING_FLAGS`
 (`find -delete`, `fd -x`, `less -o`), a word that starts with `-` between a launcher and its
 program (`env -S rm cat`, `time -o FILE cat`), and a word after `done`, `fi`, `esac` or `}`.
@@ -2065,7 +2065,7 @@ to drop. Each one's source is a data row, so the next harness is a row:
   from a harness's MCP tool names (`MCP_TOOL_NAMES`: Claude Code, Hermes and Codex
   `mcp__server__tool`, Goose, Grok Build and Cline `server__tool`), or from a shell line that prints
   `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or one
-  lone `sed` with a `-n`, no `-i` and no `;`, `|`, `&`, newline, backtick, `$(` or `>` even inside quotes, a redirect to /dev/null or another descriptor aside, whatever its script; listing, searching, writing, staging or moving the file is not a load; since version 10 neither is a read behind a launcher's option, `env -u PAGER cat`, in parentheses, or beside any other variable; a variable that begins a path, `cat $HOME/…`, is read as `/` here, so that is still a load). Skill metrics stay unknown for a harness that is
+  lone `sed` with a `-n`, no `-i` and no `;`, `|`, `&`, newline, backtick, `$(` or `>` even inside quotes, a redirect to /dev/null or another descriptor aside, whatever its script; listing, searching, writing, staging or moving the file is not a load; since version 10 neither is a read behind a launcher's option, `env -u PAGER cat`, in parentheses, or beside any other variable; a variable that begins an argument's path, `cat $HOME/…`, is read as `/` here, so that is still a load, but one after `=`, `HOME=$HOME/… cat x`, is not). Skill metrics stay unknown for a harness that is
   neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
   name longer than the key limit is shortened (`label_key`) and never refuses the
   projection.
