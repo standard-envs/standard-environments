@@ -6,12 +6,11 @@ import io
 import json
 import re
 import sqlite3
-import tempfile
+import struct
 from collections import Counter
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing
 from datetime import datetime
-from pathlib import Path
 from typing import Any, NamedTuple
 
 from ge_api.services.gateway_ttft import (
@@ -166,27 +165,54 @@ def _fields(data: bytes) -> dict[int, Any]:
     return found
 
 
-@contextmanager
-def _database(data: bytes, log: bytes) -> Iterator[sqlite3.Connection]:
-    """A saved SQLite file, with the write-ahead *log* a stopped CLI leaves behind."""
-    if not log:
-        with closing(sqlite3.connect(":memory:")) as database:
-            # A copy in memory has no log, so its header must not ask for one.
-            database.deserialize(data[:18] + b"\1\1" + data[20:])
-            yield database
-        return
-    # Only SQLite can tell which calls in the log are whole, and it needs real files.
-    with tempfile.TemporaryDirectory(prefix="agy-session-") as folder:
-        path = Path(folder, "session.db")
-        path.write_bytes(data)
-        path.with_name("session.db-wal").write_bytes(log)
-        with closing(sqlite3.connect(path)) as database:
-            yield database
+def _checksum(data: bytes, order: str, seed: tuple[int, int]) -> tuple[int, int]:
+    """SQLite's running checksum of *data*, whose words are in *order*."""
+    a, b = seed
+    for x, y in struct.iter_unpack(order + "II", data):
+        a = (a + x + b) & 0xFFFFFFFF
+        b = (b + y + a) & 0xFFFFFFFF
+    return a, b
+
+
+def _with_log(data: bytes, log: bytes) -> bytes:
+    """A SQLite file with the committed pages of its write-ahead *log* put in, as
+    SQLite does on opening it (sqlite.org/fileformat2.html#walformat)."""
+    if len(log) < 32:
+        return data
+    magic, _, size, _, *salts, sum1, sum2 = struct.unpack(">8I", log[:32])
+    order = ">" if magic & 1 else "<"
+    seed = _checksum(log[:24], order, (0, 0))
+    if magic >> 1 != 0x377F0682 >> 1 or seed != (sum1, sum2):
+        return data
+    if not 512 <= size <= 65_536 or size & (size - 1):
+        raise ValueError("Unsupported write-ahead log page size")
+    whole, waiting = bytearray(data), dict[int, bytes]()
+    for at in range(32, len(log) - size - 23, size + 24):
+        number, pages, *own, sum1, sum2 = struct.unpack_from(">6I", log, at)
+        page = log[at + 24 : at + 24 + size]
+        seed = _checksum(log[at : at + 8] + page, order, seed)
+        # The first frame left from an earlier log, or cut short, ends this one.
+        if own != salts or seed != (sum1, sum2):
+            break
+        waiting[number] = page
+        if not pages:
+            continue
+        if pages * size > len(data) + len(log):
+            raise ValueError("Write-ahead log names pages it does not hold")
+        whole = whole[: pages * size].ljust(pages * size, b"\0")
+        for number, page in waiting.items():
+            if 0 < number <= pages:
+                whole[(number - 1) * size : number * size] = page
+        waiting = {}
+    return bytes(whole)
 
 
 def _antigravity(data: bytes, log: bytes) -> Iterator[Call]:
     """The time to first token Antigravity records for each call (field 1.11)."""
-    with _database(data, log) as database:
+    whole = _with_log(data, log)
+    with closing(sqlite3.connect(":memory:")) as database:
+        # A copy in memory has no log, so its header must not ask for one.
+        database.deserialize(whole[:18] + b"\1\1" + whole[20:])
         database.execute("PRAGMA trusted_schema=OFF")
         # The run could write this file, and a view could run any query of its own.
         if database.execute(

@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import sqlite3
+import struct
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
@@ -13,6 +14,7 @@ import pytest
 from ge_api.db.tables import TrialMetricProjection
 from ge_api.services import trace_metrics
 from ge_api.services.run_outputs import LaneOutputUnavailable, StoredTree
+from ge_api.services.session_ttft import _checksum, _with_log
 from ge_api.services.trace_metrics import extract_metrics
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -220,21 +222,57 @@ def test_antigravity_reads_each_calls_recorded_time(tmp_path, journal):
     assert _ttft(metrics) == (3_000.0, 3_400.0, 2, 3)
 
 
-def test_antigravity_calls_still_in_the_write_ahead_log_are_read(tmp_path):
-    """A CLI stopped mid-turn leaves its last calls in the `-wal` file beside it."""
-    _antigravity(tmp_path, 2_500)
-    timed = _field(1, _field(11, _field(1, 3) + _field(2, 500_000_000)))
-    path = tmp_path / "made.db"
-    with sqlite3.connect(path) as database:
-        database.execute("INSERT INTO gen_metadata VALUES (1, ?, 0)", (timed,))
+def _logged(folder: Path) -> tuple[bytes, bytes]:
+    """A database with one call timed at 2.5 s, and a log that adds 3.5 s then 9 s."""
+    _antigravity(folder, 2_500)
+    path = folder / "made.db"
+    database = sqlite3.connect(path)
+    for i, seconds in ((1, 3), (2, 9)):
+        call = _field(11, _field(1, seconds) + _field(2, 500_000_000 * (i % 2)))
+        row = (i, _field(1, call))
+        database.execute("INSERT INTO gen_metadata VALUES (?, ?, 0)", row)
         database.commit()
-        files = {
-            f"agent/{ANTIGRAVITY}{suffix}": Path(f"{path}{suffix}").read_bytes()
-            for suffix in ("", "-wal")
-        }
+    parts = path.read_bytes(), Path(f"{path}-wal").read_bytes()
     database.close()
-    metrics = _metrics(tmp_path, "antigravity-cli", files)
-    assert _ttft(metrics) == (3_000.0, 3_400.0, 2, 2)
+    return parts
+
+
+@pytest.mark.parametrize(
+    ("damage", "expected"),
+    [
+        (lambda log: log, (3_500.0, 7_900.0, 3, 3)),
+        # The last write was cut short, or its bytes do not match its checksum.
+        (lambda log: log[:-1], (3_000.0, 3_400.0, 2, 2)),
+        (lambda log: log[:-1] + b"\xff", (3_000.0, 3_400.0, 2, 2)),
+        # Pages after the last good one, whose checksums do not follow on.
+        (lambda log: log + log[32:], (3_500.0, 7_900.0, 3, 3)),
+        (lambda log: b"", (2_500.0, 2_500.0, 1, 1)),
+        (lambda log: log[:20], (2_500.0, 2_500.0, 1, 1)),
+    ],
+    ids=["whole", "cut", "corrupt", "leftover pages", "none", "header cut"],
+)
+def test_antigravity_calls_still_in_the_write_ahead_log_are_read(
+    tmp_path, damage, expected
+):
+    """A CLI stopped mid-turn leaves its last calls in the `-wal` file beside it."""
+    data, log = _logged(tmp_path)
+    files = {
+        f"agent/{ANTIGRAVITY}": data,
+        f"agent/{ANTIGRAVITY}-wal": damage(log),
+    }
+    assert _ttft(_metrics(tmp_path, "antigravity-cli", files)) == expected
+
+
+def test_a_log_that_claims_pages_it_lacks_is_not_expanded(tmp_path):
+    """The run can write this file: a few bytes must not make 2 TB of empty pages."""
+    data, log = _logged(tmp_path)
+    size, order = int.from_bytes(log[8:12]), ">" if log[3] & 1 else "<"
+    frame = struct.pack(">2I", 1, 2**29) + log[40:48]
+    seed = _checksum(log[:24], order, (0, 0))
+    total = _checksum(frame[:8] + data[:size], order, seed)
+    claimed = log[:32] + frame + struct.pack(">2I", *total) + data[:size]
+    with pytest.raises(ValueError, match="names pages"):
+        _with_log(data, claimed)
 
 
 def test_every_step_and_subagent_session_is_pooled(tmp_path):

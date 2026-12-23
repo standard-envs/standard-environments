@@ -89,6 +89,9 @@ build name (`grok-4.7-build`). Negative delays are left out. A file that cannot 
 the extractor's 64 MB limit, leaves the trial without a session value and keeps its other trace
 measures. A line cut short ends its file and keeps the calls before it.
 
+A `-wal` file's committed pages are put into the database in memory, because the control plane writes no
+file to disk.
+
 ## Alternatives considered
 
 - A trial header from each agent CLI: a harbor-patches change for every installed agent, and the

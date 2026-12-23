@@ -103,3 +103,10 @@
   status: pass
   method: "Read the Claude Code sentence after editing it, against the complete filter in analyze_queries.py (lines 32 and 343) and _ttft in metric_registry.py. The rest was not read again."
   details: "Says why a partly timed value counts as complete."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T15:55:38.640194Z"
+  kind: reread
+  status: pass
+  method: "Read the write-ahead log sentence after writing it, against _with_log and _antigravity in session_ttft.py and test_control_plane_stores_nothing.py. The rest was not read again."
+  details: "Says the log is folded in memory."
