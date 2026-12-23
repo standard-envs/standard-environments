@@ -8,7 +8,7 @@ import hmac
 import logging
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -56,6 +56,7 @@ from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import RunnerEnvironment
+from ge_core.gcp_batch.client import BatchMachine
 from ge_core.gcp_batch.objects import LendingObjectStore
 from ge_core.github_app import (
     GithubApp,
@@ -354,9 +355,7 @@ async def admit_job(
         raise RefinementRefused(
             "job_taken", "another job was admitted with this Batch job"
         )
-    answer = await _repeated(session, known, asked)
-    await _record_machine_or_log(session, known)
-    return answer
+    return await _repeated(session, known, asked)
 
 
 async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
@@ -509,21 +508,45 @@ async def _start_job(
     )
     if stored is None:
         return False
-    # Only once the job is new, or the same ask sent twice at once meets its own line.
-    if await session.scalar(
-        sa.select(ComputeUsageAttempt.attempt_id).where(
-            ComputeUsageAttempt.attempt_key == asked.batch_job
-        )
-    ):
+    # Only once the job is new: the same ask sent again may meet its own line.
+    if await _usage_line(session, asked.batch_job) is not None:
         raise RefinementRefused(
             "job_taken", "this Batch job's machine is on another launch's usage line"
         )
     return True
 
 
-async def record_machine(session: AsyncSession, known: KnownJob) -> None:
-    """Write the job's usage line with today's rates, unless it has one."""
+async def record_machine(
+    session: AsyncSession, known: KnownJob, machine: BatchMachine | None
+) -> None:
+    """Write the job's usage line for the *machine* Google names, at the rates of its
+    admission day, unless it has one. What Google doesn't name is as admitted."""
     job, started = known.job, known.round
+    if await _usage_line(session, job.batch_job) is not None:
+        return
+    admitted = BatchMachine(
+        machine_type=job.machine_type,
+        region=job.region,
+        provisioning_model="STANDARD",
+        boot_disk_gib=job.disk_gib,
+        external_ip=job.external_ip,
+    )
+    if machine is None:
+        logger.warning(
+            "Google names no machine for refinement job %s; booked as admitted: %s",
+            job.job_id,
+            admitted,
+        )
+        machine = admitted
+    elif machine.boot_disk_gib is None:
+        machine = replace(machine, boot_disk_gib=job.disk_gib)
+    if machine != admitted:
+        logger.warning(
+            "refinement job %s ran on another machine than admitted: %s, not %s",
+            job.job_id,
+            machine,
+            admitted,
+        )
     await record_launch(
         session,
         Launch(
@@ -534,26 +557,23 @@ async def record_machine(session: AsyncSession, known: KnownJob) -> None:
             lane=RunnerEnvironment.GCPBATCH.value,
             subject_kind="refinement_round",
             subject_id=str(started.round_id),
-            machine_type=job.machine_type,
-            region=job.region,
-            provisioning_model="STANDARD",
-            boot_disk_gib=job.disk_gib,
-            external_ip=job.external_ip,
+            machine_type=machine.machine_type,
+            region=machine.region,
+            provisioning_model=machine.provisioning_model,
+            boot_disk_gib=machine.boot_disk_gib,
+            external_ip=machine.external_ip,
             started_at=job.admitted_at,
         ),
     )
 
 
-async def _record_machine_or_log(session: AsyncSession, known: KnownJob) -> None:
-    """Write the usage line of an admitted job. The books never stop a launch: the
-    worker's check writes a line that failed here."""
-    try:
-        async with session.begin_nested():
-            await record_machine(session, known)
-    except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
-        logger.warning(
-            "usage record failed for refinement job %s", known.job.job_id, exc_info=True
+async def _usage_line(session: AsyncSession, batch_job: str) -> UUID | None:
+    """The usage line that Batch job is on, if any."""
+    return await session.scalar(
+        sa.select(ComputeUsageAttempt.attempt_id).where(
+            ComputeUsageAttempt.attempt_key == batch_job
         )
+    )
 
 
 async def _holds(

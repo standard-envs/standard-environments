@@ -148,6 +148,19 @@ def event_times(view: BatchJobView) -> tuple[datetime | None, datetime | None]:
 
 
 @dataclass(frozen=True, slots=True)
+class BatchMachine:
+    """What Google says a job's machine is, as far as its price goes."""
+
+    #: As `attached_shape` spells it, with a GPU that is not part of the type.
+    machine_type: str
+    region: str | None
+    provisioning_model: str
+    #: None when Google names no size.
+    boot_disk_gib: int | None
+    external_ip: bool
+
+
+@dataclass(frozen=True, slots=True)
 class BatchJobView:
     """What the adapter needs from a Batch job, and nothing else."""
 
@@ -161,6 +174,8 @@ class BatchJobView:
     region: str | None = None
     #: The last time Batch changed the job; for one in an end state, about its end.
     update_time: datetime | None = None
+    #: None while Google names no machine type, as for a template's job not yet running.
+    machine: BatchMachine | None = None
 
     task_group: str | None = None
 
@@ -340,6 +355,37 @@ def _time(job: Any, name: str) -> datetime | None:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
+def _machine(job: Any) -> BatchMachine | None:
+    """The machine *job* got, by its status; before that names one, the one its own
+    allocation policy asks for."""
+    allocation = job.allocation_policy
+    # Google takes one policy for a job (`Only instances[0] is supported now`).
+    asked = allocation.instances[0].policy if allocation.instances else None
+    got = next((i for g in job.status.task_groups.values() for i in g.instances), None)
+    named = [m for m in (got, asked) if m]
+    machine_type = next((m.machine_type for m in named if m.machine_type), None)
+    if machine_type is None:
+        return None
+    if asked and asked.accelerators and gpu_of(machine_type) is None:
+        gpu = asked.accelerators[0]
+        machine_type = attached_shape(machine_type, gpu.type_, gpu.count)
+    model = next((m.provisioning_model for m in named if m.provisioning_model), None)
+    where = next(iter(allocation.location.allowed_locations), None)
+    kind, _, place = (where or "").rpartition("/")
+    networks = allocation.network.network_interfaces
+    return BatchMachine(
+        machine_type=machine_type,
+        region=(place.rpartition("-")[0] if kind.endswith("zones") else place)
+        or region_of(str(job.name)),
+        # One this library does not know yet comes as its bare number.
+        provisioning_model=str(getattr(model, "name", model or "STANDARD")),
+        boot_disk_gib=next(
+            (m.boot_disk.size_gb for m in named if m.boot_disk.size_gb), None
+        ),
+        external_ip=not networks or not networks[0].no_external_ip_address,
+    )
+
+
 def _view(job: Any) -> BatchJobView:
     state = batch_v1.JobStatus.State(job.status.state).name
     name = str(job.name)
@@ -355,6 +401,7 @@ def _view(job: Any) -> BatchJobView:
         task_group=job.task_groups[0].name
         if getattr(job, "task_groups", None)
         else None,
+        machine=_machine(job),
     )
 
 

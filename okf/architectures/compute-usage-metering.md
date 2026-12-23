@@ -268,15 +268,15 @@ generation has a broker heartbeat. A missed Batch record shows up as an
 unmatched bill line, and a missed Cloud Run record on the Cloud Run by day view.
 
 A refinement job (STA-1415, [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)) runs on a
-Batch VM that another service creates. The API writes its attempt when it admits the job
-(`refinement_jobs.record_machine`), keyed by the Batch job's id, with feature
-`workflow_refinement`, lane `gcpbatch`, provisioning `STANDARD` and the round as subject; a
-failed write is logged and the job goes ahead. The worker writes the start and the close
-(`ge_worker.refinement_ends`): `RefinementEnds.settle_named` for the jobs Batch's messages name,
-and `settle_open`, the reconcile's `refinement_close` step, for every admitted job without a
-close, which also writes an attempt that admission could not. Both read the job from Batch and
-take its times from its own events. When no event has the start, the attempt's own is taken;
-when none has the end, the job's last update.
+Batch VM that another service creates, so admission writes no attempt. The worker writes it with
+the start, or with the close if it never saw the job run (`ge_worker.refinement_ends`,
+`refinement_jobs.record_machine`), keyed by the Batch job's id, with feature
+`workflow_refinement`, lane `gcpbatch` and the round as subject. The machine is the one Google
+names (`BatchJobView.machine`), and the admitted one only where Google names none (STA-1485).
+`RefinementEnds.settle_named` does this for the jobs Batch's messages name, and `settle_open`,
+the reconcile's `refinement_close` step, for every admitted job without a close. Both read the
+job from Batch and take its times from its own events. When no event has the start, the attempt's
+own is taken; when none has the end, the job's last update.
 A machine Google lost (exit code 50001, 50002, 50003 or 50006), and a job Batch no longer has,
 close as `preempted`; one that never ran as `never_started`.
 

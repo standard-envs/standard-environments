@@ -37,7 +37,6 @@ from repo_sources_api_support import (
 from ge_api import deps
 from ge_api.db.tables import (
     ComputeUsageAttempt,
-    LedgerEntry,
     RefinementJob,
     RefinementRound,
     RepoSource,
@@ -60,24 +59,6 @@ ORGANIZATION = UUID(int=21)
 STRANGER = "stranger"
 KEY, OTHER_KEY = "first-job-key", "second-job-key"
 HEAD = recorded("commit_head")["sha"]
-#: The first job's usage line, with the rates `Accounting` gives.
-LINE = {
-    "attempt_key": f"refinement-{FIRST}",
-    "user_id": OWNER,
-    "organization_id": str(ORGANIZATION),
-    "feature": "workflow_refinement",
-    "lane": "gcpbatch",
-    "subject_kind": "refinement_round",
-    "subject_id": str(ROUND),
-    "machine_type": "n2-standard-4",
-    "vcpus": 4,
-    "memory_mib": 16384,
-    "region": "us-east1",
-    "provisioning_model": "STANDARD",
-    "boot_disk_gib": 100,
-    "cost_micros_per_second": 1,
-    "charge_micros_per_second": 2,
-}
 LATER = "f" * 40
 ACCOUNTING = Accounting()
 NEWEST = "GET /repos/davidbzyk/Ollama/commits/main"
@@ -376,33 +357,12 @@ async def test_admitting_a_job_again_changes_nothing(store, github, call):
     assert job.may_write is True
 
 
-async def test_an_admitted_job_has_one_usage_line(store, call):
-    """Written before its machine starts, under the Batch job's own id, with what the
-    machine costs; asking again adds no other, and a refused job has none."""
-    await call("/jobs", _asked())
-    await call("/jobs", _asked())
-    refused = _asked(job_id=str(SECOND), workflow_id=str(THEIRS))
-    assert _code(await call("/jobs", refused))[0] == 404
-    (line,) = store.of(ComputeUsageAttempt)
-    assert {name: getattr(line, name) for name in LINE} == LINE
-    assert line.started_at == store.of(RefinementJob)[0].admitted_at
-
-
-async def test_the_usage_books_never_stop_an_admission(store, call, caplog):
-    """The job is admitted and its line is left for the worker's check to write."""
-
-    class Broken(Accounting):
-        """Prices nobody can read."""
-
-        async def launch_rates(self, session: Any, *_shape: Any) -> Any:
-            """Fail after a write of its own."""
-            session.rows.append(LedgerEntry())
-            raise ConnectionError("no prices")
-
-    assert (await call("/jobs", _asked(), accounting=Broken())).status_code == 200
+async def test_admission_leaves_the_usage_books_alone(store, call):
+    """The books are append-only: a line written now would keep the service's facts and
+    their price. The worker writes it from what Google says of the job."""
+    assert (await call("/jobs", _asked())).status_code == 200
     assert len(store.of(RefinementJob)) == 1
-    assert store.of(ComputeUsageAttempt) + store.of(LedgerEntry) == []
-    assert f"usage record failed for refinement job {FIRST}" in caplog.text
+    assert store.of(ComputeUsageAttempt) == []
 
 
 async def test_a_batch_job_belongs_to_one_job(store, call):
@@ -427,14 +387,17 @@ async def test_a_batch_job_on_anothers_usage_line_is_refused(store, call):
 
 
 async def test_one_ask_sent_twice_at_once_does_not_meet_its_own_line(store, call):
-    """The other answer stored the round, the job and its line a moment before."""
+    """The other answer stored the round and the job a moment before, and the job's
+    machine already runs."""
     first = await call("/jobs", _asked())
-    stored = store.of(RefinementRound) + store.of(RefinementJob)
-    store.rivals = stored + store.of(ComputeUsageAttempt)
+    line = ComputeUsageAttempt(
+        attempt_id=UUID(int=32), attempt_key=_asked()["batch_job"]
+    )
+    store.rivals = [*store.of(RefinementRound), *store.of(RefinementJob), line]
     store.rows = [row for row in store.rows if row not in store.rivals]
     again = await call("/jobs", _asked())
     assert (again.status_code, again.json()) == (200, first.json())
-    assert len(store.of(RefinementJob)) == len(store.of(ComputeUsageAttempt)) == 1
+    assert len(store.of(RefinementJob)) == 1
 
 
 @pytest.mark.parametrize(
