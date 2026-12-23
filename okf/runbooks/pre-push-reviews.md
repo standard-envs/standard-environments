@@ -268,7 +268,8 @@ recap, its report is the session's own latest JSON message or findings array (th
 one, so an earlier `[]` never hides later findings), else the `review.json` in a
 run folder the session's own tool calls name, taken only when its `scope.head_sha` is the
 commit the receipt file is named for: a report leaf run in the background returns off the
-stream.
+stream. That folder's path may hold a `+`, which Claude Code puts in a worktree's name
+where the branch has a slash, but no space.
 
 The pre-push hook accepts each receipt format for a commit contained in the push
 and ahead of the merge base, or for rebased changes or commits that match as described

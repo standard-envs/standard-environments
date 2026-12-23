@@ -28,3 +28,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched the note for effort, settings/plugins, PickSelector, reasoning, run-setup, useTargetPick, launch option, settings-plugins and docs_seed, and read the passages on trial launch options, the launch gate, Task QA's settings and the guide order. None says which levels a plugin card offers for a model that lists none. Did not read the rest of the note against the code."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-plugin-key-reasoning-levels"
+  at: "2026-12-23T03:03:25.536189Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on where a prose-ending Claude review's report is found against _PATH and _run_folder_report in scripts/review_receipt.py. The rest of the note was not re-read."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix-plugin-key-reasoning-levels"
+  at: "2026-12-23T03:03:27.706061Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for review_receipt, receipt, run folder and review.json, and read the first-push steps. None says how a run folder's path is matched. Did not read the rest of the note against the code."

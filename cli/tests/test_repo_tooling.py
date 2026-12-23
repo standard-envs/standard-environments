@@ -2315,11 +2315,13 @@ def _run_folder_report(tmp_path: Path, head: str) -> Path:
     return receipt
 
 
+@pytest.mark.parametrize("worktree", ["fix-levels", "fix+levels"])
 def test_review_receipt_reads_the_report_from_the_review_run_folder(
-    tmp_path: Path,
+    tmp_path: Path, worktree: str
 ) -> None:
-    """A prose-ending review counts through its run folder's review.json."""
-    receipt = _run_folder_report(tmp_path, HEAD)
+    """A prose-ending review counts through its run folder's review.json, also in a
+    worktree Claude Code named for a branch with a slash."""
+    receipt = _run_folder_report(tmp_path / worktree, HEAD)
 
     assert _load_review_receipt().reviewed_head(receipt, BASE) == (HEAD, "")
 
