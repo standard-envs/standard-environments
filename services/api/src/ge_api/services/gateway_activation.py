@@ -1,5 +1,5 @@
 """Minting a key on a frozen own-key gateway route, for every caller that holds one: a
-plugin run, a chat, and a job's judge or team seat."""
+plugin run, a chat, a refinement job's role, and a job's judge or team seat."""
 
 from __future__ import annotations
 

@@ -1,10 +1,3 @@
-- note: "okf/adrs/adr-0082-team-credentials.md"
-  by: "claude/sta-1435-job-model-access"
-  at: "2026-12-23T00:13:36.240185Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: searched each body, frontmatter left out, for activate_gateway, admit_role, ge_worker.plugin_runs, _stage_credential_refresh, refresh_lock, SubscriptionRefresh, GatewayRouteRequest, _launching_key_refs, _SECRET_REFERENCE_COPIES, refinement job, refinement service, internal/refinement and 16 days, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
-  details: "STA-1435 moves the gateway key activation from the plugin worker into the API package, adds two routes, the refinement_job_roles table and a lane on refinement_rounds for a refinement job's model access, lets a gateway key end sooner than 16 days, and takes a codex sign-in back only as OpenAI renews it."
 - note: "okf/architectures/run-analysis-plugin.md"
   by: "claude/sta-1435-job-model-access"
   at: "2026-12-23T00:13:36.240185Z"
@@ -138,3 +131,17 @@
   status: pass
   method: "Read only the paragraph on the six refinement routes, against the relay's route.ts and proxy.ts. The rest was not re-read."
   details: "Two more relayed routes."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T01:55:40.922288Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 1 to 12 and the consequences after the rebase; 6 to 8 against _look_ask_look, _fresh_token and check_in_time in refinement_jobs.py and the relay's route list. The rest was read, not checked against code again."
+  details: "Merged with the paragraph on ending GitHub tokens; six routes, up to nine asks in one call."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T01:55:42.216006Z"
+  kind: reread
+  status: pass
+  method: "Read only the section on gateway keys for hosted seats, against gateway_activation.py. The rest was not re-read."
+  details: "gateway_activation.py is named as a source; the section is unchanged."
