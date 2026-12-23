@@ -85,7 +85,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                 workflowId={workflowId}
                 userId={userId}
                 owned={folder.owner_id === userId}
-                linked={folder.refinement?.repository != null}
+                linked={Boolean(folder.refinement?.repository)}
               />
             )}
           </div>

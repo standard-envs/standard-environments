@@ -539,6 +539,7 @@ export interface PressedRun {
   readonly run: string;
 }
 
+// Review note: these three paths sit where each is used once, as for every call in this file.
 /** Start a round from a run; *seen* is the newest round the page shows for it. */
 export async function refineRun(workflowId: string, run: PressedRun, seen: string | null): Promise<void> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/refine`;

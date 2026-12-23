@@ -46,7 +46,8 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
   const offer = record ? record.refine : { label: "Refine this run", enabled: true, whyNot: null };
   const marking = record?.mark;
   if (!offer && !marking) return null;
-  const reasons = [...new Set([offer?.whyNot, marking?.whyNot])].filter((why) => why != null);
+  const reasons = [...new Set([offer?.whyNot, marking?.whyNot])].filter(Boolean);
+  const markLabel = record?.refined ? "Mark as not refined" : "Mark as refined";
   return (
     <div className="space-y-1">
       {/* Review note: one press leaves the other button on: the service takes a mark while a
@@ -76,7 +77,7 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
               mark.mutate(!record.refined);
             }}
           >
-            {mark.isPending ? "Sending…" : record.refined ? "Mark as not refined" : "Mark as refined"}
+            {mark.isPending ? "Sending…" : markLabel}
           </button>
         ) : null}
       </div>

@@ -128,10 +128,11 @@ function app({ runs = [run("mac", "nightly")], owner = USER, setUp = true, linke
     folder_id: WF, owner_id: owner, name: "Refactors", created_at: "2026-12-04T10:00:00Z",
   };
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([folder]);
+  // The page asks only whether a repository is linked, not which.
+  const repository = linked ? ({} as never) : null;
   return {
     folder: vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
-      // The page asks only whether a repository is linked, not which.
-      ...folder, groups: [], refinement: setUp ? { repository: linked ? ({} as never) : null } : null,
+      ...folder, groups: [], refinement: setUp ? { repository } : null,
     }),
     runs: vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(runs),
   };
