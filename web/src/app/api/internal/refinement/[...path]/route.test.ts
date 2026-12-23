@@ -31,6 +31,11 @@ it.each([200, 402, 409])("returns the API's own %i and body, marked never to be 
   expect(Object.fromEntries(response.headers)).toEqual({ "cache-control": "no-store", "content-type": "application/json" });
 });
 
+it("tells a refused caller when to ask again, as the API said", async () => {
+  const response = await call(["jobs", job, "roles", "a", "sign-in"], (async () => Response.json({ detail: "busy" }, { status: 409, headers: { "Retry-After": "70" } })) as never);
+  expect(response.headers.get("retry-after")).toBe("70");
+});
+
 it("passes a finish's empty answer on", async () => {
   const response = await call(["jobs", job, "finish"], (async () => new Response(null, { status: 204 })) as never);
   expect(response.status).toBe(204);

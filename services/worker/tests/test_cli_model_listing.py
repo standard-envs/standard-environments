@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import HarnessReleaseRow, User
+from ge_api.services import user_cli_models
 from ge_api.services.credentials import register_credential
 from ge_api.services.user_cli_models import (
     request_listing,
@@ -39,9 +40,13 @@ from ge_core.ports.model_gateway import (
     FreshnessRequirement,
     ModelCatalog,
 )
+from ge_worker import cli_model_listing
 from ge_worker.cli_model_listing import (
     ListingDeps,
+    ListingProviderUnavailable,
+    _attempt,
     _list,
+    _list_one,
     _read_sign_in,
     _Started,
 )
@@ -237,6 +242,127 @@ async def test_a_listing_reads_what_replaced_the_sign_in_it_loaded(store) -> Non
     assert started is not None
     assert (started.secret, started.secret_ref) == ("new", ref)
     assert started.health is CredentialHealth.EXPIRED
+
+
+def _sessions(steps: list[str], *, claimed: bool, live: tuple[UUID, ...] = ()):
+    """Sessions that note each connection taken, the refresh lock and the look for a
+    claim in *steps*, and find one if *claimed*."""
+    now = datetime.now(UTC)
+
+    async def execute(statement, _values=None):
+        """Note which of them this is, and answer the look."""
+        words = ("advisory_unlock", "advisory_lock", "credential_renewals")
+        steps.append(next(word for word in words if word in str(statement)))
+        found = (now + timedelta(seconds=20), now) if claimed else None
+        return SimpleNamespace(one_or_none=lambda: found)
+
+    session = SimpleNamespace(
+        begin=nullcontext,
+        connection=AsyncMock(return_value=SimpleNamespace(execute=execute)),
+        execute=execute,
+        scalar=AsyncMock(return_value="printed"),
+        scalars=AsyncMock(return_value=live),
+        flush=AsyncMock(),
+    )
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """The one session."""
+        steps.append("connection")
+        yield session
+
+    return sessions
+
+
+@pytest.mark.parametrize("claimed", [True, False])
+async def test_a_list_does_not_run_on_a_sign_in_a_job_is_sending_back(
+    monkeypatch, claimed
+):
+    """The job's CLI spent the saved token, and its next one is not saved yet. The claim
+    is looked for under the refresh lock, or one made just before it would be missed,
+    and over the lock's connection, so that it takes no other."""
+    steps: list[str] = []
+
+    async def read(*_):
+        """The saved sign-in is read for the CLI: gone, which ends the attempt."""
+        steps.append("read")
+
+    monkeypatch.setattr(
+        cli_model_listing,
+        "refresh_subscription_credential_if_due",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(cli_model_listing, "_read_sign_in", read)
+    row = listing_row("codex")
+    assert row is not None
+    tried = await _attempt(
+        SimpleNamespace(
+            sessions=_sessions(steps, claimed=claimed), store=None, http=None
+        ),
+        SimpleNamespace(user_id="lister", kind=CredentialKind.OAUTH_SUBSCRIPTION),
+        row,
+        None,
+        uuid4(),
+    )
+    assert tried is not None
+    locked = steps[steps.index("advisory_lock") :]
+    looked = ["advisory_lock", "credential_renewals"]
+    if claimed:
+        assert locked == [*looked, "advisory_unlock"]
+        assert tried.result.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    else:
+        assert locked == [*looked, "read", "advisory_unlock"]
+
+
+async def test_a_list_put_off_by_a_job_keeps_the_models_and_is_asked_for_again(
+    monkeypatch,
+):
+    """A picker is not emptied because a job is sending the sign-in back."""
+    sign_in, asked_at = uuid4(), "2026-12-23T12:00:00+00:00"
+    claim = user_cli_models.ListingClaim(
+        "lister", "codex", CredentialKind.OAUTH_SUBSCRIPTION, "1.2.3", 1, asked_at
+    )
+    request = {
+        "kind": "oauth_subscription",
+        "asked": [],
+        "version": "1.2.3",
+        "requested_at": asked_at,
+        "attempts": 1,
+    }
+    good = {
+        "models": [{"id": "good"}],
+        "listed_at": "2026-12-22T12:00:00+00:00",
+        "reason": None,
+        "listed_with": str(sign_in),
+        "unusable": [],
+    }
+    row = SimpleNamespace(
+        versions={"1.2.3": {"oauth_subscription": good}}, requested=[request]
+    )
+    monkeypatch.setattr(
+        cli_model_listing,
+        "refresh_subscription_credential_if_due",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(cli_model_listing, "read_listing", AsyncMock(return_value=row))
+    monkeypatch.setattr(user_cli_models, "_locked_row", AsyncMock(return_value=row))
+    monkeypatch.setattr(
+        user_cli_models, "database_now", AsyncMock(return_value=datetime.now(UTC))
+    )
+    with pytest.raises(ListingProviderUnavailable):
+        await _list_one(
+            SimpleNamespace(
+                sessions=_sessions([], claimed=True, live=(sign_in,)),
+                store=None,
+                http=None,
+                binary_for=lambda _row: Path("codex"),
+            ),
+            claim,
+        )
+    kept = row.versions["1.2.3"]["oauth_subscription"]
+    assert (kept["models"], kept["reason"]) == ([{"id": "good"}], None)
+    assert kept["unusable"] == []
+    assert row.requested == [{**request, "last_failure": "provider_unavailable"}]
 
 
 def test_listing_requests_have_no_periodic_housekeeping_schedule() -> None:

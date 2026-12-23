@@ -26,8 +26,9 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       method: "POST", headers, body: body as BodyInit, cache: "no-store", signal: request.signal, redirect: "error",
     });
     const type = response.headers.get("content-type");
+    const retry = response.headers.get("retry-after");
     // An answer can hold a token, so nothing on the way may keep it.
-    return new Response(response.body, { status: response.status, headers: { "Cache-Control": "no-store", ...(type && { "Content-Type": type }) } });
+    return new Response(response.body, { status: response.status, headers: { "Cache-Control": "no-store", ...(type && { "Content-Type": type }), ...(retry && { "Retry-After": retry }) } });
   } catch {
     return new Response(null, { status: 503 });
   }

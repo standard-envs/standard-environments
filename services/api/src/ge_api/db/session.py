@@ -42,6 +42,8 @@ logger = logging.getLogger(__name__)
 _engine: AsyncEngine | None = None
 _cloud_sql: CloudSqlCreator | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
+#: How long a request waits for one of the pool's connections before it fails.
+POOL_WAIT_SECONDS: Final = 30.0
 _WAKE_KEY = "ge_wake_job_dispatcher"
 _FAILED_KEY = "ge_failed_job_lines"
 _RUN_WRITE_FENCE_KEY = "ge_dataset_run_write_fence"
@@ -441,6 +443,7 @@ def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
             echo=resolved.database_echo,
             pool_size=resolved.database_pool_size,
             max_overflow=resolved.database_max_overflow,
+            pool_timeout=POOL_WAIT_SECONDS,
             # Recycle before Postgres's own idle timeout can close a pooled
             # connection under us; a stale connection surfaces as a random
             # request failure minutes after the last deploy.

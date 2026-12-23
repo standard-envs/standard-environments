@@ -202,6 +202,21 @@ another: every job's machine runs as the same Google account.
     ChatGPT account and person as the saved sign-in, the owner has not replaced or removed
     that one, and the account is active. This renewal ends the job's copy, so a role asks
     for access again before its next run. For the other CLIs nothing is taken back.
+
+    No database connection is held while OpenAI answers. The request first commits a claim
+    on the sign-in in `credential_renewals`, and ends it with the commit that saves the
+    answer, or as soon as nothing is to be saved. While a claim stands, or a launch or a
+    model listing holds the sign-in's refresh lock, a second request gets 409
+    `sign_in_busy` at once, and `Retry-After` says when to ask again: when the claim ends,
+    or, with no claim, after the longest OpenAI may take. A claim whose process
+    died runs out after `RENEWAL_CLAIM`: the longest OpenAI may take, plus the longest a
+    request waits for a connection to save the answer with, plus OpenAI's time once more
+    as a reserve for the steps around those two. The save takes that lock before
+    anything else it may wait for, so a claim that runs out during the save lets nobody
+    spend the old token. Whoever takes the lock to refresh or list, and finds a claim, lets
+    it go at once, so the save does not wait for the rest of a launch. An answer that comes
+    after another request took the claim over,
+    or after a launch renewed the sign-in, is not saved.
 12. **Ending a job, or removing the credential, ends its model keys, in two steps.** The
     commit that ends the job marks its keys ended, and from then on the job gets no other.
     The gateway still takes the old ones until its cleanup revokes them. That commit asks
@@ -354,7 +369,8 @@ another: every job's machine runs as the same Google account.
   internet. That risk is TM-40 in the
   [threat model](../architectures/security-threat-model.md), and it is not accepted yet.
 - If a machine dies after its CLI renewed a sign-in and before the job sent it back, the
-  owner has to sign in again.
+  owner has to sign in again. The same goes for an app process that dies after OpenAI
+  renewed one and before it is saved.
 - Two roles that run at once on one codex sign-in can break each other. Codex renews its
   sign-in when the token ends within five minutes, and after a 401 from OpenAI
   ([version 0.159.2](https://github.com/openai/codex/blob/rust-v0.159.2/codex-rs/login/src/auth/manager.rs)).

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Literal
 from uuid import UUID
@@ -301,9 +302,14 @@ async def job_notice(
 def _answer(exc: Exception) -> HTTPException:
     """The HTTP answer to a refusal, an unknown job, or GitHub failing."""
     if isinstance(exc, RefinementRefused):
+        wait = exc.ask_again_in
         return HTTPException(
             _REFUSAL_STATUS.get(exc.code, status.HTTP_409_CONFLICT),
             {"code": exc.code, "message": str(exc)},
+            # Whole seconds and rounded up, so that asking then is not too early.
+            headers=None
+            if wait is None
+            else {"Retry-After": str(max(1, math.ceil(wait.total_seconds())))},
         )
     if isinstance(exc, RefinementJobMissing):
         return HTTPException(status.HTTP_404_NOT_FOUND, "no such job")

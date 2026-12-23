@@ -17,13 +17,14 @@ import httpx
 import sqlalchemy as sa
 from repo_sources_api_support import INSTALLATION, github_app, recorded
 from selected_reads_support import bound, passes, selected_rows
-from sqlalchemy.dialects.postgresql.dml import OnConflictDoNothing
+from sqlalchemy.dialects.postgresql.dml import OnConflictDoNothing, OnConflictDoUpdate
 
 from ge_api.db.tables import (
     ComputeUsageActive,
     ComputeUsageAttempt,
     ComputeUsageClose,
     ComputeUsageStart,
+    CredentialRenewal,
     LedgerEntry,
     RefinementJob,
     RepoSource,
@@ -89,6 +90,13 @@ class Store:
         self.connected = False
         #: What another request commits while this one waits for a job's lock.
         self.meanwhile: Callable[[], None] | None = None
+        #: Whether a launch holds the renewal lock, and each key it was tried by.
+        self.launch_renews = False
+        self.tried: list[str] = []
+        #: What a launch that has that lock commits while this one waits for it.
+        self.launch_lands: Callable[[], None] | None = None
+        #: Each lock and row that another request can make this one wait for, in order.
+        self.taken: list[str] = []
         #: What a commit asks for afterwards, as the real session's `info` holds it.
         self.sync_session = SimpleNamespace(info={})
         #: Each subject a commit sends to the open pages.
@@ -104,6 +112,11 @@ class Store:
         """Give the connection back and forget what was read; a read takes one again."""
         self.expire_all()
         self.connected = False
+
+    def lands(self, change: Callable[[], Any]) -> None:
+        """Another request's *change*, committed: no rollback of this one undoes it."""
+        change()
+        self._committed = self._snapshot()
 
     def of(self, entity: type) -> list[Any]:
         """Each stored row of one table."""
@@ -158,9 +171,21 @@ class Store:
         self.connected = True
         if isinstance(statement, sa.sql.dml.Insert):
             return await self.execute(statement)
-        if statement._for_update_arg is not None and self.meanwhile is not None:
-            landed, self.meanwhile = self.meanwhile, None
-            landed()
+        if isinstance(statement, sa.sql.dml.Delete):
+            entity = statement.entity_description["entity"]
+            self.taken.append(entity.__tablename__)
+            gone = [r for r in self.of(entity) if passes(r, statement, now=self.now)]
+            self.rows = [row for row in self.rows if row not in gone]
+            ((_, column),) = ((c, c.key) for c in statement._returning)
+            return getattr(gone[0], column) if gone else None
+        if "pg_try_advisory_xact_lock" in str(statement):
+            self.tried.append(bound(statement)[0])
+            return not self.launch_renews
+        if statement._for_update_arg is not None:
+            self.taken.append(statement.get_final_froms()[0].name)
+            if self.meanwhile is not None:
+                landed, self.meanwhile = self.meanwhile, None
+                landed()
         found = selected_rows(statement, self.rows, now=self.now)
         return found[0][0] if found else None
 
@@ -185,6 +210,8 @@ class Store:
                     ),
                 )
             entity = statement.entity_description["entity"]
+            if entity is CredentialRenewal:
+                return self._claims(statement)
             if statement._multi_values:
                 ((given,),) = statement._multi_values
             else:
@@ -224,11 +251,38 @@ class Store:
                     setattr(row, column.key, self.now)
             return SimpleNamespace(rowcount=len(hit))
         if isinstance(statement, sa.TextClause):
-            return None  # an advisory lock, which one session never waits for
+            # An advisory lock: only a launch that renews makes this one wait.
+            if _values and _values.get("k", "").startswith("ge:credential-refresh:"):
+                self.taken.append(_values["k"])
+                if self.launch_lands is not None:
+                    self.launch_lands()
+            return None
         found = selected_rows(statement, self.rows, now=self.now)
         return SimpleNamespace(
             one_or_none=lambda: found[0] if found else None, all=lambda: found
         )
+
+    def _claims(self, statement: Any) -> None:
+        """Store this claim, over the one its sign-in has."""
+        conflict = statement._post_values_clause
+        assert isinstance(conflict, OnConflictDoUpdate)
+        values = {c.key: v for c, v in statement._values.items()}
+        assert dict(conflict.update_values_to_set).keys() == values.keys() - {
+            "credential_id"
+        }
+        ends = values["ends_at"]
+        assert str(ends.left) == "clock_timestamp()"
+        claim = CredentialRenewal(
+            credential_id=values["credential_id"].value,
+            claim_id=values["claim_id"].value,
+            ends_at=self.now + ends.right.value,
+        )
+        self.rows = [
+            row
+            for row in self.rows
+            if not isinstance(row, CredentialRenewal)
+            or row.credential_id != claim.credential_id
+        ] + [claim]
 
     def _triggers(self, row: Any) -> None:
         """The open usage lines as the database's own triggers keep them."""
@@ -260,8 +314,14 @@ class Store:
         """Every row is stored as it is added."""
 
     async def commit(self) -> None:
-        """What is written now stays."""
+        """What is written now stays, and the connection goes back."""
         self._committed = self._snapshot()
+        self.connected = False
+
+    async def rollback(self) -> None:
+        """Undo what was not committed, and give the connection back."""
+        self._restore(self._committed)
+        await self.close()
 
     async def refresh(self, row: Any) -> None:
         """A row is the stored one already."""

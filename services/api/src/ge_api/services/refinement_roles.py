@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from ge_api.db.tables import (
 from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
+    RenewalBusy,
 )
 from ge_api.services.gateway_activation import PluginRunUnavailable
 from ge_api.services.jobs import JobSubmissionRefused, OwnKeyCatalogRetryable
@@ -50,10 +52,13 @@ class RefinementRefused(Exception):
     """A job, token or model access the app will not give: a code for the service, and
     why."""
 
-    def __init__(self, code: str, message: str) -> None:
-        """Keep *code* beside the sentence a person can read."""
+    def __init__(
+        self, code: str, message: str, *, ask_again_in: timedelta | None = None
+    ) -> None:
+        """Keep *code* beside the sentence a person can read, and when to ask again."""
         super().__init__(message)
         self.code = code
+        self.ask_again_in = ask_again_in
 
 
 class RolePick(BaseModel):
@@ -92,14 +97,17 @@ _WHY = {
     "gateway_unavailable": "the gateway has no key for this role; ask again",
     "no_sign_in": "this role was handed no sign-in that can come back",
     "sign_in_replaced": "this sign-in was replaced or removed since",
+    "sign_in_busy": "this sign-in is being renewed; ask again after `Retry-After`",
     "not_a_renewal": "the provider did not renew this sign-in for its account",
     "provider_unavailable": "the credential's provider did not answer; ask again",
 }
 
 
-def role_refused(code: str, role: str) -> RefinementRefused:
+def role_refused(
+    code: str, role: str, *, ask_again_in: timedelta | None = None
+) -> RefinementRefused:
     """The refusal *code* for *role*, in the words kept here."""
-    return RefinementRefused(code, f"{role}: {_WHY[code]}")
+    return RefinementRefused(code, f"{role}: {_WHY[code]}", ask_again_in=ask_again_in)
 
 
 @contextmanager
@@ -109,6 +117,8 @@ def role_refusals(role: str) -> Iterator[None]:
     try:
         yield
         return
+    except RenewalBusy as exc:
+        raise role_refused("sign_in_busy", role, ask_again_in=exc.left) from None
     except PluginRunRefused as exc:
         code = exc.code
     except OwnKeyCatalogRetryable:

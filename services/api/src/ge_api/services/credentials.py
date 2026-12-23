@@ -36,6 +36,7 @@ from weakref import WeakSet
 import httpx
 import sqlalchemy as sa
 from pydantic import SecretStr
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncEngine,
@@ -50,9 +51,10 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.session import wake_dispatcher_on_commit
+from ge_api.db.session import POOL_WAIT_SECONDS, wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Analysis,
+    CredentialRenewal,
     GatewayLoginModel,
     JobGatewayRoute,
     JobLogRedactionContext,
@@ -108,6 +110,7 @@ from ge_core.cli_listing import listing_provider_id, model_to_json
 from ge_core.config import Settings
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
+    REQUEST_TIMEOUT_SECONDS,
     SUBSCRIPTION_REFRESH,
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
@@ -675,6 +678,74 @@ async def lock_credential_refresh(session: AsyncSession, credential_id: UUID) ->
     )
 
 
+#: How long a claim stands when its process died: the provider's own limit, then the
+#: longest a request waits for a connection to save the answer with, and the provider's
+#: limit once more in reserve. The claim's own commit, the connection's first use and
+#: the save's lock come on top of the two, and an answer that comes to them late is
+#: thrown away, with the only token that still works.
+RENEWAL_CLAIM = timedelta(seconds=2 * REQUEST_TIMEOUT_SECONDS + POOL_WAIT_SECONDS)
+
+
+class RenewalBusy(Exception):
+    """Another renewal of this sign-in is under way; ask again after `left`."""
+
+    def __init__(self, left: timedelta) -> None:
+        """Keep how long the other one's claim stands, or its provider may take."""
+        super().__init__("another renewal of this sign-in is under way")
+        self.left = left
+
+
+async def renewal_left(session: AsyncSession, credential_id: UUID) -> timedelta | None:
+    """How long the claim on this sign-in's renewal still stands; None without one."""
+    # Not `now()`, which stands still in a transaction that renews several sign-ins.
+    now = sa.func.clock_timestamp()
+    found = (
+        await session.execute(
+            sa.select(CredentialRenewal.ends_at, now).where(
+                CredentialRenewal.credential_id == credential_id,
+                CredentialRenewal.ends_at > now,
+            )
+        )
+    ).one_or_none()
+    return found[0] - found[1] if found else None
+
+
+async def claim_renewal(session: AsyncSession, credential_id: UUID) -> UUID:
+    """Claim this sign-in's renewal, from the caller's commit on. `RenewalBusy` at once
+    while another is under way or being saved."""
+    # A refresh in flight holds this lock and writes no claim, and a save holds it past
+    # its claim's time. Each looks for a claim under the lock, so one sees the other.
+    key = sa.func.hashtextextended(refresh_lock_key(credential_id), 0)
+    locked = await session.scalar(sa.select(sa.func.pg_try_advisory_xact_lock(key)))
+    left = await renewal_left(session, credential_id)
+    if left is None and not locked:
+        # Whoever holds the lock wrote no end, so this is what one refresh may take.
+        left = timedelta(seconds=REQUEST_TIMEOUT_SECONDS)
+    if left is not None:
+        raise RenewalBusy(left)
+    claim_id = uuid4()
+    claim = {"claim_id": claim_id, "ends_at": sa.func.clock_timestamp() + RENEWAL_CLAIM}
+    await session.execute(
+        insert(CredentialRenewal)
+        .values(credential_id=credential_id, **claim)
+        .on_conflict_do_update(
+            index_elements=[CredentialRenewal.credential_id], set_=claim
+        )
+    )
+    return claim_id
+
+
+async def end_renewal(session: AsyncSession, claim_id: UUID) -> bool:
+    """End this claim; False when it ran out and another renewal replaced it."""
+    ended = await session.scalar(
+        sa.delete(CredentialRenewal)
+        .where(CredentialRenewal.claim_id == claim_id)
+        .returning(CredentialRenewal.claim_id)
+        .execution_options(synchronize_session=False)
+    )
+    return ended is not None
+
+
 async def _stage_credential_refresh(
     session: AsyncSession,
     store: SecretStore,
@@ -685,8 +756,15 @@ async def _stage_credential_refresh(
     now: datetime | None,
     within: timedelta | None = None,
 ) -> _StagedCredentialRefresh | None:
-    """Stage a due refresh while holding its transaction-scoped credential lock."""
-    await lock_credential_refresh(session, credential_id)
+    """Stage a due refresh while holding its transaction-scoped credential lock. While
+    a refinement job's claim stands, nothing is staged and the lock is not kept."""
+    async with session.begin_nested() as before:
+        await lock_credential_refresh(session, credential_id)
+        claimed = await renewal_left(session, credential_id) is not None
+        if claimed:
+            # The job's save waits for this lock with the one token that still works.
+            # The caller's transaction may be long: a batch asks other providers in it.
+            await before.rollback()
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
@@ -699,6 +777,9 @@ async def _stage_credential_refresh(
         credential, within=within, now=now or datetime.now(UTC)
     ):
         return None
+    if claimed:
+        # The saved token is spent already; the claim's holder saves the next one.
+        raise OAuthRefreshUnavailable("another renewal of this sign-in is under way")
     source_ref = credential.secret_ref
     try:
         blob = await store.get(source_ref)
@@ -770,7 +851,8 @@ async def refresh_subscription_credential_if_due(
     http: httpx.AsyncClient | None = None,
 ) -> UserCredential | None:
     """Rotate the token when it expires inside `within`; None when it is not due.
-    Holds the credential's refresh lock for the rest of the transaction."""
+    Holds the credential's refresh lock for the rest of the transaction, unless a
+    refinement job is having the sign-in renewed."""
     staged = await _stage_credential_refresh(
         session,
         store,

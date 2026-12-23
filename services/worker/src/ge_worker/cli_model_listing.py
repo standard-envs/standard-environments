@@ -26,6 +26,7 @@ from ge_api.services.credentials import (
     read_current_secret,
     refresh_lock_key,
     refresh_subscription_credential_if_due,
+    renewal_left,
 )
 from ge_api.services.user_cli_models import (
     UNVERSIONED,
@@ -513,7 +514,15 @@ async def _attempt(
         if refreshable
         else contextlib.nullcontext()
     )
-    async with lock:
+    async with lock as held:
+        if held and await renewal_left(held, credential_id) is not None:
+            # A refinement job's request spent the saved sign-in and saves the next one.
+            return _Attempt(
+                credential_id,
+                _failed(CatalogUnavailableReason.PROVIDER_UNAVAILABLE),
+                fingerprint=login,
+                detail="another renewal of this sign-in is under way",
+            )
         started = await _read_sign_in(sessions, deps.store, claim, credential_id)
         if started is None:
             # Revoked meanwhile, or live with a secret the vault no longer holds;
@@ -801,9 +810,10 @@ async def _write(
 @contextlib.asynccontextmanager
 async def _refresh_lock(
     sessions: async_sessionmaker[AsyncSession], credential_id: UUID
-) -> AsyncIterator[None]:
+) -> AsyncIterator[AsyncSession]:
     """Hold this credential's refresh lock on an autocommit connection for the run,
-    so no platform refresh spends the token the CLI uses; no transaction stays open."""
+    so no platform refresh spends the token the CLI uses; no transaction stays open.
+    Gives the session on that connection."""
     key = refresh_lock_key(credential_id)
     async with sessions() as session:
         connection = await session.connection(
@@ -813,7 +823,7 @@ async def _refresh_lock(
             sa.text("SELECT pg_advisory_lock(hashtextextended(:k, 0))"), {"k": key}
         )
         try:
-            yield
+            yield session
         finally:
             await connection.execute(
                 sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"),
