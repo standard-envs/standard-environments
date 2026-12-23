@@ -16,10 +16,13 @@ export function parsePassLine(text: string): number {
   return Number.isFinite(value) ? value : DEFAULT_PASS_LINE;
 }
 
+/** A mean up to this far under a moved line passes, because of float rounding: the API's `FLAT` (`analyze_statistics.py`). */
+const FLAT = 1e-9;
+
 /** Whether a counted attempt passes: at the default line its task's pass verdict when one was recorded,
  *  as the leaderboard counts it; a moved line thresholds the mean reward. */
 function passed(reward: number, solved: boolean | null | undefined, passLine: number): boolean {
-  return passLine === DEFAULT_PASS_LINE ? verdict(reward, solved) : reward >= passLine;
+  return passLine === DEFAULT_PASS_LINE ? verdict(reward, solved) : reward >= passLine - FLAT;
 }
 
 /** Two-sided 95% intervals throughout. */

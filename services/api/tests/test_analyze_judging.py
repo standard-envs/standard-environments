@@ -191,6 +191,67 @@ def test_reference_agreement_computes_hand_checked_roc_auc_precision_and_recall(
     }
 
 
+def test_a_grade_rounded_just_under_the_pass_line_is_a_pass_for_every_judge():
+    """0.49999999999999994 is a pass at 0.5, as the reference's, as the candidate's and
+    in Fleiss' kappa (STA-1513)."""
+    under, rows, task_id = 0.49999999999999994, [], uuid4()
+    for luna, haiku in ((under, 0.9), (0.9, under), (0.1, 0.2)):
+        run, job = uuid4(), uuid4()
+        kept = {"source_agent_job_id": job, "task_id": task_id}
+        rows.append(_grade(run, LUNA, luna, **kept))
+        rows.append(_grade(run, HAIKU, haiku, is_regrade=True, **kept))
+    for entry in reference_agreement(rows):
+        [found] = entry["candidates"]
+        assert (found["reference_positive"], found["reference_negative"]) == (2, 1)
+        assert found["precision"] == found["recall"] == 1.0
+    one, two = uuid4(), uuid4()
+    graded = [(one, HAIKU, under), (one, LUNA, 0.9), (one, OPUS, 0.8)]
+    graded += [(two, judge, 0.0) for judge in (HAIKU, LUNA, OPUS)]
+    assert summarize(graded, {})["fleiss"]["kappa"] == 1
+
+
+def test_two_judges_whose_grades_tie_but_for_rounding_rank_as_a_tie():
+    """rho reads 0.7999999999999999 and 0.8 as one rank; a judge whose grades are all
+    0.3 but for rounding holds one value, so neither r nor rho exists (STA-1513)."""
+    exact, other = [0.8, 0.8, 0.5, 0.3], [0.6, 0.9, 0.4, 0.2]
+    runs = [uuid4() for _ in exact]
+    split = [0.7999999999999999, *exact[1:]]
+    grades = [(r, HAIKU, x) for r, x in zip(runs, split, strict=True)]
+    grades += [(r, LUNA, x) for r, x in zip(runs, other, strict=True)]
+    [pair] = summarize(grades, {})["pairs"]
+    assert pair["rho"] == pytest.approx(scipy_stats.spearmanr(exact, other).statistic)
+    level = [0.3, 0.30000000000000004, 0.3, 0.3]
+    grades = [(r, HAIKU, x) for r, x in zip(runs, level, strict=True)]
+    grades += [(r, LUNA, x) for r, x in zip(runs, other, strict=True)]
+    [pair] = summarize(grades, {})["pairs"]
+    assert pair["r"] is None and pair["rho"] is None
+
+
+def test_a_judge_that_repeats_a_grade_but_for_rounding_gave_the_same_grade():
+    """0.3 then 0.30000000000000004 is one grade given twice; 0.9 then 0.899 is not."""
+    repeats = [[0.3, 0.30000000000000004], [0.9, 0.899]]
+    grades = [
+        (run, LUNA, x)
+        for run, g in zip([uuid4(), uuid4()], repeats, strict=True)
+        for x in g
+    ]
+    [retest] = summarize(grades, {})["retest"]
+    assert retest["same"] == 0.5
+
+
+def test_roc_auc_gives_half_credit_to_a_tie_that_rounding_splits():
+    """A passed and a failed run the candidate scored 0.6 and 0.6000000000000001 are a
+    tie: 0.5, where ranking the floats gave 0 (STA-1513)."""
+    rows, task_id = [], uuid4()
+    for luna, haiku in ((0.9, 0.6), (0.1, 0.6000000000000001)):
+        run, job = uuid4(), uuid4()
+        kept = {"source_agent_job_id": job, "task_id": task_id}
+        rows.append(_grade(run, LUNA, luna, **kept))
+        rows.append(_grade(run, HAIKU, haiku, is_regrade=True, **kept))
+    by_ref = {entry["reference"]: entry for entry in reference_agreement(rows)}
+    assert by_ref[LUNA]["candidates"][0]["roc_auc"] == 0.5
+
+
 def test_named_judge_label_excludes_deterministic_and_unnamed_cli_judges():
     """Only named judge configs identify references or candidates; BYOK routes pass."""
     assert named_judge_label(None) is None

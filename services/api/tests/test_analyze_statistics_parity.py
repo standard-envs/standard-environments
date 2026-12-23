@@ -1,5 +1,5 @@
-"""`group_statistics` returns what it returned before PR 13 rewrote its hot spots, on
-eleven seeded fixtures; as a script it takes `record` or `gap` (the default)."""
+"""`group_statistics` returns what it returned before PR 13, but for rounding ties
+(STA-1513), on eleven fixtures; as a script it takes `record` or `gap` (default)."""
 
 import hashlib
 import json
@@ -86,8 +86,8 @@ def _assert_plain(value: Any, path: str = "out") -> None:
 
 @pytest.mark.parametrize("name", sorted(FIXTURES))
 def test_every_statistic_equals_the_one_recorded_before_the_rewrite(name):
-    """Each field's digest equals the one recorded from the code before PR 13: ints,
-    strings and bools exactly, floats to nine digits."""
+    """Each field's digest equals the recorded one, from before PR 13 or, for the four
+    fields a rounding tie moved, STA-1513: floats to nine digits, the rest exactly."""
     recorded = json.loads(GOLDEN.read_text())["fixtures"][name]
     assert digests(group_statistics(*FIXTURES[name]())) == recorded
 

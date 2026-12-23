@@ -31,7 +31,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import ComparisonOriginRequest
 from ge_api.services.analyses import analysis_facts
-from ge_api.services.analyze_statistics import family_p, holm, pair
+from ge_api.services.analyze_statistics import family_p, holm, pair, reaches
 from ge_api.services.improvement_issues import readable_issue_on
 from ge_api.services.lock_order import LockOrderError, lock_families, reach
 from ge_api.services.metric_registry import (
@@ -153,7 +153,7 @@ def _means(values: TrialValues) -> dict[str, dict[UUID, dict[str, float]]]:
     }
     means[PASS_MEASURE.key] = {
         group: {
-            task: float(np.mean(np.array(found) >= VERDICT_PASS_LINE))
+            task: float(np.mean(reaches(found, VERDICT_PASS_LINE)))
             for task, found in tasks.items()
         }
         for group, tasks in values.get(REWARD_MEASURE.key, {}).items()

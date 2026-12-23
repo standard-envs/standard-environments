@@ -347,6 +347,26 @@ def test_a_sector_where_the_groups_tie_is_no_reversal_and_has_no_tau():
     assert ranks[DOMAINS[1]]["tau"] == pytest.approx(1.0)
 
 
+def test_a_sector_tie_that_rounding_splits_counts_as_a_tie_in_tau():
+    """cA and cB score 0.1, 0.2 and 0.3 in another order in one sector, so their means
+    differ by rounding alone: tau reads the tie, as on equal means (STA-1513)."""
+    steps = {"cA": [0.1, 0.2, 0.3, 0.0, 0.0], "cB": [0.3, 0.2, 0.1, 0.0, 0.0]}
+    assert float(np.mean(steps["cA"])) != float(np.mean(steps["cB"]))
+    level = {"cA": 0.9, "cB": 0.7, "cC": 0.5}
+
+    def reward(config, d, j):
+        """cA and cB tied over cC in the first sector, cA, cB, cC in the others."""
+        return steps.get(config, [0.0] * 5)[j] if d == 0 else level[config]
+
+    ids = ["cA", "cB", "cC"]
+    rows, cells, tasks = _board([5, 10, 10, 10], reward, ids)
+    out = board_sectors(rows, cells, tasks, ids, ids, tasks)
+    [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
+    [first] = [r for r in domain["ranks"] if r["term"] == DOMAINS[0]]
+    tied = scipy_stats.kendalltau([3, 2, 1], [2, 2, 1]).statistic
+    assert first["tau"] == pytest.approx(tied)
+
+
 def test_a_task_counted_in_a_term_is_not_also_a_secondary_of_it():
     """The environment axis has no primary (17,574 catalog tasks, 2026-11-04), so each
     task counts in every term it carries and none of them is a secondary."""

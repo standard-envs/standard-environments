@@ -1031,7 +1031,8 @@ marks and sector intervals came from a bootstrap does too. Since 2026-12-22 (STA
 `first_view`, which is in the stored `["board"]` part only, so each board stored before it rebuilds
 once (the last key added to every board marked 32, production logs, 2026-12-22), and `listed_sectors`
 (STA-1409), so a board whose sectors were labelled from counted trials rather than visible listed
-members rebuilds once. The
+members rebuilds once. Since 2026-12-23 (STA-1513) it includes `rounded_ties`, so every board stored
+before scores took the rounding tolerance rebuilds once. The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models, figure precision, complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`) or run cell wording (`LABELS_VERSION`)
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
@@ -1090,6 +1091,13 @@ names up to three pairs that hold after the Holm adjustment, or says none does),
 fit. Since 2026-11-03 a task's discrimination is stored as none when
 it is saturated or its scores do not vary (sd under 1e-9) and carries `discrimination_significant`
 (Benjamini-Hochberg across tasks over `_correlation_p`).
+Since 2026-12-23 (STA-1513) a score that misses a line by float rounding, up to 1e-9 (`FLAT`), counts as on it
+(`reaches`): on Coverage, on the pass lines of the pass rate, pass@k and pass^k, and on a saturated task's
+mean (0.9 and 0.1) and spread (0.05). Two scores that close are a tie: `pair` counts neither a win
+nor a loss, and the Friedman test, the rank intervals, the ranks and tier order, two graders' Spearman
+and Kendall, and a sector's `tau` rank them as one level (`levels`). A task whose repeats spread that little stores no `snr`.
+On the 14 boards with data that day, five stored Coverage figures were one task too low, and recomputing from
+the saved rewards changed no pass rate, tier or saturated task.
 `_correlation_p` counts every ordering of the groups exactly up to seven groups (5,040 orderings); with
 more it takes the t test on r, raised to the share of orderings that leave a tied
 row unchanged, doubled for a symmetric row that one ordering mirrors (r = -1), as the test is two-sided.
@@ -1723,17 +1731,18 @@ The board build adds three sections to the document, and the status read adds on
   "no judge". It reports:
   - each judge's grades and runs;
   - for each judge pair, the runs both graded (a run's grades by one judge averaged), mean
-    difference, mean absolute difference, Pearson r and Spearman rho;
+    difference, mean absolute difference, Pearson r and Spearman rho (neither when one side's grades are
+    all within 1e-9);
   - for each judge that graded a run more than once, the pooled within-run SD (every run's
-    squared deviations over their total degrees of freedom), the share of exact repeats and
+    squared deviations over their total degrees of freedom), the share of repeats within 1e-9 and
     first-against-second r, grades read in `submitted_at` order;
-  - Fleiss' kappa over runs three or more judges graded, a grade of 0.5 or more read as a pass;
+  - Fleiss' kappa over runs three or more judges graded, a grade of 0.5 or more (within 1e-9, `reaches`) read as a pass;
   - the run groups holding runs graded more than once (from `analyze_board_trials`; a run
     two model groups hold counts in each), each named by the board's own key (`analyze_cells.config_keys` over the board's stored
     configurations), which the page labels;
   - `reference_agreement` (ADR-0034 option B, STA-111): per-viewer ROC-AUC (unthresholded
-    SciPy Mann-Whitney U divided by `n_pos * n_neg`, half credit for ties), precision and
-    recall at `PASS_LINE` (0.5 inclusive) for each named candidate judge against each named
+    SciPy Mann-Whitney U divided by `n_pos * n_neg`, half credit for ties, within 1e-9), precision and
+    recall at `PASS_LINE` (0.5 inclusive, within 1e-9) for each named candidate judge against each named
     reference judge on comparable scored runs. `visible_grades` joins an aliased `Task`
     (`grade_task = aliased(Task)` so `trial_visible_to` subqueries never auto-correlate) and
     matches non-nullable `(run_trial_id, source_agent_job_id, task_id, task_digest,

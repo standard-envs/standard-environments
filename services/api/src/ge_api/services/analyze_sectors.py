@@ -21,6 +21,7 @@ from ge_api.services.analyze_statistics import (
     FLAT,
     benjamini_hochberg,
     family_p,
+    levels,
     mean_interval,
     pair,
 )
@@ -292,7 +293,7 @@ def _axis(
         order_s = sorted(compared, key=lambda c: -means[c])
         # On the values, not positions: tau-b counts a tie as a tie, not as an order.
         tau = scipy_stats.kendalltau(
-            [totals[c] for c in compared], [means[c] for c in compared]
+            *levels(np.array([[by[c] for c in compared] for by in (totals, means)]))
         ).statistic
         best = _leaders(means)
         row = {
