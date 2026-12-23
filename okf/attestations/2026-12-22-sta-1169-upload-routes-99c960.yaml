@@ -1,0 +1,49 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agy/sta-1169-upload-routes"
+  at: "2026-12-22T22:50:46.795639Z"
+  kind: reread
+  status: pass
+  method: "Read the bridge upload paragraph (lines 321-348) against UPLOAD_ROUTES and uploadBodyLimit in web/src/lib/api-transport.ts, CORE_PROXY_EXCLUSIONS in web/src/lib/proxy-matcher.ts, web/src/proxy.ts matcher, and web/src/app/api/ge/[...path]/route.ts; the rest of the runbook was not re-read."
+  details: "STA-1169 PR 1: added POST /sandbox-setups and /sandbox-setups/{id}/revisions to the bridge upload routes and proxy exclusions with no bridge body limit."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "agy/sta-1169-upload-routes"
+  at: "2026-12-22T22:50:48.730278Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes for UPLOAD_ROUTES, uploadBodyLimit, isUploadRoute, sandbox-setups, 10 MB, and API_KEY_BODY_BYTES (0 matches) and checked hits for api-transport.ts and proxy.ts; none enumerates the bridge upload list or proxy exclusions. Bodies were not re-read."
+  details: "STA-1169 PR 1: added sandbox-setups upload routes to api-transport.ts, proxy-matcher.ts, and proxy.ts."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agy/sta-1169-upload-routes"
+  at: "2026-12-22T22:50:48.730278Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes for UPLOAD_ROUTES, uploadBodyLimit, isUploadRoute, sandbox-setups, 10 MB, and API_KEY_BODY_BYTES (0 matches) and checked hits for api-transport.ts and proxy.ts; none enumerates the bridge upload list or proxy exclusions. Bodies were not re-read."
+  details: "STA-1169 PR 1: added sandbox-setups upload routes to api-transport.ts, proxy-matcher.ts, and proxy.ts."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agy/sta-1169-upload-routes"
+  at: "2026-12-22T22:50:48.730278Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes for UPLOAD_ROUTES, uploadBodyLimit, isUploadRoute, sandbox-setups, 10 MB, and API_KEY_BODY_BYTES (0 matches) and checked hits for api-transport.ts and proxy.ts; none enumerates the bridge upload list or proxy exclusions. Bodies were not re-read."
+  details: "STA-1169 PR 1: added sandbox-setups upload routes to api-transport.ts, proxy-matcher.ts, and proxy.ts."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-1169-upload-routes"
+  at: "2026-12-22T22:50:48.730278Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes for UPLOAD_ROUTES, uploadBodyLimit, isUploadRoute, sandbox-setups, 10 MB, and API_KEY_BODY_BYTES (0 matches) and checked hits for api-transport.ts and proxy.ts; none enumerates the bridge upload list or proxy exclusions. Bodies were not re-read."
+  details: "STA-1169 PR 1: added sandbox-setups upload routes to api-transport.ts, proxy-matcher.ts, and proxy.ts."
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-1169-upload-routes"
+  at: "2026-12-22T22:50:48.730278Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes for UPLOAD_ROUTES, uploadBodyLimit, isUploadRoute, sandbox-setups, 10 MB, and API_KEY_BODY_BYTES (0 matches) and checked hits for api-transport.ts and proxy.ts; none enumerates the bridge upload list or proxy exclusions. Bodies were not re-read."
+  details: "STA-1169 PR 1: added sandbox-setups upload routes to api-transport.ts, proxy-matcher.ts, and proxy.ts."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agy/sta-1169-upload-routes"
+  at: "2026-12-22T22:54:21.093797Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-01 row (line 443) against web/src/lib/api-transport.ts (UNLIMITED_POST_UPLOAD_ROUTES, uploadBodyLimit, forwardApiKeyRequest) and web/src/proxy.ts; TM-01 describes API-key forwarding without enumerating upload routes or the 1 MiB cap, which live in workos-auth-foundation.md. The rest of the threat model was not re-read."
+  details: "STA-1169 PR 1: reread TM-01 row; sandbox-setups upload exemptions documented in workos-auth-foundation.md."

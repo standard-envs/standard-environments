@@ -1050,3 +1050,26 @@ it("passes a harness or MCP server archive of any declared size on every bridge"
     for (const lane of lanes) expect((await lane(4 * 1024 ** 3)).status).toBe(201);
   }
 });
+
+it("forwards sandbox setup uploads of any declared size on every bridge and keeps sibling routes capped", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+    await new Response(init?.body).arrayBuffer();
+    return new Response("{}", { status: 201 });
+  });
+  const make = (path: string[], bytes: number, length = true) => new Request(`https://ge.test/api/ge/${path.join("/")}`, {
+    method: "POST",
+    headers: { origin: configuration.origin, authorization: "Bearer ge-sk-0123456789ab.secret", ...(length ? { "content-length": String(bytes) } : {}) },
+    body: length ? "x" : new Uint8Array(bytes),
+  });
+  for (const path of [["sandbox-setups"], ["sandbox-setups", "s1", "revisions"]]) {
+    expect((await forwardApiKeyRequest(make(path, 4 * 1024 ** 3), path, configuration, "ge-sk-0123456789ab.secret", fetcher)).status).toBe(201);
+    expect((await forwardApiKeyRequest(make(path, 2 * 1024 * 1024, false), path, configuration, "ge-sk-0123456789ab.secret", fetcher)).status).toBe(201);
+    expect((await forwardAuthenticatedRequest(make(path, 4 * 1024 ** 3), path, configuration, "token", fetcher)).status).toBe(201);
+    expect((await forwardDevHeaderRequest(make(path, 4 * 1024 ** 3), path, configuration, "dev-user", fetcher)).status).toBe(201);
+  }
+  for (const sibling of [["sandbox-setups", "s1"], ["sandbox-setups", "s1", "revisions", "1"]]) {
+    expect((await forwardApiKeyRequest(make(sibling, 2 * 1024 * 1024), sibling, configuration, "ge-sk-0123456789ab.secret", fetcher)).status).toBe(413);
+    expect((await forwardAuthenticatedRequest(make(sibling, 258 * 1024 * 1024), sibling, configuration, "token", fetcher)).status).toBe(413);
+    expect((await forwardDevHeaderRequest(make(sibling, 258 * 1024 * 1024), sibling, configuration, "dev-user", fetcher)).status).toBe(413);
+  }
+});
