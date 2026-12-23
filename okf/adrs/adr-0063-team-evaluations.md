@@ -83,9 +83,18 @@ The API reads the frozen workflow after checking task visibility. Both clients
 use the same lineup counter. The web planner exports one CLI experiment per
 version and shows trial counts, estimated machine capacity and peak concurrency,
 and available per-token rates before anyone allocates a machine. It counts seats
-without an established stored rate as unpriced. Benchmark contexts submit one
-run group per task with its reviewed seat choices. A ready lane must advertise
-team support; the standalone workbench remains preview-only.
+without an established stored rate as unpriced. The web planner judges a seat's
+harness pick by ordinary Run setup's rules, shows a refusal on the seat's row and
+preview line, and blocks neither preview nor submission. It judges from the roster
+row alone, never from the key's live list, so Run setup, which also reads that list,
+can refuse more: for example when that read fails or the list no longer has the
+model. Where the row cuts a list (an OpenRouter key with more than 200 models), no
+seat on any lane says the key does not offer the model. A team launch still refuses
+an unlisted model. The planner re-reads those rows when the viewer's model lists
+change.
+Benchmark contexts submit one run group per task with its reviewed seat choices.
+A ready lane must advertise team support; the standalone workbench remains
+preview-only.
 On a lane whose registry row takes a provisioning model, GCP Batch today, the planner and
 `se task team-run --provisioning-model` may name STANDARD or SPOT VMs. A launch that names
 neither takes the deployment's default.

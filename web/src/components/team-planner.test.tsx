@@ -1,19 +1,38 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { model, openRouterAgent } from "./agent-selector.test-support";
+import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { TeamSetup } from "./team-planner";
+import * as client from "@/data/client";
 import * as runGroups from "@/data/run-groups-client";
 import { SelectionRun } from "@/app/(app)/tasks/selection-run";
 import { ownTask } from "@/app/(app)/tasks/page.test-support";
 import * as customBenchmarks from "@/data/custom-benchmarks-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
+import type { AgentRosterEntry } from "@/contracts";
 
 const key = "c44d6bba-372d-4645-be3d-1867299e9067";
 const wire = { harness: "other", provider_model_id: "vendor/model", options: { reasoning_effort: "medium" }, credential_id: key, gateway: "litellm" };
 
 const vault = vi.hoisted(() => ({ credentials: [] as { id: string; label: string; usable: boolean; provider: string; kind: string }[] }));
 const lanes = vi.hoisted(() => ({ supported: false }));
+const picker = vi.hoisted(() => ({
+  rows: new Map<string, unknown>(), rowErrors: new Map<string, Error>(),
+}));
+/** Each call of the two hooks that start the roster and catalog reads. */
+const reads = vi.hoisted(() => ({ roster: vi.fn(), catalog: vi.fn() }));
+/** Each mounted instance of Run setup's roster hook, so a test can count them. */
+const rosterReads = vi.hoisted(() => new Set<string>());
+vi.mock("./run-setup", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./run-setup")>();
+  const { useId } = await import("react");
+  return { ...actual, useTargetPick: (...args: Parameters<typeof actual.useTargetPick>) => {
+    rosterReads.add(useId());
+    return actual.useTargetPick(...args);
+  } };
+});
 vi.mock("@/data/run-groups-hooks", () => ({
   useExecutionLanes: () => ({ data: { lanes: [
     { provider: "docker", label: "Docker", ready: true, supportsTeamHarness: lanes.supported },
@@ -31,12 +50,18 @@ vi.mock("@/data/hooks", () => ({
     defaultEffort: "medium", models: [{ slug: "gpt-5.4", efforts: ["medium", "high"] }],
   }] }),
   useVault: () => ({ resources: vault }),
-  usePickerRoster: () => ({ verdicts: [], unreadable: [], isPending: false }),
+  usePickerRoster: () => {
+    reads.roster();
+    return { verdicts: [], unreadable: [], isPending: false, rows: picker.rows, rowErrors: picker.rowErrors };
+  },
 }));
-vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => ({}) }));
+vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => { reads.catalog(); return {}; } }));
 vi.mock("./agent-selector", () => ({
-  AgentSelector: ({ onTargetsChange }: { onTargetsChange: (value: object[]) => void }) =>
-    <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick alternate</button>,
+  AgentSelector: ({ onTargetsChange }: { onTargetsChange: (value: object[]) => void }) => <>
+    <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick alternate</button>
+    <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/other", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick listed</button>
+    <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key }])}>Pick native</button>
+  </>,
 }));
 
 const member = { name: "lead", cli: "cli-one", model: "one", start: "now", role: "lead", reasoning: "high", model_in_command: true, reasoning_in_command: true };
@@ -45,10 +70,10 @@ const task = { id: "first", title: "Alpha", version: 2, tags: ["team-harness"] }
 const second = { ...task, id: "second", title: "Beta" };
 
 /** Capture every request, including any accidental job submission. */
-function setup(tasks = [task]) {
+function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: QueryClient, team = members) {
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   const fetch = vi.fn<(path: string, opts: RequestInit) => Promise<Response>>(async () => {
-    const entry = { members, lineups: "1", trials: "1", experiment: "authored = true",
+    const entry = { members: team, lineups: "1", trials: "1", experiment: "authored = true",
       compute: { machine_type: "e2-standard-16", vcpus: 16, memory_mib: 65536, peak_vms: 2, peak_vcpus: 32, peak_memory_mib: 131072 },
       pricing: { priced_seats: 1, unpriced_seats: 2, seats: [
         { name: "lead", model: "gpt", input_usd_per_million: "2", output_usd_per_million: "8" },
@@ -56,16 +81,152 @@ function setup(tasks = [task]) {
         { name: "fixed", model: null, input_usd_per_million: null, output_usd_per_million: null },
       ], judge: null },
     };
-    return Response.json({ tasks: { first: entry, second: entry }, trials: String(tasks.length) });
+    const planned = Object.fromEntries([...tasks, task, second].map(({ id }) => [id, entry]));
+    return Response.json({ tasks: planned, trials: String(tasks.length) });
   });
   vi.stubGlobal("fetch", fetch);
-  render(<QueryClientProvider client={new QueryClient()}>
-    <TeamSetup tasks={tasks} devUserId="owner"><button>Run ordinary task</button></TeamSetup>
-  </QueryClientProvider>);
+  const Provider = live ? LiveQueryProvider : QueryClientProvider;
+  render(<Provider client={live ?? new QueryClient()}>
+    <TeamSetup tasks={tasks} devUserId="owner" source={source}><button>Run ordinary task</button></TeamSetup>
+  </Provider>);
   return fetch;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); picker.rows = new Map(); rosterReads.clear(); });
+
+const lacks = "Lab key does not offer vendor/model; pick a model it lists or another key.";
+
+/** A harness on a saved key as `GET /agents` sends it: the key's route lists bare ids, no model objects. */
+function keyed(choices: string[], truncated = false): AgentRosterEntry {
+  return {
+    ...openRouterAgent("other", []), credentialProvider: undefined, satisfyingCredentialId: undefined,
+    satisfyingCredentialSource: undefined,
+    modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+    modelRoutes: [{ provider: "openrouter", credentialId: key, credentialLabel: "Lab key", gateway: "litellm",
+      catalog: { state: "gateway_proven", choices, freshness: "fresh", truncated, observedAt: "2026-12-23T12:00:00Z" } }],
+  };
+}
+
+it("shows why Run setup refuses a seat's pick on its row and in the preview, and still submits", async () => {
+  lanes.supported = true;
+  picker.rows = new Map([["other", keyed(["vendor/other"])]]);
+  setup([task], { kind: "custom", id: "benchmark" });
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  expect(screen.getByLabelText("Configure lead")).toHaveAccessibleDescription(expect.stringContaining(lacks));
+  expect(screen.getByLabelText("Configure worker")).not.toHaveTextContent("does not offer");
+  fireEvent.click(screen.getByText("Preview trials"));
+  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  expect(within(preview).getByText(lacks)).toBeVisible();
+  expect(screen.getByRole("button", { name: /^submit/i })).toBeEnabled();
+});
+
+it("says nothing about a model a cut roster page does not show", async () => {
+  picker.rows = new Map([["other", keyed(["vendor/other"], true)]]);
+  setup();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("does not offer");
+});
+
+it("re-reads the seats' rows on a listings change with no picker open", async () => {
+  installFakeEventSource();
+  const client = new QueryClient();
+  setup([task], undefined, client);
+  const row = await screen.findByLabelText("Configure lead");
+  fireEvent.click(row);
+  fireEvent.click(screen.getByText("Pick alternate"));
+  fireEvent.click(row);
+  await waitFor(() => expect(streamSubjects()).toContain("listings:owner"));
+  act(() => markReady());
+  const seatRow = ["agents", "owner", "models", "other"];
+  client.setQueryData(seatRow, {});
+  act(() => emitChange(["listings:owner"]));
+  await waitFor(() => expect(client.getQueryState(seatRow)?.isInvalidated).toBe(true));
+});
+
+it("points each seat row's description only at elements on the page", async () => {
+  setup();
+  const described = (await screen.findByLabelText("Configure lead")).getAttribute("aria-describedby")!.split(" ");
+  expect(described.filter((id) => !document.getElementById(id))).toEqual([]);
+});
+
+it("starts no roster or catalog read until a seat has a pick, and keeps the open picker", async () => {
+  picker.rows = new Map([["other", keyed(["vendor/other"])]]);
+  reads.roster.mockClear();
+  reads.catalog.mockClear();
+  setup();
+  const row = await screen.findByLabelText("Configure lead");
+  expect([reads.roster.mock.calls.length, reads.catalog.mock.calls.length, rosterReads.size]).toEqual([0, 0, 0]);
+  fireEvent.click(row);
+  const choose = screen.getByText("Pick alternate");
+  expect(rosterReads.size).toBe(0);
+  fireEvent.click(choose);
+  expect(rosterReads.size).toBe(1);
+  expect(row).toHaveTextContent(lacks);
+  expect(screen.getByText("Pick alternate")).toBe(choose);
+  fireEvent.click(screen.getByRole("button", { name: "Use task default" }));
+  expect(row).not.toHaveTextContent("does not offer");
+  expect(screen.getByText("Pick alternate")).toBe(choose);
+});
+
+it("reads the roster once for every picked seat of every version", async () => {
+  picker.rows = new Map([["other", keyed(["vendor/other"])]]);
+  setup(Array.from({ length: 6 }, (_, n) => ({ ...task, id: `v${n}`, title: `Team ${n}` })));
+  for (const seat of ["lead", "worker"]) {
+    fireEvent.click(await screen.findByLabelText(`Configure ${seat}`));
+    fireEvent.click(screen.getByText("Pick alternate"));
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Apply to 6 matching teams" }));
+  fireEvent.click(screen.getByText("Preview trials"));
+  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  expect(within(preview).getAllByText(lacks)).toHaveLength(12);
+  expect(rosterReads.size).toBe(1);
+});
+
+it("sends one lookup for six seats on one pick, and keeps its answer through their edits", async () => {
+  const answers: ((none: Awaited<ReturnType<typeof client.fetchOpenRouterModelSearch>>) => void)[] = [];
+  const search = vi.spyOn(client, "fetchOpenRouterModelSearch").mockImplementation(
+    () => new Promise((resolve) => answers.push(resolve)),
+  );
+  picker.rows = new Map([["other", openRouterAgent("other", [model("vendor/other")], key)]]);
+  const seats = Array.from({ length: 6 }, (_, n) => ({ ...member, name: `seat-${n}` }));
+  setup([task], undefined, undefined, seats);
+  for (const { name } of seats) {
+    fireEvent.click(await screen.findByLabelText(`Configure ${name}`));
+    vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openrouter", kind: "api_key" }];
+    fireEvent.click(screen.getByText("Pick native"));
+  }
+  expect(search).toHaveBeenCalledTimes(1);
+  await act(async () => answers.forEach((answer) =>
+    answer({ items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh" })));
+  for (const { name } of seats) {
+    expect(screen.getByLabelText(`Configure ${name}`)).toHaveTextContent("no longer offered");
+  }
+  expect(search).toHaveBeenCalledTimes(1);
+});
+
+it("gives each seat its own refusal from the shared roster", async () => {
+  picker.rows = new Map([["other", keyed(["vendor/other"])]]);
+  setup();
+  for (const [seat, choice] of [["lead", "Pick alternate"], ["worker", "Pick listed"]]) {
+    fireEvent.click(await screen.findByLabelText(`Configure ${seat}`));
+    fireEvent.click(screen.getByText(choice));
+  }
+  const effort = "other cannot set reasoning effort on this route.";
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent(lacks);
+  expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent(effort);
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent(effort);
+  expect(screen.getByLabelText("Configure worker")).not.toHaveTextContent("does not offer");
+});
+
+it("shows a cut page's other refusals", async () => {
+  picker.rows = new Map([["other", keyed(["vendor/model"], true)]]);
+  setup();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("other cannot set reasoning effort on this route.");
+});
 
 it("keeps a team prompt comparison preview-only in a selection run", async () => {
   lanes.supported = true;

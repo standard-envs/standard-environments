@@ -535,10 +535,10 @@ export function useDelistedTargetConfirmation(
     // A roster refresh invalidates prior dedupe: a delisted model can come
     // back, and a fresh one can vanish.
     checkedRef.current = new Set();
-  }, [roster]);
+  }, [devUserId, roster]);
 
   useEffect(() => {
-    let cancelled = false;
+    const checked = checkedRef.current;
     for (const target of chosenTargets) {
       if (!target.providerModelId) continue;
       const rosterAgent = cardRow(roster, target);
@@ -563,14 +563,15 @@ export function useDelistedTargetConfirmation(
         );
       if (!pastGatewayPage && !pastNativePage) continue;
       const key = delistedTargetKey(target.harness, target.providerModelId);
-      if (checkedRef.current.has(key)) continue;
-      checkedRef.current.add(key);
+      if (checked.has(key)) continue;
+      checked.add(key);
       fetchOpenRouterModelSearch({
         q: target.providerModelId,
         limit: 1,
       })
         .then((result) => {
-          if (cancelled) return;
+          // An answer holds for the roster it was asked of, whatever the targets are by now.
+          if (checkedRef.current !== checked) return;
           // Only a fresh catalog can say a model is gone; a stale or unavailable
           // one proves nothing, like a network failure.
           if (result.freshness === "unavailable" || result.freshness === "stale") return;
@@ -590,9 +591,6 @@ export function useDelistedTargetConfirmation(
           // Network failure proves nothing -- keep the permissive default.
         });
     }
-    return () => {
-      cancelled = true;
-    };
   }, [devUserId, roster, chosenTargets]);
 
   return confirmedDelisted;
@@ -663,23 +661,22 @@ export function useTargetPick(
     () => resolveRunTargets(roster, chosenTargets, confirmedDelisted, vaultCredentials),
     [chosenTargets, roster, confirmedDelisted, vaultCredentials],
   );
-  const pickRefusal = useMemo(
-    () =>
-      pickedRowRefusal(chosenTargets ?? NO_CHOSEN_TARGETS, agents.rows, agents.rowErrors) ??
-      resolveRunTargetRefusal(roster, chosenTargets, confirmedDelisted, vaultCredentials) ??
-      credentialListingRefusal(roster, selectedTargets, listings),
-    [
-      agents.rowErrors,
-      agents.rows,
-      chosenTargets,
-      confirmedDelisted,
-      listings,
-      vaultCredentials,
-      roster,
-      selectedTargets,
-    ],
+  /** Why Run refuses these targets on this roster, or null; a team seat asks about its own pick. */
+  const refusalFor = useCallback(
+    (
+      targets: readonly RunTargetSelection[] | null,
+      selected = resolveRunTargets(roster, targets, confirmedDelisted, vaultCredentials),
+    ) =>
+      pickedRowRefusal(targets ?? NO_CHOSEN_TARGETS, agents.rows, agents.rowErrors) ??
+      resolveRunTargetRefusal(roster, targets, confirmedDelisted, vaultCredentials) ??
+      credentialListingRefusal(roster, selected, listings),
+    [agents.rowErrors, agents.rows, confirmedDelisted, listings, vaultCredentials, roster],
   );
-  return { agents, roster, picker, selectedTargets, pickRefusal };
+  const pickRefusal = useMemo(
+    () => refusalFor(chosenTargets, selectedTargets),
+    [chosenTargets, refusalFor, selectedTargets],
+  );
+  return { agents, roster, picker, selectedTargets, pickRefusal, refusalFor };
 }
 
 export function useRunSetupController(

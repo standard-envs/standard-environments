@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AgentCatalogModel, AgentModelRoute, AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
@@ -747,6 +747,28 @@ describe("useDelistedTargetConfirmation", () => {
     );
     expect(result.current.size).toBe(0);
     expect(runTargetRefusal(roster, chosen, result.current)).toBeNull();
+  });
+
+  it.each([
+    ["a refreshed roster", { viewer: "viewer-a", rows: [...roster] }],
+    ["another viewer", { viewer: "viewer-b", rows: roster }],
+  ])("asks again for %s while the last lookup is still open", async (_, next) => {
+    const empty = { items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh" as const };
+    const open: ((answer: typeof empty) => void)[] = [];
+    const search = vi.spyOn(client, "fetchOpenRouterModelSearch").mockImplementation(
+      () => new Promise((resolve) => open.push(resolve)),
+    );
+    const view = renderHook(({ viewer, rows }) => useDelistedTargetConfirmation(viewer, rows, chosen), {
+      initialProps: { viewer: "viewer-a", rows: roster },
+    });
+
+    view.rerender(next);
+    expect(search).toHaveBeenCalledTimes(2);
+    // The earlier answer is dropped; the new lookup's own decides.
+    await act(async () => open[0](empty));
+    expect(view.result.current.size).toBe(0);
+    await act(async () => open[1](empty));
+    expect(view.result.current.size).toBe(1);
   });
 });
 
