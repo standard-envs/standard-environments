@@ -17,6 +17,7 @@ import {
   agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
+  agentUsesOrderedRoute,
   byokRouteLabel,
   catalogModelProvider,
   catalogUnavailableReasonLabel,
@@ -1139,6 +1140,26 @@ describe("a named OpenRouter model beside a default sign-in (STA-1482)", () => {
 
     expect(withSatisfyingCredential(row, target)).toEqual(target);
     expect(needsKeyPick(row, target)).toBe(false);
+  });
+
+  it("routes and orders two keys with no default as main does, beside a sign-in that is not marked", () => {
+    // The server's row for it: the keys lead and ask for a pick, and the only sign-in still reads preferred.
+    const row = agent({
+      name: "grok-build",
+      credentialProvider: "openrouter",
+      credentialKinds: ["api_key"],
+      credentialChoiceRequired: true,
+      selfHostedModels: undefined,
+      routing: { ...agent().routing, gatewaySmokeProven: true, gatewaySmokeModel: "openrouter/vendor/smoke" },
+      credentialChoices: [
+        { ...key("sign-in", true), provider: "xai", kind: "oauth_subscription", source: "byo_oauth" },
+        key("a", false),
+        key("b", false),
+      ],
+    });
+
+    expect(agentUsesGatewayRoute(row)).toBe(true);
+    expect(agentUsesOrderedRoute(row)).toBe(true);
   });
 });
 

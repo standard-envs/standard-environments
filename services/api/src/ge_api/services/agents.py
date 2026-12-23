@@ -618,11 +618,14 @@ async def list_agent_roster(
             if credential_health(credential) in RUNNABLE_HEALTH
         ]
         runnable_selected = preferred_credential(runnable)
-        # STA-1482: the CLI's own sign-in leads saved OpenRouter keys. Of the harnesses
-        # with a sign-in, only grok-build routes OpenRouter models.
+        # STA-1482: a sign-in marked default leads saved OpenRouter keys: its token
+        # goes into the trial's machine, so the person chooses that. With no usable
+        # key it is the pick unmarked. Of the harnesses with a sign-in, only
+        # grok-build routes OpenRouter models.
         own_sign_in = (
             runnable_selected is not None
             and runnable_selected.kind is CredentialKind.OAUTH_SUBSCRIPTION
+            and (runnable_selected.is_default or not openrouter_runnable)
         )
         # Other providers are available by explicit choice only.
         if definition.error is None and (

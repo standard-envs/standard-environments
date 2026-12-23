@@ -702,8 +702,10 @@ export function agentUsesGatewayRoute(
 }
 
 /** True when the row's own pick is a sign-in and saved OpenRouter keys sit beside it (STA-1482). It reads
- *  the choices, so a row seen through one of them (`agentForCredential`) answers the same. */
+ *  the choices, so a row seen through one of them (`agentForCredential`) answers the same. A row that asks
+ *  for a pick has none: an unmarked only sign-in still reads preferred beside two keys with no default. */
 export function keysBesideSignIn(agent: AgentRosterEntry): boolean {
+  if (agent.credentialChoiceRequired) return false;
   const choices = agent.credentialChoices ?? [];
   return choices.some((choice) =>
     choice.preferred && choice.kind === "oauth_subscription" && choice.provider !== OWNER_KEYS_PROVIDER) &&

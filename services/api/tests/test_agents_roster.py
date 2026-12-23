@@ -1494,28 +1494,25 @@ def _xai_sign_in(**more):
 
 
 @pytest.mark.parametrize(
-    ("sign_in_is_default", "keys", "preferred_keys"),
+    ("keys", "preferred_keys"),
     [
-        (True, [_openrouter_key(4)], [("key_4", True)]),
+        ([_openrouter_key(4)], [("key_4", True)]),
         (
-            True,
             [_openrouter_key(4), _openrouter_key(5)],
             [("key_5", False), ("key_4", False)],
         ),
         (
-            True,
             [_openrouter_key(4, is_default=True), _openrouter_key(5)],
             [("key_5", False), ("key_4", True)],
         ),
-        (False, [_openrouter_key(4)], [("key_4", True)]),
     ],
-    ids=["one key", "two keys", "two keys, one default", "the only sign-in"],
+    ids=["one key", "two keys", "two keys, one default"],
 )
-async def test_a_preferred_sign_in_wins_over_saved_openrouter_keys(
-    monkeypatch, sign_in_is_default, keys, preferred_keys
+async def test_a_default_sign_in_wins_over_saved_openrouter_keys(
+    monkeypatch, keys, preferred_keys
 ) -> None:
     """STA-1482: a saved key was picked, or a pick asked, over the default sign-in."""
-    sign_in = _xai_sign_in(is_default=sign_in_is_default)
+    sign_in = _xai_sign_in()
 
     row = await _roster_row(
         monkeypatch, "grok-build", [sign_in, *keys], include_models=False
@@ -1594,6 +1591,61 @@ async def test_without_a_preferred_sign_in_the_openrouter_keys_still_lead(
     assert row.credential_provider is CredentialProvider.OPENROUTER
     assert row.satisfying_credential_id == (UUID(int=picked) if picked else None)
     assert row.credential_choice_required is asks
+
+
+@pytest.mark.parametrize(
+    ("keys", "picked", "asks", "listed_keys"),
+    [
+        ([_openrouter_key(4)], 4, False, []),
+        ([_openrouter_key(4), _openrouter_key(5)], None, True, ["key_5", "key_4"]),
+        ([_openrouter_key(4, is_default=True), _openrouter_key(5)], 4, False, []),
+    ],
+    ids=["one key", "two keys", "two keys, one default"],
+)
+async def test_an_unmarked_sign_in_leaves_the_saved_keys_the_pick(
+    monkeypatch, keys, picked, asks, listed_keys
+) -> None:
+    """STA-1482: an upload is never marked default, and a sign-in's token goes into
+    the trial's machine, so only "Make default" puts it ahead of a key."""
+    row = await _roster_row(
+        monkeypatch,
+        "grok-build",
+        [_xai_sign_in(is_default=False), *keys],
+        include_models=False,
+    )
+
+    assert row.credential_provider is CredentialProvider.OPENROUTER
+    assert row.satisfying_credential_id == (UUID(int=picked) if picked else None)
+    assert row.credential_choice_required is asks
+    assert [(c.label, c.preferred) for c in row.credential_choices] == [
+        ("xai_sign_in", True),
+        *[(label, False) for label in listed_keys],
+    ]
+
+
+async def test_the_only_sign_in_is_the_pick_where_no_key_is_usable(monkeypatch) -> None:
+    """STA-1482: with nothing else to run on, the sign-in needs no mark."""
+    sign_in = _xai_sign_in(is_default=False)
+
+    def health(credential):
+        """The key has expired."""
+        return (
+            CredentialHealth.EXPIRED
+            if credential.provider is CredentialProvider.OPENROUTER
+            else CredentialHealth.VALID
+        )
+
+    row = await _roster_row(
+        monkeypatch,
+        "grok-build",
+        [sign_in, _openrouter_key(4)],
+        health=health,
+        include_models=False,
+    )
+
+    assert row.credential_provider is CredentialProvider.XAI
+    assert row.satisfying_credential_id == sign_in.credential_id
+    assert row.credential_choice_required is False
 
 
 async def test_the_preferred_key_beside_a_sign_in_comes_with_its_models(

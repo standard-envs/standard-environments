@@ -691,9 +691,10 @@ default, the roster no longer hides the native path. Each item carries:
   (junie, goose, grok-build and the others that take OpenRouter models): each usable key is
   offered and none is picked. Until 2026-12-23 (STA-1471) such a row asked for a pick and
   offered no key.
-- Since 2026-12-23 (STA-1482), when the preferred credential of the agent's own provider
-  (marked default, or the only one) is a sign-in, a trial read picks that sign-in over saved
-  OpenRouter keys. The keys are choices beside it, and the default or only key carries
+- Since 2026-12-23 (STA-1482), when a sign-in of the agent's own provider is marked default,
+  a trial read picks that sign-in over saved OpenRouter keys. An unmarked only sign-in is
+  picked where no OpenRouter key is usable; beside a usable key the row is as before. Where
+  the sign-in is picked, the keys are choices beside it, and the default or only key carries
   `preferred`, so a row can carry one `preferred` choice per provider. That key and each key
   a read names carry the routed model list. A CLI API proxy is not a sign-in here, and
   plugin reads are unchanged.
