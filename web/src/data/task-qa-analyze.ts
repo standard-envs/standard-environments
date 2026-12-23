@@ -126,6 +126,7 @@ export function forgetQaAnalyzeSelection(userId: string, benchmarkId: string) {
 /** Take every graded attempt from a matching complete page, or leave the whole selection unresolved. */
 function selectedTrials(page: BenchmarkLeaderboardPage | ModelGroupPage | undefined, selection: Selectors, asked: string | null) {
   const models = selection.grouping === "models";
+  // Review finding (another group's page that names none passes as the asked group's) shown invalid: the read is keyed by *asked* and keeps no earlier answer.
   if (!page || page.building || page.offset !== (selection.metricsOffset ?? 0)
     || pageGroupId(page, asked) !== selection.group_id || (page.partition_id ?? null) !== selection.partition_id
     || page.revision !== selection.revision) return;

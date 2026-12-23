@@ -574,6 +574,20 @@ function rememberSelection(key: string, params: URLSearchParams) {
   } catch { /* Selection still works when browser storage is unavailable. */ }
 }
 
+/** How often *scope*'s list lost a run group or an attempt. This reader may have lost it, so the board starts over at each. */
+function useRowLosses(scope: string, page: BenchmarkLeaderboardPage | undefined) {
+  const attempts = useMemo(/** Each listed row's attempts. */ () => new Map([...page?.items ?? [], ...page?.incomplete ?? []]
+    .map(/** One row's id and attempts. */ (row) => [row.configuration_id, row.evidence_count ?? row.evidence.length])), [page]);
+  const [listed, setListed] = useState({ scope, attempts, losses: 0 });
+  // A page still building lists nothing, so the finished one is compared with the list before it.
+  // Review finding (a REST page after Zero's reads as a loss) shown invalid: both list incomplete rows, and skipping the pair would hide a real loss.
+  if (page && !page.building && !page.source_unavailable && (listed.scope !== scope || listed.attempts !== attempts)) {
+    const lost = listed.scope === scope && [...listed.attempts].some(/** Whether a row went or has fewer attempts. */ ([id, count]) => (attempts.get(id) ?? 0) < count);
+    setListed({ scope, attempts, losses: listed.losses + Number(lost) });
+  }
+  return listed.losses;
+}
+
 /** Shareable selection, individual master analyses, and baseline comparisons for both benchmark kinds. */
 export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, canRefine = false, keepComparisonFocus = false, shared = false }: { source: BenchmarkSource; hasPrompts?: boolean; canEdit?: boolean; canRefine?: boolean; keepComparisonFocus?: boolean;
   /** The custom benchmark is published and live, so its boards may be served from one answer stored for every signed-in reader. */
@@ -691,14 +705,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const split = workspace === "metrics" && !modelRows && !modelDeciding ? group.metricsPage : undefined;
   const standardPage = split ?? group.query.data;
   const standardGroup = (split && group.metricsGroupId) ?? group.effectiveGroupId;
-  // A row or attempt gone from the stored list may be one this reader lost, so the board starts over instead of holding its figures.
-  const listPage = group.live.row?.page ?? standardPage;
-  const pageScope = JSON.stringify([source.id, standardGroup, standardPage?.partition_id, standardPage?.offset]);
-  const attempts = useMemo(() => new Map([...listPage?.items ?? [], ...listPage?.incomplete ?? []]
-    .map((row) => [row.configuration_id, row.evidence_count ?? row.evidence.length])), [listPage]);
-  const [listed, setListed] = useState({ scope: pageScope, attempts, losses: 0 });
-  if (standardPage && (listed.scope !== pageScope || listed.attempts !== attempts)) setListed({ scope: pageScope, attempts,
-    losses: listed.losses + Number(listed.scope === pageScope && [...listed.attempts].some(([id, count]) => (attempts.get(id) ?? 0) < count)) });
+  // Zero holds the whole list and REST one page of it.
+  const losses = useRowLosses(JSON.stringify([source.id, standardGroup, standardPage?.partition_id, standardPage?.offset]), group.live.row?.page ?? standardPage);
   const datasetAnalyze = !custom && workspace === "analysis";
   const runListKey = ["analyze-candidates", identity.userId, source, capabilities.isAdmin] as const;
   const runList = useQuery({ queryKey: runListKey, queryFn: ({ signal }) => runGroupCandidates(source, signal, identity.userId, capabilities.isAdmin), enabled: datasetAnalyze });
@@ -1103,7 +1111,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : modelBoardShown ? modelPage.error ? <p role="alert">{modelPage.error.message}</p> : <p role="status">Loading stored statistics…</p>
-    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={listed.losses} source={boardSource} splitPage={!!split} revision={custom ? group.changedAt : listed.losses || undefined} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
+    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} source={boardSource} splitPage={!!split} revision={custom ? group.changedAt : losses || undefined} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
       selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>

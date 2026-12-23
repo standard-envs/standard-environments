@@ -2233,8 +2233,9 @@ at each re-read).
 
 A Standard board stays on screen while a rebuild's new page loads (2026-12-23, STA-1501). On a
 custom benchmark the stored page holds it (`metricsPage`), the default group's included: that page
-names no group, so `pageGroupId` takes the row's. `BenchmarkAnalyze` compares each new stored list
-with the last one for the same group and partition. When a run group is gone, or has fewer
+names no group, so `pageGroupId` takes the row's. `useRowLosses` compares each new list with the
+last one for the same group and partition: Zero's whole list, or the one page of 50 a REST reader
+holds. It skips a page still building or whose source is unavailable. When a run group is gone, or has fewer
 attempts, the reader may have lost them, so `AnalyzeBoard` starts over (its `key`) and shows
 "Loading stored statistics…" until the new status answers. A withdrawn, removed or excluded attempt
 does the same. This covers custom benchmark and dataset groups. A model setup's board has no such check.

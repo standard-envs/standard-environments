@@ -1329,6 +1329,24 @@ it("keeps the board on screen when a regrade only moves a run group to another p
   expect(lineup).toBeInTheDocument();
 });
 
+it("keeps the board through a REST page that is still building, then starts over when the finished page lost a run group", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  synced.zero = pageReplica(() => undefined);
+  let page: Record<string, unknown> = {...groupPage, incomplete: []};
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => groupsResponse(path) === groupPage ? page : groupsResponse(path));
+  const client = createQueryClient();
+  mount("custom", client);
+  const lineup = await screen.findByRole("region", {name: "Lineup"});
+  /** Read every page again, as a live event does. */
+  const readAgain = async (next: Record<string, unknown>) => { page = next; await act(async () => client.invalidateQueries({predicate: ({queryKey}) => !queryKey.includes("status")})); };
+  await readAgain({...groupPage, building: true, total: 0, items: [], incomplete: []});
+  expect(lineup).toBeInTheDocument();
+  vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));
+  await readAgain({...groupPage, total: 1, items: groupPage.items.slice(0, 1), incomplete: []});
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+});
+
 it("shows no default rows once the checked list names another first group", async () => {
   const {replica, reads} = openFirstGroup();
   const other = groupsSummary.groups[1];

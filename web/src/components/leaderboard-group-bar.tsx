@@ -270,7 +270,6 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const drawnId = opening?.owner === ownerScope ? opening.id : undefined;
   // The checked first-position row can name the board before the catalog names the evidence GET. One that ranks
   // nothing waits for the catalog, which may open another group.
-  // The default group's page names no group, so its row does; a page naming another group than its row never stands in.
   const split = enabled && ownerKind === "custom" && needsFullPage && navigationRestored && navigation.hydrated
     && live.row?.pageId && "benchmarkId" in live.row && live.page && pageGroupId(live.page, live.row.groupId) === live.row.groupId
     && (live.page.partition_id ?? "") === live.row.partitionId && live.page.revision && !live.page.building && !live.page.source_unavailable
