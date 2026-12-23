@@ -9,6 +9,7 @@ import {
   retainedRunCostsLabel,
   retainedRunTokenCounts,
   retainedTokenLabel,
+  seatCostLabel,
 } from "./retained-metrics";
 
 const partial = retainedMetricsSchema.parse({ total_trajectories: 8, observed_trajectories: 8, estimated_cost_usd: 0.498696, estimated_trajectories: 6, known_prompt_tokens: 4747516, prompt_tokens_covered_trajectories: 6 });
@@ -49,6 +50,14 @@ describe("retained usage labels", () => {
   it("does not describe unknown usage as zero", () => {
     expect(retainedCostLabel(null)).toBe("Not recorded");
     expect(retainedTokenLabel(null, partial, "completion")).toBe("—");
+  });
+
+  it("keeps a seat's true zero cost apart from one no price was found for", () => {
+    expect(seatCostLabel(0, 0)).toBe("$0.00");
+    expect(seatCostLabel(0, null)).toBe("$0.00");
+    expect(seatCostLabel(0, 3)).toBe("—");
+    expect(seatCostLabel(null, null)).toBe("—");
+    expect(seatCostLabel(0.12, 1)).toBe("$0.12 recorded · partial");
   });
 });
 

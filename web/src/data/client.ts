@@ -360,6 +360,32 @@ export const trialWireSchema = z.object({
       }),
     )
     .default([]),
+  // Each team seat's stored evidence (TrialDetail.team_members); empty for a trial with one agent.
+  team_members: z
+    .array(
+      z.object({
+        seat_name: z.string().min(1),
+        role: z.string().nullable().default(null),
+        planned_cli: z.string().nullable().default(null),
+        planned_model: z.string().nullable().default(null),
+        planned_reasoning: z.string().nullable().default(null),
+        observed_cli: z.string().nullable().default(null),
+        observed_model: z.string().nullable().default(null),
+        // Any state, shown as sent: a closed enum would fail the whole page on a new one.
+        lifecycle_status: z.string().min(1),
+        assigned: z.boolean().nullable().default(null),
+        // Direct messages the seat received; no harness reports a count of assignments.
+        assignment_count: z.number().nullable().default(null),
+        startup_error: z.string().nullable().default(null),
+        n_steps: z.number().nullable().default(null),
+        n_input_tokens: z.number().nullable().default(null).transform(tokenCount),
+        n_cache_tokens: z.number().nullable().default(null).transform(tokenCount),
+        n_output_tokens: z.number().nullable().default(null).transform(tokenCount),
+        cost_usd: z.number().nonnegative().nullable().default(null),
+        unpriced_requests: z.number().nullable().default(null),
+      }),
+    )
+    .default([]),
   // The import's own record, present for its submitter only; absent on older servers.
   imported: z
     .object({

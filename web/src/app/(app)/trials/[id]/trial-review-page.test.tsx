@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -445,4 +445,60 @@ it("names no missing trace when the traces read fails", async () => {
   expect(await screen.findByText("3 / 5")).toBeInTheDocument();
   await waitFor(() => expect(page.queries.getQueryState(["trial", TRIAL, "traces", "dev-contributor"])?.status).toBe("error"));
   expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
+});
+
+/** Seat rows as the API sends them: the recorded Roll Call trial's (orchestrator made part priced), then three it did not hit. */
+const SEATS = api.trialWireSchema.shape.team_members.parse([
+  { seat_name: "agent10", observed_cli: "pi", observed_model: "deepseek/deepseek-flash", lifecycle_status: "completed", assigned: true, assignment_count: 1,
+    n_steps: 4, n_input_tokens: 12588, n_cache_tokens: 11520, n_output_tokens: 261, cost_usd: null, unpriced_requests: 3 },
+  { seat_name: "agent2", role: "worker", planned_cli: "claude", planned_reasoning: "xhigh", observed_cli: "claude-code", observed_model: "claude-sonnet-5-5",
+    lifecycle_status: "completed", assigned: true, assignment_count: 1, n_steps: 5, n_input_tokens: 83634, n_cache_tokens: 62405, n_output_tokens: 340,
+    cost_usd: 0.094537, unpriced_requests: 0 },
+  { seat_name: "agent8", observed_cli: "grok-build", observed_model: "grok-4.7-high", lifecycle_status: "completed", assigned: true, assignment_count: 1,
+    n_steps: 7, n_input_tokens: 101060, n_cache_tokens: 74752, n_output_tokens: 1572, cost_usd: 0, unpriced_requests: 7 },
+  { seat_name: "orchestrator", observed_cli: "claude-code", observed_model: "claude-opus-5-5", lifecycle_status: "completed", assigned: true,
+    assignment_count: 10, n_steps: 11, n_input_tokens: 218379, n_cache_tokens: 185726, n_output_tokens: 1733, cost_usd: 0.332949, unpriced_requests: 2 },
+  { seat_name: "spare", planned_cli: "codex", planned_model: "gpt-6-luna", lifecycle_status: "unassigned", assigned: false, assignment_count: 0 },
+  { seat_name: "stuck", planned_cli: "codex", planned_model: "gpt-6-luna", lifecycle_status: "startup_failed", assigned: false, startup_error: "codex: not signed in" },
+  { seat_name: "later", lifecycle_status: "paused", assigned: null },
+]);
+
+/** The Team table's cells, each seat's row under its column headings. */
+async function teamTable(): Promise<Record<string, Record<string, string>>> {
+  const table = within(await screen.findByRole("region", { name: "Team" })).getByRole("table");
+  const [head, ...rows] = within(table).getAllByRole("row");
+  const names = within(head).getAllByRole("columnheader").map((cell) => cell.textContent ?? "");
+  return Object.fromEntries(rows.map((row) => {
+    const cells = [...row.children].map((cell) => cell.textContent ?? "");
+    return [cells[0], Object.fromEntries(names.map((name, index) => [name, cells[index]]))];
+  }));
+}
+
+it("shows what each team seat ran, received and used, and no false zero cost", async () => {
+  renderPage(TRIAL, undefined, { team_members: SEATS });
+
+  const team = await teamTable();
+  expect(team.agent8).toMatchObject({ State: "completed", Assigned: "yes", Steps: "7", Input: "101,060", Cached: "74,752", Output: "1,572", Cost: "—" });
+  expect(team.orchestrator).toMatchObject({ "Messages received": "10", Cost: "$0.33 recorded · partial" });
+  expect(team["agent2worker"]).toMatchObject({ "Harness and model": "claude-code · claude-sonnet-5-5 · xhigh", Cost: "$0.09" });
+  expect(team.agent10.Cost).toBe("—");
+  expect(Object.keys(team)).toEqual(["agent2worker", "agent8", "agent10", "later", "orchestrator", "spare", "stuck"]);
+});
+
+it("keeps an unassigned seat, a failed start and an unrecorded value apart, each state as stored", async () => {
+  renderPage(TRIAL, undefined, { team_members: SEATS });
+
+  const team = await teamTable();
+  expect(team.spare).toMatchObject({ "Harness and model": "codex · gpt-6-luna", State: "unassigned", Assigned: "no", "Messages received": "0", Steps: "—", Cost: "—" });
+  expect(team.stuck).toMatchObject({ State: "startup_failedcodex: not signed in", Assigned: "no", "Messages received": "—", Input: "—" });
+  expect(team.later).toMatchObject({ "Harness and model": "—", State: "paused", Assigned: "—" });
+  expect(screen.getByText("startup_failed")).toHaveClass("text-err");
+  expect(screen.getByText("unassigned")).not.toHaveClass("text-err");
+});
+
+it("shows no Team section on a trial with no seats", async () => {
+  renderPage(TRIAL, undefined, {}, null, ["agent/trajectory.json"]);
+
+  expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Team" })).not.toBeInTheDocument();
 });

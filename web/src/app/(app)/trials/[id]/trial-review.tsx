@@ -33,6 +33,7 @@ import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { TrialGradings } from "@/components/trial-gradings";
 import { TrialHumanPreference } from "@/components/trial-human-preference";
+import { TrialTeamMembers } from "@/components/trial-team-members";
 import {
   RunFolder,
   shouldOfferAgentPhaseFolder,
@@ -330,6 +331,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
           )}
           {apiTrial ? (
             <>
+              <TrialTeamMembers members={detail.data?.team_members ?? []} />
               <Traces
                 trialId={trialId}
                 devUserId={identity.userId}

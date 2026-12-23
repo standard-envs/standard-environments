@@ -54,7 +54,7 @@ Each run gets its own machine. A single-step task with a separate verifier is gr
 
 After a run you can retry only the failed or void trials, resume a cancelled group, run every trial again, rerun failed tasks on a task's newer version, or add a second judge's scores to the same work.
 
-A trial page shows everything one attempt did: the transcript, the files, the grades, and the harness, model, version, duration, tokens and cost. If a check kept the trial off the leaderboards, the page says which one.
+A trial page shows everything one attempt did: the transcript, the files, the grades, and the harness, model, version, duration, tokens and cost. For a team, it also lists each seat: what it ran, how it ended, and its messages, tokens and cost. If a check kept the trial off the leaderboards, the page says which one.
 
 ### Harnesses
 
