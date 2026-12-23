@@ -69,7 +69,8 @@ run of a workflow and starts nothing.
    for what hooks send.
 5. **The connection is `done`'s.** The workflow, address and key come from where
    `se workflow done` takes them, so a CLI default with no project file works, and `--cli`
-   picks where CLIs' connections differ.
+   picks where CLIs' connections differ. A log's path still says whose it is where a CLI's
+   own layout names it: `--cli` names only the others.
 
 ## Alternatives considered
 

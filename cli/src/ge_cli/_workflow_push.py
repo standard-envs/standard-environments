@@ -108,7 +108,7 @@ def _found(paths: Iterable[Path], cli: str | None) -> dict[tuple[str, str], list
     every = {file for _, _, file in listed}
     for given, root, file in listed:
         lead = _lead_of(file)
-        if lead and (cli or _agent(lead)) == "claude-code":
+        if lead and (_agent(lead) or cli) == "claude-code":
             # Claude's reader takes these from beside their lead; alone, one would
             # go up as a second session.
             if lead in every:
@@ -117,7 +117,8 @@ def _found(paths: Iterable[Path], cli: str | None) -> dict[tuple[str, str], list
                 f"{file}: a sub-agent's log. Give its lead's log, {lead.name}, or the "
                 "folder that holds it."
             )
-        agent = cli or _agent(file)
+        # `--cli` also picks the connection, so it names only a log whose path doesn't.
+        agent = _agent(file) or cli
         if agent is None and file == given:
             raise _push.PushRefused(f"{given}: unknown layout; pass --cli")
         if agent is None or file in seen:

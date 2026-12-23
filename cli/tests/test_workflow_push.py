@@ -953,3 +953,21 @@ def test_a_push_takes_the_connection_that_done_would(
     assert used == {f"Bearer {inline}"}
     assert server.steps["claude-code", LEAD] == [1, 2, 3, 4]
     assert inline not in json.dumps(server.sent)
+
+
+def test_cli_picks_a_connection_without_renaming_another_clis_log(
+    saved, server, monkeypatch, tmp_path
+):
+    """Two CLI defaults with different keys make a person pass `--cli`; the Codex log
+    in the same folder is still Codex's."""
+    monkeypatch.delenv("SE_WORKFLOW_ID")
+    url = "https://example.test/api"
+    for folder, key in ((".claude", "claude-fixture"), (".codex", "codex-fixture")):
+        _defaults(tmp_path / folder, api_url=url, api_key=key)
+
+    unsure = _push_run(saved, "--run", "old run")
+    chosen = _push_run(saved, "--run", "old run", "--cli", "claude-code")
+
+    assert "Choose --cli" in unsure.output
+    assert chosen.exit_code == 0, chosen.output
+    assert server.steps == EVERY_STEP_ONCE
