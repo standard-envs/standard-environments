@@ -273,23 +273,35 @@ async def _sync_platform_catalogs_at_start(
     service: JobService,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
-    """Store each public list and gateway listing at start; a failure is logged and
-    only its providers asked again after `_backoff_delay`."""
+    """Store each public list and gateway listing at start; only an unread list is
+    asked again, after `_backoff_delay`."""
     attempt = 0
     pending: tuple[str, ...] | None = None
     while True:
         try:
             changed = await service.sync_platform_catalogs(pending)
         except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
-            failed = exc.failed if isinstance(exc, PlatformCatalogUnavailable) else ()
+            failed: tuple[str, ...] = ()
+            reason = ""
+            if isinstance(exc, PlatformCatalogUnavailable):
+                failed = tuple(pid for pid in exc.failed if pid not in exc.empty)
+                reason = str(exc)
+                if exc.empty and not failed:
+                    logger.warning(
+                        "platform catalog sync at start not retried, "
+                        "stored rows kept: %s",
+                        reason,
+                    )
+                    return
             if failed:
                 pending = failed
             delay = _backoff_delay(attempt)
             logger.warning(
-                "platform catalog sync at start failed type=%s failed=%s; "
+                "platform catalog sync at start failed type=%s failed=%s reason=%s; "
                 "retrying in %ss",
                 type(exc).__name__,
                 failed,
+                reason,
                 delay,
             )
             await sleep(delay)

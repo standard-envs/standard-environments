@@ -734,11 +734,11 @@ it, from whichever process. The
 `platform_models` event goes out when the row is first written or its endpoint or
 models differ, and a failed fetch leaves the row (the admin route answers 502
 with the provider's reason). The start pass asks again after a failure-only backoff
-(`_backoff_delay`, 5 to 30 seconds) until it stores, and asks only the providers that
-failed (`PlatformCatalogUnavailable.failed`), so a rate limit at deploy leaves a picker
-without OpenRouter for seconds, not until the next restart, and the lists already stored
-are not fetched again. Two fetchers stay: the manual Cloud Run `openrouter_sync.py`
-writes gateway rows, the worker writes the app row. A
+(`_backoff_delay`, 5 to 30 seconds) until each list it could not read is stored, and asks
+only for those (`PlatformCatalogUnavailable.failed` less its `empty`), so a rate limit at
+deploy leaves a picker without OpenRouter for seconds, not until the next restart, and
+the lists already stored are not fetched again. Two fetchers stay: the manual Cloud
+Run `openrouter_sync.py` writes gateway rows, the worker writes the app row. A
 credential's own cached list stays in the gateway until ticket 38. The CLI's one-shot
 `build_model_catalog_service` sites in `cli.py` pass no stored reader and fetch live.
 
@@ -765,9 +765,11 @@ its price passes 24 hours, until the next worker start or admin refresh. A BYOK 
 can proceed with an expired model price. A provider with no row yet is skipped by the
 roster and answers `provider_unavailable` in the judge picker. A list that comes back
 empty, the public one or a gateway's, fails the pass and keeps its row, because a
-provider that answers with no models has failed rather than listed none; the start
-pass names the provider in its warning and asks again after its failure backoff, and
-Refresh answers 502 with it. Refresh of a gateway provider named on a server with no
+provider that answers with no models has failed rather than listed none, and Refresh
+answers 502 with it. The start pass logs the provider and its reason and does not ask for
+that list again (STA-1469: a key the gateway did not hold was asked for without end).
+Once the gateway lists models, a Refresh or the next worker start stores them; no event
+does. Refresh of a gateway provider named on a server with no
 LiteLLM gateway answers 502 too (`no LiteLLM gateway is configured`), while the pass
 over every provider skips the gateway providers there. A failed `/model/info` read leaves
 that gateway's provider row, names it in `PlatformCatalogUnavailable`, and does not

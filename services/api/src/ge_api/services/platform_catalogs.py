@@ -34,12 +34,18 @@ logger = logging.getLogger(__name__)
 
 
 class PlatformCatalogUnavailable(RuntimeError):
-    """A provider's live list could not be read; its stored row stands."""
+    """A provider's live list was unread or had no models; its stored row stands."""
 
-    def __init__(self, message: str, failed: tuple[str, ...] = ()) -> None:
-        """Keep the failed providers' ids, so a retry can ask for only those."""
+    def __init__(
+        self,
+        message: str,
+        failed: tuple[str, ...] = (),
+        empty: tuple[str, ...] = (),
+    ) -> None:
+        """Keep the failed providers' ids; *empty* are those read with no models."""
         super().__init__(message)
         self.failed = failed
+        self.empty = empty
 
 
 def _dump(
@@ -376,6 +382,7 @@ async def refresh_platform_catalogs(
     rows; a change sends `platform_models`; a failed fetch keeps its row and fails."""
     changed: list[str] = []
     failures: dict[str, str] = {}
+    empty: list[str] = []
     for pid in catalogs.stored_provider_ids():
         if providers is not None and pid not in providers:
             continue
@@ -383,6 +390,8 @@ async def refresh_platform_catalogs(
             live, stored = await refresh_stored_catalog(session, catalogs, pid)
         if (why := _refusal(live)) is not None:
             failures[pid] = why
+            if live.freshness is CatalogFreshness.FRESH:
+                empty.append(pid)
             continue
         if stored:
             changed.append(pid)
@@ -403,6 +412,7 @@ async def refresh_platform_catalogs(
             continue
         if (why := _refusal(listed)) is not None:
             failures[pid] = why
+            empty.append(pid)
             continue
         if await _store_gateway_changed(sessions, proxy.base_url, pid, listed):
             changed.append(pid)
@@ -411,5 +421,6 @@ async def refresh_platform_catalogs(
             "platform catalog refresh failed -- "
             + "; ".join(f"{pid}: {why}" for pid, why in failures.items()),
             tuple(failures),
+            tuple(empty),
         )
     return tuple(changed)
