@@ -31,6 +31,7 @@ from ge_api.schemas import EvaluationConfigurationRead
 from ge_api.services import (
     evaluation_config,
     evaluation_config_backfill,
+    ingest,
     results,
     retained_agent_metadata,
     retained_job_metrics,
@@ -604,6 +605,33 @@ def test_a_hosted_trial_stores_its_local_lineups_setup() -> None:
         )
 
 
+def _stub_ingest(
+    monkeypatch: pytest.MonkeyPatch,
+    session: _MockIngestSession,
+    stored_source: CredentialSource | None,
+) -> None:
+    """Drop the writes around a trial's; its row names *stored_source*, or what ingest
+    gave it."""
+    write = session.scalar
+
+    async def scalar(stmt: Any) -> Any:
+        """Answer the trial's insert with the source its row holds."""
+        written = await write(stmt)
+        return stored_source or written if isinstance(stmt, sa.Insert) else written
+
+    monkeypatch.setattr(session, "scalar", scalar)
+    for name in (
+        "_intern_agent",
+        "_intern_model",
+        "notify_leaderboard_pages",
+        "record_trial_serving_providers",
+    ):
+        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+
+
 @pytest.mark.parametrize(
     ("frozen", "stored_source"),
     [
@@ -625,24 +653,7 @@ async def test_job_ingest_reads_the_operator_its_job_froze(
         harbor_job_config={"team_operator": OPERATOR_CLASSES} if frozen else {},
     )
     session = _MockIngestSession(job_seats=_job_seats(job_id), job_submission=job)
-    write = session.scalar
-
-    async def scalar(stmt: Any) -> Any:
-        """Answer the trial's insert with the source its row holds."""
-        written = await write(stmt)
-        return stored_source if isinstance(stmt, sa.Insert) else written
-
-    monkeypatch.setattr(session, "scalar", scalar)
-    for name in (
-        "_intern_agent",
-        "_intern_model",
-        "notify_leaderboard_pages",
-        "record_trial_serving_providers",
-    ):
-        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
-    monkeypatch.setattr(
-        results, "record_default_efforts", AsyncMock(return_value=False)
-    )
+    _stub_ingest(monkeypatch, session, stored_source)
     await results.ingest_job_result(
         cast(AsyncSession, session),
         job_id,
@@ -657,6 +668,56 @@ async def test_job_ingest_reads_the_operator_its_job_froze(
     else:
         assert stored["evaluation_config"] is None
         assert stored["evaluation_config_unrecorded"] == "agent_option_not_accepted"
+
+
+@pytest.mark.parametrize(
+    ("stored_source", "reason"),
+    [
+        (None, "credential_source_unknown"),
+        # The trial's row already named who paid, so only the missing seats are left.
+        (CredentialSource.OWNER_KEYS, "no_model_info"),
+    ],
+)
+async def test_an_import_that_names_its_own_operator_stores_no_setup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stored_source: CredentialSource | None,
+    reason: str,
+) -> None:
+    """An uploader can write a whole class map and run a trial with those classes."""
+    trial_id = uuid4()
+    trial = _hosted_payload(trial_id=trial_id)
+    folder = tmp_path / trial["trial_name"]
+    folder.mkdir()
+    for path, document in (
+        (tmp_path / "config.json", {"team_operator": OPERATOR_CLASSES}),
+        (tmp_path / "result.json", {"id": str(uuid4())}),
+        (folder / "lock.json", {}),
+        (folder / "result.json", trial),
+    ):
+        path.write_text(json.dumps(document))
+    session = _MockIngestSession()
+    jobs: list[JobSubmission] = []
+
+    def add(job: JobSubmission) -> None:
+        """Give the import's job the id its insert would."""
+        job.job_id = uuid4()
+        session.job_submission = job
+        jobs.append(job)
+
+    monkeypatch.setattr(session, "add", add, raising=False)
+    _stub_ingest(monkeypatch, session, stored_source)
+    report = await ingest.ingest_job(
+        cast(AsyncSession, session), AsyncMock(), OWNER, tmp_path
+    )
+    assert [outcome.status for outcome in report.outcomes] == ["ingested"]
+    [job] = jobs
+    assert team_operator_classes(job.harbor_job_config) == TeamClasses(
+        **OPERATOR_CLASSES
+    )
+    stored = session.trials[trial_id]
+    assert stored["evaluation_config"] is None
+    assert stored["evaluation_config_unrecorded"] == reason
 
 
 async def test_backfill_answers_for_the_operator_that_ran_the_trial(

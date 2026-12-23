@@ -217,7 +217,9 @@ def team_operator_classes(
         contract = execution.get("contract_id") if isinstance(execution, dict) else None
         if contract == str(installed.contract_id):
             record = team_operator_record(installed)
-    # An import stores its uploader's config, so the record can have any shape.
+    # An import stores its uploader's config, so the record can have any shape. Review
+    # finding (#4539, it can name its own classes) shown invalid: an import has no seats
+    # and no known payment, and `evaluate_configuration` stops at either before a class.
     match record:
         case {"agent": str(agent), "environment": str(env), "verifier": str(verifier)}:
             return TeamClasses(agent, env, verifier)
