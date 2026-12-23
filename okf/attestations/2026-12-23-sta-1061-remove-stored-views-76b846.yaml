@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Searched for both model names, compute_month, month close and month's lines; none is mentioned. The rest of the note was not read."
   details: "STA-1061 slice 1.8 removed ComputeMonthLinesRead and ComputeMonthCloseRead from schemas.py; no other model changed."
+- note: "okf/adrs/adr-0042-monthly-organization-spend-alerts.md"
+  by: "claude/sta-1061-remove-stored-views"
+  at: "2026-12-23T17:34:58.785597Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the whole record against alerting.tf (the filter matches level and text from any module, the three labels, the channel, notify on open) and the threshold default in worker settings.py. The migration was not re-read."
