@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 
-import { UNAVAILABLE } from "@/components/workflow-refinement";
+import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { Chip } from "@/components/ui/chip";
 import { WorkflowRepository } from "@/components/workflow-repository";
 import { SettingRow, type SettingPlace } from "@/components/workflow-setting-field";
@@ -13,7 +13,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 import { tasksSectionHref } from "../../../tasks-sections";
 import { workflowHref, workflowSettingsHref } from "../../workflow-addresses";
-import { Failure, WorkflowFolder } from "../workflow-page";
+import { WorkflowFolder } from "../workflow-page";
 
 /** Whether a setting is drawn elsewhere: the repository by its own row, the rest by the list of workflows. */
 function drawnElsewhere(name: string, lane: string | undefined): boolean {

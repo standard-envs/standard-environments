@@ -252,6 +252,10 @@ Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396) co
 workflow's or a lane's settings, who sees controls, the Harness box before an agent's model,
 how each kind of value saves and is refused, and what a lane or workflow shows for a value it
 has not saved itself.
+Its subsection "A workflow's event log" (`tasks-agent-traces-event-log`, STA-1421) shows only
+where the refinement service is turned on. It covers the Runs and Event log views, which calls
+write an event and which do not, each line a row can show, the search by run, outcome and days,
+and that the log updates without timers.
 Its runs list and bounds paragraphs (`tasks-agent-traces-runs-p` and
 `tasks-agent-traces-run-bounds-p`, STA-1143) cover the lane-grouped runs list, each run's
 estimated cost (left out when a step's model has no price, STA-1308), Show more

@@ -3,6 +3,11 @@ export function workflowHref(workflowId: string): string {
   return `/tasks/workflows/${workflowId}`;
 }
 
+/** Where a workflow's event log is: the second view of its page. */
+export function workflowLogHref(workflowId: string): string {
+  return `${workflowHref(workflowId)}?view=log`;
+}
+
 /** Where one run's page is, under its workflow's. */
 export function workflowRunHref(workflowId: string, runId: string): string {
   return `${workflowHref(workflowId)}/runs/${runId}`;
