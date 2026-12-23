@@ -15,7 +15,7 @@ export function effortLabel(configuration: {
   return configuration.reasoningEffort ?? "";
 }
 
-/** A team seat's effort: a model seat the platform planned with no level ran at its CLI's own.
+/** A team seat's effort: a model seat the platform planned with no level leaves it to its CLI.
  *  A script has none, and a seat with no plan (an import) claims none. */
 export function seatEffortLabel(plannedCli: string | null, reasoning: string | null | undefined): string {
   const unnamed = plannedCli && plannedCli !== "script" ? PROVIDER_DEFAULT : null;
