@@ -35,6 +35,7 @@ export function AgentDropdown({
   summary,
   disabled = false,
   beside,
+  names = { held: "Credential and model", searched: "credential or model" },
   children,
 }: {
   /** The current pick, or what it still lacks. */
@@ -42,6 +43,8 @@ export function AgentDropdown({
   disabled?: boolean;
   /** A control shown on the button's row. */
   beside?: ReactNode;
+  /** The words for what the list holds, to name the pick and in the search box. */
+  names?: { readonly held: string; readonly searched: string };
   /** The list of `role="option"` rows to choose from. */
   children: ReactNode;
 }) {
@@ -139,7 +142,7 @@ export function AgentDropdown({
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={panelId}
-          aria-label={`Credential and model: ${summary}`}
+          aria-label={`${names.held}: ${summary}`}
           disabled={disabled}
           className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-sm border border-[var(--field-border)] bg-elev px-2 py-1 text-left font-mono text-xs text-muted disabled:opacity-50"
           onClick={() => (open ? close() : show())}
@@ -157,7 +160,7 @@ export function AgentDropdown({
         <div
           id={panelId}
           role="dialog"
-          aria-label="Credential and model choices"
+          aria-label={`${names.held} choices`}
           hidden={!open}
           className={cn(
             "absolute top-full right-0 left-0 z-20 mt-1 gap-1 rounded-md border border-border bg-panel p-2 shadow-xl",
@@ -168,10 +171,10 @@ export function AgentDropdown({
           <input
             ref={search}
             type="search"
-            aria-label="Search credential or model"
+            aria-label={`Search ${names.searched}`}
             aria-controls={listId}
             autoComplete="off"
-            placeholder="Search credential or model…"
+            placeholder={`Search ${names.searched}…`}
             value={query}
             className="h-8 min-w-0 w-full rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
             onChange={(event) => setQuery(event.target.value)}

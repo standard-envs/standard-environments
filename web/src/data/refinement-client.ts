@@ -84,7 +84,67 @@ const documentSchema = z.object({
   rounds: z.array(roundSchema).optional(),
 });
 
+const settingSchema = z.object({
+  lane: z.string().nullable(),
+  name: z.string(),
+  type: z.string(),
+  label: z.string(),
+  help: z.string(),
+  choices: z
+    .array(
+      z.object({
+        value: z.string(),
+        label: z.string(),
+        // An agent's CLI lists its models; the app's API leaves them out for anyone but the owner.
+        models: z.array(z.object({ value: z.string(), efforts: z.array(z.string()) })).optional(),
+      }),
+    )
+    .nullable(),
+  value: z.unknown(),
+  set: z.boolean(),
+  inherited_from: z.string(),
+  withheld: noteSchema,
+});
+const settingsSchema = z.object({
+  settings: z.array(settingSchema),
+  setting_texts: z.array(z.object({ lane: z.string().nullable(), field: z.string(), value: z.string() })),
+});
+
 export type RefinementDocument = z.infer<typeof documentSchema>;
+
+export type SettingChoice = NonNullable<z.infer<typeof settingSchema>["choices"]>[number];
+
+/** One setting of a workflow or of one of its lanes, as the service describes it. */
+export interface RefinementSetting {
+  readonly name: string;
+  /** Decides the control; a type the page doesn't know is a plain row. */
+  readonly type: string;
+  readonly label: string;
+  readonly help: string;
+  readonly choices: readonly SettingChoice[];
+  readonly value: unknown;
+  readonly set: boolean;
+  /** The nearest level that saved it: "lane", "workflow" or "default". */
+  readonly inheritedFrom: string;
+  /** Why a typed text is not sent, in the service's words. */
+  readonly withheld: string | null;
+  /** What was typed at the level that saved it, where it is sent. */
+  readonly text: string | null;
+}
+
+/** A workflow's settings, and those of the lane asked for. */
+export interface RefinementSettings {
+  readonly workflow: readonly RefinementSetting[];
+  /** Empty when no lane was asked for. */
+  readonly lane: readonly RefinementSetting[];
+}
+
+/** What an agent setting is saved as: the three together. */
+export interface AgentPick {
+  readonly cli: string;
+  readonly model: string;
+  readonly effort: string;
+}
 
 /** A button of a record, as the service offers it. */
 export interface RefinementAction {
@@ -255,7 +315,33 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
 export const refinementKeys = {
   list: (userId: string) => ["refinement-list", userId] as const,
   workflow: (userId: string, workflowId: string) => ["refinement-workflow", userId, workflowId] as const,
+  /** Every level's settings of one workflow, so a save re-reads the lanes that inherit it too. */
+  settings: (userId: string, workflowId: string) => ["refinement-settings", userId, workflowId] as const,
 };
+
+/** The settings of *workflowId*, and those of *lane* when one is asked for. */
+export async function fetchRefinementSettings(workflowId: string, lane?: string, signal?: AbortSignal): Promise<RefinementSettings> {
+  const query = lane ? `?lane=${encodeURIComponent(lane)}` : "";
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/settings${query}`;
+  const document = settingsSchema.parse(await datasetJson(path, signal));
+  /** The settings of one level: the lane named, or the workflow for null. */
+  const level = (name: string | null): RefinementSetting[] =>
+    document.settings
+      .filter((setting) => setting.lane === name)
+      .map((setting) => ({
+        name: setting.name,
+        type: setting.type,
+        label: setting.label,
+        help: setting.help,
+        choices: setting.choices ?? [],
+        value: setting.value,
+        set: setting.set,
+        inheritedFrom: setting.inherited_from,
+        withheld: setting.withheld?.summary ?? null,
+        text: document.setting_texts.find((text) => text.lane === name && text.field === setting.name)?.value ?? null,
+      }));
+  return { workflow: level(null), lane: lane ? level(lane) : [] };
+}
 
 /** The service's records of every workflow the caller can read, without runs or rounds. */
 export async function fetchRefinementList(signal?: AbortSignal): Promise<RefinementDocument[]> {
@@ -273,8 +359,8 @@ export async function switchLane(workflowId: string, lane: string, on: boolean):
   return documentSchema.parse(await datasetJson(path, undefined, false, "POST", { lane, on }));
 }
 
-/** Save one setting, of the workflow or of *lane*. The answer lists settings, so the caller reads the workflow again. */
-export async function saveRefinementSetting(workflowId: string, name: string, value: string, lane?: string): Promise<void> {
+/** Save one setting, of the workflow or of *lane*; "" clears it. The answer lists settings, so the caller reads again. */
+export async function saveRefinementSetting(workflowId: string, name: string, value: string | AgentPick, lane?: string): Promise<void> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/settings/${encodeURIComponent(name)}`;
   await datasetJson(path, undefined, false, "POST", lane === undefined ? { value } : { value, lane });
 }

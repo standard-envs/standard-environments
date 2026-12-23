@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useCallback, useState, type ReactNode } from "react";
 
+import { workflowHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
@@ -98,7 +99,7 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
     <li aria-label={folder.name} className="px-4 py-3">
       <h3 className="mb-1.5 text-[13px] font-medium">
         {detail.data?.refinement ? (
-          <Link className="text-accent hover:underline" href={`/tasks/workflows/${folder.folder_id}`}>
+          <Link className="text-accent hover:underline" href={workflowHref(folder.folder_id)}>
             {folder.name}
           </Link>
         ) : (

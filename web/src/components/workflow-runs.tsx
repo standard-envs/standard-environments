@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery, type QueryObserverResult } from "@tanstack/
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { workflowRunHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { Chip } from "@/components/ui/chip";
 import {
   endWorkflowRun,
@@ -187,7 +188,7 @@ function WorkflowRunRow({
     <li aria-label={shown.name} className="flex flex-wrap items-center gap-2">
       <Link
         className="text-[12.5px] font-medium"
-        href={`/tasks/workflows/${run.workflow_id}/runs/${run.run_id}`}
+        href={workflowRunHref(run.workflow_id, run.run_id)}
       >
         {shown.name}
       </Link>

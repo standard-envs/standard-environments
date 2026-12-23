@@ -508,3 +508,18 @@ it.each([
   expect(found).toHaveLength(links);
   if (links) expect(found[0]).toHaveAttribute("href", `/tasks/workflows/${WF}`);
 });
+
+it("offers the owner the workflow's settings and each lane's, and someone it is shared with none", async () => {
+  app({ runs: [run("a&b", "nightly")] });
+  service(doc({ lanes: [lane("a&b")] }));
+  const view = renderPage();
+  const settings = `/tasks/workflows/${WF}/settings`;
+  expect(await screen.findByRole("link", { name: "a&b settings" })).toHaveAttribute("href", `${settings}?lane=a%26b`);
+  expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", settings);
+  view.unmount();
+
+  app({ runs: [run("a&b", "nightly")], owner: "someone-else" });
+  renderPage();
+  await row("nightly", "a&b");
+  expect(screen.queryByRole("link", { name: /settings/i })).toBeNull();
+});
