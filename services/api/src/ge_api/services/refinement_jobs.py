@@ -252,13 +252,13 @@ async def _look_ask_look[Seen, Answer](
     """What *look* finds once GitHub answered *ask*, and that answer; *fit* refuses what
     must not differ from the look before. Every token but the one handed out ends."""
     first = await look()
+    # No connection is held while GitHub answers, and the second look reads anew.
+    await session.close()
     app = OneCallApp(github, asked_for)
     try:
         token, answer = await ask(app, first)
         # Before the look that decides, so that no call to GitHub follows it.
         await app.end(but=token)
-        # A session gives back a row it read before for as long as anything holds it.
-        session.expire_all()
         second = await look()
         fit(first, second)
         if token is not None:
@@ -298,6 +298,8 @@ async def admit_job(
             asked.roles,
             seen.credentials,
         )
+        # The roles were read from the database again; GitHub is asked without it.
+        await session.close()
         token, repository = await _reading(seen.connection.source, app)
         if seen.started is not None:
             return None, (None, roles)

@@ -672,6 +672,29 @@ async def test_what_changes_while_github_answers_decides(
     assert github.alive() == []
 
 
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/jobs", _asked()),
+        ("/jobs", SECOND_JOB),
+        (JOB_TOKEN, READ),
+        (JOB_TOKEN, WRITE),
+        (FLOW_TOKEN, None),
+    ],
+)
+async def test_no_connection_is_held_while_github_answers(
+    store, github, call, path, body
+):
+    """One call may ask GitHub nine times, which would otherwise take the pool from
+    every other request."""
+    if body != _asked():
+        assert (await call("/jobs", _asked())).status_code == 200
+    held = github.watch(store)
+    assert (await call(path, body)).status_code == 200
+    assert github.asked
+    assert held == [False] * len(github.asked)
+
+
 async def test_a_key_that_no_longer_fits_while_github_answers_gets_nothing(
     store, github, inactive, call
 ):

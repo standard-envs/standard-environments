@@ -189,6 +189,19 @@ class GitHub:
         ended = Counter(sent.removeprefix("Bearer ") for sent in self.revoked)
         return list((Counter(self.made) - ended).elements())
 
+    def watch(self, store: Store) -> list[bool]:
+        """Whether *store* holds a connection at each question asked from now on."""
+        held: list[bool] = []
+
+        def note() -> Callable[[], Any]:
+            """Write this question down, and stay for the next one."""
+            held.append(store.connected)
+            return note
+
+        self.asked.clear()
+        self.meanwhile = note
+        return held
+
     def app(self) -> Any:
         """The App over a transport that also notes each request."""
         app = github_app(self.changed)

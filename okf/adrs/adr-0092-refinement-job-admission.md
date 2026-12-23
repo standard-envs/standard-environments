@@ -105,8 +105,9 @@ another: every job's machine runs as the same Google account.
    ends. GitHub can't limit a token to a branch: one that can push reaches any branch that
    GitHub's own rules leave open to the App, so an owner should protect the main branch.
    Wherever the app waits for GitHub, for a job or a token, it reads its own rows
-   before and again after the answer, and the second look decides. A token goes out, and a
-   job is admitted, only when that look finds everything the answer rests on unchanged:
+   before and again after the answer, and the second look decides. It holds no database
+   connection while it waits. A token goes out, and a job is admitted, only when that look
+   finds everything the answer rests on unchanged:
 
    | What a token or an admission rests on | First look | Second look |
    | -- | -- | -- |

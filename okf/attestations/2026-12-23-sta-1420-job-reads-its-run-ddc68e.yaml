@@ -54,3 +54,10 @@
   status: pass
   method: "Read only Storage, the folder layout, the new paragraph on refinement jobs, Saving an ended run, Pulling a saved run and Deletion, after PR 4445, against workflow_run_prefix and workflow_batch_name in live_relay.py, refinement_runs.py and the trace_run_id column. The rest was not re-read."
   details: "Says who else reads a run's batches: a refinement job admitted for that run."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1420-job-reads-its-run"
+  at: "2026-12-23T04:48:54.084728Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6 again against _look_ask_look, the ask in admit_job and _fresh_token in refinement_jobs.py. The rest was not re-read for this change."
+  details: "No database connection is held while GitHub answers."
