@@ -410,6 +410,7 @@ from ge_api.db.tables.traces import (
     TraceSession,
     TraceSource,
     WorkflowRepository,
+    WorkflowRunEvent,
 )
 from ge_api.db.tables.trial_records import (
     TrialRecord,
@@ -825,6 +826,7 @@ __all__ = [
     "ValidityGateResult",
     "ValidityGateRun",
     "WorkflowRepository",
+    "WorkflowRunEvent",
     "ZeroPublicationRevision",
 ]
 

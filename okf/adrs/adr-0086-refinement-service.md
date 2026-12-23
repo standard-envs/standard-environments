@@ -55,7 +55,9 @@ processes that serve every page.
 3. **App to service.** Each call carries the app's Google identity and a short-lived
    claim signed by the app. The claim names the person looking, the workflows it is about,
    all of one owner, that owner, and whether that person may act. The service holds only
-   the public key, so it cannot make a claim.
+   the public key, so it cannot make a claim. The one call with no person behind it, a
+   [run-ended event](adr-0093-workflow-run-ended-event.md), carries the Batch worker's Google
+   identity and no claim.
 4. **Service to app.** Each call carries a Google identity. Internal routes accept only
    the accounts of the service and its jobs. No shared token is used in either direction.
 5. **The record format is public.** The app's pages read it, so this repository keeps a

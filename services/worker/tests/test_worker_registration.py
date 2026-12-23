@@ -223,6 +223,7 @@ async def test_usage_delivery_replacement_skips_built_in_wake_and_isolates_steps
         "recover_image_build_progress",
         "reconcile_campaigns_residual",
         "close_usage_attempts",
+        "wake_run_end_events",
         "maintain_activity_counts",
         "relaunch_review_runners",
         "prepare_human_reviews",

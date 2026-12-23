@@ -12,11 +12,13 @@ sources:
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "services/api/src/ge_api/main.py"
   - resource: "services/api/src/ge_api/deps.py"
+  - resource: "services/worker/src/ge_worker/run_end_events.py"
   - resource: "infra/main-vm/compose.yaml"
   - resource: "infra/main-vm/env.example"
   - resource: ".env.local.example"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
+  - "okf/adrs/adr-0093-workflow-run-ended-event.md"
   - "okf/architectures/trace-data.md"
   - "okf/runbooks/main-vm.md"
 depends_on: []
@@ -25,8 +27,10 @@ depends_on: []
 # Connect the app to the refinement service
 
 The app calls one private service ([ADR-0086](../adrs/adr-0086-refinement-service.md)).
-Each call carries a claim the app signs: who is looking, at whose workflows, and whether
-they may act. The service holds only the public half of the app's key.
+Each read carries a claim the app signs: who is looking, at whose workflows, and whether
+they may act. The service holds only the public half of the app's key. The control worker
+also [tells the service when a run has ended](#when-a-run-ended-event-doesnt-arrive), as
+another Google account and with no claim.
 
 These steps have not been run against a deployed service yet. The commands that make the
 key were run on 2026-12-22.
@@ -78,6 +82,26 @@ The address goes in last, because it is what turns the pages on.
 5. Add the audience and the address the same way, then
    [rerun the boot script](main-vm.md#3-rerun-the-boot-script).
 
+### The day the address is set
+
+The app keeps each [run-ended event](../adrs/adr-0093-workflow-run-ended-event.md) from the
+day it can take them, also while no address is set. When the control worker starts with an
+address, it sends **every event kept until then, oldest first** for each owner. A workflow whose
+refinement is off at the service starts no round for them. To see how many will go out:
+
+```sql
+SELECT count(*), min(at) FROM workflow_run_events
+WHERE delivered_at IS NULL AND refused_at IS NULL;
+```
+
+The control worker reads the address and the audience from the same file as the API. It
+calls as the Batch worker's account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`), which needs
+`roles/run.invoker` on the service.
+
+**A local service.** A worker with a local service's address sends it the events of the
+database it reads. Give such a worker its own database (`mise run dev:db`), never the shared
+one: the events would be marked delivered, and the real service would not get them.
+
 ## Replace the key
 
 The service accepts two public keys at a time, and works out which one signed a claim from
@@ -106,3 +130,20 @@ never logs the address, a claim or the service's own text.
 | `status 404` | the service and the app disagree on a path or the record format |
 | `the call: TimeoutError` | the service took over 10 seconds |
 | `the call: ...`, or any other status | the service is down or can't be reached |
+
+## When a run-ended event doesn't arrive
+
+`workflow_run_events` has one row for each event. `attempts` says how often it was sent,
+`next_attempt_at` when it goes again, and `last_error` why not yet:
+
+| `last_error` | What to look at |
+| -- | -- |
+| `no_answer` | the service is down, took over 300 seconds, or Google gave no token. The worker's log names the kind of failure |
+| `try_later` | the service answered 503; nothing to do |
+| `not_allowed` | the invoker role, the audience, or which account the service takes events from |
+| `not_found` | the address, or a service too old to know `/events/runs` |
+| `error` | any other status; the service's log |
+| `facts_changed`, `not_understood` | the service refused the event for good (`refused_at`). It is not sent again |
+
+An owner's events wait for each other: the oldest goes first. A new event of that owner sends
+the oldest at once, whatever its time says.

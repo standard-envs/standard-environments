@@ -12,7 +12,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -23,10 +23,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import TraceFolder, TraceRun, TraceSession
+from ge_api.db.tables import TraceFolder, TraceRun, TraceSession, WorkflowRunEvent
 from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.services.live_changes import notify_trace_run
 from ge_api.services.local_transfer import LocalTransfer, record_upload
+from ge_api.services.worker_wakes import QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT
 from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_core.gcp_batch.objects import CreateOnlyObjectStore, NamedObjectMissing
 from ge_core.live.cost import estimate_live_cost
@@ -159,7 +160,8 @@ class SessionBatch(BaseModel):
 
 
 class RunEnd(BaseModel):
-    """The run to end, or with a CLI and session only that session of it."""
+    """The run to end, or with a CLI and session only that session of it; `type` and
+    `version` make it the owner's one event that the run has ended (ADR-0093)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -167,6 +169,17 @@ class RunEnd(BaseModel):
     run: Name
     cli: Name | None = None
     session: Name | None = None
+    type: Literal["workflow.run.ended"] | None = None
+    version: Literal[1] | None = None
+
+    @model_validator(mode="after")
+    def _event_is_whole(self) -> RunEnd:
+        """Require the event's type and version together, and for the whole run."""
+        if (self.type is None) != (self.version is None):
+            raise ValueError("type and version go together")
+        if self.type is not None and self.cli is not None:
+            raise ValueError("the event is for the whole run, not for one session")
+        return self
 
     @model_validator(mode="after")
     def _session_is_whole(self) -> RunEnd:
@@ -193,6 +206,11 @@ class EndReceipt(BaseModel):
 
     run_id: UUID
     ended_at: datetime
+    event_id: UUID | None = Field(
+        default=None,
+        description="The run's one event, the same each time it is sent; null when the "
+        "request carried no event, so nothing will come of this end",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,9 +341,11 @@ async def end_run(
     lane: str = DEFAULT_LANE,
     cli: str | None = None,
     cli_session_id: str | None = None,
+    event: bool = False,
+    se_key_prefix: str | None = None,
 ) -> EndReceipt:
     """End the run and its open sessions, or only the session named; a second end
-    returns the first one's time."""
+    returns the first one's time. With *event*, also keep the run's one end event."""
     row = await session.scalar(
         sa.select(TraceRun)
         .where(_is_run(workflow_id, lane, run))
@@ -375,7 +395,44 @@ async def end_run(
         )
     ended_at = named[0].ended_at if cli_session_id is not None else row.ended_at
     assert ended_at is not None
-    return EndReceipt(run_id=row.run_id, ended_at=ended_at)
+    event_id = (
+        await _keep_event(session, row, at=now, se_key_prefix=se_key_prefix)
+        if event
+        else None
+    )
+    return EndReceipt(run_id=row.run_id, ended_at=ended_at, event_id=event_id)
+
+
+async def _keep_event(
+    session: AsyncSession, run: TraceRun, *, at: datetime, se_key_prefix: str | None
+) -> UUID:
+    """The run's one end event, written and queued for delivery if it has none yet; the
+    caller holds the run's row, so two at once write one."""
+    event_id = await session.scalar(
+        pg_insert(WorkflowRunEvent)
+        .values(
+            event_id=uuid4(),
+            workflow_id=run.workflow_id,
+            run_id=run.run_id,
+            at=at,
+            ended_at=run.ended_at,
+            se_key_prefix=se_key_prefix,
+        )
+        .on_conflict_do_nothing(index_elements=["run_id"])
+        .returning(WorkflowRunEvent.event_id)
+    )
+    if event_id is None:
+        event_id = await session.scalar(
+            sa.select(WorkflowRunEvent.event_id).where(
+                WorkflowRunEvent.run_id == run.run_id
+            )
+        )
+        assert event_id is not None
+        return event_id
+    await session.execute(
+        sa.select(sa.func.pg_notify(QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT))
+    )
+    return event_id
 
 
 async def _place(db: AsyncSession, workflow_id: UUID, batch: SessionBatch) -> _Place:

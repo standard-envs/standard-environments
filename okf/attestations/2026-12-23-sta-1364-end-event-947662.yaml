@@ -1,0 +1,154 @@
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:37.080046Z"
+  kind: reread
+  status: pass
+  method: "Written with the code and read whole against run_end_events.py, _keep_event and end_run in trace_ingest.py, RunEnd, the end route, the WorkflowRunEvent table and the shared DELIVERY_BACKOFF_SECONDS."
+  details: "New: the event, its one row a run, and its delivery."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:40.142483Z"
+  kind: reread
+  status: pass
+  method: "Read only the routes table and the new section on the run-ended event against RunEnd, EndReceipt, _keep_event, the WorkflowRunEvent table and the body in run_end_events.py. The rest was not re-read."
+  details: "Adds the sender's rules, the row and the delivered fields."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:44.354863Z"
+  kind: reread
+  status: pass
+  method: "Read the opening, the day the address is set and the table of last_error against run_end_events.py and gcp_worker_credentials. The key steps and the table of the API's log lines were not re-read. The steps were not run against a deployed service."
+  details: "Says what goes out on the day the address is set, and how to read an event that doesn't arrive."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:47.728060Z"
+  kind: reread
+  status: pass
+  method: "Read only the new section on run-ended events against run_end_events.py, main.py and _reconcile_steps. The rest was not re-read."
+  details: "Adds the sender and its reconcile step."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:51.084425Z"
+  kind: reread
+  status: pass
+  method: "Read only the list of steps in remote-lane-reconcile against JobActivities._reconcile_steps. The rest was not re-read."
+  details: "Adds wake_run_end_events."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:54.016038Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraph on the guide's Live workflow runs against docs_seed/tasks.json. The rest was not re-read."
+  details: "Names the two new paragraphs."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:55.679867Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement row against notify_refinement and its caller in run_end_events.py. The rest was not re-read."
+  details: "Names the control worker as a sender of the subject."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:57.116577Z"
+  kind: reread
+  status: pass
+  method: "Read only decision 3 against RefinementSender and worker_identity in run_end_events.py. The rest was not re-read."
+  details: "The run-ended event carries no claim."
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1364-end-event"
+  at: "2026-12-23T06:15:58.567475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for refinement service, run-end, /end, workflows/{, workflow run, stripe_usage, stripe-usage, INITIAL_BACKOFF, 5 seconds, activity_counts and outbox. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route takes two more optional fields, the control worker gains one consumer, and Stripe's first wait of 5 seconds moves to a shared constant, unchanged."
