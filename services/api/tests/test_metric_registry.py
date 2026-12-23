@@ -539,6 +539,31 @@ def test_a_find_that_deletes_or_executes_stays_a_run(command):
     assert values["share_run"] == (1.0, True)
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        'cat "' + "a" * 200_000,
+        'cat "' + r"\a" * 100_000,
+        "cat <" + "a" * 200_000 + "$(",
+        "sed -n '/" + "a" * 200_000 + "' a.py",
+    ],
+    ids=["open quote", "escapes in quotes", "input file", "sed address"],
+)
+def test_a_long_shell_word_keeps_no_backtracking_state(line):
+    """Reading a line needs memory for a few copies of it, not for each character."""
+    import tracemalloc
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    shell_class("cat a.py")
+    tracemalloc.start()
+    try:
+        assert shell_class(line) is None
+        assert tracemalloc.get_traced_memory()[1] < 8 * len(line)
+    finally:
+        tracemalloc.stop()
+
+
 def test_a_long_digit_run_classifies_in_linear_time():
     """A model-written command of 40,000 characters must not backtrack quadratically."""
     import time
@@ -552,6 +577,18 @@ def test_a_long_digit_run_classifies_in_linear_time():
     for before in ("", "1", "1p;"):
         shell_class(f"sed -n '{before}" + " " * 40_000 + "x' a.py")
     assert time.perf_counter() - started < 0.5
+
+
+def test_a_word_of_many_pieces_is_joined_once():
+    """1.28 MB of escapes took 3.6 s when each piece copied the word so far."""
+    import time
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = "cat " + r"\a" * 640_000
+    started = time.perf_counter()
+    assert shell_class(line) == "read"
+    assert time.perf_counter() - started < 1.5
 
 
 @pytest.mark.parametrize(
@@ -738,13 +775,14 @@ def test_a_backslash_that_hides_a_command_stays_a_run(hidden):
         "env -S 'rm x' cat",
         "cat a.py; env -S 'rm x'",
         "cat run.sh | sudo -s",
-        "time -o out cat a.py",
-        "time -vo out cat a.py",
         "env -i -S 'rm x' cat",
         "env --split-string='rm x' cat",
+        "env -S 'A=1 rm x' cat",
+        "env -S 'rm;x' cat",
         "cat a.py\r#; rm x",
         "find . ';' cat -delete",
         "sed -n 1p ';' cat -i",
+        'for f; do cat "$f"; done junk',
         "fd -xrm foo",
         "fd -Hx rm",
         "cat a.py | less -olog",
@@ -762,6 +800,30 @@ def test_a_write_the_line_hides_stays_a_run(command):
 
 
 @pytest.mark.parametrize(
+    "command",
+    [
+        # GNU sed runs `w out` here: with POSIXLY_CORRECT, options end at the script.
+        "POSIXLY_CORRECT=1 sed -n 'w out' -e 1p a.py",
+        "sed -n q a.py",
+        "sed -n = a.py",
+        "sed -n '1p;=' a.py",
+        "sed -n -- 1p a.py",
+        "sed -n 1p -- a.py",
+        "sed -ne 1p a.py",
+        "sed -n -e 1p a.py",
+        "sed -n --expression=1p a.py",
+        "sed -E -n 1p a.py",
+        "sed -n",
+    ],
+)
+def test_a_sed_outside_the_one_shape_read_stays_a_run(command):
+    """Only `sed -n SCRIPT [FILE...]` that prints lines is a read."""
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    assert shell_class(command) is None
+
+
+@pytest.mark.parametrize(
     ("command", "expected"),
     [
         ('for f in a b; do cat "$f"; done', "read"),
@@ -771,7 +833,12 @@ def test_a_write_the_line_hides_stays_a_run(command):
         ("cat a.py # don't rm it", "read"),
         ("cat a.py \\\n  b.py", "read"),
         ("(cd src && cat < a.py)", "read"),
-        ("sed -ne '1p;/a\\/b/,$p' a.py", "read"),
+        ("sed -n '1p;/a\\/b/,$p' a.py", "read"),
+        ("sed --quiet '5q;l' a.py", "read"),
+        ("sed --silent 1p a.py b.py", "read"),
+        ("env timeout --signal=TERM 5 cat a.py", "read"),
+        ("time -p cat a.py", "read"),
+        ("cat ''a.py", "read"),
         ("sed -n '1~2p\n5,+3p' a.py", "read"),
         ("sed -n ' 1 ! p ; $p; ' a.py", "read"),
         ("rg '#include' src", "search"),

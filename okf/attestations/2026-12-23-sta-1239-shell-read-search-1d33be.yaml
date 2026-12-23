@@ -26,3 +26,17 @@
   status: pass
   method: "Read lines 2028-2064 and 2074-2094 after editing the sed sentence, against _script_prints, _sed_prints_only, _runs_nothing and _writes in trace_tool_metrics.py. The rest of the note was not read."
   details: "A sed address holding a semicolon keeps the call a run."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T14:56:59.932934Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraphs, the skills bullet and the EXTRACTOR_VERSION 10 sentence after editing them, against command_words, _sed_prints_only, _WRITING_FLAGS, _runs_nothing, shell_class and reads_skill_file in trace_tool_metrics.py. The rest of the note was not read."
+  details: "Narrows sed to one spelling, drops the env and time flag rows, and says a lone sed -n still loads a skill."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T14:57:02.491274Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-behaviour-p line against that paragraph in docs_seed/analyze.json after its sed sentence changed. The rest of the note was not read."
+  details: "The guide now names the one sed spelling that counts as a read; the note's line needed no change."

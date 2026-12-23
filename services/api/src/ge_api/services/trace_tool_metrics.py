@@ -222,8 +222,10 @@ def command_line(value: Any) -> str | None:
     return None
 
 
-#: Words that open or close a compound command; no program runs in their own clause.
-_CLAUSE_WORDS = {"for", "case", "select", "done", "fi", "esac", "}"}
+#: Words that close a compound command, and all that open or close one; no program
+#: runs in their own clause.
+_CLOSING_WORDS = {"done", "fi", "esac", "}"}
+_CLAUSE_WORDS = {"for", "case", "select", *_CLOSING_WORDS}
 #: Words a program may follow in the same clause.
 _LEAD_WORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{"}
 _ASSIGNMENT = re.compile(r"\w+=")
@@ -329,47 +331,41 @@ def tool_usage(
     return dict(tools), dict(commands)
 
 
-#: Per reading or searching program or launcher, the flags that make it write files or
-#: run other commands; a short one counts in a bundle, up to a letter with a value.
+#: Per reading or searching program, the flags that make it write files or run other
+#: commands; a short one counts in a bundle, up to a letter with a value.
 _WRITING_FLAGS: dict[str, re.Pattern[str]] = {
     "find": re.compile(r"-(?:delete|exec(?:dir)?|ok(?:dir)?|fprint[0f]?|fls)"),
     "fd": re.compile(r"-[^-dtecjoES]*[xX].*|--exec(?:-batch)?(?:=.*)?", re.S),
     "less": re.compile(r"-[^-bhjkpPtTxyzD#\"]*[oO].*|--(?:log|LOG).*", re.S),
     "tree": re.compile(r"-[^-LPIHT]*o.*", re.S),
     "rg": re.compile(r"--pre(?:=.*)?", re.S),
-    "env": re.compile(r"-[^-uC]*S.*|--s.*", re.S),
-    "time": re.compile(r"-[^-f]*o.*|--o.*", re.S),
 }
 #: The pieces of a shell line this reader knows. Any other text (a substitution, a
 #: redirect into a file, a heredoc, a lone `&`, an open quote) matches none of them.
+#: Repeats are possessive (`++`), so a long word keeps no state to backtrack to.
 _SHELL_PIECE = re.compile(
     r"""
-    (?P<gap>[ \t]+
+    (?P<gap>[ \t]++
         # Output sent to /dev/null or another descriptor, which writes no file.
-        |(?:\d*|&)>>?[ \t]*(?:/dev/null|&[ \t]*\d+)(?![^ \t\n;&|)])
+        |(?:\d*+|&)>>?[ \t]*+(?:/dev/null|&[ \t]*+\d++)(?![^ \t\n;&|)])
         # Input read from a file.
-        |\d*<[ \t]*(?:[^ \t\n'"\\`$;&|<>()\#]|\$(?![('"])|'[^']*'
-            |"(?:[^"\\`$]|\\[^\n]|\$(?!\())*")+(?![^ \t\n;&|)]))
+        |\d*+<[ \t]*+(?:[^ \t\n'"\\`$;&|<>()\#]++|\$(?![('"])|'[^']*+'
+            |"(?:[^"\\`$]++|\\[^\n]|\$(?!\())*+")++(?![^ \t\n;&|)]))
     |(?P<end>&&|\|\|?|[;\n()])
     |(?P<joined_line>\\\n)
-    |'(?P<single>[^']*)'
-    |"(?P<double>(?:[^"\\`$]|\\[^\n]|\$(?!\())*)"
+    |'(?P<single>[^']*+)'
+    |"(?P<double>(?:[^"\\`$]++|\\[^\n]|\$(?!\())*+)"
     |\\(?P<escaped>[^\n])
-    |(?P<plain>[^ \t\n'"\\`$;&|<>()]+|\$(?![('"]))
+    |(?P<plain>[^ \t\n'"\\`$;&|<>()]++|\$(?![('"]))
     """,
     re.X,
 )
 #: One line or `/regex/` address of a sed command, and a command that only prints.
-#: `w`, `e`, `s` or any other command fails it, so the call stays a run.
-_SED_ADDRESS = r"(?:\d+(?:~\d+)?|\$|/(?:[^/\\\n]|\\[^\n])*/[IM]*)"
+#: `q` may stand beside one; `w`, `e`, `s`, `=` or any other keeps the call a run.
+_SED_ADDRESS = r"(?:\d++(?:~\d++)?|\$|/(?:[^/\\\n]++|\\[^\n])*+/[IM]*+)"
 _SED_PRINT = re.compile(
     rf"(?:{_SED_ADDRESS}(?:,[ \t]*(?:{_SED_ADDRESS}|[+~]\d+))?"
-    r"[ \t]*(?:![ \t]*)?)?[plq=]"
-)
-#: sed's options that neither edit nor write; after the short ones, `e` and its script.
-_SED_OPTIONS = re.compile(r"-([nErsuz]*)(?:e(.*))?", re.S)
-_SED_LONG_OPTIONS = frozenset(
-    ("--posix", "--regexp-extended", "--separate", "--unbuffered", "--null-data")
+    r"[ \t]*(?:![ \t]*)?)?([plq])"
 )
 
 
@@ -377,10 +373,11 @@ def command_words(line: str) -> list[list[str]] | None:
     """Each command's words with their quotes removed, read once from left to right;
     None when any of the line is text `_SHELL_PIECE` does not know."""
     commands: list[list[str]] = [[]]
-    word: str | None = None
+    # The open word's pieces, joined once at its end; `''` opens an empty word.
+    word: list[str] = []
     i = 0
     while i < len(line):
-        if word is None and line[i] == "#":
+        if not word and line[i] == "#":
             newline = line.find("\n", i)
             i = len(line) if newline < 0 else newline
             continue
@@ -389,55 +386,34 @@ def command_words(line: str) -> list[list[str]] | None:
             return None
         i, kind = piece.end(), piece.lastgroup
         if kind in ("gap", "end"):
-            if word is not None:
-                commands[-1].append(word)
-                word = None
+            if word:
+                commands[-1].append("".join(word))
+                word = []
             if kind == "end":
                 commands.append([])
         elif kind == "double":
-            word = (word or "") + re.sub(r'\\([$`"\\])', r"\1", piece["double"])
+            word.append(re.sub(r'\\([$`"\\])', r"\1", piece["double"]))
         elif kind is not None and kind != "joined_line":
-            word = (word or "") + piece[kind]
-    if word is not None:
-        commands[-1].append(word)
+            word.append(piece[kind])
+    if word:
+        commands[-1].append("".join(word))
     return [words for words in commands if words]
 
 
-def _script_prints(script: str) -> bool:
-    """Whether every command of a sed script prints. A `;` or newline always ends one,
-    so an address holding either fails and the call stays a run."""
-    commands = [part.strip(" \t") for part in re.split(r"[;\n]", script)]
-    return any(commands) and all(_SED_PRINT.fullmatch(c) for c in commands if c)
-
-
 def _sed_prints_only(arguments: list[str]) -> bool:
-    """`sed -n` whose script only prints, so it reads; one that can write does not."""
-    quiet = False
-    scripts: list[str] = []
-    operands: list[str] = []
-    rest = iter(arguments)
-    for word in rest:
-        if word == "--":
-            operands.extend(rest)
-        elif word in ("--quiet", "--silent"):
-            quiet = True
-        elif word in _SED_LONG_OPTIONS:
-            continue
-        elif word == "--expression":
-            scripts.append(next(rest, ""))
-        elif word.startswith("--expression="):
-            scripts.append(word.split("=", 1)[1])
-        elif word == "-" or not word.startswith("-"):
-            operands.append(word)
-        elif options := _SED_OPTIONS.fullmatch(word):
-            quiet = quiet or "n" in options[1]
-            if options[2] is not None:
-                scripts.append(options[2] or next(rest, ""))
-        else:
-            return False
-    # With no script option, sed takes its first operand as the script.
-    scripts = scripts or operands[:1]
-    return quiet and bool(scripts) and all(map(_script_prints, scripts))
+    """`sed -n SCRIPT [FILE...]` whose script only prints; any other spelling, or a
+    `;` or newline inside an address, keeps the call a run."""
+    if len(arguments) < 2 or arguments[0] not in ("-n", "--quiet", "--silent"):
+        return False
+    if any(word.startswith("-") for word in arguments[1:]):
+        return False
+    prints = False
+    for part in re.split(r"[;\n]", arguments[1]):
+        if command := part.strip(" \t"):
+            if (found := _SED_PRINT.fullmatch(command)) is None:
+                return False
+            prints = prints or found[1] in "pl"
+    return prints
 
 
 def _writes(program: str, arguments: list[str]) -> bool:
@@ -447,7 +423,9 @@ def _writes(program: str, arguments: list[str]) -> bool:
 
 
 def _runs_nothing(words: list[str]) -> bool:
-    """A loop or case header, a closing word, or bare assignments: no program runs."""
+    """A loop or case header, a closing word alone, or bare assignments."""
+    if words[0] in _CLOSING_WORDS:
+        return len(words) == 1
     if words[0] in _CLAUSE_WORDS:
         # `for f` with no list loops over the arguments, as `for f in "$@"` does.
         return words[2:3] in ([], ["in"])
@@ -469,7 +447,10 @@ def shell_class(line: str) -> str | None:
             continue
         program, at = found
         launch, arguments = words[:at], words[at + 1 :]
-        if _writes(program, arguments) or any(_writes(w, launch) for w in launch):
+        # `env -S 'rm x' cat` runs `rm`, so a quoted blank or separator stays a run.
+        if any(re.search(r"[\s;|&]", word) for word in launch):
+            return None
+        if _writes(program, arguments):
             return None
         if program == "sed" and _sed_prints_only(arguments):
             classes.add("read")
@@ -539,9 +520,20 @@ def reports_skills(harness: str | None) -> bool:
 
 
 def reads_skill_file(line: str) -> bool:
-    """A shell line that only prints file contents (cat, head, a print-only `sed -n`),
-    so a SKILL.md in it is loaded rather than listed, searched or written."""
-    return not _DISCARDED_STDOUT.search(line) and shell_class(line) == "read"
+    """A shell line that only prints file contents (cat, head, a `sed -n`), so a
+    SKILL.md in it is loaded rather than listed, searched or written."""
+    if _DISCARDED_STDOUT.search(line):
+        return False
+    if shell_class(line) == "read":
+        return True
+    # A lone `sed -n` in any other spelling still loads the file, unless it edits it.
+    commands = command_words(line) or []
+    return (
+        len(commands) == 1
+        and shell_program(line) == "sed"
+        and "-n" in commands[0]
+        and not any(w.startswith(("-i", "--in-place")) for w in commands[0])
+    )
 
 
 def reports_mcp_servers(harness: str | None, tools: Mapping[str, Any]) -> bool:
