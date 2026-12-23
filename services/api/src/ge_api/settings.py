@@ -202,8 +202,6 @@ class ApiSettings(BaseSettings):
     )
     #: The Slack app's signing secret; unset, `/plugin-events/slack` answers 404.
     slack_signing_secret: SecretStr | None = Field(default=None, exclude=True)
-    stripe_secret_key: SecretStr | None = Field(default=None, exclude=True)
-    stripe_webhook_secret: SecretStr | None = Field(default=None, exclude=True)
     web_origin: str = ""
     #: The GitHub App (`GE_API_GITHUB_APP_*`); repo sources are off when unset.
     github_app_id: int | None = None
@@ -253,9 +251,6 @@ class ApiSettings(BaseSettings):
     refinement_service_audience: str = ""
     #: The Ed25519 PEM key the app signs each call's claim with (`refinement_claim`).
     refinement_claim_private_key: SecretStr | None = Field(default=None, exclude=True)
-    #: The billing export table (`project.dataset.table`) a month close totals the
-    #: invoice from; empty refuses closes saying so.
-    billing_export_table: str = ""
     #: `GE_API_CATALOG_KEYS__ANTHROPIC`, `_OPENAI`, `_GOOGLE` (191): the
     #: operator's platform-wide enumeration keys, never a launch credential.
     catalog_keys: dict[CredentialProvider, SecretStr] = Field(

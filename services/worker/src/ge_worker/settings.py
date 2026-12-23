@@ -9,11 +9,10 @@ disagree the first time someone changed one.
 
 from __future__ import annotations
 
-from decimal import Decimal
 from functools import lru_cache
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -130,14 +129,6 @@ class WorkerSettings(BaseSettings):
     reconcile_interval_seconds: int = DEFAULT_RECONCILE_INTERVAL_SECONDS
     #: The main VM closes open attempts and owns the Cloud SQL usage views.
     usage_close_enabled: bool = False
-    #: The monthly charge in dollars an organization must exceed to send an alert.
-    spend_alert_usd: Decimal = Field(default=Decimal(100), gt=0, decimal_places=2)
-    #: The `ge-billing` job's export table, `project.dataset.table`; bills that project.
-    billing_export_table: str = ""
-    #: A bill line's usage day is reported as a jump at or above this many dollars...
-    cost_jump_floor_usd: Decimal = Field(default=Decimal(1), gt=0)
-    #: ...and this multiple of the line's own prior seven-day average.
-    cost_jump_multiple: Decimal = Field(default=Decimal(3), gt=0)
     #: CLI model listings run at once on the main VM, one per consumer lane (KTD3).
     cli_model_listing_concurrency: int = Field(default=2, ge=1, le=8)
     #: The Cloud Run job in-app plugins run in (`infra/control-plane`); with no project
@@ -171,9 +162,6 @@ class WorkerSettings(BaseSettings):
     #: The project whose pull subscriptions this deployment reads for plugin triggers
     #: (`<manifest subscription>-<deployment>`); unset, no trigger is consumed.
     plugin_trigger_project: str | None = None
-    #: Stripe Customers and Billing Meter Events write access for the control worker.
-    stripe_meter_secret_key: SecretStr = SecretStr("")
-    stripe_meter_event_name: str = ""
     #: One runner-build recovery hint per existing estate reconcile, never per build.
     build_events_recovery_topic: str | None = Field(
         default=None,
