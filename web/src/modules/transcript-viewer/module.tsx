@@ -261,6 +261,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   }, []);
 
   const tier = transcript.liveTier ? TIER_LABEL[transcript.liveTier] : null;
+  const gatewayCostLabel = formatWorkflowGatewayCost(transcript.gatewayCost);
   const failure = transcript.attemptFailure ?? null;
   const terminalError = transcript.terminalError ?? null;
 
@@ -374,35 +375,24 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             </span>
           ) : null;
         })}
-        {(() => {
-          const gatewayCostLabel = formatWorkflowGatewayCost(transcript.gatewayCost);
-          if (gatewayCostLabel !== null) {
-            return (
-              <>
-                <Sep />
-                <span>{gatewayCostLabel}</span>
-              </>
-            );
-          }
-          if (
-            transcript.costUsd !== null ||
-            transcript.retainedMetrics ||
-            !transcript.hideMissingCost
-          ) {
-            return (
-              <>
-                <Sep />
-                <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}</span>
-                {transcript.costMeasurementSource ? (
-                  <span className="text-faint">
-                    {COST_SOURCE_LABEL[transcript.costMeasurementSource]}
-                  </span>
-                ) : null}
-              </>
-            );
-          }
-          return null;
-        })()}
+        {gatewayCostLabel !== null ? (
+          <>
+            <Sep />
+            <span>{gatewayCostLabel}</span>
+          </>
+        ) : transcript.costUsd !== null ||
+        transcript.retainedMetrics ||
+        !transcript.hideMissingCost ? (
+          <>
+            <Sep />
+            <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}</span>
+            {transcript.costMeasurementSource ? (
+              <span className="text-faint">
+                {COST_SOURCE_LABEL[transcript.costMeasurementSource]}
+              </span>
+            ) : null}
+          </>
+        ) : null}
       </div>
 
       {failure || terminalError ? (

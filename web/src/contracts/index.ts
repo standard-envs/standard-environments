@@ -1300,8 +1300,6 @@ export interface TrialSummary {
   readonly status: TrialStatus;
   readonly score: number | null;
   readonly retainedMetrics?: RetainedMetrics | null;
-  /** Owner-only gateway cost for a live workflow session, when matched. */
-  readonly gatewayCost?: GatewayCostSummary | null;
   /** Recorded agent model cost; null when unreported. */
   readonly costUsd: number | null;
   /** Null while the trial is queued — never an empty string, which parses
