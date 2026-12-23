@@ -31,8 +31,12 @@ In the transaction that writes those totals, insert a `compute_spend_alerts`
 row keyed by billing month, organization and threshold in cents. PostgreSQL
 returns only new rows. After commit the worker logs one warning for each row.
 Cloud Monitoring counts the warnings by those three keys and emails the
-existing “GE dev alerts” channel when an incident opens. A crash between
-commit and logging can lose the email. The row still prevents a repeat.
+existing “GE dev alerts” channel when an incident opens. It matches the
+warning's text and level, not the module that logged it, because a build can
+register its own rebuild. Until 2026-12-23 the filter named this repository's
+module, which production no longer ran, so a crossing would have sent no email.
+A crash between commit and logging can lose the email. The row still prevents a
+repeat.
 
 The Cloud SQL usage consumer runs on the control worker with
 `GE_WORKER_USAGE_CLOSE_ENABLED`. A local control worker using shared Cloud SQL
