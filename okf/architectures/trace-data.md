@@ -276,10 +276,9 @@ ends the run, a resume or `--continue` reopens it, and Pi has no built-in
 sub-agent event. Pi uses the same turn rule: `carried.turns` holds the prompt times
 as of the last consumed byte, and `carried.unopened` marks a log read from its
 start with no prompt yet. A user message opens a turn at its `message.timestamp`
-when present, else its record time; without a usable time it opens none, so its
-reply stays private after a switch unless an earlier prompt shares its interval.
-A queued prompt or reply whose `message.timestamp` and outer record sit in
-different periods is skipped with its turn. Pi usage is
+when present, else its record time; with switch history a record with no usable time
+is never sent. A queued prompt or reply whose `message.timestamp` and outer record
+sit in different periods is skipped with its turn. Pi usage is
 sent in the metric names the server prices, with reasoning tokens under
 `extra.reasoning_tokens` (already inside `output`), the one-hour cache-write
 subset under `extra.cache_creation`, and positive finite `usage.cost.total`
@@ -503,11 +502,9 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
 
 - The worker checks lead and child timestamps against the project's off periods,
   including the start and excluding the end. Undated lines follow the previous
-  dated line across reads. Leading undated lines take the first date's interval in
-  Claude Code and Pi, where the turn rule below judges them like dated ones, and
-  are not sent in Codex. With switch history and no date yet, the uploader waits.
-  After a history reset, in a log it had read from, it treats undated lines as
-  private until a new timestamp establishes their interval.
+  dated line across reads for the saved position. With switch history, a record
+  with no usable time is never sent in Claude Code, Codex or Pi; without switch
+  history nothing changes. With switch history and no date yet, the uploader waits.
 - Once tracing is off at any point of a Claude Code, Codex or Pi turn, nothing more
   of that turn is sent, sub-agents included, until the next prompt. The saved session's
   `carried.turns` holds the time of the first prompt in each interval between
@@ -529,8 +526,6 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   The Codex version comes from `session_meta`, read whenever tracing was on. A Claude Code fork's log opens with a
   copy of its parent's call, so that call and the task on its result's line are not
   sent there; the parent's own call holds the task.
-  A prompt with no usable time opens no turn: with switch history, its reply is held
-  back unless an earlier prompt shares its interval.
   A person's text line opens a Claude Code turn. Tool results, `isMeta` lines,
   compaction summaries, interrupt markers, local commands, command output and lines
   with `promptSource: system` do not. A prompt queued before tracing came back

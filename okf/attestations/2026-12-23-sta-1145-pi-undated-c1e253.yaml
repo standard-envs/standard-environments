@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read trace-data.md lines 264-292 and 500-565 after resolving the rebase conflict against origin/main 9e4531ad6, and checked the Pi reader code and tests. The rest of the note was not read again."
   details: "Pi uses the shared carried.turns/unopened and turn rule; an unknown start is null, undated prompts stay private after a switch, and carried.turns is saved as of the last consumed byte."
+- note: "okf/architectures/trace-data.md"
+  by: "agent10/sta-1145-pi-undated"
+  at: "2026-12-23T04:53:34.687561Z"
+  kind: reread
+  status: pass
+  method: "Re-read trace-data.md lines 270-288 and 500-535 after the review-round undated-record rule change, checked against the three readers and tests. The rest of the note was not read again."
+  details: "One rule for Claude Code, Codex and Pi: with switch history an undated record is never sent; saved position still follows the previous dated line; without switches nothing changes."

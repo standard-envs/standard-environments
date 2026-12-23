@@ -26,6 +26,7 @@ class _Line:
     stop: int
     interval: int | None
     dropped: bool = False
+    dated: bool = True
     turns: list[str | None] | None = None
     unopened: bool = False
 
@@ -84,12 +85,12 @@ def _lines(
     for event, start, stop in parsed:
         instant = _instant(event.get("timestamp"))
         dropped = cutoff is not None and instant is not None and instant < cutoff
-        interval = previous
+        interval, at = previous, None
         if not dropped:
-            dated = periods.interval(event.get("timestamp"))
-            if dated is not None:
-                interval = previous = dated
-        lines.append(_Line(event, start, stop, interval, dropped))
+            at = periods.interval(event.get("timestamp"))
+            if at is not None:
+                interval = previous = at
+        lines.append(_Line(event, start, stop, interval, dropped, at is not None))
     if not periods.boundaries:
         return lines, cutoff
     first = next(
@@ -148,7 +149,9 @@ def _reply_intervals(
     lines: list[_Line],
 ) -> list[int | None]:
     """Intervals bound to one reply: its turn, start, and lines."""
-    intervals: list[int | None] = [line.interval for line in lines]
+    intervals: list[int | None] = [
+        line.interval if line.dated else None for line in lines
+    ]
     if start_interval is not None:
         intervals.insert(0, start_interval)
     if turn_interval is not None:

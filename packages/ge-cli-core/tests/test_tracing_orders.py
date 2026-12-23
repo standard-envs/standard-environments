@@ -107,12 +107,12 @@ def _sent(
 
 
 def _allowed(order: tuple[str, ...], opens: tuple[str, ...]) -> list[str]:
-    """What may be sent, undated prompts aside. *opens* is what starts a log's first
-    turn when no prompt has."""
+    """What may be sent: nothing undated once there is a switch. *opens* starts
+    a log's first turn when no prompt has."""
     period, began, answers = 0, None, None
     names = []
     for at, event in enumerate(order):
-        shown = period % 2 == 0
+        shown = period % 2 == 0 and event != "undated"
         if event == "switch":
             period += 1
         elif event == "lose":
@@ -130,7 +130,7 @@ def _allowed(order: tuple[str, ...], opens: tuple[str, ...]) -> list[str]:
                 shown = shown and answers == period
         if event not in ("switch", "lose") and (shown or "switch" not in order):
             names.append(f"{event}{at}")
-    return [name for name in names if "undated" not in name]
+    return names
 
 
 @pytest.mark.parametrize(
@@ -161,7 +161,6 @@ def test_every_order_sends_only_work_known_to_be_public(
         parts = [part for part in parts if part]
         split = _sent(project, parts, switches)
         whole = _sent(project, [[b"".join(part)] for part in parts], switches)
-        named = [name for name in split if "undated" not in name]
-        if split != whole or named != _allowed(order, opens):
+        if split != whole or split != _allowed(order, opens):
             wrong.append((order, whole, split, _allowed(order, opens)))
     assert wrong == []

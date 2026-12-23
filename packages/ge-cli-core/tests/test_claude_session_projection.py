@@ -758,12 +758,13 @@ def test_a_public_fork_sends_its_reply_and_its_parent_the_task() -> None:
     assert _shown(lines, subagent=True, carried=known) == whole
 
 
-def test_a_line_before_the_first_date_follows_the_turns_already_known() -> None:
-    """It takes the first date's interval, and no looser rule than a dated line."""
+def test_a_line_before_the_first_date_stays_private_once_switches_exist() -> None:
+    """An undated line takes no interval of its own; a dated reply still follows
+    the turns already known."""
     line = _line("user", {"content": "ask"}, timestamp=None)
     notice = _line("user", {"content": NOTICE}, timestamp=None)
     dated = [line, notice, _reply("work", 5)]
-    for turns, expected in (([], []), ([3], []), ([4], ["ask", NOTICE, "work"])):
+    for turns, expected in (([], []), ([3], []), ([4], ["work"])):
         carried = _times({"turns": turns})
         assert _shown(dated, 2, 4, carried=carried) == expected
 

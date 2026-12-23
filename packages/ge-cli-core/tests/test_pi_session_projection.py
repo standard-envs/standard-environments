@@ -232,6 +232,47 @@ def _undated_user(text: str) -> bytes:
     )
 
 
+def _undated_assistant(
+    text: str = "", *, calls: list[tuple[str, str, dict[str, Any]]] | None = None
+) -> bytes:
+    """An assistant message record with no timestamp anywhere."""
+    blocks: list[dict[str, Any]] = []
+    if text:
+        blocks.append({"type": "text", "text": text})
+    for call_id, name, arguments in calls or []:
+        blocks.append(
+            {"type": "toolCall", "id": call_id, "name": name, "arguments": arguments}
+        )
+    return _line(
+        {
+            "type": "message",
+            "message": {
+                "role": "assistant",
+                "content": blocks,
+                "model": "made-up-model",
+                "stopReason": "toolUse" if calls else "stop",
+                "usage": dict(USAGE),
+            },
+        }
+    )
+
+
+def _undated_result(call_id: str, text: str) -> bytes:
+    """A tool result message record with no timestamp anywhere."""
+    return _line(
+        {
+            "type": "message",
+            "message": {
+                "role": "toolResult",
+                "toolCallId": call_id,
+                "toolName": "bash",
+                "content": [{"type": "text", "text": text}],
+                "isError": False,
+            },
+        }
+    )
+
+
 def _at_every_split(data: bytes, periods: TracingPeriods) -> list[dict[str, Any]]:
     """The whole steps, with every byte split and line-by-line read checked."""
     whole = project_pi_session(data, periods=periods, force=True).steps
@@ -1054,15 +1095,15 @@ def test_undated_prompt_stays_private_after_a_switch_at_every_split() -> None:
     assert [step["message"] for step in steps] == []
 
 
-def test_public_prompt_then_undated_prompt_matches_every_split() -> None:
-    """After a public prompt at 1, every split matches the whole read's steps."""
+def test_undated_prompt_after_public_prompt_stays_private_at_every_split() -> None:
+    """After a public prompt, an undated prompt and reply send nothing at any split."""
     periods = TracingPeriods((EPOCH + 2, EPOCH + 4))
     log = Log().header(second=0).user("public", second=1)
     log.data += _undated_user("undated")
     log.assistant("reply", second=5)
 
     steps = _at_every_split(log.data, periods)
-    assert [step["message"] for step in steps] == ["public", "undated"]
+    assert [step["message"] for step in steps] == ["public"]
 
 
 def test_undated_prompt_without_an_earlier_turn_stays_private_after_a_switch() -> None:
@@ -1247,3 +1288,34 @@ def test_old_checkpoint_with_undated_first_prompt_sends_only_later_work(
         ("user", "later"),
         ("agent", "later answer"),
     ]
+
+
+def test_undated_prompt_and_reply_after_reading_a_visible_turn_stay_private() -> None:
+    """A visible turn read before off does not cover a later undated prompt or reply."""
+    log = Log().header(second=0).user("visible", second=1)
+    log.assistant("answer", second=2)
+    early = project_pi_session(log.data, force=True)
+    assert _messages(early) == ["visible", "answer"]
+    log.data += _undated_user("late") + _undated_assistant("late reply")
+    periods = TracingPeriods((EPOCH + 3,))
+    second = project_pi_session(
+        log.data[early.consumed :],
+        next_step_id=early.next_step_id,
+        periods=periods,
+        previous=early.interval,
+        carried=early.carried,
+        force=True,
+    )
+    assert _messages(second) == []
+    steps = _at_every_split(log.data, periods)
+    assert [step["message"] for step in steps] == ["visible", "answer"]
+
+
+def test_undated_tool_result_after_off_stays_private_at_every_split() -> None:
+    """An undated tool result after off drops its pending tool call at every split."""
+    periods = TracingPeriods((EPOCH + 3,))
+    log = Log().header(second=0).user("visible", second=1)
+    log.assistant("calling", second=2, calls=[("c1", "bash", {"cmd": "ls"})])
+    log.data += _undated_result("c1", "secret")
+    steps = _at_every_split(log.data, periods)
+    assert [step["message"] for step in steps] == ["visible"]
