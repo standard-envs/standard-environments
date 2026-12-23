@@ -880,7 +880,7 @@ def test_a_cancel_while_tracing_is_off_marks_nothing() -> None:
 
 
 def test_a_cancel_after_a_finished_tool_marks_nothing() -> None:
-    """The line names the next reply, so the first stays unmarked however it was sent."""
+    """The line names the next reply, so the first is unmarked however it was sent."""
     sent, line = PROMPT + CALL + RESULT, _interrupt(interruptedMessageId="msg-2")
     held = _whole(sent + line).steps
     early = project_claude_session(sent, batches=[["toolu-1"]])
