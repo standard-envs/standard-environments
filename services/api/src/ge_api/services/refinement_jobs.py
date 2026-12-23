@@ -68,6 +68,9 @@ class RefinementJobMissing(LookupError):
 #: life every job's gateway key already has.
 JOB_ACCESS = timedelta(days=VIRTUAL_KEY_DAYS)
 
+#: What a token is minted for: to read, to write, or to read and list pull requests.
+TokenAccess = Literal["read", "write", "pulls"]
+
 #: What the owner deleted while a round was being started, by the foreign key it broke.
 _GONE = {
     "fk_refinement_rounds_source_id": (
@@ -554,7 +557,7 @@ async def _fresh_token(
     github: GithubApp,
     asked_for: str,
     look: Callable[[], Awaitable[_MadeFor]],
-    access: Literal["read", "write", "pulls"],
+    access: TokenAccess,
     caller_left: Callable[[], bool],
 ) -> RepositoryToken:
     """A new token made from what *look* finds, given out only when it finds the same
@@ -633,8 +636,17 @@ async def _reading(source: RepoSource, github: GithubApp) -> tuple[str, Reposito
         raise RefinementRefused(exc.status, str(exc)) from exc
 
 
+async def _pulls_token(source: RepoSource, github: GithubApp) -> str:
+    """A token that also lists *source*'s pull requests; `disconnected` when GitHub
+    no longer gives one for it."""
+    try:
+        return await github.pulls_token(source.installation_id, source.github_repo_id)
+    except (GithubInstallationGone, GithubRepositoryUnavailable) as exc:
+        raise RefinementRefused("disconnected", str(exc)) from exc
+
+
 async def _token(
-    source: RepoSource, github: GithubApp, access: Literal["read", "write", "pulls"]
+    source: RepoSource, github: GithubApp, access: TokenAccess
 ) -> RepositoryToken:
     """A new token for *source*, minted for *access* and nothing more."""
     try:
@@ -644,18 +656,12 @@ async def _token(
         else:
             token, repository = await _reading(source, github)
             if access == "pulls":
-                # The owner's access was checked on the plain token, which now ends.
+                # The plain token checked the owner's access and ends with this call.
                 # Review, shown invalid: the ticket asks for a named refusal without
                 # the permission, and ADR-0092 sets this order of the two tokens.
-                token = await github.pulls_token(
-                    source.installation_id, source.github_repo_id
-                )
+                token = await _pulls_token(source, github)
     except SourceUnavailable as exc:
         raise RefinementRefused(exc.status, str(exc)) from exc
-    # Only `pulls_token` can reach this: the read and write checks above already turn
-    # these two into their own refusals.
-    except (GithubInstallationGone, GithubRepositoryUnavailable) as exc:
-        raise RefinementRefused("disconnected", str(exc)) from exc
     except GithubPermissionsNotApproved as exc:
         raise RefinementRefused("permissions_not_approved", str(exc)) from exc
     return RepositoryToken(
