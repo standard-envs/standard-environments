@@ -658,11 +658,11 @@ snapshot it was found outside of.
 
 In run setup, the benchmark launcher, external plugin cards and the team planner's seat
 messages, `useDelistedTargetConfirmation` confirms an absent-but-selected pick with one exact
-live lookup per id per roster refresh, deduped, with a lookup in flight shared by every card
-and seat of one viewer asking for that id, never between viewers (2026-12-23), and never blocking
-on a failed lookup or on one whose catalog came back `stale` or `unavailable` (2026-10-07: only a
-fresh catalog can say a model is gone). A native pick uses the selected credential's provider and
-catalog: OpenRouter search cannot delist an xAI sign-in's model because the harness
+live lookup per id per roster refresh, deduped, and never blocking on a failed lookup or on one
+whose catalog came back `stale` or `unavailable` (2026-10-07: only a fresh catalog can say a
+model is gone). An answer counts for the roster and viewer it was asked for, also when the
+targets changed while it was out (2026-12-23). A native pick uses the selected credential's
+provider and catalog: OpenRouter search cannot delist an xAI sign-in's model because the harness
 also has an OpenRouter route (2026-11-15). Once that
 lookup comes back with no match, the pick is refused with `"no longer
 offered"` instead of staying silently current until the provider itself

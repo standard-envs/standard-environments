@@ -748,36 +748,26 @@ describe("useDelistedTargetConfirmation", () => {
     expect(runTargetRefusal(roster, chosen, result.current)).toBeNull();
   });
 
-  it("shares one upstream lookup between hooks judging the same pick at once", async () => {
-    const search = vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
-      items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh",
-    });
-
-    const { result } = renderHook(() => [
-      useDelistedTargetConfirmation("dev-user", roster, chosen),
-      useDelistedTargetConfirmation("dev-user", roster, chosen),
-    ]);
-
-    await waitFor(() => expect(result.current.map((delisted) => delisted.size)).toEqual([1, 1]));
-    expect(search).toHaveBeenCalledTimes(1);
-    // Only a lookup in flight is shared: a later card asks upstream again.
-    const later = renderHook(() => useDelistedTargetConfirmation("dev-user", roster, chosen));
-    await waitFor(() => expect(later.result.current.size).toBe(1));
-    expect(search).toHaveBeenCalledTimes(2);
-  });
-
-  it("sends a second viewer's lookup itself while the first viewer's is still open", async () => {
+  it.each([
+    ["a refreshed roster", { viewer: "viewer-a", rows: [...roster] }],
+    ["another viewer", { viewer: "viewer-b", rows: roster }],
+  ])("asks again for %s while the last lookup is still open", async (_, next) => {
     const empty = { items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh" as const };
     const open: ((answer: typeof empty) => void)[] = [];
     const search = vi.spyOn(client, "fetchOpenRouterModelSearch").mockImplementation(
       () => new Promise((resolve) => open.push(resolve)),
     );
+    const view = renderHook(({ viewer, rows }) => useDelistedTargetConfirmation(viewer, rows, chosen), {
+      initialProps: { viewer: "viewer-a", rows: roster },
+    });
 
-    renderHook(() => useDelistedTargetConfirmation("viewer-a", roster, chosen));
-    renderHook(() => useDelistedTargetConfirmation("viewer-b", roster, chosen));
-
+    view.rerender(next);
     expect(search).toHaveBeenCalledTimes(2);
-    await act(async () => open.forEach((answer) => answer(empty)));
+    // The earlier answer is dropped; the new lookup's own decides.
+    await act(async () => open[0](empty));
+    expect(view.result.current.size).toBe(0);
+    await act(async () => open[1](empty));
+    expect(view.result.current.size).toBe(1);
   });
 });
 

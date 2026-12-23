@@ -16,36 +16,6 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because the Custom benchmarks guide gained sentences in its team paragraph. Searched the note for team, custom-benchmarks and preview and read its Custom benchmarks coverage sentence, which still names the trial preview; the rest was not read."
-- note: "okf/architectures/campaigns.md"
-  by: "claude/team-preview-lacks"
-  at: "2026-12-23T14:23:37.155113Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named only because run-submission.md, which this note depends on, changed one sentence on the delisted-model lookup (team planner added, lookups in flight shared). Searched this note for delist, useDelistedTargetConfirmation, useTargetPick, no longer offered, team planner and team preview: no match. The note was not read."
-- note: "okf/architectures/human-review-artifacts.md"
-  by: "claude/team-preview-lacks"
-  at: "2026-12-23T14:23:37.155113Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named only because run-submission.md, which this note depends on, changed one sentence on the delisted-model lookup (team planner added, lookups in flight shared). Searched this note for delist, useDelistedTargetConfirmation, useTargetPick, no longer offered, team planner and team preview: no match. The note was not read."
-- note: "okf/architectures/task-qa.md"
-  by: "claude/team-preview-lacks"
-  at: "2026-12-23T14:23:37.155113Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named only because run-submission.md, which this note depends on, changed one sentence on the delisted-model lookup (team planner added, lookups in flight shared). Searched this note for delist, useDelistedTargetConfirmation, useTargetPick, no longer offered, team planner and team preview: no match. The note was not read."
-- note: "okf/architectures/temporal-orchestration.md"
-  by: "claude/team-preview-lacks"
-  at: "2026-12-23T14:23:37.155113Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named only because run-submission.md, which this note depends on, changed one sentence on the delisted-model lookup (team planner added, lookups in flight shared). Searched this note for delist, useDelistedTargetConfirmation, useTargetPick, no longer offered, team planner and team preview: no match. The note was not read."
-- note: "okf/runbooks/worker-loop.md"
-  by: "claude/team-preview-lacks"
-  at: "2026-12-23T14:23:37.155113Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named only because run-submission.md, which this note depends on, changed one sentence on the delisted-model lookup (team planner added, lookups in flight shared). Searched this note for delist, useDelistedTargetConfirmation, useTargetPick, no longer offered, team planner and team preview: no match. The note was not read."
 - note: "okf/adrs/adr-0063-team-evaluations.md"
   by: "claude/team-preview-lacks"
   at: "2026-12-23T18:44:00.440820Z"
@@ -53,3 +23,33 @@
   status: pass
   method: "Read the whole note. Checked its seat-message sentences against team-planner.tsx (NO_KEY_LISTS, SeatRefusal, the seat row, the preview line, useLiveSubjects, the Preview trials button), team-launch.tsx (the Submit button), agent_catalog_reads.py (the 200-model page, OpenRouter only), team_submission.py (_team_credential, _seat_binding) and provider_support.py (_team_catalog_model), and ran a temporary unit test of useTargetPick with and without the live key list. Its other sentences were not checked against code."
   details: "The web planner shows Run setup's rules' refusal of a seat's harness pick, judged from the roster row alone, so Run setup can refuse more; a cut list is never called missing (TEAM-PREVIEW-LACKS)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-preview-lacks"
+  at: "2026-12-23T21:08:26.734274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, which this note depends on, changed its delisted-model lookup sentence (team planner added; an answer is kept when the targets change). Searched this note for delist, useDelistedTargetConfirmation, useTargetPick, no longer offered, team planner and team preview: no match. The note was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-preview-lacks"
+  at: "2026-12-23T21:08:26.734274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, which this note depends on, changed its delisted-model lookup sentence (team planner added; an answer is kept when the targets change). Searched this note for delist, useDelistedTargetConfirmation, useTargetPick, no longer offered, team planner and team preview: no match. The note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-preview-lacks"
+  at: "2026-12-23T21:08:26.734274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, which this note depends on, changed its delisted-model lookup sentence (team planner added; an answer is kept when the targets change). Searched this note for delist, useDelistedTargetConfirmation, useTargetPick, no longer offered, team planner and team preview: no match. The note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-preview-lacks"
+  at: "2026-12-23T21:08:26.734274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, which this note depends on, changed its delisted-model lookup sentence (team planner added; an answer is kept when the targets change). Searched this note for delist, useDelistedTargetConfirmation, useTargetPick, no longer offered, team planner and team preview: no match. The note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-preview-lacks"
+  at: "2026-12-23T21:08:26.734274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, which this note depends on, changed its delisted-model lookup sentence (team planner added; an answer is kept when the targets change). Searched this note for delist, useDelistedTargetConfirmation, useTargetPick, no longer offered, team planner and team preview: no match. The note was not read."

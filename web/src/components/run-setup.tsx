@@ -518,18 +518,6 @@ export function runTargetRefusal(
   return null;
 }
 
-/** Upstream lookups in flight, by viewer and model id: the search reads that viewer's own catalog. */
-const upstreamLookups = new Map<string, ReturnType<typeof fetchOpenRouterModelSearch>>();
-
-/** The viewer's lookup in flight for `id`, so every card and team seat judging it shares one request. */
-function lookUpUpstream(viewer: string, id: string) {
-  const key = JSON.stringify([viewer, id]);
-  const lookup = upstreamLookups.get(key)
-    ?? fetchOpenRouterModelSearch({ q: id, limit: 1 }).finally(() => upstreamLookups.delete(key));
-  upstreamLookups.set(key, lookup);
-  return lookup;
-}
-
 /** Confirms an absent pick still exists upstream, one live lookup per id
  *  per roster refresh (Codex thread PRRT_kwDOT8sw5c6fmk6r); never blocks. */
 export function useDelistedTargetConfirmation(
@@ -545,10 +533,10 @@ export function useDelistedTargetConfirmation(
     // A roster refresh invalidates prior dedupe: a delisted model can come
     // back, and a fresh one can vanish.
     checkedRef.current = new Set();
-  }, [roster]);
+  }, [devUserId, roster]);
 
   useEffect(() => {
-    let cancelled = false;
+    const checked = checkedRef.current;
     for (const target of chosenTargets) {
       if (!target.providerModelId) continue;
       const rosterAgent = cardRow(roster, target);
@@ -573,11 +561,15 @@ export function useDelistedTargetConfirmation(
         );
       if (!pastGatewayPage && !pastNativePage) continue;
       const key = delistedTargetKey(target.harness, target.providerModelId);
-      if (checkedRef.current.has(key)) continue;
-      checkedRef.current.add(key);
-      lookUpUpstream(devUserId, target.providerModelId)
+      if (checked.has(key)) continue;
+      checked.add(key);
+      fetchOpenRouterModelSearch({
+        q: target.providerModelId,
+        limit: 1,
+      })
         .then((result) => {
-          if (cancelled) return;
+          // An answer holds for the roster it was asked of, whatever the targets are by now.
+          if (checkedRef.current !== checked) return;
           // Only a fresh catalog can say a model is gone; a stale or unavailable
           // one proves nothing, like a network failure.
           if (result.freshness === "unavailable" || result.freshness === "stale") return;
@@ -597,9 +589,6 @@ export function useDelistedTargetConfirmation(
           // Network failure proves nothing -- keep the permissive default.
         });
     }
-    return () => {
-      cancelled = true;
-    };
   }, [devUserId, roster, chosenTargets]);
 
   return confirmedDelisted;

@@ -2,9 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { openRouterAgent } from "./agent-selector.test-support";
+import { model, openRouterAgent } from "./agent-selector.test-support";
 import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { TeamSetup } from "./team-planner";
+import * as client from "@/data/client";
 import * as runGroups from "@/data/run-groups-client";
 import { SelectionRun } from "@/app/(app)/tasks/selection-run";
 import { ownTask } from "@/app/(app)/tasks/page.test-support";
@@ -59,6 +60,7 @@ vi.mock("./agent-selector", () => ({
   AgentSelector: ({ onTargetsChange }: { onTargetsChange: (value: object[]) => void }) => <>
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick alternate</button>
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/other", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick listed</button>
+    <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key }])}>Pick native</button>
   </>,
 }));
 
@@ -68,10 +70,10 @@ const task = { id: "first", title: "Alpha", version: 2, tags: ["team-harness"] }
 const second = { ...task, id: "second", title: "Beta" };
 
 /** Capture every request, including any accidental job submission. */
-function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: QueryClient) {
+function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: QueryClient, team = members) {
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   const fetch = vi.fn<(path: string, opts: RequestInit) => Promise<Response>>(async () => {
-    const entry = { members, lineups: "1", trials: "1", experiment: "authored = true",
+    const entry = { members: team, lineups: "1", trials: "1", experiment: "authored = true",
       compute: { machine_type: "e2-standard-16", vcpus: 16, memory_mib: 65536, peak_vms: 2, peak_vcpus: 32, peak_memory_mib: 131072 },
       pricing: { priced_seats: 1, unpriced_seats: 2, seats: [
         { name: "lead", model: "gpt", input_usd_per_million: "2", output_usd_per_million: "8" },
@@ -180,6 +182,28 @@ it("reads the roster once for every picked seat of every version", async () => {
   const preview = await screen.findByRole("region", { name: "Trial preview" });
   expect(within(preview).getAllByText(lacks)).toHaveLength(12);
   expect(rosterReads.size).toBe(1);
+});
+
+it("sends one lookup for six seats on one pick, and keeps its answer through their edits", async () => {
+  const answers: ((none: Awaited<ReturnType<typeof client.fetchOpenRouterModelSearch>>) => void)[] = [];
+  const search = vi.spyOn(client, "fetchOpenRouterModelSearch").mockImplementation(
+    () => new Promise((resolve) => answers.push(resolve)),
+  );
+  picker.rows = new Map([["other", openRouterAgent("other", [model("vendor/other")], key)]]);
+  const seats = Array.from({ length: 6 }, (_, n) => ({ ...member, name: `seat-${n}` }));
+  setup([task], undefined, undefined, seats);
+  for (const { name } of seats) {
+    fireEvent.click(await screen.findByLabelText(`Configure ${name}`));
+    vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openrouter", kind: "api_key" }];
+    fireEvent.click(screen.getByText("Pick native"));
+  }
+  expect(search).toHaveBeenCalledTimes(1);
+  await act(async () => answers.forEach((answer) =>
+    answer({ items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh" })));
+  for (const { name } of seats) {
+    expect(screen.getByLabelText(`Configure ${name}`)).toHaveTextContent("no longer offered");
+  }
+  expect(search).toHaveBeenCalledTimes(1);
 });
 
 it("gives each seat its own refusal from the shared roster", async () => {
