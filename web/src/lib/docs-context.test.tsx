@@ -691,7 +691,7 @@ it("keeps writing history after a campaign grid drag, which starts no navigation
   expect(window.location.pathname + window.location.search).toBe("/campaigns/c1");
 });
 
-/** Filter the page the way Compute usage's drill-down does: the whole query, docs included, goes to router.replace. */
+/** Filter the page the way a drill-down does: the whole query, docs included, goes to router.replace. */
 function DrillWorkspace({ children }: { children?: ReactNode }) {
   const docs = useDocs();
   /** Copy the current query, set one filter and replace the URL. */

@@ -149,8 +149,8 @@ While an App Router navigation away from the current location is pending, whethe
 (such as a Settings tab), `router.push` or `router.replace` started it, the provider writes
 no docs history and does not reread the guide from the old URL. Once the app moves, the last
 docs change made meanwhile (a follow, a pick or closing the dock) is moved onto the URL it
-reached, even when that URL copied the old `docs` parameters, as the Compute usage drill-down
-does; Back or Forward keeps the traversed entry's own guide. A guide picked during the wait
+reached, even when that URL copied the old `docs` parameters, as a drill-down that
+writes the whole query does; Back or Forward keeps the traversed entry's own guide. A guide picked during the wait
 lands in the navigation's own history entry instead of adding one. Next reports each start to `onRouterTransitionStart`,
 which `web/src/instrumentation-client.ts` passes to `web/src/lib/router-transitions.ts`. Next
 discards a pending navigation when history is pushed or replaced, which is what kept Settings
