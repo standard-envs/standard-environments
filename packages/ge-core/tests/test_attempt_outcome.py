@@ -3078,3 +3078,19 @@ def test_a_stored_failure_message_reads_back_its_kind_and_exit(
 def test_a_message_that_names_no_exception_reads_as_none(message: object) -> None:
     """Free text, an empty or a malformed message names no kind."""
     assert recorded_exception(message) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("text", "exit_code"), [("", None), ("Command failed (exit 3): agy", 3)]
+)
+def test_a_failure_of_several_steps_reads_back_its_kind(
+    text: str, exit_code: int | None
+) -> None:
+    """`classify_step_failures` counts the failed steps after the first one's detail,
+    which may be the bare kind; the kind still comes back."""
+    info = {"exception_type": "ApiRateLimitError", "exception_message": text}
+    steps = [{"step_name": name, "exception_info": info} for name in ("a", "b")]
+    failure = classify_step_failures({"step_results": steps})
+    assert failure is not None
+    assert failure.message is not None and failure.message.endswith("(2 steps failed)")
+    assert recorded_exception(failure.message) == ("ApiRateLimitError", exit_code)

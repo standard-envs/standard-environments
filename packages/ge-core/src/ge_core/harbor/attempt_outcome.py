@@ -164,10 +164,11 @@ def exception_detail(kind: str, info: object, prefix: str = "") -> str:
     return bounded_message(prefix + (f"{kind}: {message}" if message else kind))
 
 
-#: What `exception_detail` wrote, after a step's prefix: the kind, then for a failed
-#: agent command the exit code Harbor puts first.
+#: What `exception_detail` wrote, between a step's prefix and the count of failed steps:
+#: the kind, then for a failed agent command the exit code Harbor puts first.
 _RECORDED_EXCEPTION = re.compile(
-    r"(?:step .*?: )?(\w+)(?:: (?:Command failed \(exit (\d+)\))?|$)"
+    r"(?:step .*?: )?(\w+)"
+    r"(?:: (?:Command failed \(exit (\d+)\))?|(?: \(\d+ steps failed\))?$)"
 )
 
 
