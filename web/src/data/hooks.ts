@@ -53,6 +53,7 @@ import type {
 import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
 import {
   MISSING_RESULT_KEY,
+  RESULT_ERROR_KEY,
   extractFinalThinkingTokens,
   extractStepThinkingTokens,
   mergeSteps,
@@ -2859,7 +2860,9 @@ function transcriptFromAtifView(
         detail: summarizeArguments(argumentsRedacted),
         input,
         ...(resultText !== undefined ? { result: resultText } : {}),
-        ...(missing ? {} : { failed: result !== undefined && resultFailed(result.content) }),
+        ...(missing
+          ? {}
+          : { failed: result !== undefined && resultFailed(result.content, result.extra) }),
         ...base,
         ...claim(),
       });
@@ -2876,7 +2879,9 @@ function transcriptFromAtifView(
         kind: "tool",
         name: "Tool result",
         detail: result.source_call_id || "",
-        ...(missing ? {} : { result: text, failed: resultFailed(result.content) }),
+        ...(missing
+          ? {}
+          : { result: text, failed: resultFailed(result.content, result.extra) }),
         ...base,
         ...claim(), // an observation-only step's first row carries its metrics
       });
@@ -2940,7 +2945,11 @@ function transcriptFromAtifView(
  * goose `[tool error]`) or close it (claude-code's trailing note); a word in
  * ordinary output is not a verdict. */
 const FAILURE_MARKS = ["[error]", "[tool error]"];
-function resultFailed(content: string): boolean {
+function resultFailed(
+  content: string,
+  extra?: Readonly<Record<string, unknown>> | null,
+): boolean {
+  if (extra?.[RESULT_ERROR_KEY] === true) return true;
   if (FAILURE_MARKS.some((mark) => content.startsWith(mark))) return true;
   // The last line is read in place: a result is inspected at its two ends,
   // never split into a line array (a 64 MiB body is legal on the admin stream).

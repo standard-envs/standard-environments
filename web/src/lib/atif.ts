@@ -29,6 +29,8 @@ import type {
 
 /** Result extra flag a reader sets for a call whose result never arrived. */
 export const MISSING_RESULT_KEY = "tool_result_missing";
+/** Result extra flag a reader sets when the tool reported failure. */
+export const RESULT_ERROR_KEY = "tool_result_is_error";
 
 /**
  * Both real encodings of `observation`, flattened to one array.
@@ -412,14 +414,14 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
 
   const steps: DerivedStep[] = raw.map((step, index) => {
     const results = parseObservation(step.observation);
-    const byCall = new Map<string, string>();
-    const loose: string[] = [];
+    const byCall = new Map<string, AtifObservationResult>();
+    const loose: AtifObservationResult[] = [];
     for (const result of results) {
       // Review #4501 (same-id calls): readers look results up by call id, so calls sharing an
       // id are all flagged or all carry the same text; a flag never sits beside a recorded result.
       if (result.extra?.[MISSING_RESULT_KEY] === true) continue;
-      if (result.source_call_id) byCall.set(result.source_call_id, result.content);
-      else loose.push(result.content);
+      if (result.source_call_id) byCall.set(result.source_call_id, result);
+      else loose.push(result);
     }
 
     /**
@@ -450,10 +452,12 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       const rawArgs = call.arguments ?? {};
       const rawResult = byCall.get(call.tool_call_id) ?? null;
       const args = redactValue(rawArgs) as Readonly<Record<string, unknown>>;
-      const result = rawResult === null ? null : redactSecrets(rawResult);
-      // Failure detection reads the redacted text: the markers are ordinary
-      // error strings and no redaction can introduce or erase one.
-      const failed = result !== null && isFailureContent(result);
+      const result = rawResult === null ? null : redactSecrets(rawResult.content);
+      // Failure reads the reader's error flag or the redacted text markers.
+      const failed =
+        rawResult !== null &&
+        result !== null &&
+        (rawResult.extra?.[RESULT_ERROR_KEY] === true || isFailureContent(result));
 
       const stat = toolStats.get(call.function_name) ?? { calls: 0, failures: 0 };
       stat.calls += 1;
@@ -470,7 +474,7 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
         occurrence,
         redacted:
           redactionChanged(rawArgs, args) ||
-          (rawResult !== null && result !== rawResult),
+          (rawResult !== null && result !== rawResult.content),
       };
     });
 
@@ -492,7 +496,7 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
     // closed step's credential chip needs the comparison and search must read only masked text.
     const rawReasoning = step.reasoning_content ?? "";
     const reasoning = redactSecrets(rawReasoning);
-    const looseResults = loose.map((item) => redactSecrets(item));
+    const looseResults = loose.map((item) => redactSecrets(item.content));
 
     return {
       stepId: step.step_id,
@@ -519,7 +523,7 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
         message !== rawMessage ||
         reasoning !== rawReasoning ||
         toolCalls.some((c) => c.redacted) ||
-        looseResults.some((item, itemIndex) => item !== loose[itemIndex]),
+        looseResults.some((item, itemIndex) => item !== loose[itemIndex].content),
       // A step with no tool calls cannot be a repeat: `every` over an empty
       // list is vacuously true, which would flag every prose-only step.
       isRepeat: toolCalls.length > 0 && toolCalls.every((c) => c.occurrence > 1),

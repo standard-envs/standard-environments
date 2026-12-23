@@ -184,6 +184,70 @@ describe("missing tool results", () => {
     expect(run.shape.failureSteps).toEqual([]);
     expect(run.tools).toEqual([{ name: "bash", calls: 2, failures: 0 }]);
   });
+
+  it("marks a keyed result failed from tool_result_is_error alone", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          tool_calls: [call("c1")],
+          observation: {
+            results: [
+              { source_call_id: "c1", content: "[exit_code] 3", extra: { tool_result_is_error: true } },
+            ],
+          },
+        }),
+      ]),
+    );
+    expect(run.steps[0].toolCalls[0]).toMatchObject({ result: "[exit_code] 3", failed: true });
+    expect(run.shape.failureSteps).toEqual([1]);
+    expect(run.tools).toEqual([{ name: "bash", calls: 1, failures: 1 }]);
+  });
+
+  it("marks a lone unkeyed result failed from tool_result_is_error alone", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          tool_calls: [call("c1")],
+          observation: {
+            results: [
+              { source_call_id: "", content: "[exit_code] 3", extra: { tool_result_is_error: true } },
+            ],
+          },
+        }),
+      ]),
+    );
+    expect(run.steps[0].toolCalls[0]).toMatchObject({ result: "[exit_code] 3", failed: true });
+    expect(run.steps[0].looseResults).toEqual([]);
+    expect(run.shape.failureSteps).toEqual([1]);
+    expect(run.tools).toEqual([{ name: "bash", calls: 1, failures: 1 }]);
+  });
+
+  it("keeps a plain result with tool_result_is_error false ok and lets missing win", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          tool_calls: [call("c1"), call("c2")],
+          observation: {
+            results: [
+              { source_call_id: "c1", content: "[exit_code] 0", extra: { tool_result_is_error: false } },
+              {
+                source_call_id: "c2",
+                content: "[no output recorded]",
+                extra: { tool_result_missing: true, tool_result_is_error: true },
+              },
+            ],
+          },
+        }),
+      ]),
+    );
+    expect(run.steps[0].toolCalls[0]).toMatchObject({ result: "[exit_code] 0", failed: false });
+    expect(run.steps[0].toolCalls[1]).toMatchObject({ result: null, failed: false });
+    expect(run.shape.failureSteps).toEqual([]);
+    expect(run.tools).toEqual([{ name: "bash", calls: 2, failures: 0 }]);
+  });
 });
 
 describe("isFailureContent", () => {
