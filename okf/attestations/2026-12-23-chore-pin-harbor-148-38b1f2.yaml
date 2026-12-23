@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for task-format, artifact, link and docs_seed, the names around the changed artifacts row in task-format.json; no sentence describes that row. The rest was not re-read."
   details: "One table cell of the task format guide gains text; no change to authoring."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T03:58:49.828118Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-12-23 section after its last edit against _upload_tree and check_links in the installed Harbor at a97c9a32. The earlier sections were not re-read."
+  details: "Says that any failed upload with links is repeated without them, not only a folder clash."

@@ -1164,8 +1164,10 @@ changes only the `harbor` and `harbor-rewardkit` revisions.
   same entry. The others are counted by reason in the row (`dropped_links`) and in one warning per
   entry.
 - The verifier phase and a regrade check the links again and create them last, in a private copy. A
-  disk fault there, or an upload that clashes with a folder of the verifier's image, costs the entry
-  all its links and none of its files. A forged record still refuses the regrade.
+  disk fault there costs the entry all its links and none of its files. So does any failed upload,
+  which is repeated once without links and logged as `verifier clash`: the expected cause is a link
+  where the verifier's image has a folder, but a passing transport error takes the same path. A
+  forged record still refuses the regrade.
 - On the old pin one absolute link, or a hard link to a symlink, failed the copy of the whole
   folder (`AbsoluteLinkError`, `StreamError`). Both now cost at most that link.
 - An entry keeps no links above 200,000 path steps (100 links with 4 KB targets took 37.9 s on
