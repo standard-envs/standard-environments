@@ -8,7 +8,7 @@ import registry from "./page-reads.json";
 import { fallbacks, loads } from "@/test/beacons";
 import { resetVisibility, showDocument } from "@/test/visibility";
 import type { Schema } from "../../../services/zero/src/schema";
-import type { DeadlineReason, LeaderboardReason } from "./zero-fallback.test-support";
+import type { DeadlineReason, LeaderboardReason, MismatchReason } from "./zero-fallback.test-support";
 import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroJobs, useZeroReadClient, useZeroRunGroupList, useZeroTrialDisplay } from "./zero-reads";
 import { syncJwt } from "./zero-reads.test-support";
 
@@ -68,8 +68,8 @@ afterEach(() => {
   sync.constructFails = false; sync.options.length = 0; sync.listeners.length = 0; sync.connection = "connected";
 });
 
-/** Every reason but the two a stored leaderboard page gives and the deadline's `slow`, each with the state that makes the provider or a read report it. */
-const CASES: Record<Exclude<FallbackReason, LeaderboardReason | DeadlineReason>, () => Promise<void>> = {
+/** Every reason but the two a stored leaderboard page gives the deadline's `slow` and a board's `mismatch`, each with the state that makes the provider or a read report it. */
+const CASES: Record<Exclude<FallbackReason, LeaderboardReason | DeadlineReason | MismatchReason>, () => Promise<void>> = {
   "no-url": async () => {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");
     render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
@@ -125,7 +125,7 @@ it.each(Object.keys(CASES) as (keyof typeof CASES)[])("reports %s the one time a
 });
 
 it("has a case for every reason in the registry that this file or the leaderboard test drives", () => {
-  const elsewhere: (LeaderboardReason | DeadlineReason)[] = ["no-row", "uncut", "slow"];
+  const elsewhere: (LeaderboardReason | DeadlineReason | MismatchReason)[] = ["no-row", "uncut", "slow", "mismatch"];
   expect([...Object.keys(CASES), ...elsewhere].sort()).toEqual(Object.keys(registry.reasons).sort());
 });
 

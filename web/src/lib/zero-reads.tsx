@@ -5,11 +5,12 @@ import type { QueryResultType, Row, Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
-import { retainZeroHistory, ZERO_PENDING, ZERO_QUERY_TTL, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold, watchConnection } from "./zero-connection";
+import { retainZeroHistory, ZERO_PENDING, ZERO_QUERY_TTL, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroSlow, useZeroWait, useRestHold, watchConnection } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs, type ChargeRunsArgs } from "../../../services/zero/src/queries";
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
-import type { BoardPart, BoardSource } from "@/data/analyze-board";
+import type { BoardSource } from "@/data/analyze-board";
+import { isStoredWhole, laterDigest, type BoardPart } from "@/data/board-parts";
 import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
 import type { ZeroHarnessCatalogRow } from "@/data/agent-catalog-client";
 import type { CampaignTask } from "@/data/campaigns-client";
@@ -1600,9 +1601,9 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
   return { answer, held };
 }
 
-/** The replica view of one stored board's parts, which arrive under one of the board's key rows. */
-const openBoardParts = (zero: Zero<Schema>, boardId: string): FileView => {
-  const view = zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: ZERO_QUERY_TTL });
+/** Open one of a stored board's reads on the replica, whose parts arrive under one of the board's key rows. */
+const openBoardParts = (name: "parts" | "view" | "values") => (zero: Zero<Schema>, boardId: string): FileView => {
+  const view = zero.materialize(queries.analyzeBoards[name]({ boardId }), { ttl: ZERO_QUERY_TTL });
   return {
     /** Hand the shared reader the key row's parts; no key row is no parts. */
     // Review finding, shown invalid: a missing key row and one whose parts are unsynced both give [], as a withheld board
@@ -1612,15 +1613,55 @@ const openBoardParts = (zero: Zero<Schema>, boardId: string): FileView => {
     destroy: () => view.destroy(),
   };
 };
+const openWholeBoard = openBoardParts("parts"), openBoardView = openBoardParts("view"), openBoardValues = openBoardParts("values");
 /** A board part's own fields, off the live row. */
 const pickBoardPart = ({ part, digest, content }: BoardPart): BoardPart => ({ part, digest, content });
 
 /** One stored Analyze board's parts through the replica; a replicated board always has parts, so an empty
  *  first answer (measured on cold starts) waits for the grant, up to the deadline, rather than reading REST. */
-export function useZeroBoardParts(boardId: string | undefined, enabled: boolean): BoardPart[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows(boardId, openBoardParts, pickBoardPart, enabled, { emptyIsPending: true, read: "analyzeBoards.parts" });
+export function useZeroBoardParts(boardId: string | undefined, enabled: boolean): ZeroBoardParts {
+  return useZeroRows(boardId, openWholeBoard, pickBoardPart, enabled, { emptyIsPending: true, read: "analyzeBoards.parts" });
 }
 
+/** The parts a page opens one stored board from (ADR-0089), or every part of a board stored before it had a first view. */
+export function useZeroBoardView(boardId: string | undefined, enabled: boolean): ZeroBoardParts {
+  const view = useZeroRows(boardId, openBoardView, pickBoardPart, enabled, { emptyIsPending: true, read: "analyzeBoards.view" });
+  const whole = Array.isArray(view) && isStoredWhole(view);
+  const parts = useZeroBoardParts(boardId, enabled && whole);
+  return whole ? parts : view;
+}
+
+/** *answer*'s parts once their digest is *later*, the one the drawn first view names, so a page never draws two builds together;
+ *  until then a wait, which past the deadline is REST's turn, reported as a mismatch of *read*. */
+function useMatchedParts(answer: ZeroBoardParts, later: string | undefined, read: string): ZeroBoardParts {
+  const parts = Array.isArray(answer) ? answer : undefined;
+  const [taken, setTaken] = useState<{ parts: BoardPart[]; digest: string | undefined }>();
+  useEffect(() => {
+    if (!parts) return;
+    let current = true;
+    /** Keep a digest only while the parts it was taken of are still the answer. */
+    const take = (digest?: string) => { if (current) setTaken({ parts, digest }); };
+    laterDigest(parts).then(take, () => take());
+    return () => { current = false; };
+  }, [parts]);
+  const matched = !!parts && taken?.parts === parts && taken.digest === later;
+  const slow = useZeroSlow(!!parts && !matched, `${read}:${later}`);
+  useReportFallback(read, slow ? "mismatch" : undefined);
+  if (!parts || matched) return answer;
+  return slow ? undefined : ZERO_PENDING;
+}
+
+/** The parts of a board loaded after its first view, once *later* vouches for them: the board's own, or the shared answer's when *granted*. */
+export function useZeroLaterParts(source: BoardSource, boardId: string | undefined, granted: boolean, later: string | undefined, enabled: boolean): ZeroBoardParts {
+  // An empty first answer goes to the digest check, which passes it only for a board with nothing to load later.
+  const own = useZeroRows(boardId, openBoardValues, pickBoardPart, enabled && !granted, { emptyIsAnswer: "initial", read: "analyzeBoards.values" });
+  const shared = useZeroGrant("publicValues", source, enabled && granted);
+  const sharedParts = shared && typeof shared === "object" && "parts" in shared ? shared.parts : shared;
+  return useMatchedParts(granted ? sharedParts : own, later, granted ? "analyzeBoards.publicValues" : "analyzeBoards.values");
+}
+
+/** One read of a board's parts: the parts, a withdrawal, still pending, or undefined for REST. */
+export type ZeroBoardParts = BoardPart[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 /** A public selection's shared answer on the replica: the status stored for any signed-in reader and both boards' parts. */
 export type ZeroPublicBoard = { status: unknown; parts: BoardPart[]; judgeParts: BoardPart[] };
 /** A public selection's stored outcome while it has no grant: whether its answer is still owed. */
@@ -1638,20 +1679,33 @@ export function publicSelection(source: BoardSource): { benchmarkId: string; set
   return "settingsId" in source ? { benchmarkId, settingsId: named } : { benchmarkId, groupId: named, partitionId: source.partitionId || null };
 }
 
+/** One of a public selection's grant reads: the stored status with the parts that read carries. */
+function useZeroGrant(name: "publicSelection" | "publicView" | "publicValues", source: BoardSource, enabled: boolean): ZeroPublicAnswer<ZeroPublicBoard> {
+  const args = publicSelection(source);
+  const named = args && JSON.stringify(args);
+  const open = useCallback(/** Materialize the selection's shared answer with the parts *name* carries. */ (zero: Zero<Schema>): DisplayView => {
+    const view = zero.materialize(queries.analyzeBoards[name](JSON.parse(named!)), { ttl: ZERO_QUERY_TTL });
+    return {
+      /** Hand on the stored status and the parts, as the board's own parts read picks them. */
+      addListener: (listener) => view.addListener((held, resultType) => {
+        const row = held as { status: unknown; parts: BoardPart[]; judgeParts?: BoardPart[] } | undefined;
+        listener(row ? { status: row.status, parts: row.parts.map(pickBoardPart), judgeParts: (row.judgeParts ?? []).map(pickBoardPart) } : row, resultType);
+      }),
+      /** Release the grant's materialized query. */
+      destroy: () => view.destroy(),
+    };
+  }, [name, named]);
+  return useZeroDisplay(named && `grant:${named}`, open, enabled && !!named, `analyzeBoards.${name}`, true, true) as ZeroPublicAnswer<ZeroPublicBoard>;
+}
+
 /** A published custom benchmark selection's shared answer and outcome through the replica, each under its own deadline. */
 export function useZeroPublicAnalyze(source: BoardSource, enabled: boolean): { grant: ZeroPublicAnswer<ZeroPublicBoard>; state: ZeroPublicAnswer<ZeroPublicState> } {
   const args = publicSelection(source);
   const named = args && JSON.stringify(args);
-  const openGrant = useCallback(/** Materialize the selection's shared answer with both boards' parts. */ (zero: Zero<Schema>): DisplayView => {
-    const view = zero.materialize(queries.analyzeBoards.publicSelection(JSON.parse(named!)), { ttl: ZERO_QUERY_TTL });
-    return {
-      /** Hand on the stored status and both boards' parts, as the board's own parts read picks them. */
-      addListener: (listener) => view.addListener((row, resultType) => listener(row
-        ? { status: row.status, parts: row.parts.map(pickBoardPart), judgeParts: row.judgeParts.map(pickBoardPart) } : row, resultType)),
-      /** Release the grant's materialized query. */
-      destroy: () => view.destroy(),
-    };
-  }, [named]);
+  const view = useZeroGrant("publicView", source, enabled);
+  // A board stored before it had a first view is read whole.
+  const whole = !!view && typeof view === "object" && "parts" in view && isStoredWhole(view.parts);
+  const selection = useZeroGrant("publicSelection", source, enabled && whole);
   const openState = useCallback(/** Materialize the selection's stored outcome while it has no grant. */ (zero: Zero<Schema>): DisplayView => {
     const view = zero.materialize(queries.analyzeBoards.publicState(JSON.parse(named!)), { ttl: ZERO_QUERY_TTL });
     return {
@@ -1661,10 +1715,8 @@ export function useZeroPublicAnalyze(source: BoardSource, enabled: boolean): { g
       destroy: () => view.destroy(),
     };
   }, [named]);
-  const on = enabled && !!named;
-  const grant = useZeroDisplay(named && `grant:${named}`, openGrant, on, "analyzeBoards.publicSelection", true, true);
-  const state = useZeroDisplay(named && `state:${named}`, openState, on, "analyzeBoards.publicState", true, true);
-  return { grant: grant as ZeroPublicAnswer<ZeroPublicBoard>, state: state as ZeroPublicAnswer<ZeroPublicState> };
+  const state = useZeroDisplay(named && `state:${named}`, openState, enabled && !!named, "analyzeBoards.publicState", true, true);
+  return { grant: whole ? selection : view, state: state as ZeroPublicAnswer<ZeroPublicState> };
 }
 
 /** One replicated campaign row: the board's header and counts. */

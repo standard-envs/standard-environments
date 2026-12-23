@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BOARD_PART, laterParts, type BoardPart } from "./board-parts";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
 import { DatasetRequestError, datasetJson } from "./dataset-client";
 
@@ -88,6 +89,21 @@ const inventedClaimsSchema = z.object({ configs: z.array(claimCountsSchema.exten
     ones every ranked run group has both for when *shared*. */
 const frontierPointSchema = z.object({ value: z.number(), reward: z.number(), ci_low: num, ci_high: num, tasks: z.number(), shared: z.boolean() });
 
+/** What the board-wide part holds for a page that opens without the cells (`analyze_parts.FIRST_VIEW`, ADR-0089): each measure's cell
+    count and range, each run group's frontier task counts, and one digest over every part loaded later. */
+const firstViewSchema = z.object({
+  cell_range: z.record(z.string(), z.object({ n: z.number(), low: z.number(), high: z.number() })),
+  frontier_tasks: z.record(z.string(), z.object({ reward: z.number(), cost: z.number(), wall: z.number() })),
+  later: z.string(),
+});
+const taskFieldSchema = z.array(z.object({ key: z.string(), task: z.string(), mean: num, ...spread }));
+// Per run group, each tool name and MCP server its read traces called; a board built before it has none.
+const toolNamesSchema = z.array(z.object({ config: z.string(), kind: z.enum(["tool", "server"]), name: z.string(), class: z.string().optional(),
+  calls: z.number(), trials: z.number(), traced: z.number(), per_trial: z.number() })).optional();
+/** Each run group's cell means and counts: per measure, one of each at its task's place, null where it has no cell. */
+const taskValuesSchema = z.record(z.string(), z.object({ tasks: z.array(z.string()),
+  mean: z.record(z.string(), z.array(num)), n: z.record(z.string(), z.array(num)) }));
+
 /** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
 export const boardSchema = z.object({
   group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional(), kind: z.enum(["public", "custom", "model"]).optional() }),
@@ -100,9 +116,7 @@ export const boardSchema = z.object({
   // it, or with retries inside its totals, has none until its rebuild.
   // Figures by each task's taxonomy sector (`analyze_sectors`); a board built before them has none.
   sectors: sectorsSchema.optional(),
-  // Per run group, each tool name and MCP server its read traces called; a board built before it has none.
-  tool_names: z.array(z.object({ config: z.string(), kind: z.enum(["tool", "server"]), name: z.string(), class: z.string().optional(),
-    calls: z.number(), trials: z.number(), traced: z.number(), per_trial: z.number() })).optional(),
+  tool_names: toolNamesSchema,
   usage: z.object({
     rounds: z.array(z.object({ config: z.string(), key: z.string(), total: z.number(), tasks: z.number(),
       retried: z.number().optional(), retried_tasks: z.number().optional() })),
@@ -113,6 +127,8 @@ export const boardSchema = z.object({
   }).optional().transform((u) => (u?.rounds.every((r) => r.retried !== undefined) ? u : undefined)),
   // The run groups the field statistics compare and how many tasks they all share; a board stored before it has none.
   compared: z.object({ configs: z.array(z.string()), tasks: z.number() }).optional(),
+  // Present on the replica's boards that open without their cells; `withLater` adds the values when a card needs them.
+  first_view: firstViewSchema.optional(),
   // Present on boards built under complete-rounds-only Analyze eligibility (STA-867).
   full_rounds: z.boolean().optional(),
   // Present on boards whose gap intervals match the Holm p and whose Rasch errors are against the group average (STA-1231).
@@ -122,7 +138,7 @@ export const boardSchema = z.object({
   configs: z.array(z.object({ config: z.string(), key: z.string(), value: num, mean: num, sd: num, ci_low: num, ci_high: num, attempts: num, ...spread })),
   pairs: z.array(z.object({ key: z.string(), a: z.string(), b: z.string(), delta: num, a_wins: z.number(), b_wins: z.number(), ties: z.number() })),
   outcomes: z.array(z.object({ config: z.string(), outcome_class: z.string(), no_answer: z.boolean(), refusal: z.boolean().optional().default(false), fclass: z.string().nullable(), trials: z.number() })),
-  task_field: z.array(z.object({ key: z.string(), task: z.string(), mean: num, ...spread })),
+  task_field: taskFieldSchema,
   frontier: z.array(z.object({ config: z.string(), reward: num, cost: num, wall: num, cost_frontier: z.boolean(), time_frontier: z.boolean(), cost_per_tenth: num,
     // Null for a run group whose measure covers under half of its scored tasks; a board stored before STA-1223 has none.
     points: z.object({ cost: frontierPointSchema.nullable(), wall: frontierPointSchema.nullable() }).optional() })),
@@ -175,9 +191,10 @@ const pendingSchema = z.strictObject({ kind: z.literal("pending") });
 const setupStatusSchema = statusSchema.or(z.strictObject({ kind: z.literal("refused"), detail: z.string() }));
 const responseSchema = statusSchema.omit({ regrades: true, judging: true, invented_claims: true, replicated: true, building: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
 
-export type Board = z.infer<typeof boardSchema>;
+/** A stored board, with the task values `withLater` has added; no document holds them, so its schema drops a stray part. */
+export type Board = z.infer<typeof boardSchema> & { task_values?: z.infer<typeof taskValuesSchema> };
 export type BoardJudge = z.infer<typeof judgeSchema>;
-export type BoardRead = z.infer<typeof responseSchema>;
+export type BoardRead = Omit<z.infer<typeof responseSchema>, "board"> & { board: Board };
 export type BoardStatus = z.infer<typeof statusSchema>;
 export type BoardPending = z.infer<typeof pendingSchema>;
 export type BoardMetric = Board["metrics"][number];
@@ -233,8 +250,6 @@ export async function fetchBoardNewTrials(source: BoardSource, signal: AbortSign
   return newTrialsSchema.parse(await boardJson(source, "/new-trials", signal));
 }
 
-/** One stored part of a board, as Zero replicates `analyze_board_parts`. */
-export type BoardPart = { part: string; digest: string; content: unknown };
 
 /** The reserved part that marks a board stale (the API's `analyze_parts.MARK`); it is no part of the document. */
 export const BOARD_MARK = '["stale"]';
@@ -248,7 +263,10 @@ export const isHeldForRun = (parts: readonly Pick<BoardPart, "part" | "content">
 /** The parts that make up a board's document, the mark left out. */
 export const documentParts = <T extends Pick<BoardPart, "part">>(parts: readonly T[]): T[] => parts.filter((p) => p.part !== BOARD_MARK);
 /** Whether the parts hold a built document: a group just saved holds only its mark until its first rebuild. */
-export const isBuilt = (parts: readonly Pick<BoardPart, "part">[]): boolean => parts.some((p) => p.part === '["board"]');
+export const isBuilt = (parts: readonly Pick<BoardPart, "part">[]): boolean => parts.some((p) => p.part === BOARD_PART);
+
+/** Whether a board holds each task's values, or was read whole with its cells. */
+export const hasTaskValues = (board: Pick<Board, "first_view" | "task_values">): boolean => !board.first_view || !!board.task_values;
 
 /** The document a board's parts assemble to, as the API's `analyze_parts.assemble` builds it: a
     part named with keys is a run of its section's rows, `board` the rest. */
@@ -294,4 +312,14 @@ export function boardFromParts(status: BoardStatus, board: readonly BoardPart[],
     board: { ...document, stats: { ...(document.stats as object), ...viewerStats(status) } },
     judge: judge ? assembleBoard(judge) : null,
   });
+}
+
+/** *read*, opened from its first view, with the parts loaded after it: each run group's task values, the field medians and the tool names. */
+export function withLater(read: BoardRead, parts: readonly BoardPart[]): BoardRead {
+  // Review finding (a build with no tool names throws here), shown invalid: `toolNamesSchema` is optional, and the page
+  // reads a missing list as an empty one; "draws the same page for a build that read no tool call" holds it.
+  const later = laterParts(parts).map((p) => ({ ...p, keys: JSON.parse(p.part) as string[] }));
+  const { task_field = [], tool_names } = assembleBoard(later.filter(({ keys }) => keys[0] !== "task_values"));
+  return { ...read, board: { ...read.board, task_field: taskFieldSchema.parse(task_field), tool_names: toolNamesSchema.parse(tool_names),
+    task_values: taskValuesSchema.parse(Object.fromEntries(later.flatMap(({ keys, content }) => (keys[0] === "task_values" ? [[keys[1], content]] : [])))) } };
 }

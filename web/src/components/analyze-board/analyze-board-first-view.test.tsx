@@ -1,0 +1,504 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { assembleBoard, boardFromParts } from "@/data/analyze-board";
+import { laterDigest, type BoardPart } from "@/data/board-parts";
+import { ZERO_WAIT_DEADLINE_MS } from "@/lib/zero-connection";
+import { ZeroReadProvider } from "@/lib/zero-reads";
+import { connectTo, listenerOf, resetSync, sync, syncJwt } from "@/lib/zero-reads.test-support";
+import { fallbacks, visitFresh } from "@/test/beacons";
+import { AnalyzeBoard } from "./analyze-board";
+import { buildModel } from "./board-model";
+import split from "./fixtures/first-view-parts.json";
+import { WorthAnalyzing } from "./worth-analyzing";
+
+vi.mock("@/lib/identity", async () => (await import("@/lib/zero-reads.test-support")).identityModule);
+vi.mock("../../../../services/zero/src/queries", /** The real module with the query builders the fake replica names. */ async (importOriginal) => ({
+  ...await importOriginal<object>(), queries: (await import("@/lib/zero-reads.test-support")).queriesModule.queries }));
+vi.mock("@rocicorp/zero", /** The real package with a replica whose answers the test hands out. */ async (importOriginal) => ({
+  ...await importOriginal<object>(), ...(await import("@/lib/zero-reads.test-support")).zeroModule }));
+/** The options each chart has been given to draw, in order. */
+const { given } = vi.hoisted(() => ({ given: [] as unknown[] }));
+vi.mock("./echart", () => ({
+  /** Print what a chart was given to draw, so two pages can be compared by their text. */
+  EChart: ({ label, built }: { label: string; built: { h: number; opt?: unknown } }) => {
+    if (!given.includes(built)) given.push(built);
+    return <div role="img" aria-label={label}>{JSON.stringify(built.opt)}</div>;
+  },
+}));
+
+const BOARD = "11111111-1111-4111-8111-111111111111", BENCHMARK = "c01beb85-f6c3-41d8-969c-cd36a344ef8e", GROUP = "00000000-0000-0000-0000-000000000000";
+const SOURCE = { kind: "custom", id: BENCHMARK, groupId: GROUP, partitionId: "" } as const;
+const SHARED = { ...SOURCE, shared: true };
+const SELECTION = { benchmarkId: BENCHMARK, groupId: GROUP, partitionId: null };
+/** The stored parts of one board, as the API's `split` writes them (`test_analyze_board_text.py` holds the file to it). */
+const PARTS = split as BoardPart[];
+const FIRST = ['["board"]', '["tasks"]'];
+const VIEW = PARTS.filter(({ part }) => FIRST.includes(part));
+const LATER = PARTS.filter(({ part }) => !FIRST.includes(part) && !part.startsWith('["cells"'));
+/** *parts* with *edit* made to the board-wide part. */
+const withBoard = (parts: BoardPart[], digest: string, edit: (content: Record<string, unknown>) => Record<string, unknown>) =>
+  parts.map((p) => (p.part === '["board"]' ? { ...p, digest, content: edit(p.content as Record<string, unknown>) } : p));
+/** The same board as one stored before it had a first view: its cells, and nothing in their place. */
+const WHOLE = withBoard(PARTS.filter(({ part }) => !part.startsWith('["task_values"')), "old", (content) => ({ ...content, first_view: undefined }));
+const configs = (assembleBoard(VIEW).configurations as { id: string; key: string }[]), TRIALS = ["trial-a", "trial-b"];
+const STATUS = { board_id: BOARD, judge_board_id: null, computed_at: "2026-12-22T14:00:00+00:00", scores_updating: false, scores_stale: false,
+  regrades: { regraded: 0, graded: 6 }, replicated: true, building: false };
+const REST = { ...STATUS, board: assembleBoard(WHOLE), judge: null };
+
+/** Answer the token, the status and the REST board, counting each path. */
+function serve(board: () => Response | Promise<Response> = () => Response.json(REST), status: () => object = () => STATUS) {
+  const paths: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/sync/token")) return Response.json({ token: syncJwt("jwt"), expires_at: 9999999999 });
+    if (url.includes("/analyze/new-trials")) return Response.json({ trial_ids: TRIALS, launch_job_ids: [], launch_trial_ids: [] });
+    if (url.includes("/analyze/status")) { paths.push("status"); return Response.json(status()); }
+    if (url.includes("/analyze?")) { paths.push("board"); return board(); }
+    return Response.json([]);
+  }));
+  return paths;
+}
+
+/** Each watched element and its observer, so a test brings one near the screen. */
+const watched = new Map<Element, (entries: { isIntersecting: boolean }[]) => void>();
+/** Bring the loading line in *place* near the screen. */
+const near = (place: HTMLElement) => act(() => { for (const [el, seen] of [...watched]) if (place.contains(el)) seen([{ isIntersecting: true }]); });
+
+beforeEach(() => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("IntersectionObserver", class {
+    /** Keep the callback for the element watched next. */
+    constructor(private seen: (entries: { isIntersecting: boolean }[]) => void) {}
+    /** Note the element. */
+    observe(el: Element) { watched.set(el, this.seen); }
+    /** Forget this observer's elements. */
+    disconnect() { for (const [el, seen] of watched) if (seen === this.seen) watched.delete(el); }
+  });
+  navigator.sendBeacon = vi.fn(() => true);
+  visitFresh(`/benchmarks/custom/${BENCHMARK}`);
+  localStorage.clear();
+});
+afterEach(() => { cleanup(); given.length = 0; resetSync(); watched.clear(); vi.useRealTimers(); });
+
+/** The page for *source*, its lineup every run group; with *worth*, the "Worth analyzing" block over it. */
+function page(client: QueryClient, source: Parameters<typeof AnalyzeBoard>[0]["source"] = SOURCE, worth = false) {
+  return <QueryClientProvider client={client}><ZeroReadProvider><AnalyzeBoard source={source} userId="alice" selected={configs.map((c) => c.id)} rowIdOf={(c) => c.id}
+    select={vi.fn()} limit={20} actions={(_lineup, at) => <output>{at}</output>} attention={worth ? (model, at) => <WorthAnalyzing model={model} board={source} source={{ kind: "custom", id: BENCHMARK }} computedAt={at} userId="alice" /> : (_model, at) => <output>{at}</output>} />
+  </ZeroReadProvider></QueryClientProvider>;
+}
+/** A fresh query client that does not retry. */
+const fresh = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** Whether the page has opened the read *name*. */
+const opened = (name: string) => sync.views.some(({ query }) => JSON.stringify(query).startsWith(`{"${name}"`));
+/** Deliver *parts* as the complete answer of the board read *query*. */
+const deliver = (query: unknown, parts: BoardPart[]) => act(async () => { listenerOf(query)({ parts }, "complete"); });
+const view = { view: { boardId: BOARD } }, values = { values: { boardId: BOARD } }, whole = { boardId: BOARD };
+/** Wait until the page has opened *query*. */
+const opens = (query: unknown) => waitFor(() => listenerOf(query));
+/** Every card by its sector and title, as text. */
+const cards = () => Object.fromEntries([...document.querySelectorAll("article")].map((card) =>
+  [`${card.closest("section")?.id ?? "fold"} ${card.querySelector("h3")!.firstChild!.textContent}`, card.textContent]));
+/** The By task card of *sector*. */
+const byTask = (sector = "Time and speed") => within(screen.getByRole("region", { name: sector })).getByRole("heading", { name: /^By task/ }).closest("article")!;
+/** Open the page on its first view alone. */
+async function openView(paths = serve(), first = VIEW, worth = false) {
+  const client = fresh();
+  render(page(client, SOURCE, worth));
+  await opens(view);
+  await deliver(view, first);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  return { client, paths };
+}
+/** The whole page's cards when every cell is read, as the page drew them before it had a first view. */
+async function wholeCards(parts = WHOLE) {
+  render(page(fresh()));
+  await opens(view);
+  await deliver(view, parts.filter(({ part }) => FIRST.includes(part)));
+  await opens(whole);
+  await deliver(whole, parts);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  const drawn = cards();
+  cleanup();
+  sync.views.length = 0;
+  return drawn;
+}
+const LOADING = { By: "Loading task values…", Tools: "Loading tool calls…" };
+
+it("draws every other card from the first view as from the whole board, and opens no other board read", async () => {
+  serve();
+  const before = await wholeCards();
+  await openView();
+  const now = cards(), waiting = Object.keys(now).filter((name) => Object.values(LOADING).some((text) => now[name]!.endsWith(text)));
+  expect(waiting.sort()).toEqual(["analyze-time By task", "fold Tools called"]);
+  expect(Object.keys(now)).toEqual(Object.keys(before));
+  for (const name of Object.keys(now)) if (!waiting.includes(name)) expect(now[name], name).toBe(before[name]);
+  expect(opened("values")).toBe(false);
+});
+
+it("shows only the loading line in a waiting card: no measure, chart, note or figure", async () => {
+  await openView();
+  expect(byTask().textContent).toBe(`By task${LOADING.By}`);
+  expect(within(byTask()).queryAllByRole("button")).toEqual([]);
+});
+
+it("asks for the values when a loading line nears the screen, then draws every card as from the cells", async () => {
+  const paths = serve();
+  const before = await wholeCards();
+  await openView(paths);
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(cards()).toEqual(before));
+  fireEvent.click(within(byTask()).getByRole("button", { name: "Table" }));
+  expect(byTask().textContent).toContain("5.2 min");
+  expect(paths.filter((path) => path === "board")).toEqual([]);
+  expect(fallbacks()).toEqual([]);
+});
+
+it.each([
+  ["a changed values part", '["task_values"'],
+  ["a changed field median", '["task_field"'],
+  ["a changed tool name", '["tool_names"'],
+])("keeps %s waiting, then draws the board from REST once and reports the mismatch", async (_name, prefix) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const paths = serve();
+  await openView(paths);
+  near(byTask());
+  await opens(values);
+  const at = LATER.findIndex(({ part }) => part.startsWith(prefix));
+  await deliver(values, LATER.map((p, i) => (i === at ? { ...p, digest: "f".repeat(64) } : p)));
+  await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS - 500); });
+  expect(byTask().textContent).toBe(`By task${LOADING.By}`);
+  expect(paths).not.toContain("board");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  expect(paths.filter((path) => path === "board")).toHaveLength(1);
+  expect(fallbacks()).toEqual(["analyzeBoards.values: mismatch"]);
+});
+
+it("draws the same page for a build that read no tool call, which stores no part for them", async () => {
+  /** *parts* less their tool name parts. */
+  const less = (parts: BoardPart[]) => parts.filter(({ part }) => !part.startsWith('["tool_names"'));
+  const paths = serve();
+  const before = await wholeCards(less(WHOLE)), later = less(LATER), digest = await laterDigest(later);
+  await openView(paths, withBoard(VIEW, "b", (content) => ({ ...content, first_view: { ...(content.first_view as object), later: digest } })));
+  near(byTask());
+  await opens(values);
+  await deliver(values, later);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  expect(cards()).toEqual(before);
+  expect(Object.entries(before).find(([name]) => name.includes("Tools called"))![1]).toContain("No trace was read for these run groups");
+});
+
+it("gives no chart already drawn new options when the values arrive, so none is drawn again", async () => {
+  await openView();
+  const charts = () => document.querySelectorAll("[role=img]").length, drawn = charts(), before = given.length;
+  expect(drawn).toBeGreaterThan(5);
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  expect(given.length - before).toBe(charts() - drawn);
+});
+
+it("gives no chart new options when the same values arrive again", async () => {
+  await openView();
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  const before = given.length, taken = vi.spyOn(crypto.subtle, "digest");
+  await deliver(values, LATER.map((part) => ({ ...part })));
+  await waitFor(() => expect(taken).toHaveBeenCalledTimes(1));
+  await act(async () => { await taken.mock.results[0].value; });
+  taken.mockRestore();
+  // Only the By task charts read the values, so only theirs are made again.
+  expect(given.length - before).toBeLessThanOrEqual(2);
+});
+
+it("ignores a part it does not know among the later ones", async () => {
+  const { paths } = await openView();
+  near(byTask());
+  await opens(values);
+  await deliver(values, [...LATER, { part: '["one_day", "x"]', digest: "d", content: [1] }]);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  expect(paths).not.toContain("board");
+});
+
+it("says why the values could not be read, and keeps the rest of the page", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await openView(serve(() => Response.json({ detail: "The board could not be read" }, { status: 400 })));
+  near(byTask());
+  await opens(values);
+  await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS + 500); });
+  expect((await within(byTask()).findByRole("alert")).textContent).toMatch(/^Could not load the task values: /);
+  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+});
+
+it("hides the board when the values' REST read is refused", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await openView(serve(() => Response.json({ detail: "Trials unavailable" }, { status: 403 })));
+  near(byTask());
+  await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS + 500); });
+  expect((await screen.findByRole("alert")).textContent).toContain("Trials unavailable");
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+});
+
+it("reads a board stored before first views whole, with no loading line and no values read", async () => {
+  const paths = serve();
+  const drawn = await wholeCards();
+  expect(drawn["analyze-time By task"]).not.toContain(LOADING.By);
+  expect(paths).toEqual(["status"]);
+  expect(opened("values")).toBe(false);
+});
+
+/** The next build of the board: one changed run group, its later parts and the board-wide part that names them. */
+async function rebuilt(times: number) {
+  const later = LATER.map((p) => {
+    if (!p.part.startsWith('["task_values"')) return p;
+    const held = p.content as { mean: Record<string, number[]> };
+    return { ...p, digest: String(times).padStart(64, "0"), content: { ...held, mean: { ...held.mean, wall_seconds: held.mean.wall_seconds.map((seconds) => seconds * times) } } };
+  });
+  const digest = await laterDigest(later);
+  return { later, first: withBoard(VIEW, `b${times}`, (content) => ({ ...content, first_view: { ...(content.first_view as object), later: digest } })) };
+}
+
+it("swaps a rebuilt board whole, keeping the drawn values and the search until the next ones match", async () => {
+  const { paths } = await openView();
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  const search = () => within(byTask()).getByRole<HTMLInputElement>("searchbox", { name: "Find a task" });
+  fireEvent.change(search(), { target: { value: "t-9b" } });
+  const before = cards(), next = await rebuilt(120);
+  await deliver(view, next.first);
+  expect(cards()).toEqual(before);
+  await deliver(values, next.later);
+  await waitFor(() => expect(byTask().textContent).toContain("18000"));
+  expect(search().value).toBe("t-9b");
+  expect(paths).not.toContain("board");
+});
+
+/** The status of the build made at hour *hour*. */
+const built = (hour: number) => ({ ...STATUS, computed_at: `2026-12-22T${hour}:00:00+00:00` });
+/** The REST answer of the build made at *hour*, every wall time *times* the stored one. */
+const answer = (hour: number, times: number) => Response.json({ ...built(hour), judge: null, board: assembleBoard(WHOLE.map((p) => (p.part.startsWith('["cells"')
+  ? { ...p, content: (p.content as { key: string; mean: number }[]).map((c) => (c.key === "wall_seconds" ? { ...c, mean: c.mean * times } : c)) } : p))) });
+/** A page that REST gave one build (wall time 3000), then the replica the next (18000); REST's later answers wait in `asked`. */
+async function afterRest() {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asked: ((response: Response) => void)[] = [], now = { status: built(14) as object };
+  await openView(serve(() => new Promise((given) => { asked.push(given); }), () => now.status));
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER.map((p) => ({ ...p, digest: "f".repeat(64) })));
+  await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS + 500); });
+  await waitFor(() => expect(asked).toHaveLength(1));
+  await act(async () => { asked[0](answer(14, 20)); });
+  await waitFor(() => expect(byTask().textContent).toContain("3000"));
+  now.status = built(15);
+  const next = await rebuilt(120);
+  await deliver(view, next.first);
+  await deliver(values, next.later);
+  await waitFor(() => expect(byTask().textContent).toContain("18000"));
+  return { asked, now, drawn: cards() };
+}
+/** Deliver the build after those two, whose later parts never match, and wait until the page has asked REST for it. */
+async function yields({ asked, now }: Awaited<ReturnType<typeof afterRest>>) {
+  now.status = built(16);
+  await deliver(view, (await rebuilt(240)).first);
+  await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS + 500); });
+  await waitFor(() => expect(asked).toHaveLength(2));
+}
+
+it("keeps the drawn build while REST is asked for the next one, not an older REST answer, then draws REST's", async () => {
+  const page = await afterRest();
+  await yields(page);
+  expect(cards()).toEqual(page.drawn);
+  await act(async () => { page.asked[1](answer(16, 240)); });
+  await waitFor(() => expect(byTask().textContent).toContain("36000"));
+});
+
+/** The calculation time the page prints, and those it hands to `actions` and `attention`. */
+const times = () => [new Date(screen.getByText(/^Calculated /).textContent!.slice("Calculated ".length)), ...[...document.querySelectorAll("output")].map((o) => new Date(o.textContent!))].map((at) => at.toISOString().slice(11, 16));
+
+it("keeps a held board's own calculation time everywhere, until the next build is drawn", async () => {
+  const page = await afterRest();
+  expect(times()).toEqual(["15:00", "15:00", "15:00"]);
+  await yields(page);
+  expect(cards()).toEqual(page.drawn);
+  expect(times()).toEqual(["15:00", "15:00", "15:00"]);
+  await act(async () => { page.asked[1](answer(16, 240)); });
+  await waitFor(() => expect(byTask().textContent).toContain("36000"));
+  expect(times()).toEqual(["16:00", "16:00", "16:00"]);
+});
+
+it("shows the new time of a refresh that changes no part", async () => {
+  let status = built(14);
+  const { client, paths } = await openView(serve(undefined, () => status));
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  const drawn = cards();
+  expect(times()).toEqual(["14:00", "14:00", "14:00"]);
+  status = built(15);
+  await act(async () => { await client.refetchQueries({ type: "active" }); });
+  await waitFor(() => expect(times()).toEqual(["15:00", "15:00", "15:00"]));
+  expect(cards()).toEqual(drawn);
+  expect(paths).not.toContain("board");
+});
+
+it("shows the next build's first view and why its values are missing when REST fails after an older answer", async () => {
+  const page = await afterRest();
+  await yields(page);
+  await act(async () => { page.asked[1](Response.json({ detail: "The board could not be read" }, { status: 400 })); });
+  expect((await within(byTask()).findByRole("alert")).textContent).toMatch(/^Could not load the task values: /);
+  expect(byTask().textContent).not.toMatch(/3000|18000/);
+});
+
+it("opens a board the replica does not hold from one REST read, with no loading line and no read of its parts", async () => {
+  const paths = serve(() => answer(14, 20), () => ({ ...built(14), replicated: false }));
+  render(page(fresh()));
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(byTask().textContent).toContain("3000");
+  expect(paths).toEqual(["status", "board"]);
+  expect(opened("values")).toBe(false);
+});
+
+it("keeps the drawn build when the next one is stored under another board, not an older REST answer", async () => {
+  const { now, drawn } = await afterRest();
+  now.status = { ...built(16), board_id: BOARD.replaceAll("1", "2") };
+  await deliver(view, (await rebuilt(240)).first);
+  await opens({ view: { boardId: BOARD.replaceAll("1", "2") } });
+  expect(cards()).toEqual(drawn);
+});
+
+/** Hold every digest taken from now on until its entry is called. */
+function holdDigests() {
+  const real = crypto.subtle.digest.bind(crypto.subtle), held: (() => void)[] = [];
+  const digest = vi.spyOn(crypto.subtle, "digest").mockImplementation(async (name, bytes) => {
+    const taken = await real(name, bytes);
+    await new Promise<void>((done) => { held.push(done); });
+    return taken;
+  });
+  return { held, restore: /** Take digests at once again. */ () => digest.mockRestore() };
+}
+
+it("applies a digest only to the parts it was taken of, whichever finishes first", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { paths } = await openView();
+  near(byTask());
+  await opens(values);
+  const next = await rebuilt(120), { held, restore } = holdDigests();
+  await deliver(values, next.later);
+  await deliver(values, LATER);
+  await waitFor(() => expect(held).toHaveLength(2));
+  await act(async () => { held[1](); });
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  const drawn = byTask().textContent;
+  await act(async () => { held[0](); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS + 500); });
+  expect(byTask().textContent).toBe(drawn);
+  expect(paths).not.toContain("board");
+  expect(fallbacks()).toEqual([]);
+  restore();
+});
+
+it("draws new values that arrive before their board only once that board is in", async () => {
+  await openView();
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  const before = cards(), next = await rebuilt(120), { held, restore } = holdDigests();
+  await deliver(values, next.later);
+  await waitFor(() => expect(held).toHaveLength(1));
+  expect(cards()).toEqual(before);
+  await act(async () => { held[0](); });
+  expect(cards()).toEqual(before);
+  await deliver(view, next.first);
+  await waitFor(() => expect(byTask().textContent).toContain("18000"));
+  restore();
+});
+
+it("takes each measure's range from the first view as it counts it from the cells", () => {
+  const [first, counted] = [VIEW, WHOLE].map((parts) => buildModel(boardFromParts(STATUS, parts, null)!.board));
+  /** What the cards read of every measure's range. */
+  const ranges = (m: typeof first) => Object.keys(first.d.first_view!.cell_range).map((key) => [key, m.floor(key), m.peak(key), m.flat(key)]);
+  expect(ranges(first)).toEqual(ranges(counted));
+  expect(ranges(first)).toContainEqual(["wall_seconds", 60, 310, false]);
+});
+
+it("lists each run group under Where to look at once, with one loading line until its tasks are in", async () => {
+  await openView(serve(), counted(Object.fromEntries(configs.map((c, i) => [c.key, [TRIALS[i]]]))), true);
+  const fold = (await screen.findByText(/^Where to look/)).closest("details")!;
+  expect(fold.querySelectorAll("ul.mt-1 > li")).toHaveLength(configs.length);
+  expect(within(fold).getByRole("status").textContent).toBe(LOADING.By);
+  near(fold);
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(fold.textContent).toContain("field median"));
+  expect(within(fold).queryByRole("status")).toBeNull();
+});
+
+/** The first view with *trials* counted under each run group, which the stored test board leaves out. */
+const counted = (trials: Record<string, string[]>) => withBoard(VIEW, "counted", (content) => ({ ...content,
+  configurations: (content.configurations as { key: string }[]).map((c) => ({ ...c, trial_ids: trials[c.key] })) }));
+
+/** Deliver a shared answer's *parts* to its read *name*. */
+const grants = (name: string, parts: BoardPart[] | null) => act(async () => {
+  listenerOf(name === "publicSelection" ? SELECTION : { [name]: SELECTION })(parts ? { status: STATUS, parts, judgeParts: [] } : undefined, "complete");
+});
+
+it("opens a shared answer from its first view, then its values, with no status or board read", async () => {
+  const paths = serve();
+  render(page(fresh(), SHARED));
+  await opens({ publicView: SELECTION });
+  await grants("publicView", VIEW);
+  expect((await screen.findAllByText(LOADING.By)).length).toBeGreaterThan(0);
+  near(byTask());
+  await opens({ publicValues: SELECTION });
+  await grants("publicValues", LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  expect(paths).toEqual([]);
+  expect(opened("values")).toBe(false);
+});
+
+it("reads a shared answer stored before first views whole", async () => {
+  const paths = serve();
+  render(page(fresh(), SHARED));
+  await opens({ publicView: SELECTION });
+  await grants("publicView", WHOLE.filter(({ part }) => FIRST.includes(part)));
+  await opens(SELECTION);
+  await grants("publicSelection", WHOLE);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(byTask().textContent).not.toContain(LOADING.By);
+  expect(paths).toEqual([]);
+});
+
+it("hides a shared answer withdrawn while its values load", async () => {
+  serve(() => Response.json({ detail: "gone" }, { status: 404 }));
+  render(page(fresh(), SHARED));
+  await opens({ publicView: SELECTION });
+  await grants("publicView", VIEW);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  near(byTask());
+  await opens({ publicValues: SELECTION });
+  await act(async () => { for (const name of ["publicView", "publicValues"]) listenerOf({ [name]: SELECTION })(undefined, "complete"); });
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+});
+
+it("keeps the drawn values through a lost connection", async () => {
+  await openView();
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  const before = byTask().textContent;
+  act(() => connectTo("disconnected"));
+  expect(byTask().textContent).toBe(before);
+});

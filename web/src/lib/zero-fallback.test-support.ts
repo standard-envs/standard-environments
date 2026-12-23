@@ -6,3 +6,6 @@ export type LeaderboardReason = Extract<FallbackReason, "no-row" | "uncut">;
 
 /** The reason the per-read deadline reports; `zero-reads-deadline.test.tsx` and `zero-leaderboard-page.test.tsx` drive it, so this file has no case. */
 export type DeadlineReason = Extract<FallbackReason, "slow">;
+
+/** The reason a board's later parts report when their digest never matches; `analyze-board-first-view.test.tsx` drives it. */
+export type MismatchReason = Extract<FallbackReason, "mismatch">;

@@ -388,6 +388,13 @@ it("draws no dot and no Cost per 0.1 reward for a run group left out of the cost
   expect(frontierOf(v, "t-frontier").skipped).toEqual([]);
 });
 
+it("counts a left-out run group's tasks from the first view, on a board that holds no cells", () => {
+  const first_view = { cell_range: {}, later: "d", frontier_tasks: { c0: { reward: 3, cost: 3, wall: 3 }, c1: { reward: 3, cost: 1, wall: 2 } } };
+  const v = patched({ cells: [], first_view, frontier: stored.frontier.map((r) => (r.config === "c1" ? { ...r, cost_per_tenth: null, points: { cost: null, wall: null } } : r)) });
+  expect(frontierOf(v, "c-frontier").skipped).toEqual([{ config: "c1", value: 0.25, why: "1 of 3 tasks" }]);
+  expect(frontierOf(v, "t-frontier").skipped).toEqual([{ config: "c1", value: 60, why: "2 of 3 tasks" }]);
+});
+
 it("gives no count beside Cost per 0.1 reward on a board stored before points, which says nothing on coverage", () => {
   const v = patched({ frontier: stored.frontier.map((r) => ({ ...r, points: undefined, ...(r.config === "c1" ? { cost: null, cost_per_tenth: null } : {}) })) });
   const tenth = CARDS.find((c) => c.id === "c-tenth")!.upright!(v, { scope: "all", metric: "", tau: "0.5" }, wide);

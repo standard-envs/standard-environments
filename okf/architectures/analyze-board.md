@@ -2131,8 +2131,9 @@ The page reads the status once per group, partition, calculation time and the sh
 `scores_updating`/`scores_stale` flags (a queued or failed refresh flips only the flags), again when
 Metrics reopens more than 30 s later (the app's usual query staleness), on Refresh or a
 group save; it sets no timer while a board updates. When
-`replicated` is true and a Zero client is mounted, it subscribes to the board's and the
-pairing's parts (`useZeroBoardParts`) and assembles them (`assembleBoard` in
+`replicated` is true and a Zero client is mounted, it subscribes to the board's first view
+(`useZeroBoardView`, below) and the pairing's parts (`useZeroBoardParts`) and assembles
+them (`assembleBoard` in
 `web/src/data/analyze-board.ts`, which needs no copy of the split list), adding the
 status's `regrades`, `judging` and `invented_claims` (`viewerStats`). A REST board gets the same
 three from the status too, since its own read follows only `computed_at`. A report published,
@@ -2143,6 +2144,33 @@ and the mark appearing or clearing (not its time), also makes the page read the 
 because only the status carries the calculation time, the flags, the regrades and the
 judge pairing's id, and Export keys its trial read by that time; a dataset board has no
 score source version to prompt it.
+
+Since 2026-12-23 (STA-1392, [ADR-0089](../adrs/adr-0089-analyze-first-view-parts.md)) the page
+draws from the first view and reads the rest later. `useZeroBoardView` returns a board's
+`["board"]`, `["tasks"]` and `["stale"]` parts, or every part when a built board has no
+`first_view` (`isStoredWhole`). Measure ranges and the frontier cards' task counts then come
+from `first_view`. The two By task cards, Tools called and the tasks under Where to look need
+more, so each shows its title and one loading line (`LaterLine`). The first such line to come
+within one screen height of the screen asks for the later parts (`useZeroLaterParts`); one in
+a closed fold does not ask until the fold opens. They are joined (`withLater`) only when the SHA-256 of
+their part names and digests is the board's `first_view.later` (`laterDigest`). A result
+counts only for the parts it was taken of. Until they match, a page that has already drawn
+this board's values keeps that board whole; any other page keeps the loading lines.
+Later parts still unmatched after `ZERO_WAIT_DEADLINE_MS` send the page to the REST board,
+which it then draws whole, and report the fallback reason `mismatch`; later parts that never
+arrive go to REST the same way under the read's own reason. When that REST read fails the
+loading line says why and the first view stays, except for a refusal, which hides the board.
+While REST is asked for one build, its answer for an earlier build never replaces a board
+already drawn and never stands in for the later parts. A board kept on screen for the next
+build keeps its own ids and calculation time, on the page, in Export and in the Worth analyzing
+card; its flags and the viewer's own stats come from the status.
+The rule is the same for a custom group, a dataset, a model setup and a shared answer.
+
+The loading lines and the charts share one hook (`useNearScreen`), which measures from the
+box the page scrolls in (`scrollingBox`). A chart starts within 400 px of the screen. Until
+2026-12-23 the margin was set against the window, which an inner scrolling box cuts off, so
+a chart began only once it was on screen. A card with no loading line keeps drawing from the first view's
+document after the later parts join, so its chart is not set again.
 
 For a built board with no live document, the page enables the REST document query if
 status says `replicated` is false or a required parts read yields to REST. The page reads
@@ -3037,9 +3065,11 @@ rule, in `web/src`:
   query is before its deadline, the replica; else the API. Only that source's data,
   error and refetch are returned, so no REST status is shown or asked for beside
   another source.
-- A grant draws its own parts with no status or board GET. Its board is read over REST,
-  under a key of its own, only while its main or named judge parts hold no built
-  document (`viaRest`); a refusal the viewer got earlier never covers it.
+- A grant draws its own parts with no status or board GET, from its first view
+  (`publicView`), then its later parts (`publicValues`); `publicSelection` is opened only for
+  a board stored without `first_view`. Its board is read over REST, under a key of its own,
+  only while its main or named judge parts hold no built document or its later parts yielded
+  to REST (`viaRest`); a refusal the viewer got earlier never covers it.
 - A waiting outcome asks nothing and shows the building view, unless the page keeps the
   board it drew. The kept board is tied to the viewer and selection, so a user or
   selection change drops it, and a refusal or a withdrawal masks it.
@@ -3069,7 +3099,7 @@ published benchmark's shared answer comes from `public_analyze_boards` instead (
 public benchmark status, above). Since STA-1392 (2026-12-22, ADR-0089) `analyzeBoards.view`
 returns only a board's `["board"]`, `["tasks"]` and `["stale"]` parts, and
 `analyzeBoards.values` every other part but its cells and evidence, `["task_values", …]`
-included; no page opens either yet. Each query returns a board's parts only when the board
+included. The page opens the first and reads the second when a card needs it (above). Each query returns a board's parts only when the board
 holds one of the keys in the viewer's
 stored permission list (`users.permissions`), and makes no call to the API. It reads one
 of those key rows and the board's parts under it, so each part is read once (2026-12-09).

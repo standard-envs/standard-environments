@@ -3,7 +3,7 @@
 import { hashKey, skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, sharedStatus, viewerStats, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
+import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, hasTaskValues, isBuilt, isHeldForRun, isMarked, sharedStatus, viewerStats, withLater, type BoardRead, type BoardConfiguration, type BoardJudge, type BoardSource, type BoardStatus } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
@@ -13,10 +13,11 @@ import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip, Figure, NoValue, OutsideLineup } from "./board-ui";
 import { scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
 import { EChart, type ChartHub } from "./echart";
+import { LaterLine, LaterValues } from "./later-values";
 import { ChoiceCard, HeldChoices, useCardChoice, useHeldBoard } from "./card-choices";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
-import { useZeroBoardParts, useZeroPublicAnalyze, useZeroReadClient, type ZeroPublicAnswer } from "@/lib/zero-reads";
+import { useZeroBoardParts, useZeroBoardView, useZeroLaterParts, useZeroPublicAnalyze, useZeroReadClient, type ZeroPublicAnswer } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, scopeRefusal, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
@@ -145,6 +146,7 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   const frame = `min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`;
   const scopeSwitch = card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
     <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null;
+  if (card.later && !v.m.hasValues) return <article className={frame}><h3 className="font-medium">{say(v.m, card.title)}</h3><LaterLine name={card.later} /></article>;
   // The card can offer none of its measures for the rows it draws, so it keeps its title and says why instead of drawing, with the
   // switch where All would offer one.
   if (card.list && !list.length) return <article className={frame}>
@@ -267,6 +269,10 @@ const observed = (answer: ZeroPublicAnswer<object>) => (answer === undefined || 
 /** A status refetch asked of a source other than the API, which answers by its own row. */
 const noRefetch = async () => undefined;
 
+/** *read* with the status read's ids, time, flags and this viewer's own stats, once there is one. */
+const withStatus = (read: BoardRead | undefined, ids: BoardStatus | undefined) => (read && ids
+  ? { ...read, ...ids, board: { ...read.board, stats: { ...read.board.stats, ...viewerStats(ids) } } } : read);
+
 /** One board's status read; Analyze reads it before drawing a model setup's board, under the board's own key. */
 export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }, enabled = true, splitPage = false) {
   const queryClient = useQueryClient();
@@ -356,7 +362,7 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const replica = useZeroReadClient();
   // A grant carries both boards' parts, so the viewer's own board keys are not read beside it.
   const grant = status.grant;
-  const ownParts = useZeroBoardParts(ids?.board_id, !grant);
+  const ownParts = useZeroBoardView(ids?.board_id, !grant);
   const ownJudgeParts = useZeroBoardParts(ids?.judge_board_id ?? undefined, !grant);
   const parts = grant ? grant.parts : ownParts;
   const judgeParts = grant ? (ids?.judge_board_id ? grant.judgeParts : undefined) : ownJudgeParts;
@@ -364,6 +370,22 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const zeroServes = status.served || (!!replica && !!ids?.replicated);
   const live = useMemo(() => (ids && Array.isArray(parts) && (!ids.judge_board_id || Array.isArray(judgeParts))
     ? boardFromParts(ids, parts, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, parts, judgeParts]);
+  const keptKey = JSON.stringify(boardKey(userId, source));
+  // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
+  // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
+  const [kept, setKept] = useState<{ key: string; read: BoardRead; first: BoardRead }>();
+  // A board opened from its first view reads the rest once a card asks, or at once where this board's values are already drawn.
+  const [asked, setAsked] = useState<string>();
+  const ask = useCallback(/** Read this board's later parts from now on. */ () => setAsked(keptKey), [keptKey]);
+  const firstView = live?.board.first_view;
+  const holding = !!firstView && kept?.key === keptKey && hasTaskValues(kept.read.board);
+  if (holding && asked !== keptKey) setAsked(keptKey);
+  const wanted = !!firstView && (holding || asked === keptKey);
+  const later = useZeroLaterParts(source, ids?.board_id, !!grant, firstView?.later, wanted);
+  const full = useMemo(() => {
+    if (!live || !firstView) return live;
+    return Array.isArray(later) ? withLater(live, later) : undefined;
+  }, [live, firstView, later]);
   // Any rewritten part means a refresh ran (one may rewrite only the task list), and only the status
   // carries its time, flags, regrades and judge pairing. The mark counts by its presence, not its time,
   // so a job end that only bumps it refetches nothing, and its clearing does.
@@ -391,7 +413,10 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   // Review finding (a grant whose parts are still syncing reads REST), shown invalid: the grant read takes only complete
   // answers (`useZeroDisplay` with `fallbackOnDisconnect`), which carry the row's parts with it, so a grant reads REST only
   // when its main or named judge parts hold no built board; 32 grant loads in the 2026-12-22 local run made no board GET.
-  const viaRest = !!ids && !ids.building && !live && (!!grant || !ids.replicated || restAnswers(parts) || (!!ids.judge_board_id && restAnswers(judgeParts)));
+  // A first view whose later parts yield to REST is drawn from REST whole, so its figures come from one document.
+  const laterViaRest = wanted && restAnswers(later);
+  const viaRest = !!ids && !ids.building && (laterViaRest
+    || (!live && (!!grant || !ids.replicated || restAnswers(parts) || (!!ids.judge_board_id && restAnswers(judgeParts)))));
   // The board's one source: the viewer's own reads, REST for a grant whose parts are not drawn, or the grant; only
   // that source's data, error, refusal and refetch state count, and no REST answer carries over between the viewer and a grant.
   const answering = !grant ? "viewer" : viaRest ? "fallback" : "grant";
@@ -405,10 +430,6 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
       && (!!grant || !source.shared || query.queryKey.at(-1) === status.epoch) ? sameBoard(previous, query) : undefined),
     retry: boardRetry,
   }), viaRest && answering === "viewer");
-  // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
-  // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
-  const [kept, setKept] = useState<{ key: string; read: NonNullable<typeof rest.data> }>();
-  const keptKey = JSON.stringify(board);
   const queryCache = queryClient.getQueryCache();
   const statusRefused = isQueryAccessRefused(queryCache.find({ queryKey: statusKey, exact: true }));
   const restRefused = isQueryAccessRefused(queryCache.find({ queryKey: restKey, exact: true }));
@@ -418,18 +439,33 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
     ? refusal(status.error) || refusal(rest.error) || statusRefused || restRefused || boardScopeRefused
     : answering === "fallback" && (refusal(rest.error) || restRefused);
   const masked = refused || status.masked;
-  const fresh = masked ? undefined : (live ?? (restAnswering ? rest.data : undefined));
+  const last = kept?.key === keptKey ? kept : undefined;
+  // REST's answer for an earlier build, held while the next is asked for, never replaces a drawn board nor stands in for later parts.
+  const outdated = rest.isPlaceholderData && (laterViaRest || !!last);
+  const restRead = restAnswering && !outdated && (!live || laterViaRest) ? rest.data : undefined;
+  // Values already drawn stay, on their own board, until the next build's have matched it or REST has failed to give them.
+  const firstAlone = holding && !(laterViaRest && rest.error) ? undefined : live;
+  const fresh = masked ? undefined : (full ?? restRead ?? firstAlone);
+  // A card with no loading line keeps the document it was first drawn from, so its chart is not set again when the values join.
+  const next = fresh && { key: keptKey, read: fresh, first: (fresh === full && live) || fresh };
+  const drawn = masked ? undefined : (next ?? last);
   if (masked && kept !== undefined) setKept(undefined);
-  else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
-  const shown = masked ? undefined : (fresh ?? (kept?.key === keptKey ? kept.read : undefined));
+  else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept(next);
+  const shown = drawn?.read, first = drawn?.first;
   // Bound to the drawn document, not the status, so kept controls only reopen beside the labels they were chosen on.
   const choices = useHeldBoard(shown ? JSON.stringify([...board, shown.board_id]) : null, masked);
-  // The status read is the fresher of the two for the flags, the calculation time and the viewer's own stats.
-  const data = useMemo(() => (shown && ids
-    ? { ...shown, ...ids, board: { ...shown.board, stats: { ...shown.board.stats, ...viewerStats(ids) } } } : shown), [shown, ids]);
+  // The status read is the fresher of the two for the flags, the calculation time and the viewer's own stats. A board held for
+  // the next build keeps its own ids and time, which are its figures'; by value, so equal ones set no chart again.
+  const { board_id, judge_board_id, computed_at } = (fresh ? ids : shown) ?? {};
+  const stamp = useMemo(() => (ids && board_id && computed_at ? { ...ids, board_id, judge_board_id: judge_board_id ?? null, computed_at } : ids),
+    [ids, board_id, judge_board_id, computed_at]);
+  const early = useMemo(() => withStatus(first, stamp), [first, stamp]);
+  const data = useMemo(() => (shown === first ? early : withStatus(shown, stamp)), [shown, first, early, stamp]);
   const restError = restAnswering ? rest.error : null;
   const read = { data, error: status.error ?? restError,
     isPending: status.isPending || (!shown && !status.error && !restError), isRefetchError: status.isRefetchError || (restAnswering && rest.isRefetchError) };
+  const laterError = laterViaRest ? rest.error?.message : undefined;
+  const laterValues = useMemo(() => ({ ask, error: laterError }), [ask, laterError]);
   const theme = useTheme();
   const [hub] = useState<ChartHub>(() => new Set());
   const [tau, setTau] = useState("0.5");
@@ -441,15 +477,17 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const lineupElement = useRef<HTMLElement>(null);
   const [offsets, setOffsets] = useState({ header: 0, lineup: 0 });
   const stored = data?.board;
-  const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
+  const earlyModel = useMemo(() => (early ? buildModel(early.board) : null), [early]);
+  const m = useMemo(() => (stored && stored !== early?.board ? buildModel(stored) : earlyModel), [stored, early, earlyModel]);
   /** The selection id the page's URL carries for a row key. */
-  const rowId = useCallback((key: string) => rowIdOf(m!.cfg[key]), [m, rowIdOf]);
+  const rowId = useCallback((key: string) => rowIdOf(earlyModel!.cfg[key]), [earlyModel, rowIdOf]);
   // A restored or shared selection may name more rows than the limit; the first ones count.
-  const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => rowId(k) === id) ?? []).slice(0, limit) : []), [m, selected, limit, rowId]);
-  const v = useMemo<View | null>(() => (m && theme ? {
+  const lineup = useMemo(() => (earlyModel ? selected.flatMap((id) => earlyModel.ids.find((k) => rowId(k) === id) ?? []).slice(0, limit) : []), [earlyModel, selected, limit, rowId]);
+  const earlyView = useMemo<View | null>(() => (earlyModel && theme ? {
     // Every run group keeps one colour, by its place on the board; the lineup adds weight and labels, not colour.
-    m, lineup, T: theme, tau, colorOf: (id) => { const i = m.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
-  } : null), [m, lineup, theme, tau]);
+    m: earlyModel, lineup, T: theme, tau, colorOf: (id) => { const i = earlyModel.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
+  } : null), [earlyModel, lineup, theme, tau]);
+  const v = useMemo<View | null>(() => (earlyView && m ? { ...earlyView, m } : null), [earlyView, m]);
 
   // A rebuilt board lists only rows with a complete round, so one with none draws no lineup, card or host block.
   // Review finding (STA-1233, this can leave a blank page) does not hold: emptyComplete draws "No complete
@@ -500,7 +538,9 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;
   // A refusal replaces the board; other failures keep it with a note.
   if (read.error && (!read.data || refusal(read.error))) return <p role="alert">{read.error.message}</p>;
-  if (!m || !v || !read.data) return null;
+  if (!m || !v || !earlyView || !read.data) return null;
+  /** The view a card draws from: with the task values where it waits for them, else the one they do not move. */
+  const viewFor = (c: Card) => (c.later ? v : earlyView);
 
   /** Make these run group keys the lineup, the first `limit` of them, in the page's selection. */
   const setLineup = (keys: string[]) => select(keys.slice(0, limit).map(rowId));
@@ -526,7 +566,7 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
     && !heldForRun && !read.data.scores_updating && !marked && !read.data.scores_stale && !read.isRefetchError;
   const judge = read.data.judge;
   /** Whether *c* has data to draw on this board. */
-  const hasCard = (c: Card) => (!c.show || c.show(v, judge)) && (!c.list || c.list(v, judge).length > 0 || (c.flat?.(v).length ?? 0) > 0);
+  const hasCard = (c: Card) => { const w = viewFor(c); return (!c.show || c.show(w, judge)) && (!c.list || c.list(w, judge).length > 0 || (c.flat?.(w).length ?? 0) > 0); };
   /** The cards a sector draws: every eligible card for detailed sectors, or non-detailed cards for main sectors. */
   const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && hasCard(c));
   const mainCards = (sector: string) => cards(sector).filter((c) => !c.detailed);
@@ -545,7 +585,7 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   // Below the desktop width a closed lineup is one line, saying only how many rows it holds.
   const oneLine = collapsed && narrow;
   const held = say(m, !lineup.length ? "No run group chosen" : `${lineup.length} run group${lineup.length === 1 ? "" : "s"}`);
-  return <HeldChoices place={choices}><div className="space-y-5">
+  return <HeldChoices place={choices}><LaterValues value={laterValues}><div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> {m.tasks.length === 1 ? "task" : "tasks"}</span>
       <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, m.ids.length === 1 ? "run group" : "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
@@ -607,7 +647,7 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
         guide's Sectors section covers every card in it. */}
     {SECTORS.filter((s) => !s.detailed).map((s) => { const list = mainCards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} data-docs-target={s.docsTarget} tabIndex={-1} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
       <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
-      <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
+      <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={viewFor(c)} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
     </section> : null; })}
 
     {foldedCards.length || detailedSectors.length ? <details ref={detailsRef} open={detailed} className="space-y-5">
@@ -618,13 +658,13 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
       </summary>
       {/* Keep folded content mounted so DocsProvider.showInApp and nav jumps lay out before scrolling; EChart defers canvas init via IntersectionObserver. */}
       {foldedCards.length ? <div className="grid gap-4 xl:grid-cols-2">
-        {foldedCards.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(foldedCards, i)} />)}
+        {foldedCards.map((c, i) => <BoardCard key={c.id} card={c} v={viewFor(c)} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(foldedCards, i)} />)}
       </div> : null}
       {detailedSectors.map(({ sector: s, list }) => <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} data-docs-target={s.docsTarget} tabIndex={-1} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
         <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
-        <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
+        <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={viewFor(c)} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
       </section>)}
     </details> : null}
     </>}
-  </div></HeldChoices>;
+  </div></LaterValues></HeldChoices>;
 }

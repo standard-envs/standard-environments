@@ -466,6 +466,8 @@ function restsOn(v: View, id: string, p: ReturnType<typeof frontierPoint>): [str
 
 /** How many of run group *id*'s scored tasks have a card's measure, and how many it has: the count it is left out on. */
 function scoredWith(v: View, id: string, field: "cost" | "wall"): [n: number, of: number] {
+  const counted = v.m.d.first_view?.frontier_tasks[id];
+  if (counted) return [counted[field], counted.reward];
   const has = new Set(v.m.cells(field === "cost" ? "cost_usd" : "wall_seconds", id).map((c) => c.task)), scored = v.m.cells("reward", id);
   return [scored.filter((c) => has.has(c.task)).length, scored.length];
 }

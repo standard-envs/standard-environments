@@ -3,6 +3,7 @@ this viewer's read changes, so no large board is decoded on the event loop."""
 
 import copy
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -491,3 +492,17 @@ def test_a_document_read_asks_for_no_values_part() -> None:
     query = document_parts([uuid4()], (), analyze_stats.AnalyzeBoardPart.content)
     sql = str(query.compile(compile_kwargs={"literal_binds": True}))
     assert "NOT LIKE '[\"task/_values\"' || '%' ESCAPE '/'" in sql
+
+
+def test_the_web_fixture_is_the_parts_split_writes() -> None:
+    """The page's tests check their own digest against this file, so it must be ours:
+    its run group names hold a quote, a backslash, an accent, an emoji and DEL."""
+    web = Path(__file__).parents[3] / "web/src/components/analyze-board/fixtures"
+    stored = json.loads((web / "first-view-parts.json").read_text())
+    document = assemble((part["part"], part["content"]) for part in stored)
+    made = {p.part: {"digest": p.digest, "content": p.content} for p in split(document)}
+    assert made == {
+        p["part"]: {"digest": p["digest"], "content": p["content"]} for p in stored
+    }
+    names = "".join(c["key"] for c in document["configurations"])
+    assert set('"\\é\x7f\U0001f642') <= set(names)

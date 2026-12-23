@@ -33,6 +33,7 @@ vi.mock("@/lib/zero-reads", /** Keep Zero absent so REST board paths run determi
   return {
     ...actual,
     useZeroBoardParts: /** Return absent replica so REST answers. */ () => undefined,
+    useZeroBoardView: /** Return absent replica so REST answers. */ () => undefined,
     useZeroReadClient: /** Return absent replica client. */ () => undefined,
     useZeroReadRevokedAt: /** Return no provider revocation by default. */ () => undefined,
   };

@@ -45,7 +45,11 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => {
       return { rows: undefined, held: false };
     },
     useZeroBoardParts: (id: string | undefined) => useSyncExternalStore((listener) => { syncedState.listeners.add(listener); return () => { syncedState.listeners.delete(listener); }; },
-      () => (id && syncedState.zero ? syncedState.boards.get(id) : undefined)) };
+      () => (id && syncedState.zero ? syncedState.boards.get(id) : undefined)),
+    useZeroBoardView: (id: string | undefined) => useSyncExternalStore((listener) => { syncedState.listeners.add(listener); return () => { syncedState.listeners.delete(listener); }; },
+      () => (id && syncedState.zero ? syncedState.boards.get(id) : undefined)),
+    /** No test here serves a board split in two, so nothing asks for later parts. */
+    useZeroLaterParts: () => undefined };
 });
 export const synced = syncedState;
 
