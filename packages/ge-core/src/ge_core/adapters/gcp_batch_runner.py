@@ -2915,6 +2915,8 @@ class GcpBatchRunner:
             or spec.team_roles is not None
             or spec.team_regrade
         )
+        # Review finding (#4465, refuse a team on the shared account) not built: Batch
+        # jobs share it today, an accepted scope (TM-27) that ADR-0036 step 3 closes.
         if hosted and installed_team_operator(s) is None:
             raise GcpBatchRefused("hosted team execution is not enabled")
 

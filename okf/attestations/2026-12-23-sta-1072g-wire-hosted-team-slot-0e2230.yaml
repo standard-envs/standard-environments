@@ -114,12 +114,6 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
-- note: "okf/architectures/security-threat-model.md"
-  by: "codex/sta-1072g"
-  at: "2026-12-23T01:47:37.747773Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for team harness, lane capability, hosted team, team operator, launch and GCP Batch references. Did not reread these dependent notes or verify their other claims."
 - note: "okf/architectures/docs-authoring.md"
   by: "codex/sta-1072g"
   at: "2026-12-23T01:47:37.747773Z"
@@ -140,3 +134,10 @@
   status: pass
   method: "Read the whole body against this PR's change to gcp_batch_runner.py: submit places no grader phase when graded_in_place, _operator_payload, and _submit_grading_only for a regrade. The Phase 1 and 2 image, artifact and attestation-header sentences were not re-checked against code."
   details: "Adds hosted team trials to the runs that grade on the agent VM; the two-VM rule for ordinary tasks is unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1072g"
+  at: "2026-12-23T13:57:25.239864Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-27 register row and follow-up section against GcpBatchRunner.submit, _runner_account and the secret accessor binding, and SecretPayload.for_phase. The rest of the note and the deployed IAM were not re-read."
+  details: "Say that a hosted team job uses the shared account and that its agent-phase secret holds every model seat's grant."

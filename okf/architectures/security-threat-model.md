@@ -493,6 +493,12 @@ Fleet isolation requires live IAM verification, draining shared-account jobs,
 and removing any remaining broad grants.
 [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md)
 
+A [hosted team](two-vm-gcp-batch.md#hosted-team-wire-format) job uses the shared
+account too, unless its UUID is in the canary map. Its agent-phase secret holds a
+grant for every model seat, plus the judge's when it has one
+(`SecretPayload.for_phase`), so one such read can expose more credentials than
+a single-agent job's.
+
 A privileged task with control of a shared runner also has its CAS read and list
 access (`infra/gcpbatch/main.tf`, `runner_cas_reader`). That includes retained
 `se traces push` files and manifests under digest keys. The plugin-run account

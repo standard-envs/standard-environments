@@ -3226,6 +3226,8 @@ class JobService:
         source = job.source_agent_job_id
         team_job = runs_team(job.harbor_job_config)
         team_contract = None
+        # Review finding (#4465, `team_execution` can be unset) shown invalid: it is a
+        # parameter here, and `claim_and_launch` passes None for an ordinary job.
         if team_job and source is None and "team_execution" in job.harbor_job_config:
             try:
                 team_execution, team_contract = await self._frozen_team(session, job)
