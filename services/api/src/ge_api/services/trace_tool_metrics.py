@@ -2,7 +2,8 @@
 
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from itertools import islice
 from typing import Any
 
 from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY
@@ -351,7 +352,7 @@ _SHELL_PIECE = re.compile(
         # Input read from a file.
         |\d*+<[ \t]*+(?:[^ \t\n'"\\`$;&|<>()\#]++|\$(?![('"])|'[^']*+'
             |"(?:[^"\\`$]++|\\[^\n]|\$(?!\())*+")++(?![^ \t\n;&|)]))
-    |(?P<end>&&|\|\|?|[;\n()])
+    |(?P<end>&&|\|\|?|[;\n()]++)
     |(?P<joined_line>\\\n)
     |'(?P<single>[^']*+)'
     |"(?P<double>(?:[^"\\`$]++|\\[^\n]|\$(?!\())*+)"
@@ -369,10 +370,10 @@ _SED_PRINT = re.compile(
 )
 
 
-def command_words(line: str) -> list[list[str]] | None:
-    """Each command's words with their quotes removed, read once from left to right;
-    None when any of the line is text `_SHELL_PIECE` does not know."""
-    commands: list[list[str]] = [[]]
+def command_words(line: str) -> Iterator[list[str] | None]:
+    """Each command's words with their quotes removed, one command at a time, then
+    None and no more at text `_SHELL_PIECE` does not know."""
+    words: list[str] = []
     # The open word's pieces, joined once at its end; `''` opens an empty word.
     word: list[str] = []
     i = 0
@@ -383,21 +384,24 @@ def command_words(line: str) -> list[list[str]] | None:
             continue
         piece = _SHELL_PIECE.match(line, i)
         if piece is None:
-            return None
+            yield None
+            return
         i, kind = piece.end(), piece.lastgroup
         if kind in ("gap", "end"):
             if word:
-                commands[-1].append("".join(word))
+                words.append("".join(word))
                 word = []
-            if kind == "end":
-                commands.append([])
+            if kind == "end" and words:
+                yield words
+                words = []
         elif kind == "double":
             word.append(re.sub(r'\\([$`"\\])', r"\1", piece["double"]))
         elif kind is not None and kind != "joined_line":
             word.append(piece[kind])
     if word:
-        commands[-1].append("".join(word))
-    return [words for words in commands if words]
+        words.append("".join(word))
+    if words:
+        yield words
 
 
 def _sed_prints_only(arguments: list[str]) -> bool:
@@ -435,28 +439,29 @@ def _runs_nothing(words: list[str]) -> bool:
 def shell_class(line: str) -> str | None:
     """ "read" or "search" when every program in the line only reads or searches and
     nothing redirects into a file; otherwise None, and the call stays a run."""
-    commands = command_words(line)
-    if commands is None:
-        return None
-    classes: set[str | None] = set()
-    for words in commands:
+    classes: set[str] = set()
+    for words in command_words(line):
+        if words is None:
+            return None
         found = find_program(words)
         if found is None:
             if not _runs_nothing(words):
                 return None
             continue
         program, at = found
-        launch, arguments = words[:at], words[at + 1 :]
-        # `env -S 'rm x' cat` runs `rm`, so a quoted blank or separator stays a run.
-        if any(re.search(r"[\s;|&]", word) for word in launch):
+        arguments = words[at + 1 :]
+        # A launcher's option can run or write: `env -S rm cat`, `time -o FILE cat`.
+        if any(word.startswith("-") for word in words[:at]):
             return None
         if _writes(program, arguments):
             return None
         if program == "sed" and _sed_prints_only(arguments):
             classes.add("read")
         elif program not in {"cd", "export", "set"}:
-            classes.add(COMMAND_CLASSES.get(program))
-    if not classes or None in classes:
+            if (program_class := COMMAND_CLASSES.get(program)) is None:
+                return None
+            classes.add(program_class)
+    if not classes:
         return None
     return "search" if "search" in classes else "read"
 
@@ -528,13 +533,14 @@ def reads_skill_file(line: str) -> bool:
         return True
     # Any other lone `sed -n` counts as before STA-1239: no `-i`, and no `;`, `|` or
     # newline even inside quotes, so `sed -n 'w out; q'` loads nothing.
-    commands = command_words(line) or []
+    if re.search(r"[;|\n]", line) or shell_program(line) != "sed":
+        return False
+    words, *more = [*islice(command_words(line), 2)] or [None]
     return (
-        len(commands) == 1
-        and not re.search(r"[;|\n]", line)
-        and shell_program(line) == "sed"
-        and "-n" in commands[0]
-        and not any(w.startswith(("-i", "--in-place")) for w in commands[0])
+        words is not None
+        and not more
+        and "-n" in words
+        and not any(w.startswith(("-i", "--in-place")) for w in words)
     )
 
 

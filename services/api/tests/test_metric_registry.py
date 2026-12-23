@@ -564,6 +564,23 @@ def test_a_long_shell_word_keeps_no_backtracking_state(line):
         tracemalloc.stop()
 
 
+@pytest.mark.parametrize("piece", ["()", ";", "&&", "\n ", "cat a;"])
+def test_a_line_of_many_commands_is_read_one_at_a_time(piece):
+    """4 MB of parentheses took 277 MiB when each one kept an empty command."""
+    import tracemalloc
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = "cat a " + piece * 20_000
+    shell_class("cat a.py")
+    tracemalloc.start()
+    try:
+        assert shell_class(line) == "read"
+        assert tracemalloc.get_traced_memory()[1] < len(line)
+    finally:
+        tracemalloc.stop()
+
+
 def test_a_long_digit_run_classifies_in_linear_time():
     """A model-written command of 40,000 characters must not backtrack quadratically."""
     import time
@@ -778,6 +795,12 @@ def test_a_backslash_that_hides_a_command_stays_a_run(hidden):
         "env -i -S 'rm x' cat",
         "env --split-string='rm x' cat",
         "env -S 'A=1 rm x' cat",
+        "env -S rm cat",
+        "env --split-string=rm cat",
+        "time -o out cat a.py",
+        "time --output=out cat a.py",
+        "cd src && time -vo out cat a.py",
+        "env timeout --signal=TERM 5 cat a.py",
         "env -S 'rm;x' cat",
         "cat a.py\r#; rm x",
         "find . ';' cat -delete",
@@ -836,8 +859,10 @@ def test_a_sed_outside_the_one_shape_read_stays_a_run(command):
         ("sed -n '1p;/a\\/b/,$p' a.py", "read"),
         ("sed --quiet '5q;l' a.py", "read"),
         ("sed --silent 1p a.py b.py", "read"),
-        ("env timeout --signal=TERM 5 cat a.py", "read"),
-        ("time -p cat a.py", "read"),
+        ("env A=1 timeout 5 cat a.py", "read"),
+        ("time cat a.py", "read"),
+        ("A='x; rm y' cat a.py", "read"),
+        ("((cat a.py));;\n(cat b.py)", "read"),
         ("cat ''a.py", "read"),
         ("sed -n '1~2p\n5,+3p' a.py", "read"),
         ("sed -n ' 1 ! p ; $p; ' a.py", "read"),
@@ -879,8 +904,11 @@ def test_a_line_that_only_reads_is_not_mistaken_for_a_write(command, expected):
         ("sed -n '1, 20p' {}", True),
         ("sed --posix -n '/needle/Ip' {}", True),
         ('cat < "$HOME/{}"', True),
-        ("env -u PAGER cat {}", True),
-        ("time -p cat {}", True),
+        ("env PAGER= cat {}", True),
+        ("time cat {}", True),
+        ("env -u PAGER cat {}", False),
+        ("sed -n -e 1p {} && rm x", False),
+        ("sed -n -e 1p {} `rm x`", False),
         ("cat a.md {}\r\n", True),
     ],
 )

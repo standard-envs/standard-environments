@@ -47,3 +47,17 @@
   status: pass
   method: "Read the skills bullet after editing it, against reads_skill_file in trace_tool_metrics.py. The rest of the note was not read again."
   details: "Says which lone sed lines load a skill: a -n, no -i, and no semicolon, pipe or newline."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T15:58:55.830075Z"
+  kind: reread
+  status: pass
+  method: "Read the two shell-class paragraphs after editing them, against shell_class, command_words, _writes and _runs_nothing in trace_tool_metrics.py. The rest was not read again."
+  details: "A launcher with an option makes the line a run; the time -o exception is gone."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T15:58:58.555900Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-behaviour-p line against that paragraph in docs_seed/analyze.json after its launcher clause was added. The rest was not read."
+  details: "The guide names launcher options as runs; the note's line needed no change."

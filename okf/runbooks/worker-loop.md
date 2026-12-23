@@ -2045,14 +2045,14 @@ in it only reads or searches and nothing redirects into a file (`shell_classes` 
 trace projection). This holds for every harness with `TOOL_CLASSES` rows. `command_words`
 reads the line once, and text it does not know keeps the call a run: a substitution, a
 heredoc, a lone `&`, `$'…'` or an open quote. So does a flag in `_WRITING_FLAGS`
-(`find -delete`, `fd -x`, `less -o`), a launcher or assignment holding a quoted blank, `;`, `|` or `&`
-(`env -S 'rm x' cat`), and a word after `done`, `fi`, `esac` or `}`.
+(`find -delete`, `fd -x`, `less -o`), a word that starts with `-` between a launcher and its
+program (`env -S rm cat`, `time -o FILE cat`), and a word after `done`, `fi`, `esac` or `}`.
 
 A `sed` is a read in one shape: `-n`, `--quiet` or `--silent` first, then the script, then only
 words that do not start with `-`. The script needs a `p` or `l` at line or `/regex/` addresses, and
 `q` may stand beside it. Any other spelling (`-e`, `-ne`, `-E`, `--`) or command (`=`, `s/a/b/p`,
 `{p}`, `\cREc`, an address holding a `;` or a variable) stays a run. A variable's value is not in
-the line, so a write flag held in one is not seen, and neither is `time -o FILE` before a read.
+the line, so a write flag held in one is not seen.
 
 Since 2026-10-21 (`EXTRACTOR_VERSION` 6) the trace projection also keeps facts it used
 to drop. Each one's source is a data row, so the next harness is a row:
