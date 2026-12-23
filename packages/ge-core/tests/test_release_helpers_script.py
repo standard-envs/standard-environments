@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 import pytest
 from retry_stub_support import write_stub_dir
@@ -154,6 +155,119 @@ def test_a_rollback_target_reads_that_commits_recorded_payload(
 
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == {"commit": OLD, "alembic_head": "head-1"}
+
+
+def test_rollback_by_release_id_uses_the_selected_private_build(
+    tmp_path: Path, github: dict[str, str]
+) -> None:
+    """Two private releases on one public commit keep separate rollback targets."""
+    deployments = f"repos/{github['GITHUB_REPOSITORY']}/deployments"
+    history = []
+    for number, private in [(2, "b"), (1, "a")]:
+        payload = {
+            **_payload(NEW, "head"),
+            "web": "registry/web@sha256:" + private * 64,
+            "pair": {
+                "release_id": f"{number}-1",
+                "public": {
+                    "repository": github["GITHUB_REPOSITORY"],
+                    "sha": NEW,
+                    "check_run_id": 5,
+                },
+                "private": {
+                    "repository": "owner/cloud",
+                    "sha": private * 40,
+                    "check_run_id": number,
+                },
+            },
+        }
+        row = {
+            "id": number,
+            "task": "main-vm-release",
+            "environment": "production",
+            "sha": NEW,
+            "payload": payload,
+        }
+        history.append(row)
+        _api(tmp_path, f"{deployments}/{number}", row)
+    _api(tmp_path, deployments, history)
+    _api(tmp_path, f"{deployments}/1/statuses", [{"state": "inactive"}])
+
+    done = _last(github, "payload", "1-1")
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == history[1]["payload"]
+    assert _last(github, "payload", NEW).returncode != 0
+    assert _last(github, "payload", "3-1").returncode != 0
+
+    # An earlier public release of this commit is still addressable by SHA.
+    public = _payload(NEW, "public-head")
+    legacy = {**history[1], "id": 5, "payload": public}
+    _api(tmp_path, deployments, [*history, legacy])
+    _api(tmp_path, f"{deployments}/5", legacy)
+    _api(tmp_path, f"{deployments}/5/statuses", [{"state": "inactive"}])
+
+    by_sha = _last(github, "payload", NEW)
+
+    assert by_sha.returncode == 0, by_sha.stderr
+    assert json.loads(by_sha.stdout) == public
+    assert json.loads(_last(github, "payload").stdout) == history[0]["payload"]
+    assert json.loads(_last(github, "payload", "1-1").stdout) == history[1]["payload"]
+
+
+def test_billing_digest_uses_the_paired_migration_heads(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A newer release of the public SHA can carry different private migrations."""
+    deployments = f"repos/{github['GITHUB_REPOSITORY']}/deployments"
+    migration = {
+        "id": 9,
+        "sha": NEW,
+        "environment": "production",
+        "task": "database-migration",
+        "payload": {
+            "public_commit": NEW,
+            "private_commit": "a" * 40,
+            "release_id": "88-1",
+            "alembic_head": "aa,bb",
+        },
+    }
+    _api(tmp_path, f"{deployments}/9/statuses", [{"state": "success"}])
+    releases = []
+    for number, head, private in [(2, "aa,cc", "b"), (1, "aa,bb", "a")]:
+        payload = {
+            **_payload(NEW, head, "registry/control-plane@sha256:" + private * 64),
+            "pair": {
+                "release_id": f"88-{number}",
+                "public": {"sha": NEW},
+                "private": {"sha": private * 40},
+            },
+        }
+        row = {**migration, "task": "main-vm-release", "id": number, "payload": payload}
+        releases.append(row)
+        _api(tmp_path, f"{deployments}/{number}", row)
+    _api(tmp_path, deployments, [migration, *releases])
+
+    schema = _last(github, "schema-sha")
+    assert schema.returncode == 0, schema.stderr
+    assert schema.stdout.strip() == f"{NEW}:88-1:aa,bb"
+    paired = _last(github, "billing-digest", schema.stdout.strip())
+    assert paired.returncode == 0, paired.stderr
+    assert (
+        json.loads(paired.stdout)["billing_job"]
+        == "registry/control-plane@sha256:" + "a" * 64
+    )
+
+    plain = _last(github, "billing-digest", NEW)
+    assert plain.returncode == 0, plain.stderr
+    assert (
+        json.loads(plain.stdout)["billing_job"]
+        == "registry/control-plane@sha256:" + "b" * 64
+    )
+
+    missing = _last(github, "billing-digest", f"{NEW}:88-3:aa,dd")
+    assert missing.returncode != 0
+    assert missing.stdout == ""
 
 
 def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
@@ -850,8 +964,16 @@ def _git(cwd: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+class Beast(TypedDict):
+    """The checkout and command environment used by release.sh."""
+
+    env: dict[str, str]
+    commits: list[str]
+    root: Path
+
+
 @pytest.fixture
-def beast(tmp_path: Path) -> dict[str, object]:
+def beast(tmp_path: Path) -> Beast:
     """Beast's dev checkout with an origin, as release.sh finds it."""
     origin = tmp_path / "origin"
     _git(tmp_path, "init", "-q", "-b", "main", str(origin))
@@ -906,10 +1028,10 @@ def beast(tmp_path: Path) -> dict[str, object]:
     return {"env": env, "commits": commits, "root": tmp_path}
 
 
-def _release(beast: dict[str, object], commit: str) -> subprocess.CompletedProcess[str]:
+def _release(beast: Beast, commit: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["bash", str(BEAST_RELEASE), commit],
-        env=beast["env"],  # type: ignore[arg-type]
+        env=beast["env"],
         capture_output=True,
         text=True,
     )
@@ -918,11 +1040,11 @@ def _release(beast: dict[str, object], commit: str) -> subprocess.CompletedProce
 @pytest.mark.parametrize("linked", [False, True])
 @pytest.mark.parametrize("active", [False, True])
 def test_timer_state_is_independent_of_its_link(
-    beast: dict[str, object], linked: bool, active: bool
+    beast: Beast, linked: bool, active: bool
 ) -> None:
     """Timer activity, not installation, decides whether release stops it."""
-    root: Path = beast["root"]  # type: ignore[assignment]
-    env: dict[str, str] = beast["env"]  # type: ignore[assignment]
+    root: Path = beast["root"]
+    env: dict[str, str] = beast["env"]
     env["FAKE_TIMER_ACTIVE"] = "1" if active else "0"
     units = root / "config/systemd/user"
     units.mkdir(parents=True)
@@ -931,7 +1053,7 @@ def test_timer_state_is_independent_of_its_link(
         timer.touch()
         (units / "ge-release-healer.timer").symlink_to(timer)
 
-    result = _release(beast, beast["commits"][0])  # type: ignore[index]
+    result = _release(beast, beast["commits"][0])
 
     assert result.returncode == 0, result.stderr
     calls = (root / "tools.log").read_text().splitlines()
@@ -949,11 +1071,11 @@ def test_timer_state_is_independent_of_its_link(
 
 
 def test_the_first_release_makes_the_worktree_then_syncs_and_restarts(
-    beast: dict[str, object],
+    beast: Beast,
 ) -> None:
     """A first release syncs, installs and checks the pinned CLIs, then restarts."""
-    root: Path = beast["root"]  # type: ignore[assignment]
-    first = beast["commits"][0]  # type: ignore[index]
+    root: Path = beast["root"]
+    first = beast["commits"][0]
 
     done = _release(beast, first)
 
@@ -984,10 +1106,10 @@ def test_the_first_release_makes_the_worktree_then_syncs_and_restarts(
 
 
 def test_a_later_release_moves_the_worktree_and_leaves_the_dev_checkout(
-    beast: dict[str, object],
+    beast: Beast,
 ) -> None:
-    root: Path = beast["root"]  # type: ignore[assignment]
-    first, second = beast["commits"]  # type: ignore[misc]
+    root: Path = beast["root"]
+    first, second = beast["commits"]
     checkout_head = _git(root / "checkout", "rev-parse", "HEAD")
 
     assert _release(beast, first).returncode == 0
@@ -999,9 +1121,9 @@ def test_a_later_release_moves_the_worktree_and_leaves_the_dev_checkout(
 
 
 def test_anything_but_a_full_sha_is_refused_before_git_runs(
-    beast: dict[str, object],
+    beast: Beast,
 ) -> None:
-    root: Path = beast["root"]  # type: ignore[assignment]
+    root: Path = beast["root"]
 
     done = _release(beast, "main")
 
@@ -1010,13 +1132,13 @@ def test_anything_but_a_full_sha_is_refused_before_git_runs(
 
 
 def test_an_orchestrator_that_crash_loops_after_restart_fails_the_release(
-    beast: dict[str, object],
+    beast: Beast,
 ) -> None:
     """PR 527 review: a Type=simple restart returns once the process spawns, so the
     release waits and checks that the unit stayed up without restarting."""
-    beast["env"]["FAKE_CRASHLOOP"] = "1"  # type: ignore[index]
+    beast["env"]["FAKE_CRASHLOOP"] = "1"
 
-    done = _release(beast, beast["commits"][0])  # type: ignore[index]
+    done = _release(beast, beast["commits"][0])
 
     assert done.returncode != 0
     assert "ge-dataset-orchestrator" in done.stderr
@@ -1158,16 +1280,16 @@ def test_pending_args_name_no_release_when_none_is_on_record(tmp_path: Path) -> 
 
 
 def test_a_runner_without_a_session_still_reaches_the_user_bus(
-    beast: dict[str, object],
+    beast: Beast,
 ) -> None:
     """The Actions runner is a system service: no XDG_RUNTIME_DIR, so `systemctl --user`
     finds no bus unless release.sh points it at the lingering user's runtime dir."""
-    env = dict(beast["env"])  # type: ignore[call-overload]
+    env = dict(beast["env"])
     env.pop("XDG_RUNTIME_DIR", None)
     env.pop("DBUS_SESSION_BUS_ADDRESS", None)
     commits = beast["commits"]
     done = subprocess.run(
-        ["bash", str(BEAST_RELEASE), commits[-1]],  # type: ignore[index]
+        ["bash", str(BEAST_RELEASE), commits[-1]],
         env=env,
         capture_output=True,
         text=True,
@@ -1178,11 +1300,11 @@ def test_a_runner_without_a_session_still_reaches_the_user_bus(
     assert seen == {f"/run/user/{os.getuid()}"}
 
 
-def test_a_worktree_made_by_hand_gets_the_env_link(beast: dict[str, object]) -> None:
+def test_a_worktree_made_by_hand_gets_the_env_link(beast: Beast) -> None:
     """PR 527 review: the runbook's manual `git worktree add` leaves no .env, and the
     orchestrator reads its base settings from there."""
-    root: Path = beast["root"]  # type: ignore[assignment]
-    first, second = beast["commits"]  # type: ignore[misc]
+    root: Path = beast["root"]
+    first, second = beast["commits"]
     _git(
         root / "checkout",
         "worktree",
@@ -1200,9 +1322,9 @@ def test_a_worktree_made_by_hand_gets_the_env_link(beast: dict[str, object]) -> 
     assert (worktree / ".env").resolve() == (root / "checkout" / ".env").resolve()
 
 
-def test_a_hand_written_env_in_the_worktree_is_kept(beast: dict[str, object]) -> None:
-    root: Path = beast["root"]  # type: ignore[assignment]
-    first, second = beast["commits"]  # type: ignore[misc]
+def test_a_hand_written_env_in_the_worktree_is_kept(beast: Beast) -> None:
+    root: Path = beast["root"]
+    first, second = beast["commits"]
     worktree = root / "ge-release"
     _git(root / "checkout", "worktree", "add", "-q", "--detach", str(worktree), first)
     (worktree / ".env").write_text("GE_API_DATABASE_URL=beast\n")
@@ -1215,12 +1337,12 @@ def test_a_hand_written_env_in_the_worktree_is_kept(beast: dict[str, object]) ->
 
 
 def test_a_rollback_to_a_release_without_the_healer_still_restarts(
-    beast: dict[str, object],
+    beast: Beast,
 ) -> None:
     """Review P2: a rollback releases a commit older than the healer's units; linking
     them there would fail, so the orchestrator still moves and the timer is removed."""
-    root: Path = beast["root"]  # type: ignore[assignment]
-    first = beast["commits"][0]  # type: ignore[index]
+    root: Path = beast["root"]
+    first = beast["commits"][0]
     origin = root / "origin"
     units = origin / "infra" / "beast"
     units.mkdir(parents=True)
@@ -1242,7 +1364,7 @@ def test_a_rollback_to_a_release_without_the_healer_still_restarts(
     assert not any("enable --now ge-release-healer.timer" in call for call in installed)
     units_dir = root / "config" / "systemd" / "user"
     (units_dir / "ge-release-healer.timer").symlink_to(f"{linked}.timer")
-    env: dict[str, str] = beast["env"]  # type: ignore[assignment]
+    env: dict[str, str] = beast["env"]
     env["FAKE_TIMER_ACTIVE"] = "1"
     log.write_text("")
     rolled_back = _release(beast, first)
@@ -1340,11 +1462,11 @@ def test_bash_32_is_taken_from_wherever_it_is_installed(
 
 
 def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
-    beast: dict[str, object],
+    beast: Beast,
 ) -> None:
     """A failed read inside the listing aborts on bash 3.2.
     The TLS read must run, and a startup option error is not that abort."""
-    root: Path = beast["root"]  # type: ignore[assignment]
+    root: Path = beast["root"]
     reached = root / "tls-ca-read"
     sed = root / "bin" / "sed"
     sed.write_text(
@@ -1356,7 +1478,7 @@ def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
         'exec /usr/bin/sed "$@"\n'
     )
     sed.chmod(0o755)
-    env = dict(beast["env"])  # type: ignore[arg-type]
+    env = dict(beast["env"])
     env["GE_TLS_READ"] = str(reached)
     done = subprocess.run(
         [_bash_32(), str(BEAST_RELEASE), "--apply"],
@@ -1477,3 +1599,33 @@ def test_a_404_head_read_after_a_blip_is_no_release_not_a_lookup_error(
     assert done.stdout == ""
     assert "last-release: no successful production release for" in done.stderr
     assert RETRY_NOTICE in done.stderr
+
+
+def test_same_public_migration_returns_its_exact_schema_and_release(
+    tmp_path: Path, github: dict[str, str]
+) -> None:
+    """A second migration on the same public SHA changes the billing identity."""
+    repo = f"repos/{github['GITHUB_REPOSITORY']}"
+    _api(tmp_path, f"{repo}/deployments/21/statuses", [{"state": "success"}])
+    for revision, head in [(1, "aa"), (2, "aa,bb")]:
+        _api(
+            tmp_path,
+            f"{repo}/deployments",
+            [
+                {
+                    "id": 21,
+                    "sha": NEW,
+                    "environment": "production",
+                    "task": "database-migration",
+                    "payload": {
+                        "public_commit": NEW,
+                        "private_commit": str(revision) * 40,
+                        "release_id": f"88-{revision}",
+                        "alembic_head": head,
+                    },
+                }
+            ],
+        )
+        result = _last(github, "schema-sha")
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == f"{NEW}:88-{revision}:{head}"

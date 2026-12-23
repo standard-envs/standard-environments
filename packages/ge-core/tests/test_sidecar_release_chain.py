@@ -22,8 +22,8 @@ def _load_deploy_decide():
     spec = importlib.util.spec_from_file_location(
         "deploy_decide", ROOT / "scripts" / "deploy_decide.py"
     )
-    module = importlib.util.module_from_spec(spec)
     assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
@@ -111,3 +111,19 @@ def test_the_sidecar_builder_is_deployable() -> None:
     assert deployable(["infra/main-vm/compose.yaml"])
     assert deployable(["infra/main-vm/ge-release.sh"])
     assert not deployable(["infra/main-vm/startup.sh"])
+
+
+def test_paired_build_binds_the_sidecar_before_required_upload() -> None:
+    """A paired deploy needs the Build's digest even on immutable tag reuse."""
+    steps = _workflow(WORKFLOWS / "build-images.yml")["jobs"]["build"]["steps"]
+    sidecar = next(
+        s for s in steps if "build_egress_sidecar_image.py" in s.get("run", "")
+    )
+    record = next(s for s in steps if "harbor-egress-sidecar" in s.get("run", ""))
+    upload = next(
+        s for s in steps if s.get("with", {}).get("name") == "hosted-image-build"
+    )
+    assert steps.index(sidecar) < steps.index(record) < steps.index(upload)
+    assert record["if"] == "needs.pending.outputs.pair != ''"
+    assert upload["continue-on-error"] == "${{ needs.pending.outputs.pair == '' }}"
+    assert upload["with"]["if-no-files-found"] == "error"

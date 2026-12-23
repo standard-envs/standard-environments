@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 from time import sleep
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # Reruns a gh call a network blip failed (STA-198); it sits beside this script.
@@ -67,13 +68,35 @@ def changed_since(since: str, head: str, *, cwd: Path = REPO_ROOT) -> list[str]:
 
 
 def pending_decision(
-    since: str, head: str, *, cwd: Path = REPO_ROOT, retry: bool = False
+    since: str,
+    head: str,
+    *,
+    cwd: Path = REPO_ROOT,
+    retry: bool = False,
+    candidate: dict[str, Any] | None = None,
+    released: dict[str, Any] | None = None,
 ) -> tuple[bool, str]:
     """Whether to release `head`, and the reason the Deploy log states for it."""
     if retry:
         return True, "the newest release attempt did not succeed"
     if not since:
         return True, "no successful production release on record"
+    if candidate:
+        previous = released or {}
+        if not previous.get("pair"):
+            return True, "first paired release"
+        if candidate["pair"]["private"]["sha"] != previous["pair"]["private"]["sha"]:
+            fields = (
+                "web",
+                "control_plane",
+                "zero",
+                "plugin_run",
+                "runtime",
+                "sidecar",
+                "alembic_head",
+            )
+            if any(candidate[key] != previous.get(key) for key in fields):
+                return True, "hosted inputs changed the release"
     paths = deployable(changed_since(since, head, cwd=cwd))
     if not paths:
         return False, f"nothing deployable changed in {since}...{head}"
@@ -122,6 +145,21 @@ def gateway_decision(
     if not paths:
         return False, f"nothing under infra/litellm/ changed in {since}...{head}"
     return True, f"{since}...{head} changes {', '.join(paths)}"
+
+
+def older_build(candidate: dict[str, Any], previous: dict[str, Any]) -> bool:
+    """Order builds of one public commit by workflow run number, then attempt."""
+    if previous.get("commit") != candidate["commit"] or not previous.get("pair"):
+        return False
+    if not candidate.get("pair"):
+        return True
+
+    def order(payload: dict[str, Any]) -> tuple[int, int]:
+        """A rerun of an earlier Build never overtakes a later one."""
+        attempt = payload["pair"]["release_id"].split("-")[1]
+        return payload["run_number"], int(attempt)
+
+    return order(candidate) < order(previous)
 
 
 def superseded(
@@ -328,6 +366,8 @@ def main(argv: list[str] | None = None) -> int:
     pending = commands.add_parser("pending", help="print deploy=true|false")
     pending.add_argument("--since", default="")
     pending.add_argument("--head", required=True)
+    pending.add_argument("--candidate", type=json.loads)
+    pending.add_argument("--released", type=json.loads)
     pending.add_argument(
         "--retry", action="store_true", help="the last release attempt did not succeed"
     )
@@ -339,6 +379,8 @@ def main(argv: list[str] | None = None) -> int:
     stale.add_argument("--commit", required=True)
     stale.add_argument("--last", action="append", default=[])
     stale.add_argument("--paused", action="store_true")
+    stale.add_argument("--candidate", type=json.loads)
+    stale.add_argument("--previous", action="append", default=[], type=json.loads)
     stale.add_argument("--built-head", default="")
     stale.add_argument("--released-head", default="")
     stale.add_argument(
@@ -384,7 +426,13 @@ def main(argv: list[str] | None = None) -> int:
         print("current=true")
         return 0
     if args.command == "pending":
-        decision, reason = pending_decision(args.since, args.head, retry=args.retry)
+        decision, reason = pending_decision(
+            args.since,
+            args.head,
+            retry=args.retry,
+            candidate=args.candidate,
+            released=args.released,
+        )
         print(f"deploy: {reason}", file=sys.stderr)
         print(f"deploy={'true' if decision else 'false'}")
         return 0
@@ -407,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
                 failed=args.failed,
             )
             for last in args.last or [""]
-        )
+        ) or any(older_build(args.candidate, previous) for previous in args.previous)
         print(f"SUPERSEDED={'true' if skip else 'false'}")
         return 0
     refusal = release_refusal(

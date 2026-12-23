@@ -26,8 +26,8 @@ def _load():
     spec = importlib.util.spec_from_file_location(
         "deploy_decide", ROOT / "scripts" / "deploy_decide.py"
     )
+    assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
@@ -327,9 +327,22 @@ def test_a_release_migrates_and_deploys_its_tag_commit() -> None:
     (check,) = [
         s for s in migrate["jobs"]["pending"]["steps"] if s.get("id") == "check"
     ]
-    assert check["env"]["TESTED_SHA"] == "${{ steps.commit.outputs.sha }}"
-    assert migrate["jobs"]["pending"]["outputs"]["commit"] == (
-        "${{ steps.commit.outputs.sha }}"
+    selected = "${{ steps.pair.outputs.public_sha || steps.commit.outputs.sha }}"
+    assert check["env"]["TESTED_SHA"] == selected
+    assert migrate["jobs"]["pending"]["outputs"]["commit"] == selected
+    jobs = _workflow()["jobs"]
+    assert jobs["pending"]["outputs"]["commit"] == (
+        "${{ steps.check.outputs.app_commit || steps.check.outputs.commit }}"
+    )
+    assert (
+        jobs["pending"]["outputs"]["infra_commit"]
+        == "${{ steps.check.outputs.commit }}"
+    )
+    for job in ("gateway", "terraform"):
+        assert jobs[job]["env"]["COMMIT"] == "${{ needs.pending.outputs.infra_commit }}"
+    assert (
+        jobs["terraform"]["steps"][0]["with"]["ref"]
+        == "${{ needs.pending.outputs.infra_commit }}"
     )
     assert migrate["jobs"]["migrate"]["env"]["MIGRATION_SHA"] == (
         "${{ needs.pending.outputs.commit }}"
@@ -574,6 +587,8 @@ def test_every_file_a_released_image_archives_is_deployable() -> None:
         ast.literal_eval(key): call.args[2].id
         for key, call in zip(rows.keys, rows.values, strict=True)
         if isinstance(call, ast.Call)
+        and key is not None
+        and isinstance(call.args[2], ast.Name)
     }
     released = re.search(r"for image in ([\w -]+); do", WORKFLOW.read_text())
     assert released is not None
@@ -585,7 +600,8 @@ def test_every_file_a_released_image_archives_is_deployable() -> None:
         for name in wanted
         for call in ast.walk(defined[name])
         if isinstance(call, ast.Call)
-        and getattr(call.func, "id", "").startswith("_stage_")
+        and isinstance(call.func, ast.Name)
+        and call.func.id.startswith("_stage_")
     }
     functions = [defined[name] for name in wanted]
     archived = [
@@ -629,6 +645,7 @@ def _archive_paths(tree: ast.Module, function: ast.FunctionDef) -> list[str]:
             continue
         for arg in call.args[1:]:
             if isinstance(arg, ast.Constant):
+                assert isinstance(arg.value, str)
                 paths.append(arg.value)
             elif isinstance(arg, ast.Starred) and isinstance(arg.value, ast.Name):
                 paths.extend(groups[arg.value.id])
@@ -1240,6 +1257,7 @@ def test_the_billing_job_follows_the_schema_outside_the_release_queue() -> None:
             "GH_TOKEN": "${{ github.token }}",
             "COMMIT": "${{ needs.pending.outputs.commit }}",
             "BUILT": "${{ needs.build.outputs.payload }}",
+            "ROLLBACK": "${{ needs.pending.outputs.rollback }}",
             **{name: "${{ vars." + name + " }}" for name in variables},
         }
     )
@@ -1324,7 +1342,7 @@ def _release_until_billing_repoint(
     names = [_step_key(step) for step in steps]
     start = next(i for i, name in enumerate(names) if name.startswith("Resolve"))
     stop = names.index("Point the billing job at the release")
-    done = subprocess.CompletedProcess([], 0)
+    done: subprocess.CompletedProcess[str] = subprocess.CompletedProcess([], 0)
     for step in steps[start : stop + 1]:
         written = env_file.read_text()
         env.update(dict(x.split("=", 1) for x in written.splitlines() if "=" in x))
@@ -2125,3 +2143,69 @@ esac""",
         assert group_name == group and fixing == "1700000000", uploaded
         assert retry == "1", uploaded
     assert "::warning title=Error group not resolved::" in done.stdout
+
+
+def test_a_paired_release_skips_each_public_rebuild_and_tag_lookup() -> None:
+    """The selected payload must pass through unchanged to apply and billing."""
+    jobs = _workflow()["jobs"]
+    pending = jobs["pending"]
+    check = next(s for s in pending["steps"] if s.get("id") == "check")
+    assert check["env"]["MIGRATE_RUN"] == "${{ github.event.workflow_run.id }}"
+    assert '--migrated "$MIGRATE_RUN" "$HEAD_SHA"' in check["run"]
+    assert pending["outputs"]["selected"] == "${{ steps.check.outputs.selected }}"
+    assert (
+        jobs["build"]["outputs"]["payload"]
+        == "${{ needs.pending.outputs.selected || steps.payload.outputs.payload }}"
+    )
+    for step in jobs["build"]["steps"]:
+        assert step["if"] == "needs.pending.outputs.selected == ''"
+    for name in ("apply", "billing"):
+        assert jobs[name]["env"]["BUILT"] == "${{ needs.build.outputs.payload }}"
+
+
+@pytest.mark.parametrize(("head", "code"), [("a1,b2", 0), ("a1", 1)])
+def test_rollback_uses_paired_migration_heads_without_public_archive(
+    tmp_path: Path, head: str, code: int
+) -> None:
+    """The public tree cannot supply the private effective head."""
+    script = next(
+        s["run"]
+        for s in _workflow()["jobs"]["apply"]["steps"]
+        if s.get("name", "").startswith("Resolve the release")
+    )
+    lookup = tmp_path / "infra/main-vm/last-release.sh"
+    lookup.parent.mkdir(parents=True)
+    lookup.write_text(
+        '#!/bin/bash\n[[ "$1" == schema-sha ]] || exit 2\necho "$COMMIT:14-2:a1,b2"\n'
+    )
+    lookup.chmod(0o755)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "deploy_decide.py").write_bytes(
+        (ROOT / "scripts/deploy_decide.py").read_bytes()
+    )
+    payload = {"commit": "c" * 40, "alembic_head": head, "pair": {"release_id": "13-1"}}
+    env = tmp_path / "output"
+    done = subprocess.run(
+        ["bash", "-c", script],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "EVENT": "workflow_dispatch",
+            "PAUSED": "true",
+            "COMMIT": "c" * 40,
+            "BUILT": "",
+            "ROLLBACK": json.dumps(payload),
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_ENV": str(env),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == code, done.stderr
+    assert json.loads((tmp_path / "payload.json").read_text()) == payload
+    assert not (tmp_path / "applied").exists()
+    if code:
+        assert "database is at a1,b2" in done.stderr
+    else:
+        assert env.read_text().strip() == "MIGRATED_SHA=" + "c" * 40 + ":14-2:a1,b2"

@@ -175,13 +175,13 @@ def test_cancel_older_skips_a_run_whose_jobs_it_cannot_read(
         lambda endpoint: None if endpoint.endswith("/1") else True,
     )
     cancelled: list[str] = []
-    monkeypatch.setattr(
-        deploy_decide,
-        "_request_build_cancel",
-        lambda endpoint: (
-            cancelled.append(endpoint) or subprocess.CompletedProcess([], 0, "", "")
-        ),
-    )
+
+    def cancel(endpoint: str) -> subprocess.CompletedProcess[str]:
+        """Record each cancellation and return a successful response."""
+        cancelled.append(endpoint)
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(deploy_decide, "_request_build_cancel", cancel)
     summary = tmp_path / "summary.md"
     summary.write_text("")
     deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)
@@ -352,13 +352,13 @@ def test_a_failed_status_listing_does_not_stop_later_statuses(
     monkeypatch.setattr(deploy_decide, "superseded", lambda *args, **kwargs: True)
     monkeypatch.setattr(deploy_decide, "_build_job_waiting", lambda endpoint: True)
     cancelled: list[str] = []
-    monkeypatch.setattr(
-        deploy_decide,
-        "_request_build_cancel",
-        lambda endpoint: (
-            cancelled.append(endpoint) or subprocess.CompletedProcess([], 0, "", "")
-        ),
-    )
+
+    def cancel(endpoint: str) -> subprocess.CompletedProcess[str]:
+        """Record each cancellation and return a successful response."""
+        cancelled.append(endpoint)
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(deploy_decide, "_request_build_cancel", cancel)
     summary = tmp_path / "summary.md"
     summary.write_text("")
     deploy_decide._cancel_older_builds("a" * 40, "o/r", summary, cwd=tmp_path)
@@ -418,3 +418,80 @@ def test_a_failed_cancel_does_not_stop_the_next_run(
     text = summary.read_text()
     assert "left running: HTTP 502" in text
     assert "cancellation requested" in text
+
+
+@pytest.mark.parametrize(
+    ("private", "digest", "retry", "ship"),
+    [
+        ("a", "1", False, False),
+        ("b", "1", False, False),
+        ("b", "2", False, True),
+        ("a", "1", True, True),
+    ],
+)
+def test_private_only_release_compares_outputs_and_retries(
+    monkeypatch: pytest.MonkeyPatch, private: str, digest: str, retry: bool, ship: bool
+) -> None:
+    """A private change can affect an image while the public diff stays empty."""
+    monkeypatch.setattr(deploy_decide, "changed_since", lambda *a, **kw: [])
+    published = {
+        "commit": "c" * 40,
+        "pair": {"private": {"sha": "a" * 40}},
+        "web": "registry/web@sha256:" + "1" * 64,
+        "control_plane": "registry/control-plane@sha256:" + "3" * 64,
+        "runtime": "registry/runtime@sha256:" + "4" * 64,
+        "plugin_run": "registry/plugin-run@sha256:" + "5" * 64,
+        "sidecar": "registry/harbor-egress-sidecar@sha256:" + "6" * 64,
+        "zero": "",
+        "alembic_head": "a1,b2",
+    }
+    candidate = {
+        **published,
+        "pair": {"private": {"sha": private * 40}},
+        "web": "registry/web@sha256:" + digest * 64,
+    }
+    assert (
+        deploy_decide.pending_decision(
+            "c" * 40, "c" * 40, retry=retry, candidate=candidate, released=published
+        )[0]
+        is ship
+    )
+
+
+@pytest.mark.parametrize(
+    ("release", "number", "skip"),
+    [
+        ("99-11", 9, True),
+        ("100-1", 10, True),
+        ("100-2", 10, False),
+        ("101-1", 11, False),
+    ],
+)
+def test_same_public_sha_orders_attempts_numerically(
+    release: str, number: int, skip: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A late run cannot undo the newest attempt even if its apply failed."""
+    sha = "c" * 40
+    candidate = {"commit": sha, "run_number": number, "pair": {"release_id": release}}
+    newest = {"commit": sha, "run_number": 10, "pair": {"release_id": "100-2"}}
+    assert (
+        deploy_decide.main(
+            [
+                "superseded",
+                "--commit",
+                sha,
+                "--last",
+                sha,
+                "--candidate",
+                json.dumps(candidate),
+                "--previous",
+                "{}",
+                "--previous",
+                json.dumps(newest),
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.strip() == (
+        "SUPERSEDED=true" if skip else "SUPERSEDED=false"
+    )

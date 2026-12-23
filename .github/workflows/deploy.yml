@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Commit of an earlier production release"
+        description: "Build run ID-attempt of an earlier release, or its legacy public commit"
         required: true
 
 permissions:
@@ -38,8 +38,11 @@ jobs:
     runs-on: [self-hosted, beast]
     outputs:
       deploy: ${{ steps.check.outputs.deploy }}
-      commit: ${{ steps.check.outputs.commit }}
+      commit: ${{ steps.check.outputs.app_commit || steps.check.outputs.commit }}
+      infra_commit: ${{ steps.check.outputs.commit }}
       noop: ${{ steps.check.outputs.noop }}
+      selected: ${{ steps.check.outputs.selected }}
+      rollback: ${{ steps.check.outputs.rollback }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,25 +56,43 @@ jobs:
           # Migrate's run name carries the commit it decided on (its head_sha is main's tip).
           TITLE: ${{ github.event.workflow_run.display_title }}
           RELEASE: ${{ inputs.release }}
+          MIGRATE_RUN: ${{ github.event.workflow_run.id }}
+          READER_APP_ID: ${{ vars.HOSTED_READER_APP_ID }}
           TICK: ${{ github.event.workflow_run.event == 'schedule' }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = workflow_dispatch ]; then
-            # The input reaches git and the Deployments API: a full sha only.
-            [[ "$RELEASE" =~ ^[0-9a-f]{40}$ ]] || { echo "release must be a 40-character commit sha" >&2; exit 1; }
-            echo "commit=$RELEASE" >> "$GITHUB_OUTPUT"
+            [[ "$RELEASE" =~ ^([0-9a-f]{40}|[1-9][0-9]*-[1-9][0-9]*)$ ]] || { echo "expected a release ID or full legacy SHA" >&2; exit 1; }
+            rollback="$(infra/main-vm/last-release.sh payload "$RELEASE")"
+            commit="$(jq -er '.commit' <<< "$rollback")"
+            [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+            echo "commit=$commit" >> "$GITHUB_OUTPUT"
+            jq -c '"rollback=" + tojson' -r <<< "$rollback" >> "$GITHUB_OUTPUT"
             echo "deploy=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           HEAD_SHA="${TITLE##* }"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Migrate run names no commit: $TITLE" >&2; exit 1; }
           echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          app_commit="$HEAD_SHA"
           # The last release, and --retry after a failed attempt; Migrate's preflight reads
           # the same arguments, so it admits a skipped build only when this builds nothing.
           pending="$(infra/main-vm/last-release.sh pending-args)"
           mapfile -t args <<<"$pending"
+          if [[ -n "${READER_APP_ID:-}" ]]; then
+            selection="$RUNNER_TEMP/selected.json"
+            python3 scripts/hosted_build_record.py "$selection" --migrated "$MIGRATE_RUN" "$HEAD_SHA"
+            if jq -e '.pair' "$selection" >/dev/null; then
+              selected="$(jq -c . "$selection")"
+              app_commit="$(jq -er .commit "$selection")"
+              echo "app_commit=$app_commit" >> "$GITHUB_OUTPUT"
+              released="$(infra/main-vm/last-release.sh last-payload)"
+              args+=(--candidate "$selected" --released "$released")
+              echo "selected=$selected" >> "$GITHUB_OUTPUT"
+            fi
+          fi
           decision="$(uv run --no-project python scripts/deploy_decide.py pending \
-            "${args[@]}" --head "$HEAD_SHA")"
+            "${args[@]}" --head "$app_commit")"
           printf '%s\n' "$decision" >> "$GITHUB_OUTPUT"
           # A tick with nothing to ship skips every job that names an environment, since
           # GitHub opens a Deployment for one as soon as it starts. Each infra job's own
@@ -98,16 +119,18 @@ jobs:
     environment: production
     runs-on: [self-hosted, beast]
     outputs:
-      payload: ${{ steps.payload.outputs.payload }}
+      payload: ${{ needs.pending.outputs.selected || steps.payload.outputs.payload }}
     env:
       COMMIT: ${{ needs.pending.outputs.commit }}
       NEXT_PUBLIC_GE_ZERO_URL: ${{ vars.NEXT_PUBLIC_GE_ZERO_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.pending.outputs.selected == ''
         with:
           ref: ${{ needs.pending.outputs.commit }}
           persist-credentials: false
       - name: Name the release images by digest, reusing what Build images pushed on merge
+        if: needs.pending.outputs.selected == ''
         env:
           GE_RELEASES_TOKEN: ${{ github.token }}
         run: |
@@ -121,6 +144,7 @@ jobs:
             | tail -n 1 > "$RUNNER_TEMP/zero.json" \
             || { echo "::warning title=Zero image not built::with Zero on, the web waits at the Zero step"; echo '{"ref": ""}' > "$RUNNER_TEMP/zero.json"; }
       - name: Resolve the egress sidecar digest
+        if: needs.pending.outputs.selected == ''
         id: sidecar
         run: |
           set -euo pipefail
@@ -128,6 +152,7 @@ jobs:
           digest="$(scripts/retry_network.sh docker buildx imagetools inspect "$reference" --format '{{.Manifest.Digest}}')"
           echo "ref=us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar@${digest}" >> "$GITHUB_OUTPUT"
       - name: Assemble the release payload
+        if: needs.pending.outputs.selected == ''
         id: payload
         env:
           SIDECAR_REF: ${{ steps.sidecar.outputs.ref }}
@@ -160,6 +185,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       COMMIT: ${{ needs.pending.outputs.commit }}
       BUILT: ${{ needs.build.outputs.payload }}
+      ROLLBACK: ${{ needs.pending.outputs.rollback }}
       GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
       GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
       MAIN_VM_INSTANCE: ${{ vars.MAIN_VM_INSTANCE }}
@@ -194,6 +220,11 @@ jobs:
           # The newest attempt too: a failed newer release may already have moved the VM.
           attempted="$(infra/main-vm/last-release.sh newest-sha)"
           args=(--commit "$COMMIT" --last "$last" --last "$attempted")
+          if [[ "$COMMIT" == "$last" || "$COMMIT" == "$attempted" ]]; then
+            success_payload="$(infra/main-vm/last-release.sh last-payload)"
+            attempted_payload="$(infra/main-vm/last-release.sh newest-payload)"
+            args+=(--candidate "$BUILT" --previous "$success_payload" --previous "$attempted_payload")
+          fi
           if [ "$PAUSED" = true ] && [ -n "$last" ]; then
             released="$(infra/main-vm/last-release.sh payload | jq -r .alembic_head)"
             args+=(--paused --built-head "$(jq -r .alembic_head <<< "$BUILT")" --released-head "$released")
@@ -218,16 +249,20 @@ jobs:
             if [ -n "$BUILT" ]; then
               printf '%s' "$BUILT" > "$RUNNER_TEMP/payload.json"
             else
-              infra/main-vm/last-release.sh payload "$COMMIT" > "$RUNNER_TEMP/payload.json"
+              printf '%s' "$ROLLBACK" > "$RUNNER_TEMP/payload.json"
             fi
-            mkdir -p "$RUNNER_TEMP/applied"
-            git archive "$applied" services/api/migrations | tar -x -C "$RUNNER_TEMP/applied"
-            # Beast's git asks `gh`, which prefers GH_TOKEN; this sync uses beast's own login, as Build does.
-            head="$(env -u GH_TOKEN -u GITHUB_TOKEN uv run python -m ge_api.db.schema_revision "$RUNNER_TEMP/applied/services/api/migrations")"
+            if [[ "$applied" == *:* ]]; then
+              head="${applied##*:}"
+            else
+              mkdir -p "$RUNNER_TEMP/applied"
+              git archive "$applied" services/api/migrations | tar -x -C "$RUNNER_TEMP/applied"
+              # Beast's git asks `gh`, which prefers GH_TOKEN; this sync uses beast's own login, as Build does.
+              head="$(env -u GH_TOKEN -u GITHUB_TOKEN uv run python -m ge_api.db.schema_revision "$RUNNER_TEMP/applied/services/api/migrations")"
+            fi
             jq -n --arg head "$head" '{alembic_head: $head}' > "$RUNNER_TEMP/current.json"
             uv run --no-project python scripts/deploy_decide.py check-head \
               --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"
-            # The migrated commit this release was checked against; the billing step rereads it.
+            # The migration identity this release was checked against; the billing step rereads it.
             echo "MIGRATED_SHA=$applied" >> "$GITHUB_ENV"
           else
             result=$?
@@ -679,7 +714,7 @@ jobs:
       contents: read
       deployments: write
     env:
-      COMMIT: ${{ needs.pending.outputs.commit }}
+      COMMIT: ${{ needs.pending.outputs.infra_commit }}
       # The services Deploy updates in place with the files they mount; a fresh plan of the
       # whole root afterwards fails the job on anything else (2026-12-01).
       SERVICES: google_cloud_run_v2_service.gateway google_cloud_run_v2_service.runtime_proxy
@@ -851,7 +886,7 @@ jobs:
       contents: read
       deployments: write
     env:
-      COMMIT: ${{ needs.pending.outputs.commit }}
+      COMMIT: ${{ needs.pending.outputs.infra_commit }}
       MAIN_VM_INSTANCE: ${{ vars.MAIN_VM_INSTANCE }}
       MAIN_VM_ZONE: ${{ vars.MAIN_VM_ZONE }}
       TF_IN_AUTOMATION: "true"
@@ -863,7 +898,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.pending.outputs.commit }}
+          ref: ${{ needs.pending.outputs.infra_commit }}
           fetch-depth: 0
           persist-credentials: false
 
