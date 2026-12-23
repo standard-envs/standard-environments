@@ -40,3 +40,24 @@
   status: unknown
   method: "Dependency-only: searched this note for the extension file names, coreTables, people.accounts, computeUsage, charges, billingOrganizations and organization_invitations; none matched. Its text was not re-read."
   details: "zero-display-sync.md now says where the People, charge, compute usage and invitation Zero reads are declared, which this note does not describe."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T06:44:59.280763Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto #4479, re-read the web and Zero build-time seams paragraph against settings-extensions.ts, settings-surface-extensions.tsx, settings-sections.test.ts, schema-extensions.ts, queries-extensions.ts, and the lists in services/zero/tests/composition.test.ts and handler.test.ts. The rest of the ADR was not re-read."
+  details: "Keeps the Settings text from #4479 and says which tables and queries public's two Zero modules declare. This replaces the wording the 05:10 stamp describes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T06:45:01.934437Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto #4479, re-read the Build-time composition seams section against schema-extensions.ts, queries-extensions.ts, the exports of queries.ts, and the organization types and readers at the top of web/src/lib/zero-settings-reads.ts. The rest of the note was not re-read this time."
+  details: "In zero-settings-reads.ts only the comment on ZeroBillingDetail changed: detail returns members, not invitations."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-06"
+  at: "2026-12-23T06:45:04.635049Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto #4479, re-read the Live reads section against invitations and received in queries-extensions.ts, and the section id sentence of Settings > Organizations against settings-extensions.ts. The other sections were not re-read."
+  details: "Both this branch's Live reads text and #4479's section id path are kept."
