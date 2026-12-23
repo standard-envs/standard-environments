@@ -247,6 +247,7 @@
     {"method":"POST","path":"/refinement/workflows/{workflow_id}/refine","tag":"refinement","summary":"Start a refinement round from a run","kind":"write","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/workflows/{workflow_id}/rounds/{round_id}","tag":"refinement","summary":"One refinement round with its plan and comments","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"POST","path":"/refinement/workflows/{workflow_id}/rounds/{round_id}/build/retry","tag":"refinement","summary":"Start a round's approved build again, or for the first time","kind":"write","files":["src/data/refinement-client.ts"]},
+    {"method":"POST","path":"/refinement/workflows/{workflow_id}/rounds/{round_id}/comments","tag":"refinement","summary":"Save or remove the caller's draft comment on one point of a plan","kind":"write","files":[]},
     {"method":"GET","path":"/refinement/workflows/{workflow_id}/settings","tag":"refinement","summary":"The refinement settings of one workflow and one of its lanes","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"POST","path":"/refinement/workflows/{workflow_id}/settings/{name}","tag":"refinement","summary":"Save one refinement setting of a workflow or lane","kind":"write","files":["src/data/refinement-client.ts"]},
     {"method":"POST","path":"/refinement/workflows/{workflow_id}/switch","tag":"refinement","summary":"Turn a lane's refinement on or off","kind":"write","files":["src/data/refinement-client.ts"]},

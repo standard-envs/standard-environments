@@ -278,9 +278,10 @@ class Press(Protocol):
         *,
         of: str | None = None,
         read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+        missing: str | None = None,
     ) -> Awaitable[dict[str, Any]]:
         """Send *action*. *of*: what is pressed on, if not the workflow. *read*: facts
-        the app adds."""
+        the app adds. *missing*: the 404 when the service has nothing there."""
         ...
 
 
@@ -314,6 +315,7 @@ async def _owner_press(
         *,
         of: str | None = None,
         read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+        missing: str | None = None,
     ) -> dict[str, Any]:
         """Send one press for a workflow the caller owns, and tell its open pages."""
         try:
@@ -334,6 +336,7 @@ async def _owner_press(
             body,
             tell,
             unhurried=_starts_work(action, body),
+            missing=missing,
         )
 
     return press
@@ -436,3 +439,33 @@ async def retry_refinement_build(
     """The round's records once the build is asked for. The claim names this workflow
     alone, so the service finds no round of another."""
     return await press("build/retry", of=f"/v1/rounds/{round_id}")
+
+
+class PointComment(BaseModel):
+    """What the reader typed on one point of a plan. An empty text removes the draft."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item: StrictStr
+    text: StrictStr
+
+
+@router.post(
+    "/workflows/{workflow_id}/rounds/{round_id}/comments",
+    response_model=dict[str, Any],
+    summary="Save or remove the caller's draft comment on one point of a plan",
+    responses=_REFUSED,
+)
+async def save_plan_comment(
+    round_id: Annotated[str, Depends(_round_id)],
+    sent: PointComment,
+    press: OwnerPress,
+) -> dict[str, Any]:
+    """The round's records once the draft is kept. The claim names this workflow alone,
+    so the service finds no round of another."""
+    return await press(
+        "comments",
+        sent.model_dump(),
+        of=f"/v1/rounds/{round_id}",
+        missing=NO_SUCH_PLAN,
+    )
