@@ -358,6 +358,8 @@ async def refine_run(
         run = await named_run(session, workflow_id, named)
         if run is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found")
+        # Review note: `ended_at` is null for a run still going. The service takes only
+        # a time there, so it answers 422 and starts nothing; no check is added here.
         return {
             "run_id": str(run.run_id),
             "started_at": run.started_at.isoformat(),

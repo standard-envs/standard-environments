@@ -158,6 +158,8 @@ class RefinementService:
     ) -> httpx.Response:
         """One call to the service, and whatever it answers. An *unhurried* one is
         ended by what stands around it, not by a limit of this app's."""
+        # Review note: an unhurried call has no deadline of its own on purpose. The
+        # service's Cloud Run request timeout ends it; a new limit needs an incident.
         try:
             # One limit for the whole call: httpx's own starts again at every read.
             async with (

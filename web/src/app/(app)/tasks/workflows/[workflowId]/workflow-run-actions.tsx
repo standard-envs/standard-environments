@@ -42,12 +42,15 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
   const refine = usePress(userId, run.workflow_id, (seen: string | null) => refineRun(run.workflow_id, pressed, seen));
   const mark = usePress(userId, run.workflow_id, (refined: boolean) => markRun(run.workflow_id, pressed, refined));
   // A run the service has no record of offers nothing, and can be refined all the same.
+  // Review note: so too where it holds nothing of the workflow, which a click makes known to it.
   const offer = record ? record.refine : { label: "Refine this run", enabled: true, whyNot: null };
   const marking = record?.mark;
   if (!offer && !marking) return null;
   const reasons = [...new Set([offer?.whyNot, marking?.whyNot])].filter((why) => why != null);
   return (
     <div className="space-y-1">
+      {/* Review note: one press leaves the other button on: the service takes a mark while a
+          Refine is being asked, and the run's row says how it then stands. */}
       <div className="flex flex-wrap items-center gap-2">
         {offer ? (
           <button
@@ -95,6 +98,7 @@ export function RetryBuild({ userId, workflowId, round }: { userId: string; work
     <div className="space-y-1">
       {shown ? (
         <div className="flex flex-wrap items-center gap-2">
+          {/* Review note: never blank. Pending reads "Sending…", and `shown` otherwise needs the offer. */}
           <button type="button" className="button-secondary" disabled={retry.isPending} onClick={() => retry.mutate()}>
             {retry.isPending ? "Sending…" : offer?.label}
           </button>
