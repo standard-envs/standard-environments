@@ -238,8 +238,9 @@ where the refinement service is turned on. It covers opening the page from a wor
 finished runs by lane, each status a run reads, its round's steps and grade counts, and what the
 page says when it holds nothing or the service does not answer.
 Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396) covers opening a
-workflow's or a lane's settings, who sees controls, how each kind of value saves and is
-refused, and what a lane or workflow shows for a value it has not saved itself.
+workflow's or a lane's settings, who sees controls, the Harness box before an agent's model,
+how each kind of value saves and is refused, and what a lane or workflow shows for a value it
+has not saved itself.
 Its runs list and bounds paragraphs (`tasks-agent-traces-runs-p` and
 `tasks-agent-traces-run-bounds-p`, STA-1143) cover the lane-grouped runs list, each run's
 estimated cost (left out when a step's model has no price, STA-1308), Show more

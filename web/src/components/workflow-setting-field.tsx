@@ -41,10 +41,7 @@ function valueText(setting: RefinementSetting, text: string | null): string {
     return setting.inheritedFrom === "default" ? "Default" : "Set";
   }
   if (setting.type === "choice") return choiceLabel(setting, setting.value);
-  if (setting.type === "agent") {
-    const pick = setting.value as AgentPick;
-    return agentText(setting, pick, pick.effort);
-  }
+  if (setting.type === "agent") return agentText(setting, setting.value as AgentPick);
   // A type this page doesn't know shows what it can read as words, and nothing else.
   return ["string", "number", "boolean"].includes(typeof setting.value) ? String(setting.value) : "";
 }

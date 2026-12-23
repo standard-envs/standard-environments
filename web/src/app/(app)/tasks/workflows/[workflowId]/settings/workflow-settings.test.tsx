@@ -265,15 +265,19 @@ it("saves an agent once its model is picked, and nothing for its CLI alone", asy
   const made = service([agent()]);
   renderPage();
   const row = await field("agent");
-  await user.click(row.getByRole("button", { name: "Agent: CLI A · model-a1" }));
-  expect(row.getByRole("searchbox", { name: "Search CLI or model" })).toBeInTheDocument();
+  const harness = row.getByRole("combobox", { name: "Harness" });
+  expect(harness).toHaveDisplayValue("CLI A");
 
-  await user.click(row.getByRole("option", { name: /CLI B/ }));
-  expect(row.getByRole("button", { name: "Agent: CLI B · Choose a model" })).toBeInTheDocument();
-  expect(row.queryByRole("option", { name: /model-a1/ })).toBeNull();
+  await user.selectOptions(harness, "CLI B");
+  expect(harness).toHaveDisplayValue("CLI B");
+  await user.click(row.getByRole("button", { name: "Model: Choose a model" }));
+  expect(row.getByRole("searchbox", { name: "Search model" })).toBeInTheDocument();
+  expect(row.getByRole("dialog", { name: "Model choices" })).toBeInTheDocument();
+  const models = within(row.getByRole("listbox", { name: "Model results" }));
+  expect(models.queryByRole("option", { name: /model-a1|CLI [AB]/ })).toBeNull();
   expect(made.saves).toEqual([]);
 
-  await user.click(row.getByRole("option", { name: /model-b1/ }));
+  await user.click(models.getByRole("option", { name: /model-b1/ }));
   await waitFor(() => expect(made.saves).toEqual([
     { path: `${SAVE}/agent`, body: { value: { cli: "cli-b", model: "model-b1", effort: "" } } },
   ]));
@@ -285,13 +289,22 @@ it("goes back to the saved agent, effort and all, when its CLI is picked again",
   const made = service([agent()]);
   renderPage();
   const row = await field("agent");
-  await user.click(row.getByRole("button", { name: "Agent: CLI A · model-a1" }));
-  await user.click(row.getByRole("option", { name: /CLI B/ }));
+  const harness = row.getByRole("combobox", { name: "Harness" });
+  await user.selectOptions(harness, "CLI B");
 
-  await user.click(row.getByRole("option", { name: /CLI A/ }));
+  await user.selectOptions(harness, "CLI A");
 
-  expect(row.getByRole("button", { name: "Agent: CLI A · model-a1" })).toBeInTheDocument();
+  expect(row.getByRole("button", { name: "Model: model-a1" })).toBeInTheDocument();
   expect(row.getByRole("combobox", { name: "Effort" })).toHaveValue("high");
+  expect(made.saves).toEqual([]);
+});
+
+it("names a saved CLI the service no longer offers, rather than another", async () => {
+  app();
+  const made = service([agent({ value: { cli: "cli-gone", model: "model-x", effort: "" } })]);
+  renderPage();
+  const harness = (await field("agent")).getByRole("combobox", { name: "Harness" });
+  expect(harness).toHaveDisplayValue("cli-gone — not offered");
   expect(made.saves).toEqual([]);
 });
 
@@ -302,7 +315,7 @@ it("drops an effort the newly picked model does not take", async () => {
   renderPage();
   const row = await field("agent");
 
-  await user.click(row.getByRole("button", { name: "Agent: CLI A · model-a1" }));
+  await user.click(row.getByRole("button", { name: "Model: model-a1" }));
   await user.click(row.getByRole("option", { name: /model-a2/ }));
 
   await waitFor(() => expect(made.saves).toEqual([
