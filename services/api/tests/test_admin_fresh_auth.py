@@ -16,7 +16,6 @@ from ge_api.routers import (
     analyses,
     forks,
     jobs,
-    people,
     run_groups,
     run_purge,
 )
@@ -219,7 +218,7 @@ def test_fresh_admin_and_owner_dependencies_enforce_roles_even_with_fresh_auth_t
 
 
 def test_destructive_admin_routes_use_fresh_guards_while_cancels_and_previews_do_not():
-    """The 4 destructive routes require fresh auth and role; cancels stay open."""
+    """Both destructive routes require fresh auth and role; cancels stay open."""
     admin_role_dep = deps.Admin.__metadata__[0].dependency
     for router, path, method in (
         (run_purge.router, "/admin/runs/purge", "POST"),
@@ -228,13 +227,6 @@ def test_destructive_admin_routes_use_fresh_guards_while_cancels_and_previews_do
         calls = _dep_calls(router, path, method)
         assert deps.require_fresh_admin in calls
         assert admin_role_dep in calls
-
-    for router, path, method in (
-        (people.router, "/admin/people/{user_id}/role", "PUT"),
-    ):
-        calls = _dep_calls(router, path, method)
-        assert deps.require_fresh_owner in calls
-        assert deps.require_owner in calls
 
     assert deps.require_fresh_admin not in _dep_calls(
         run_purge.router, "/admin/runs/purge/preview", "POST"
@@ -247,7 +239,4 @@ def test_destructive_admin_routes_use_fresh_guards_while_cancels_and_previews_do
     )
     assert deps.require_fresh_admin not in _dep_calls(
         analyses.router, "/analyses/{analysis_id}/operator-cancel", "POST"
-    )
-    assert deps.require_fresh_owner not in _dep_calls(
-        people.router, "/admin/people/invitations/{invitation_id}/revoke", "POST"
     )

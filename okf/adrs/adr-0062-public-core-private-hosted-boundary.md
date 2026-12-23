@@ -140,11 +140,10 @@ running product or its data.
    registrations. `identity_startup` and `identity_recovery` on that registration
    replace the built-in identity startup pass and its two recovery steps; leaving
    either unset keeps it (STA-1056). `invitation_expiries` on that registration
-   replaces the built-in invitation expiry consumer; leaving it unset keeps it,
-   on the control queue only (STA-1057). `usage_delivery_consumers` and
-   `usage_delivery_recovery` on that registration replace the built-in usage
-   delivery drain and its reconcile wake on the control queue; leaving either
-   unset keeps it (STA-1053). STA-1044 owns the private repository and its
+   runs an invitation expiry consumer on the control queue (STA-1057), and
+   `usage_delivery_consumers` and `usage_delivery_recovery` run a usage delivery
+   drain and its reconcile wake there (STA-1053). This repository has no built-in
+   one of either since STA-1061 slices 1.12 and 1.5, so leaving them unset runs none. STA-1044 owns the private repository and its
    release-pair record, and STA-1046 owns web and Zero composition.
 
    Pass the same `launch_admission=`, `compute_accounting=` and

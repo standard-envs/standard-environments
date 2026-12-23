@@ -14,7 +14,6 @@ sources:
   - "packages/ge-core/src/ge_core/ports/identity.py"
   - "services/api/src/ge_api/services/owner_key_spend.py"
   - "services/api/src/ge_api/services/user_roles.py"
-  - "services/api/src/ge_api/routers/people.py"
   - "services/api/src/ge_api/services/workos_invitations.py"
   - "services/api/src/ge_api/deps.py"
   - "web/src/lib/auth-config.ts"
@@ -76,7 +75,8 @@ an operator-level friend must not be able to spend them.
    true for `admin` only. Launching or retrying a run on the owner's keys needs
    `is_owner`, except for local `dev_header` fixtures; local OIDC has no exemption
    (`services/owner_key_spend.py`, `may_spend_owner_keys`; renamed from
-   `platform_spend.py` and `may_spend_platform` in #1581). People invitations need
+   `platform_spend.py` and `may_spend_platform` in #1581). In a build with the People
+   page and routes (this repository has neither since STA-1061 slice 1.12), invitations need
    `is_owner` (`deps.Owner`), and role changes (`PUT /admin/people/{user_id}/role`)
    require `deps.FreshOwner` (OIDC `auth_time` within `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS`,
    900 s default, else `403 reauthentication_required`).
@@ -87,8 +87,9 @@ an operator-level friend must not be able to spend them.
    sign-up if no account that can sign in has the email and no unexpired sign-up
    invitation is on file. If WorkOS says the user already exists, the organization
    invitation stands without a new sign-up. Nobody joins until they accept ([Billing organizations](../architectures/organizations.md)).
-   People in Settings sends, resends and revokes WorkOS invitations and moves
-   accounts only between `contributor` and `dev`. People and `users set-role` lock
+   In a build with the page, People in Settings sends, resends and revokes WorkOS
+   invitations and moves accounts only between `contributor` and `dev`. People and
+   `users set-role`, which this repository keeps, lock
    the account key and linked identities, take the board key lock, then reload
    the account. People checks the role it reads under those locks. A successful
    command reports that role as the previous one. Both refuse missing or inactive

@@ -68,6 +68,8 @@ STA-65 (2026-12-07) adds eight operations tagged `organizations`: two reads and 
 
 STA-1061 slice 1.7 (2026-12-23) removed the five operations tagged `charges`: `GET /charges`, `GET /charges/runs`, `GET /charges/in-flight`, `GET /organizations/{organization_id}/charges` and `GET /organizations/{organization_id}/balance`. [Compute usage](compute-usage-metering.md#what-accounts-are-charged-sta-65)
 
+STA-1061 slice 1.12 (2026-12-23) removed the six `/admin/people` operations tagged `admin`: the account list, the four on pending invitations and the role change. [People directory](zero-display-sync.md#people-directory)
+
 STA-937 added two Stripe Checkout writes under `organizations`: `POST /organizations/{organization_id}/billing/checkout` and `POST /organizations/{organization_id}/billing/checkout/{session_id}/confirm`. STA-1061 slice 1.5 (2026-12-23) removed both, so neither is in `services/api/openapi.json` or `web/rest-inventory.json`. [Billing organizations](organizations.md#stripe-checkout-sta-937)
 
 STA-775 adds `GET /tasks/{task_id}/archive` under `tasks`. The gzip response is

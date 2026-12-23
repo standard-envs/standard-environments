@@ -75,7 +75,6 @@ from ge_api.routers import (
     organizations,
     orgs,
     owned_run_deletion,
-    people,
     plugin_sign_in,
     plugin_slack,
     plugin_sources,
@@ -905,7 +904,6 @@ def create_app(
     app.include_router(analyses.legacy_router)
     app.include_router(improvement_issues.router)
     app.include_router(run_purge.router)
-    app.include_router(people.router)
     app.include_router(activity.router)
     app.include_router(owned_run_deletion.router)
     app.include_router(task_deletion.router)

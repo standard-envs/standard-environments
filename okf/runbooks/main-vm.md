@@ -43,7 +43,6 @@ sources:
   - resource: "infra/control-plane/dev/deployer.tf"
   - resource: "infra/control-plane/dev/network_app.tf"
   - resource: "infra/control-plane/dev/tests/main_vm.tftest.hcl"
-  - resource: "services/api/src/ge_api/routers/people.py"
   - resource: "packages/ge-core/src/ge_core/deployment_switches.py"
   - resource: "services/api/src/ge_api/services/capabilities.py"
   - resource: "services/api/src/ge_api/routers/health.py"

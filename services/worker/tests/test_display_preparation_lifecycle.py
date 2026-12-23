@@ -230,9 +230,6 @@ async def lifecycle(monkeypatch, tmp_path):
         "ge_api.services.vault_endpoint_rows.vault_endpoint_rows", wait_for_shutdown
     )
     monkeypatch.setattr(
-        "ge_api.services.invitation_expiry.invitation_expiries", wait_for_shutdown
-    )
-    monkeypatch.setattr(
         "ge_api.services.trace_metrics_refresh.refresh_stale_metrics",
         state.trace_refresh,
     )
@@ -1358,10 +1355,6 @@ async def test_comparison_ask_consumer_exit_stops_worker(lifecycle, monkeypatch)
             "ge_api.services.vault_endpoint_rows.vault_endpoint_rows",
             "endpoint displays",
         ),
-        (
-            "ge_api.services.invitation_expiry.invitation_expiries",
-            "invitation expiries",
-        ),
     ],
 )
 async def test_deadline_or_follow_consumer_exit_stops_worker(
@@ -1586,41 +1579,36 @@ def _supervised(started: list) -> list:
     ]
 
 
-async def test_invitation_expiry_order(lifecycle, monkeypatch):
-    """Omitting the field starts the built-in expiry consumer."""
-    order, seen = _record_consumers(monkeypatch)
-    await _serve_until_entered(lifecycle, seen=seen)
-    assert _supervised(order) == ["wait_for_shutdown"]
-
-
-@pytest.mark.parametrize("replacement", ["one", "none"])
-async def test_invitation_expiry_replacement(lifecycle, monkeypatch, replacement):
-    """A tuple replaces the built-in consumer, and () starts none in its slot."""
+@pytest.mark.parametrize("registered", ["one", "none", "omitted"])
+async def test_invitation_expiry_runs_only_when_registered(
+    lifecycle, monkeypatch, registered
+):
+    """A registered loop is supervised; () or an omitted field starts none."""
     order, seen = _record_consumers(monkeypatch)
     ran: list[str] = []
-    if replacement == "none":
+    if registered != "one":
         monkeypatch.setattr(
             "ge_api.services.campaign_expiry.campaign_expiries",
             AsyncMock(side_effect=lambda *_args, **_kwargs: seen.set()),
         )
 
     async def once(stop):
-        """Record that the replacement ran, then wait for shutdown."""
-        ran.append("replacement")
+        """Record that the registered loop ran, then wait for shutdown."""
+        ran.append("registered")
         await stop.wait()
-
-    registered = (("replacement", once),) if replacement == "one" else ()
 
     @asynccontextmanager
     async def bind(_context):
-        """Replace the built-in invitation expiry consumer."""
-        yield WorkerRegistration(invitation_expiries=registered)
+        """Register one expiry loop, an empty tuple, or nothing."""
+        if registered == "omitted":
+            yield WorkerRegistration()
+        else:
+            loops = (("invitation expiries", once),) if registered == "one" else ()
+            yield WorkerRegistration(invitation_expiries=loops)
 
     await _serve_until_entered(lifecycle, bind, seen=seen)
-    supervised = _supervised(order)
-    assert supervised == (["once"] if replacement == "one" else [])
-    assert "invitation_expiries" not in supervised
-    assert ran == (["replacement"] if replacement == "one" else [])
+    assert _supervised(order) == (["once"] if registered == "one" else [])
+    assert ran == (["registered"] if registered == "one" else [])
 
 
 @pytest.mark.parametrize("scope", ["host", "scores"])
@@ -1632,18 +1620,17 @@ async def test_invitation_expiry_stays_off_a_non_control_worker(
     lifecycle.settings.serves = [scope]
 
     async def once(stop):
-        """A replacement that must not start off the control queue."""
+        """A loop that must not start off the control queue."""
         await stop.wait()
 
     @asynccontextmanager
     async def bind(_context):
-        """Offer a replacement the non-control worker must ignore."""
-        yield WorkerRegistration(invitation_expiries=(("replacement", once),))
+        """Offer a loop the non-control worker must ignore."""
+        yield WorkerRegistration(invitation_expiries=(("invitation expiries", once),))
 
     await _serve_until_entered(lifecycle, bind)
     names = _names(order)
-    assert "invitation_expiries" not in names and "wait_for_shutdown" not in names
-    assert "once" not in names
+    assert _supervised(order) == []
     assert "relay_lapses" not in names and "agent_verdict_rows" not in names
 
 
