@@ -317,6 +317,10 @@ def _own_calls(calls: Iterable[Call], model: Any) -> _Timed:
     for name, delay in calls:
         if name and not isinstance(name, str):
             raise ValueError("Unsupported model name")
+        # Review finding (compare whole names when both have a prefix) does not hold: a
+        # call can be `ge-sk-openai/gpt-6-luna` and `openai/gpt-6-luna`, so the trial's
+        # own calls would drop out. None of 80 sessions read (11 committed, 69 local)
+        # names two models with one last part (2026-12-23).
         short = (name or "").rsplit("/", 1)[-1]
         if short in ("", tail):
             matched = matched or short == tail
