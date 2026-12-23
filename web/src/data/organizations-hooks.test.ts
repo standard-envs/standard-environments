@@ -1,14 +1,6 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { billingFromZero } from "./organizations-hooks";
-
-vi.mock("@/lib/zero-reads", /** Keep the real module available for pure mapper tests. */ async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
-}));
-
-afterEach(/** Reset mocks after each test. */ () => {
-  vi.resetAllMocks();
-});
 
 const T0 = 1_700_000_000_000;
 const ME = "me";
