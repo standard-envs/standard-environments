@@ -92,6 +92,7 @@ from ge_core.models.credential import (
     credential_source_for,
     subscription_max_concurrency_default,
 )
+from ge_core.pinned_clis import pinned_cli
 from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.identity import Principal
 from ge_core.ports.model_gateway import (
@@ -251,6 +252,29 @@ def _offered_credentials(
             c is not preferred,
             -(c.last_used_at or floor).timestamp(),
             -c.created_at.timestamp(),
+        ),
+    )
+
+
+def _credential_choice(
+    credential: UserCredential,
+    catalog: AgentModelCatalogRead,
+    *,
+    preferred: bool,
+) -> AgentCredentialChoiceRead:
+    """One key or sign-in a launch can pick, with the models it lists."""
+    return AgentCredentialChoiceRead(
+        credential_id=credential.credential_id,
+        provider=credential.provider,
+        kind=credential.kind,
+        source=credential_source_for(credential.kind),
+        label=credential.label,
+        preferred=preferred,
+        model_catalog=catalog,
+        default_max_concurrency=(
+            subscription_max_concurrency_default(credential.provider, credential.kind)
+            if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION
+            else None
         ),
     )
 
@@ -583,7 +607,11 @@ async def list_agent_roster(
             )
         offered = _offered_credentials(runnable, runnable_selected)
         probe = "openrouter/__ge_catalog_probe__"
-        openrouter_path = routes_openrouter_model(definition, probe)
+        # A plugin pick is saved only with a key its CLI can take (STA-1471).
+        cli = pinned_cli(definition.name) if plugin_picks else None
+        openrouter_path = routes_openrouter_model(definition, probe) and not (
+            cli and cli.run and plugin_gateway_channel(definition.name) is None
+        )
         # The public OpenRouter list every key enumerates (193); a choice's
         # catalog is that list filtered through the pinned Harbor route.
         public_openrouter = openrouter_catalog or platform_openrouter_catalog
@@ -640,21 +668,8 @@ async def list_agent_roster(
             )
             choice_catalogs.append(native_catalogs[credential.credential_id])
         credential_choices = [
-            AgentCredentialChoiceRead(
-                credential_id=credential.credential_id,
-                provider=credential.provider,
-                kind=credential.kind,
-                source=credential_source_for(credential.kind),
-                label=credential.label,
-                preferred=credential is runnable_selected,
-                model_catalog=choice_catalog,
-                default_max_concurrency=(
-                    subscription_max_concurrency_default(
-                        credential.provider, credential.kind
-                    )
-                    if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION
-                    else None
-                ),
+            _credential_choice(
+                credential, choice_catalog, preferred=credential is runnable_selected
             )
             for credential, choice_catalog in zip(offered, choice_catalogs, strict=True)
         ]
@@ -820,14 +835,29 @@ async def list_agent_roster(
                         else openrouter_catalog.freshness.value
                     )
                     reason = f"OpenRouter catalog unavailable ({reason_value})."
-            elif openrouter_runnable and _openrouter_compatible(
-                definition, platform_openrouter_catalog
+            elif openrouter_runnable and (
+                routed := _openrouter_compatible(
+                    definition, platform_openrouter_catalog
+                )
             ):
                 # Several usable keys, no default: the caller picks one; the
                 # choices carry the public catalog (Devin, PR 379 r5).
                 state = AgentAvailability.AVAILABLE
                 reason = None
                 credential_choice_required = True
+                # A harness that signs in elsewhere has no choice for these yet.
+                assert platform_openrouter_catalog is not None
+                credential_choices += [
+                    _credential_choice(
+                        key,
+                        _live_catalog(platform_openrouter_catalog, routed)
+                        if include_models and key.credential_id in credential_ids
+                        else _deferred_catalog(definition),
+                        preferred=False,
+                    )
+                    for key in _offered_credentials(openrouter_runnable, None)
+                    if key not in offered
+                ]
             elif openrouter_runnable:
                 reason = (
                     "More than one usable openrouter credential and no default; "

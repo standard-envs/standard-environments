@@ -1,0 +1,14 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1471-picker-lists"
+  at: "2026-12-23T06:58:53.253523Z"
+  kind: reread
+  status: pass
+  method: "Read the Credential Choices and plugin verdict sections against services/agents.py and plugin_runs.plugin_gateway_channel, and ran the roster tests. The rest of the note was not re-read."
+  details: "A harness that signs in elsewhere is offered each OpenRouter key when several have no default; a sign-in-only CLI reads no OpenRouter key on a plugin read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1471-picker-lists"
+  at: "2026-12-23T06:58:55.200458Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against docs_seed/settings-plugins.json paragraph settings-plugins-plugins-offered. The rest of the note was not re-read."
+  details: "The Plugins guide says Grok Build and Antigravity CLI take no API key for a plugin."

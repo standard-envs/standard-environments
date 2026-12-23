@@ -1297,6 +1297,157 @@ async def test_several_openrouter_keys_without_a_default_offer_a_choice(
         assert choice.model_catalog.choices == ["openrouter/openai/gpt-4.1"]
 
 
+def _openrouter_key(n: int, **more):
+    """A saved key, shaped like a `UserCredential` row."""
+    fields = {
+        "credential_id": UUID(int=n),
+        "label": f"key_{n}",
+        "user_id": "contributor",
+        "provider": CredentialProvider.OPENROUTER,
+        "kind": CredentialKind.API_KEY,
+        "secret_ref": "opaque-ref",
+        "expires_at": None,
+        "revoked_at": None,
+        "is_default": False,
+        "last_used_at": None,
+        "created_at": datetime(2026, 9, n, tzinfo=UTC),
+    }
+    return SimpleNamespace(**{**fields, **more})
+
+
+async def _roster_row(monkeypatch, name: str, keys, **read):
+    """One pinned Harbor harness's row, over a served OpenRouter list of one model."""
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+    )
+
+    observed = datetime.now(UTC)
+    catalog = ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=None,
+        endpoint="https://openrouter.example/api/v1",
+        freshness=CatalogFreshness.FRESH,
+        models=(
+            CatalogModel(
+                provider_model_id="openai/gpt-4.1",
+                harbor_model_name="openrouter/openai/gpt-4.1",
+                display_name="GPT 4.1",
+            ),
+        ),
+        observed_at=observed,
+        fresh_until=observed + timedelta(seconds=300),
+        stale_until=observed + timedelta(seconds=1800),
+        provider_total=1,
+    )
+
+    class Session:
+        """A session whose only call is the refresh after a model list read."""
+
+        async def refresh(self, ref) -> None:
+            """Nothing to reload."""
+
+    class Gateway:
+        """OpenRouter, serving the one list."""
+
+        async def list_models(self, credential_ref, freshness):
+            """The served list, whatever key asks."""
+            return catalog
+
+    async def saved(session, user_id):
+        """The caller's saved keys."""
+        return keys
+
+    monkeypatch.setattr(agents_service, "list_credentials", saved)
+    for module in (agents_service, catalogs_service):
+        monkeypatch.setattr(
+            module, "credential_health", lambda ref: CredentialHealth.VALID
+        )
+    (row,) = await agents_service.list_agent_roster(
+        Session(),
+        user_id="contributor",
+        catalogs=build_model_catalog_service(Gateway()),
+        only=name,
+        **read,
+    )
+    return row
+
+
+@pytest.mark.parametrize("name", ["grok-build", "junie"])
+async def test_openrouter_keys_are_choices_for_a_harness_that_signs_in_elsewhere(
+    monkeypatch, name
+) -> None:
+    """STA-1471: with several keys and no default the row asked for a pick and
+    offered no key, so the picker listed no model."""
+    keys = [_openrouter_key(4), _openrouter_key(5)]
+
+    row = await _roster_row(
+        monkeypatch,
+        name,
+        keys,
+        credential_ids=frozenset(key.credential_id for key in keys),
+    )
+
+    assert row.credential_choice_required is True
+    assert row.satisfying_credential_id is None
+    assert [(c.label, c.preferred) for c in row.credential_choices] == [
+        ("key_5", False),
+        ("key_4", False),
+    ]
+    for choice in row.credential_choices:
+        assert choice.model_catalog.choices == ["openrouter/openai/gpt-4.1"]
+    # A list is read for the keys the page names (#1784).
+    unnamed = await _roster_row(monkeypatch, name, keys)
+    assert [c.model_catalog.choices for c in unnamed.credential_choices] == [[], []]
+
+
+@pytest.mark.parametrize("name", ["grok-build", "junie"])
+@pytest.mark.parametrize(
+    "keys",
+    [
+        [_openrouter_key(4)],
+        [_openrouter_key(4), _openrouter_key(5, is_default=True)],
+    ],
+    ids=["one key", "a default among two"],
+)
+async def test_one_key_or_a_default_needs_no_pick(monkeypatch, name, keys) -> None:
+    """The row still names the one key it will use, as before the pick was offered."""
+    row = await _roster_row(monkeypatch, name, keys)
+
+    assert row.credential_choice_required is False
+    assert row.satisfying_credential_id == keys[-1].credential_id
+    assert row.credential_choices == []
+    assert row.model_catalog.choices == ["openrouter/openai/gpt-4.1"]
+
+
+@pytest.mark.parametrize("count", [1, 2])
+async def test_a_plugin_pick_offers_grok_build_no_openrouter_key(
+    monkeypatch, count
+) -> None:
+    """STA-1471: saving refuses the key, so the card must not offer it or its models."""
+    keys = [_openrouter_key(n) for n in range(1, count + 1)]
+
+    row = await _roster_row(monkeypatch, "grok-build", keys, plugin_picks=True)
+
+    assert row.credential_provider is CredentialProvider.XAI
+    assert row.credential_choices == []
+    assert row.satisfying_credential_id is None
+    assert row.model_catalog.choices == []
+
+
+async def test_a_plugin_read_leaves_a_harness_no_plugin_runs_as_it_was(
+    monkeypatch,
+) -> None:
+    """STA-1471: junie has no pinned CLI, so it is not one that takes a sign-in only."""
+    keys = [_openrouter_key(4), _openrouter_key(5)]
+
+    row = await _roster_row(monkeypatch, "junie", keys, plugin_picks=True)
+
+    assert row.credential_provider is CredentialProvider.OPENROUTER
+    assert [c.label for c in row.credential_choices] == ["key_5", "key_4"]
+
+
 def test_roster_launch_options_degrade_with_the_definition(monkeypatch) -> None:
     """Codex (PR 387): a degraded definition skips option discovery, and a loader
     failure yields no options instead of turning `/agents` into a 500."""
