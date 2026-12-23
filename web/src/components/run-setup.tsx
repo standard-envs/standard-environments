@@ -669,23 +669,22 @@ export function useTargetPick(
     () => resolveRunTargets(roster, chosenTargets, confirmedDelisted, vaultCredentials),
     [chosenTargets, roster, confirmedDelisted, vaultCredentials],
   );
-  const pickRefusal = useMemo(
-    () =>
-      pickedRowRefusal(chosenTargets ?? NO_CHOSEN_TARGETS, agents.rows, agents.rowErrors) ??
-      resolveRunTargetRefusal(roster, chosenTargets, confirmedDelisted, vaultCredentials) ??
-      credentialListingRefusal(roster, selectedTargets, listings),
-    [
-      agents.rowErrors,
-      agents.rows,
-      chosenTargets,
-      confirmedDelisted,
-      listings,
-      vaultCredentials,
-      roster,
-      selectedTargets,
-    ],
+  /** Why Run refuses these targets on this roster, or null; a team seat asks about its own pick. */
+  const refusalFor = useCallback(
+    (
+      targets: readonly RunTargetSelection[] | null,
+      selected = resolveRunTargets(roster, targets, confirmedDelisted, vaultCredentials),
+    ) =>
+      pickedRowRefusal(targets ?? NO_CHOSEN_TARGETS, agents.rows, agents.rowErrors) ??
+      resolveRunTargetRefusal(roster, targets, confirmedDelisted, vaultCredentials) ??
+      credentialListingRefusal(roster, selected, listings),
+    [agents.rowErrors, agents.rows, confirmedDelisted, listings, vaultCredentials, roster],
   );
-  return { agents, roster, picker, selectedTargets, pickRefusal };
+  const pickRefusal = useMemo(
+    () => refusalFor(chosenTargets, selectedTargets),
+    [chosenTargets, refusalFor, selectedTargets],
+  );
+  return { agents, roster, picker, selectedTargets, pickRefusal, refusalFor };
 }
 
 export function useRunSetupController(

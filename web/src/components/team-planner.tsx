@@ -19,6 +19,7 @@ import { TeamLaunch } from "./team-launch";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 
 type Version = { id: string; title: string; version: number | string; tags?: readonly string[] };
+type SeatRoster = ReturnType<typeof useTargetPick>;
 const input = "min-w-0 rounded border border-border bg-elev px-2 py-1 text-xs text-text";
 const caption = "font-mono text-[11px] text-muted";
 
@@ -67,6 +68,10 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
       new Map([...held].filter(([, list]) => (listingDeadline(list) ?? Infinity) > due))), due - Date.now());
     return () => clearTimeout(timer);
   }, [keyLists]);
+  // One roster read judges every picked seat; the preview shows only a plan that matches the draft.
+  const picks = useMemo(() => harnessPicks(draft), [draft]);
+  const vault = useVault(user);
+  const seatRoster = useTargetPick(user, picks, keyLists, vault.resources.credentials);
   const query = (body: TeamRequest) => ({
     queryKey: ["team-plans", user, body],
     queryFn: ({ signal }: { signal: AbortSignal }) => preview(body, signal),
@@ -155,7 +160,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
         {refusal && <p role="status" className="text-warn">{refusal}</p>}
       </div>
       <Editor key={id} user={user} members={members} value={choices} change={update}
-        keyLists={keyLists} onKeyLists={keepKeyLists} />
+        seatRoster={seatRoster} onKeyLists={keepKeyLists} />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
       <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
@@ -211,7 +216,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
                   return <div key={member.name} className="contents">
                     <dt>{member.name}</dt><dd className="text-muted">
                       {description(member, pick)}
-                      {pick && "harness" in pick && <SeatRefusal user={user} pick={pick} keyLists={keyLists} />}
+                      {pick && "harness" in pick && <SeatRefusal seatRoster={seatRoster} pick={pick} />}
                     </dd>
                   </div>;
                 })}
@@ -246,13 +251,17 @@ function description(member: Seat, pick?: SeatPick) {
   return fields.filter(Boolean).join(" · ");
 }
 
+/** Each different harness pick across the versions' seats, once. */
+function harnessPicks({ tasks }: TeamRequest): RunTargetSelection[] {
+  const picks = Object.values(tasks).flatMap(({ seats }) => Object.values(seats ?? {}));
+  return [...new Map(picks.flatMap((pick) => "harness" in pick ? [[JSON.stringify(pick), pick] as const] : [])).values()];
+}
+
 /** Run setup's refusal of this seat's harness pick, from its own rule; nothing here is blocked. */
-function SeatRefusal({ user, pick, keyLists }: {
-  user: string; pick: RunTargetSelection; keyLists: KeyLists;
+function SeatRefusal({ seatRoster: { roster, refusalFor }, pick }: {
+  seatRoster: SeatRoster; pick: RunTargetSelection;
 }) {
-  const targets = useMemo(() => [pick], [pick]);
-  const vault = useVault(user);
-  const { roster, pickRefusal } = useTargetPick(user, targets, keyLists, vault.resources.credentials);
+  const pickRefusal = refusalFor([pick]);
   const row = cardRow(roster, pick);
   const route = row && ownKeyRoute(row, pick);
   // A cut page proves no absence: "does not offer" waits until the key's own list has replaced it on the route.
@@ -262,9 +271,9 @@ function SeatRefusal({ user, pick, keyLists }: {
 }
 
 /** Keep the whole roster visible while editing just one member. */
-function Editor({ user, members, value, change, keyLists, onKeyLists }: {
+function Editor({ user, members, value, change, seatRoster, onKeyLists }: {
   user: string; members: Seat[]; value: Choices; change: (next: Choices) => void;
-  keyLists: KeyLists; onKeyLists: (read: KeyLists, gone: readonly string[]) => void;
+  seatRoster: SeatRoster; onKeyLists: (read: KeyLists, gone: readonly string[]) => void;
 }) {
   const [selected, setSelected] = useState<string>();
   const active = members.find((member) => member.name === selected);
@@ -305,7 +314,7 @@ function Editor({ user, members, value, change, keyLists, onKeyLists }: {
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
               <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick)}</span>
-              <span id={refusalId}>{pick && "harness" in pick && <SeatRefusal user={user} pick={pick} keyLists={keyLists} />}</span>
+              <span id={refusalId}>{pick && "harness" in pick && <SeatRefusal seatRoster={seatRoster} pick={pick} />}</span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
               <span className={caption}>Credential</span>

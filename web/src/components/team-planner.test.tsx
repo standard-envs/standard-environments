@@ -20,6 +20,16 @@ const lanes = vi.hoisted(() => ({ supported: false }));
 const picker = vi.hoisted(() => ({
   rows: new Map<string, unknown>(), rowErrors: new Map<string, Error>(), read: [] as [string, unknown][],
 }));
+/** Each mounted instance of Run setup's roster hook, so a test can count them. */
+const rosterReads = vi.hoisted(() => new Set<string>());
+vi.mock("./run-setup", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./run-setup")>();
+  const { useId } = await import("react");
+  return { ...actual, useTargetPick: (...args: Parameters<typeof actual.useTargetPick>) => {
+    rosterReads.add(useId());
+    return actual.useTargetPick(...args);
+  } };
+});
 vi.mock("@/data/run-groups-hooks", () => ({
   useExecutionLanes: () => ({ data: { lanes: [
     { provider: "docker", label: "Docker", ready: true, supportsTeamHarness: lanes.supported },
@@ -49,6 +59,7 @@ vi.mock("./agent-selector", async () => {
     useEffect(() => { onCredentialListingsChange?.(new Map()); }, [onCredentialListingsChange]);
     return <>
       <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick alternate</button>
+      <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/other", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick listed</button>
       <button onClick={() => onCredentialListingsChange?.(new Map(picker.read))}>Read key list</button>
     </>;
   } };
@@ -71,7 +82,8 @@ function setup(tasks = [task], source?: { kind: "custom"; id: string }) {
         { name: "fixed", model: null, input_usd_per_million: null, output_usd_per_million: null },
       ], judge: null },
     };
-    return Response.json({ tasks: { first: entry, second: entry }, trials: String(tasks.length) });
+    const planned = Object.fromEntries([...tasks, task, second].map(({ id }) => [id, entry]));
+    return Response.json({ tasks: planned, trials: String(tasks.length) });
   });
   vi.stubGlobal("fetch", fetch);
   render(<QueryClientProvider client={new QueryClient()}>
@@ -80,7 +92,7 @@ function setup(tasks = [task], source?: { kind: "custom"; id: string }) {
   return fetch;
 }
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); picker.rows = new Map(); picker.read = []; });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); picker.rows = new Map(); picker.read = []; rosterReads.clear(); });
 
 const lacks = "Lab key does not offer vendor/model; pick a model it lists or another key.";
 
@@ -186,6 +198,34 @@ it("points each seat row's description only at elements on the page", async () =
   setup();
   const described = (await screen.findByLabelText("Configure lead")).getAttribute("aria-describedby")!.split(" ");
   expect(described.filter((id) => !document.getElementById(id))).toEqual([]);
+});
+
+it("reads the roster once for every picked seat of every version", async () => {
+  picker.rows = new Map([["other", keyed(["vendor/other"])]]);
+  setup(Array.from({ length: 6 }, (_, n) => ({ ...task, id: `v${n}`, title: `Team ${n}` })));
+  for (const seat of ["lead", "worker"]) {
+    fireEvent.click(await screen.findByLabelText(`Configure ${seat}`));
+    fireEvent.click(screen.getByText("Pick alternate"));
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Apply to 6 matching teams" }));
+  fireEvent.click(screen.getByText("Preview trials"));
+  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  expect(within(preview).getAllByText(lacks)).toHaveLength(12);
+  expect(rosterReads.size).toBe(1);
+});
+
+it("gives each seat its own refusal from the shared roster", async () => {
+  picker.rows = new Map([["other", keyed(["vendor/other"])]]);
+  setup();
+  for (const [seat, choice] of [["lead", "Pick alternate"], ["worker", "Pick listed"]]) {
+    fireEvent.click(await screen.findByLabelText(`Configure ${seat}`));
+    fireEvent.click(screen.getByText(choice));
+  }
+  const effort = "other cannot set reasoning effort on this route.";
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent(lacks);
+  expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent(effort);
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent(effort);
+  expect(screen.getByLabelText("Configure worker")).not.toHaveTextContent("does not offer");
 });
 
 it("shows a cut page's other refusals before the key's list is read", async () => {
