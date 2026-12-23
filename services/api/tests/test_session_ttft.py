@@ -5,6 +5,7 @@ import io
 import json
 import sqlite3
 import struct
+import time
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
@@ -291,6 +292,22 @@ def test_a_log_that_claims_pages_it_lacks_is_not_expanded(tmp_path):
     claimed = log[:32] + frame + struct.pack(">2I", *total) + data[:size]
     with pytest.raises(ValueError, match="names pages"):
         _with_log(data, claimed)
+
+
+def test_a_log_of_many_commits_builds_the_database_once():
+    """The run writes this file: 1,000 commits on a 40 MB database took 37 s."""
+    size, pages, page = 512, 65_536, b"\1" * 512
+    head = struct.pack(">8I", 0x377F0682, 3_007_000, size, 0, 7, 7, 0, 0)[:24]
+    total = _checksum(head, "<", (0, 0))
+    log = [head + struct.pack(">2I", *total)]
+    for number in range(1, 201):
+        frame = struct.pack(">2I", number, pages)
+        total = _checksum(frame + page, "<", total)
+        log.append(frame + struct.pack(">4I", 7, 7, *total) + page)
+    started = time.perf_counter()
+    whole = _with_log(bytes(size * pages), b"".join(log))
+    assert time.perf_counter() - started < 1
+    assert (whole.count(1), len(whole)) == (200 * size, size * pages)
 
 
 def test_every_step_and_subagent_session_is_pooled(tmp_path):

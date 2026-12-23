@@ -190,7 +190,9 @@ def _with_log(data: bytes, log: bytes) -> bytes:
         return data
     if not 512 <= size <= 65_536 or size & (size - 1):
         raise ValueError("Unsupported write-ahead log page size")
-    whole, waiting = bytearray(data), dict[int, bytes]()
+    # Each page's newest committed bytes; SQLite reads the file for any other page,
+    # and the last commit says how many pages there are.
+    newest, waiting, held = dict[int, bytes](), dict[int, bytes](), 0
     for at in range(32, len(log) - size - 23, size + 24):
         number, pages, *own, sum1, sum2 = struct.unpack_from(">6I", log, at)
         page = log[at + 24 : at + 24 + size]
@@ -199,15 +201,17 @@ def _with_log(data: bytes, log: bytes) -> bytes:
         if own != salts or seed != (sum1, sum2):
             break
         waiting[number] = page
-        if not pages:
-            continue
-        if pages * size > len(data) + len(log):
-            raise ValueError("Write-ahead log names pages it does not hold")
-        whole = whole[: pages * size].ljust(pages * size, b"\0")
-        for number, page in waiting.items():
-            if 0 < number <= pages:
-                whole[(number - 1) * size : number * size] = page
-        waiting = {}
+        if pages:
+            newest.update(waiting)
+            waiting, held = {}, pages
+    if not held:
+        return data
+    if held * size > len(data) + len(log):
+        raise ValueError("Write-ahead log names pages it does not hold")
+    whole = bytearray(data[: held * size].ljust(held * size, b"\0"))
+    for number, page in newest.items():
+        if 0 < number <= held:
+            whole[(number - 1) * size : number * size] = page
     return bytes(whole)
 
 
