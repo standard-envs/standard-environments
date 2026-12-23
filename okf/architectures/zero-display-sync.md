@@ -1065,11 +1065,12 @@ build time without editing public table or query declarations for each new featu
 - **Extension permissions:** `defineValidatedQuery` requires a row policy alongside the
   argument validator and query builder. The policy receives the selected rows and the
   viewer context each time the query runs. The extension supplies the predicate for its
-  own tables. Publication options add columns to the core and build-specific server
+  own tables. `charges.runs` applies its rule in the query builder instead, because the rule
+  depends on the organization asked for and a policy is not given the arguments. Publication options add columns to the core and build-specific server
   grants. Each table and column appears once.
 - **Composition invariants:** `composeQueries` throws if an extension reuses a core
   `namespace.query` key; uniqueness of table/relationship names and 1:1 parity between
   `coreQueries` and `CORE_KEYED_QUERIES`, and between `queries` and `KEYED_QUERIES`, are
   checked by tests (`services/zero/tests/composition.test.ts` for core sets, and hosted
   tests for composed sets). The test compares the core sets with each other and the composed
-  query tree with the composed key map, so it holds with the `*-extensions.ts` seams filled.
+  query tree with the composed key map, so it holds with the `*-extensions.ts` seams filled. A second test there names what public's own files declare, and holds only for those.
