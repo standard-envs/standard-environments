@@ -19,3 +19,10 @@
   status: pass
   method: "Reread trace-data.md lines 110-116 in full (the 403 sentence) and cli/src/ge_cli/_workflow.py lines 86-93 in full (the 403 message). The note says the 403 message tells the user to check the workflow ID and create a new key for that workflow, since a key is shown once; the message says the same after 'The workflow is missing or the key does not match it.' Not read: the rest of the connect section (lines 103-109 and 117-367). The 'shown once' reason is backed by ADR-0079 (line 77: 'shown once (ADR-0013)'), read in rg output, not reread in full."
   details: "The 403 sentence now names the workflow instead of a page, as ruling (b) asks; the shown-once reason is kept."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/key-again-new-key-advice"
+  at: "2026-12-23T08:34:39.531249Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md lines 106-119 in full (the connect section; the 403 sentence is at 112-115) and cli/src/ge_cli/_workflow.py lines 86-95 in full (the 403 message is at 88-93). The note says the 403 message tells the user to check the workflow ID and create a new key, since a key is shown once; the message says that and now also says a key made under Settings > API keys belongs to no workflow. Not read: the rest of trace-data.md (lines 1-105 and 120 to end) and the web code that creates Settings keys; the Settings fact comes from review thread 5029783693 and ruling 2, not from code read in this step."
+  details: "Adds the sentence 'A key made under Settings > API keys belongs to no workflow.' after 'cannot be copied again' (ruling 2, thread 5029783693); the 403 message in _workflow.py gets the same sentence."

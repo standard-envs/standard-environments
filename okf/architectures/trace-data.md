@@ -111,8 +111,9 @@ a redirect, 404 or 405 indicates an incompatible or outdated API. The CLI
 distinguishes a missing login, an unreachable address, a rejected key (401)
 and a missing workflow or mismatched key (403). The 403 message tells the
 user to check the workflow ID and create a new key for that workflow,
-since a key is shown once and cannot be copied again. Other HTTP errors
-include the status code. These failures exit 1 without changing the project, key
+since a key is shown once and cannot be copied again. A key made under
+Settings > API keys belongs to no workflow. Other HTTP errors include the
+status code. These failures exit 1 without changing the project, key
 or tracing history. Success prints the workflow name, ID and address.
 Displayed addresses omit userinfo. The CLI replaces the submitted key in
 the name and turns nonprintable characters into spaces.

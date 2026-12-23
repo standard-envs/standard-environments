@@ -88,7 +88,8 @@ def _verify_workflow(url: str, address: str, workflow_id: str, key: str) -> str:
     if status == 403:
         raise _push.PushRefused(
             "The workflow is missing or the key does not match it. Check the "
-            "workflow ID and create a new key for that workflow."
+            "workflow ID and create a new key for that workflow. A key made under "
+            "Settings > API keys belongs to no workflow."
         )
     not_our_api = (
         f"{address} is not a Standard Environments API, or the server is too old "

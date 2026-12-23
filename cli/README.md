@@ -273,7 +273,8 @@ If you are signed out, the address is unreachable, the server is incompatible
 or too old, or the key check fails, the command exits 1 and leaves the
 previous connection unchanged. For a rejected key (401), check whether it
 expired or was revoked. For a missing workflow or mismatched key (403),
-check the workflow ID and create a new key for that workflow.
+check the workflow ID and create a new key for that workflow. A key made
+under Settings > API keys belongs to no workflow.
 
 Workflow tracing is not supported on Windows yet. `se workflow status`
 shows the connection, API address (or `not signed in`), last sent batch
