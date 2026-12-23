@@ -710,7 +710,7 @@ source files the notes cite; before the search skipped it (2026-12-23), a delete
 stayed refused while the page still listed any file of the same name.
 Searching the file name catches a command that reaches the file by any
 path, `cd services/api && python src/pkg/name.py` included; the cost is that a module
-sharing its file name with one still named stays refused. Before that a module deleted together
+sharing its file name with one still named stays refused. Before 2026-12-01 a module deleted together
 with its only tests could not be pushed through the hook at all, since no test can import
 a file that is gone. One that something still imports or names stays refused, as does the
 old side of a rename or copy, and any path of a legacy manifest, which records no status.
