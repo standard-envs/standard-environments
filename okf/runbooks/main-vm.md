@@ -737,6 +737,11 @@ its own fixed `e2-standard-8` row; the principal pointed out the lanes size dyna
 `GE_WORKER_PLUGIN_BATCH_EVENTS_SUBSCRIPTION` (`infra/control-plane/dev/plugin_batch.tf`; both values are
 in `infra/main-vm/env.example` and go in the env secret).
 
+`GE_WORKER_REFINEMENT_EVENTS_SUBSCRIPTION` names the subscription with Batch's messages about
+refinement jobs ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)). It is empty by default.
+Add the line to the env secret once the subscription exists and the worker's Batch account may
+read it; until then the worker's reconcile finds each job's end within its interval.
+
 It also carries `codex` and `agy` in `/usr/local/bin`, root-owned so they never
 self-update, each at its newest release when the image was built, and `cursor`
 from the digest-pinned package in `pinned_clis.toml` because its channel

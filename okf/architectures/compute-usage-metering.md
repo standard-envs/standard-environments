@@ -22,7 +22,9 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/billing_export.py"
   - "packages/ge-core/src/ge_core/adapters/google_rest.py"
   - "packages/ge-core/src/ge_core/adapters/price_catalog.py"
+  - "services/api/src/ge_api/services/launch_records.py"
   - "services/worker/src/ge_worker/cost_jumps.py"
+  - "services/worker/src/ge_worker/refinement_ends.py"
   - "packages/ge-core/src/ge_core/adapters/cloud_run_jobs.py"
   - "packages/ge-core/tests/fixtures/billing_export/query-first-page.json"
   - "packages/ge-core/tests/fixtures/billing_export/query-last-page.json"
@@ -211,7 +213,8 @@ Batch trial's job request and `BatchPluginShape.external_ip` sets it on a plugin
 on one VM (`task_count=1`), so each attempt is charged one address for its whole run.
 
 The Catalog lists both SKUs for the region `global` (read 2026-12-08), so the address part carries
-`GLOBAL_REGION` and every other part keeps its shape's region. `_launch_rates` loads the `global`
+`GLOBAL_REGION` and every other part keeps its shape's region. `_launch_rates`
+(`services/api/src/ge_api/services/launch_records.py`) loads the `global`
 rows only for a launch with an address, and then keeps the newest row per SKU, source and region.
 `part_of` names the two SKUs `address`, so the daily sync and the bill export learn their prices.
 The export's `location.region` is a VM region or null, so `_refresh_prices` stores an `address`
@@ -268,6 +271,19 @@ goes ahead, since the books never refuse a run; a failed Cloud Run close is logg
 same way and leaves the attempt open; Task QA backfill can close it when the
 generation has a broker heartbeat. A missed Batch record shows up as an
 unmatched bill line, and a missed Cloud Run record on the Cloud Run by day view.
+
+A refinement job (STA-1415, [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)) runs on a
+Batch VM that another service creates. The API writes its attempt when it admits the job
+(`refinement_jobs.record_machine`), keyed by the Batch job's id, with feature
+`workflow_refinement`, lane `gcpbatch`, provisioning `STANDARD` and the round as subject; a
+failed write is logged and the job goes ahead. The worker writes the start and the close
+(`ge_worker.refinement_ends`): `RefinementEnds.settle_named` for the jobs Batch's messages name,
+and `settle_open`, the reconcile's `refinement_close` step, for every admitted job without a
+close, which also writes an attempt that admission could not. Both read the job from Batch and
+take its times from its own events. When no event has the start, the attempt's own is taken;
+when none has the end, the job's last update.
+A machine Google lost (exit code 50001, 50002, 50003 or 50006), and a job Batch no longer has,
+close as `preempted`; one that never ran as `never_started`.
 
 A deployment may bind a `ComputeAccounting` policy through
 `ge_api.main.create_app(compute_accounting=...)`,

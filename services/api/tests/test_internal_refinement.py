@@ -20,6 +20,7 @@ from refinement_store_support import (
     OWNER,
     PULLS_TOKEN,
     READ_TOKEN,
+    Accounting,
     GitHub,
     Store,
     connected_source,
@@ -35,6 +36,8 @@ from repo_sources_api_support import (
 
 from ge_api import deps
 from ge_api.db.tables import (
+    ComputeUsageAttempt,
+    LedgerEntry,
     RefinementJob,
     RefinementRound,
     RepoSource,
@@ -43,6 +46,7 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import internal_refinement
 from ge_api.services import refinement_jobs
+from ge_api.services.compute_accounting import compute_accounting_scope
 from ge_api.services.launch_admission import admission_scope
 from ge_api.services.refinement_jobs import JOB_ACCESS
 from ge_core.gcp_batch.objects import FolderToken
@@ -56,7 +60,26 @@ ORGANIZATION = UUID(int=21)
 STRANGER = "stranger"
 KEY, OTHER_KEY = "first-job-key", "second-job-key"
 HEAD = recorded("commit_head")["sha"]
+#: The first job's usage line, with the rates `Accounting` gives.
+LINE = {
+    "attempt_key": f"refinement-{FIRST}",
+    "user_id": OWNER,
+    "organization_id": str(ORGANIZATION),
+    "feature": "workflow_refinement",
+    "lane": "gcpbatch",
+    "subject_kind": "refinement_round",
+    "subject_id": str(ROUND),
+    "machine_type": "n2-standard-4",
+    "vcpus": 4,
+    "memory_mib": 16384,
+    "region": "us-east1",
+    "provisioning_model": "STANDARD",
+    "boot_disk_gib": 100,
+    "cost_micros_per_second": 1,
+    "charge_micros_per_second": 2,
+}
 LATER = "f" * 40
+ACCOUNTING = Accounting()
 NEWEST = "GET /repos/davidbzyk/Ollama/commits/main"
 
 
@@ -73,6 +96,10 @@ def _asked(**changed: Any) -> dict[str, Any]:
         "user_id": OWNER,
         "workflow_id": str(WORKFLOW),
         "machine_type": "n2-standard-4",
+        "batch_job": f"refinement-{changed.get('job_id', FIRST)}",
+        "region": "us-east1",
+        "disk_gib": 100,
+        "external_ip": True,
         "may_write": True,
         "key_sha256": _sha256(KEY),
         "lane": "",
@@ -187,6 +214,7 @@ def call(
         account: str = SERVICE,
         key: str | None = None,
         policy: Any = balance,
+        accounting: Any = ACCOUNTING,
         leaves: bool = False,
         **claims: Any,
     ) -> httpx.Response:
@@ -206,7 +234,7 @@ def call(
         headers = {"authorization": f"Bearer {token(email=account, **claims)}"}
         if key is not None:
             headers["x-refinement-job-key"] = key
-        with admission_scope(policy):
+        with admission_scope(policy), compute_accounting_scope(accounting):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=_left(app) if leaves else app),
                 base_url="http://test",
@@ -330,6 +358,10 @@ async def test_admitting_a_job_again_changes_nothing(store, github, call):
     for changed in (
         {"key_sha256": _sha256(OTHER_KEY)},
         {"machine_type": "n2-standard-32"},
+        {"batch_job": "refinement-plan-2"},
+        {"region": "us-central1"},
+        {"disk_gib": 200},
+        {"external_ip": False},
         {"may_write": False},
         {"round_id": str(NEXT_ROUND)},
         {"workflow_id": str(SECOND_WORKFLOW)},
@@ -342,6 +374,86 @@ async def test_admitting_a_job_again_changes_nothing(store, github, call):
     (job,) = store.of(RefinementJob)
     assert (job.key_sha256, job.organization_id) == (_sha256(KEY), ORGANIZATION)
     assert job.may_write is True
+
+
+async def test_an_admitted_job_has_one_usage_line(store, call):
+    """Written before its machine starts, under the Batch job's own id, with what the
+    machine costs; asking again adds no other, and a refused job has none."""
+    await call("/jobs", _asked())
+    await call("/jobs", _asked())
+    refused = _asked(job_id=str(SECOND), workflow_id=str(THEIRS))
+    assert _code(await call("/jobs", refused))[0] == 404
+    (line,) = store.of(ComputeUsageAttempt)
+    assert {name: getattr(line, name) for name in LINE} == LINE
+    assert line.started_at == store.of(RefinementJob)[0].admitted_at
+
+
+async def test_the_usage_books_never_stop_an_admission(store, call, caplog):
+    """The job is admitted and its line is left for the worker's check to write."""
+
+    class Broken(Accounting):
+        """Prices nobody can read."""
+
+        async def launch_rates(self, session: Any, *_shape: Any) -> Any:
+            """Fail after a write of its own."""
+            session.rows.append(LedgerEntry())
+            raise ConnectionError("no prices")
+
+    assert (await call("/jobs", _asked(), accounting=Broken())).status_code == 200
+    assert len(store.of(RefinementJob)) == 1
+    assert store.of(ComputeUsageAttempt) + store.of(LedgerEntry) == []
+    assert f"usage record failed for refinement job {FIRST}" in caplog.text
+
+
+async def test_a_batch_job_belongs_to_one_job(store, call):
+    """Two jobs on one usage line would be charged as one."""
+    batch_job = _asked()["batch_job"]
+    await call("/jobs", _asked())
+    second = _asked(
+        job_id=str(SECOND), key_sha256=_sha256(OTHER_KEY), batch_job=batch_job
+    )
+    assert _code(await call("/jobs", second)) == (409, "job_taken")
+    assert len(store.of(RefinementJob)) == 1
+
+
+async def test_a_batch_job_on_anothers_usage_line_is_refused(store, call):
+    """The end of this job would close that line and charge its owner."""
+    theirs = {"attempt_id": UUID(int=31), "attempt_key": "another-launch"}
+    store.rows.append(ComputeUsageAttempt(**theirs, user_id=STRANGER))
+    refused = await call("/jobs", _asked(batch_job="another-launch"))
+    assert _code(refused) == (409, "job_taken")
+    (line,) = store.of(ComputeUsageAttempt)
+    assert (line.attempt_id, line.user_id) == (theirs["attempt_id"], STRANGER)
+
+
+async def test_one_ask_sent_twice_at_once_does_not_meet_its_own_line(store, call):
+    """The other answer stored the round, the job and its line a moment before."""
+    first = await call("/jobs", _asked())
+    stored = store.of(RefinementRound) + store.of(RefinementJob)
+    store.rivals = stored + store.of(ComputeUsageAttempt)
+    store.rows = [row for row in store.rows if row not in store.rivals]
+    again = await call("/jobs", _asked())
+    assert (again.status_code, again.json()) == (200, first.json())
+    assert len(store.of(RefinementJob)) == len(store.of(ComputeUsageAttempt)) == 1
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"batch_job": ""},
+        {"batch_job": "../jobs/another"},
+        {"batch_job": "a" * 64},
+        {"batch_job": "ends-with-"},
+        {"batch_job": f"ge-{SECOND}-grader"},
+        {"region": "us-east1/jobs/another"},
+        {"disk_gib": 0},
+    ],
+)
+async def test_a_machine_that_cannot_be_named_is_no_ask(store, call, changed):
+    """The job's id and region go into the name Google is asked for, in the form Google
+    takes. A trial's next phase has a name anyone can work out before it starts."""
+    assert (await call("/jobs", _asked(**changed))).status_code == 422
+    assert store.of(RefinementJob) == []
 
 
 async def test_a_deleted_workflow_still_repeats_its_running_jobs_answer(store, call):

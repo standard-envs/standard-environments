@@ -509,6 +509,7 @@ from ge_worker.phases import (
 )
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
 from ge_worker.plugin_runs import escalate_stuck_release
+from ge_worker.refinement_ends import RefinementEnds
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
     run_group_concurrency_for_tick,
@@ -1129,6 +1130,8 @@ class JobService:
     #: The plugin-run Cloud Run job, set by `main` when one is configured; the
     #: reconcile lists its executions (`mark_cloud_run_looks`).
     cloud_run_jobs: ExecutionListing | None = None
+    #: Books refinement jobs from Batch; `main` sets it.
+    refinement_ends: RefinementEnds | None = None
 
     def __init__(
         self,
@@ -9600,6 +9603,17 @@ class JobService:
             if closed:
                 await session.commit()
         return closed
+
+    async def close_refinement_jobs(self) -> None:
+        """Book each refinement job whose usage line is open, for an end no message
+        told; off where usage is not closed or the provider scans are off."""
+        ends, settings = self.refinement_ends, self._settings
+        if (
+            ends is not None
+            and settings.usage_close_enabled
+            and settings.reconcile_interval_seconds > 0
+        ):
+            await ends.settle_open()
 
     async def maintain_activity_counts(self) -> int:
         """Fold pending Activity deltas and prune 1ms launch buckets past 30 days."""

@@ -100,6 +100,7 @@ from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.local_supervisors import start_local_supervisors
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.plugin_triggers import build_trigger_consumer, trigger_renewals
+from ge_worker.refinement_ends import build_refinement_ends
 from ge_worker.registration import (
     QueueRegistration,
     WorkerContext,
@@ -696,6 +697,10 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
         )
         # The reconcile lists this job's executions to catch an end no event reported.
         service.cloud_run_jobs = plugin_deps.jobs if plugin_deps is not None else None
+        if "control" in queues:
+            service.refinement_ends = await build_refinement_ends(
+                settings, services.settings, sessionmaker
+            )
         plugin_runs = PluginRunActivities(
             plugin_deps,
             client,
@@ -1001,7 +1006,11 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
             # subscription configured the provider reconcile finds every change.
             events = (
                 await build_event_consumer(
-                    settings, services.settings, sessionmaker, activities.wake
+                    settings,
+                    services.settings,
+                    sessionmaker,
+                    activities.wake,
+                    service.refinement_ends,
                 )
                 if "control" in queues
                 else None

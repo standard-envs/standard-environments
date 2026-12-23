@@ -178,6 +178,7 @@ def test_provider_events_are_read_only_in_production() -> None:
         "GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC",
         "GE_WORKER_PLUGIN_BATCH_EVENTS_TOPIC",
         "GE_WORKER_PLUGIN_BATCH_EVENTS_SUBSCRIPTION",
+        "GE_WORKER_REFINEMENT_EVENTS_SUBSCRIPTION",
     }
     rows = {row.env: row for row in DEPLOYMENT_SWITCHES if row.env in names}
     assert set(rows) == names

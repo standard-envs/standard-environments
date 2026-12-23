@@ -555,6 +555,7 @@ async def test_reconcile_steps_order_and_failure_isolation(
     service.recover_image_build_progress.side_effect = _step("image_build_progress", 2)
     service.reconcile_campaigns_residual.side_effect = _step("campaigns", 3)
     service.close_usage_attempts.side_effect = _step("usage_close", 5)
+    service.close_refinement_jobs.side_effect = _step("refinement_close", 0)
     service.reconcile_remote_lanes.side_effect = _step("remote_lanes", 7)
     service.relaunch_review_runners.side_effect = _step("review_runners", 11)
     service.prepare_human_reviews.side_effect = _step("human_reviews", 13)
@@ -574,6 +575,7 @@ async def test_reconcile_steps_order_and_failure_isolation(
         "campaigns",
         "orphans",
         "usage_close",
+        "refinement_close",
         "activity_counts",
         "remote_lanes",
         "review_runners",

@@ -159,6 +159,8 @@ class BatchJobView:
     events: tuple[BatchEvent, ...] = ()
     #: The Batch location the job lives in (R27); derived from `name` by the client.
     region: str | None = None
+    #: The last time Batch changed the job; for one in an end state, about its end.
+    update_time: datetime | None = None
 
     def last_description(self) -> str | None:
         return self.events[-1].description if self.events else None
@@ -323,20 +325,26 @@ def region_of(job_name: str) -> str | None:
     return None
 
 
+def _time(job: Any, name: str) -> datetime | None:
+    """The job's time field *name* with a zone, or None when Batch left it empty."""
+    value = getattr(job, name, None)
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
 def _view(job: Any) -> BatchJobView:
     state = batch_v1.JobStatus.State(job.status.state).name
-    created = getattr(job, "create_time", None)
-    if isinstance(created, datetime) and created.tzinfo is None:
-        created = created.replace(tzinfo=UTC)
     name = str(job.name)
     return BatchJobView(
         name=name,
         uid=str(job.uid),
         state=state,
         labels=dict(job.labels),
-        create_time=created if isinstance(created, datetime) else None,
+        create_time=_time(job, "create_time"),
         events=tuple(_event(e) for e in job.status.status_events),
         region=region_of(name),
+        update_time=_time(job, "update_time"),
     )
 
 

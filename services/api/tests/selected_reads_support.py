@@ -3,6 +3,7 @@ or writes, so a harmless reorder of reads breaks no test."""
 
 from __future__ import annotations
 
+import itertools
 import json
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
@@ -246,13 +247,13 @@ class _Judge(_EvaluatorCompiler):
         return self.process(clause.clause)
 
     def visit_unary(self, clause: Any) -> Any:
-        """Correlated single-table EXISTS, or SQLAlchemy's unary handling (NOT)."""
+        """Correlated EXISTS over whole tables, or SQLAlchemy's unary handling (NOT)."""
         if isinstance(clause, Exists):
             return self._visit_exists(clause)
         return super().visit_unary(clause)
 
     def _visit_exists(self, clause: Exists) -> Any:
-        """Correlated single-table EXISTS over stored rows; everything else raises."""
+        """Correlated EXISTS over the stored rows of its tables; else raises."""
         if self.stored is None or not isinstance(clause.element, sa.ScalarSelect):
             _refuse(clause)
         subquery = clause.element.element
@@ -278,13 +279,15 @@ class _Judge(_EvaluatorCompiler):
         froms = subquery.get_final_froms()
         correlated = [source for source in froms if is_correlated(source)]
         inner = [source for source in froms if not is_correlated(source)]
-        if len(inner) != 1 or not correlated:
-            _refuse(clause)
-        inner_source = inner[0]
-        inner_table = (
-            inner_source.element if isinstance(inner_source, sa.Alias) else inner_source
-        )
-        if not isinstance(inner_table, sa.Table):
+        inner_tables = [
+            source.element if isinstance(source, sa.Alias) else source
+            for source in inner
+        ]
+        if (
+            not inner
+            or not correlated
+            or not all(isinstance(table, sa.Table) for table in inner_tables)
+        ):
             _refuse(clause)
         where_tables = {
             getattr(node, "table", None)
@@ -293,18 +296,19 @@ class _Judge(_EvaluatorCompiler):
         }
         if not (where_tables & set(correlated)):
             _refuse(clause)
-        allowed = {*correlated, inner_source}
+        allowed = {*correlated, *inner}
         if not subquery._raw_columns or not all(
             _safe_exists_column(column, allowed) for column in subquery._raw_columns
         ):
             _refuse(clause)
         inner_keeps = _Judge(allowed, self.now).process(subquery.whereclause)
         candidates = [
-            row for row in self.stored if type(row).__table__ in {inner_table}
+            [row for row in self.stored if type(row).__table__ in {table}]
+            for table in inner_tables
         ]
         return lambda rows: any(
-            bool(inner_keeps(rows | {inner_source: candidate}))
-            for candidate in candidates
+            bool(inner_keeps(rows | dict(zip(inner, found, strict=True))))
+            for found in itertools.product(*candidates)
         )
 
     def visit_add_clauselist_op(self, _operator: Any, parts: Any, clause: Any) -> Any:

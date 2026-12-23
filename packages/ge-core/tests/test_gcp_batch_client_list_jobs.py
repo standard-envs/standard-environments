@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -91,6 +92,16 @@ async def test_list_jobs_keeps_region_order_when_no_region_fails() -> None:
         f"projects/{PROJECT}/locations/slow/jobs/slow",
         f"projects/{PROJECT}/locations/fast/jobs/fast",
     ]
+
+
+async def test_a_jobs_own_times_are_read_and_an_empty_one_is_none() -> None:
+    """Billing takes a job's last update as its end when its history has none."""
+    updated = datetime(2026, 12, 22, 9, 30, tzinfo=UTC)
+    api = _RegionApi()
+    job = batch_v1.Job(name="projects/p/locations/r/jobs/j", update_time=updated)
+    api.list_jobs = lambda *, request: [job]  # type: ignore[method-assign]
+    [view] = await _google_batch(api).list_jobs("filter", regions=["r"])
+    assert (view.create_time, view.update_time) == (None, updated)
 
 
 class _HeldRegionApi(_RegionApi):

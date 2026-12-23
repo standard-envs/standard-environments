@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import sqlalchemy as sa
@@ -17,8 +19,18 @@ from repo_sources_api_support import INSTALLATION, github_app, recorded
 from selected_reads_support import bound, passes, selected_rows
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoNothing
 
-from ge_api.db.tables import RefinementJob, RepoSource
+from ge_api.db.tables import (
+    ComputeUsageActive,
+    ComputeUsageAttempt,
+    ComputeUsageClose,
+    ComputeUsageStart,
+    LedgerEntry,
+    RefinementJob,
+    RepoSource,
+)
+from ge_api.services.compute_accounting import PayerDecision
 from ge_api.services.live_changes import LIVE_CHANNEL
+from ge_core.metering.payer import AttemptOutcome, Payer, payer_for
 
 #: The real time, since a job's access ends a number of days after its admission.
 NOW = datetime.now(UTC)
@@ -27,6 +39,30 @@ MINT = f"POST /app/installations/{INSTALLATION}/access_tokens"
 READ_TOKEN = recorded("installation_access_token")["token"]
 #: A read token that was asked to list pull requests too.
 PULLS_TOKEN = "ghs_pulls"
+
+
+class Accounting:
+    """The pricing a deployment binds: made-up rates, the public rule for who pays, and
+    one ledger row for each close a person pays for."""
+
+    async def launch_rates(
+        self, _session: Any, *_shape: Any
+    ) -> tuple[Decimal, Decimal]:
+        """Some rate, whatever the machine."""
+        return Decimal(1), Decimal(2)
+
+    def payer_for(
+        self, outcome: AttemptOutcome, reason: str | None = None
+    ) -> PayerDecision:
+        """Who pays, by the app's own rule."""
+        return PayerDecision(payer_for(outcome, reason), "test")
+
+    async def record_close_accounting(
+        self, session: Any, attempt: ComputeUsageAttempt, *, payer: Payer, **_times: Any
+    ) -> None:
+        """Charge the person's organization."""
+        if payer is Payer.USER:
+            session.rows.append(LedgerEntry(ref_id=attempt.attempt_id))
 
 
 class Store:
@@ -50,6 +86,8 @@ class Store:
         self.sync_session = SimpleNamespace(info={})
         #: Each subject a commit sends to the open pages.
         self.told: list[str] = []
+        #: What a session that ends without a commit goes back to.
+        self._committed = self._snapshot()
 
     def expire_all(self) -> None:
         """Forget what was read, so the next look sees what others committed."""
@@ -63,6 +101,40 @@ class Store:
     def of(self, entity: type) -> list[Any]:
         """Each stored row of one table."""
         return [row for row in self.rows if isinstance(row, entity)]
+
+    def _snapshot(self) -> list[tuple[Any, dict[str, Any]]]:
+        """Every row with its values now."""
+        return [
+            (row, {c.key: getattr(row, c.key) for c in sa.inspect(type(row)).columns})
+            for row in self.rows
+        ]
+
+    def _restore(self, before: list[tuple[Any, dict[str, Any]]]) -> None:
+        """Undo every write since *before*."""
+        self.rows = [row for row, _ in before]
+        for row, values in before:
+            for name, value in values.items():
+                setattr(row, name, value)
+
+    @asynccontextmanager
+    async def begin_nested(self) -> AsyncIterator[None]:
+        """A savepoint: what was written in it goes when it fails."""
+        before = self._snapshot()
+        try:
+            yield
+        except BaseException:
+            self._restore(before)
+            raise
+
+    @asynccontextmanager
+    async def session(self) -> AsyncIterator[Store]:
+        """A session of its own, which keeps only what it commits."""
+        self.expire_all()
+        self._committed = self._snapshot()
+        try:
+            yield self
+        finally:
+            self._restore(self._committed)
 
     async def get(self, entity: type, key: Any, **_locks: Any) -> Any:
         """The row with this primary key, the one read before when there is one."""
@@ -106,15 +178,32 @@ class Store:
                     ),
                 )
             entity = statement.entity_description["entity"]
-            values = {c.key: v.value for c, v in statement._values.items()}
+            if statement._multi_values:
+                ((given,),) = statement._multi_values
+            else:
+                given = statement._values
+            values = {
+                getattr(c, "key", c): getattr(v, "value", v) for c, v in given.items()
+            }
             conflict = statement._post_values_clause
             assert isinstance(conflict, OnConflictDoNothing), "the stored row must stay"
-            (key,) = conflict.inferred_target_elements
-            if await self.get(entity, values[key]) is not None:
-                return None
+            unique = {c.key for c in entity.__table__.c if c.primary_key or c.unique}
+            covered = set(conflict.inferred_target_elements or unique)
+            for row in self.of(entity):
+                same = {k for k in unique & {*values} if getattr(row, k) == values[k]}
+                if same - covered:
+                    # Postgres does this to one of two that insert the same row at once.
+                    raise sa.exc.IntegrityError("INSERT", {}, Exception(str(same)))
+                if same:
+                    return None
+            (key,) = conflict.inferred_target_elements or sa.inspect(entity).primary_key
+            key = getattr(key, "key", key)
             if entity is RefinementJob:
                 values["admitted_at"] = self.now
+            if entity is ComputeUsageAttempt:
+                values["attempt_id"] = uuid4()
             self.rows.append(entity(**values))
+            self._triggers(self.rows[-1])
             return values[key]
         if isinstance(statement, sa.sql.dml.Update):
             hit = [
@@ -129,7 +218,20 @@ class Store:
         if isinstance(statement, sa.TextClause):
             return None  # an advisory lock, which one session never waits for
         found = selected_rows(statement, self.rows, now=self.now)
-        return SimpleNamespace(one_or_none=lambda: found[0] if found else None)
+        return SimpleNamespace(
+            one_or_none=lambda: found[0] if found else None, all=lambda: found
+        )
+
+    def _triggers(self, row: Any) -> None:
+        """The open usage lines as the database's own triggers keep them."""
+        if isinstance(row, ComputeUsageAttempt):
+            self.rows.append(ComputeUsageActive(attempt_id=row.attempt_id))
+        if isinstance(row, ComputeUsageStart | ComputeUsageClose):
+            for line in self.of(ComputeUsageActive):
+                if line.attempt_id == row.attempt_id:
+                    line.running_at = row.running_at
+                    if isinstance(row, ComputeUsageClose):
+                        self.rows.remove(line)
 
     async def get_one(self, entity: type, key: Any) -> Any:
         """The row with this primary key, which must be there."""
@@ -150,7 +252,8 @@ class Store:
         """Every row is stored as it is added."""
 
     async def commit(self) -> None:
-        """Every row is stored as it is added."""
+        """What is written now stays."""
+        self._committed = self._snapshot()
 
     async def refresh(self, row: Any) -> None:
         """A row is the stored one already."""

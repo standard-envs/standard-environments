@@ -1756,6 +1756,15 @@ is logged and never refuses the launch. Where `usage_close_enabled` is set,
 terminal jobs, including jobs finished without an ack. When idle it reads only
 pending marks. See [compute usage metering](../architectures/compute-usage-metering.md).
 
+The next step, `refinement_close`, does the same for refinement jobs
+([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)): it asks Batch for each admitted job
+whose usage line is not closed, books it and ends the job's access. It runs where
+`usage_close_enabled` is set, and needs no message. With
+`GE_WORKER_REFINEMENT_EVENTS_SUBSCRIPTION` set, the control worker also reads Batch's messages
+about these jobs and books each one at once, whatever `usage_close_enabled` says; empty, only
+the step does it. A job that could not be booked is logged as
+`refinement job <Batch job> not booked`, and is tried again.
+
 On Cloud SQL, the control worker with `usage_close_enabled` also consumes the
 shared compute usage view asks and records alerts for the first rebuilt total
 above each organization's monthly spend threshold. A control worker on an
