@@ -64,7 +64,7 @@ from ge_api.services.run_group_visibility import (
     viewer_statement,
 )
 from ge_api.services.score_state import scores_state
-from ge_api.services.task_access import is_live_public, public_task
+from ge_api.services.task_access import QueryViewer, is_live_public, public_task
 from ge_core.ports.identity import Principal
 
 
@@ -735,11 +735,13 @@ async def _stored_flag_scope(
 
 
 def _missing_trial(
-    viewer: BoundViewer | None, filtered: bool, ungraded: bool, bounded: bool
+    viewer: QueryViewer | None, filtered: bool, ungraded: bool, bounded: bool
 ) -> sa.Select[Any]:
     """Whether the bound benchmark counts a settled trial the held ids lack, among the
     candidates when *bounded*; no *viewer* is the published scope, graded or not."""
     # Private slots have one version rank per ordinal. Existence needs no ranking.
+    # `private_group_scope` adds to this builder only an owner id it never reads, and
+    # a kept statement has none to give.
     scope = _group_round_scope(sa.bindparam("benchmark_id", type_=sa.Uuid), viewer)
     eligible = _scoped_stored_trials(
         scope,
