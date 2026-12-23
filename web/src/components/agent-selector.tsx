@@ -19,6 +19,9 @@ import {
   gatewayPickNotOffered,
   nativeListIsWhole,
   ownKeyRouteLacksModel,
+  ownKeyListPartial,
+  ownKeyListStaleEmpty,
+  ownKeyRouteUnread,
   agentOffersGatewayModel,
   agentOffersModel,
   agentOffersSelfHostedModel,
@@ -1608,11 +1611,17 @@ export function AgentSelector({
           // The row's wait may be another sign-in's; only this card's own listing stalls it.
           const listingStalled =
             listedCatalog?.reason === "listing" && Boolean(rosterAgent.listingWait?.stalled);
+          // A rejected read of the picked key's list leaves a card list that cannot judge: say so (STA-872).
+          const listRead = activeByokRoute?.credentialId ? listingRecords.get(activeByokRoute.credentialId) : undefined;
+          const unreadList = listRead && !listRead.listing && !listRead.rosterRecovered && activeByokRoute &&
+            (ownKeyListPartial(activeByokRoute) || ownKeyRouteUnread(activeByokRoute))
+            ? `${byokRouteLabel(activeByokRoute)}: The model list could not be read.`
+            : undefined;
           // The main VM lists only its baked CLI: the wait is the sign-in's, and a
           // pick with no list of its own shows the newest list, named by its release.
           const shownReason = listingStalled
             ? listingStalledMessage(target.harness)
-            : unavailableReason;
+            : (unreadList ?? unavailableReason);
           const cardVersion = resolvedHarnessVersion(targetRows, target);
           const comparisonCard = targets.some((other, otherIndex) =>
             otherIndex !== index && other.harness === target.harness);
@@ -1645,12 +1654,15 @@ export function AgentSelector({
           const routeOptions: RouteOption[] = [
             ...credentialOptions,
             ...byokRoutes.map((route) => {
-              const refusal = byokRouteRefusal(
-                route,
-                route.credentialId
-                  ? credentialListings.get(route.credentialId)
-                  : undefined,
-              );
+              // The card's own key is not "no model available" on a stale list emptied (STA-872).
+              const refusal = `byok:${route.credentialId}` === routeValue && ownKeyListStaleEmpty(route)
+                ? undefined
+                : byokRouteRefusal(
+                  route,
+                  route.credentialId
+                    ? credentialListings.get(route.credentialId)
+                    : undefined,
+                );
               // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
               const twin = byokRoutes.some(
                 (other) => other !== route && byokRouteLabel(other) === byokRouteLabel(route),

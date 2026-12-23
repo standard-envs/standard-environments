@@ -151,7 +151,7 @@ export function targetForByokRoute(
     ((target.gateway === "litellm" && !isSelfHostedAlias(id)) ||
       (fresh
         ? fresh.some((model) => model.harborModelName === id && model.available)
-        : agentOffersByokModel(agent, id, route.credentialId)));
+        : agentOffersByokModel(agent, id, route.credentialId, { listedOnly: true })));
   const providerModelId = offered(target.providerModelId)
     ? target.providerModelId
     : (fresh

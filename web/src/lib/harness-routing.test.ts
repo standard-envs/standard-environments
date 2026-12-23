@@ -23,6 +23,7 @@ import {
   catalogUnavailableReasonLabel,
   harnessOptionLabel,
   isByokRoute,
+  byokModelProvider,
   ownKeyRouteLacksModel,
   ownKeyRouteUnread,
   ownerKeysRouteLabel,
@@ -1404,6 +1405,20 @@ describe("ownKeyRouteLacksModel on a route never read (STA-866)", () => {
       ownKeyRouteLacksModel(withRoute({ state: "gateway_proven", choices: [], freshness: "unavailable" }), "anthropic/haiku", "cred-a"),
     ).toBe(false);
   });
+
+  it.each([
+    ["a cut page", { state: "gateway_proven" as const, choices: ["anthropic/sonnet"], freshness: "fresh" as const, truncated: true }],
+    ["a stale list stored empty", { state: "gateway_proven" as const, choices: [], freshness: "stale" as const }],
+  ])("proves no absence for %s, and still does for a Studio alias (STA-872)", (_name, catalog) => {
+    const route = withRoute(catalog);
+
+    expect(ownKeyRouteLacksModel(route, "anthropic/haiku", "cred-a")).toBe(false);
+    expect(agentOffersByokModel(route, "anthropic/haiku", "cred-a")).toBe(true);
+    expect(ownKeyRouteLacksModel(route, "sh-128abc01-muse-gguf", "cred-a")).toBe(true);
+    // Nothing but the pick's own key is assumed: no other key, and no keyless provider guess.
+    expect(agentOffersByokModel(route, "anthropic/haiku", "cred-b")).toBe(false);
+    expect(byokModelProvider(route, "anthropic/haiku")).toBeUndefined();
+  });
 });
 
 describe("an id-only own-key route and a model's two names (STA-1460)", () => {
@@ -1473,7 +1488,7 @@ describe("saved own-key gateway names", () => {
     ]);
     expect(agentOffersAnyByokModel(row, "vendor/m")).toBe(false);
     expect(agentOffersByokModel(row, "vendor/m", "other")).toBe(false);
-    expect(agentOffersByokModel(original, "vendor/m", credentialId)).toBe(false);
+    expect(agentOffersByokModel(original, "vendor/m", credentialId, { listedOnly: true })).toBe(false);
     expect(items[200].providerModelId).toBe("vendor/m");
     expect(rosterWithListings([row], listings(items))).toEqual([row]);
   });

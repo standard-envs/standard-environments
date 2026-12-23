@@ -1654,4 +1654,35 @@ describe("a plugin card's whole own-key list (STA-872)", () => {
       "main key does not offer anthropic/model-1; pick a model it lists or another key.",
     );
   });
+
+  /** The card's list as the server stores it when it is not the whole list: a cut page, or a stale one emptied. */
+  const PARTIAL = [
+    ["a cut page", { choices: choices.slice(0, 1), truncated: true }],
+    ["a stale list stored empty", { choices: [], freshness: "stale" as const, reason: "cache_expired" as const, providerTotal: 0 }],
+  ] as const;
+
+  it.each(PARTIAL)("never calls a saved pick missing from %s not offered", (_name, catalog) => {
+    const card = [row({ ...catalog, choices: [...catalog.choices] })];
+    const target = pick(choices[2]);
+
+    expect(runTargetRefusal(card, [target])).toBeNull();
+    expect(resolveRunTargets(card, [target])).toEqual([target]);
+  });
+
+  it("refuses a pick the whole list lacks once that list replaces a cut page", () => {
+    const [whole] = rosterWithListings([row({ choices: choices.slice(0, 1), truncated: true })], new Map([[KEY, GET]]));
+
+    expect(whole.modelRoutes![0].catalog.truncated).toBe(false);
+    expect(runTargetRefusal([whole], [pick("anthropic/not-listed")])).toBe(
+      "main key does not offer anthropic/not-listed; pick a model it lists or another key.",
+    );
+  });
+
+  it("still refuses a pick on a removed key beside another key's cut list", () => {
+    const card = [row({ choices: choices.slice(0, 1), truncated: true })];
+    const removed = { ...pick(choices[2]), credentialId: "cred-removed" };
+
+    expect(runTargetRefusal(card, [removed])).toBe("The selected credential is no longer available.");
+    expect(resolveRunTargets(card, [removed])).toEqual([]);
+  });
 });

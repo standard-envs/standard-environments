@@ -1192,7 +1192,7 @@
       "content": [
         {
           "type": "text",
-          "text": "The picker opens on the pick you saved and reads only what it needs. The card it opens on holds the whole model list of each key your saved picks name, so those models show with no further read, and a model the key lists but cannot serve now is refused from the start. A key whose card holds only the first page of a longer list, or none, has its models listed on open; another key's models are listed when you choose its route, and until they load that key says its model list has not loaded and Save waits. The drop-down lists the models already held, and searches the full OpenRouter catalog only when you type, tick ",
+          "text": "The picker opens on the pick you saved and reads only what it needs. The card it opens on holds the whole model list of each key your saved picks name, so those models show with no further read, and a model the key lists but cannot serve now is refused from the start. A key whose card holds only the first page of a longer list, or none, has its models listed on open; another key's models are listed when you choose its route, and until they load that key says its model list has not loaded and Save waits. A first page, or an out-of-date list with no models, proves no model missing: until the whole list is read your saved pick is shown as saved, is not marked “not offered” and does not hold up Save. A model the whole list turns out to lack is marked then, and if the list cannot be read the card says “The model list could not be read.” after the key's name. The drop-down lists the models already held, and searches the full OpenRouter catalog only when you type, tick ",
           "styles": {}
         },
         {

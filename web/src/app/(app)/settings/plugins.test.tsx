@@ -996,7 +996,9 @@ it.each([
   const picker = await appears(() => container.querySelector<HTMLButtonElement>(
     'button[aria-label^="Credential and model: "][aria-label*="OR-fixture"]'));
   const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]')!;
-  if (rank !== 200 && saved === BARE) expect(save).toBeDisabled();
+  // A cut card list proves nothing about the saved pick: while the list is read Save stays on, unmarked (STA-872).
+  expect(save).toBeEnabled();
+  expect(picker.getAttribute("aria-label")).not.toContain("not offered");
   await act(async () => { response.resolve({ items, total: items.length, freshness: "fresh", liveAccountCatalog: false }); });
   await appears(() => container.querySelector('button[role="option"][aria-label^="Filler vendor/z002 ("]'));
   expect(reads.mock.calls.map(([id]) => id)).toEqual([key.id]);
