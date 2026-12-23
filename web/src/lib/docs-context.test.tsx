@@ -6,7 +6,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
 import { DOCS_TARGETS, docsRouteTarget, docsTargetAccessible, docsTargetHostsPath, type DocsTargetKey } from "./docs-targets";
 import { SourceIntegration } from "@/app/(app)/harnesses/source-integration";
-import { CORE_SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
+import { CORE_SETTINGS_SECTIONS, SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
 import { SettingsSurface } from "@/app/(app)/settings/settings-surface";
 import { TaskPageSection } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary } from "@/components/trial-outputs";
@@ -884,11 +884,21 @@ it("connects seeded guide targets to registered DOCS_TARGETS and reveals real Ta
   expect(docsRouteTarget("/runs")).toBeUndefined();
   expect(docsRouteTarget("/campaigns")?.slug).toBe("campaigns");
   expect(docsRouteTarget("/review")?.slug).toBe("review");
+  const sectionIds = new Set<string>(SETTINGS_SECTIONS.map(/** Extract each registered section id. */ (section) => section.id));
+  const optionalSections = ["organizations", "people", "charges", "compute-usage"] as const;
+  const absentOptionalTarget = /** Match a seeded target belonging to an optional panel absent from this build. */ (key: string) =>
+    optionalSections.some(/** Match the root or child key of a named optional section. */ (id) =>
+      !sectionIds.has(id) && (key === `settings-${id}` || key.startsWith(`settings-${id}-`)),
+    );
   for (const guide of seed) {
     const blockIds = new Set(guide.blocks.map(/** Collect each block ID in the seeded guide. */ (block) => block.id));
     for (const target of guide.targets ?? []) {
-      expect(registeredKeys.has(target.key)).toBe(true);
-      expect(DOCS_TARGETS.find(/** Match the registered target by key. */ (item) => item.key === target.key)?.slug).toBe(guide.slug);
+      if (absentOptionalTarget(target.key)) {
+        expect(registeredKeys.has(target.key), target.key).toBe(false);
+      } else {
+        expect(registeredKeys.has(target.key), target.key).toBe(true);
+        expect(DOCS_TARGETS.find(/** Match the registered target by key. */ (item) => item.key === target.key)?.slug).toBe(guide.slug);
+      }
       if (target.block_id) expect(blockIds.has(target.block_id)).toBe(true);
     }
   }
@@ -921,8 +931,8 @@ it("gives every core settings section a target gated like the section itself", /
     expect(target, section.id).toBeDefined();
     expect(target && "audience" in target ? target.audience : "all", section.id).toBe(section.audience);
   }
-  expect(docsTargetAccessible("settings-people", { isAdmin: true })).toBe(false);
-  expect(docsTargetAccessible("settings-people", { isOwner: true })).toBe(true);
+  expect(docsTargetAccessible("settings-activity", { isAdmin: true })).toBe(false);
+  expect(docsTargetAccessible("settings-activity", { isOwner: true })).toBe(true);
   expect(docsTargetAccessible("settings-plugins", {})).toBe(true);
   expect(docsTargetAccessible("settings-dataset-imports", { isAdmin: true })).toBe(true);
   expect(docsTargetAccessible("settings-dataset-imports", {})).toBe(false);

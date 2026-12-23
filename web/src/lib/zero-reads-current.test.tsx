@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -5,19 +6,18 @@ import * as api from "@/data/client";
 import { useVault } from "@/data/hooks";
 import { installFakeEventSource, liveWrapper } from "./live-events.test-support";
 import { ZERO_PENDING } from "./zero-connection";
-import { ZeroReadProvider, useZeroOrganizationBalance, useZeroOrganizationDetail, useZeroTrialDisplay, useZeroVaultOptions } from "./zero-reads";
+import { ZeroReadProvider, useZeroDisplay, useZeroOrganizationBalance, useZeroTrialDisplay, useZeroVaultOptions, type DisplayView } from "./zero-reads";
 import { connectTo, listenerOf, resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
-vi.mock("../../../services/zero/src/queries", /** Name the Vault, organization and balance queries beside the shared mocked builders. */ async () => {
+vi.mock("../../../services/zero/src/queries", /** Name the Vault and balance queries beside the shared mocked builders. */ async () => {
   const { queriesModule } = await import("./zero-reads.test-support");
   return { ...queriesModule, queries: { ...queriesModule.queries, vault: {
     credentials: vi.fn(/** Identify the owner credential query. */ (args) => ({ vaultCredentials: args })),
     endpoints: vi.fn(/** Identify the owner endpoint query. */ (args) => ({ vaultEndpoints: args })),
     options: vi.fn(/** Identify the deployment options query. */ (args) => ({ vaultOptions: args })),
-  }, billingOrganizations: { detail: vi.fn(/** Identify the organization detail query. */ (args) => ({ billingDetail: args })) },
-  charges: { balance: vi.fn(/** Identify the organization balance query. */ (args) => ({ balance: args })) } } };
+  }, charges: { balance: vi.fn(/** Identify the organization balance query. */ (args) => ({ balance: args })) } } };
 });
 vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")).zeroModule);
 
@@ -27,13 +27,24 @@ const ORG = "0b7a3c2e-1d4f-4a5b-8c6d-7e8f9a0b1c2d";
 /** The deployment's one options row as `vault.options` replicates it, labelled by *version*. */
 const optionsRow = (version: string) => ({ id: "deployment", options: [{ provider: "openai", label: version, kinds: ["api_key"], delivery: "env" }], displayFacts: {} });
 
+/** Call `useZeroDisplay` with disconnect fallback for a synthetic keyed record. */
+function useFallbackDisplay(id: string) {
+  const materialize = useCallback(
+    /** Materialize one keyed synthetic display query. */
+    (zero: Parameters<Parameters<typeof useZeroDisplay>[1]>[0]) =>
+      zero.materialize({ fallbackProbe: { id } } as never) as unknown as DisplayView,
+    [id],
+  );
+  return useZeroDisplay(id, materialize, true, "fallback.probe", true);
+}
+
 /** One disconnect-aware display read: its query, its hook, a stored row at a version, and the version an answer shows. */
 type Read = { name: string; query: unknown; useRead: () => unknown; row: (version: string) => unknown; version: (row: never) => string };
 const READS: Read[] = [
   { name: "vault.options", query: { vaultOptions: {} }, useRead: () => useZeroVaultOptions(true), row: optionsRow,
     version: (row: { options: { label: string }[] }) => row.options[0].label },
-  { name: "billingOrganizations.detail", query: { billingDetail: { organizationId: "acme" } }, useRead: () => useZeroOrganizationDetail("acme", true),
-    row: (version) => ({ organizationId: "acme", name: version, kind: "shared", createdAt: 1 }), version: (row: { name: string }) => row.name },
+  { name: "fallback.probe", query: { fallbackProbe: { id: "acme" } }, useRead: () => useFallbackDisplay("acme"),
+    row: (version) => ({ id: "acme", name: version }), version: (row: { name: string }) => row.name },
   { name: "charges.balance", query: { balance: { organizationId: ORG } }, useRead: () => useZeroOrganizationBalance(ORG, true),
     row: (version) => ({ organizationId: ORG, plan: version, balanceCents: 100 }), version: (row: { plan: string }) => row.plan },
 ];
@@ -268,27 +279,27 @@ it.each(READS)("$name treats a reconnect's first complete absence as a withdrawa
   expect(reading()).toBe("withdrawn");
 });
 
-it("does not show an organization's earlier row after a silent second organization", async () => {
+it("does not show a display read's earlier row after a silent second key", async () => {
   mints(minted("sync-jwt"));
-  /** One organization row with only the fields this probe reads. */
-  const orgRow = (name: string) => ({ organizationId: "acme", name, kind: "shared", createdAt: 1 });
-  /** Show one organization detail read as its name or the shared state word. */
-  function OrgProbe({ id }: { id: string }) {
-    const detail = useZeroOrganizationDetail(id, true);
+  /** One display row with only the fields this probe reads. */
+  const probeRow = (name: string) => ({ id: "acme", name });
+  /** Show one disconnect-aware display read as its name or the shared state word. */
+  function FallbackProbe({ id }: { id: string }) {
+    const detail = useFallbackDisplay(id);
     const text = detail === undefined ? "rest" : detail === ZERO_PENDING ? "pending"
       : detail && typeof detail === "object" && "zeroReadRevokedAt" in detail ? "withdrawn" : (detail as { name?: string }).name ?? "";
     return <span data-testid="org">{text}</span>;
   }
-  const view = render(<ZeroReadProvider><OrgProbe id="acme" /></ZeroReadProvider>);
+  const view = render(<ZeroReadProvider><FallbackProbe id="acme" /></ZeroReadProvider>);
   await waitFor(() => expect(sync.views).toHaveLength(2));
-  act(() => listenerOf({ billingDetail: { organizationId: "acme" } })(orgRow("acme-old"), "complete"));
+  act(() => listenerOf({ fallbackProbe: { id: "acme" } })(probeRow("acme-old"), "complete"));
   expect(screen.getByTestId("org")).toHaveTextContent("acme-old");
-  view.rerender(<ZeroReadProvider><OrgProbe id="beta" /></ZeroReadProvider>);
-  await waitFor(() => expect(sync.views.filter((v) => JSON.stringify(v.query) === JSON.stringify({ billingDetail: { organizationId: "beta" } }))).toHaveLength(1));
+  view.rerender(<ZeroReadProvider><FallbackProbe id="beta" /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.views.filter((v) => JSON.stringify(v.query) === JSON.stringify({ fallbackProbe: { id: "beta" } }))).toHaveLength(1));
   expect(screen.getByTestId("org")).toHaveTextContent("pending");
-  view.rerender(<ZeroReadProvider><OrgProbe id="acme" /></ZeroReadProvider>);
-  await waitFor(() => expect(sync.views.filter((v) => JSON.stringify(v.query) === JSON.stringify({ billingDetail: { organizationId: "acme" } }))).toHaveLength(2));
+  view.rerender(<ZeroReadProvider><FallbackProbe id="acme" /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.views.filter((v) => JSON.stringify(v.query) === JSON.stringify({ fallbackProbe: { id: "acme" } }))).toHaveLength(2));
   expect(screen.getByTestId("org")).toHaveTextContent("pending");
-  act(() => listenerOf({ billingDetail: { organizationId: "acme" } })(orgRow("acme-new"), "complete"));
+  act(() => listenerOf({ fallbackProbe: { id: "acme" } })(probeRow("acme-new"), "complete"));
   expect(screen.getByTestId("org")).toHaveTextContent("acme-new");
 });

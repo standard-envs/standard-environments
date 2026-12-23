@@ -23,7 +23,6 @@ const mocks = vi.hoisted(() => ({
   })),
   imports: vi.fn(() => <p>dataset import controls mounted</p>),
   failedRuns: vi.fn(() => <p>failed run controls mounted</p>),
-  people: vi.fn((props: { openSignUp: boolean }) => <p data-open-sign-up={props.openSignUp}>people controls mounted</p>),
   profile: vi.fn(() => <p>profile controls mounted</p>),
 }));
 
@@ -40,7 +39,6 @@ vi.mock("@/modules/host", /** Expose the `ui.openGuide` action the settings host
 }));
 vi.mock("./dataset-imports", () => ({ DatasetImports: mocks.imports }));
 vi.mock("./failed-runs", () => ({ FailedRuns: mocks.failedRuns }));
-vi.mock("./people", () => ({ People: mocks.people }));
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
@@ -48,7 +46,6 @@ beforeEach(() => {
   mocks.useVault.mockImplementation(/** Report the vault as still loading until a test says otherwise. */ () => ({ resources: {}, actions: {}, isLoading: true, error: null }));
   mocks.imports.mockClear();
   mocks.failedRuns.mockClear();
-  mocks.people.mockClear();
 });
 
 afterEach(() => {
@@ -174,39 +171,6 @@ describe("SettingsSurface", () => {
 
     expect(screen.getByText("failed run controls mounted")).toBeInTheDocument();
     expect(mocks.useVault).not.toHaveBeenCalled();
-  });
-
-  it("links People for the owner alone; a dev keeps the admin sections", () => {
-    act(() => identityStore.setIdentity(identityStore.PRESETS.dev));
-    const mounted = render(<SettingsSurface section="credentials" />, { wrapper: DocsProvider });
-    expect(screen.queryByRole("link", { name: "People" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Failed runs" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Dataset imports" })).toBeInTheDocument();
-
-    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
-    mounted.rerender(<SettingsSurface section="credentials" />);
-
-    expect(screen.getByRole("link", { name: "People" })).toHaveAttribute(
-      "href",
-      "/settings?section=people",
-    );
-  });
-
-  it("does not mount People for a dev who crafts the URL", () => {
-    act(() => identityStore.setIdentity(identityStore.PRESETS.dev));
-
-    render(<SettingsSurface section="people" />);
-
-    expect(screen.getByText("People: not available for this identity.")).toBeInTheDocument();
-    expect(mocks.people).not.toHaveBeenCalled();
-  });
-
-  it("passes the deployment's sign-up policy to People", () => {
-    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
-    const mounted = render(<SettingsSurface section="people" openSignUp />);
-    expect(mocks.people.mock.calls[0][0]).toEqual({ openSignUp: true });
-    mounted.rerender(<SettingsSurface section="people" openSignUp={false} />);
-    expect(mocks.people.mock.lastCall?.[0]).toEqual({ openSignUp: false });
   });
 
   it("maps Settings sections to registered docs targets and focuses the real pane when revealed", /** Verify Settings follow targets and cross-section reveal focus. */ async () => {

@@ -13,8 +13,6 @@ import type { StoredAttemptDocument, StoredMarkup, StoredMonthIndexEntry, Stored
 
 /** One pending invitation to a billing organization; its email reaches the organization's members and the invited account. */
 export type ZeroBillingInvitation = { invitationId: string; organizationId: string; email: string; role: string; invitedBy: string; createdAt: number };
-/** One organization with every member, as `billingOrganizations.detail` returns it; only page test fixtures still fill `invitations`. */
-export type ZeroBillingDetail = ZeroBillingOrganization & { invitations?: ZeroBillingInvitation[] };
 /** One invitation to the viewer's own email, with the organization that sent it and the sender's name. */
 export type ZeroReceivedInvitation = ZeroBillingInvitation & { organization?: ZeroBillingOrganization | null; inviter?: { displayName?: string | null } | null };
 
@@ -25,56 +23,6 @@ const pickReceivedInvitation = (row: ZeroReceivedInvitation) => row;
 /** The invitations the viewer can accept; an empty list is an answer. */
 export function useZeroReceivedInvitations(enabled: boolean): ZeroReceivedInvitation[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows<ZeroReceivedInvitation>("billing-organizations-received", openReceivedInvitations, pickReceivedInvitation, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "billingOrganizations.received" });
-}
-
-/** One organization's pending invitations, live. */
-const openOrganizationInvitations = (zero: Zero<Schema>, organizationId: string) => zero.materialize(queries.billingOrganizations.invitations({ organizationId }), { ttl: ZERO_QUERY_TTL }) as FileView;
-/** An invitation row unchanged; the page maps it to its shape. */
-const pickBillingInvitation = (row: ZeroBillingInvitation) => row;
-/** One billing organization's pending invitations; an empty list is an answer. */
-export function useZeroOrganizationInvitations(organizationId: string | undefined, enabled: boolean): ZeroBillingInvitation[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows<ZeroBillingInvitation>(organizationId, openOrganizationInvitations, pickBillingInvitation, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "billingOrganizations.invitations" });
-}
-
-/** One billing organization with its members, live; REST answers when the replica cannot. */
-export function useZeroOrganizationDetail(organizationId: string | undefined, enabled: boolean): ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.detail({ organizationId: organizationId as string }), { ttl: ZERO_QUERY_TTL }), [organizationId]);
-  return useZeroDisplay(organizationId, materialize, enabled, "billingOrganizations.detail", true) as ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
-}
-
-/** One account as the owner reads it. Email is on this row, not on `people.names`. */
-export type ZeroPersonAccount = { userId: string; displayName: string | null; email: string | null;
-  githubUsername: string | null; linkedinUrl: string | null; websiteUrl: string | null; role: string;
-  isActive: boolean; createdAt: number; hasIdentity: boolean; ownerKey: string };
-/** One stored pending invitation. */
-export type ZeroPersonInvitation = { invitationId: string; email: string; state: string; expiresAt: number;
-  createdAt: number; ownerKey: string };
-/** The owner's deletion-sync facts and when the pending list was stored. */
-export type ZeroPeopleState = { stateId: string; checkedAt: number | null; intervalSeconds: number;
-  configured: boolean; invitationsAt: number | null; ownerKey: string };
-/** Open the owner's account view. */
-const openPeopleAccounts = (zero: Zero<Schema>) => zero.materialize(queries.people.accounts({}), { ttl: ZERO_QUERY_TTL }) as FileView;
-/** Open the owner's pending-invitation view. */
-const openPeopleInvitations = (zero: Zero<Schema>) => zero.materialize(queries.people.invitations({}), { ttl: ZERO_QUERY_TTL }) as FileView;
-/** Open the owner's directory-state view. */
-const openPeopleState = (zero: Zero<Schema>) => zero.materialize(queries.people.state({}), { ttl: ZERO_QUERY_TTL }) as FileView;
-/** An account row unchanged. A new function each render would reopen the view. */
-const pickPersonAccount = (row: ZeroPersonAccount): ZeroPersonAccount => row;
-/** An invitation row unchanged. A new function each render would reopen the view. */
-const pickPersonInvitation = (row: ZeroPersonInvitation): ZeroPersonInvitation => row;
-/** A deletion-sync row unchanged. A new function each render would reopen the view. */
-const pickPeopleState = (row: ZeroPeopleState): ZeroPeopleState => row;
-/** The owner's accounts. An empty list is an answer: a non-owner is sent nothing. */
-export function useZeroPeopleAccounts(enabled: boolean): ZeroPersonAccount[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows("people.accounts", openPeopleAccounts, pickPersonAccount, enabled, { emptyIsAnswer: true, read: "people.accounts" });
-}
-/** The owner's pending invitations. An empty list is an answer once the snapshot exists. */
-export function useZeroPeopleInvitations(enabled: boolean): ZeroPersonInvitation[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows("people.invitations", openPeopleInvitations, pickPersonInvitation, enabled, { emptyIsAnswer: true, read: "people.invitations" });
-}
-/** The owner's deletion-sync row. An empty list means it has not been stored. */
-export function useZeroPeopleState(enabled: boolean): ZeroPeopleState[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows("people.state", openPeopleState, pickPeopleState, enabled, { emptyIsAnswer: true, read: "people.state" });
 }
 
 /** The owner's stored month index; `ready` once the first backfill stored every listed month. */

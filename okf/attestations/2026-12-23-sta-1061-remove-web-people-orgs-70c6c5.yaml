@@ -1,0 +1,42 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/sta-1061-remove-web-people-orgs"
+  at: "2026-12-23T08:04:57.937288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for people, organization, Organization, People, zero-settings-reads, useZeroOrganizationDetail, useZeroOrganizationInvitations, useZeroPeople, useBillingMembers and useBillingChanges. Only campaigns.md lines 90 and 124 matched (billing organization on copied jobs and signed-in viewers on running jobs); neither describes the removed Settings People/Organizations pages, hooks or Zero readers. The rest of each note was not re-read."
+  details: "STA-1061 slice 1.4 removes the public web People and Organizations Settings pages, member/invitation/admin client helpers and hooks, and their Zero readers while keeping useBillingOrganizations and useZeroReceivedInvitations."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent7/sta-1061-remove-web-people-orgs"
+  at: "2026-12-23T08:04:57.937288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for people, organization, Organization, People, zero-settings-reads, useZeroOrganizationDetail, useZeroOrganizationInvitations, useZeroPeople, useBillingMembers and useBillingChanges. Only campaigns.md lines 90 and 124 matched (billing organization on copied jobs and signed-in viewers on running jobs); neither describes the removed Settings People/Organizations pages, hooks or Zero readers. The rest of each note was not re-read."
+  details: "STA-1061 slice 1.4 removes the public web People and Organizations Settings pages, member/invitation/admin client helpers and hooks, and their Zero readers while keeping useBillingOrganizations and useZeroReceivedInvitations."
+- note: "okf/architectures/organizations.md"
+  by: "agent7/sta-1061-remove-web-people-orgs"
+  at: "2026-12-23T08:32:10.653810Z"
+  kind: reread
+  status: pass
+  method: "Read and edited organizations.md lines 640-711 (Settings \u203a Organizations rewritten for removed page; Evaluations and Settings > Charges kept), zero-display-sync.md lines 915-938 and 1055-1070 (People directory and Billing organizations updated), and rest-inventory.md lines 60-72 (restored STA-830 decline route with no web caller) against the diff and settings/charges.tsx. The rest of each note was not re-read."
+  details: "STA-1061 slice 1.4 Stop 2 ruling fixes: removed stale UI descriptions for deleted People and Organizations pages and used 'the web app'."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent7/sta-1061-remove-web-people-orgs"
+  at: "2026-12-23T08:32:10.653810Z"
+  kind: reread
+  status: pass
+  method: "Read and edited organizations.md lines 640-711 (Settings \u203a Organizations rewritten for removed page; Evaluations and Settings > Charges kept), zero-display-sync.md lines 915-938 and 1055-1070 (People directory and Billing organizations updated), and rest-inventory.md lines 60-72 (restored STA-830 decline route with no web caller) against the diff and settings/charges.tsx. The rest of each note was not re-read."
+  details: "STA-1061 slice 1.4 Stop 2 ruling fixes: removed stale UI descriptions for deleted People and Organizations pages and used 'the web app'."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent7/sta-1061-remove-web-people-orgs"
+  at: "2026-12-23T08:32:10.653810Z"
+  kind: reread
+  status: pass
+  method: "Read and edited organizations.md lines 640-711 (Settings \u203a Organizations rewritten for removed page; Evaluations and Settings > Charges kept), zero-display-sync.md lines 915-938 and 1055-1070 (People directory and Billing organizations updated), and rest-inventory.md lines 60-72 (restored STA-830 decline route with no web caller) against the diff and settings/charges.tsx. The rest of each note was not re-read."
+  details: "STA-1061 slice 1.4 Stop 2 ruling fixes: removed stale UI descriptions for deleted People and Organizations pages and used 'the web app'."
+- note: "okf/architectures/docs-rendering.md"
+  by: "agent7/sta-1061-remove-web-people-orgs"
+  at: "2026-12-23T08:33:58.165635Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched docs-rendering.md for people, People, organization, Organization, settings-people, settings-organizations, docs-context.test, docs-reader.test and settings-activity. Hits were the tests list (lines 18, 21), Charges target binding (line 127), and the docs-context.test.tsx binding check description (line 194); none describes removed People/Organizations pages. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.4 updates docs-reader.test.tsx and docs-context.test.tsx to use core owner section activity/settings-activity and check optional section target absence from SETTINGS_SECTIONS."

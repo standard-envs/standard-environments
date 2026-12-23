@@ -59,13 +59,7 @@ export {
   useZeroComputeUsagePendingMonths,
   useZeroComputeUsagePendingViews,
   useZeroOrganizationBalance,
-  useZeroOrganizationDetail,
-  useZeroOrganizationInvitations,
-  useZeroPeopleAccounts,
-  useZeroPeopleInvitations,
-  useZeroPeopleState,
   useZeroReceivedInvitations,
-  type ZeroBillingDetail,
   type ZeroBillingInvitation,
   type ZeroComputeUsageAsk,
   type ZeroComputeUsageAttempt,
@@ -74,9 +68,6 @@ export {
   type ZeroComputeUsageMonth,
   type ZeroComputeUsageState,
   type ZeroOrganizationBalance,
-  type ZeroPeopleState,
-  type ZeroPersonAccount,
-  type ZeroPersonInvitation,
   type ZeroReceivedInvitation,
 } from "./zero-settings-reads";
 

@@ -15,6 +15,6 @@ it.each([
   vi.stubEnv("GE_ENVIRONMENT_NAME", "local");
   vi.stubEnv("GE_WEB_ORIGIN", origin);
   vi.stubEnv("GE_WEB_OPEN_SIGN_UP", setting);
-  const page = await SettingsPage({ searchParams: Promise.resolve({ section: "people" }) });
-  expect(page.props).toMatchObject({ section: "people", openSignUp });
+  const page = await SettingsPage({ searchParams: Promise.resolve({ section: "activity" }) });
+  expect(page.props).toMatchObject({ section: "activity", openSignUp });
 });
