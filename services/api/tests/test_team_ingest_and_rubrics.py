@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from harbor.models.job.config import JobConfig
+from harbor.models.trial.config import TrialConfig
 from score_projection_support import NOON, SCORED, A, B, C, D, family_row, reward_row
 from session_reads_support import Rows
 from sqlalchemy.dialects import postgresql
@@ -28,6 +31,7 @@ from ge_api.schemas import EvaluationConfigurationRead
 from ge_api.services import (
     evaluation_config,
     evaluation_config_backfill,
+    ingest,
     results,
     retained_agent_metadata,
     retained_job_metrics,
@@ -37,15 +41,23 @@ from ge_api.services import (
     trial_projection,
 )
 from ge_api.services.evaluation_config import (
+    TeamClasses,
     UnrecordedReason,
     evaluate_configuration,
 )
+from ge_api.services.evaluation_config_lineage import team_operator_classes
 from ge_cli_core.team import TEAM_HARNESS
+from ge_core.config import GcpBatchSettings, Settings
+from ge_core.gcp_batch.manifest import InstalledTeamOperator
+from ge_core.gcp_batch.operator_exec import OperatorLaunch
 from ge_core.harbor.reward_details import parse_reward_details
+from ge_core.harbor.team_contract import effective_contract
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import JobSpec
 from ge_core.reward_map import DEFAULT_ROW
+from ge_core.runner_images import TeamOperatorBinding
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 STRANGER = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
@@ -512,6 +524,295 @@ def test_team_harness_evaluation_config_stability_and_distinctness() -> None:
     )
 
 
+#: What a deployment installs; no local class shares a name with it.
+OPERATOR_CLASSES = {
+    "agent": "example:Agent",
+    "environment": "example:Environment",
+    "verifier": "example:Verifier",
+}
+TEAM_SEATS: dict[str, dict[str, Any]] = {
+    "orchestrator": {"cli": "claude", "model": "claude-opus-5-5", "reasoning": "high"},
+    "agent1": {"cli": "codex", "model": "gpt-6.3-astra", "reasoning": "high"},
+}
+
+
+def _job_seats(job_id: UUID) -> list[JobTeamSeat]:
+    """The rows a submission writes for `TEAM_SEATS`."""
+    return [
+        JobTeamSeat(
+            job_id=job_id,
+            seat_name=name,
+            role="worker",
+            options={},
+            is_scripted=False,
+            is_override=False,
+            **seat,
+        )
+        for name, seat in TEAM_SEATS.items()
+    ]
+
+
+def _hosted_payload(**payload: Any) -> dict[str, Any]:
+    """The team payload with the config Harbor writes for the operator's own launch."""
+    contract = effective_contract(
+        {"members": [{"name": name, **seat} for name, seat in TEAM_SEATS.items()]},
+        DIGEST_V1,
+        contract_id=UUID(int=42),
+        task_digest=DIGEST_V1,
+        package_fingerprint="b" * 64,
+    ).descriptor()
+    installed = InstalledTeamOperator(
+        contract_id=contract.contract_id,
+        image="registry.example/operator@sha256:" + "d" * 64,
+        **OPERATOR_CLASSES,
+    )
+    runner = "registry.example/runner@sha256:" + "a" * 64
+    binding = TeamOperatorBinding(contract, runner, installed.image, installed)
+    spec = JobSpec(job_id=uuid4(), harbor_job_config={}, team_execution=contract)
+    launch = OperatorLaunch(spec.job_id, Path("/w/attach"), Path("/w/task"), binding)
+    job = JobConfig.model_validate(launch.config(spec))
+    [agent] = job.agents
+    config = TrialConfig(
+        task=job.tasks[0],
+        trials_dir=job.jobs_dir / job.job_name,
+        agent=agent,
+        environment=job.environment,
+        verifier=job.verifier,
+    )
+    return {**_team_payload(**payload), "config": config.model_dump(mode="json")}
+
+
+def test_a_hosted_trial_stores_its_local_lineups_setup() -> None:
+    """The same lineup gets one setup, whichever classes the lane ran it with."""
+    evidence: dict[str, Any] = {
+        "credential_source": CredentialSource.OWNER_KEYS,
+        "judge_env": {},
+        "team_seats": TEAM_SEATS,
+    }
+    local = evaluate_configuration(_team_payload(), **evidence)
+    assert not isinstance(local, UnrecordedReason)
+    classes = TeamClasses(**OPERATOR_CLASSES)
+    hosted = _hosted_payload()
+    assert evaluate_configuration(hosted, team_operator=classes, **evidence) == local
+    # A job that froze no operator accepts the local classes alone, and one that did
+    # accepts its own alone.
+    refused = UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
+    assert evaluate_configuration(hosted, **evidence) is refused
+    for name in OPERATOR_CLASSES:
+        other = classes._replace(**{name: "example:Other"})
+        assert evaluate_configuration(hosted, team_operator=other, **evidence) is (
+            refused
+        )
+
+
+def _stub_ingest(
+    monkeypatch: pytest.MonkeyPatch,
+    session: _MockIngestSession,
+    stored_source: CredentialSource | None,
+) -> None:
+    """Drop the writes around a trial's; its row names *stored_source*, or what ingest
+    gave it."""
+    write = session.scalar
+
+    async def scalar(stmt: Any) -> Any:
+        """Answer the trial's insert with the source its row holds."""
+        written = await write(stmt)
+        return stored_source or written if isinstance(stmt, sa.Insert) else written
+
+    monkeypatch.setattr(session, "scalar", scalar)
+    for name in (
+        "_intern_agent",
+        "_intern_model",
+        "notify_leaderboard_pages",
+        "record_trial_serving_providers",
+    ):
+        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+
+
+@pytest.mark.parametrize(
+    ("frozen", "stored_source"),
+    [
+        (True, CredentialSource.OWNER_KEYS),
+        # The row already named another source, so ingest evaluates a second time.
+        (True, CredentialSource.BYO_API_KEY),
+        (False, CredentialSource.OWNER_KEYS),
+    ],
+)
+async def test_job_ingest_reads_the_operator_its_job_froze(
+    monkeypatch: pytest.MonkeyPatch, frozen: bool, stored_source: CredentialSource
+) -> None:
+    """Ingest takes the classes from the job row, and from nowhere else."""
+    job_id, trial_id = uuid4(), uuid4()
+    job = JobSubmission(
+        job_id=job_id,
+        environment="gcpbatch",
+        submitted_at=FINISHED,
+        harbor_job_config={"team_operator": OPERATOR_CLASSES} if frozen else {},
+    )
+    session = _MockIngestSession(job_seats=_job_seats(job_id), job_submission=job)
+    _stub_ingest(monkeypatch, session, stored_source)
+    await results.ingest_job_result(
+        cast(AsyncSession, session),
+        job_id,
+        {"id": str(uuid4()), "trial_results": [_hosted_payload(trial_id=trial_id)]},
+        credential_source=CredentialSource.OWNER_KEYS,
+    )
+    stored = session.trials[trial_id]
+    if frozen:
+        assert stored["evaluation_config"]["credential_source"] == stored_source
+        assert stored["evaluation_config"]["environment"]["type"] == "team"
+        assert stored["evaluation_config_unrecorded"] is None
+    else:
+        assert stored["evaluation_config"] is None
+        assert stored["evaluation_config_unrecorded"] == "agent_option_not_accepted"
+
+
+@pytest.mark.parametrize(
+    ("stored_source", "reason"),
+    [
+        (None, "credential_source_unknown"),
+        # The trial's row already named who paid, so only the missing seats are left.
+        (CredentialSource.OWNER_KEYS, "no_model_info"),
+    ],
+)
+async def test_an_import_that_names_its_own_operator_stores_no_setup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stored_source: CredentialSource | None,
+    reason: str,
+) -> None:
+    """An uploader can write a whole class map and run a trial with those classes."""
+    trial_id = uuid4()
+    trial = _hosted_payload(trial_id=trial_id)
+    folder = tmp_path / trial["trial_name"]
+    folder.mkdir()
+    for path, document in (
+        (tmp_path / "config.json", {"team_operator": OPERATOR_CLASSES}),
+        (tmp_path / "result.json", {"id": str(uuid4())}),
+        (folder / "lock.json", {}),
+        (folder / "result.json", trial),
+    ):
+        path.write_text(json.dumps(document))
+    session = _MockIngestSession()
+    jobs: list[JobSubmission] = []
+
+    def add(job: JobSubmission) -> None:
+        """Give the import's job the id its insert would."""
+        job.job_id = uuid4()
+        session.job_submission = job
+        jobs.append(job)
+
+    monkeypatch.setattr(session, "add", add, raising=False)
+    _stub_ingest(monkeypatch, session, stored_source)
+    report = await ingest.ingest_job(
+        cast(AsyncSession, session), AsyncMock(), OWNER, tmp_path
+    )
+    assert [outcome.status for outcome in report.outcomes] == ["ingested"]
+    [job] = jobs
+    assert team_operator_classes(job.harbor_job_config) == TeamClasses(
+        **OPERATOR_CLASSES
+    )
+    stored = session.trials[trial_id]
+    assert stored["evaluation_config"] is None
+    assert stored["evaluation_config_unrecorded"] == reason
+
+
+async def test_backfill_answers_for_the_operator_that_ran_the_trial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A job's own classes outlast an operator change; a job from before jobs froze them
+    resolves only under the contract it was admitted with."""
+    contract, later = str(UUID(int=42)), UUID(int=43)
+    execution = {"team_execution": {"contract_id": contract}}
+    froze, before, regrade = uuid4(), uuid4(), uuid4()
+    configs = {
+        froze: {**execution, "team_operator": OPERATOR_CLASSES},
+        before: execution,
+        regrade: execution,
+    }
+    trials = {
+        job_id: Trial(
+            trial_id=uuid4(),
+            job_id=job_id,
+            agent_name=TEAM_HARNESS,
+            credential_source=CredentialSource.OWNER_KEYS,
+            harbor_payload=_hosted_payload(),
+        )
+        for job_id in configs
+    }
+    lineage = {regrade: (trials[before].trial_id, before)}
+    job_rows = [
+        (job_id, *lineage.get(job_id, (None, None)), "gcpbatch", FINISHED, config)
+        for job_id, config in configs.items()
+    ]
+
+    async def scalars(stmt: Any) -> list[Any]:
+        """Serve the trials, and the seats of the two jobs whose agents ran."""
+        if "FROM job_team_seats" in str(stmt):
+            return [*_job_seats(froze), *_job_seats(before)]
+        return list(trials.values())
+
+    async def execute(stmt: Any) -> Any:
+        """Serve the job and source rows; every other read is empty."""
+        sql = str(stmt)
+        if "FROM job_submissions" in sql and "credential_source" in sql:
+            return Rows([(before, None, None, CredentialSource.OWNER_KEYS)])
+        return Rows(job_rows if "FROM job_submissions" in sql else [])
+
+    monkeypatch.setattr(
+        evaluation_config_backfill,
+        "self_hosted_route_facts",
+        AsyncMock(return_value={}),
+    )
+    session = cast(AsyncSession, SimpleNamespace(scalars=scalars, execute=execute))
+
+    async def projected(contract_id: UUID | None) -> set[UUID]:
+        """The jobs whose trial resolves with this operator installed, if any."""
+        operator = contract_id and {
+            "contract_id": str(contract_id),
+            "image": "registry.example/operator@sha256:" + "d" * 64,
+            **OPERATOR_CLASSES,
+        }
+        settings = Settings(gcpbatch=GcpBatchSettings(team_operator=operator))
+        monkeypatch.setattr(
+            evaluation_config_backfill, "get_settings", lambda: settings
+        )
+        report = await evaluation_config_backfill.backfill_evaluation_configs(
+            session, dry_run=True
+        )
+        assert report.unresolved_reasons.keys() <= {"agent_option_not_accepted"}
+        done = set(report.projected_trial_ids)
+        return {job_id for job_id, trial in trials.items() if trial.trial_id in done}
+
+    assert await projected(UUID(contract)) == {froze, before, regrade}
+    assert await projected(later) == {froze}
+    assert await projected(None) == {froze}
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"team_operator": "example:Agent"},
+        {"team_operator": {"agent": "example:Agent"}},
+        {"team_operator": {**OPERATOR_CLASSES, "verifier": None}},
+        {"team_execution": "a contract"},
+    ],
+)
+def test_an_imported_config_of_another_shape_names_no_operator(
+    config: dict[str, Any],
+) -> None:
+    """An import stores its uploader's config, and a wrong one must not end the read."""
+    installed = InstalledTeamOperator(
+        contract_id=UUID(int=42),
+        image="registry.example/operator@sha256:" + "d" * 64,
+        **OPERATOR_CLASSES,
+    )
+    assert team_operator_classes(config, installed) is None
+
+
 def test_single_agent_golden_digest_unchanged() -> None:
     """Adding team-harness does not shift single-agent evaluation digests."""
     single_payload = {
@@ -871,6 +1172,13 @@ class _MockIngestSession:
         self.rewards: dict[UUID, list[dict[str, Any]]] = {}
         self.criteria: dict[UUID, list[dict[str, Any]]] = {}
         self.costs: dict[UUID, dict[str, Any]] = {}
+
+    def begin_nested(self) -> Any:
+        """Open one trial's savepoint, which has nothing to roll back here."""
+        return nullcontext()
+
+    async def flush(self) -> None:
+        """Write nothing: each statement already changed the in-memory rows."""
 
     @staticmethod
     def _compile(stmt: Any) -> tuple[str, dict[str, Any]]:

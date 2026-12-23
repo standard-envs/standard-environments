@@ -87,6 +87,7 @@ from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
+    TeamClasses,
     UnrecordedReason,
     configuration_columns,
     configuration_credential_source,
@@ -104,6 +105,7 @@ from ge_api.services.evaluation_config_lineage import (
     route_model_parameters,
     self_hosted_route_facts,
     source_agent_quantization,
+    team_operator_classes,
     team_seat_config_map,
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
@@ -1835,6 +1837,10 @@ async def ingest_job_result(
         job_team_seats = (await load_job_team_seat_rows(session, [seat_job_id])).get(
             seat_job_id, ()
         )
+    # Review finding (#4539, a hosted job without the key) shown invalid: `_freeze_task`
+    # writes it beside the contract, and production had the operator off before it did
+    # (2026-12-23). `evaluation-config-backfill` repairs one from another install.
+    team_operator = team_operator_classes(locked_job.harbor_job_config)
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] = {}
     ingestion_context = _TrialIngestionContext(
         model_catalogs, catalog_cache, harbor_replay_costs
@@ -1885,6 +1891,7 @@ async def ingest_job_result(
                     _judge_isolation_unproven=judge_isolation_unproven,
                     _judge_model_exposed=judge_model_exposed,
                     _job_team_seats=job_team_seats,
+                    _team_operator=team_operator,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # A refused trial's observed level rolled back with its savepoint.
@@ -2248,6 +2255,7 @@ async def ingest_trial_result(
     _judge_isolation_unproven: bool | None = None,
     _judge_model_exposed: bool | object = _JUDGE_MODEL_EXPOSURE_UNSET,
     _job_team_seats: tuple[JobTeamSeat, ...] | object = _JOB_TEAM_SEATS_UNSET,
+    _team_operator: TeamClasses | None = None,
 ) -> tuple[int, bool]:
     """Write TrialResult; return (reward count, cost recorded).
     Missing durable launch credential ownership is unknown (SPEC 5.3c, D14)."""
@@ -3071,6 +3079,7 @@ async def ingest_trial_result(
             judge_model_exposed=judge_model_exposed,
             agent_uses_gateway_route=agent_routed,
             team_seats=team_seats_config,
+            team_operator=_team_operator,
         )
         if source_quantization_proven
         else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
@@ -3346,6 +3355,7 @@ async def ingest_trial_result(
                 judge_model_exposed=judge_model_exposed,
                 agent_uses_gateway_route=agent_routed,
                 team_seats=team_seats_config,
+                team_operator=_team_operator,
             )
             if source_quantization_proven
             else UnrecordedReason.REGRADE_SOURCE_UNPROVEN

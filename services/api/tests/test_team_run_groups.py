@@ -1473,6 +1473,12 @@ async def test_installed_group_keeps_individual_contracts(
     assert [
         job.harbor_job_config["team_execution"]["lineup_digest"] for job in jobs
     ] == [t.lineup_digest for t in targets for _ in range(2)]
+    classes = {
+        "agent": "example:Agent",
+        "environment": "example:Environment",
+        "verifier": "example:Verifier",
+    }
+    assert all(job.harbor_job_config["team_operator"] == classes for job in jobs)
     approved.assert_awaited_once()
 
 

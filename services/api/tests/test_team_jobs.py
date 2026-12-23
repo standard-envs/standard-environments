@@ -1418,8 +1418,9 @@ def test_a_single_agent_launch_compares_no_lineup() -> None:
     ) == ["team lineup"]
 
 
+@pytest.mark.parametrize("before_classes", [False, True])
 async def test_installed_slot_freezes_archive(
-    launch: Launch, monkeypatch: pytest.MonkeyPatch
+    launch: Launch, monkeypatch: pytest.MonkeyPatch, before_classes: bool
 ) -> None:
     """Bind the original lineup to the package without publishing commands."""
     from ge_core.config import GcpBatchSettings
@@ -1449,7 +1450,14 @@ async def test_installed_slot_freezes_archive(
     assert public["lineup_digest"] == lineup.lineup_digest
     assert public["package_fingerprint"] == "b" * 64
     assert "members" not in public and "seats" not in public
+    assert job.harbor_job_config["team_operator"] == {
+        "agent": "example:Agent",
+        "environment": "example:Environment",
+        "verifier": "example:Verifier",
+    }
     approved.assert_awaited_once()
+    if before_classes:  # still active from before jobs froze them: the same request
+        del job.harbor_job_config["team_operator"]
     _replay(launch, job)
     launch.ceiling.reset_mock()
     assert await launch.submit(_body()) is job

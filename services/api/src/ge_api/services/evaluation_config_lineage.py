@@ -20,7 +20,9 @@ from ge_api.db.tables import (
     Trial,
     UserCredential,
 )
+from ge_api.services.evaluation_config import TeamClasses
 from ge_cli_core.models.model_shapes import self_hosted_canonical_model
+from ge_core.gcp_batch.manifest import InstalledTeamOperator
 from ge_core.harbor.compaction import compaction_values
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.models.load_settings import LOAD_SETTINGS
@@ -61,6 +63,9 @@ type FrozenCompaction = dict[str, Any]
 
 #: Where a job's config keeps them; a reader that already selects jobs adds it.
 FROZEN_COMPACTION = JobSubmission.harbor_job_config["gateway_compaction"]
+
+#: Where a hosted team's job config keeps the classes its operator runs.
+TEAM_OPERATOR_CONFIG_KEY = "team_operator"
 
 _PARAMETER_COLUMNS = (
     JobGatewayRoute.model_context_length,
@@ -194,6 +199,31 @@ async def source_agent_quantization(
         parameters=_parameters(row[3], bool(row[4]), tuple(row[5:])),
         compaction=frozen_settings(row[2]),
     )
+
+
+def team_operator_record(installed: InstalledTeamOperator) -> dict[str, str]:
+    """What a hosted team's job freezes under `TEAM_OPERATOR_CONFIG_KEY`."""
+    return installed.model_dump(include=set(TeamClasses._fields))
+
+
+def team_operator_classes(
+    config: Mapping[str, Any], installed: InstalledTeamOperator | None = None
+) -> TeamClasses | None:
+    """The operator classes a job froze. A hosted job from before jobs froze them takes
+    *installed*'s while its contract is that operator's; any other job has none."""
+    record = config.get(TEAM_OPERATOR_CONFIG_KEY)
+    if record is None and installed is not None:
+        execution = config.get("team_execution")
+        contract = execution.get("contract_id") if isinstance(execution, dict) else None
+        if contract == str(installed.contract_id):
+            record = team_operator_record(installed)
+    # An import stores its uploader's config, so the record can have any shape. Review
+    # finding (#4539, it can name its own classes) shown invalid: an import has no seats
+    # and no known payment, and `evaluate_configuration` stops at either before a class.
+    match record:
+        case {"agent": str(agent), "environment": str(env), "verifier": str(verifier)}:
+            return TeamClasses(agent, env, verifier)
+    return None
 
 
 async def load_job_team_seat_rows(

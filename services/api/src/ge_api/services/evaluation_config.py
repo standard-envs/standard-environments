@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import PurePath
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from ge_cli_core.models.job_env import (
@@ -162,10 +162,22 @@ _SOURCE_BUILD_IMPORT = "ge_core.harbor.source_environment:SourceDockerEnvironmen
 _PINNED_IMPORT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
 _GUARDED_IMPORT = "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
 _DOCKER_IMPORTS = frozenset({_SOURCE_BUILD_IMPORT, _PINNED_IMPORT, _GUARDED_IMPORT})
+
+
+class TeamClasses(NamedTuple):
+    """The Harbor classes one team trial may name; None is Harbor's own verifier."""
+
+    agent: str
+    environment: str
+    verifier: str | None = None
+
+
 # Review (PR 4320): ADR-0063 team-harness uses team_harness.harbor with no kwargs;
 # legacy Bespoke team-agent (GeTeamEnvironment/multi_agent_harness) stays separate.
-_TEAM_AGENT_IMPORT = "team_harness.harbor:TeamAgent"
-_TEAM_ENVIRONMENT_IMPORT = "team_harness.harbor:TeamEnvironment"
+#: A hosted trial's own are on its job row (`team_operator_classes`).
+_LOCAL_TEAM_CLASSES = TeamClasses(
+    "team_harness.harbor:TeamAgent", "team_harness.harbor:TeamEnvironment"
+)
 #: The runner's Docker SSH request: `stream` in Harbor 0.25, `enable_ssh` in 0.28.
 _DOCKER_STREAM_KWARGS = (
     {"stream": False, "requested_docker_stream": False},
@@ -657,7 +669,7 @@ def _pinned_kwargs(kwargs: object) -> bool:
 
 
 def _safe_environment(
-    value: object, *, allow_team: bool = False
+    value: object, *, team: TeamClasses | None = None
 ) -> dict[str, object] | None:
     """Project default or runner-owned Docker/Team environment controls."""
     if not isinstance(value, Mapping):
@@ -666,7 +678,7 @@ def _safe_environment(
     if any(not isinstance(name, str) for name in environment):
         return None
     import_path = environment.get("import_path")
-    if allow_team and import_path == _TEAM_ENVIRONMENT_IMPORT:
+    if team is not None and import_path == team.environment:
         skip = {"type", "import_path", "kwargs"}
         env_def = {
             n: d for n, d in _ENVIRONMENT_CONTROL_DEFAULTS.items() if n not in skip
@@ -937,6 +949,7 @@ def _safe_options(
     agent_routed: bool,
     judge_env: Mapping[str, str] | None = None,
     judge_proxy: bool = False,
+    team: TeamClasses | None = None,
 ) -> tuple[dict[str, object], dict[str, object], bool] | None:
     """A stored trial config's admitted options, its environment identity and whether
     its agent was told to compact against the route's context length; None if unsafe."""
@@ -953,9 +966,7 @@ def _safe_options(
         ):
             return None
     config = _without_runner_hosts(harness, config, routed=agent_routed)
-    environment_identity = _safe_environment(
-        config.get("environment", {}), allow_team=(harness == TEAM_HARNESS)
-    )
+    environment_identity = _safe_environment(config.get("environment", {}), team=team)
     if environment_identity is None:
         return None
     agent_channel: GatewayChannel | None = None
@@ -983,6 +994,8 @@ def _safe_options(
         verifier_controls = {
             name: value for name, value in verifier.items() if name != "env"
         }
+        if team is not None and verifier_controls.get("import_path") == team.verifier:
+            verifier_controls.pop("import_path", None)
         hosts = verifier_controls.get("extra_allowed_hosts")
         # The runner adds the one gateway host a gateway judge calls. Read as that
         # host uncompared: only the runner writes it; no task or request can set it.
@@ -1034,14 +1047,10 @@ def _safe_options(
     ):
         return None
     for name, default in _AGENT_CONTROL_DEFAULTS.items():
-        # `_skill_overlay` turns skills into identity; team-harness permits TeamAgent.
+        # `_skill_overlay` turns skills into identity; a team permits its own agent.
         if name in agent and name != "skills":
             value = agent[name]
-            if (
-                harness == TEAM_HARNESS
-                and name == "import_path"
-                and value == _TEAM_AGENT_IMPORT
-            ):
+            if team is not None and name == "import_path" and value == team.agent:
                 continue
             if type(value) is not type(default) or value != default:
                 return None
@@ -1456,6 +1465,7 @@ def evaluate_configuration(
     judge_proxy: bool = False,
     judge_isolation_unproven: bool = False,
     team_seats: Mapping[str, Mapping[str, Any]] | None = None,
+    team_operator: TeamClasses | None = None,
 ) -> tuple[dict[str, object], str] | UnrecordedReason:
     """Return comparable configuration identity, else the check that stopped it. A
     routed run passes what its job froze; a regrade names its agent job's route."""
@@ -1542,6 +1552,7 @@ def evaluate_configuration(
         agent_routed=agent_routed,
         judge_env=_grader_judge_env(config, judge_env or {}),
         judge_proxy=judge_proxy,
+        team=(team_operator or _LOCAL_TEAM_CLASSES) if is_team else None,
     )
     if safe_options is None:
         return UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
