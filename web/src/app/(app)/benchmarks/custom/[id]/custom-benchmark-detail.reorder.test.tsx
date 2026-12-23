@@ -206,7 +206,7 @@ it("moves a row from page 2 to the top and back to the bottom, following it acro
 
 it("keeps selection and unsaved order when the page size changes", async () => {
   paging.size = 2;
-  // 51 rows: the fewest where choosing 50 from page 2 has to go back to page 1.
+  // 51 rows: the fewest where a missing return to page 1 shows, as 50 or fewer land there anyway.
   serve(Array.from({ length: 51 }, (_, index) => member(index + 1)));
   const order = vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockResolvedValue(undefined);
   const user = userEvent.setup();
