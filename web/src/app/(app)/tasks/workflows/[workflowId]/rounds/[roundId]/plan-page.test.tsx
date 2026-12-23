@@ -417,7 +417,9 @@ it("fetches no image, links no script or data address and shows HTML as text", a
   await point("Whole plan");
   expect(container.querySelector("img")).toBeNull();
   expect(screen.getByText("[image: pixel]")).toBeInTheDocument();
-  expect(screen.getAllByRole("link", { name: /^(run|blob|docs)$/ }).map((link) => link.textContent)).toEqual(["docs"]);
+  expect(screen.getByRole("link", { name: "docs" })).toHaveAttribute("href", "https://example.com/docs");
+  // Not drawn as links at all: their addresses are dropped, so nothing should look as if it leads somewhere.
+  for (const words of ["run", "blob"]) expect(screen.getByText(words).closest("a")).toBeNull();
   expect(screen.getByText(/<img src=x onerror=alert\(1\)>/)).toBeInTheDocument();
 });
 
@@ -492,6 +494,7 @@ it("closes only an empty box on Escape, and gives focus back to its button", asy
   const again = await openBox(user, "R1");
   await user.type(again, "words");
   fireEvent.keyDown(again, { key: "Escape" });
+  expect(again).toBeInTheDocument();
   expect(again).toHaveValue("words");
   expect(made.saves).toEqual([]);
 });
