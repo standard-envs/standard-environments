@@ -66,7 +66,9 @@ run of a workflow and starts nothing.
    are the ones tracing counts (STA-1272): the project's switches and that CLI's
    `standardenvs.json`, where a change discards what came before it and `enabled: false`
    stops everything. A session sent whole is bounded by neither, since the file's switch is
-   for what hooks send.
+   for what hooks send. A fork's copy of its parent's turns (STA-1503) goes as tracing left it:
+   out where tracing skipped it, in where tracing had sent it, since the server counts steps.
+   A fork sent whole keeps the copy.
 5. **The connection is `done`'s.** The workflow, address and key come from where
    `se workflow done` takes them, so a CLI default with no project file works, and `--cli`
    picks where CLIs' connections differ. A log's path still says whose it is where a CLI's

@@ -10,6 +10,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from test_workflow_grok import OTHER_SID, SID, Grok, _fork, _text
+from test_workflow_grok import _turn as _grok_turn
 from typer.testing import CliRunner
 
 from ge_cli import _push
@@ -368,14 +370,23 @@ def _off(since: str, until: str) -> None:
                 pass
 
 
-def _hook(run: Path, monkeypatch, kind: str, name: str, log: Path, cli="claude-code"):
+def _hook(
+    run: Path,
+    monkeypatch,
+    kind: str,
+    name: str,
+    log: Path,
+    cli="claude-code",
+    at: float | None = None,
+    **more: str,
+):
     """What the CLI calls while its session is traced into the run "old run"."""
     monkeypatch.setattr(time, "sleep", lambda seconds: None)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(run / ".claude"))
     monkeypatch.setenv("CODEX_HOME", str(run / ".codex"))
     monkeypatch.setenv("SE_WORKFLOW_RUN", "old run")
     event = {"hook_event_name": kind, "session_id": name, "transcript_path": str(log)}
-    upload(event, cli=cli, wait=True)
+    upload({**event, **more}, cli=cli, wait=True, at=at)
 
 
 def _turn(log: Path, asked: str, answered: str, second: int) -> None:
@@ -971,3 +982,50 @@ def test_cli_picks_a_connection_without_renaming_another_clis_log(
     assert "Choose --cli" in unsure.output
     assert chosen.exit_code == 0, chosen.output
     assert server.steps == EVERY_STEP_ONCE
+
+
+@pytest.mark.parametrize("hooked", [True, False])
+def test_a_forks_copied_turns_stay_out_of_a_push_as_tracing_left_them(
+    saved, server, monkeypatch, hooked
+):
+    """Tracing sends only a fork's own steps, so a push of its run sends only those."""
+    fork = "44444444-4444-4444-8444-444444444444"
+    log = _lead(saved).with_name(f"{fork}.jsonl")
+    log.write_bytes(_lead(saved).read_bytes())  # Claude Code copies the parent's lines
+    forked = datetime(2026, 12, 20, 9, 0, 10, tzinfo=UTC).timestamp()
+    _hook(saved, monkeypatch, "SessionStart", fork, log, at=forked, source="fork")
+    _turn(log, "on my own", "sure", 20)
+    if hooked:
+        _hook(saved, monkeypatch, "Stop", fork, log)
+    _turn(log, "no hook", "later", 30)
+
+    result = _push_run(saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, fork) == ["on my own", "sure", "no hook", "later"]
+
+
+def test_a_grok_fork_traced_with_its_copy_is_not_cut_by_the_push(
+    saved, server, monkeypatch
+):
+    """The server counted the copy an older CLI sent, so skipping it now would drop the
+    fork's newest turn as already stored."""
+    grok = Grok(saved / ".grok")
+    monkeypatch.setenv("GROK_HOME", str(grok.home))
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    parent = grok.file()
+    _grok_turn(grok, parent, "parent")
+    log = _fork(grok, parent, marked=False)  # no mark read: the copy goes out too
+    _grok_turn(grok, log, "fork", OTHER_SID)
+    mark = grok.home / "agent-host" / "sessions" / OTHER_SID / "grok-fork"
+    mark.parent.mkdir(parents=True)
+    mark.write_text(SID)
+    grok.user(log, "no hook")
+    grok.assistant(log, _text("later"))
+
+    result = _push_run(grok.home, "--run", OTHER_SID)
+
+    assert result.exit_code == 0, result.output
+    copied = ["parent", "parent done"]
+    own = ["fork", "fork done", "no hook", "later"]
+    assert _texts(server, OTHER_SID) == [*copied, *own]

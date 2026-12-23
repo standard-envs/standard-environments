@@ -391,7 +391,8 @@ A session this computer traced into the same run, itself or a session above it, 
 tracing would send it instead, so what was said while tracing was off stays off, as does
 what a change to that CLI's `standardenvs.json` discarded, and nothing more of it goes
 while that file says `"enabled": false`. A session never traced here goes whole whatever
-that file says. Where the
+that file says. A fork's copy of its parent's turns stays out only for a fork traced into
+that run, as tracing left it. Where the
 session that started one is not among the files and was not traced here, that one is sent
 whole and the command names it. Where tracing has been off, a sub-agent of a session
 traced here needs the log of the session that started it: without it nothing of the

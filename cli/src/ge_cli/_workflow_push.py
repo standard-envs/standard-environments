@@ -221,6 +221,9 @@ def _group(
         if traced and state.reset_time(target.periods) is None:
             # Tracing's own way of reading from the start again. After a repair only
             # its saved place says what the server holds, so that one stays.
+            if made.started:
+                # A fork's copy that tracing sent stays in: the server counted it.
+                made.row.setdefault("copy_end", 0)
             made.row.update(last_batch=0, last_step_id=0, pending=None)
             made.reset_position(target, rewind=True)
         return made
