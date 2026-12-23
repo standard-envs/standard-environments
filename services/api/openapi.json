@@ -27177,72 +27177,6 @@
         "title": "RunContinuationRead",
         "type": "object"
       },
-      "RunEnd": {
-        "additionalProperties": false,
-        "description": "The run to end, or with a CLI and session only that session of it; `type` and\n`version` make it the owner's one event that the run has ended (ADR-0093).",
-        "properties": {
-          "cli": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cli"
-          },
-          "lane": {
-            "default": "default",
-            "title": "Lane",
-            "type": "string"
-          },
-          "run": {
-            "title": "Run",
-            "type": "string"
-          },
-          "session": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session"
-          },
-          "type": {
-            "anyOf": [
-              {
-                "const": "workflow.run.ended",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Type"
-          },
-          "version": {
-            "anyOf": [
-              {
-                "const": 1,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Version"
-          }
-        },
-        "required": [
-          "run"
-        ],
-        "title": "RunEnd",
-        "type": "object"
-      },
       "RunGroupAdditionalGradingRead": {
         "description": "What a press queued, or on a dry run would queue, for one run group.",
         "properties": {
@@ -69557,7 +69491,7 @@
     },
     "/workflows/{workflow_id}/end": {
       "post": {
-        "description": "End the run and its open sessions, or the one session named; ending twice\nreturns the first time. Takes the workflow's key, or its owner signed in.",
+        "description": "End the run and its open sessions, or the one session named; ending twice\nreturns the first time. Takes the workflow's key, or its owner signed in.\n\nWith `type` and `version` it is the owner's one event that the run has ended.",
         "operationId": "endWorkflowRun",
         "parameters": [
           {
@@ -69575,7 +69509,82 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RunEnd"
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "description": "The owner's one event that a whole run has ended.",
+                    "properties": {
+                      "lane": {
+                        "default": "default",
+                        "title": "Lane",
+                        "type": "string"
+                      },
+                      "run": {
+                        "title": "Run",
+                        "type": "string"
+                      },
+                      "type": {
+                        "const": "workflow.run.ended",
+                        "title": "Type",
+                        "type": "string"
+                      },
+                      "version": {
+                        "const": 1,
+                        "title": "Version",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "run",
+                      "type",
+                      "version"
+                    ],
+                    "title": "RunEndedEvent",
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "The run to end, or with a CLI and session only that session of it.",
+                    "properties": {
+                      "cli": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Cli"
+                      },
+                      "lane": {
+                        "default": "default",
+                        "title": "Lane",
+                        "type": "string"
+                      },
+                      "run": {
+                        "title": "Run",
+                        "type": "string"
+                      },
+                      "session": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Session"
+                      }
+                    },
+                    "required": [
+                      "run"
+                    ],
+                    "title": "RunEnd",
+                    "type": "object"
+                  }
+                ]
               }
             }
           },
@@ -69599,17 +69608,10 @@
             "description": "No such run or session"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "Not a body this route takes. For an event, or a body that is not a JSON object, `detail` has a `code` and a `message`"
           }
         },
-        "summary": "End a live run, or one session of it",
+        "summary": "End a live run, or one session of it, or say that a run has ended",
         "tags": [
           "workflows"
         ]

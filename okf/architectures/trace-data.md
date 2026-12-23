@@ -40,6 +40,7 @@ sources:
   - resource: "services/api/src/ge_api/routers/refinement.py"
   - resource: "services/api/src/ge_api/services/refinement_service.py"
   - resource: "services/api/src/ge_api/services/trace_ingest.py"
+  - resource: "services/api/src/ge_api/services/run_end_calls.py"
   - resource: "services/api/src/ge_api/services/trace_reads.py"
   - resource: "packages/ge-core/src/ge_core/gateway_key_runs.py"
   - resource: "services/api/migrations/versions/20261222_workflow_deletion.py"
@@ -984,6 +985,27 @@ answer also queues `refinement:<workflow_id>`, so an open page reads it again.
 `version`, `id`, `owner`, `workflow`, `lane`, `run` (the run's folder, not its name), `run_id`,
 `at`, `started_at`, `ended_at` and `attempts`, which counts this one. A plain end, such as the
 one the `se` CLI sends when it closes, writes no event.
+
+**What is refused, and the log of calls (STA-1372).** The route checks the key first, so a
+wrong key gets its 403 whatever the body holds. A body with `type` or `version` is read as the
+event, and refused with `{code, message}`:
+
+| Code | Answer | What was sent |
+| -- | -- | -- |
+| `wrong_type` | 422 | another `type`, or none beside a `version` |
+| `wrong_version` | 422 | anything but the number 1, also `true`, `1.0` and `"1"` |
+| `no_run` | 422 | no `run`, or an empty one |
+| `bad_field` | 422 | another field, `cli` or `session`, or a name that isn't allowed |
+| `not_json` | 422 | not one JSON object, or no JSON content type |
+| `unknown_run` | 404 | a run this workflow doesn't have in that lane |
+
+The message says what to send instead and never repeats what was sent. `workflow_run_event_calls`
+keeps one row for each such call made with the workflow's own key: when (`at`), its `outcome` (a
+code above, or `accepted` or `repeated`), and the run it named when the workflow has it. Not
+logged: a call with a wrong key, the owner's own while signed in, and a plain end, since the
+CLI's own ends look the same as an owner's who forgot `type`. A plain end is refused as before:
+a list of fields, or `Run not found`. A body that isn't a JSON object is logged, as nobody can
+tell what it was meant to be. Each row queues `refinement:<workflow_id>`.
 
 **Saving an ended run (STA-1144).** Ending a run (`end_run` with no `cli_session_id` when
 `ended_at` was null) and any late batch accepted after `ended_at` is set (without `reopen: true`)

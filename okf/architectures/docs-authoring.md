@@ -229,7 +229,8 @@ estimated cost (left out when a step's model has no price, STA-1308) and load/er
 selecting a session or subagent with `?session=` links, completed-step arrival, collapsed
 prompts behind `+ context`, and stream reconnection from the last received step. Two more
 paragraphs (`tasks-agent-traces-run-ended-p` and `tasks-agent-traces-run-ended-answers-p`,
-STA-1364) say when and how a workflow sends its run-ended event, and what each answer means.
+STA-1364) and a request between them (`tasks-agent-traces-run-ended-example`, STA-1372) say
+when and how a workflow sends its run-ended event, and what each answer means.
 Its runs list and bounds paragraphs (`tasks-agent-traces-runs-p` and
 `tasks-agent-traces-run-bounds-p`, STA-1143) cover the lane-grouped runs list, each run's
 estimated cost (left out when a step's model has no price, STA-1308), Show more

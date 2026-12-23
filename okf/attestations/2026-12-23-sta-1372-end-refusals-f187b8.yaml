@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:45.552544Z"
+  kind: reread
+  status: pass
+  method: "Read decision 11, the changed Consequences and decision 2 against run_end_calls.py, end_workflow_run, _keep_event and log_event_call. The delivery decisions were not re-read; the sender's trial was run again on this code against a scratch Postgres."
+  details: "Adds how a call is refused and logged."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:47.335208Z"
+  kind: reread
+  status: pass
+  method: "Read only the section on the run-ended event against run_end_calls.py, end_workflow_run and the WorkflowRunEventCall table. Each code in its table was seen from the real API on a scratch Postgres. The rest was not re-read."
+  details: "Adds the refusal codes and the log of calls."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:49.866524Z"
+  kind: reread
+  status: pass
+  method: "Read only the sentence on the guide's Live workflow runs against docs_seed/tasks.json. The rest was not re-read."
+  details: "Names the request added to the guide."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:51.535395Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /end, workflows/{, run-ended, RunEnd, end_run, workflow_run_event, trace_runs, HTTPValidationError, request validation and live run. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route reads its own body and answers an event's refusal with a code; one table is added."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:51.535395Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /end, workflows/{, run-ended, RunEnd, end_run, workflow_run_event, trace_runs, HTTPValidationError, request validation and live run. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route reads its own body and answers an event's refusal with a code; one table is added."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:51.535395Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /end, workflows/{, run-ended, RunEnd, end_run, workflow_run_event, trace_runs, HTTPValidationError, request validation and live run. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route reads its own body and answers an event's refusal with a code; one table is added."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:51.535395Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /end, workflows/{, run-ended, RunEnd, end_run, workflow_run_event, trace_runs, HTTPValidationError, request validation and live run. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route reads its own body and answers an event's refusal with a code; one table is added."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:51.535395Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /end, workflows/{, run-ended, RunEnd, end_run, workflow_run_event, trace_runs, HTTPValidationError, request validation and live run. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route reads its own body and answers an event's refusal with a code; one table is added."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:51.535395Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /end, workflows/{, run-ended, RunEnd, end_run, workflow_run_event, trace_runs, HTTPValidationError, request validation and live run. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route reads its own body and answers an event's refusal with a code; one table is added."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:51.535395Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /end, workflows/{, run-ended, RunEnd, end_run, workflow_run_event, trace_runs, HTTPValidationError, request validation and live run. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route reads its own body and answers an event's refusal with a code; one table is added."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:51.535395Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /end, workflows/{, run-ended, RunEnd, end_run, workflow_run_event, trace_runs, HTTPValidationError, request validation and live run. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route reads its own body and answers an event's refusal with a code; one table is added."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1372-end-refusals"
+  at: "2026-12-23T06:45:51.535395Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for /end, workflows/{, run-ended, RunEnd, end_run, workflow_run_event, trace_runs, HTTPValidationError, request validation and live run. No line found says anything this change makes untrue. The rest was not read."
+  details: "The end route reads its own body and answers an event's refusal with a code; one table is added."
