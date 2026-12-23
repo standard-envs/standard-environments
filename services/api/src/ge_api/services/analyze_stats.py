@@ -705,7 +705,9 @@ async def _add_attempts(
     for key, trial, run in errored:
         later = again.get((key, trial), set())
         if at := outside.get((key, trial)):
-            if not any(as_open(access[at], access[by]) for by in later):
+            # A run group deleted since the page was read has no access row: not open.
+            held_runs = later & access.keys() if at in access else ()
+            if not any(as_open(access[at], access[by]) for by in held_runs):
                 continue
             # The board covers this run too, so its reader must be able to read it.
             runs.add(at)

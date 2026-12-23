@@ -260,6 +260,19 @@ async def test_a_run_groups_access_names_each_rule_that_closes_it() -> None:
     assert "tasks.organization_id = run_groups.organization_id" in whole
 
 
+@pytest.mark.parametrize("gone", [ON_BOARD, OUTSIDE])
+async def test_a_run_group_deleted_during_the_build_does_not_stop_it(
+    monkeypatch: pytest.MonkeyPatch, gone: UUID
+) -> None:
+    """A run group with no access row is one nobody can be shown to read, so the failure
+    stays out and the board still builds."""
+    access = {run: held for run, held in OPEN.items() if run != gone}
+    offered = [("a", FAILED, [str(OUTSIDE), "job-f"])]
+    known = {COUNTED: NEXT, FAILED: LOST}
+    chosen = await _board(monkeypatch, known, offered, access=access)
+    assert (chosen["trials"], chosen["runs"]) == ([COUNTED], [ON_BOARD])
+
+
 @pytest.mark.parametrize("outside", [True, False])
 async def test_a_failure_on_a_version_the_board_never_counted_is_not_relaunched(
     monkeypatch: pytest.MonkeyPatch, outside: bool
