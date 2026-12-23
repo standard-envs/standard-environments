@@ -1,0 +1,126 @@
+# Two accounts, neither ever attached to a sandbox VM. The API acts as the launcher; the
+# gateway machine runs as the gateway.
+
+# ------------------------------------------------------------- launcher --
+
+resource "google_service_account" "launcher" {
+  account_id   = "se-sandbox-launcher"
+  display_name = "Sandbox launcher"
+  depends_on   = [google_project_service.apis]
+}
+
+# Minting its tokens also lets them sign URLs as it.
+resource "google_service_account_iam_member" "launcher_token_creators" {
+  for_each           = setunion([local.api_member], var.launcher_token_creators)
+  service_account_id = google_service_account.launcher.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = each.value
+}
+
+locals {
+  launcher_member = "serviceAccount:${google_service_account.launcher.email}"
+  gateway_member  = "serviceAccount:${google_service_account.gateway.email}"
+
+  # No role here lets the launcher act as an account, which Google requires before it puts
+  # an identity on a VM, and none holds compute.instances.setServiceAccount.
+  launcher_roles = {
+    read = {
+      id    = "seSandboxLauncherRead"
+      title = "Sandbox launcher: read"
+      permissions = [
+        "compute.disks.get",
+        "compute.globalOperations.get",
+        "compute.images.get",
+        "compute.images.getFromFamily",
+        "compute.images.list",
+        "compute.images.useReadOnly",
+        "compute.instances.get",
+        "compute.instances.list",
+        "compute.zoneOperations.get",
+      ]
+    }
+    # Review (pre-push): no start right is missing, because a builder VM is stopped to save its
+    # disk as an image (STA-1155) and STA-1186 adds suspend and resume. Open: whether a disk set
+    # to go with its VM needs compute.disks.delete. Google's pages do not say, and STA-1159's
+    # proof decides.
+    write = {
+      id    = "seSandboxLauncherWrite"
+      title = "Sandbox launcher: write its own names"
+      permissions = [
+        "compute.disks.create",
+        "compute.disks.use",
+        "compute.disks.useReadOnly",
+        "compute.images.create",
+        "compute.images.delete",
+        "compute.instances.attachDisk",
+        "compute.instances.create",
+        "compute.instances.delete",
+        "compute.instances.getGuestAttributes",
+        "compute.instances.setLabels",
+        "compute.instances.setMetadata",
+        "compute.instances.setTags",
+        "compute.instances.stop",
+      ]
+    }
+    network = {
+      id          = "seSandboxLauncherNetwork"
+      title       = "Sandbox launcher: use the VM subnet"
+      permissions = ["compute.subnetworks.use", "compute.subnetworks.useExternalIp"]
+    }
+  }
+
+  # These names hold the project id, never its number. A name of another shape extracts
+  # to an empty string, which starts with nothing.
+  own_names = join(" || ", [
+    for type, path in { Disk = "disks", Image = "images", Instance = "instances" } :
+    "(resource.type == \"compute.googleapis.com/${type}\" && resource.name.extract(\"/${path}/{name}\").startsWith(\"se-sbx-\"))"
+  ])
+}
+
+resource "google_project_iam_custom_role" "launcher" {
+  for_each    = local.launcher_roles
+  role_id     = each.value.id
+  title       = each.value.title
+  permissions = each.value.permissions
+  depends_on  = [google_project_service.apis]
+}
+
+resource "google_project_iam_member" "launcher_reads" {
+  project = var.sandbox_project_id
+  role    = google_project_iam_custom_role.launcher["read"].id
+  member  = local.launcher_member
+}
+
+resource "google_project_iam_member" "launcher_writes" {
+  project = var.sandbox_project_id
+  role    = google_project_iam_custom_role.launcher["write"].id
+  member  = local.launcher_member
+  condition {
+    title      = "se-sbx-names-only"
+    expression = local.own_names
+  }
+}
+
+resource "google_compute_subnetwork_iam_member" "launcher_network" {
+  region     = var.region
+  subnetwork = google_compute_subnetwork.vms.name
+  role       = google_project_iam_custom_role.launcher["network"].id
+  member     = local.launcher_member
+}
+
+# -------------------------------------------------------------- gateway --
+
+# It faces the internet, so it holds these two roles and its own image repository
+# (registry.tf): no compute, storage, KMS, secret or database role.
+resource "google_service_account" "gateway" {
+  account_id   = "se-sandbox-gateway"
+  display_name = "Sandbox gateway VM"
+  depends_on   = [google_project_service.apis]
+}
+
+resource "google_project_iam_member" "gateway" {
+  for_each = toset(["roles/logging.logWriter", "roles/monitoring.metricWriter"])
+  project  = var.sandbox_project_id
+  role     = each.value
+  member   = local.gateway_member
+}

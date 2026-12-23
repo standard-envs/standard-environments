@@ -18,6 +18,8 @@ sources:
   - resource: "infra/control-plane/dev/zero.tf"
   - resource: "infra/control-plane/dev/main_vm.tf"
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
+  - resource: "infra/sandboxes/network.tf"
+  - resource: "infra/sandboxes/firewall.tf"
 related:
   - "okf/architectures/gcp-control-plane.md"
   - "okf/architectures/two-vm-gcp-batch.md"
@@ -38,22 +40,23 @@ Terraform named in `sources` declares the same things. The picture is section 6 
 [platform architecture diagram](../diagrams/ge-okf-architecture.png) (refreshed 2026-11-26 from the configuration, not a live read), and the short
 version is the "What can reach what" table in the [system design page](../diagrams/system-design.html).
 
-## The three private networks
+## The private networks
 
 | Network | Range | Holds |
 | --- | --- | --- |
 | `ge-dev-app` | `10.123.0.0/24`, us-east1 | The main VM (`10.123.0.2`) and the Zero VM (`10.123.0.3`). Cloud SQL's private address (`10.124.0.3`) is not in this subnet: it sits on the service-peering range `10.124.0.0/20`, which Google peers to this network. Peering is not transitive, so that address is reachable from `ge-dev-app` only, not from `ge-dev-temporal` |
 | `ge-dev-temporal` | `10.122.0.0/28`, us-east1 | The Temporal VM (`10.122.0.2`). Peered with `ge-dev-app` in both directions |
 | `ge-batch-vpc` | `10.121.0.0/16`, one `/20` subnet in each of nine US regions | Batch VMs, one or two per trial, for the life of one trial phase; since 2026-11-16 also one VM per queued GitHub review job, which takes the Batch lane's network settings ([review runners](review-runners.md)) |
+| `se-sandboxes` | `10.125.0.0/20` for sandbox VMs and `10.125.16.0/24` for their gateway machine, us-east1, in a Google project of its own | No machine yet. [`infra/sandboxes`](../../infra/sandboxes/README.md) declares it (STA-1154, 2026-12-22), and it exists once the release that carries that change has applied it. It is peered with no other network |
 
-Private Google Access is on in every subnet. It matters only for a VM with no public
+Private Google Access is on in every subnet but the sandbox VMs' own. It matters only for a VM with no public
 address, which is what a batch VM is when `GE_GCPBATCH__EXTERNAL_IP` is off. Every VM
 running today has a public address and reaches GCS, Artifact Registry, Pub/Sub and KMS
 by the ordinary route to Google's APIs. Those services decide access by the caller's
 service account, never by where the call came from.
 
-A fourth network, Google's stock `default`, still exists with its stock rules that allow
-SSH and RDP from anywhere. No machine is attached to it.
+Google's stock `default` network also still exists in the app's project, with its stock rules
+that allow SSH and RDP from anywhere. No machine is attached to it.
 
 ## What each piece accepts and reaches
 
@@ -92,6 +95,9 @@ ge-dev-temporal-allow-iap      IN   35.235.240.0/20  tcp:22,7233,8080
 ge-dev-temporal-deny-ingress   IN   0.0.0.0/0        deny all
 ```
 
+The rules of `se-sandboxes` are the table in [`infra/sandboxes/firewall.tf`](../../infra/sandboxes/firewall.tf),
+which is what Terraform declares and not a live read.
+
 ## The tailnet
 
 The Temporal VM also runs Tailscale and joins the tailnet as `ge-temporal` (auth key in
@@ -103,8 +109,9 @@ port 7233: the admin page has no login, so it, SSH and the HTTP API stay on IAP.
 and uses none of the Temporal VM's credentials.
 
 Google drops any inbound packet that no rule allows, so `ge-dev-app`, which has no deny
-rule of its own, is as closed to the internet as the other two. Outbound is open on all
-three. A public address on a VM is therefore its way out and not a way in.
+rule of its own, is as closed to the internet as the Temporal and batch networks. Outbound is
+open on all three; `se-sandboxes` has outbound rules of its own. A public address on a VM
+is therefore its way out and not a way in.
 
 ## Why batch VMs take a public address
 

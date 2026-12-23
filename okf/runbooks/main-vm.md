@@ -453,7 +453,9 @@ images (ADR-0028).
 `infra/terraform-roots.toml` names every directory of `.tf` files under `infra/`: each root
 with the Deploy job that applies it (`terraform` or `gateway`) or why none does, and each
 module a root calls (`[[modules]]`). Deploy's `terraform` job applies `infra/control-plane/dev`,
-then `infra/gcpbatch`. Its `gateway` job applies `infra/litellm/gcp`, the one root the
+then `infra/gcpbatch`, then `infra/sandboxes` (the sandbox network, in a Google project of its
+own; its [README](../../infra/sandboxes/README.md) lists the project and the GitHub secret
+it needs before its first apply). Its `gateway` job applies `infra/litellm/gcp`, the one root the
 merge's own registry gives it (`terraform_roots.py deploy --job gateway --one` turns red unless
 there is exactly one). That job applies the gateway and runtime facade services and the files
 they mount, then fails red with `Terraform drift` on whatever a fresh plan of that root still
@@ -515,7 +517,7 @@ Check the Terraform log for the three additions from `infra/control-plane/dev/wo
 (the bucket, custom role and bucket IAM policy) and a clean second plan.
 The secret version check does not prevent unrelated updates or destroys.
 
-Before this job no workflow applied these two roots. On 2026-11-30 a plan of `main` found #2477's
+Before this job no workflow applied the first two roots. On 2026-11-30 a plan of `main` found #2477's
 alert filter, #2620's and #2623's Error Reporting grants and #2639's deployer grant never
 applied, and #2977's `kernel_boot_images` output missing from state.
 

@@ -1,0 +1,35 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1154-sandbox-google"
+  at: "2026-12-22T22:09:13.667136Z"
+  kind: reread
+  status: pass
+  method: "Re-read the roots paragraph (lines 449-464) and 'Before this job no workflow applied' against infra/terraform-roots.toml, deploy.yml's terraform job and scripts/terraform_apply_root.sh, and searched the note for TF_VAR and infra/gcpbatch. The rest of the runbook was not re-read."
+  details: "STA-1154: Deploy's terraform job also applies infra/sandboxes, third, and passes TF_VAR_launcher_token_creators."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/sta-1154-sandbox-google"
+  at: "2026-12-22T22:09:18.738953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for terraform, TF_VAR, token_creators, sandboxes and gcpbatch, and read every matching line. None names the roots Deploy applies or the identity secrets it passes. The rest of each note was not read."
+  details: "STA-1154 adds one TF_VAR_* line to deploy.yml's terraform job."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/sta-1154-sandbox-google"
+  at: "2026-12-22T22:09:18.738953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for terraform, TF_VAR, token_creators, sandboxes and gcpbatch, and read every matching line. None names the roots Deploy applies or the identity secrets it passes. The rest of each note was not read."
+  details: "STA-1154 adds one TF_VAR_* line to deploy.yml's terraform job."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1154-sandbox-google"
+  at: "2026-12-22T22:09:18.738953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for terraform, TF_VAR, token_creators, sandboxes and gcpbatch, and read every matching line. None names the roots Deploy applies or the identity secrets it passes. The rest of each note was not read."
+  details: "STA-1154 adds one TF_VAR_* line to deploy.yml's terraform job."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/sta-1154-sandbox-google"
+  at: "2026-12-22T22:18:00.349655Z"
+  kind: reread
+  status: pass
+  method: "Read the networks table and the Private Google Access and default-network sentences against infra/sandboxes/network.tf, and the firewall section and the outbound sentence against firewall.tf and its Terraform tests; listed the app project's networks and default firewall rules with gcloud (2026-12-22). The rows on existing machines, the NAT and the cost sections were not re-checked."
+  details: "STA-1154: adds se-sandboxes, declared and not yet applied, and points to infra/sandboxes/firewall.tf for its rules."
