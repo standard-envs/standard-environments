@@ -63,6 +63,16 @@ def test_run_identity_uses_session_not_call_or_trace():
     assert run_summary_id(call(se_key_prefix=None)) is None
 
 
+def test_existing_run_ids_survive_shared_encoding():
+    """A lookup must still find rows indexed before workflow reads used these IDs."""
+    assert call(user_id="owner", session='worker "é"')["run_summary_id"] == (
+        "a7e9a38876d55ba41e7d60454bb9f81a96e06b46f4dcb1ff9bab6bbfa54d4f48"
+    )
+    assert call(user_id="owner", session=None)["run_summary_id"] == (
+        "52b3c4a9358c1f9e3a0e89a713dfd5120a75ff80b9d145e1346ec2bfaf328038"
+    )
+
+
 def test_grouped_deltas_keep_owner_key_and_known_usage_separate():
     """Two session calls sum exact cost, even when one metric was missing."""
     first = call()

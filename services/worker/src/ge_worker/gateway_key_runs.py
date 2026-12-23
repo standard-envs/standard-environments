@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any, cast
@@ -13,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import GatewayCallRecord, GatewayKeyRun
+from ge_core.gateway_key_runs import gateway_run_id
 
 METRICS = (
     "prompt_tokens",
@@ -53,13 +52,12 @@ def run_summary_id(row: Call) -> str | None:
     ):
         return None
     session = row.get("session")
-    marker = ("session", session) if session else ("call", row["object_name"])
-    encoded = json.dumps(
-        [str(row["user_id"]), row["se_key_prefix"], *marker],
-        ensure_ascii=False,
-        separators=(",", ":"),
+    return gateway_run_id(
+        str(row["user_id"]),
+        row["se_key_prefix"],
+        "session" if session else "call",
+        session or row["object_name"],
     )
-    return hashlib.sha256(encoded.encode()).hexdigest()
 
 
 def _run_key(row: Call) -> RunKey | None:

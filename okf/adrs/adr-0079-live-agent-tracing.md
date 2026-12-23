@@ -18,6 +18,7 @@ sources:
   - "services/api/src/ge_api/routers/workflows.py"
   - "services/api/src/ge_api/services/trace_ingest.py"
   - "services/api/src/ge_api/services/trace_reads.py"
+  - "packages/ge-core/src/ge_core/gateway_key_runs.py"
   - "cli/src/ge_cli/_workflow.py"
   - "cli/src/ge_cli/_workflow_state.py"
   - "packages/ge-core/src/ge_core/live_relay.py"
@@ -30,6 +31,7 @@ related:
   - "okf/architectures/live-events.md"
   - "okf/architectures/zero-display-sync.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-1147"
   - "https://linear.app/standard-environments/issue/STA-1104/setup-capability-to-add-realtime-tracing-to-coding-agents"
   - "https://linear.app/standard-environments/document/plan-live-tracing-for-your-own-coding-agents-sta-1104-42a207e18190"
 ---
@@ -216,6 +218,21 @@ and trace-to-skill without slowing the single-process API.
      `GET /workflows/{workflow_id}/runs/{run_id}`, and the SSE endpoint
      `GET /workflows/{workflow_id}/sessions/{session_id}/stream` (non-readers get 404).
      Pages group by workflow, then its lanes, then each lane's runs newest first.
+   - **Gateway spend (STA-1147).** On every lane the run list and detail look up
+     [gateway summaries](adr-0051-gateway-key-run-summaries.md) for the workflow
+     owner alone. A share grants access to estimates. Neither read exposes key
+     prefixes. The session's opening key and CLI session ID identify its retained
+     spend, even after key revocation. Changing keys leaves later spend on the
+     other key. Reusing a session on the same key in two runs shows the same
+     spend in both. Late calls count on the next read, even after the run ends.
+   - A run counts each matching summary once and keeps estimates for uncovered
+     sessions separate. Follow parent links within the same run and CLI to avoid
+     adding a helper estimate to an ancestor's bill. This rule uses matches and
+     links without a CLI list. In local header checks Claude Code and Codex
+     helpers shared the lead's gateway session. Nested helpers were not measured.
+     Pi sent the lead alone and matched on openai-responses. Its openai-completions
+     and anthropic-messages drivers, Antigravity and Grok sent no recognized
+     session header, so those calls leave the estimate in place.
    - The stream reads the stored batches through `LiveRelayReader` under the run's `live/`
      prefix (`workflow_run_prefix(...) + "live/"`) and wakes on database `LIVE_CHANNEL`
      notifications (`trace_session:<session_id>`, `trace_run:<run_id>` for late-arriving

@@ -39,6 +39,7 @@ sources:
   - resource: "services/api/src/ge_api/services/refinement_service.py"
   - resource: "services/api/src/ge_api/services/trace_ingest.py"
   - resource: "services/api/src/ge_api/services/trace_reads.py"
+  - resource: "packages/ge-core/src/ge_core/gateway_key_runs.py"
   - resource: "services/api/migrations/versions/20261222_workflow_deletion.py"
   - resource: "services/worker/src/ge_worker/call_record_deletion.py"
   - resource: "services/worker/src/ge_worker/run_save.py"
@@ -694,9 +695,11 @@ to match the authenticated key's `api_keys.workflow_id` to the path. A different
 or unmapped key gets the same 403 whether or not the workflow exists, and on
 the batch route before the body is read. A browser session without a key gets 403 on
 the connection check and batch route. `end` also takes the workflow owner's browser session.
-A sharee or stranger signed in gets 404. Batches skip the prepaid credit check. The three run and session
-reads (`trace_reads.py`) authorize through `readable_trace_folders`, allowing the workflow owner
-and explicit sharees and answering 404 to everyone else (and for missing or cross-workflow ids).
+A sharee or stranger signed in gets 404. Batches skip the prepaid credit check.
+Run list, detail and saved files use `readable_workflow_owners`. The session stream
+uses `readable_trace_folders`. Both apply the same folder rule. Owners of any role and
+explicit readers other than admins and devs have access. Other callers and missing or
+cross-workflow IDs get 404.
 
 **Reading and streaming (STA-1209).** `GET /workflows/{workflow_id}/runs` pages by
 `(started_at DESC, run_id ASC)` using `ix_trace_runs_workflow_id_started_at`, returns empty when
@@ -724,12 +727,30 @@ and the plain `anthropic.` and `anthropic/` forms are 1x, as the bundled list pr
 5.5. AWS's Bedrock offer file of that day lists no Claude 5 model, so the Bedrock rows
 rest on those two sources. A user step costs nothing. An agent step whose built token counts are all zero costs nothing, whatever the model. One step whose model or usage has
 no price, or a total that is not finite, clears the session's figure, and a session that stored a batch while it had no
-figure stays empty. A run has no total while any session has stored a batch and has no
+figure stays empty. A run has no estimate while any session has stored a batch and has no
 figure; a session with no batch yet does not blank it. A cost the client sends is stored
 as sent, including a finite non-negative `metrics.cost_usd` on an agent step.
 `GET /workflows/{workflow_id}/runs/{run_id}` orders sessions by `(started_at ASC, session_id ASC)`,
 resolves `parent_session_id` from `(cli, parent_cli_session_id)` in the same run (ignoring self-links
 and leaving it null when the parent has not arrived), and omits `se_key_prefix`.
+
+**Gateway cost (STA-1147).** For the owner on every lane, list and detail read
+`gateway_key_runs` once per page with candidate sessions, pairing each opening key
+prefix and the shared `gateway_run_id` for that owner's CLI session. A key switch
+leaves the opening prefix unchanged. The same session on the same key in two runs
+matches the same summary. Revocation leaves the row readable. A late call or removal
+changes the next read even for ended runs. With no match the reader keeps the estimate.
+Shared readers and session stream state receive no gateway fields.
+
+Each directly matched session and each run with matches gets `gateway_cost`.
+`cost_usd` sums priced calls, with `cost_usd_known` priced out of `call_count`.
+Zero is a known amount. No priced calls or a nonfinite result gives null.
+The run counts distinct summaries once. An unmatched descendant of a match in
+the same run and CLI gets `gateway_cost_included_in_parent: true`. The run's
+`unmatched_session_count` and `unmatched_estimated_cost_usd` exclude those helpers
+and direct matches. The latter is null with no estimates, a nonfinite sum or
+an uncovered session that stored a batch without a price. The original
+`estimated_cost_usd` still covers the same sessions as before.
 
 `GET /workflows/{workflow_id}/sessions/{session_id}/stream` returns 503 when the shared database
 listener is disconnected, closes the request's database session before streaming, and subscribes

@@ -38899,6 +38899,37 @@
         "title": "WorkflowConnectionRead",
         "type": "object"
       },
+      "WorkflowGatewayCost": {
+        "description": "Recorded spend on the opening key and the number of calls with a price.",
+        "properties": {
+          "call_count": {
+            "title": "Call Count",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "cost_usd_known": {
+            "title": "Cost Usd Known",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cost_usd",
+          "cost_usd_known",
+          "call_count"
+        ],
+        "title": "WorkflowGatewayCost",
+        "type": "object"
+      },
       "WorkflowRefinementRead": {
         "description": "What refinement knows of a workflow; `repository` is None until one is linked.",
         "properties": {
@@ -39008,6 +39039,16 @@
             "title": "Folder",
             "type": "string"
           },
+          "gateway_cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowRunGatewayCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "lane": {
             "title": "Lane",
             "type": "string"
@@ -39092,6 +39133,54 @@
         "title": "WorkflowRunDetailRead",
         "type": "object"
       },
+      "WorkflowRunGatewayCost": {
+        "description": "Distinct gateway summaries and the separate estimate for uncovered sessions.",
+        "properties": {
+          "call_count": {
+            "title": "Call Count",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "cost_usd_known": {
+            "title": "Cost Usd Known",
+            "type": "integer"
+          },
+          "unmatched_estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unmatched Estimated Cost Usd"
+          },
+          "unmatched_session_count": {
+            "title": "Unmatched Session Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cost_usd",
+          "cost_usd_known",
+          "call_count",
+          "unmatched_session_count",
+          "unmatched_estimated_cost_usd"
+        ],
+        "title": "WorkflowRunGatewayCost",
+        "type": "object"
+      },
       "WorkflowRunRead": {
         "description": "One live workflow run and summed counts across its sessions.",
         "properties": {
@@ -39121,6 +39210,16 @@
           "folder": {
             "title": "Folder",
             "type": "string"
+          },
+          "gateway_cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowRunGatewayCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "lane": {
             "title": "Lane",
@@ -39248,6 +39347,27 @@
               }
             ],
             "title": "Estimated Cost Usd"
+          },
+          "gateway_cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowGatewayCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gateway_cost_included_in_parent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Cost Included In Parent"
           },
           "last_event_at": {
             "format": "date-time",
