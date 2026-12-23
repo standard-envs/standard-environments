@@ -13,10 +13,12 @@ from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.services import platform_catalogs
 from ge_core.adapters.factory import Services, build_services
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import GcpBatchSettings, Settings
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import (
@@ -28,6 +30,7 @@ from ge_core.ports.model_gateway import (
     ModelPrice,
 )
 from ge_worker import main
+from ge_worker.service import JobService
 
 _T0 = datetime(2026, 11, 19, 9, tzinfo=UTC)
 
@@ -81,7 +84,7 @@ async def test_a_start_fetch_cancelled_during_its_backoff_exits_clean() -> None:
     """Shutdown cancels a retry waiting out its backoff: the task ends cancelled, with
     no further fetch and no other error."""
     sync = AsyncMock(side_effect=RuntimeError("openrouter down"))
-    service = SimpleNamespace(sync_platform_catalogs=sync)
+    service = cast(JobService, SimpleNamespace(sync_platform_catalogs=sync))
     waiting = asyncio.Event()
 
     async def wait(seconds: float) -> None:
@@ -148,7 +151,7 @@ def _services(
 
 def _refreshing(
     monkeypatch: pytest.MonkeyPatch, proxy: _Proxy | None, *public: ModelCatalog
-) -> tuple[SimpleNamespace, AsyncMock]:
+) -> tuple[JobService, AsyncMock]:
     """A service running the real refresh over fake lists, and its gateway store."""
     answers = list(public)
 
@@ -166,11 +169,15 @@ def _refreshing(
     async def sync(providers=None) -> int:
         """`JobService.sync_platform_catalogs` without the service around it."""
         changed = await platform_catalogs.refresh_platform_catalogs(
-            nullcontext, catalogs, providers, proxy=proxy
+            cast("async_sessionmaker[AsyncSession]", nullcontext),
+            cast(ModelCatalogService, catalogs),
+            providers,
+            proxy=cast(LiteLlmProxyClient | None, proxy),
         )
         return len(changed)
 
-    return SimpleNamespace(sync_platform_catalogs=sync), store
+    service = SimpleNamespace(sync_platform_catalogs=sync)
+    return cast(JobService, service), store
 
 
 async def test_a_start_pass_does_not_retry_an_empty_gateway_list(
