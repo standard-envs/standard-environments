@@ -38,6 +38,7 @@ import type {
   AgentVerdict,
   CliListing,
   UnreadableAgent,
+  Credential,
   CredentialDraft,
   CredentialPatch,
   EndpointDraft,
@@ -3106,6 +3107,23 @@ function useVaultFeed<T>(
     || (restEnabled && query.isPending && query.fetchStatus !== "idle")
   );
   return { data, error, isLoading, restEnabled };
+}
+
+/** The viewer's removed sign-in `credentialId`, read only once their `live` list no longer holds it.
+ *  The API returns the viewer's own rows alone, so another person's sign-in stays unnamed. */
+export function useRemovedCredential(
+  devUserId: string,
+  credentialId: string | undefined,
+  live: readonly Credential[] | undefined,
+): Credential | undefined {
+  const gone = credentialId !== undefined && live !== undefined && !live.some((row) => row.id === credentialId);
+  const rows = useQuery({
+    // Under the credentials key, so a credential edit reads it again.
+    queryKey: [...queryKeys.credentials(devUserId), "removed", credentialId],
+    queryFn: ({ signal }) => api.fetchCredentials(signal, true),
+    enabled: gone,
+  });
+  return gone ? rows.data?.find((row) => row.id === credentialId && row.revokedAt) : undefined;
 }
 
 /**

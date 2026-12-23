@@ -16,7 +16,7 @@ import { paletteForEntity } from "@/components/ui/entity-chip";
 import type { RunTargetSelection } from "@/contracts";
 import { launchOptionsKey } from "@/data/analyses-client";
 import type { CredentialModelListing } from "@/data/client";
-import { useAgentRoster, useVault } from "@/data/hooks";
+import { useAgentRoster, useRemovedCredential, useVault } from "@/data/hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { harborChecksPickKey, holdHarborSave, holdPluginSave, pluginCardsKey, PLUGINS_KEY, useHarborChecksPick, usePluginCards, withSavedCard } from "@/data/plugin-cards-hooks";
 import {
@@ -399,6 +399,7 @@ function PickSelector({
     return reopened ? [reopened] : null;
   });
   const [listings, setListings] = useState<ReadonlyMap<string, CredentialModelListing>>(new Map());
+  const removed = useRemovedCredential(identity.userId, chosen?.[0]?.credentialId, vault.resources.credentials);
   // Every pick on this page is a plugin's (Harbor checks' too), so it reads the roster
   // a plugin run is judged by.
   const pick = useTargetPick(identity.userId, chosen, listings, vault.resources.credentials, true, !external, ownLevels);
@@ -443,6 +444,7 @@ function PickSelector({
           isLoading={pick.agents.isPending}
           devUserId={identity.userId}
           credentials={vault.resources.credentials}
+          removedCredential={removed}
           endpoints={vault.resources.endpoints}
           maxTargets={1}
           dropdown

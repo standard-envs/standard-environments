@@ -1928,8 +1928,10 @@ async function credentialResponse(response: Response): Promise<Credential> {
 
 export async function fetchCredentials(
   signal?: AbortSignal,
+  includeRevoked = false,
 ): Promise<readonly Credential[]> {
-  const response = await fetch(`${API_BASE_URL}/settings/credentials`, {
+  const query = includeRevoked ? "?include_revoked=true" : "";
+  const response = await fetch(`${API_BASE_URL}/settings/credentials${query}`, {
     method: "GET",
     cache: "no-store",
     signal,
