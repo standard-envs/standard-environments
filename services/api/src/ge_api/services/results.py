@@ -1837,6 +1837,9 @@ async def ingest_job_result(
         job_team_seats = (await load_job_team_seat_rows(session, [seat_job_id])).get(
             seat_job_id, ()
         )
+    # Review finding (#4539, a hosted job without the key) shown invalid: `_freeze_task`
+    # writes it beside the contract, and production had the operator off before it did
+    # (2026-12-23). `evaluation-config-backfill` repairs one from another install.
     team_operator = team_operator_classes(locked_job.harbor_job_config)
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] = {}
     ingestion_context = _TrialIngestionContext(
