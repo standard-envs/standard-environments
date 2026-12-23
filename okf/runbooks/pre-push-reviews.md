@@ -457,6 +457,10 @@ it is. The limit is compared with `vitest run`'s default, so `pnpm test:watch` o
 with the variable exported can run more than watch's own default of half the threads; the hook runs
 no watch.
 
+Since 2026-12-23 (STA-1523) `web/vitest.setup.ts` gives Testing Library's `findBy` queries and
+`waitFor` 3 s by default in place of 1 s, and a wait that names its own `timeout` keeps it. The first
+mount in `benchmark-analyze.test.tsx` needed 0.9 to 2.6 s on a core shared with two busy loops.
+
 Since 2026-11-28 a push that changes `web/` runs one `vitest related --run` in place of the full web
 suite. It is given the changed modules (every changed file under `web/src`, Markdown included, that
 is not a test, and changed script, JSON and CSS files outside `web/`, because web code imports
