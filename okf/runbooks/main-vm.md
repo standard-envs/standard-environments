@@ -858,8 +858,9 @@ event fired, or from a dispatch. For a release, the preflight on a hosted
 runner before any self-hosted checkout refuses a commit that is not on `main`, or that has
 no Build images run whose `build` job succeeded while the images it carries changed since
 the last production release (ADR-0028 decision 4). A tick puts the same test to each commit
-from `main`'s tip back to the last release and ships the first that passes; with none, it
-is refused too. A refused run migrates nothing, and
+from `main`'s tip back to the last release's own and takes the first that passes, so a tick
+with nothing newer built ends on the last release and finds nothing to ship. With no release
+on record it judges the tip alone. A refused run migrates nothing, and
 Deploy never runs. A ship whose commits change neither the images nor a migration (docs,
 workflows) ends with Deploy finding nothing to release: the migrate job runs only when a
 migration is pending, and Deploy's `apply` job only when something deployable changed, so
@@ -887,7 +888,7 @@ it. Release now, for the principal and the orchestrators during an outage, is th
 dispatch below. Every Migrate run that reaches its job waits on its Actions page for the
 `database-migration-dev` reviewer's approval (davidbzyk), a dispatch included, and later Migrate
 runs queue behind it, since the `production-migrate` group has cancel-in-progress off
-(`migrate-database.yml`, lines 155-157).
+(the `migrate` job's `concurrency` in `migrate-database.yml`).
 
 A published release still ships one chosen `main` commit at once. Not every merge has a
 built image: Build skips older commits a newer merge superseded,
@@ -1081,7 +1082,8 @@ When `main` moves, or releases overlap, mid-chain:
 - Release and Migrate carry the tag's commit to Deploy in their run names.
   Each run's own `head_sha` is the tip when it starts. A dispatched Migrate
   uses `main`. A tick's run name holds the tip it started from, so Deploy reads the
-  commit it chose from that Migrate run's `tick-commit` artifact. For an infra-only release reusing a deployed pair, trace the
+  commit it chose from that Migrate run's `tick-commit` artifact.
+  For an infra-only release reusing a deployed pair, trace the
   application's commits in `hosted-release.json` and infra by the run title.
 - Deploy's `apply` queue does not keep release order, so an automatic release whose commit
   the last successful release, or the newest attempted one (a failed release may already

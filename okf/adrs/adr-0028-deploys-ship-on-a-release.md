@@ -130,16 +130,16 @@ failed that way while older commits sat built and unshipped.
    2026-12-14, the newest built commit since 2026-12-23; STA-582 / run 12-10-26-mac-i).
    `migrate-database.yml` adds `schedule: [{cron: "23 * * * *"}]`: UTC, around the
    clock, off the hour because GitHub starts a cron late. A tick starts at `GITHUB_SHA`
-   (`main`'s tip) and walks back to the last production release, that release's commit
-   included, and ships the first commit decision 4's preflight admits: its Build images
-   run has a `build` job that succeeded, or one that skipped while nothing the images
-   carry changed since the last production ship. Commits still building ship with a
-   later tick. When nothing in that range is admitted the tick is refused and changes
-   nothing, and a GitHub read that fails stops it instead of counting as unbuilt. The
-   run's title was fixed at the tip before the walk, so Migrate uploads the chosen commit
-   as the `tick-commit` artifact and Deploy reads it from the Migrate run it follows. A
-   release still ships the one commit it names, and a dispatch `main`'s tip. A tick
-   whose chosen commit already shipped finds no
+   (`main`'s tip), walks back to the last production release's commit, and ships the first
+   commit decision 4's preflight admits. That commit's Build images run has a `build` job
+   that succeeded, or one that skipped while nothing the images carry changed since the
+   last production ship. Commits still building ship with a later tick. When nothing newer
+   is built the walk ends on the last release's own commit and the tick finds nothing to
+   ship. With no release on record it judges the tip alone. A GitHub read that fails stops
+   the tick instead of counting as unbuilt. The run's title was fixed at the tip before the
+   walk, so Migrate uploads the chosen commit as the `tick-commit` artifact and Deploy
+   reads it from the Migrate run it follows. A release still ships the one commit it names,
+   and a dispatch `main`'s tip. A tick whose chosen commit already shipped finds no
    migration pending and nothing deployable; Deploy's `pending` job marks it a no-op when
    the gateway (against its own last apply) and Terraform decisions also find nothing, and
    every job that names an environment skips, since GitHub opens one as soon as such a job

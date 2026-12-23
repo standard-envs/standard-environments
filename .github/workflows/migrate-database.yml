@@ -56,11 +56,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Runs right after naming the commit and this hosted checkout of the workflow's main
-      # commit (the retry helper and deploy_decide.py, with full history), before any
-      # self-hosted checkout, so an off-main or unbuilt commit migrates nothing, and
-      # Deploy, which needs this run's success, never reaches beast. A tick takes the
-      # newest commit that passes, so a tip still building holds nothing back (ADR-0028).
+      # Before any self-hosted checkout, so a refused commit migrates nothing and never reaches
+      # beast. A tick takes the newest commit that passes (ADR-0028).
       - name: Refuse a commit off main or without a built image
         id: built
         if: github.event_name != 'workflow_dispatch'
@@ -71,9 +68,8 @@ jobs:
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
-          # Sets `refusal`, empty when $1 can ship: a Build images run for it has a build job that
-          # succeeded (`run_id`), or one that skipped while Deploy would build nothing. Call it
-          # plainly: `if judge` would drop errexit and read a failed lookup as unbuilt.
+          # Sets `refusal`, empty when $1 can ship, and `run_id` when its own build job succeeded.
+          # Call it plainly: `if judge` would drop errexit and read a failed lookup as unbuilt.
           judge() {
             run_id="" refusal=""
             # Every successful Build images run for $1, by commit, so no history window: a
@@ -93,8 +89,7 @@ jobs:
             refusal="$1 has no Build images run whose build job succeeded; ship it once one does"
             "$skipped" || return 0
             # A skipped build job published no images, so it stands only when Deploy's own
-            # decision, read from the same arguments (the last release, and --retry after a
-            # failed attempt), builds nothing; otherwise Deploy would ask for missing images.
+            # decision, read from the same arguments, builds nothing.
             pending="$(infra/main-vm/last-release.sh pending-args)"
             mapfile -t args <<<"$pending"
             decision="$(python3 scripts/deploy_decide.py pending "${args[@]}" --head "$1")"
@@ -106,10 +101,12 @@ jobs:
             fi
           }
           if [ "$EVENT" = schedule ]; then
-            # From main's tip back to the last release, so a tick never ships an older one.
+            # From main's tip back to the last release's commit, so a tick never ships an older
+            # one; with no release on record, the tip alone.
             last="$(infra/main-vm/last-release.sh sha)"
-            commits="$(git rev-list "${last:+${last}..}${SHA}")"
-            for SHA in $commits $last; do
+            commits="$SHA"
+            [ -z "$last" ] || commits="$(git rev-list "${last}..${SHA}") ${last}"
+            for SHA in $commits; do
               judge "$SHA"
               [ -n "$refusal" ] || break
               echo "$refusal"

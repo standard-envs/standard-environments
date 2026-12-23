@@ -837,6 +837,24 @@ def test_a_tick_never_ships_a_commit_older_than_the_last_release(
     assert not (tmp_path / "output").exists()
 
 
+def test_a_tick_with_no_release_on_record_judges_only_the_tip(
+    tmp_path: Path, release_repo: dict[str, str]
+) -> None:
+    """With no last release to stop at, the walk would read all of main's history."""
+    done = _preflight(
+        tmp_path,
+        cwd=Path(release_repo["cwd"]),
+        EVENT="schedule",
+        SHA=release_repo["app"],
+        BUILT_7="success",
+        **{f"RUNS_{release_repo['infra']}": "7"},
+    )
+
+    assert done.returncode == 1
+    assert f"{release_repo['app']} has no Build images run" in done.stderr
+    assert f"head_sha={release_repo['infra']}" not in (tmp_path / "gh.log").read_text()
+
+
 def test_a_tick_stops_when_a_build_lookup_fails(
     tmp_path: Path, release_repo: dict[str, str]
 ) -> None:
