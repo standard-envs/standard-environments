@@ -501,7 +501,7 @@ async def _read_set(
     names = [n for n in manifest_candidates(path) if listed is None or n in listed]
     path = canonical_manifest_path(path)
     missing = None
-    workflow = False
+    workflow = None
     for name in names:
         try:
             raw = await github.read_file(
@@ -517,8 +517,8 @@ async def _read_set(
         try:
             manifest = parse_manifest(raw)
             break
-        except WorkflowManifest:
-            workflow = True
+        except WorkflowManifest as exc:
+            workflow = workflow or str(exc)
         except ManifestInvalid as exc:
             return ManifestReport(
                 "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
@@ -528,7 +528,7 @@ async def _read_set(
         return ManifestReport(
             "missing",
             commit,
-            "team plugin metadata" if workflow else _bounded_reason(reason),
+            _bounded_reason(workflow or reason),
             path=None if workflow and tree is not None else path,
             tree=tree,
         )

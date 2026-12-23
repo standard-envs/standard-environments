@@ -5,9 +5,12 @@ import pytest
 from ge_cli_core.repo_manifest import (
     DEFAULT_MANIFEST_PATH,
     ManifestInvalid,
+    SandboxOnlyManifest,
+    WorkflowManifest,
     canonical_manifest_path,
     manifest_candidates,
     manifest_path,
+    nameable_manifest_path,
     parse_manifest,
 )
 
@@ -182,6 +185,21 @@ def test_a_requested_manifest_path_is_stored_under_the_newest_name():
         manifest_path("../ge.toml")
 
 
+@pytest.mark.parametrize("path", [r"C:\x", "C:x", r"\x", r"\\host\share\x", "a:b"])
+def test_windows_anchors_are_neither_requestable_nor_discoverable(path: str) -> None:
+    """An eval set must be nameable on every platform."""
+    with pytest.raises(ValueError, match="relative path"):
+        manifest_path(path)
+    assert not nameable_manifest_path(path)
+
+
+@pytest.mark.parametrize("path", ["a/b", ".", r"dir\file"])
+def test_relative_manifest_paths_keep_their_spelling(path: str) -> None:
+    """A backslash between path components is not a root."""
+    assert manifest_path(path) == path
+    assert nameable_manifest_path(path)
+
+
 def test_committed_team_root_is_relative_and_has_one_source():
     """Choose committed or generated content without accepting an escaping path."""
     raw = b'[tasks]\nroot="evals"\nkind="team"'
@@ -203,3 +221,25 @@ root='cases\\teams'
     for root in (b"", b"C:", b".."):
         with pytest.raises(ManifestInvalid, match="tasks.root"):
             parse_manifest(raw.replace(b"cases", root))
+
+
+def test_sandbox_only_skips_eval_validation() -> None:
+    """A standalone sandbox must not become a broken eval set."""
+    with pytest.raises(
+        SandboxOnlyManifest, match="sandbox manifest only, not an eval set"
+    ):
+        parse_manifest(b'[sandbox]\nname="build"\nsize="micro"')
+
+
+def test_sandbox_does_not_hide_eval_sources_or_team_metadata() -> None:
+    """Keep both kinds of eval and give the schema 2 team reader priority."""
+    sandbox = b'\n[sandbox]\nname="build"\nsize="micro"'
+    tasks = b'schema=1\n[tasks]\nroot="cases"\nkind="team"'
+    assert parse_manifest(tasks + sandbox).tasks_root == "cases"
+    assert parse_manifest(VALID + sandbox).tasks_root == "build/tasks"
+    with pytest.raises(WorkflowManifest, match="team plugin"):
+        parse_manifest(b"schema=2\n[team]" + sandbox)
+    for raw in (b"schema=1\n[generate]" + sandbox, b"sandbox=1", b"[team]"):
+        with pytest.raises(ManifestInvalid) as error:
+            parse_manifest(raw)
+        assert not isinstance(error.value, WorkflowManifest)

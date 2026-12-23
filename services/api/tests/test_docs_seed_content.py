@@ -20,6 +20,7 @@ from ge_api.services.run_group_lanes import EXECUTION_LANES
 from ge_api.services.run_visibility import AUDIENCES
 from ge_cli._entry import main as se_entry
 from ge_cli.main import app as se_app
+from ge_cli_core.sandbox_manifest import read_sandbox
 from ge_core.config import RunnerEnvironment
 from ge_core.credentials.oauth_refresh import SUBSCRIPTION_REFRESH
 from ge_core.gcp_batch.gpus import (
@@ -782,6 +783,21 @@ def test_compute_usage_guide_says_which_months_the_list_holds():
         "an allocation is booked into it",
     ):
         assert source in text, source
+
+
+def test_cli_guide_covers_sandbox_settings_and_has_a_valid_example() -> None:
+    """The local check has a usable example, field reference and error guidance."""
+    text = _section("cli", "cli-sandbox-check")
+    assert "se sandbox check [PATH]" in text and "exit code 2" in text
+    example = _text(_block("cli", "cli-sandbox-example"))
+    section = read_sandbox(example.encode())
+    assert section is not None
+    assert section.dockerfile == "Dockerfile" and section.disk_gb == 50
+    for name, value in section.model_dump().items():
+        assert re.search(rf"\b{name}\b", text), name
+        if isinstance(value, dict):
+            for field in value:
+                assert re.search(rf"\b{field}\b", text), field
 
 
 def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():

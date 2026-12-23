@@ -23,6 +23,7 @@ from ge_cli._gate import LocalGate, RungResult
 from ge_cli._harness import app as harness_app
 from ge_cli._mcp import app as mcp_app
 from ge_cli._profile import Finding
+from ge_cli._sandbox import app as sandbox_app
 from ge_cli._workflow import app as workflow_app
 from ge_cli_core.harbor.pin import (
     HARBOR_PINNED_VERSION,
@@ -71,6 +72,7 @@ task_app = typer.Typer(
 app.add_typer(task_app, name="task")
 app.add_typer(harness_app, name="harness")
 app.add_typer(mcp_app, name="mcp")
+app.add_typer(sandbox_app, name="sandbox")
 
 skills_app = typer.Typer(
     help="Upload edited skills a run injects in place of a task image's own.",

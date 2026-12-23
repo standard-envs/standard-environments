@@ -115,6 +115,8 @@ from verifying provider access and starting a run.
 
 The CLI and Validate and push guides describe choosing a private benchmark with
 `se push --benchmark`. Validate and push covers label defaults, overrides and retries.
+The CLI guide shows how to run `se sandbox check [PATH]` locally. It includes a
+minimal `se.toml`, field defaults, validation rules and how to read errors.
 The CLI guide explains trace group discovery, local masking, named-folder upload,
 and the trace folder listing (STA-174). Its layout paragraph names a Harbor trial's
 `agent/trajectory.json` or a step's `steps/<step>/agent/trajectory.json` as uploading

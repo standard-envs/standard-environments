@@ -48,11 +48,12 @@ class ManifestInvalid(ValueError):
 
 def relative_repo_path(value: str) -> str:
     """*value* as a relative path inside the repository, or ValueError."""
-    # The `manifest_path_relative` CHECK's rule (no leading slash, no ".."), and no NUL,
-    # which no repository path holds and Postgres text refuses.
+    # Beyond the database CHECK, reject NUL and Windows drives and roots.
+    # A Windows join can discard the repository even for a drive-relative path.
     if (
         not value
         or PurePosixPath(value).is_absolute()
+        or PureWindowsPath(value).anchor
         or ".." in value
         or "\x00" in value
     ):
@@ -235,8 +236,6 @@ class CommittedTasks(BaseModel):
     @classmethod
     def _root(cls, value: str) -> str:
         """Compare the same repository-relative path on disk and in Git trees."""
-        if PureWindowsPath(value).drive:
-            raise ValueError("must be a relative path inside the repository")
         return _normalised_repo_path(value.replace("\\", "/"))
 
 
@@ -275,7 +274,11 @@ class RepoManifest(BaseModel):
 
 
 class WorkflowManifest(ManifestInvalid):
-    """A plugin's team loader declaration has its own schema."""
+    """A workflow declaration that eval discovery skips."""
+
+
+class SandboxOnlyManifest(WorkflowManifest):
+    """A sandbox definition without an evaluation source."""
 
 
 def parse_manifest(raw: bytes) -> RepoManifest:
@@ -293,6 +296,10 @@ def parse_manifest(raw: bytes) -> RepoManifest:
         and isinstance(document.get("team"), dict)
     ):
         raise WorkflowManifest("schema 2 describes a team plugin")
+    if isinstance(document.get("sandbox"), dict) and document.keys().isdisjoint(
+        {"generate", "pipeline", "tasks"}
+    ):
+        raise SandboxOnlyManifest("sandbox manifest only, not an eval set")
     try:
         return RepoManifest.model_validate(document)
     except ValidationError as exc:
