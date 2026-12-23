@@ -22,6 +22,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.live_changes import notify_trace_folder
+from ge_api.services.share_accounts import resolve_share_account
 from ge_api.services.transcript_projection import run_read_in_projection_slot
 from ge_api.services.trial_display import MAX_PLAYBACK_BYTES, playback_chunks
 from ge_cli_core.scrubber import scrub
@@ -113,6 +114,28 @@ async def readable_workflow_owners(
         query = query.where(TraceFolder.folder_id == workflow_id)
     rows = await session.execute(query)
     return [(owner_id, folder_id) for owner_id, folder_id in rows]
+
+
+async def list_trace_folder_shares(
+    session: AsyncSession, principal: Principal, folder_id: UUID
+) -> list[User]:
+    """List a folder's sharees to its exact owner in email order."""
+    owned = await session.scalar(
+        sa.select(TraceFolder.folder_id).where(
+            TraceFolder.folder_id == folder_id,
+            TraceFolder.owner_id == principal.user_id,
+        )
+    )
+    if owned is None:
+        raise TraceNotFound
+    return list(
+        await session.scalars(
+            sa.select(User)
+            .join(TraceFolderShare, TraceFolderShare.user_id == User.user_id)
+            .where(TraceFolderShare.folder_id == folder_id)
+            .order_by(User.email, User.user_id)
+        )
+    )
 
 
 async def read_trace_folder(
@@ -361,11 +384,26 @@ async def delete_trace_group(
 
 
 async def share_trace_folder(
-    session: AsyncSession, principal: Principal, folder_id: UUID, user_id: str
+    session: AsyncSession,
+    principal: Principal,
+    folder_id: UUID,
+    user_id: str | None = None,
+    *,
+    email: str | None = None,
 ) -> None:
     """Idempotently grant a non-operator reader under folder and recipient locks."""
     await _owned_folder(session, principal, folder_id)
     refusal = "trace folders cannot be shared with their owner or operators"
+    if email is not None:
+        recipient = await resolve_share_account(
+            session,
+            email,
+            owner_id=principal.user_id,
+            owner_label="workflow",
+        )
+        user_id = recipient.user_id
+    if user_id is None:
+        raise ValueError("share_trace_folder needs user_id or email")
     if user_id == principal.user_id:
         raise TraceConflict(refusal)
     role = await session.scalar(
