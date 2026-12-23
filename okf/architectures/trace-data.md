@@ -509,7 +509,9 @@ even before the prompt hook arrives. For the run boundary, an undated Grok
 prompt waits for its hook or takes the time of the next dated prompt in
 the unread records. The next run starts once the uploader sees the prompt and a
 `new_work_events` wake at or after `done_at` (any wake for Antigravity and Pi).
-`WorkflowCli.prompt_time` identifies prompts (Claude slash commands included,
+`WorkflowCli.prompt_time` counts a top-level image without text in a Claude Code
+or Pi user record, and an `input_image` in a Codex user record. It identifies
+prompts (Claude slash commands included,
 skipping `tool_result`, `isMeta`, `isCompactSummary`,
 `isVisibleInTranscriptOnly`, local-command/bash output, `[Request interrupted
 by user`, `<task-notification>`, and Codex injected context/notification blocks; Antigravity `USER_INPUT`; Pi `message`/`user` after

@@ -224,6 +224,21 @@ def _content_text(content: object, block_types: tuple[str, ...]) -> str:
     ).strip()
 
 
+def _has_prompt(
+    content: object,
+    *,
+    image_type: str,
+    text_types: tuple[str, ...] = ("text",),
+    excluded: tuple[str, ...] = (),
+) -> bool:
+    """Recognize user text or a top-level image, keeping injected text excluded."""
+    if text := _content_text(content, text_types):
+        return not text.startswith(excluded)
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and block.get("type") == image_type for block in content
+    )
+
+
 def child_start(data: bytes) -> float | None:
     """Use the first timestamp on a complete record in a child's own log."""
     for raw in data.splitlines(keepends=True):
@@ -278,10 +293,9 @@ def _claude_prompt_time(event: dict[str, Any], *_rest: Any) -> float | None:
     ):
         return None
     message = event.get("message")
-    text = _content_text(
-        message.get("content") if isinstance(message, dict) else None, ("text",)
-    )
-    if not text or text.startswith(_CLAUDE_NON_PROMPT):
+    if not isinstance(message, dict) or not _has_prompt(
+        message.get("content"), image_type="image", excluded=_CLAUDE_NON_PROMPT
+    ):
         return None
     return _record_timestamp(event.get("timestamp"))
 
@@ -558,8 +572,12 @@ def _codex_prompt_time(event: dict[str, Any], *_rest: Any) -> float | None:
         or payload.get("role") != "user"
     ):
         return None
-    text = _content_text(payload.get("content"), ("input_text", "text"))
-    if not text or text.startswith(_CODEX_NON_PROMPT):
+    if not _has_prompt(
+        payload.get("content"),
+        image_type="input_image",
+        text_types=("input_text", "text"),
+        excluded=_CODEX_NON_PROMPT,
+    ):
         return None
     return _record_timestamp(event.get("timestamp"))
 
@@ -1088,7 +1106,7 @@ def _pi_prompt_time(
         event.get("type") != "message"
         or not isinstance(msg, dict)
         or msg.get("role") != "user"
-        or not _content_text(msg.get("content"), ("text",))
+        or not _has_prompt(msg.get("content"), image_type="image")
     ):
         return None
     ts, cutoff = _record_timestamp(event.get("timestamp")), row.get("fork_cutoff")

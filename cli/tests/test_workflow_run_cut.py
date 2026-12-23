@@ -1947,6 +1947,95 @@ def test_antigravity_cut_preserves_privacy_state_across_off_on_switch(
     assert "b run2 private" not in json.dumps(platform.batches)
 
 
+@pytest.mark.parametrize("cli", ["claude-code", "codex", "pi"])
+def test_image_only_prompt_after_done(
+    env: tuple[Path, _FakePlatform], cli: str
+) -> None:
+    """A Claude stream, Codex file or Pi extension image starts Run 2."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    sid = "lead"
+    png = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+        "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    if cli == "claude-code":
+        path = _claude_log(root, sid)
+        first = _line("user", "first")
+        source = {"type": "base64", "media_type": "image/png", "data": png}
+        image = _line("user", [{"type": "image", "source": source}])
+        reply = _assistant("m2", [{"type": "text", "text": "answer"}])
+        submit, stop = _event(path, "UserPromptSubmit", prompt=""), _event(path, "Stop")
+    elif cli == "codex":
+        path, _ = _codex_log(root, sid)
+        first = _codex_user("first")
+        record = json.loads(_codex_user(""))
+        record["payload"]["content"] = [
+            {"type": "input_image", "file_id": "file_123", "detail": "high"}
+        ]
+        image = json.dumps(record) + "\n"
+        reply = _codex_assistant("answer")
+        submit = _codex_event(path, sid, "UserPromptSubmit", prompt="")
+        stop = _codex_event(path, sid, "Stop")
+    else:
+        path = _pi_log(root, sid)
+        first = _pi_rec("session", 100, id=sid) + _pi_msg("user", "first", 101)
+        blocks = [
+            {"type": "text", "text": ""},
+            {"type": "image", "data": png, "mimeType": "image/png"},
+        ]
+        image = _pi_rec(
+            "message",
+            200,
+            message={"role": "user", "content": blocks, "timestamp": 200000},
+        )
+        reply = _pi_msg("assistant", "answer", 201)
+        submit, stop = None, _pi_event(path, sid, "turn_end")
+
+    path.write_text(first)
+    upload(stop, cli=cli)
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with path.open("a") as f:
+        f.write(image + reply)
+    if submit:
+        upload(submit, cli=cli)
+    upload(stop, cli=cli)
+    assert [
+        b["run"]
+        for b in platform.batches
+        for s in b["steps"]
+        if s["message"] == "answer"
+    ] == ["lead-2"]
+    second = [b for b in platform.batches if b["run"] == "lead-2"]
+    assert second[0]["batch"] == 1
+    assert [s for b in second for s in b["steps"]][0]["step_id"] == 1
+    assert platform.runs["default", sid]["ended"]
+
+
+def test_image_in_non_prompt_does_not_cut() -> None:
+    """Ignore nested tool images, synthetic messages and empty text without an image."""
+    from ge_cli._workflow_cli import CLAUDE_CODE, CODEX, PI
+
+    image = {
+        "type": "image",
+        "source": {"type": "base64", "media_type": "image/png", "data": "AA=="},
+    }
+    result = {"type": "tool_result", "tool_use_id": "c1", "content": [image]}
+    notice = json.loads(
+        _codex_user("<subagent_notification>done</subagent_notification>")
+    )
+    notice["payload"]["content"].append({"type": "input_image", "file_id": "file_123"})
+    for adapter, event in (
+        (CLAUDE_CODE, json.loads(_line("user", [result]))),
+        (CLAUDE_CODE, json.loads(_line("user", [image], isMeta=True))),
+        (CODEX, notice),
+        (PI, json.loads(_pi_msg("user", "", 100))),
+    ):
+        assert adapter.prompt_time is not None
+        assert adapter.prompt_time(event, {}, 0, 1) is None
+
+
 def test_pi_done_cuts_run_and_selects_by_env_var(
     env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
 ) -> None:
