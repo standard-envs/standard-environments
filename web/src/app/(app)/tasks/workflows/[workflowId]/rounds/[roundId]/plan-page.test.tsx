@@ -361,6 +361,14 @@ it("offers a comment on the whole plan and on every point with text of its own",
   expect(screen.queryByRole("button", { name: "Comment on Findings" })).not.toBeInTheDocument();
 });
 
+// Break: a button reading only "Comment" above a plan that opens with a heading, so about nothing in sight.
+it("says on the button itself that a comment is on the whole plan", async () => {
+  app({ body: roundDoc({ texts: ["## Findings\nText."], points: [[{ item: "Findings", line: 0, heading: "Findings" }]] }) });
+  renderPlan();
+  const button = await screen.findByRole("button", { name: "Comment on the whole plan" });
+  expect(button).toHaveTextContent("Comment on the whole plan");
+});
+
 // Break: a second heading parser in the app: the record's lines alone say where a point starts.
 it("cuts the text where the record says, not where headings are", async () => {
   const text = "Before.\n### R1 Cut here\nOne.\n### Not a point\nStill R1.";

@@ -154,7 +154,7 @@ export function PointComments({
             else setOpen(true);
           }}
         >
-          Comment
+          {item === WHOLE_PLAN ? "Comment on the whole plan" : "Comment"}
         </button>
       ) : null}
       {boxed ? (
@@ -181,6 +181,7 @@ export function PointComments({
           />
           {mode === "closed" ? (
             <>
+              {/* Review note: the service turns Comment off for an approved plan only, so this is its reason. */}
               <p className="text-err">This plan was approved, so this comment can&apos;t be saved.</p>
               <button type="button" className="button-secondary" onClick={() => typed.drop(item)}>
                 Discard
