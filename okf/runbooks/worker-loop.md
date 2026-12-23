@@ -2044,7 +2044,22 @@ sharing the changed trial's job, since a job's trial count decides whether its j
 gateway usage counts as one trial's own. An agent with no `TOOL_CLASSES` rows stores no
 tool-class shares, and a shell call counts as a read or search only when every program
 in it only reads or searches and nothing redirects into a file (`shell_classes` in the
-trace projection).
+trace projection). This holds for every harness with `TOOL_CLASSES` rows. `command_words`
+reads one command at a time, and text it does not know keeps the call a run: a substitution, a
+heredoc, a lone `&`, `$'…'` or an open quote. So does a flag in `_WRITING_FLAGS`
+(`find -delete`, `fd -x`, `less -o`), a word that starts with `-` between a launcher and its
+program (`env -S rm cat`, `time -o FILE cat`), and a word after `done`, `fi`, `esac` or `}`.
+A line with an unquoted parenthesis, or with a `$` outside single quotes that is not escaped, is
+a run.
+
+A `sed` is a read in one shape: `-n`, `--quiet` or `--silent` first, then the script, then only
+words that do not start with `-`. The script needs a `p`, `P` or `l` at line or `/regex/` addresses, and
+`q` may stand beside it. Any other spelling (`-e`, `-ne`, `-E`, `--`) or command (`=`, `s/a/b/p`,
+`{p}`, `\cREc`, an address holding a `;` or a variable) stays a run.
+
+Every program's words are judged as written, before the shell expands them. A brace or a glob that
+turns into a flag is not seen: `sed -n 1p {-i,FILE}`, or `sed -n 1p *` beside a file named `-i`,
+edits files and still counts as a read.
 
 Since 2026-10-21 (`EXTRACTOR_VERSION` 6) the trace projection also keeps facts it used
 to drop. Each one's source is a data row, so the next harness is a row:
@@ -2055,9 +2070,13 @@ to drop. Each one's source is a data row, so the next harness is a row:
   its MCP naming),
   from a harness's MCP tool names (`MCP_TOOL_NAMES`: Claude Code, Hermes and Codex
   `mcp__server__tool`, Goose, Grok Build and Cline `server__tool`), or from a shell line that prints
-  `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or a print-only
-  `sed -n`; listing, searching, writing, staging or moving the file is not a load). Skill metrics stay unknown for a harness that is
-  neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
+  `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a line
+  Tool mix calls a read, such as `cat`, `head` or `sed -n '1,200p' FILE`). Two things are read more kindly here than
+  in Tool mix: a variable that begins an argument's path, `cat $HOME/…`, and the line numbers a code-mode script fills
+  in, `sed -n '${a},${b}p' FILE`. Listing, searching, writing, staging or moving the file is not a load. Since version
+  10 neither is any other `sed` (`-n -e 1,20p`, `--posix`, `s/a/b/p`, a script that writes), a read behind a launcher's
+  option (`env -u PAGER cat`), in parentheses or beside any other variable, `HOME=$HOME/… cat x` included.
+  Skill metrics stay unknown for a harness that is neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
   name longer than the key limit is shortened (`label_key`) and never refuses the
   projection.
 - **`tool_errors`.** Counted from each harness's result flag (`RESULT_ERROR_FIELDS`:
@@ -2088,7 +2107,10 @@ to drop. Each one's source is a data row, so the next harness is a row:
   stored count was None, a wrong value, and the principal named missing thinking tokens as
   a defect. The bump
   marks every stored projection stale, so that pass re-extracts all of them, not only
-  mini-swe-agent's. The trial page's transcript code (`web/src/lib/atif.ts`) reads the same step paths and
+  mini-swe-agent's. `EXTRACTOR_VERSION` 10 (STA-1239) counts a shell line whose `|` or `>`
+  sits inside quotes, and a `sed -n SCRIPT FILE` that only prints, as a search or read instead of a
+  run, and a `case` branch, `fd -x` bundle or `less -o` that writes as a run;
+  the same pass re-extracts every stored projection for that too. The trial page's transcript code (`web/src/lib/atif.ts`) reads the same step paths and
   sealed keys. A
   native transcript GE folds into steps (`universal_projection._metrics`) records a usage
   field that names reasoning (`thinking_tokens` from antigravity-cli, `reasoning` from pi and

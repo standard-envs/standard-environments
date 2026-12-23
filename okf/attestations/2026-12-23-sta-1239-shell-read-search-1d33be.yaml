@@ -1,0 +1,126 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T13:06:26.632222Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2022-2062 and 2076-2092, and 2036-2045 again after the last edit, against shell_class, command_words, _sed_prints_only, _WRITING_FLAGS and find_program in trace_tool_metrics.py and EXTRACTOR_VERSION in trace_metrics.py. The rest of the note was not read."
+  details: "States when a shell call counts as a read or search, and what EXTRACTOR_VERSION 10 changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T13:06:29.291726Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-behaviour-p line (166) after editing it, against that paragraph in docs_seed/analyze.json. The rest of the note was not read."
+  details: "The paragraph now says when a shell command counts as a read or a search."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T13:06:31.916439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for trace_metrics, EXTRACTOR_VERSION, trace_tool_metrics and shell. The note was not read."
+  details: "Named only because trace_metrics.py changed: EXTRACTOR_VERSION 9 to 10."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T13:52:42.593024Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2028-2064 and 2074-2094 after editing the sed sentence, against _script_prints, _sed_prints_only, _runs_nothing and _writes in trace_tool_metrics.py. The rest of the note was not read."
+  details: "A sed address holding a semicolon keeps the call a run."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T14:56:59.932934Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraphs, the skills bullet and the EXTRACTOR_VERSION 10 sentence after editing them, against command_words, _sed_prints_only, _WRITING_FLAGS, _runs_nothing, shell_class and reads_skill_file in trace_tool_metrics.py. The rest of the note was not read."
+  details: "Narrows sed to one spelling, drops the env and time flag rows, and says a lone sed -n still loads a skill."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T14:57:02.491274Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-behaviour-p line against that paragraph in docs_seed/analyze.json after its sed sentence changed. The rest of the note was not read."
+  details: "The guide now names the one sed spelling that counts as a read; the note's line needed no change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T15:07:11.228398Z"
+  kind: reread
+  status: pass
+  method: "Read the skills bullet after editing it, against reads_skill_file in trace_tool_metrics.py. The rest of the note was not read again."
+  details: "Says which lone sed lines load a skill: a -n, no -i, and no semicolon, pipe or newline."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T15:58:55.830075Z"
+  kind: reread
+  status: pass
+  method: "Read the two shell-class paragraphs after editing them, against shell_class, command_words, _writes and _runs_nothing in trace_tool_metrics.py. The rest was not read again."
+  details: "A launcher with an option makes the line a run; the time -o exception is gone."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T15:58:58.555900Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-behaviour-p line against that paragraph in docs_seed/analyze.json after its launcher clause was added. The rest was not read."
+  details: "The guide names launcher options as runs; the note's line needed no change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T16:13:08.423178Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraph and the skills bullet after editing them, against command_words, shell_class and reads_skill_file in trace_tool_metrics.py. The rest was not read again."
+  details: "Says where a ( opens a subshell, and that a read behind a launcher's option no longer loads a skill."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T16:48:40.425552Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraphs and the skills bullet after editing them, against _SHELL_PIECE, command_words, _sed_prints_only and reads_skill_file in trace_tool_metrics.py. The rest was not read again."
+  details: "An unquoted parenthesis makes the line a run and loads no skill; sed's P counts as printing."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T16:48:43.212373Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-behaviour-p line against that paragraph in docs_seed/analyze.json after its parenthesis clause was added. The rest was not read."
+  details: "The guide names a parenthesis outside quotes as a run; the note's line needed no change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T17:17:36.132314Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraphs and the skills bullet after editing them, against _SHELL_PIECE, command_words, _HARMLESS_REDIRECT and reads_skill_file in trace_tool_metrics.py. The rest was not read again."
+  details: "A dollar sign the shell expands makes the line a run; the lone sed rule is main's whole test again."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T17:17:41.182752Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-behaviour-p line against that paragraph in docs_seed/analyze.json after its variable clause was added. The rest was not read."
+  details: "The guide names a variable as a run; the note's line needed no change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T17:24:17.057088Z"
+  kind: reread
+  status: pass
+  method: "Read the skills bullet after editing it, against _PATH_VARIABLE and reads_skill_file in trace_tool_metrics.py. The rest was not read again."
+  details: "A variable that begins a path still loads a skill."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T18:05:33.775079Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraphs and the skills bullet after editing them, against _WORD_PIECE, _SHELL_GAP, command_words, shell_class, _PATH_VARIABLE and reads_skill_file in trace_tool_metrics.py. The rest was not read again."
+  details: "The reader takes one command at a time; a variable after an equals sign loads no skill."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T18:49:09.050748Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraphs and the skills bullet after editing them, against reads_skill_file, _PATH_VARIABLE, _FILLED_RANGE, shell_class and _sed_prints_only in trace_tool_metrics.py. The rest was not read again."
+  details: "A skill loads only when Tool mix calls the line a read; the separate rule for a lone sed is gone."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T19:29:15.346866Z"
+  kind: reread
+  status: pass
+  method: "Read the shell-class paragraphs after adding the one on expansion, against command_words, _sed_prints_only and shell_class in trace_tool_metrics.py, and ran both named lines in bash. The rest was not read again."
+  details: "Words are judged as written; a brace or a glob that turns into a flag is a named limit."

@@ -539,15 +539,152 @@ def test_a_find_that_deletes_or_executes_stays_a_run(command):
     assert values["share_run"] == (1.0, True)
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        'cat "' + "a" * 200_000,
+        'cat "' + r"\a" * 100_000,
+        "cat <" + "a" * 200_000 + "$(",
+        "sed -n '/" + "a" * 200_000 + "' a.py",
+    ],
+    ids=["open quote", "escapes in quotes", "input file", "sed address"],
+)
+def test_a_long_shell_word_keeps_no_backtracking_state(line):
+    """Reading a line needs memory for a few copies of it, not for each character."""
+    import tracemalloc
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    shell_class("cat a.py")
+    tracemalloc.start()
+    try:
+        assert shell_class(line) is None
+        assert tracemalloc.get_traced_memory()[1] < 8 * len(line)
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize("piece", [";", "&&", "\n ", "cat a;"])
+def test_a_line_of_many_commands_is_read_one_at_a_time(piece):
+    """4 MB of `;` took 276 MiB when each one kept an empty command."""
+    import tracemalloc
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = "cat a " + piece * 20_000
+    shell_class("cat a.py")
+    tracemalloc.start()
+    try:
+        assert shell_class(line) == "read"
+        assert tracemalloc.get_traced_memory()[1] < len(line)
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize("program", ["cat", "rg"])
+def test_a_command_of_many_words_keeps_one_list_of_them(program):
+    """48 MB of one-letter words took 321 MiB, against 138 for one list."""
+    import tracemalloc
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = f"{program} " + "a " * 100_000
+    shell_class("cat a.py")
+    tracemalloc.start()
+    try:
+        assert shell_class(line) is not None
+        # A list holds 8 bytes for each word, which is 4 for each byte of this line.
+        assert tracemalloc.get_traced_memory()[1] < 6.5 * len(line)
+    finally:
+        tracemalloc.stop()
+
+
 def test_a_long_digit_run_classifies_in_linear_time():
-    """A model-controlled command of 40,000 digits must not backtrack quadratically."""
+    """A model-written command of 40,000 characters must not backtrack quadratically."""
     import time
 
     from ge_api.services.trace_tool_metrics import shell_class
 
     started = time.perf_counter()
     shell_class("cat " + "1" * 40_000)
+    shell_class("sed -n '" + "1p;\n" * 10_000 + "x' a.py")
+    shell_class("sed -n '1p" + "\n" * 40_000 + "x' a.py")
+    for before in ("", "1", "1p;"):
+        shell_class(f"sed -n '{before}" + " " * 40_000 + "x' a.py")
     assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize("piece", [r"\a", "''", "'a'"])
+def test_a_word_of_many_pieces_is_kept_as_one_text(piece):
+    """32 MB of escapes took 160 MiB when each piece was kept until the word ended."""
+    import tracemalloc
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = "cat " + piece * 100_000
+    shell_class("cat a.py")
+    tracemalloc.start()
+    try:
+        assert shell_class(line) == "read"
+        assert tracemalloc.get_traced_memory()[1] < 2 * len(line)
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize("piece", [r"\a", "''", "'a'"])
+def test_a_flag_of_many_pieces_is_unquoted_in_parts(piece):
+    """Taken off in one go, the quotes of a flag needed 26 times its size."""
+    import tracemalloc
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = "rg -" + piece * 100_000
+    shell_class(r"rg -\a")
+    tracemalloc.start()
+    try:
+        assert shell_class(line) == "search"
+        assert tracemalloc.get_traced_memory()[1] < 5 * len(line)
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize("piece", [r"\a", "''", "'a'"])
+@pytest.mark.parametrize("start", ["cat ", "rg -"])
+def test_a_word_of_many_pieces_takes_no_step_for_each(start, piece):
+    """32 MB of escapes took 8.6 s when Python joined them one by one."""
+    import sys
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    steps: list[str] = []
+    before = sys.getprofile()
+    sys.setprofile(lambda _frame, event, _arg: steps.append(event))
+    try:
+        shell_class(start + piece * 20_000)
+    finally:
+        sys.setprofile(before)
+    assert len(steps) < 1_000
+
+
+@pytest.mark.parametrize("flag", ["'-delete'", '"-delete"', r"\-delete", "''-del'ete'"])
+def test_a_flag_hidden_in_quotes_still_makes_the_call_a_run(flag):
+    """The shell passes `find` the same `-delete` however it is quoted."""
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    assert shell_class(f"find . {flag}") is None
+    assert shell_class(f"find . {flag.replace('-', '')}") == "search"
+
+
+def test_a_word_of_many_pieces_is_joined_once():
+    """1.28 MB of escapes took 3.6 s when each piece copied the word so far."""
+    import time
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = "cat " + r"\a" * 640_000
+    started = time.perf_counter()
+    assert shell_class(line) == "read"
+    assert time.perf_counter() - started < 1.5
 
 
 @pytest.mark.parametrize(
@@ -590,6 +727,298 @@ def test_write_flags_count_only_for_the_program_that_writes(command, share):
     trace = _trace("claude-code", ("Bash", {"command": command}))
     values = _values(agent_name="claude-code", trace=trace)
     assert values[share] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('rg "a|b" file', "search"),
+        ("rg 'a|b' file", "search"),
+        ("grep -E 'foo|bar' file", "search"),
+        ("grep -e 'a|b' file", "search"),
+        ('rg "a|b" file | head -5', "search"),
+        ("cd src && rg 'a|b' file", "search"),
+        ("sed -n '1,20p' file", "read"),
+        ("sed -n 1,20p file", "read"),
+        ("sed -n '1,5p' file | head", "read"),
+        ("head -n 5 file | sed -n '1,3p'", "read"),
+    ],
+)
+def test_a_quoted_pipe_or_a_print_only_sed_is_a_read_or_search(command, expected):
+    """A `|` inside a quoted pattern is not a pipe, and `sed -n` that only prints
+    reads, so both move out of run."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values[f"share_{expected}"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sed -i 's/a/b/' file",
+        "sed --in-place 's/a/b/' file",
+        "sed -n 'w out' file",
+        "sed -n 'W out' file",
+        "sed -n 'e' file",
+        "sed -n 'r other' file",
+        "sed -n 'R other' file",
+        "sed -f script.sed file",
+        "sed --file=script.sed file",
+        "rg foo > hits.txt",
+        "rg foo >> hits.txt",
+        "cat a.py | tee b.py",
+        'rg "$(touch marker.txt)" file',
+        "rg `rm -f x` file",
+        'rg "a|b',
+        "sed -n '1,20p",
+        "awk '{print $1}' file",
+        "sed 's/a/b/' file",
+        "sed -n '1,20p' file && rm out",
+        "sed -n 's/a/b/w out' file",
+        "sed -n -i '1,5p' file",
+        "sed -n '1,5p' file | sed -i 's/a/b/' other",
+    ],
+)
+def test_a_sed_that_can_write_or_a_broken_line_stays_a_run(command):
+    """Any sed that edits, writes, reads a script or runs a command, a redirect,
+    a substitution or an unclosed quote stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "sed -n '1p;w out' file",
+        "sed -n '1p;e touch x' file",
+        "sed -n '1p\nw out' file",
+    ],
+)
+def test_a_sed_script_that_writes_after_a_print_stays_a_run(script):
+    """A `w` or `e` after a `;` or newline inside the script writes, so it stays
+    a run even though the script also prints."""
+    trace = _trace("claude-code", ("Bash", {"command": script}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    ("wrapped", "expected"),
+    [
+        ("timeout 5 cat a.py", "read"),
+        ("FOO=1 cat a.py", "read"),
+        ("if true; then cat a.py; fi", "run"),
+        ("cd src && rg 'a|b' file", "search"),
+    ],
+)
+def test_a_wrapper_or_assignment_before_a_read_still_reads(wrapped, expected):
+    """A launch wrapper, an assignment or a shell keyword before a read does not
+    make the call a run."""
+    trace = _trace("claude-code", ("Bash", {"command": wrapped}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values[f"share_{expected}"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "late_edit",
+    [
+        "sed -n '1,20p' file -i",
+        "sed -n '1,20p' -i file",
+        "sed '1,20p' file",
+    ],
+)
+def test_a_sed_without_quiet_or_with_a_later_edit_flag_stays_a_run(late_edit):
+    """A print script without `-n`, or `-i` after the file, edits, so it stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": late_edit}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
+def test_a_wrapped_print_only_sed_is_a_read():
+    """`timeout` before `sed -n` does not hide the print, so the call is a read."""
+    command = "timeout 5 sed -n '1,20p' file"
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_read"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        "rg 'a\\' ; rm x ; echo \"",
+        'cat \\" ; rm x ; cat "',
+    ],
+)
+def test_a_backslash_that_hides_a_command_stays_a_run(hidden):
+    """A backslash at the end of single quotes, or one before a quote, can hide
+    `rm`, so the call stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": hidden}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Each of these three deleted files when run in bash (2026-12-23).
+        "cat a.py # don't\nrm -rf build # it's stale",
+        "cat $'\\'' x; rm y # '",
+        "find . \\\n-delete",
+        "case $x in a) rm y;; esac; cat z",
+        "for f do rm $f; done; cat z",
+        "cat a.py >&2x",
+        "env -S 'rm x' cat",
+        "cat a.py; env -S 'rm x'",
+        "cat run.sh | sudo -s",
+        "env -i -S 'rm x' cat",
+        "env --split-string='rm x' cat",
+        "env -S 'A=1 rm x' cat",
+        "env -S rm cat",
+        "env --split-string=rm cat",
+        "time -o out cat a.py",
+        "time --output=out cat a.py",
+        "cd src && time -vo out cat a.py",
+        "env timeout --signal=TERM 5 cat a.py",
+        "env -S 'rm;x' cat",
+        "cat a.py\r#; rm x",
+        "find . ';' cat -delete",
+        "sed -n 1p ';' cat -i",
+        "for f; do cat a.py; done junk",
+        # The line does not say what `$p` or `$x` holds.
+        "p='w out'; sed -n \"$p\" a.py",
+        "find . -delete$x",
+        'for f in a b; do cat "$f"; done',
+        'cat < "$HOME/a.py"',
+        "fd -xrm foo",
+        "fd -Hx rm",
+        "cat a.py | less -olog",
+        "less -No log a.py",
+        "less --log-file=log a.py",
+        "cat <<EOF",
+        "source 'a.py; cat'",
+        # A parenthesis can be a subshell, arithmetic, an array, a function or a branch.
+        "((cat))",
+        "(cat a.py)",
+        "(cd src && cat < a.py)",
+        "cat a.py;(cat b.py)",
+        "cmd=(rg needle)",
+        "cat () (rg x)",
+        "case $x in a) cat a.py;; esac",
+    ],
+)
+def test_a_write_the_line_hides_stays_a_run(command):
+    """No quote, comment, joined line, launcher option or bundled flag hides a write."""
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    assert shell_class(command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # GNU sed runs `w out` here: with POSIXLY_CORRECT, options end at the script.
+        "POSIXLY_CORRECT=1 sed -n 'w out' -e 1p a.py",
+        "sed -n q a.py",
+        "sed -n = a.py",
+        "sed -n '1p;=' a.py",
+        "sed -n -- 1p a.py",
+        "sed -n 1p -- a.py",
+        "sed -ne 1p a.py",
+        "sed -n -e 1p a.py",
+        "sed -n --expression=1p a.py",
+        "sed -E -n 1p a.py",
+        "sed -n",
+    ],
+)
+def test_a_sed_outside_the_one_shape_read_stays_a_run(command):
+    """Only `sed -n SCRIPT [FILE...]` that prints lines is a read."""
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    assert shell_class(command) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("for f in a b; do cat a.py; done", "read"),
+        ("for f; do cat a.py; done", "read"),
+        ("select f; do cat a.py; done", "read"),
+        ("FOO=1; cat a.py", "read"),
+        ("cat a.py # don't rm it", "read"),
+        ("cat a.py \\\n  b.py", "read"),
+        ("cd src && cat < a.py", "read"),
+        ("sed -n '1p;/a\\/b/,$p' a.py", "read"),
+        ("sed --quiet '5q;l' a.py", "read"),
+        ("sed --silent 1p a.py b.py", "read"),
+        ("sed -n '1!P' a.py", "read"),
+        ("env A=1 timeout 5 cat a.py", "read"),
+        ("time cat a.py", "read"),
+        ("A='x; rm y' cat a.py", "read"),
+        ("cat ''a.py", "read"),
+        ("sed -n '1~2p\n5,+3p' a.py", "read"),
+        ("sed -n ' 1 ! p ; $p; ' a.py", "read"),
+        ("rg '#include' src", "search"),
+        ("rg '|' src", "search"),
+        ("rg '(a|b)' src", "search"),
+        ("rg 'a => `b` & $(c)' src", "search"),
+        ("rg 'end$' src 2>/dev/null", "search"),
+        ("find . \\( -name a -o -name b \\)", "search"),
+        ("fd -e xml -tx foo", "search"),
+        ("less -poops a.py", "read"),
+    ],
+)
+def test_a_line_that_only_reads_is_not_mistaken_for_a_write(command, expected):
+    """Quoted operators, comments, loops and flag values do not make a read a run."""
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    assert shell_class(command) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "loaded"),
+    [
+        ("sed -n -e '1,20p' {}", False),
+        ("sed -n --expression='1,20p' {}", False),
+        ("/usr/bin/sed -n '1,20p' {}", True),
+        ("sed -n '/needle/p' {}", True),
+        ("sed --quiet 1,20p {}", True),
+        ("sed -n '1,20p' {} 2>/dev/null", True),
+        ("cat {} # load", True),
+        ("for f in a; do cat {}; done", True),
+        ("(cat {})", False),
+        ("source '{}; cat'", False),
+        ("sed -n '1,20p' {} >/dev/null", False),
+        ("sed -n -e 1p -i {}", False),
+        ("sed -n 'w out; q' {}", False),
+        ("sed -n 'w out\nq' {}", False),
+        ("sed -n 1p -e 2p {}", False),
+        ("sed -n '1!p' {}", True),
+        ("sed -n '1, 20p' {}", True),
+        ("sed --posix -n '/needle/Ip' {}", False),
+        ("sed -n 'w {}&&q' a.py", False),
+        ("sed -n 'w {}||q' a.py", False),
+        ("sed -n 'w {}&q' a.py", False),
+        ("sed -n 'w {}>q' a.py", False),
+        ("sed -n 'w {}`q' a.py", False),
+        ("sed -n 1p {} 2>&1", True),
+        ("sed -n 'w /tmp/copy' {}", False),
+        ("env -u PAGER sed -n '1p' {}", False),
+        ("time -o out sed -n 1p {}", False),
+        ("env PAGER= cat {}", True),
+        ("time cat {}", True),
+        ("env -u PAGER cat {}", False),
+        ("sed -n 1p {} && rm x", False),
+        ("sed -n 1p {} `rm x`", False),
+        ("cat a.md {}\r\n", True),
+    ],
+)
+def test_a_skill_load_counts_however_the_read_is_spelled(command, loaded):
+    """A line that Tool mix calls a read loads the skill; a `sed` it calls a run does
+    not, whatever its script prints."""
+    line = command.format("skills/pdf/SKILL.md")
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": line}))
+    assert trace["skills"] == ({"pdf": 1} if loaded else {})
 
 
 def _steps_trace(agent: str, *steps: dict[str, Any]) -> dict[str, Any]:
@@ -1015,6 +1444,47 @@ def test_the_kept_trace_facts_survive_the_projection_read():
     assert read["trace_steps"][0]["model"] == "m"
     assert read["trace_steps"][0]["at"] == "2026-10-21T12:00:00.000Z"
     assert read["trace_steps"][0]["cache_write_tokens"] == 9
+
+
+@pytest.mark.parametrize(
+    ("command", "loaded"),
+    [
+        ("cat $HOME/{}", True),
+        ('cat "${{CODEX_HOME}}/{}"', True),
+        ('cat < "$HOME/{}"', True),
+        ("find $HOME/{} -delete", False),
+        # An assignment names the file and reads none of it.
+        ("HOME=$HOME/{} cat unrelated.txt", False),
+        ("p='w out'; sed -n \"$p\" {}", False),
+    ],
+)
+def test_a_skill_loads_through_a_variable_that_begins_its_path(command, loaded):
+    """Codex can name its home by a variable; Tool mix still calls the line a run."""
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = command.format("skills/pdf/SKILL.md")
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": line}))
+    assert trace["skills"] == ({"pdf": 1} if loaded else {})
+    assert shell_class(line) is None
+
+
+@pytest.mark.parametrize(
+    ("script", "loaded"),
+    [
+        ("'${a},${b}p'", True),
+        ("'${a},${b}w out'", False),
+        ("'${a}p'", False),
+        ('"${a},${b}p"', False),
+        ("''${a},${b}p''", False),
+        ("' '${a},${b}p' '", False),
+    ],
+)
+def test_a_skill_read_in_ranges_a_script_fills_in_loads_it(script, loaded):
+    """A Codex script read a SKILL.md in parts, with JavaScript line numbers."""
+    cmd = f"sed -n {script} /root/.codex/skills/pdf/SKILL.md"
+    code = f"await tools.exec_command({{cmd:`{cmd}`}});"
+    trace = _steps_trace("codex", _call("exec", {"input": code}))
+    assert trace["skills"] == ({"pdf": 1} if loaded else {})
 
 
 def test_a_glob_over_skill_files_names_no_skill():

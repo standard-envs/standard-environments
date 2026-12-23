@@ -86,7 +86,7 @@ logger = logging.getLogger(__name__)
 
 # One version covers every harness, so raising it marks every stored projection stale
 # and the start pass re-extracts each one once, even where the extraction is unchanged.
-EXTRACTOR_VERSION = 9
+EXTRACTOR_VERSION = 10
 #: Incident 2026-11-22 (#2155): 300 KB of x/n/n grew to 100,000 steps and 22.4 MB heap.
 MAX_METRIC_FOLD_BYTES = 64 * 1024 * 1024
 #: Token counts a harness records only in a step's `metrics.extra`, by each harness's
