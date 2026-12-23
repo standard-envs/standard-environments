@@ -1,0 +1,89 @@
+name: Build sandbox shell image
+run-name: Build sandbox shell ${{ github.sha }}
+
+# Manual build and publish of our Ubuntu 26.04 sandbox shell base image (ADR-0090).
+# Runs on beast, signs into GHCR inside an ephemeral $RUNNER_TEMP DOCKER_CONFIG, pushes
+# ghcr.io/standard-envs/se-sandbox-shell, uploads shell.digest before the anonymous pull
+# check (a new GHCR package starts private until the owner marks it public), and leaves
+# nothing signed in on beast.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-sandbox-shell
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Review finding declined (PR 4443, timeout-minutes): CLAUDE.md Code rule 12 forbids
+  # caps without a dated incident, enforced by cli/tests/test_ci_timeout_guard.py.
+  build:
+    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618'
+    runs-on: [self-hosted, beast]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Review finding declined (PR 4443, shell: bash): GitHub Actions runs Linux steps
+      # under `bash -e {0}` by default (same as build-images.yml and deploy.yml:424 on beast).
+      - name: Build and push se-sandbox-shell for linux/amd64
+        id: build
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/standard-envs/se-sandbox-shell"
+          tag="${image}:sha-${GITHUB_SHA}"
+          auth_config="$RUNNER_TEMP/ghcr-docker-config"
+          rm -rf -- "$auth_config"
+          mkdir -p -- "$auth_config"
+          chmod 700 -- "$auth_config"
+          trap 'rm -rf -- "$auth_config"' EXIT
+          printf '%s\n' "$GHCR_TOKEN" | DOCKER_CONFIG="$auth_config" docker login ghcr.io \
+            --username "$GITHUB_ACTOR" --password-stdin
+          DOCKER_CONFIG="$auth_config" docker buildx build \
+            --platform linux/amd64 \
+            --file sandbox_image/shell.Dockerfile \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --tag "$tag" \
+            --push \
+            .
+          digest="$(DOCKER_CONFIG="$auth_config" docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$tag")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "unexpected manifest digest: $digest" >&2
+            exit 1
+          }
+          ref="${image}@${digest}"
+          printf '%s\n' "$ref" > "$RUNNER_TEMP/shell.digest"
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+      - name: Print pushed digest in step summary
+        run: |
+          set -euo pipefail
+          {
+            echo "### Published se-sandbox-shell"
+            echo ""
+            echo '```'
+            cat "$RUNNER_TEMP/shell.digest"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload shell.digest artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandbox-shell-digest
+          overwrite: true
+          path: ${{ runner.temp }}/shell.digest
+      - name: Verify anonymous pull by digest
+        env:
+          DIGEST_REF: ${{ steps.build.outputs.ref }}
+        run: |
+          set -euo pipefail
+          anon_config="$RUNNER_TEMP/anon-docker-config"
+          rm -rf -- "$anon_config"
+          mkdir -p -- "$anon_config"
+          trap 'rm -rf -- "$anon_config"' EXIT
+          DOCKER_CONFIG="$anon_config" docker pull --platform linux/amd64 "$DIGEST_REF"
