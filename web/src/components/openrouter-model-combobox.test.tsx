@@ -512,6 +512,42 @@ describe("OpenRouterModelCombobox", () => {
     );
   });
 
+  it.each([
+    ["Escape", () => fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" })],
+    ["a model pick", () => fireEvent.click(screen.getByRole("option", { name: /acme\/one/ }))],
+  ])("asks for nothing once %s closes a searched drop-down, and for the whole list when it reopens", async (_way, closeIt) => {
+    vi.useFakeTimers();
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [], total: 0, limit: 20, offset: 0, providerTotal: 0,
+    });
+    render(
+      <AgentDropdown summary="none">
+        <OpenRouterModelCombobox id="target-0-model" label="aider model" agent={agent()} value=""
+          onSelect={vi.fn()} searchModels={searchModels} debounceMs={200} searchOnDemand />
+      </AgentDropdown>,
+    );
+    const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    const button = screen.getByRole("button", { name: "Agent: none" });
+    fireEvent.click(button);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "one" } });
+    await settle();
+    expect(searchModels).toHaveBeenCalledTimes(1);
+
+    closeIt();
+    await settle();
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(searchModels).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(button);
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    await settle();
+    expect(searchModels).toHaveBeenCalledTimes(2);
+    expect(searchModels).toHaveBeenLastCalledWith(
+      { q: undefined, freeOnly: false, limit: 20, offset: 0 },
+      expect.anything(),
+    );
+  });
+
   it("shows a loading state while a live search request is in flight", async () => {
     let resolveSearch: (value: OpenRouterModelSearchResult) => void = () => {};
     const searchModels = vi.fn(

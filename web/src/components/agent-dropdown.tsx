@@ -56,10 +56,14 @@ export function AgentDropdown({
   const panelId = useId();
   const listId = useId();
 
-  /** Closes the list and forgets the search. */
+  /** Opens the list on an empty search. */
+  function show() {
+    setQuery("");
+    setOpen(true);
+  }
+  /** Closes the list. The search empties at the next opening: emptied here, it would ask for a new list. */
   function dismiss() {
     setOpen(false);
-    setQuery("");
   }
   /** Closes the list and hands the keyboard back to the button. */
   function close() {
@@ -97,8 +101,8 @@ export function AgentDropdown({
       root.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [],
     );
     const typing = event.target === search.current;
-    // A letter typed on a row goes to the search box: the browser types it there once focus moves,
-    // so adding event.key to the search here would double it.
+    // A letter typed on a row goes to the search box: the browser types it there once focus moves
+    // (tried with real key presses in WebKit, Chrome and Firefox), so adding event.key here would double it.
     if (!typing && event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey) {
       search.current?.focus();
       return;
@@ -141,13 +145,13 @@ export function AgentDropdown({
           aria-label={`Agent: ${summary}`}
           disabled={disabled}
           className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-sm border border-[var(--field-border)] bg-elev px-2 py-1 text-left font-mono text-xs text-muted disabled:opacity-50"
-          onClick={() => (open ? close() : setOpen(true))}
+          onClick={() => (open ? close() : show())}
           onKeyDown={(event) => {
             if (event.key === "Escape" && open) close();
             if (event.key !== "ArrowDown") return;
             event.preventDefault();
             if (open) search.current?.focus();
-            else setOpen(true);
+            else show();
           }}
         >
           <span aria-live="polite" className="min-w-0 flex-1 break-words">{summary}</span>
