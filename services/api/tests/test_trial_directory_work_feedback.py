@@ -428,6 +428,7 @@ async def test_refused_collected_outputs_do_not_spend_member_quota(
             artifacts_dir=target,
             artifact=config,
             convention_source="/logs/artifacts",
+            others=[other for other in configs if other is not config],
         )
         for config in configs
     ]
