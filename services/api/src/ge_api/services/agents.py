@@ -34,7 +34,7 @@ from ge_api.services.agent_catalog_reads import (
     _own_key_choices,
     _platform_gateway_catalog,
 )
-from ge_api.services.api_proxy import offers_proxy, proxy_catalog, supports_proxy
+from ge_api.services.api_proxy import proxy_catalog
 from ge_api.services.credentials import (
     credential_health,
     list_credentials,
@@ -80,6 +80,8 @@ from ge_core.harbor.provider_support import (
     harness_accepts_provider,
     harness_is_credentialless,
     harness_key_path_is_reachable,
+    offers_proxy,
+    supports_proxy,
 )
 from ge_core.models.agent_roster import (
     AgentAvailability,

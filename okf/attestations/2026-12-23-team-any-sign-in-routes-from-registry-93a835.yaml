@@ -1,0 +1,103 @@
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:22:41.902126Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision, Judge, Admission, Worker launch and Private seat transport sections against team_cli_route, _team_catalog_model, _team_cli_choice, _seat_binding, reresolve_for_retry and _team_credentials. The gateway key section and live launches not verified."
+  details: "Seats take every route an ordinary run takes; the five-CLI table and reviewed releases are gone."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:22:44.527113Z"
+  kind: reread
+  status: pass
+  method: "Read the seat and judge credential section and the one-job section against _seat_binding, seat_gateway_model, reresolve_for_retry and the release rule. Other sections not read."
+  details: "Refusals and release rules follow the harness registry, not a reviewed table."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:22:47.110088Z"
+  kind: reread
+  status: pass
+  method: "Read the hosted team credentials paragraph against team_cli_route. Other sections not read."
+  details: "Routes come from this registry."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:22:49.737798Z"
+  kind: reread
+  status: pass
+  method: "Read the hosted team wire format section against TeamSeatBinding and _team_credentials. Other sections not read."
+  details: "Cursor and Meta keys carry no binding; a direct base may hold a path."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:22:52.456697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_cli_route, TEAM_CLI, team seat, hosted team, seat release, version, credential and key, reviewed release and custom-benchmarks; no hit states a changed rule. The notes were not read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:22:52.456697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_cli_route, TEAM_CLI, team seat, hosted team, seat release, version, credential and key, reviewed release and custom-benchmarks; no hit states a changed rule. The notes were not read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:22:52.456697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_cli_route, TEAM_CLI, team seat, hosted team, seat release, version, credential and key, reviewed release and custom-benchmarks; no hit states a changed rule. The notes were not read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:22:52.456697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_cli_route, TEAM_CLI, team seat, hosted team, seat release, version, credential and key, reviewed release and custom-benchmarks; no hit states a changed rule. The notes were not read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:22:52.456697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_cli_route, TEAM_CLI, team seat, hosted team, seat release, version, credential and key, reviewed release and custom-benchmarks; no hit states a changed rule. The notes were not read in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:22:52.456697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_cli_route, TEAM_CLI, team seat, hosted team, seat release, version, credential and key, reviewed release and custom-benchmarks; no hit states a changed rule. The notes were not read in full."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:25:23.381087Z"
+  kind: reread
+  status: pass
+  method: "Read the credential kinds paragraph against harness_credential_kinds and the muse provider row. Other sections not read."
+  details: "The kinds rule moved from harbor_roster.py to provider_support.py."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:25:26.270607Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for team, the moved roster and proxy helpers, TEAM_CLI and wire; the two wire protocol hits concern gateway admission, which did not change. The notes were not read in full."
+- note: "okf/research/wheel-104d81c8-evidence/README.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:25:26.270607Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for team, the moved roster and proxy helpers, TEAM_CLI and wire; the two wire protocol hits concern gateway admission, which did not change. The notes were not read in full."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T14:52:15.324604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for runner image, operator image, distinct and digest. runner_images.py gained a comment only, so no stated behavior changed. The note was not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T16:19:11.442468Z"
+  kind: reread
+  status: pass
+  method: "Read the seat and judge credential section against _seat_binding, _release_catalog, _frozen_runtime, _freeze_seats, submit_team_jobs, submit_team_job and require_seat_bindings. Other sections not read."
+  details: "A catalog seat freezes the harness's newest release over its list's, a tier in a model name moves to the effort, and a retry no longer needs a list at its release."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-any-sign-in"
+  at: "2026-12-23T16:19:15.655747Z"
+  kind: reread
+  status: pass
+  method: "Read the Admission, replay and retry section against _seat_binding, _release_catalog, _frozen_runtime, _freeze_seats and require_seat_bindings. Other sections not read."
+  details: "The release order, the one place that settles model and effort, and what a retry checks."

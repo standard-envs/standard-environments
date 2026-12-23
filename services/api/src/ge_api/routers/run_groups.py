@@ -484,6 +484,7 @@ async def _fan_out_group(
                 catalogs,
                 harness_registry,
                 model_admission,
+                frozen_versions,
             ),
             launch,
             prepared,

@@ -940,7 +940,67 @@ async def test_shared_refresh_and_independent_mixed_grants(
     assert "synthetic-" not in spec.model_dump_json()
 
 
-@pytest.mark.parametrize("change", ["missing", "script", "binding", "release"])
+async def test_a_native_key_runs_with_or_without_an_upstream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OpenRouter's key goes to its own address; Cursor has none, so its CLI has it."""
+    attempt = Launch(monkeypatch)
+    for i, name, harness, protocol, model in (
+        (4, "cursor", "cursor-cli", "cursor", "grok-4.7"),
+        (5, "openrouter", "archipelago-loop", "chat_completions", "z-ai/glm-5"),
+    ):
+        key = UserCredential(
+            credential_id=UUID(int=i),
+            provider=CredentialProvider(name),
+            kind=CredentialKind.API_KEY,
+            user_id="alice",
+            label=name,
+            secret_ref=f"vault/seat-material-{i}-abcdef0123",
+        )
+        attempt.keys.append(key)
+        attempt.seats.append(
+            JobTeamSeat(
+                seat_name=name,
+                job_id=attempt.job.job_id,
+                cli=harness,
+                model=model,
+                is_scripted=False,
+            )
+        )
+        attempt.grants.append(
+            JobSeatCredential(
+                job_id=attempt.job.job_id,
+                seat_name=name,
+                credential_id=key.credential_id,
+                binding={
+                    "provider": name,
+                    "kind": "api_key",
+                    "route": "native",
+                    "protocol": protocol,
+                    "harness": harness,
+                    "version": None,
+                    "model": model,
+                    "effort": None,
+                },
+            )
+        )
+    attempt.lineup.n_seats = len(attempt.seats)
+    attempt.lineup.effective_team["members"] = [
+        {"name": seat.seat_name, "cli": seat.cli, "model": seat.model}
+        for seat in attempt.seats
+    ]
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch()
+    spec = attempt.runner.submit.await_args.args[0]
+    seats = SecretPayload.for_phase(spec, BatchPhase.AGENT).team_roles.seats
+    cursor, routed = seats["cursor"], seats["openrouter"]
+    assert cursor.binding is None
+    assert cursor.credential.env["CURSOR_API_KEY"] == "provider-material"
+    assert routed.binding.upstream_base == "https://openrouter.ai/api"
+    assert routed.binding.allowed_model == "z-ai/glm-5"
+
+
+@pytest.mark.parametrize("change", ["missing", "script", "binding", "route"])
 async def test_reject_incomplete_or_changed_seat_before_mint(
     monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -955,7 +1015,7 @@ async def test_reject_incomplete_or_changed_seat_before_mint(
     else:
         binding = attempt.grants[0].binding
         assert binding is not None
-        binding["version"] = "unknown"
+        binding["route"] = "native"
     await attempt.launch()
     assert not attempt.runner.submit.called and not attempt.gateway.prepared
     assert attempt.service._nack.called or attempt.fail.called

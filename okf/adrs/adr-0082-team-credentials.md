@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0082: Resolve each team seat and judge independently"
-description: "Match an exact executable version and route to a role's saved credential, model and reasoning level."
+description: "Match a role's harness, saved credential, model and reasoning level by the rules of an ordinary run."
 resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
 tags: [adr, harbor, teams, credentials]
 status: stable
@@ -38,6 +38,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-1073"
   - "https://linear.app/standard-environments/issue/STA-1070"
+  - "https://linear.app/standard-environments/issue/STA-1072"
 ---
 
 # ADR-0082: Resolve each team seat and judge independently
@@ -55,40 +56,54 @@ A replacement supplies the harness, model and reasoning together. A script
 takes no model, reasoning or credential. The caller must supply the chosen
 ID and role explicitly. There is no host login or first-seat fallback.
 
-`TEAM_CLI_CAPABILITIES` records the exact versions the resolver recognizes.
-These rows describe compatibility. The operator still needs to approve
-the executable and prove its credential transport before launch.
+A seat runs on what an ordinary run of its harness runs on: a sign-in, a raw
+key or a CLI proxy. The principal ruled this on 2026-12-23 for
+[STA-1072](https://linear.app/standard-environments/issue/STA-1072). It replaced
+a table of five CLIs, each at one reviewed release.
 
-| Executable and version | Funding and protocol | Explicit effort |
+`team_cli_route` derives the route from the harness rows
+(`PINNED_HARNESS_PROVIDER_SUPPORT`) and the provider rows (`MODEL_PROVIDERS`).
+A new harness or provider row needs no team edit.
+
+| Route | Credential | Calls |
 | --- | --- | --- |
-| `claude` or `claude-code` 2.1.348 | Anthropic key, subscription or proxy over Messages | `--effort` |
-| `codex` 0.178.0 | OpenAI key, subscription or proxy over Responses | `-c model_reasoning_effort=…` |
-| `agy` or `antigravity-cli` 1.4.2 | Google key for native `gemini-api://gemini-…`, Antigravity subscription, Antigravity proxy or gateway with an OpenAI key. The last two use the OpenAI wire. | `--effort` |
-| `cursor-agent`, `grok` or `grok-build` 2.0.21 | xAI login over Responses or xAI proxy over chat completions | `--reasoning-effort` |
-| `pi` 1.10.0 | DeepSeek key through the gateway or DeepSeek proxy over chat completions | `--thinking` |
+| `login` | A subscription of the harness's own provider | The CLI's own service |
+| `native` | A key of the harness's own provider | That provider |
+| `gemini` | A Google key on `gemini-cli`, `agy` or `antigravity-sdk` | Gemini's own API |
+| `proxy` | A CLI proxy the harness may use (`supports_proxy`, `offers_proxy`) | The proxy, through the platform relay |
+| `byok` | A key of a provider the gateway serves, when the harness has a gateway channel | The platform gateway |
 
-Keep Claude and Codex keys on their native routes. A replacement must
-name `litellm` for a gateway key and omit it for other modes. A proxy
-requires explicit protocol evidence as well as its model list
-([ADR-0040](adr-0040-cli-api-proxy.md)). A gateway or proxy uses the
-harness's registered channel, including Grok and Pi's chat settings.
+A key of the harness's own provider never moves to the gateway. A replacement
+names `litellm` for a `byok` key and omits it for other routes. A gateway or
+proxy uses the harness's registered channel, including Grok and Pi's chat settings.
+
+A harness row's `wire` names the model API it calls when that is not the
+usual one, which is Messages on an Anthropic channel and chat completions on any other.
+
+A member's `cli` is a harness name or a program in a row's `programs`. When two
+harnesses install one program, the credential's provider picks the harness it is
+native to: `cursor-agent` is Grok Build on an xAI credential and Cursor on a Cursor
+one. With no such harness the seat is refused and must name one, as for `kimi`.
+
+A seat is refused when no route exists. Fifteen harnesses have none, because an
+ordinary run takes no saved credential for them either. `junie` is one: only the
+platform's own OpenRouter key runs it.
 
 Match a fresh catalog without a reported failure to the selected provider
 and credential ID. When several logins share a stored listing, the API
 returns a catalog with the selected sign-in's ID.
 
-Codex and Antigravity CLI listings must name the requested release.
-When `agy` uses a Google key for Gemini, the resolver still checks the
-executable version but reads an HTTP listing. HTTP and proxy listings
-have no release and must name the provider on the model.
+Codex and Antigravity CLI listings must name a release, and a picked release
+must equal it. Other listings have no release, so any pick passes. HTTP and
+proxy listings must name the provider on the model. A CLI's own listing need not.
 
 Require one available match by full ID or canonical Harbor name.
 Keep the original request alongside the resolved ID. Reject self-hosted
 aliases even inside provider and judge routes.
 
-A listed set of tiers requires an explicit selection. A Grok or Antigravity
-login can name a listed tier in the model suffix, as can a Grok proxy.
-A conflicting effort fails. Native Gemini keeps the suffix in its model ID.
+A listed set of tiers requires an explicit selection. On any route the model
+can end in a listed tier, unless the list holds that full name as a model.
+A conflicting effort fails.
 Apply Harbor's option checks and intersect gateway and proxy choices with
 the model's tiers ([ADR-0068](adr-0068-reasoning-effort-on-every-gateway-route.md)).
 Only `reasoning_effort` maps to a team seat option. Keep compaction and
@@ -97,7 +112,7 @@ context windows out of the team picker and scoring ([ADR-0070](adr-0070-compacti
 ## Judge and execution boundary
 
 `resolve_team_judge` uses the reviewed RewardKit selectors and a judge
-credential. A CLI judge needs a supported judge harness, version and model.
+credential. A CLI judge needs a supported judge harness and model.
 Grok's run support grants no judge access. A routed judge names its key's
 model through `openai/byok/<provider>/<model>` and uses the judge effort
 selector. It has no CLI version. Neither path fills in a default effort.
@@ -118,28 +133,32 @@ credential and list the API reads itself. Agreed at the plan stop on
 
 - A model seat needs a saved credential. There is no owner-funded gateway
   seat and no self-hosted seat in a hosted team.
-- An unpicked release is checked and frozen at the reviewed version. A
-  picked one must equal it. This does not prove what the image contains.
+- The binding freezes the picked release, else for a catalog seat the
+  harness's newest release, else the one the model list was read at. A seat
+  that keeps its own command may freeze none. This does not prove what the
+  image contains.
+- The launch freezes each seat's model and effort once, for the seat row and
+  the team the VM runs. A tier in a model's name moves to the effort, unless
+  the seat's own command takes a model and no effort.
 - The result is frozen on `job_seat_credentials.binding`, beside the key.
   `job_team_seats.options` feeds the public evaluation digest, so a binding
   there would have cost every team trial its evaluation identity.
 - An agent retry resolves each seat again and refuses any difference from
-  its binding. A seat whose frozen release is no longer the reviewed one is
-  refused.
+  its binding. It keeps the frozen release. When that release has no Codex or
+  Antigravity list, the key's newest list decides.
 - A repeated launch compares the binding too, but counts a CLI's release only
-  when that launch picked one. A newly reviewed release does not refuse it.
+  when that launch picked one. A newly listed release does not refuse it.
 - A regrade carries only the judge's credential.
 
 [Run submission](../architectures/run-submission.md#seat-and-judge-credentials-2026-12-22-sta-1073)
-lists the refusals. A proxy's recorded family is the only protocol evidence
-stored, so Responses support is still unproven at admission. The judge CLI's
-version is checked but not stored.
+lists the refusals. Nothing at admission proves that a proxy serves the API
+its harness calls. The judge CLI's version is neither checked nor stored.
 
 ## Worker launch
 
 Require an explicit execution descriptor to prepare participants. Match
 its lineup digest and seat count to the frozen lineup. Check the seat names
-against the roster and the credential routes against the CLI registry.
+against the roster and the credential routes against `team_cli_route`.
 Refresh distinct sign-ins in one locked batch, even when seats share one
 with each other or with the judge. Resolve the judge from its own selector
 and credential. A regrade needs no participant grants or descriptor.
@@ -168,14 +187,16 @@ Regrading retained output uses the judge alone.
 For STA-1073, the worker puts the admitted protocol and client model in
 the [private seat grant](../architectures/two-vm-gcp-batch.md#hosted-team-wire-format).
 The operator can route the call using that grant alone. CLI sign-ins keep
-their existing credential format and carry no API transport binding.
+their existing credential format and carry no API transport binding. Neither
+does a key whose provider has no upstream row (Cursor, Meta): there is no address
+to relay to, so the seat's CLI gets the key itself, as in an ordinary run.
 
 Direct and mediated calls keep the client model upstream. Direct Anthropic
 Messages and native Gemini use the provider key header. Direct OpenAI
 Responses uses bearer authorization. A mediated seat uses a bearer grant
 and the platform relay URL, even for a public proxy. Native Gemini has
-no BYOK route. The reviewed registry still admits native Gemini with
-a Google key. Relay support alone does not admit a Gemini proxy seat.
+no BYOK route and takes a Google key. Relay support alone does not admit
+a Gemini proxy seat.
 
 For BYOK the worker removes the provider prefix from the frozen model
 to get the client ID. The gateway serves the seat's distinct alias from

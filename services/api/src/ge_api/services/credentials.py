@@ -67,10 +67,8 @@ from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import live_chats, mark_access_looks, runs_spending
 from ge_api.services.api_proxy import (
     ProxyUse,
-    offers_proxy,
     proxy_material,
     store_proxy_catalog,
-    supports_proxy,
 )
 from ge_api.services.gateway_cleanup import (
     discard_secret,
@@ -121,7 +119,11 @@ from ge_core.credentials.usage import (
     SPEND_SINCE_READERS,
     StatedBalance,
 )
-from ge_core.harbor.provider_support import credentialless_harnesses
+from ge_core.harbor.provider_support import (
+    credentialless_harnesses,
+    offers_proxy,
+    supports_proxy,
+)
 from ge_core.models.compute_providers import compute_credential_kinds
 from ge_core.models.credential import (
     ADMIN_KEY_REASON,

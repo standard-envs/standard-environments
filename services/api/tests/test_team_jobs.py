@@ -21,6 +21,7 @@ from test_team_run_groups import (
     JUDGE_ENV,
     JUDGE_KEY,
     LEAD_KEY,
+    LISTED_RELEASE,
     SAVED,
     SPARE_KEY,
     TASK_ID,
@@ -52,12 +53,9 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.evaluation_config import _normalize_team_seats
-from ge_cli_core.models.model_providers import TEAM_CLI_CAPABILITIES
-from ge_core.harbor import provider_support
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
-from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelPrice
@@ -390,49 +388,44 @@ SEAT = {
 #: One catalog seat; both workers keep the task's own runtime on their own key.
 SEATS = {"seats": {"lead": SEAT, **WORKERS}}
 GATEWAY_SEAT = {"harness": "codex", "provider_model_id": "m", "gateway": "litellm"}
-REVIEWED = "0.178.0"
 
 
 @pytest.fixture
-def review(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Callable[[str], None]:
-    """Catalog seats pass the options check; the returned call moves codex's one
-    reviewed release, which every launch checks a seat against."""
+def relist(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Callable[[str], None]:
+    """Catalog seats pass the options check; the returned call moves the codex release
+    the stored list was read at."""
     monkeypatch.setattr(
         team_submission.TeamLaunch, "_catalog_options", AsyncMock(return_value={})
     )
 
     async def freeze(*_: Any, requested: Any, **__: Any) -> dict[str, str]:
-        """Each pick, else a newest release no team CLI was reviewed at."""
-        return {"codex": "9.9.9", **requested}
+        """Each pick, else a newest release no sign-in has listed yet."""
+        return {"codex": "9.9.9", "claude-code": "2.2.0", **requested}
 
     monkeypatch.setattr(router, "freeze_launch_versions", freeze)
     monkeypatch.setattr(router, "refresh_missing_picks", AsyncMock())
 
     def move(version: str) -> None:
-        """Review codex at *version* only."""
-        rows = tuple(
-            replace(row, version=version) if row.harness == "codex" else row
-            for row in TEAM_CLI_CAPABILITIES
-        )
-        for module in (team_submission, provider_support):
-            monkeypatch.setattr(module, "TEAM_CLI_CAPABILITIES", rows)
+        """List codex's models at *version*."""
+        stored_lists(monkeypatch, version)
 
     return move
 
 
 async def test_the_same_launch_answers_with_its_active_job(
-    launch: Launch, review: Callable[[str], None]
+    launch: Launch, relist: Callable[[str], None]
 ) -> None:
     """A repeated launch returns the running job, spends nothing again, and keeps the
-    release that job froze even after a newer one was reviewed."""
+    release that job froze even after a newer one was listed."""
     body = _body(SEATS)
     job = await launch.submit(body)
+    # The release the launch froze, not the one codex's models were listed at.
     assert [s.harness_version for s in launch.session.of(JobTeamSeat)] == [
-        REVIEWED,
+        "9.9.9",
         None,
         None,
     ]
-    review("0.179.0")
+    relist("0.179.0")
     _replay(launch, job)
     launch.ceiling.reset_mock()
     assert await launch.submit(body) is job
@@ -464,14 +457,12 @@ async def test_the_same_launch_answers_with_its_active_job(
     ids=["lineup", "seat key", "picked release", "judge"],
 )
 async def test_another_launch_does_not_answer_with_the_active_job(
-    launch: Launch, review: Callable[[str], None], other: dict[str, Any], field: str
+    launch: Launch, relist: Callable[[str], None], other: dict[str, Any], field: str
 ) -> None:
     """While one lineup runs, a different one is refused by what differs."""
     first = {"team_lineup": SEATS}
     job = await launch.submit(_body(**first))
     _replay(launch, job)
-    if picked := other.get("harness_versions"):
-        review(picked["codex"])
     with pytest.raises(HTTPException) as refused:
         await launch.submit(_body(**{**first, **other}))
     assert refused.value.detail == f"active job has incompatible intent: {field}"
@@ -542,7 +533,7 @@ async def test_a_launch_freezes_each_seats_binding(launch: Launch) -> None:
         "route": "login",
         "protocol": "responses",
         "harness": "codex",
-        "version": REVIEWED,
+        "version": LISTED_RELEASE,
         "model": "sol",
         "effort": None,
     }
@@ -551,7 +542,8 @@ async def test_a_launch_freezes_each_seats_binding(launch: Launch) -> None:
         "provider": "anthropic",
         "protocol": "messages",
         "harness": "claude-code",
-        "version": "2.1.348",
+        # Its list names no release, and the task image brings the CLI.
+        "version": None,
         "model": "opus",
     }
     assert _bindings(launch.session) == {
@@ -569,6 +561,60 @@ async def test_a_launch_freezes_each_seats_binding(launch: Launch) -> None:
     assert _normalize_team_seats(seats) is not None
 
 
+async def test_a_tier_in_a_picks_model_name_reaches_the_team_that_runs(
+    launch: Launch, relist: Callable[[str], None], listed: Any
+) -> None:
+    """The team, the seat row and the grant name one model and effort: the hub refuses
+    a model its grant does not name, and the CLI takes the effort apart from it."""
+    listed["openai"]["sol"] = ("medium", "high")
+    seats = {
+        "lead": {**SEAT, "provider_model_id": "openai/sol-high"},
+        "worker-1": {**SEAT, "options": {"reasoning_effort": "medium"}},
+        "worker-2": {**SEAT, "options": {"reasoning_effort": "high"}},
+    }
+    await launch.submit(_body({"seats": seats}))
+    want = {
+        "lead": ("openai/sol", "high"),
+        "worker-1": ("openai/sol", "medium"),
+        "worker-2": ("openai/sol", "high"),
+    }
+    [lineup] = launch.session.of(JobTeamLineup)
+    members = lineup.effective_team["members"]
+    assert {m["name"]: (m["model"], m["reasoning"]) for m in members} == want
+    rows = launch.session.of(JobTeamSeat)
+    assert {s.seat_name: (s.model, s.reasoning) for s in rows} == want
+    grants = _bindings(launch.session)
+    assert {n: (f"openai/{b['model']}", b["effort"]) for n, b in grants.items()} == want
+
+
+@pytest.mark.parametrize(
+    "command, model, reasoning, granted, runs",
+    [
+        (None, "openai/sol-high", None, "sol", ("openai/sol", "high")),
+        ("x {model} {reasoning}", "sol-high", None, "sol", ("sol", "high")),
+        ("x {model} {reasoning}", "sol-{reasoning}", "high", "sol", ("sol", "high")),
+        ("agy --model {model}", "sol-high", "high", "sol", ("sol-high", "high")),
+        ("x {model} {reasoning}", "sol-high", "high", "sol-high", ("sol-high", "high")),
+    ],
+    ids=["a pick", "an effort argument", "a template", "no argument", "a whole name"],
+)
+def test_a_seat_keeps_its_tier_where_its_command_can_pass_it(
+    command: str | None,
+    model: str,
+    reasoning: str | None,
+    granted: str,
+    runs: tuple[str, str],
+) -> None:
+    """A command with no effort argument, as Roll Call's agy seats have, says its effort
+    only in the model name, and a listed name that ends in a tier is a whole name."""
+    member = {"name": "a", "cli": "x", "command": command}
+    member |= {"model": model, "reasoning": reasoning}
+    frozen = team_submission._frozen_runtime(
+        member, {"model": granted, "effort": "high"}
+    )
+    assert (frozen["model"], frozen["reasoning"]) == runs
+
+
 def _lead(**seat: Any) -> dict[str, Any]:
     """A launch whose lead is `SEAT` with these changes."""
     return {"lineup": {"seats": {"lead": {**SEAT, **seat}, **WORKERS}}}
@@ -579,7 +625,7 @@ def _lead(**seat: Any) -> dict[str, Any]:
     [
         (
             {"profile_credentials": {**KEYS, "worker-2": str(LEAD_KEY)}},
-            "seat 'worker-2': codex has no reviewed team route for anthropic",
+            "seat 'worker-2': codex has no team route for anthropic",
         ),
         (
             {"profile_credentials": {k: KEYS[k] for k in ("lead", "worker-1")}},
@@ -587,28 +633,18 @@ def _lead(**seat: Any) -> dict[str, Any]:
         ),
         (_lead(provider_model_id="openai/other"), "seat 'lead': .*exact team model"),
         (_lead(compaction=True), "seat 'lead': unsupported team seat option"),
-        (_lead(harness="opencode"), "seat 'lead': opencode is not a reviewed team"),
+        (
+            _lead(harness="opencode"),
+            "seat 'lead': opencode has no team route for openai",
+        ),
         (_lead(gateway="litellm"), "seat 'lead': seat gateway and credential route"),
         (
             {**_lead(), "harness_versions": {"codex": "0.177.0"}},
-            "seat 'lead': unsupported team executable or version",
+            "seat 'lead': catalog does not match the selected executable version",
         ),
         (
-            {
-                "lineup": {
-                    "seats": {
-                        "lead": {"credential_id": str(LEAD_KEY)},
-                        "worker-1": {
-                            "harness": "claude-code",
-                            "provider_model_id": "opus",
-                            "credential_id": str(LEAD_KEY),
-                        },
-                        "worker-2": WORKERS["worker-2"],
-                    }
-                },
-                "harness_versions": {"claude-code": "2.0.0"},
-            },
-            "seat 'lead': unsupported team executable or version",
+            {"harness_versions": {"codex": "0.177.0"}},
+            "seat 'worker-1': catalog does not match the selected executable version",
         ),
     ],
     ids=[
@@ -623,7 +659,7 @@ def _lead(**seat: Any) -> dict[str, Any]:
     ],
 )
 async def test_an_incompatible_seat_is_refused_by_name(
-    launch: Launch, review: Any, fields: dict[str, Any], message: str
+    launch: Launch, relist: Any, fields: dict[str, Any], message: str
 ) -> None:
     """Nothing is written or charged for a seat its own key cannot run."""
     with pytest.raises(HTTPException, match=message) as refused:
@@ -957,7 +993,7 @@ async def test_a_key_kind_picks_its_own_route(
 @pytest.mark.parametrize(
     "env, key, message",
     [
-        (JUDGE_ENV, saved(JUDGE_KEY, "anthropic"), "judge: codex has no reviewed"),
+        (JUDGE_ENV, saved(JUDGE_KEY, "anthropic"), "judge: codex has no team route"),
         ({**JUDGE_ENV, "REWARDKIT_MODEL": "gone"}, SAVED[JUDGE_KEY], "judge: .*exact"),
         (JUDGE_ENV, None, "needs both"),
         ({}, SAVED[JUDGE_KEY], "needs both"),
@@ -1022,40 +1058,15 @@ async def test_a_replay_compares_what_each_seat_froze(launch: Launch) -> None:
 
 
 async def test_a_picked_release_counts_for_a_seat_that_kept_its_command(
-    launch: Launch, review: Callable[[str], None]
+    launch: Launch, relist: Callable[[str], None]
 ) -> None:
     """Such a seat stores no release of its own, so its binding holds the difference."""
     job = await launch.submit(_body())
     _replay(launch, job)
-    review("0.179.0")
+    relist("0.179.0")
     with pytest.raises(HTTPException, match="incompatible intent: team lineup$"):
         await launch.submit(_body(harness_versions={"codex": "0.179.0"}))
     assert await launch.submit(_body()) is job
-
-
-async def test_a_proxy_of_another_family_is_no_evidence_for_a_seat(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A proxy recorded as OpenAI-compatible does not show it speaks Messages."""
-    key = saved(SPARE_KEY, "anthropic", CredentialKind.API_PROXY)
-    monkeypatch.setattr(
-        team_submission,
-        "credential_models_catalog",
-        AsyncMock(return_value=listing(key, {"opus": ()})),
-    )
-    monkeypatch.setattr(
-        team_submission,
-        "proxy_protocol",
-        lambda _provider: GatewayProtocol.OPENAI_COMPATIBLE,
-    )
-    seat: Any = SimpleNamespace(
-        cli="claude", model="opus", reasoning=None, is_scripted=False
-    )
-    catalogs: Any = object()
-    with pytest.raises(jobs_service.JobSubmissionRefused, match="team protocol"):
-        await team_submission._seat_binding(
-            AsyncMock(), catalogs, seat, key, versions={}
-        )
 
 
 async def test_a_retry_runs_the_exact_team_with_fresh_state(
@@ -1129,7 +1140,7 @@ async def test_a_retry_names_the_seat_whose_key_is_gone(
 async def test_a_retry_never_runs_a_seat_that_has_no_key_of_its_own(
     monkeypatch: pytest.MonkeyPatch,
     launch: Launch,
-    review: Callable[[str], None],
+    relist: Callable[[str], None],
     stored: dict[str, Any] | None,
     refusal: str | None,
 ) -> None:
@@ -1157,29 +1168,66 @@ async def test_a_retry_never_runs_a_seat_that_has_no_key_of_its_own(
     assert session.rows == []
 
 
-@pytest.mark.parametrize("change", ["model gone", "level added", "release"])
+@pytest.mark.parametrize("change", ["model gone", "level added"])
 async def test_a_retry_refuses_a_seat_that_no_longer_resolves_as_it_froze(
     monkeypatch: pytest.MonkeyPatch,
     launch: Launch,
     listed: Any,
-    review: Callable[[str], None],
+    relist: Callable[[str], None],
     change: str,
 ) -> None:
     """The key still runs, but not what the job froze on it: the retry stops instead of
-    running another model, effort or CLI release."""
+    running another model or effort."""
     source = await launch.submit(_body())
     launch.services.model_gateway = None
     session = _retried(monkeypatch, launch, source)
     if change == "model gone":
         del listed["openai"]["sol"]
-    elif change == "level added":
-        listed["openai"]["sol"] = ("medium",)
     else:
-        review("0.179.0")
+        listed["openai"]["sol"] = ("medium",)
     with pytest.raises(HTTPException, match="seat 'worker-1': ") as refused:
         await _retry(launch, session, source)
     assert refused.value.status_code == 409
     assert session.rows == []
+
+
+@pytest.mark.parametrize(
+    "lineup, seat, version",
+    [(None, "worker-1", LISTED_RELEASE), (SEATS, "lead", "9.9.9")],
+    ids=["its list's release", "the launch's release, which no list has"],
+)
+async def test_a_retry_keeps_its_release_after_a_newer_one_is_listed(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    relist: Callable[[str], None],
+    lineup: dict[str, Any] | None,
+    seat: str,
+    version: str,
+) -> None:
+    """A new CLI release changes neither whether a seat may retry nor what it runs."""
+    source = await launch.submit(_body(lineup) if lineup else _body())
+    frozen = _bindings(launch.session)
+    launch.services.model_gateway = None
+    session = _retried(monkeypatch, launch, source)
+    relist("0.179.0")
+    await _retry(launch, session, source)
+    assert _bindings(session) == frozen
+    assert frozen[seat]["version"] == version
+
+
+async def test_a_catalog_seat_runs_the_newest_release_when_its_list_names_none(
+    launch: Launch, relist: Callable[[str], None]
+) -> None:
+    """Claude's list serves every release, so the seat takes the launch's own."""
+    lead = {
+        "harness": "claude-code",
+        "provider_model_id": "anthropic/opus",
+        "credential_id": str(LEAD_KEY),
+    }
+    await launch.submit(_body({"seats": {"lead": lead, **WORKERS}}))
+    [seat] = [s for s in launch.session.of(JobTeamSeat) if s.seat_name == "lead"]
+    assert seat.harness_version == "2.2.0"
+    assert _bindings(launch.session)["lead"]["version"] == "2.2.0"
 
 
 async def test_a_retry_refuses_a_key_that_now_pays_another_way(

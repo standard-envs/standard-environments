@@ -5803,13 +5803,21 @@ that starts on a message is checked like the others. `_seat_binding` picks the o
 key's provider and kind, reads that key's own model list, and refuses with 409 and the seat's name when:
 
 - the seat has a model but no saved key. There is no host login to fall back to;
-- the CLI is not in `TEAM_CLI_CAPABILITIES`, or has no route for that provider and kind;
-- a picked release differs from the CLI's one reviewed release. A seat with no pick is checked at the reviewed
-  release, and a catalog seat stores it as `harness_version`. For a seat that keeps the task's own command, this
-  records the release the runner must find; nothing here reads the image;
-- the key's list is stale, failed or for another release, does not name the model exactly once, or names levels
+- the CLI is not a harness or a program one installs, or an ordinary run of it could not use that provider and
+  kind (`team_cli_route`);
+- several harnesses install that program and the key's provider does not say which one is meant;
+- a picked Codex or Antigravity release has no list of its own on a sign-in or native key. A catalog seat with
+  no pick freezes the harness's newest release, whatever release its list was read at, and stores it as
+  `harness_version`. A seat that keeps the task's own command freezes its list's release, or none, as nothing
+  here reads the image;
+- the key's list is stale or failed, does not name the model exactly once, or names levels
   for it and not the seat's;
 - the seat sets compaction, or any option but `reasoning_effort`.
+
+Before anything is stored, `_freeze_seats` writes each admitted seat's model and effort into the seat row and into
+the team the VM runs. A tier in the model's name (`gpt-x-high`) moves to the effort. The name is kept when the seat's
+own command has a `{model}` and no `{reasoning}`, as `agy` and `cursor-agent` commands do: there the name is the
+only place the effort is passed.
 
 A script seat gets no key. The result is stored beside the key in `job_seat_credentials.binding`: provider, kind,
 route, protocol, harness, version, model and effort, never a secret or a vault reference. It is not in
@@ -5817,8 +5825,8 @@ route, protocol, harness, version, model and effort, never a secret or a vault r
 
 For a `byok` binding, `add_team_rows` freezes a [gateway route](platform-gateway.md#hosted-team-seat-keys)
 in the same transaction. This applies to single jobs and each run group slot. It requires enabled own-key
-routing, a gateway, a catalog and a matching saved key. The API checks the provider, key kind, harness
-release, protocol and canonical model against the reviewed route and prices the model on that key.
+routing, a gateway, a catalog and a matching saved key. The API checks the provider, key kind,
+protocol and canonical model against the harness's route and prices the model on that key.
 A failed check names the seat. A launch or agent retry first takes each own-key seat's credential admission
 lock, which it holds to commit, so a [revoke](platform-gateway.md#hosted-team-seat-keys) either refuses the
 launch or finds its routes and cancels it. Admission writes no virtual key. Replaying the active job keeps its routes.
@@ -5829,8 +5837,8 @@ own list, after the ADR-0066 rule on whose task may see a raw key. A launch that
 own grading. An agent retry checks the judge again.
 
 An agent retry resolves each seat again from its stored CLI, model, effort, release and key, and refuses unless
-the result equals the binding. So it never moves a seat to another model, route or way of paying, and a seat
-whose release is no longer the reviewed one needs a new launch. A regrade reads no seat key: `retry_grading_job`
+the result equals the binding. So it never moves a seat to another model, route, release or way of paying. A Codex
+or Antigravity seat whose release has no list is checked on the key's newest list and keeps its release. A regrade reads no seat key: `retry_grading_job`
 and the run group's grader retry carry only the judge's, so a dead seat key does not block one.
 
 With an explicit execution descriptor, the worker checks the lineup and roster
@@ -5848,8 +5856,8 @@ judge supplies the tier, or it stays `unknown` when there is no judge.
 Ingest uses the recorded tier for the trial. An unknown tier cannot establish
 evaluation configuration or delivery eligibility.
 
-A saved proxy records its family, Anthropic or OpenAI compatible, not whether it serves Responses. A `codex` seat
-on an OpenAI-compatible proxy passes here without that proof.
+A saved proxy records its family, Anthropic or OpenAI compatible, not which APIs it serves. A `codex` seat on an
+OpenAI-compatible proxy passes here without proof that it serves Responses.
 
 ### One team job outside a run group (2026-12-22, STA-1076)
 
@@ -5869,7 +5877,7 @@ Each seat's key and the judge's is refreshed to cover the task's declared run be
 the caller has an active ungrouped job on the task, the same launch returns that job. A launch with another
 lineup, seat, seat key, seat binding or explicitly picked release is refused with `team lineup` in the message; the judge,
 sandbox, estimate and other fields are compared as for a single agent. A harness release the launch did not pick
-is not compared, so a newly reviewed release does not turn the replay into a 409. The spend ceiling and the
+is not compared, so a newly listed release does not turn the replay into a 409. The spend ceiling and the
 organization's balance are checked only for a new job. A single-agent launch that finds a team job active on the
 task is refused the same way: a team job's config names only `team-harness`, so `submit_task_job` reads its lineup
 too. A key that has died since refuses a replay, for a team as for a single agent, since keys are checked first.
