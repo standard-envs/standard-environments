@@ -285,10 +285,11 @@ this seam until STA-1049-PRIVATE replaces them.
 
 A close carries what the attempt used when its lane measured it. `record_launch` fixes
 `cost_micros_per_second` and `charge_micros_per_second` (exact `Numeric` micro-dollars per second,
-from `compute_prices` and `compute_markups` on the launch's bill day; a launch may name optional `rates_at` to read its rates at that instant instead. The running window still starts at `started_at`. Both stay NULL when unpriced,
+from `compute_prices` and `compute_markups` on the launch's bill day; both stay NULL when unpriced,
 and `charge_micros_per_second` stays NULL if no markup row is in effect then, with no backfill by a
-later markup because attempts are append-only) on the
-`compute_usage_attempts` row, so a mid-run price change never reprices a running attempt. When
+later markup because attempts are append-only) on the `compute_usage_attempts` row, so a mid-run
+price change never reprices a running attempt. A launch may name optional `rates_at` to read its
+rates at that instant instead of `started_at`; its running window still starts at `started_at`. When
 `record_close` closes an attempt that carries a stored rate, it appends its pre-markup `estimate`
 row to `compute_usage_amounts` in the same transaction (booked to the first open month, without
 reading `compute_prices`, `price_ids` left NULL), which immediately wakes `queue:compute-usage` to
