@@ -41,6 +41,7 @@ from ge_api.services.credentials import (
 from ge_api.services.custom_benchmarks import member_rows_query, newest_by_name
 from ge_api.services.run_group_retries import (
     newer_version_task_ids,
+    require_own_seat_keys,
     stored_launch_runs,
 )
 from ge_api.services.run_group_settlement import _unsettled, unsettled
@@ -126,6 +127,7 @@ async def rerun_request(
     launch_error: RunGroupRefused | RunGroupForbidden | None = None
     try:
         runs = stored_launch_runs(group, siblings, principal)
+        await require_own_seat_keys(session, siblings, principal)
     except (RunGroupRefused, RunGroupForbidden) as exc:
         launch_error, runs = exc, []
     # A key nothing can replace is refused after the rerun's own refusals, where the

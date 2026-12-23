@@ -31,9 +31,11 @@ __all__ = [
     "admit_launch_options",
     "catalog_choices_for",
     "declared_launch_options",
+    "effort_option",
     "launch_options_for",
     "plugin_launch_options",
     "provider_row_for_harness",
+    "takes_a_tier",
     "user_facing_launch_options",
 ]
 
@@ -328,6 +330,30 @@ def user_facing_launch_options(
         and o.name not in owned
         and not (listed_effort and o.name == EFFORT_OPTION)
     )
+
+
+def effort_option(
+    harness: str, gateway_provider: str | None = None
+) -> LaunchOption | None:
+    """The option naming *harness*'s level, direct or through *gateway_provider*'s
+    gateway route; None when its CLI cannot be told one there."""
+    return next(
+        (
+            option
+            for option in user_facing_launch_options(harness)
+            if (
+                option.required
+                if gateway_provider is None
+                else gateway_provider in option.gateway_providers
+            )
+        ),
+        None,
+    )
+
+
+def takes_a_tier(option: LaunchOption, efforts: Sequence[str]) -> bool:
+    """Whether a model's tiers include one this launch option can name."""
+    return bool(set(efforts) & set(option.choices) if option.choices else efforts)
 
 
 def plugin_launch_options(harness: str) -> tuple[LaunchOption, ...]:

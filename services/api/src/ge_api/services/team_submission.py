@@ -34,6 +34,7 @@ from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
     CredentialPreflight,
+    CredentialSelectionAmbiguous,
     CredentialUnusable,
     assert_usable_for_run,
     credential_health,
@@ -115,6 +116,7 @@ from ge_core.harbor.provider_support import (
     TeamCredential,
     resolve_team_judge,
     resolve_team_seat,
+    seat_harness,
     team_cli_route,
 )
 from ge_core.harbor.team_contract import authored_workflow, effective_contract
@@ -391,7 +393,10 @@ async def _seat_binding(
     try:
         if not seat.is_scripted:
             if key is None:
-                raise JobSubmissionRefused("a model seat needs a saved credential")
+                raise JobSubmissionRefused(
+                    "a model seat needs a saved credential, and none was picked or "
+                    "could be chosen for it"
+                )
             route = team_cli_route(seat.cli, key.provider, key.kind)
             version = versions.get(route.harness)
             # As in an ordinary run, only a pick must match its list's release.
@@ -399,7 +404,8 @@ async def _seat_binding(
             credential = await _team_credential(
                 session, catalogs, key, CredentialRole.AGENT, route, release
             )
-            selection = selection or SeatCredential(credential_id=key.credential_id)
+            named = {"credential_id": key.credential_id}
+            selection = (selection or SeatCredential(**named)).model_copy(update=named)
         choice = resolve_team_seat(
             member, selection, version=version, credential=credential
         )
@@ -475,12 +481,28 @@ class TeamLaunch:
             self.admission,
         )
 
-    async def _own_key(self, seat: TeamTargetSeat) -> dict[CredentialRole, Any]:
-        """The seat's named key, owned and live and, when Harbor knows the CLI and no
-        gateway sits between, of the provider and kind it takes."""
+    async def _own_key(
+        self, seat: TeamTargetSeat, launch: RunGroupLaunchRequest | JobSubmitRequest
+    ) -> dict[CredentialRole, Any]:
+        """The seat's named key, owned, live and of a kind its CLI takes when no gateway
+        sits between; a seat that names none gets the one an ordinary run would."""
         user_id = self.principal.user_id
         if seat.credential_id is None:
-            return {}
+            harness = seat_harness(seat.cli)
+            if seat.is_scripted or seat.gateway or harness is None:
+                return {}
+            selected = await self.admission.select(
+                self.session,
+                user_id=user_id,
+                agents=[harness],
+                judge_credential_id=launch.judge_credential_id,
+                task_default_judge=names_no_judge_selector(launch.env.as_mapping()),
+            )
+            return {
+                role: key
+                for role, key in selected.items()
+                if role is CredentialRole.AGENT
+            }
         if seat.gateway or credential_requirements_for_agents([seat.cli]) == [None]:
             key = await assert_usable_for_run(
                 self.session, credential_id=seat.credential_id, user_id=user_id
@@ -606,14 +628,14 @@ class TeamLaunch:
         launch: RunGroupLaunchRequest | JobSubmitRequest,
         targets: Sequence[TeamTarget],
     ) -> tuple[TeamTarget, ...]:
-        """*targets* once each distinct seat passed, with its options and binding."""
+        """*targets* once each distinct seat passed, with its key, options, binding."""
         choices = launch.team_lineup.seats if launch.team_lineup else {}
         admitted: dict[tuple[Any, ...], dict[str, Any]] = {}
         distinct = {seat.key: seat for target in targets for seat in target.seats}
         for key, seat in distinct.items():
             choice = choices.get(seat.seat_name)
             try:
-                selected = await self._own_key(seat)
+                selected = await self._own_key(seat, launch)
                 options = (
                     await self._catalog_options(seat, selected)
                     if isinstance(choice, SeatTarget)
@@ -628,9 +650,15 @@ class TeamLaunch:
                     frozen=self.versions if isinstance(choice, SeatTarget) else None,
                     selection=choice,
                 )
-            except (JobSubmissionRefused, CredentialUnusable) as exc:
+            except (
+                JobSubmissionRefused,
+                CredentialUnusable,
+                CredentialSelectionAmbiguous,
+            ) as exc:
                 raise RunGroupRefused(f"seat {seat.seat_name!r}: {exc}") from exc
             admitted[key] = {"options": options, "binding": binding}
+            if own := selected.get(CredentialRole.AGENT):
+                admitted[key]["credential_id"] = own.credential_id
             if isinstance(choice, SeatTarget) and binding is not None:
                 admitted[key]["harness_version"] = binding["version"]
         return tuple(
@@ -979,12 +1007,19 @@ async def submit_team_jobs(
     sandboxes: Sequence[ChildSandbox],
     continuations: Mapping[str | None, TaskContinuation],
     organization_id: UUID | None,
+    credential_preflight: CredentialPreflight,
 ) -> tuple[list[JobSubmission], tuple[TeamTarget, ...]]:
-    """Check one launch's lineups, keys and judge, then write a job per slot."""
+    """Check one launch's lineups, judge and keys, then write a job per slot."""
     plan = await plan_group(
         context.services.storage, prepared, launch, context.versions
     )
+    # The judge first: an unnamed seat's pick leaves its key out, so must know it holds.
+    judge = await _team_judge(context, launch, [s.ran for s in prepared.tasks])
     admitted = await context.admit(launch, plan.targets)
+    # The router checked the named keys; this covers the picks, before any row.
+    await credential_preflight(
+        [seat.credential_id for target in admitted for seat in target.seats]
+    )
     frozen = {
         task: _freeze_seats(admitted, teams) for task, teams in plan.teams.items()
     }
@@ -994,7 +1029,6 @@ async def submit_team_jobs(
         targets=next(iter(frozen.values()))[0],
         teams={task: teams for task, (_, teams) in frozen.items()},
     )
-    judge = await _team_judge(context, launch, [s.ran for s in prepared.tasks])
     sandbox_by_task = {
         selected.task.task_id: sandbox
         for selected, sandbox in zip(prepared.tasks, sandboxes, strict=True)
@@ -1087,9 +1121,9 @@ async def submit_team_job(
         launch,
         context.versions,
     )
+    judge = await _team_judge(context, launch, [task])
     admitted = await context.admit(launch, targets)
     [target], [team] = _freeze_seats(admitted, [team])
-    judge = await _team_judge(context, launch, [task])
     descriptors = await _freeze_task(
         context, task, sandbox, [target], [team], fingerprint
     )

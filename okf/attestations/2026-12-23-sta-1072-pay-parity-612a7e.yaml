@@ -1,0 +1,50 @@
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1072-pay-parity"
+  at: "2026-12-23T19:02:26.253319Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against _harness_route, seat_harness, _team_catalog_model and _team_cli_choice in provider_support.py, effort_option and takes_a_tier in launch_options.py, and _own_key, admit and _seat_binding in team_submission.py. The worker, regrade and hub sections were read but not checked again against the worker code, which this diff changes only in a comment."
+  details: "A seat that names no credential, the direct route, the wider proxy route, the effort rule, and the pairs only a team takes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1072-pay-parity"
+  at: "2026-12-23T19:02:28.934211Z"
+  kind: reread
+  status: pass
+  method: "Read the team launch passage from 'A launch is also refused when' to the end of 'Seat and judge credentials', and the reasoning-level paragraph naming _refuse_a_tiered_model_without_effort, against team_submission.py, run_group_retries.py, run_group_reruns.py, jobs.py and launch_options.py. The rest of the note was not re-read."
+  details: "How an unnamed seat gets a credential, who may rerun such a team, and when a seat may name no level."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1072-pay-parity"
+  at: "2026-12-23T19:02:31.620220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, team launch, team_cli_route, offers_proxy, effort_option, require_own_seat and OpenRouter key; none states how a team seat gets its credential or effort. Not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1072-pay-parity"
+  at: "2026-12-23T19:02:31.620220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, team launch, team_cli_route, offers_proxy, effort_option, require_own_seat and OpenRouter key; none states how a team seat gets its credential or effort. Not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1072-pay-parity"
+  at: "2026-12-23T19:02:31.620220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, team launch, team_cli_route, offers_proxy, effort_option, require_own_seat and OpenRouter key; none states how a team seat gets its credential or effort. Not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1072-pay-parity"
+  at: "2026-12-23T19:02:31.620220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, team launch, team_cli_route, offers_proxy, effort_option, require_own_seat and OpenRouter key; none states how a team seat gets its credential or effort. Not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1072-pay-parity"
+  at: "2026-12-23T19:02:31.620220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched each body for team seat, seat key, team launch, team_cli_route, offers_proxy, effort_option, require_own_seat and OpenRouter key; none states how a team seat gets its credential or effort. Not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1072-pay-parity"
+  at: "2026-12-23T19:02:34.275338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the custom-benchmarks guide changed. Searched the body for custom-benchmarks and team; it describes the team-axes paragraph, which this diff does not change, and neither changed paragraph. Not re-read."

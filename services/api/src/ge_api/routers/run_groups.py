@@ -491,6 +491,7 @@ async def _fan_out_group(
             [_child_sandbox(resolved) for resolved in resolved_sandboxes],
             continuations,
             organization_id,
+            credential_preflight,
         )
         group = await finalize_run_group(
             session,

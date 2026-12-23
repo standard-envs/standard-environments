@@ -219,7 +219,9 @@ from ge_core.harbor.launch_options import (
     Scalar,
     admit_launch_options,
     catalog_choices_for,
+    effort_option,
     spelled_scalar,
+    takes_a_tier,
     user_facing_launch_options,
 )
 from ge_core.harbor.provider_support import (
@@ -4325,21 +4327,9 @@ def _effort_option(
     if loaded is None or loaded.error is not None or loaded.discovery_fallback:
         return None
     try:
-        options = user_facing_launch_options(agent)
+        return effort_option(agent, gateway_provider)
     except (ImportError, ValueError):
         return None
-    return next(
-        (
-            option
-            for option in options
-            if (
-                option.required
-                if gateway_provider is None
-                else gateway_provider in option.gateway_providers
-            )
-        ),
-        None,
-    )
 
 
 def _how_to_name_a_level(alone: bool) -> str:
@@ -4402,11 +4392,6 @@ def _refuse_a_tiered_model_without_effort(
             )
 
 
-def _takes_a_tier(option: LaunchOption, efforts: Sequence[str]) -> bool:
-    """Whether a model's tiers include one this launch option can name."""
-    return bool(set(efforts) & set(option.choices) if option.choices else efforts)
-
-
 def _direct_target_without_effort(
     route: ModelRoute, agent_kwargs: Mapping[str, object]
 ) -> ModelRouteTarget | None:
@@ -4416,7 +4401,7 @@ def _direct_target_without_effort(
         option = _effort_option(target.harness, "openrouter")
         if option is None or option.name in agent_kwargs:
             continue
-        if _takes_a_tier(option, target.efforts):
+        if takes_a_tier(option, target.efforts):
             return target
     return None
 
@@ -4446,7 +4431,7 @@ async def _refuse_a_gateway_tier_without_effort(
         if catalog.freshness is not CatalogFreshness.FRESH:
             continue
         if any(
-            _takes_a_tier(option, model.efforts)
+            takes_a_tier(option, model.efforts)
             for model in catalog.models
             if model.harbor_model_name == gateway_model and model.available
         ):

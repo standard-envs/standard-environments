@@ -446,6 +446,33 @@ def _current_launch(run: object) -> object:
     }
 
 
+_SUBMITTERS_KEYS = (
+    "this run used its submitter's stored credentials, so only they can run it again"
+)
+
+
+async def require_own_seat_keys(
+    session: AsyncSession, siblings: Sequence[RunGroup], principal: Principal
+) -> None:
+    """Refuse another person's Run again of a team whose seats ran on saved keys,
+    picked for it or named: the launch shows only the named ones."""
+    teams = [
+        sibling.group_id
+        for sibling in siblings
+        if sibling.submitted_by != principal.user_id
+        and ((sibling.launch_request or {}).get("run") or {}).get("team_lineup")
+    ]
+    if teams and await session.scalar(
+        sa.select(
+            sa.exists().where(
+                RunGroupTeamTargetSeat.group_id.in_(teams),
+                RunGroupTeamTargetSeat.credential_id.is_not(None),
+            )
+        )
+    ):
+        raise RunGroupForbidden(_SUBMITTERS_KEYS)
+
+
 def stored_launch_runs(
     group: RunGroup, siblings: Sequence[RunGroup], principal: Principal
 ) -> list[RunGroupLaunchRequest]:
@@ -476,10 +503,7 @@ def stored_launch_runs(
             sibling.agent_credential_id or sibling.judge_credential_id
             for sibling in siblings
         ):
-            raise RunGroupForbidden(
-                "this run used its submitter's stored credentials, so only they can "
-                "run it again"
-            )
+            raise RunGroupForbidden(_SUBMITTERS_KEYS)
         # A draft runs for its owner alone, so the launch would only be refused later.
         if any(run.task_drafts for run in runs):
             raise RunGroupForbidden(
@@ -648,6 +672,7 @@ async def newer_version_task_ids(
     try:
         # The rerun refuses as Run again does, so it is offered only where it starts.
         stored_launch_runs(group, [group], principal)
+        await require_own_seat_keys(session, [group], principal)
     except (RunGroupRefused, RunGroupForbidden):
         return []
     if ran is None:

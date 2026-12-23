@@ -5781,7 +5781,8 @@ names with the same runtime as one, so they must share a key; in any other launc
 `seats` choice may name its own `credential_id`, which is in the digest. A key must be the caller's and
 runnable; when Harbor knows the CLI and no gateway is used, its provider and kind must fit too. A gateway seat
 with no key whose model is not self-hosted is refused to anyone but the owner as the owner's spend. The seat
-check below then refuses every model seat with no key, the owner's too.
+check below then refuses every gateway seat with no key, the owner's too. Any other seat that names no key gets
+the one an ordinary run would, stored on the seat and refreshed before any row is written, as a named one is.
 
 `run_group_targets.lineup_digest` and `run_group_team_target_seats` hold the group's lineups;
 `job_team_lineups`, `job_team_seats` and `job_seat_credentials` hold each job's. Rows hold credential IDs, never
@@ -5792,8 +5793,9 @@ credentials. A team group's comparison fingerprint adds each lineup's digest wit
 A retry that runs the agents again, automatic or asked for, copies the source job's lineup, seats, seat keys and
 bindings. It reads each seat's key from the target's seat row, which outlives a deleted key. A missing or dead
 key, or a seat that no longer resolves to its binding, refuses the retry and names the seat. Run
-again does not swap a dead seat key, and only the submitter may rerun a launch that names one. Round completion
-skips team jobs, and a campaign refuses a team launch.
+again does not swap a dead seat key. Only the submitter may rerun a team whose seats ran on saved keys, named in
+the launch or chosen for it (`require_own_seat_keys`), and a rerun chooses again for a seat that named none.
+Round completion skips team jobs, and a campaign refuses a team launch.
 
 ### Seat and judge credentials (2026-12-22, STA-1073)
 
@@ -5802,7 +5804,9 @@ skips team jobs, and a campaign refuses a team launch.
 that starts on a message is checked like the others. `_seat_binding` picks the one route the CLI has for the
 key's provider and kind, reads that key's own model list, and refuses with 409 and the seat's name when:
 
-- the seat has a model but no saved key. There is no host login to fall back to;
+- the seat has a model, names no saved key and none can be chosen for it: the launcher has no live key of the
+  harness's own provider besides the judge's, or several and no default, or several harnesses install the seat's
+  program ([ADR-0082](../adrs/adr-0082-team-credentials.md)). There is no host login to fall back to;
 - the CLI is not a harness or a program one installs, or an ordinary run of it could not use that provider and
   kind (`team_cli_route`);
 - several harnesses install that program and the key's provider does not say which one is meant;
@@ -5811,7 +5815,8 @@ key's provider and kind, reads that key's own model list, and refuses with 409 a
   `harness_version`. A seat that keeps the task's own command freezes its list's release, or none, as nothing
   here reads the image;
 - the key's list is stale or failed, does not name the model exactly once, or names levels
-  for it and not the seat's;
+  for it and not the seat's. A seat may name no level when its harness can take none of them on that route, as
+  in an ordinary run (`effort_option`);
 - the seat sets compaction, or an option an ordinary run of that harness refuses on that route. A gateway key
   takes only `reasoning_effort`.
 
