@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AgentCatalogModel, AgentModelRoute, AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
@@ -764,6 +764,20 @@ describe("useDelistedTargetConfirmation", () => {
     const later = renderHook(() => useDelistedTargetConfirmation("dev-user", roster, chosen));
     await waitFor(() => expect(later.result.current.size).toBe(1));
     expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends a second viewer's lookup itself while the first viewer's is still open", async () => {
+    const empty = { items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh" as const };
+    const open: ((answer: typeof empty) => void)[] = [];
+    const search = vi.spyOn(client, "fetchOpenRouterModelSearch").mockImplementation(
+      () => new Promise((resolve) => open.push(resolve)),
+    );
+
+    renderHook(() => useDelistedTargetConfirmation("viewer-a", roster, chosen));
+    renderHook(() => useDelistedTargetConfirmation("viewer-b", roster, chosen));
+
+    expect(search).toHaveBeenCalledTimes(2);
+    await act(async () => open.forEach((answer) => answer(empty)));
   });
 });
 

@@ -518,14 +518,15 @@ export function runTargetRefusal(
   return null;
 }
 
-/** Upstream lookups in flight, by model id. */
+/** Upstream lookups in flight, by viewer and model id: the search reads that viewer's own catalog. */
 const upstreamLookups = new Map<string, ReturnType<typeof fetchOpenRouterModelSearch>>();
 
-/** The lookup in flight for `id`, so every card and team seat judging it shares one request. */
-function lookUpUpstream(id: string) {
-  const lookup = upstreamLookups.get(id)
-    ?? fetchOpenRouterModelSearch({ q: id, limit: 1 }).finally(() => upstreamLookups.delete(id));
-  upstreamLookups.set(id, lookup);
+/** The viewer's lookup in flight for `id`, so every card and team seat judging it shares one request. */
+function lookUpUpstream(viewer: string, id: string) {
+  const key = JSON.stringify([viewer, id]);
+  const lookup = upstreamLookups.get(key)
+    ?? fetchOpenRouterModelSearch({ q: id, limit: 1 }).finally(() => upstreamLookups.delete(key));
+  upstreamLookups.set(key, lookup);
   return lookup;
 }
 
@@ -574,7 +575,7 @@ export function useDelistedTargetConfirmation(
       const key = delistedTargetKey(target.harness, target.providerModelId);
       if (checkedRef.current.has(key)) continue;
       checkedRef.current.add(key);
-      lookUpUpstream(target.providerModelId)
+      lookUpUpstream(devUserId, target.providerModelId)
         .then((result) => {
           if (cancelled) return;
           // Only a fresh catalog can say a model is gone; a stale or unavailable
