@@ -816,11 +816,11 @@ def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
     assert "not published" not in install
     assert (
         _inline(_block("cli", "cli-install-uv")["content"])
-        == "uv tool install standardenvs==0.2.0"
+        == "uv tool install standardenvs==0.2.1"
     )
     assert (
         _inline(_block("cli", "cli-install-pip")["content"])
-        == "pip install standardenvs==0.2.0"
+        == "pip install standardenvs==0.2.1"
     )
     check = _inline(_block("cli", "cli-install-check")["content"])
     assert "se --help" in check
