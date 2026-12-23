@@ -221,9 +221,9 @@ def render_start(
     command = _REFERENCE.sub(lambda m: f'"${_VARIABLES[m[1]]}"', section.start.command)
     env = {_VARIABLES[k]: v for k, v in values.items() if k != "prompt"}
     # Review #4452: {prompt}, $SE_PROMPT and ${SE_PROMPT} opt in by text, even
-    # in comments. Quoted and escaped variable references also count. The
-    # prompt travels in the environment and never becomes command text.
-    # ${SE_PROMPT:-x} alone keeps its fallback without receiving the prompt.
+    # in comments or quoted or escaped references. ${SE_PROMPT:-x} alone doesn't.
+    # We pass the value through the environment. An author who writes eval
+    # explicitly asks the sandbox shell to parse that value again as code.
     if re.search(r"\$(?:SE_PROMPT\b|\{SE_PROMPT\})", command):
         env["SE_PROMPT"] = _REFERENCE.sub(lambda m: values[m[1]], section.start.prompt)
     return command, env

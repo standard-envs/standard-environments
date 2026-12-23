@@ -10,6 +10,7 @@ from ge_cli_core.repo_manifest import (
     canonical_manifest_path,
     manifest_candidates,
     manifest_path,
+    nameable_manifest_path,
     parse_manifest,
 )
 
@@ -182,6 +183,21 @@ def test_a_requested_manifest_path_is_stored_under_the_newest_name():
     assert manifest_path("packages/x/ge.toml") == "packages/x/se.toml"
     with pytest.raises(ValueError, match="relative path"):
         manifest_path("../ge.toml")
+
+
+@pytest.mark.parametrize("path", [r"C:\x", "C:x", r"\x", r"\\host\share\x", "a:b"])
+def test_windows_anchors_are_neither_requestable_nor_discoverable(path: str) -> None:
+    """An eval set must be nameable on every platform."""
+    with pytest.raises(ValueError, match="relative path"):
+        manifest_path(path)
+    assert not nameable_manifest_path(path)
+
+
+@pytest.mark.parametrize("path", ["a/b", ".", r"dir\file"])
+def test_relative_manifest_paths_keep_their_spelling(path: str) -> None:
+    """A backslash between path components is not a root."""
+    assert manifest_path(path) == path
+    assert nameable_manifest_path(path)
 
 
 def test_committed_team_root_is_relative_and_has_one_source():

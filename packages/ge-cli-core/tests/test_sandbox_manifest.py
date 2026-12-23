@@ -117,6 +117,15 @@ def test_invalid_fields_identify_the_problem(extra: str, field: str) -> None:
     assert field in str(caught.value)
 
 
+@pytest.mark.parametrize("path", [r"C:\x", "C:x", r"\x", r"\\host\share\x"])
+def test_sandbox_paths_reject_windows_anchors(path: str) -> None:
+    """A Windows join must keep both the Dockerfile and saved paths in the repo."""
+    with pytest.raises(SandboxInvalid, match="sandbox.dockerfile: .*relative path"):
+        _read(f"dockerfile='{path}'")
+    with pytest.raises(SandboxInvalid, match="sandbox.finish.save.0: .*relative path"):
+        _read(f"finish.save=['{path}']")
+
+
 def test_required_fields_and_invalid_toml() -> None:
     """Reject incomplete, malformed or oversized input before using it."""
     for raw, field in (
