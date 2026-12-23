@@ -33,6 +33,9 @@ def _result(call_id: str, event: dict[str, Any]) -> dict[str, Any]:
     if failed:
         text = f"{text or err}\n\n{_ERROR_NOTE}" if (text or err) else _ERROR_NOTE
         extra["tool_result_is_error"] = True
+    # Review #4529, shown invalid: viewers tell a missing result by
+    # `extra.tool_result_missing` (set only in `emit`), never by `_FALLBACK_RESULT`,
+    # and the Claude Code, Pi and Grok readers use the same fallback for empty output.
     body = text or _FALLBACK_RESULT
     out: dict[str, Any] = {"source_call_id": call_id, "content": body}
     return {**out, "extra": extra} if extra else out
