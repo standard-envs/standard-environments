@@ -80,17 +80,19 @@ another: every job's machine runs as the same Google account.
    write, and gets no more than that. A job admitted only to read never gets a token that
    can push, and no job does once the workflow is deleted; reading goes on until the job
    ends. Wherever the app waits for GitHub, for a job or a token, it reads its own rows
-   before and again after the answer, and the second look decides. A token goes out only
-   when that look finds everything it was made from unchanged:
+   before and again after the answer, and the second look decides. A token goes out, and a
+   job is admitted, only when that look finds everything the answer rests on unchanged:
 
-   | What a token rests on | First look | Second look |
+   | What a token or an admission rests on | First look | Second look |
    | -- | -- | -- |
    | The account it is for | active | active, and the same account |
    | The job, on a job's route | admitted, not ended, its key fits | the same checks |
    | The right to push, for a write token | admitted to write, workflow not deleted | the same checks |
    | The workflow's link, on the workflow's route | there | there, to the same repository |
+   | The workflow's link, for a round's first job | there | there, to the same repository and folder |
+   | The round, for a new job | none yet, or stored | the same, or stored meanwhile by another job: its folder and commit then count |
    | The repository's connection | there; for a job, the one its round fixed | the same one, for the same repository |
-   | The App's installation the token is made through | read from the connection | the same one |
+   | The App's installation GitHub is asked through | read from the connection | the same one |
    | The GitHub user whose access is asked about | read from the connection | the same one |
 
    Between the looks GitHub says whether the App is installed and whether that user may

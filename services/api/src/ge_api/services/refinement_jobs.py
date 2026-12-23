@@ -122,14 +122,15 @@ class _Admission:
     organization_id: UUID | None
     #: The round the job joins, or None when it is the round's first.
     started: RefinementRound | None
-    source: RepoSource
+    #: The repository's connection, which GitHub is asked about.
+    connection: _MadeFor
     folder: str
 
 
 @dataclass(frozen=True)
 class _MadeFor:
-    """Everything in the app's own rows a token is made from (the table in ADR-0092),
-    as plain values: *source* is the row itself, which a second look reads again."""
+    """Everything in the app's own rows a token or a round is made from (the table in
+    ADR-0092), as plain values: a second look reads *source*, the row itself, again."""
 
     owner_id: str
     source_id: UUID
@@ -140,7 +141,7 @@ class _MadeFor:
 
 
 def _made_for(owner_id: str, source: RepoSource) -> _MadeFor:
-    """What a token for *owner_id* over the connection *source* is made from."""
+    """What a token or a round of *owner_id* over the connection *source* rests on."""
     return _MadeFor(
         owner_id=owner_id,
         source_id=source.source_id,
@@ -152,11 +153,22 @@ def _made_for(owner_id: str, source: RepoSource) -> _MadeFor:
 
 
 def _check_unchanged(first: _MadeFor, second: _MadeFor) -> None:
-    """Refuse a token made from anything but what is stored now."""
+    """Refuse what GitHub answered about anything but the connection stored now."""
     if first != second:
         raise RefinementRefused(
             "disconnected",
             "the repository's connection changed while GitHub answered; ask again",
+        )
+
+
+def _check_admission(first: _Admission, second: _Admission) -> None:
+    """Refuse a job when GitHub was asked about another repository than the one it would
+    get. A round that another job stored meanwhile keeps its own folder and commit."""
+    _check_unchanged(first.connection, second.connection)
+    if second.started is None and first.folder != second.folder:
+        raise RefinementRefused(
+            "disconnected",
+            "the workflow's folder changed while GitHub answered; ask again",
         )
 
 
@@ -166,11 +178,11 @@ async def _look_ask_look[Seen, Answer](
     asked_for: str,
     look: Callable[[], Awaitable[Seen]],
     ask: Callable[[GithubApp, Seen], Awaitable[tuple[str | None, Answer]]],
-    fit: Callable[[Seen, Seen], None] = lambda _first, _second: None,
+    fit: Callable[[Seen, Seen], None],
 ) -> tuple[Seen, Answer]:
     """What *look* reads and GitHub answers to *ask*, which names the token to hand out,
-    if any. Rows change while GitHub answers, so a second look decides, and *fit* may
-    refuse what differs from the first. Every token but the one handed out ends."""
+    if any. Rows change while GitHub answers, so a second look decides, and *fit*
+    refuses what must not differ. Every token but the one handed out ends."""
     first = await look()
     app = OneCallApp(github, asked_for)
     try:
@@ -204,7 +216,7 @@ async def admit_job(
     ) -> tuple[None, dict[str, Any] | None]:
         """Every new job asks GitHub, or a machine could start that can get no token;
         a round's first job also asks what the round works on."""
-        token, repository = await _reading(seen.source, app)
+        token, repository = await _reading(seen.connection.source, app)
         if seen.started is not None:
             return None, None
         return None, await _new_round(app, asked, seen, token, repository)
@@ -215,6 +227,7 @@ async def admit_job(
         f"job {asked.job_id}",
         lambda: _admission(session, asked),
         ask,
+        _check_admission,
     )
     if new_round is not None:
         await _start_round(session, new_round)
@@ -260,7 +273,8 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
         if started is None
         else _kept(session, started)
     )
-    return _Admission(organization_id, started, source, folder)
+    connection = _made_for(asked.user_id, source)
+    return _Admission(organization_id, started, connection, folder)
 
 
 async def _new_round(
@@ -288,8 +302,8 @@ async def _new_round(
         "round_id": asked.round_id,
         "workflow_id": asked.workflow_id,
         "user_id": asked.user_id,
-        "source_id": seen.source.source_id,
-        "github_repo_id": seen.source.github_repo_id,
+        "source_id": seen.connection.source_id,
+        "github_repo_id": seen.connection.github_repo_id,
         "full_name": name,
         "folder": folder,
         "commit_sha": commit,

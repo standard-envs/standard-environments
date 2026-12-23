@@ -222,3 +222,10 @@
   status: pass
   method: "Read whole; decisions 6 and 8 against OneCallApp in github_app.py, _look_ask_look in refinement_jobs.py and _caller_left in internal_refinement.py."
   details: "Every GitHub token made for a call ends with it, but the one handed out; three cases are left to GitHub. Up to nine asks in one call."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-23T02:12:08.394606Z"
+  kind: reread
+  status: pass
+  method: "Re-read decisions 2 and 6 against admit_job, _admission, _check_admission, _check_unchanged, job_token and workflow_read_token in refinement_jobs.py. The rest was not re-read."
+  details: "A job is admitted only when the second look finds what GitHub was asked about; decision 6's table has the rows for it."

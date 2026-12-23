@@ -631,6 +631,11 @@ def _relinked(store: Store, _inactive: set[str]) -> None:
     _rewrite(store, WorkflowRepository, source_id=OTHER_SOURCE)
 
 
+def _other_folder(store: Store, _inactive: set[str]) -> None:
+    """The owner links the workflow to another folder of the same repository."""
+    _rewrite(store, WorkflowRepository, folder="environment")
+
+
 def _relinked_and_disconnected(store: Store, inactive: set[str]) -> None:
     """The owner links the workflow elsewhere, then disconnects the first one."""
     _relinked(store, inactive)
@@ -640,6 +645,11 @@ def _relinked_and_disconnected(store: Store, inactive: set[str]) -> None:
 def _reinstalled(store: Store, _inactive: set[str]) -> None:
     """The owner connects the repository again, through another installation."""
     _rewrite(store, RepoSource, installation_id=INSTALLATION + 1)
+
+
+def _reinstalled_under_the_reader(store: Store, _inactive: set[str]) -> None:
+    """The same, in the row a request still holds: a session refreshes it in place."""
+    store.of(RepoSource)[0].installation_id = INSTALLATION + 1
 
 
 def _other_github_account(store: Store, _inactive: set[str]) -> None:
@@ -681,9 +691,19 @@ READ, WRITE = {"access": "read"}, {"access": "write"}
         ("/jobs", _asked(), _suspended, (403, "user_inactive")),
         ("/jobs", _asked(), _deleted, (404, "workflow_missing")),
         ("/jobs", _asked(), _disconnected, (409, "no_repository")),
+        ("/jobs", _asked(), _relinked, (409, "disconnected")),
+        ("/jobs", _asked(), _relinked_and_disconnected, (409, "disconnected")),
+        ("/jobs", _asked(), _other_folder, (409, "disconnected")),
+        ("/jobs", _asked(), _reinstalled, (409, "disconnected")),
+        ("/jobs", _asked(), _reinstalled_under_the_reader, (409, "disconnected")),
+        ("/jobs", _asked(), _other_github_account, (409, "disconnected")),
+        ("/jobs", _asked(), _another_repository, (409, "disconnected")),
         ("/jobs", SECOND_JOB, _suspended, (403, "user_inactive")),
         ("/jobs", SECOND_JOB, _deleted, (404, "workflow_missing")),
         ("/jobs", SECOND_JOB, _disconnected, (409, "disconnected")),
+        ("/jobs", SECOND_JOB, _reinstalled, (409, "disconnected")),
+        ("/jobs", SECOND_JOB, _other_github_account, (409, "disconnected")),
+        ("/jobs", SECOND_JOB, _another_repository, (409, "disconnected")),
         (JOB_TOKEN, READ, _ended, (409, "job_ended")),
         (JOB_TOKEN, READ, _suspended, (403, "user_inactive")),
         (JOB_TOKEN, READ, _disconnected, (409, "disconnected")),
@@ -702,6 +722,7 @@ READ, WRITE = {"access": "read"}, {"access": "write"}
         (FLOW_TOKEN, None, _another_repository, (409, "disconnected")),
         (FLOW_TOKEN, None, _handed_over, (409, "disconnected")),
         (JOB_TOKEN, READ, _reinstalled, (409, "disconnected")),
+        (JOB_TOKEN, READ, _reinstalled_under_the_reader, (409, "disconnected")),
         (JOB_TOKEN, READ, _other_github_account, (409, "disconnected")),
         (JOB_TOKEN, READ, _another_repository, (409, "disconnected")),
         (JOB_TOKEN, WRITE, _reinstalled, (409, "disconnected")),
@@ -717,10 +738,11 @@ async def test_what_changes_while_github_answers_decides(
     token GitHub just made is handed back to it."""
     if body != _asked():
         assert (await call("/jobs", _asked())).status_code == 200
-    jobs = len(store.of(RefinementJob))
+    recorded_before = store.of(RefinementRound) + store.of(RefinementJob)
     github.meanwhile = lambda: change(store, inactive)
     assert _code(await call(path, body)) == refusal
-    assert len(store.of(RefinementJob)) == jobs
+    recorded_now = store.of(RefinementRound) + store.of(RefinementJob)
+    assert len(recorded_now) == len(recorded_before)
     assert github.made
     assert github.alive() == []
 
@@ -836,29 +858,70 @@ async def test_a_token_github_does_not_take_back_is_still_not_given(
     assert READ_TOKEN not in line
 
 
-async def test_linking_elsewhere_while_github_answers_changes_the_next_round(
-    store, github, inactive, call
+@pytest.mark.parametrize("change", [_relinked, _other_folder, _unlinked])
+async def test_a_later_job_does_not_rest_on_its_workflows_link(
+    store, github, inactive, call, change
 ):
-    """The round starts on the repository GitHub was asked about."""
-    github.meanwhile = lambda: _relinked(store, inactive)
-    assert (await call("/jobs", _asked())).status_code == 200
-    assert store.of(RefinementRound)[0].source_id == SOURCE
+    """The round fixed the repository and folder, so a new link counts from the next."""
+    first = (await call("/jobs", _asked())).json()
+    github.meanwhile = lambda: change(store, inactive)
+    second = await call("/jobs", SECOND_JOB)
+    assert second.json() == first | {"job_id": str(SECOND)}
+    assert (first["repository_id"], first["folder"]) == (OLLAMA, "")
+
+
+def _stored_round(source_id: UUID, github_repo_id: int, folder: str) -> RefinementRound:
+    """The round as another job of it stored it."""
+    return RefinementRound(
+        round_id=ROUND,
+        workflow_id=WORKFLOW,
+        user_id=OWNER,
+        source_id=source_id,
+        github_repo_id=github_repo_id,
+        full_name="davidbzyk/Ollama",
+        folder=folder,
+        commit_sha=LATER,
+    )
+
+
+async def test_a_round_another_job_stored_while_github_answers_is_joined(
+    store, github, call
+):
+    """What is stored wins, also over the folder this job read before."""
+
+    def stored() -> None:
+        """The workflow's folder changed just before the other job looked."""
+        _other_folder(store, set())
+        store.rows.append(_stored_round(SOURCE, OLLAMA, "environment"))
+
+    github.meanwhile = stored
+    joined = (await call("/jobs", _asked())).json()
+    assert (joined["commit"], joined["folder"]) == (LATER, "environment")
+    assert len(store.of(RefinementRound)) == 1
+
+
+async def test_a_round_stored_on_another_repository_is_joined_when_asked_again(
+    store, github, call
+):
+    """GitHub was asked about the first repository, which says nothing of this one."""
+
+    def stored() -> None:
+        """The workflow was linked elsewhere just before the other job looked."""
+        _relinked(store, set())
+        store.rows.append(_stored_round(OTHER_SOURCE, 5, ""))
+
+    github.meanwhile = stored
+    assert _code(await call("/jobs", _asked())) == (409, "disconnected")
+    assert store.of(RefinementJob) == []
+    github.asked.clear()
+    github.changed["GET /repositories/5"] = (200, recorded("repository") | {"id": 5})
+    assert (await call("/jobs", _asked())).json()["repository_id"] == 5
+    assert "GET /repositories/5" in github.asked
 
 
 async def test_two_first_jobs_at_once_share_the_commit_that_was_stored(store, call):
     """The one that loses the race answers with the winner's commit, not its own."""
-    store.rivals = [
-        RefinementRound(
-            round_id=ROUND,
-            workflow_id=WORKFLOW,
-            user_id=OWNER,
-            source_id=SOURCE,
-            github_repo_id=OLLAMA,
-            full_name="davidbzyk/Ollama",
-            folder="",
-            commit_sha=LATER,
-        )
-    ]
+    store.rivals = [_stored_round(SOURCE, OLLAMA, "")]
     assert (await call("/jobs", _asked())).json()["commit"] == LATER
 
 
