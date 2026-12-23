@@ -92,3 +92,38 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because task-qa.md changed for STA-1034. Searched this note with grep -i for analyze-context, useQaAnalyzeSelection, handoff, hand-off, lineup, Analyze Metrics and model_lineup: no match. The note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T18:15:04.408903Z"
+  kind: reread
+  status: unknown
+  method: "Read the 'SE Analyze tab of a custom benchmark' passage (about lines 2049-2066) after the last edit, against modelPage, modelSplit and storedLineup in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Analyze reads up to 500 model groups at once; the status line shows while the stored page lacks a saved lineup's group.\nRetraction: Retracted: the passage was read before one sentence in it was reworded, not after the last edit as the record says."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T18:15:08.454565Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups hand-over passage (about lines 618-625) after the last edit, against useQaAnalyzeSelection and selectedTrials in task-qa-analyze.ts and _model_rows in task_qa_analyze.py. The rest of the note was not re-read."
+  details: "Task QA reads up to 500 saved model groups when it finishes a hand-over."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T18:15:12.457014Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups Metrics lines (about 532-535) and the first sentences of the useZeroLeaderboardPage paragraph (line 543) after the last edit, against pageForRead and usePage in zero-leaderboard-page.ts. The rest of the note was not re-read."
+  details: "A caller may name its own limit for the stored page's cut."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T18:21:31.938302Z"
+  kind: reread
+  status: pass
+  method: "Read the 'SE Analyze tab of a custom benchmark' passage (lines 2049-2067) after its last edit, against modelPage, modelSplit, unresolvedSelection and storedLineup in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Analyze reads up to 500 model groups at once; the status line shows while the stored page lacks a saved lineup's group."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1034-model-rows-from-zero"
+  at: "2026-12-23T18:22:15.854796Z"
+  kind: reread
+  status: pass
+  method: "Read the model-groups endpoint passage (lines 2121-2130) after its last edit, against fetchModelGroupPage in leaderboard-model-groups.ts, its four callers, and max_page_size in settings.py and the routes. The rest of the note was not re-read."
+  details: "Names the page limit each model-groups reader asks for."

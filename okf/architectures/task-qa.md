@@ -616,8 +616,9 @@ grouping preference, opening mark, URL pick, offset, page version and draft UUID
 
 Model groups Metrics reserves its lineup the same way while its REST rows are
 pending (STA-1034). Before the viewer chooses, it reserves the first group with
-graded attempts. If Analyze closes first, Task QA reads the first page of the
-saved model groups, keyed by the draft's UUID. The revision and every reserved
+graded attempts. If Analyze closes first, Task QA reads the saved model groups
+(500 at most, the API's largest page), keyed by the draft's UUID. A setup's
+51st group therefore resolves as its first does. The revision and every reserved
 group must match, and each group's attempts must be complete. A group not run
 yet stays in the handoff and adds no attempts. The rules above for an empty
 lineup, a failed read, a superseded selection and a hidden panel hold here too.

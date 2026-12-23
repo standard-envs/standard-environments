@@ -100,11 +100,14 @@ export async function saveModelGroupSettings(ownerKind: GroupOwnerKind, ownerId:
   return modelGroupSettingsSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "/settings"), { method: "PUT", body: JSON.stringify(settings) }));
 }
 
+/** Analyze and Task QA read every saved group at once, up to the API's largest page (`max_page_size`). */
+export const EVERY_MODEL_GROUP = 500;
+
 // These pages stay in memory with every benchmark read.
 // The shared query client holds them, and the API admits one read per user and four per process.
 /** Read every saved group with completed rounds, partial coverage and original evidence. */
-export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, offset: number, sort: readonly string[], signal?: AbortSignal) {
-  const params = new URLSearchParams({ limit: "50", offset: String(offset) });
+export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, offset: number, sort: readonly string[], signal?: AbortSignal, limit = 50) {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (sort.length) params.set("sort", sort.join(","));
   return modelGroupPageSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "", params), { signal }));
 }

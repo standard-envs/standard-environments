@@ -15,7 +15,7 @@ import { CardChoices } from "@/components/analyze-board/card-choices";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
 import { GroupingControl, ModelGroupControls, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
-import { fetchModelGroupPage, modelGroupKey, modelGroupScopes, type ModelGroupPage } from "@/data/leaderboard-model-groups";
+import { EVERY_MODEL_GROUP, fetchModelGroupPage, modelGroupKey, modelGroupScopes, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
 import { buildExport } from "@/data/analysis-export";
 import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
@@ -655,7 +655,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     scope: hashKey(modelPageKey), selection: settingsId, enabled: modelRows, eligible: true, hasRow: false });
   const modelPage = maskRefusedQueryResult(client, modelPageKey, useQuery({
     queryKey: modelPageKey,
-    queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal),
+    queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal, EVERY_MODEL_GROUP),
     enabled: readModelRows, refetchOnWindowFocus: false,
   }));
   // Metrics opens from the setup's stored page while REST gathers its rows' trials, as Standard's `split` does;
@@ -663,7 +663,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Review finding (`modelPage.data` readers go empty while the board shows) shown invalid: Metrics reads it
   // for the Task QA handoff, which must wait, and the group list's effort names, which waited before too.
   const storedRefused = useQueryScopeAccessRefused(modelGroupScopes.page(modelOwnerKey));
-  const modelSplit: ModelGroupPage | undefined = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: custom ? "benchmark" : "dataset" },
+  const modelSplit: ModelGroupPage | undefined = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: custom ? "benchmark" : "dataset", limit: EVERY_MODEL_GROUP },
     modelBoardShown && modelPage.isPending && !modelPage.errorUpdateCount && !storedRefused).page;
   // Subscribed with the summary, so the ready that releases the summary already covers this page.
   // Completion can arrive before the definition read's Building response.
@@ -676,7 +676,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     modelSubjects && modelDefinitionSubject(ownerKind, source.id, identity.userId ?? "", grouping.audience),
     (modelSubjects || awaitingSetup) && liveSubject.leaderboard(source.id),
   ], modelPageKey);
-  // Review (PR 1446, groups past the first page): this reads the first 50-row page; production's
+  // Review (PR 1446, groups past the first page): this reads up to `EVERY_MODEL_GROUP` groups; production's
   // only setup held 5 groups on 2026-11-03, so every saved group is on it.
   // Task QA and GE Analyze name a model group by its id; the stored board names one by a short key, its saved name and `group_id`.
   // Review (PR 1446, duplicate names): a name maps to one id because validate_model_settings refuses
@@ -788,6 +788,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const page = rowsPage;
   const allPagesLoaded = page && paged.key === pagesKey && Array.from({ length: Math.ceil(page.total / page.limit) }, (_, index) => index * page.limit).every((offset) => paged.pages.has(offset));
   const unresolvedSelection = custom && selected.some((id) => !available.some((candidate) => candidate.id === id)) && !allPagesLoaded;
+  // The stored page may lack a saved lineup's group; then the status line stays until REST answers.
+  const storedLineup = !!modelSplit && selected.every((id) => lineupRows?.some((row) => row.id === id));
   // Rows ticked on pages not loaded yet still count as selected.
   const selectionCount = unresolvedSelection ? selected.length : available.length;
   const options = useQuery(launchOptionsQuery(identity.userId, identity.role));
@@ -1072,7 +1074,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {ownership.error ? <p role="alert">Could not check run ownership. {ownership.error.message}</p> : null}
     {standardList && list.data?.length === 0 ? rowsBuilding ? <p role="status">{BUILDING_PAGE}</p>
       : <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
-    {unresolvedSelection && !split && !modelSplit ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
+    {unresolvedSelection && !split && !storedLineup ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
 
     {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId}
       onView={/** Open this row's report in the current setup. */ (id) => setViewed({ id, key: viewKey })}

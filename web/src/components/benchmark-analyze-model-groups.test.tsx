@@ -507,10 +507,11 @@ function holdModelRows(kind: "custom" | "dataset" = "custom", stored = true, pag
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Hold each rows read and answer the rest. */ async (path, init) => {
     if (!/\/leaderboard\/model-groups\?/.test(path)) return answered(path, init);
     reads.push(Promise.withResolvers<object>());
-    return reads.at(-1)!.promise;
+    const limit = Number(new URLSearchParams(path.split("?")[1]).get("limit"));
+    return reads.at(-1)!.promise.then(/** Cut the rows to the asked limit, as the API does. */ (answer) => ({ ...answer, limit, items: (answer as typeof page).items.slice(0, limit) }));
   });
-  const items = page.items.map(/** Leave the row its trials' count and reference. */ ({ evidence, ...row }) => ({ ...row, evidence_count: evidence.length, evidence_part: "part" }));
-  const row = { settingsId: SETUP, page: { ...page, items, evidence_board_id: FIRST }, pageId: SETUP, pageOrders: {}, scoresUpdating: false, scoresStale: false, computedAt: 1000 };
+  const parted = (rows: typeof page.items) => rows.map(/** Leave the row its trials' count and reference. */ ({ evidence, ...row }) => ({ ...row, evidence_count: evidence.length, evidence_part: "part" }));
+  const row = { settingsId: SETUP, page: { ...page, items: parted(page.items), incomplete: parted(page.incomplete), evidence_board_id: FIRST }, pageId: SETUP, pageOrders: {}, scoresUpdating: false, scoresStale: false, computedAt: 1000 };
   const table = kind === "custom" ? "analyze_model_stats" : "analyze_dataset_model_stats";
   synced.zero = pageReplica(/** Answer only this owner's table. */ (args) => stored && "table" in args && args.table === table ? row : undefined);
   return { page, reads };
@@ -636,6 +637,45 @@ it("keeps a saved lineup over the stored page, and hands Task QA its trials once
   expect(handoff()).toBeNull();
   await act(async () => reads[0]!.resolve(page));
   await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${LATE}`], evidence_digest: digestOf([groupPage.items[1]]) }));
+});
+
+/** Fifty-one saved groups with the late one last, *finished* or listed again in `incomplete` as the server does. */
+function fiftyOneGroups(finished: boolean) {
+  const page = modelPage();
+  const [early, late] = page.items;
+  const last = finished ? late : { ...late, completed_rounds: 0, covered_tasks: late.task_count - 1 };
+  const between = Array.from({ length: 49 }, (_, i) => ({ ...early, model_group_id: `cccccccc-cccc-4ccc-8ccc-${String(i).padStart(12, "0")}`, model_group_name: `Between ${i}` }));
+  return { ...page, total: 51, items: [early, ...between, last], incomplete: (finished ? [] : [last]) as never[] };
+}
+
+it("says a saved lineup is unresolved while the model rows load when the stored page lacks its group", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${SETUP}`);
+  const { page, reads } = holdModelRows();
+  mount("custom");
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.getByText(/Load the remaining pages/)).toBeInTheDocument();
+  await act(async () => reads[0]!.resolve(page));
+  await waitFor(() => expect(screen.queryByText(/Load the remaining pages/)).not.toBeInTheDocument());
+});
+
+it.each([["finished", true], ["unfinished", false]] as const)("hands Task QA a saved lineup's %s 51st group", async (_label, finished) => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${LATE}`);
+  const { page, reads } = holdModelRows("custom", true, fiftyOneGroups(finished));
+  mount("custom");
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.queryByText(/Load the remaining pages/)).not.toBeInTheDocument();
+  await act(async () => reads[0]!.resolve(page));
+  await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${LATE}`], evidence_digest: digestOf([groupPage.items[1]]) }));
+  expect(screen.queryByText(/Load the remaining pages/)).not.toBeInTheDocument();
+});
+
+it.each([["finished", true], ["unfinished", false]] as const)("hands Task QA a %s 51st group when Analyze closes before the REST rows", async (_label, finished) => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${EARLY}&model_lineup=group:${LATE}`);
+  const page = fiftyOneGroups(finished);
+  const { reads, preview } = await openQaEarly(page);
+  await act(async () => reads[1]!.resolve(page));
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(...modelRequest([EARLY, LATE], groupPage.items.slice(0, 2)));
 });
 
 it("waits for the REST rows when the reader has no stored model page", /** Zero answers that it holds no page. */ async () => {

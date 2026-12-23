@@ -2119,7 +2119,9 @@ Empty groups carry no judge history; the Model groups decoder accepts that empty
 history while Standard and community score rows keep their required-judge validation.
 
 `GET /custom-benchmarks/{id}/leaderboard/model-groups` returns the groups in one globally
-ranked and sorted page. `GET` and `PUT` below `/settings` read and replace their shared
+ranked and sorted page. The Leaderboard tab asks for 50 groups at a time. Analyze, and Task
+QA when it finishes a hand-over, ask for 500, the API's largest page (2026-12-23, STA-1034).
+`GET` and `PUT` below `/settings` read and replace their shared
 setup with an optimistic save token; `POST /preview` scores an unsaved setup. The separate
 `leaderboard_model_settings` and `leaderboard_model_groups` tables keep these writes out
 of Standard's group catalog. Existing benchmark edit permissions and archive rules apply.

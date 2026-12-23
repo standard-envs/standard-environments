@@ -15,7 +15,7 @@ import { markFirstRows, useReportFallback, ViewShown, type FallbackReason } from
 import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
 import { retainZeroHistory, ZERO_QUERY_TTL, useRestHold, useZeroConnectionWait, useZeroNoClientReason, useZeroSlow } from "@/lib/zero-connection";
 
-/** Rows a Zero page shows at once, as the REST route's `limit`. */
+/** Rows a Zero page shows at once unless its read names a `limit`, as the REST route's. */
 const PAGE_SIZE = 50;
 const storedColumns = { pageId: z.string(), pageOrders: z.record(z.string(), z.array(z.number().int())),
   scoresUpdating: z.boolean(), scoresStale: z.boolean(), computedAt: z.number() };
@@ -23,14 +23,14 @@ const rowSchema = z.object({ benchmarkId: z.string(), groupId: z.string(), parti
 const datasetRowSchema = z.object({ datasetId: z.string(), groupId: z.string(), partitionId: z.string(), page: storedPageSchema, ...storedColumns });
 const modelRowSchema = z.object({ settingsId: z.string(), page: storedModelGroupPageSchema, ...storedColumns });
 type PageRow = z.infer<typeof rowSchema> | z.infer<typeof datasetRowSchema> | z.infer<typeof modelRowSchema>;
-type Cut = { revision?: string | null; offset?: number; sort?: readonly string[] };
+type Cut = { revision?: string | null; offset?: number; limit?: number; sort?: readonly string[] };
 /** A Standard group's page; a null group or partition is the first group and its default partition. */
 type StandardInput = { benchmarkId: string; groupId?: string | null; partitionId?: string | null } & Cut;
 /** A dataset group's page; a dataset page always names its group, and a null partition its only one. */
 type DatasetInput = { datasetId: string; groupId: string; partitionId?: string | null } & Cut;
 /** A model setup's page, read from the table its owner kind stores it in. */
 type ModelInput = { settingsId: string; owner: "benchmark" | "dataset" } & Cut;
-/** The stored page a read names, and the viewer's revision, offset and sort. */
+/** The stored page a read names, and the viewer's revision, offset, limit and sort. */
 export type ZeroPageInput = StandardInput | DatasetInput | ModelInput;
 type Selection = NonNullable<ReturnType<typeof selectionOf>>;
 
@@ -85,15 +85,15 @@ function nextRevocationBoundary(previous: number) {
   return lastLeaderboardRevocation;
 }
 
-/** The stored page cut for one read: the viewer's single-column order and offset applied to the stored rows;
+/** The stored page cut for one read: the viewer's single-column order, offset and limit applied to the stored rows;
  *  undefined when only REST can answer (a named revision, two or more sort keys, a column with no stored order). */
 export function pageForRead<P extends { items: unknown[] }>(row: { page: P; pageOrders: Record<string, number[]>; scoresUpdating: boolean; scoresStale: boolean; computedAt: number },
-  { revision = null, offset = 0, sort = [] }: Cut): P | undefined {
+  { revision = null, offset = 0, limit = PAGE_SIZE, sort = [] }: Cut): P | undefined {
   if (revision !== null || sort.length > 1) return undefined;
   const order = sort.length ? row.pageOrders[sort[0]] : undefined;
   if (sort.length && !order) return undefined;
   const items = order ? order.map((index) => row.page.items[index]) : row.page.items;
-  return { ...row.page, items: items.slice(offset, offset + PAGE_SIZE), limit: PAGE_SIZE, offset,
+  return { ...row.page, items: items.slice(offset, offset + limit), limit, offset,
     scores_updating: row.scoresUpdating, scores_stale: row.scoresStale, computed_at: new Date(row.computedAt).toISOString() };
 }
 
@@ -112,7 +112,7 @@ export function useZeroLeaderboardPage(input: ModelInput, enabled?: boolean): Re
 export function useZeroLeaderboardPage(input: ZeroPageInput, enabled?: boolean): ReturnType<typeof usePage>;
 export function useZeroLeaderboardPage(input: ZeroPageInput, enabled = true) { return usePage(input, enabled); }
 
-/** The shared or owned read of a stored page, cut for this caller's sort and offset. */
+/** The shared or owned read of a stored page, cut for this caller's sort, offset and limit. */
 function usePage(input: ZeroPageInput, enabled: boolean) {
   const inherited = useContext(SharedPageContext);
   const zero = useZeroReadClient();
@@ -121,17 +121,17 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
   const shared = enabled && key !== undefined && inherited?.enabled && inherited.key === key && inherited.zero === zero;
   const owned = useOwnedZeroLeaderboardPage(input, enabled && !shared);
   const read = shared ? inherited.read : owned;
-  // The inherited read was cut for its owner's sort and offset; cut it again for this caller's.
-  const { revision, offset } = input;
+  // The inherited read was cut for its owner's sort, offset and limit; cut it again for this caller's.
+  const { revision, offset, limit } = input;
   const sortKey = input.sort?.join(",") ?? "";
   const selection = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const page = useMemo(/** Attach evidence references to this viewer's page cut. */ () => {
     if (!read.row) return undefined;
-    const cut = pageForRead<BenchmarkLeaderboardPage | ModelGroupPage>(read.row, { revision, offset, sort: sortKey ? sortKey.split(",") : [] });
+    const cut = pageForRead<BenchmarkLeaderboardPage | ModelGroupPage>(read.row, { revision, offset, limit, sort: sortKey ? sortKey.split(",") : [] });
     if (!cut || !selection || !cut.evidence_board_id) return cut;
     const evidence_ref = {page: selection, pageId: read.row.pageId, boardId: cut.evidence_board_id};
     return {...cut, items: cut.items.map(/** Bind a ranked row to its page version. */ row => ({...row, evidence_ref})), incomplete: cut.incomplete.map(/** Bind an incomplete row to its page version. */ row => ({...row, evidence_ref}))};
-  }, [read.row, revision, offset, sortKey, selection]);
+  }, [read.row, revision, offset, limit, sortKey, selection]);
   // A row Zero holds but cannot cut for this sort or revision is REST's to answer.
   const uncut = enabled && !!read.row && !page;
   useReportFallback(selection && uncut ? pageRead(selection).name : undefined, uncut ? "uncut" : undefined);
