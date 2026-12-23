@@ -273,8 +273,8 @@ A deployment may bind a `ComputeAccounting` policy through
 `ge_api.main.create_app(compute_accounting=...)`,
 `ge_worker.main.main/run/serve(compute_accounting=...)` and
 `ge_api.cli.main(compute_accounting=...)` (`ge_api.services.compute_accounting`,
-STA-1049). With one bound, `_launch_rates` asks it for the launch-day cost and
-marked-up charge rates, `record_close` stores its payer decision and rule version
+STA-1049). With one bound, `_launch_rates` asks it for the cost and marked-up charge
+rates at the pricing instant (`rates_at` or `started_at`), `record_close` stores its payer decision and rule version
 and asks `record_close_accounting` for the winning close's estimate and ledger/Stripe
 writes, `current_markup` asks it for the compute markup row, and run-group retries
 read its payer. The compute policy returns `(None, None)` for an unpriced shape.
@@ -287,8 +287,10 @@ A close carries what the attempt used when its lane measured it. `record_launch`
 `cost_micros_per_second` and `charge_micros_per_second` (exact `Numeric` micro-dollars per second,
 from `compute_prices` and `compute_markups` on the launch's bill day; both stay NULL when unpriced,
 and `charge_micros_per_second` stays NULL if no markup row is in effect then, with no backfill by a
-later markup because attempts are append-only) on the
-`compute_usage_attempts` row, so a mid-run price change never reprices a running attempt. When
+later markup because attempts are append-only) on the `compute_usage_attempts` row, so a mid-run
+price change never reprices a running attempt. A launch may name optional `rates_at` to read its
+rates at that instant instead of `started_at`; its running window still starts at `started_at`. An
+attempt with no stored rate that `write_estimates` prices later uses `started_at`'s bill day. When
 `record_close` closes an attempt that carries a stored rate, it appends its pre-markup `estimate`
 row to `compute_usage_amounts` in the same transaction (booked to the first open month, without
 reading `compute_prices`, `price_ids` left NULL), which immediately wakes `queue:compute-usage` to
@@ -397,7 +399,7 @@ The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs 
 00:30 UTC from Cloud Scheduler with its own CPU and connections: it syncs public list prices
 from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`, `ge_worker.price_catalog`,
 Compute Engine `6F81-5844-456A`, Cloud Run `152E-C115-5142`, Cloud Storage `95FF-2EF5-5EA1`, Artifact Registry `149C-F9EC-3994`, and Networking `E505-1604-58F8`, using ADC with no API key and
-expanding multi-region SKUs per region — normalizing global addresses and global transfer SKUs via `price_region_for`), imports the bill, then
+expanding multi-region SKUs per region — normalizing global addresses and global transfer SKUs via `price_region_for` — and keeping SKUs the catalog's optional `accept_sku` predicate accepts, which defaults to `prices_sku`; stored rows pass both that predicate and the worker sync's own `prices_sku` filter), imports the bill, then
 prices the books. A failed Catalog API read is logged and does not stop the bill import or
 allocation. The worker's folded `usage_close` step still runs on the worker because
 only the worker reads a lane's phase report (attempts closed there wait up to a day for the

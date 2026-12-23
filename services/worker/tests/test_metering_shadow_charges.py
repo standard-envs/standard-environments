@@ -319,6 +319,58 @@ async def test_record_launch_stores_fixed_cost_and_charge_rates() -> None:
     assert params["charge_micros_per_second"] == Decimal("1120")
 
 
+async def test_record_launch_prices_at_rates_at_and_keeps_started_at() -> None:
+    """Rates come from `rates_at` when given, else `started_at`; the window starts at
+    `started_at`."""
+    later = date(2026, 11, 1)
+    markups = [
+        ComputeMarkup(markup_id=uuid4(), multiplier=Decimal("2.0"), effective_from=AUG),
+        ComputeMarkup(
+            markup_id=uuid4(), multiplier=Decimal("3.0"), effective_from=later
+        ),
+    ]
+    prices = [
+        *BASE_PRICES,
+        _price_orm(
+            "N2 Instance Core running in Americas", "hour", "0.72", effective_from=later
+        ),
+        _price_orm(
+            "N2 Instance Ram running in Americas",
+            "gibibyte hour",
+            "0.072",
+            effective_from=later,
+        ),
+    ]
+    started = datetime(2026, 11, 20, 18, 0, tzinfo=UTC)
+    session = _FakeSession(prices=prices, markups=markups)
+    await record_launch(
+        session,  # type: ignore[arg-type]
+        _batch_launch(started_at=started, rates_at=LAUNCH_AT),
+    )
+    await record_launch(
+        session,  # type: ignore[arg-type]
+        _batch_launch(attempt_key="ge-job-default", started_at=started),
+    )
+    await record_launch(
+        session,  # type: ignore[arg-type]
+        _batch_launch(
+            attempt_key="ge-job-forward", started_at=LAUNCH_AT, rates_at=started
+        ),
+    )
+
+    old, default, forward = (params for _, _, params in session.inserts)
+    # 4 * $0.36/h + 16 * $0.036/h = 560 µ$/s; 2x = 1120.
+    assert old["cost_micros_per_second"] == Decimal("560")
+    assert old["charge_micros_per_second"] == Decimal("1120")
+    assert old["started_at"] == started
+    # 4 * $0.72/h + 16 * $0.072/h = 1120 µ$/s; the later markup is 3x = 3360.
+    assert default["cost_micros_per_second"] == Decimal("1120")
+    assert default["charge_micros_per_second"] == Decimal("3360")
+    assert forward["cost_micros_per_second"] == Decimal("1120")
+    assert forward["charge_micros_per_second"] == Decimal("3360")
+    assert forward["started_at"] == LAUNCH_AT
+
+
 async def test_record_launch_fixes_a_public_address_into_both_rates() -> None:
     """An address adds its global price, $0.005/h, to the cost and the charge."""
     markup = ComputeMarkup(
@@ -858,6 +910,55 @@ async def test_bound_accounting_policy_drives_launch_and_close_and_unwinds() -> 
     _, _, default_params = default_session.inserts[0]
     assert default_params["cost_micros_per_second"] == Decimal("560")
     assert default_params["charge_micros_per_second"] == Decimal("1120")
+
+
+async def test_record_launch_passes_rates_at_to_bound_policy() -> None:
+    """A bound policy receives `rates_at` when given and `started_at` otherwise."""
+
+    class _Policy:
+        """Policy recording each launch instant asked for."""
+
+        def __init__(self) -> None:
+            """Start with no recorded launch instants."""
+            self.asked: list[datetime] = []
+
+        async def launch_rates(self, session, shape, started_at):
+            """Record the instant and return fixed rates."""
+            del session, shape
+            self.asked.append(started_at)
+            return Decimal("100"), Decimal("125")
+
+        async def current_markup(self, session, today):
+            """Return no markup in this test."""
+            return None
+
+        def payer_for(
+            self, outcome: AttemptOutcome, failure_reason: str | None = None
+        ) -> PayerDecision:
+            """Return the public payer decision."""
+            return PayerDecision(Payer.USER, "test-version")
+
+        async def record_close_accounting(self, *args, **kwargs) -> None:
+            """Do nothing; this test never closes."""
+            return None
+
+    policy = _Policy()
+    rates_at = LAUNCH_AT - timedelta(days=30)
+    session = _FakeSession(prices=BASE_PRICES)
+    with compute_accounting_scope(policy):
+        await record_launch(
+            session,  # type: ignore[arg-type]
+            _batch_launch(rates_at=rates_at),
+        )
+        await record_launch(
+            session,  # type: ignore[arg-type]
+            _batch_launch(attempt_key="ge-job-default"),
+        )
+
+    assert policy.asked == [rates_at, LAUNCH_AT]
+    with_rates_at, plain = (params for _, _, params in session.inserts)
+    assert with_rates_at["started_at"] == LAUNCH_AT
+    assert plain["started_at"] == LAUNCH_AT
 
 
 async def test_default_rates_survive_launch_unpriced_close_and_markup_boundary() -> (
