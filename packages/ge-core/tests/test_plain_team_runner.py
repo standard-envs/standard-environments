@@ -319,7 +319,7 @@ async def test_eleven_logins_fit_one_secret(
     """Secret Manager takes 65,536 bytes. A sign-in goes once per agent, compressed,
     and the judge keeps both of the forms its own task may read."""
     draw = random.Random(0)
-    texts = [_login("".join(draw.choices(BASE64, k=3900))) for _ in range(12)]
+    texts = [_login("".join(draw.choices(BASE64, k=4900))) for _ in range(12)]
     entry = _entry("codex", OPENAI, LOGIN, "gpt-5.6-sol")
     logins = [env_for(OPENAI, LOGIN, text) for text in texts]
     seats = {f"a{n}": {**entry, "credential": logins[n]} for n in range(11)}
@@ -363,6 +363,19 @@ async def test_batch_grades_a_team_on_a_second_machine(
         held[phase] = _build_spec(manifest, manifest.harbor_job_config, secret)
     assert held[BatchPhase.AGENT].team_roles == secret.team_roles
     assert held[BatchPhase.GRADER].team_roles is None
+
+
+async def test_batch_takes_a_team_task_with_steps(tmp_path: Path) -> None:
+    """Such a task is graded on its one machine, which holds agents and judge."""
+    h = _batch(tmp_path, TEAM_WHEEL)
+    await h.runner.submit(_batch_spec(h, graded_in_place=True))
+    assert json.loads(h.handles.rows[JOB])["graded_in_place"]
+    stored = await h.named.read(manifest_object(JOB, BatchPhase.AGENT))
+    manifest = PhaseManifest.model_validate_json(stored)
+    secret = SecretPayload(team_roles=_roles(_seats()))
+    spec = _build_spec(manifest, manifest.harbor_job_config, secret)
+    assert spec.plain_team == secret.team_roles
+    assert not await h.named.exists(manifest_object(JOB, BatchPhase.GRADER))
 
 
 async def test_batch_gives_a_team_the_gpu_shape_of_an_ordinary_run(
