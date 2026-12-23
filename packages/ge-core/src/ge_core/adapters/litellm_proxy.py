@@ -584,9 +584,8 @@ class LiteLlmProxyClient:
                 await self._request("POST", "/model/new", json=rotated)
             await self._delete_others(existing_ids, keep=target)
             return "rotated"
-        # /model/update can answer 200 and keep an old value, such as a cache
-        # price this payload dropped: apply it under the row's id and, when the
-        # answer still carries the old values, rotate the row.
+        # /model/update can answer 200 and keep an old value, such as a cache price
+        # this payload dropped; when the answer still carries one, rotate the row.
         requested = {**priced, "model_info": {**info, "id": existing_ids[0]}}
         response = await self._update_unless_missing(requested)
         if response is None:

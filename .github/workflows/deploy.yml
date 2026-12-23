@@ -816,7 +816,7 @@ jobs:
           scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
       # Beast's own login (the project owner's, as Build images uses); no step here sets another.
-      - name: Plan the gateway services and the files they mount
+      - name: Plan the gateway services and jobs and the files they mount
         if: steps.decide.outputs.gateway == 'true'
         id: plan
         run: |

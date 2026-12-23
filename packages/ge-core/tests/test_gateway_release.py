@@ -165,21 +165,30 @@ def test_the_plan_step_targets_and_admits_the_runtime_proxy(tmp_path: Path) -> N
     assert len(planned) == 1
     assert "-target=google_cloud_run_v2_service.gateway" in planned[0]
     assert "-target=google_cloud_run_v2_service.runtime_proxy" in planned[0]
+    # STA-1500: a sync job Deploy does not target never gets its new image.
+    assert "-target=google_cloud_run_v2_job.catalog_sync" in planned[0]
+    assert "-target=google_cloud_run_v2_job.openrouter_catalog_sync" in planned[0]
 
 
 def _services(proxy: dict[str, Any], *changes: dict[str, Any]) -> dict[str, Any]:
     """A saved gateway plan's JSON (Terraform 1.16.4) with the gateway mounting its
-    config file, runtime_proxy's *proxy* change and *changes*."""
+    config file, runtime_proxy's *proxy* change, both sync jobs idle and *changes*."""
     volumes = [{"name": "config", "secret": [{"secret": "ge-litellm-poc-config"}]}]
     gateway = {"actions": ["no-op"], "after": {"template": [{"volumes": volumes}]}}
+    idle = {"actions": ["no-op"], "after": {}}
     services = [
         {
-            "address": f"google_cloud_run_v2_service.{name}",
+            "address": f"google_cloud_run_v2_{kind}.{name}",
             "mode": "managed",
-            "type": "google_cloud_run_v2_service",
+            "type": f"google_cloud_run_v2_{kind}",
             "change": change,
         }
-        for name, change in (("gateway", gateway), ("runtime_proxy", proxy))
+        for kind, name, change in (
+            ("service", "gateway", gateway),
+            ("service", "runtime_proxy", proxy),
+            ("job", "catalog_sync", idle),
+            ("job", "openrouter_catalog_sync", idle),
+        )
     ]
     return {"format_version": "1.2", "resource_changes": [*services, *changes]}
 
@@ -340,6 +349,8 @@ def test_the_gateway_job_applies_only_the_plan_its_guard_admitted() -> None:
     assert job["env"]["SERVICES"].split() == [
         "google_cloud_run_v2_service.gateway",
         "google_cloud_run_v2_service.runtime_proxy",
+        "google_cloud_run_v2_job.catalog_sync",
+        "google_cloud_run_v2_job.openrouter_catalog_sync",
     ]
     apply = steps["Apply the gateway plan"]
     assert apply["if"] == "steps.plan.outputs.apply == 'true'"
