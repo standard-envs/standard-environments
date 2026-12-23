@@ -125,15 +125,16 @@ class _ArchiveReader(io.BufferedIOBase):
 def source_archive(data: bytes | IO[bytes]) -> Iterator[tarfile.TarFile]:
     """Stream bounded tar content without temporary disk or path extraction."""
     try:
-        with (
-            gzip.GzipFile(
-                fileobj=io.BytesIO(data) if isinstance(data, bytes) else data
-            ) as zipped,
-            tarfile.open(
-                fileobj=_ArchiveReader(zipped), mode="r|", tarinfo=_HarnessTarInfo
-            ) as archive,
-        ):
-            yield archive
+        with gzip.GzipFile(
+            fileobj=io.BytesIO(data) if isinstance(data, bytes) else data
+        ) as zipped:
+            reader = _ArchiveReader(zipped)
+            with tarfile.open(
+                fileobj=reader, mode="r|", tarinfo=_HarnessTarInfo
+            ) as archive:
+                yield archive
+                while reader.read(1 << 16):
+                    pass
     except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error):
         raise ValueError("Expected a complete .tar.gz source archive") from None
 

@@ -1,6 +1,7 @@
 """Source uploads have no slot, compressed-size or deadline limit and stream in."""
 
 import asyncio
+import gzip
 import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -17,7 +18,7 @@ from ge_api.db.tables import HarnessVersion
 from ge_api.routers import harnesses, mcp_catalog
 from ge_api.services import harness_upstream, repo_sources
 from ge_api.services.harness_workers import source_stream
-from ge_cli_core.harness_package import SourceFiles
+from ge_cli_core.harness_package import SourceFiles, pack
 from ge_core.github_app import Repository, TreeEntry
 from ge_core.ports.identity import Principal, Role
 
@@ -77,6 +78,65 @@ def client(app):
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     )
+
+
+@pytest.mark.parametrize("path", UPLOADS)
+@pytest.mark.parametrize("damage", ["missing", "checksum"])
+async def test_upload_rejects_bad_gzip_end_before_ingest(
+    app, monkeypatch, path, damage
+):
+    """Both upload routes reject incomplete gzip streams before any storage work."""
+    harness_ingest, mcp_ingest = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(harnesses, "ingest", harness_ingest)
+    monkeypatch.setattr(mcp_catalog, "ingest_server", mcp_ingest)
+    data = pack({"se.toml": b'[harness]\nname="test"\n'})
+    data = (
+        data[:-8]
+        if damage == "missing"
+        else data[:-8] + bytes([data[-8] ^ 1]) + data[-7:]
+    )
+    async with client(app) as http:
+        response = await http.post(path, content=data)
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Expected a complete .tar.gz source archive"
+    harness_ingest.assert_not_awaited()
+    mcp_ingest.assert_not_awaited()
+
+
+@pytest.mark.parametrize("budget", ["early", "drain"])
+async def test_browsing_archive_budget_still_falls_back(monkeypatch, budget):
+    """An archive budget refusal still uses the GitHub metadata fallback."""
+    from ge_cli_core import harness_package
+
+    data = pack({"root/source.py": b"ab"})
+    if budget == "early":
+        monkeypatch.setattr(harness_upstream, "MAX_UNPACKED", 1)
+    else:
+        raw = gzip.decompress(data)
+        monkeypatch.setattr(harness_package, "MAX_UNPACKED", len(raw))
+        monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 0)
+        data = gzip.compress(raw + bytes(100_000))
+    requested = []
+
+    def answer(request):
+        """Return an over-budget archive and a valid metadata tree."""
+        requested.append(request.url.host)
+        if request.url.host == "codeload.github.com":
+            return httpx.Response(200, content=data)
+        return httpx.Response(
+            200,
+            json={
+                "tree": [
+                    {"path": "source.py", "type": "blob", "mode": "100644", "size": 2}
+                ]
+            },
+        )
+
+    session = Mock(scalar=AsyncMock(return_value=None), commit=AsyncMock())
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
+        sizes = await harness_upstream.tree_sizes(session, http, "o/r", "a" * 40)
+    assert sizes == {"source.py": 2}
+    assert requested == ["codeload.github.com", "api.github.com"]
 
 
 @pytest.mark.parametrize("path", UPLOADS)

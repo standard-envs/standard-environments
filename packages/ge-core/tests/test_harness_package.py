@@ -414,6 +414,63 @@ def test_corrupt_deflate_is_a_package_validation_error(operation):
             getattr(harness_package, operation)(corrupted)
 
 
+@pytest.mark.parametrize("operation", ["unpack", "unpack_repository", "source_archive"])
+@pytest.mark.parametrize("damage", ["missing", "checksum", "junk"])
+def test_package_rejects_invalid_gzip_end(operation, damage):
+    """Every archive consumer checks the gzip trailer and rejects trailing junk."""
+    from ge_cli_core import harness_package
+
+    data = pack({"root/source.py": b"print(42)\n"})
+    if damage == "missing":
+        data = data[:-8]
+    elif damage == "checksum":
+        data = data[:-8] + bytes([data[-8] ^ 1]) + data[-7:]
+    else:
+        data += b"junk"
+    with pytest.raises(ValueError, match="complete .tar.gz"):
+        if operation == "source_archive":
+            with harness_package.source_archive(io.BytesIO(data)) as archive:
+                list(archive)
+        else:
+            getattr(harness_package, operation)(io.BytesIO(data))
+
+
+@pytest.mark.parametrize("suffix", [b"\0" * 40, b""])
+def test_package_accepts_padding_and_data_after_tar(suffix):
+    """Gzip can contain extra tar-end data and carry zero padding after its end."""
+    original = pack({"source.py": b"source"})
+    data = gzip.compress(gzip.decompress(original) + b"after tar") + suffix
+    assert unpack(data) == {"source.py": b"source"}
+
+
+def test_data_after_tar_still_uses_expansion_budget(monkeypatch):
+    """Discarded decompressed bytes cannot bypass the existing archive budget."""
+    from ge_cli_core import harness_package
+
+    original = pack({"source.py": b"source"})
+    raw = gzip.decompress(original)
+    monkeypatch.setattr(harness_package, "MAX_UNPACKED", len(raw))
+    monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 0)
+    with pytest.raises(harness_package.SourceBudgetExceeded, match="metadata limit"):
+        unpack(gzip.compress(raw + bytes(100_000)))
+
+
+def test_later_gzip_member_is_checked():
+    """A bad concatenated gzip member after the tar terminator is refused."""
+    data = pack({"source.py": b"source"}) + gzip.compress(b"tail")[:-8]
+    with pytest.raises(ValueError, match="complete .tar.gz"):
+        unpack(data)
+
+
+def test_archive_consumer_error_is_not_replaced():
+    """A consumer that stops early retains its error without draining the archive."""
+    from ge_cli_core.harness_package import source_archive
+
+    data = pack({"source.py": b"source"})[:-8]
+    with pytest.raises(RuntimeError, match="consumer stopped"), source_archive(data):
+        raise RuntimeError("consumer stopped")
+
+
 def test_repository_wrapper_does_not_consume_relative_path_budget():
     """The same 1024-byte source path is accepted via CLI and repository import."""
     from ge_cli_core.harness_package import unpack_repository
