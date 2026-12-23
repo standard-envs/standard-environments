@@ -76,3 +76,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched the note for the list route GET /trials, /trials?, can_analyze, job_status, analysis_running, task-sections, RunAnalysisActions, TrialAnalysisControl, trial analysis, Analyzing, TrialRead, TrialDetail, TaskRun and trialWireSchema. Hits are its sources entry for task-sections.tsx and trial analysis privacy; the diff changes no Task QA control. This diff adds two optional fields to the trial list read, and task-page run rows read their job or analysis only when those do not answer. The rest was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1495-run-row-reads"
+  at: "2026-12-23T17:20:19.637501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because ge-analyze-implementation.md changed. Searched this note for task page, AnalyzeControl, GET /trials, history read, readable_history_jobs, by-jobs, job_status, Launch is offered and run row: one hit (the board does not use AnalyzeControl), read with the lines around it and still true. Rest not re-read."
