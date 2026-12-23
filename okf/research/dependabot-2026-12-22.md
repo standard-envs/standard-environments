@@ -137,7 +137,7 @@ The orjson alerts stay open because GitHub reads the locks: `infra/litellm/uv.lo
 
 - A merged fix changes future installs and builds, not running containers.
 - The two gateway images change when the merge's `deploy.yml` run rolls `variables.tf` to Cloud Run.
-- Grading still runs on `ge-verifier:0.4.7` with pypdf 6.19.0, and new tasks still name it. The Dockerfile's 0.4.8 entry takes effect once that tag is pushed, has its `environment_images` row and is named by `DEFAULT_VERIFIER_IMAGE`; this change does none of the three.
+- `ge-verifier:0.4.8`, with pypdf 7.3.1, was built on 2026-12-23 from `4d9ea6fc22` with `--image-version 0.4.8` (the Dockerfile has since changed only its header comment and default `IMAGE_VERSION`), pushed as `sha256:f8e90d789cd7…` and recorded in `environment_images`. `DEFAULT_VERIFIER_IMAGE` names it, so new tasks are graded on it. A task whose `tests/Dockerfile` says `FROM ge-verifier:0.4.7` keeps that image and pypdf 6.19.0 until the line changes and its verifier is rebuilt. Rollback target: `ge-verifier@sha256:aaf98eb220f7…` (0.4.7).
 - `landing` deploys through `deploy-landing.yml` on merge.
 - No `.nvmrc` change.
 
@@ -159,10 +159,13 @@ The orjson alerts stay open because GitHub reads the locks: `infra/litellm/uv.lo
 - The stand-in is slower on large bodies. Over four runs the median latency for a 1.7 MB body averaged 24.5 ms, against 20.1 with orjson; parsing 1.58 MB alone took 6.5 ms against 1.3. Small bodies showed no clear difference (medians 7.3 to 16.8 ms against 7.4 to 18.2). The host was busy, so read these as rough.
 - A local build of the facade from the same sources imports its app with opentelemetry-api 1.45.3 and pyasn1 0.6.5.
 - A local 0.4.8 verifier build passes its judge parity and criteria checks, reads a two-page PDF's text on pypdf 7.3.1, and grades `images/verifier/example` with no network: two numeric scores, and the judged dimension recorded as errored for its missing key.
+- The manifests of the published 0.4.7 and 0.4.8 differ in four entries: the image version, pypdf, the RewardKit commit (`463b2365a3` to `5dc6e1290a`, the ge-core pin) and the added `standardenvs-core` 0.2.0.
+- Harbor trials on 0.4.8: `demo-sheet` scores 0.0 for `nop` and 1.0 for `oracle`, and `composed-two-mcp` 0.25 and 1.0. A two-page PDF task, checked through pypdf and by a `claude-code` judge on `claude-haiku-5-5`, scores 0.0 for `nop`, 1.0 for `oracle` and 1.0 for a real `claude-code` agent.
+- The same PDF task scores the same on 0.4.7 and 0.4.8: 1.0 for a correct report and 0.375 for one with a wrong total and region, with the `claude-code` judge and with a LiteLLM judge. A LiteLLM judge gets the PDF as text with no page markers, so a criterion that named "page 2" failed a correct report on both images.
 
 ## Not run
 
-- A Harbor trial on a verifier image with pypdf 7.3.1.
+- A `codex` or `agy` judge on `ge-verifier:0.4.8`; both CLIs are the versions 0.4.7 carries.
 - `wrangler deploy` for `landing` on wrangler 4.171.1, which first runs on the merge.
 - A full-length video render on Remotion 4.0.549.
 - The Cloud Run revisions on the two new images, which start only after the merge.

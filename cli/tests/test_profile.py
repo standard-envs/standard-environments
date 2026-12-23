@@ -323,7 +323,7 @@ def test_structure_rejects_a_root_instruction_standing_in_for_a_declared_step(
 
 
 def _step_verifiers(
-    task_dir, *, dockerfile="FROM ge-verifier:0.4.7\n", step_table=None
+    task_dir, *, dockerfile="FROM ge-verifier:0.4.8\n", step_table=None
 ):
     """A step-scoped task with a `[ge]` profile and team-task-shaped verifiers."""
     _step_scoped(task_dir)
@@ -389,7 +389,7 @@ def test_a_step_falls_back_to_the_dockerfile_at_the_task_root(task_dir):
     """A step with no Dockerfile uses the one at the task root."""
     _step_verifiers(task_dir, dockerfile=None)
     (task_dir / "tests").mkdir()
-    (task_dir / "tests" / "Dockerfile").write_text("FROM ge-verifier:0.4.7\n")
+    (task_dir / "tests" / "Dockerfile").write_text("FROM ge-verifier:0.4.8\n")
     assert _by_name(_profile.check_profile(task_dir), "step turn1 verifier image").ok
 
 
