@@ -487,6 +487,9 @@ def extract_metrics_result(
     )
     if document and projection is not None:
         model = mapping(document.get("agent")).get("model_name")
+        # Review finding (skip this when the gateway timed the trial) does not hold:
+        # gateway calls are deleted 30 days after they are stored or on request, and the
+        # trial then falls back to this value, which no later pass would add (ADR-0035).
         first = session_ttft(resolved, step_names, model, MAX_METRIC_FOLD_BYTES)
         if first is not None:
             values, timed, calls = first
