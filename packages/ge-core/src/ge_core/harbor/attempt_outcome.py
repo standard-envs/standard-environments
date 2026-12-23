@@ -166,6 +166,8 @@ def exception_detail(kind: str, info: object, prefix: str = "") -> str:
 
 #: What `exception_detail` wrote, between a step's prefix and the count of failed steps:
 #: the kind, then for a failed agent command the exit code Harbor puts first.
+# Review finding (a kind followed by other text, `ApiRateLimitError: x`, is missed) does
+# not hold: the exit code part is optional, so the kind is read whatever follows it.
 _RECORDED_EXCEPTION = re.compile(
     r"(?:step .*?: )?(\w+)"
     r"(?:: (?:Command failed \(exit (\d+)\))?|(?: \(\d+ steps failed\))?$)"
