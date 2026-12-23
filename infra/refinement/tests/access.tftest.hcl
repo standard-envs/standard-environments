@@ -336,3 +336,14 @@ run "an_owner_id_that_is_not_a_number_stops_the_plan" {
 
   expect_failures = [var.github_repository_owner_id]
 }
+
+# The name ends up in a subscription's name.
+run "a_deployment_name_with_a_space_stops_the_plan" {
+  command = plan
+
+  variables {
+    event_deployments = ["prod eu"]
+  }
+
+  expect_failures = [var.event_deployments]
+}
