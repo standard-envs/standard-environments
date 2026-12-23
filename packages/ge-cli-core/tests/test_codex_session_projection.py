@@ -731,15 +731,22 @@ def test_injected_context_kind_becomes_system_step(
 
 
 def test_injected_context_gets_no_cancel_mark_and_keeps_switch_rules() -> None:
-    """An injected context step never takes aborted, and switches work as before."""
+    """Injected context takes no cancel mark; user-role stop messages keep theirs."""
     injected = {
         "type": "message",
         "role": "user",
         "content": [
-            {"type": "input_text", "text": "<turn_aborted>\nctx\n</turn_aborted>"}
+            {"type": "input_text", "text": "# AGENTS.md instructions"},
+            {
+                "type": "input_text",
+                "text": "<environment_context></environment_context>",
+            },
         ],
         "internal_chat_message_metadata_passthrough": {
-            "content_item_kinds": ["environments.environment_context"]
+            "content_item_kinds": [
+                "agents_md.instructions",
+                "environments.environment_context",
+            ]
         },
     }
     log = Log().meta().add("response_item", **injected)
@@ -752,6 +759,21 @@ def test_injected_context_gets_no_cancel_mark_and_keeps_switch_rules() -> None:
         "assistant", "late"
     ).close()
     assert _shown(_at(private, 7).prompt("next"), 2, 4) == ["next"]
+
+    user_stop = Log().meta().prompt("one").message("assistant", "cut").close()
+    user_stop.add(
+        "response_item",
+        type="message",
+        role="user",
+        content=[
+            {"type": "input_text", "text": "<turn_aborted>\nstop\n</turn_aborted>"}
+        ],
+        internal_chat_message_metadata_passthrough={
+            "content_item_kinds": ["turn_aborted"]
+        },
+    )
+    [u_stop] = [s for s in project_codex_session(user_stop.data).steps if "extra" in s]
+    assert (u_stop["source"], u_stop["extra"]) == ("user", {"stop_reason": "aborted"})
 
     cut = Log().meta().prompt("one").message("assistant", "cut").close().stopped()
     [stop] = [s for s in project_codex_session(cut.data).steps if "extra" in s]

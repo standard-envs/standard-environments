@@ -239,9 +239,10 @@ In workflow tracing (`codex_session.py`), a `response_item` message with `role` 
 absent) whose `internal_chat_message_metadata_passthrough.content_item_kinds` is a non-empty
 list of strings with no `user.*` or `unknown` entry (seen in Codex 0.179.0 as
 `["agents_md.instructions", "environments.environment_context"]`, absent in 0.147.0) becomes
-a `system` step with no cancel mark, without inspecting message text or changing `_holds`,
-switch handling, or turn starts. Live previews of Harbor trials (`codex_projection.py`
-directly) keep Harbor's `user` label.
+a `system` step with no cancel mark (stop messages matching `tells_of_stop` take precedence
+and keep their cancel mark), without inspecting message text in `_is_injected_context` or
+changing `_holds`, switch handling, or turn starts. Live previews of Harbor trials
+(`codex_projection.py` directly) keep Harbor's `user` label.
 Only files under `sessions` in the hook's own Codex home are read, never through a link.
 Plain `codex` runs every terminal's hooks in one shared process with the variables of the
 terminal that started it. So before the uploader is detached, `_entry.py` asks `/bin/ps` about

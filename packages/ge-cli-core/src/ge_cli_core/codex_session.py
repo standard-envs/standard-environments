@@ -261,10 +261,10 @@ def project_codex_session(
                 made += projector.feed_line(record.raw)
                 replied = replied or projector.has_pending
             made += projector.feed([], finalize=True).steps
-            if made and _is_injected_context(group[-1]):
-                made[-1]["source"] = "system"
-            elif group[-1].tells_of_stop:  # the log names no reply, so mark this step
+            if group[-1].tells_of_stop:  # the log names no reply, so mark this step
                 mark_aborted(made[-1])
+            elif made and _is_injected_context(group[-1]):
+                made[-1]["source"] = "system"
             step = made[-1] if made and made[-1]["source"] == "agent" else None
             if step and model:
                 step["model_name"] = model

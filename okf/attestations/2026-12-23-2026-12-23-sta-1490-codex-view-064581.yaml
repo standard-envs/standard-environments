@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: searched adr-0030-cli-pypi-packaging.md for codex_projection, input_text, content_item_kinds, environment_context, and tool_output; only line 46 (sources list) matched. Did not re-read the ADR body."
   details: "No packaging change; codex_projection.py stays inside standardenvs-core."
+- note: "okf/architectures/trace-data.md"
+  by: "agent7/sta-1490-codex-view"
+  at: "2026-12-23T14:47:45.215820Z"
+  kind: reread
+  status: pass
+  method: "After local review fix reordering tells_of_stop before _is_injected_context, reread trace-data.md:228-248 against codex_session.py:258-272. The rest of trace-data.md was not re-read in this command."
+  details: "Updated trace-data.md to state that tells_of_stop takes precedence and keeps its cancel mark."
