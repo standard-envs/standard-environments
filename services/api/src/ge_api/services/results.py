@@ -3205,11 +3205,8 @@ async def ingest_trial_result(
         )
         # Review finding shown invalid: a replay with only `result.json` cannot tell
         # a whole stored total from one that missed seats, so it reads partial.
-        copied_previous_partial = (
-            copied_previous_harbor and (previous_placeholder or harness == TEAM_HARNESS)
-        ) or (
-            hub_usage is not None
-            and not hub_usage.covers_trial
+        copied_previous_partial = (copied_previous_harbor and previous_placeholder) or (
+            harness == TEAM_HARNESS
             and (
                 previous_trial_source == CostMeasurementSource.HARBOR_CONTEXT
                 or (
@@ -3257,11 +3254,13 @@ async def ingest_trial_result(
         # Before the stored amount below: a run stores no small part the first time.
         context.team_costs[trial_id] = cost if cost is not None else team_known
         if previous_trial is not None and not (self_hosted or copied_previous_estimate):
-            # A replay with fewer files still knows what an earlier one read.
+            # A replay with fewer files still knows what an earlier one read, and one
+            # with more may know it from the traces alone.
             team_known, cost_source, whole = settled_cost(
                 (cost, cost_source, True),
                 (team_known, None, False),
                 (atif_number({"k": previous_trial.known_cost}, "k"), None, False),
+                (atif_number(retained or {}, "known_cost_usd"), None, False),
             )
             cost, cost_source = (team_known, cost_source) if whole else (None, None)
     if retained is None and cost is None and team_known:

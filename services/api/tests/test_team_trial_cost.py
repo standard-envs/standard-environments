@@ -275,6 +275,19 @@ async def test_a_replay_drops_a_stored_total_below_what_is_now_known(
     assert row["harbor_payload"][RETAINED_METRICS_KEY]["known_cost_usd"] == 5.0
 
 
+async def test_a_replay_that_finds_more_keeps_the_larger_amount(tmp_path: Path) -> None:
+    """The first read saw one seat's cost; neither had Harbor's sum or a hub file."""
+    session = _ReplaySession()
+    one = dict.fromkeys(_CLIS) | _ONE_PRICED
+    candidate = _candidate(tmp_path / "a", traces=one, harbor=None)
+    _, first = await _ingest(candidate, session)
+    assert first["known_cost_usd"] == _CLAUDE
+    more = _candidate(tmp_path / "b", traces=_PRICED, harbor=None)
+    row, summary = await _ingest(replace(more, result=candidate.result), session)
+    assert row["cost_usd"] is None
+    assert summary["known_cost_usd"] == pytest.approx(_CLAUDE + _PI)
+
+
 @pytest.mark.parametrize(
     ("traces", "hub"),
     [(_PRICED, None), (_ALL_PRICED, 5.0)],
@@ -369,8 +382,8 @@ async def test_a_regrade_without_seat_files_keeps_the_copied_cost_partial(
 
 @pytest.mark.parametrize(
     ("harbor", "files"),
-    [(_CLAUDE, True), (_CLAUDE, False), (None, True)],
-    ids=["harbor-sum", "harbor-sum-result-only", "hub-total"],
+    [(_CLAUDE, True), (_CLAUDE, False), (None, True), (None, False)],
+    ids=["harbor-sum", "harbor-sum-result-only", "hub-total", "hub-total-result-only"],
 )
 async def test_a_replay_clears_a_false_total_already_stored(
     tmp_path: Path, harbor: float | None, files: bool
@@ -384,11 +397,40 @@ async def test_a_replay_clears_a_false_total_already_stored(
     stored["cost_usd"] = harbor or 0.529025
     stored["cost_measurement_source"] = _HARBOR
 
-    row, summary = await _ingest(
+    row = await _ingest_row(
         candidate, session, None if files else results._TrialEvidence()
     )
     assert row["cost_usd"] is None
+    summary = row["harbor_payload"][RETAINED_METRICS_KEY]
     assert summary["known_cost_usd"] >= (harbor or 0.529025)
+
+
+@pytest.mark.parametrize(
+    ("harbor", "source"),
+    [(0.5, _HARBOR), (None, CostMeasurementSource.ATIF_FINAL_METRICS)],
+    ids=["harbor-sum", "traces-of-some-seats"],
+)
+async def test_a_lower_hub_count_does_not_keep_a_false_total_already_stored(
+    tmp_path: Path, harbor: float | None, source: CostMeasurementSource
+) -> None:
+    """The hub says it counted every call, yet found less than the stored total."""
+    candidate = _candidate(
+        tmp_path,
+        traces={"orchestrator": _CLAUDE, "agent10": _PI},
+        harbor=harbor,
+        hub=_hub(0.2, unpriced=0),
+        untraced="agent8",
+    )
+    session = _ReplaySession()
+    await _ingest(candidate, session)
+    [stored] = session.trials.values()
+    stored["cost_usd"] = harbor or _CLAUDE + _PI
+    stored["cost_measurement_source"] = source
+
+    row = await _ingest_row(candidate, session)
+    assert row["cost_usd"] is None
+    summary = row["harbor_payload"][RETAINED_METRICS_KEY]
+    assert summary["known_cost_usd"] == pytest.approx(harbor or _CLAUDE + _PI)
 
 
 async def _run_update(
@@ -427,7 +469,7 @@ async def _run_update(
         previous_reported_cost=None,
         previous_gateway_cost=None,
         previous_source=source or (_HARBOR if previous else None),
-        gateway_usage=GatewayUsage(5, 10, 10, gateway) if gateway else None,
+        gateway_usage=None if gateway is None else GatewayUsage(5, 10, 10, gateway),
         harbor_replay_costs={},
         previous_partial_trial_cost=partial,
         team_costs=team_costs,
@@ -445,6 +487,8 @@ async def _job_update(
     expected_trials: int = 1,
     session: _MockIngestSession | None = None,
     unread: tuple[Any, ...] | None = None,
+    metered: GatewayUsage | None = None,
+    provider: str | None = None,
     **run: Any,
 ) -> dict[str, Any]:
     """Ingest one team trial, beside the stored row of an *unread* one, and return what
@@ -454,7 +498,9 @@ async def _job_update(
         evidence = replace(candidate.evidence, agent_record=record)
         candidate = replace(candidate, evidence=evidence)
     context = results._TrialIngestionContext()
-    row = await _ingest_row(candidate, session, context=context)
+    row = await _ingest_row(
+        candidate, session, context=context, gateway=metered, provider=provider
+    )
     summary = row["harbor_payload"].get(RETAINED_METRICS_KEY)
     tokens = (row["n_input_tokens"], row["n_cache_tokens"], row["n_output_tokens"])
     stored = (summary, *tokens, row["cost_usd"], row["cost_measurement_source"])
@@ -623,6 +669,7 @@ def _trial_row(cost: float | None) -> tuple[Any, ...]:
         ([0.7], 1.0, {"previous": 0.5, "source": _GATEWAY, "gateway": 0.8}, 1.7, False),
         ([0.7], 1.0, {"previous": 0.5, "source": _GATEWAY, "gateway": 1.8}, 1.8, True),
         ([0.3], 0.5, {"reported": 0.0}, 0.8, False),
+        ([0.7, None], None, {"gateway": 0.65}, 0.7, False),
         ([], None, {"reported": 1.0}, 1.0, False),
         ([], None, {"reported": 1.0, "previous": 1.5, "partial": True}, 1.5, False),
         ([], None, {"reported": 1.0, "previous": 1.5, "source": _GATEWAY}, 1.5, True),
@@ -634,6 +681,7 @@ def _trial_row(cost: float | None) -> tuple[Any, ...]:
         "gateway-below-an-unread-trial",
         "gateway-above-an-unread-trial",
         "harbor-zero-and-one-unread",
+        "gateway-below-and-one-silent",
         "nothing-read",
         "nothing-read-again",
         "nothing-read-but-metered",
@@ -669,14 +717,12 @@ async def test_a_run_cost_is_whole_only_above_every_amount_known(
         ([0.3, None], None, {"reported": 0.0}, 0.3),
         ([0.3], None, {"gateway": 0.9}, 0.9),
         ([0.3, None], None, {}, 0.3),
-        ([0.3, None], None, {"gateway": 0.2}, 0.3),
     ],
     ids=[
         "one-unread",
         "one-silent-and-a-harbor-zero",
         "one-lost-and-a-gateway",
         "one-silent",
-        "one-silent-and-a-lower-gateway",
     ],
 )
 async def test_a_run_nothing_was_recorded_for_stores_no_small_part(
@@ -758,6 +804,21 @@ async def test_a_regrades_gateway_reading_is_not_the_run_cost(tmp_path: Path) ->
     job = await _job_update(candidate, reported=_CLAUDE, split=True, gateway=5.0)
     assert job["cost_usd"] == pytest.approx(_CLAUDE + _PI)
     assert not _reads_whole(job)
+
+
+@pytest.mark.parametrize(
+    ("provider", "cost"),
+    [(None, None), (results.SELF_HOSTED_MODEL_PREFIX, 0.0)],
+    ids=["no-price", "self-hosted"],
+)
+async def test_a_zero_gateway_reading_is_a_total_only_for_a_self_hosted_model(
+    tmp_path: Path, provider: str | None, cost: float | None
+) -> None:
+    """The gateway logs $0 for a call it has no price for, too."""
+    candidate = _candidate(tmp_path, traces=dict.fromkeys(_CLIS), harbor=None)
+    usage = GatewayUsage(5, 10, 10, 0.0)
+    job = await _job_update(candidate, metered=usage, provider=provider, gateway=0.0)
+    assert job["cost_usd"] == cost
 
 
 @pytest.mark.parametrize("lost", [False, True], ids=["every-trial", "one-missing"])

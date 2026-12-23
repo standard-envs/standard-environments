@@ -279,6 +279,9 @@ async def _project_team_run(
     # An unread trial's stored row may hold a sum of some seats from an older read.
     every_trial_read = every_trial_read and len(rows) == expected_trials
     known = [_known_trial_cost(row[0], row[4], row[5]) for row in rows]
+    # Review finding shown invalid: a $0 gateway reading is dropped on purpose, since
+    # the gateway also logs $0 for a call it has no price for. A self-hosted trial
+    # stores its metered $0 itself, and the trials' sum below carries it.
     cost, source, whole = settled_cost(
         (gateway_cost or None, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT, True),
         previous,
@@ -290,10 +293,10 @@ async def _project_team_run(
         (reported_cost, CostMeasurementSource.HARBOR_CONTEXT, False),
     )
     # Review finding shown invalid: a run stores no cost when a trial recorded nothing
-    # and neither did Harbor or an earlier read. The retry limit then counts the retry's
+    # nor did Harbor, the gateway or an earlier read. The retry limit then counts the
     # estimate, which a smaller known part would replace; pages show that part from the
     # summary. A run with an unread trial stored Harbor's $0.00 in the estimate's place.
-    recorded = any((reported_cost, previous[0])) or (
+    recorded = any((reported_cost, previous[0], every_trial_read and gateway_cost)) or (
         None not in team_costs.values()
         if every_trial_read
         else (reported_cost, previous[0]) != (None, None)

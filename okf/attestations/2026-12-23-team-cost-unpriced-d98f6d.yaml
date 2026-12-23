@@ -33,3 +33,10 @@
   status: pass
   method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades', rewritten in this change, against settled_cost, _project_team_run and project_retained_job_metrics in retained_job_metrics.py, ingest_trial_result and _backfill_replayed_usage in results.py, backfill_cost_metrics, with_known_trial_cost, parse_team_evidence and _worked in team_evidence.py, and task_history.read_attempt. The section's other paragraphs and the rest of the note were not re-read."
   details: "One rule, settled_cost, now decides when a team trial's or run's cost is whole: the largest amount any source found, when a source that counted everything reports as much (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T17:33:03.771576Z"
+  kind: reread
+  status: pass
+  method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against ingest_trial_result in results.py (copied_previous_partial, preserve_previous_cost and both settled_cost calls) and _project_team_run in retained_job_metrics.py (the gateway reading and the recorded condition). The section's other paragraphs and the rest of the note were not re-read."
+  details: "A replay no longer takes over a stored harbor_context total of a team trial as whole, keeps the larger amount its own transcripts show, and a run counts a gateway reading as a reported cost; a $0.00 gateway reading is no total (STA-1077)."
