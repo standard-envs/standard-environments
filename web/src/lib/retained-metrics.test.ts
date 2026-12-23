@@ -12,6 +12,26 @@ describe("retained usage labels", () => {
     expect(retainedTokenLabel(null, partial, "prompt")).toBe("4,747,516 · partial");
   });
 
+  it("formats a recorded sub-cent cost in retained labels", () => {
+    expect(retainedCostLabel(0.0026)).toBe("$0.0026");
+  });
+
+  it("formats a recorded sub-cent cost in leaderboard labels", () => {
+    expect(leaderboardRetainedCostLabel(0.0026)).toBe("$0.0026");
+  });
+
+  it("keeps zero and cent-level costs in retained labels", () => {
+    expect(retainedCostLabel(0)).toBe("$0.00");
+    expect(retainedCostLabel(0.01)).toBe("$0.01");
+    expect(retainedCostLabel(1.5)).toBe("$1.50");
+  });
+
+  it("keeps zero and cent-level costs in leaderboard labels", () => {
+    expect(leaderboardRetainedCostLabel(0)).toBe("$0.00");
+    expect(leaderboardRetainedCostLabel(0.01)).toBe("$0.01");
+    expect(leaderboardRetainedCostLabel(1.5)).toBe("$1.50");
+  });
+
   it("keeps a complete recorded cost ahead of estimates", () => {
     expect(retainedCostLabel(0.75, { ...partial, cost_usd_covered_trajectories: 8 })).toBe("$0.75");
   });
@@ -37,6 +57,10 @@ it("keeps task inspector totals unknown or partial rather than imputing zero", (
   expect(retainedRunCostsLabel([{ costUsd: null }])).toBe("Not recorded");
   expect(retainedRunCostsLabel([{ costUsd: 0.25 }, { costUsd: null }])).toBe("$0.25 recorded · partial");
   expect(retainedRunCostsLabel([{ costUsd: null, retainedMetrics: partial }])).toBe("$0.4987 · partial");
+});
+
+it("formats a recorded sub-cent total across runs", () => {
+  expect(retainedRunCostsLabel([{ costUsd: 0.001 }, { costUsd: 0.0016 }])).toBe("$0.0026");
 });
 
 it("counts fully costed runs, so every run having a partial cost does not read as complete", () => {
