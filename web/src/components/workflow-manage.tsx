@@ -33,7 +33,11 @@ export interface WorkflowDeletion {
 }
 
 /** Delete a workflow, drop its row at once on success, and restore it on refusal. */
-export function useWorkflowDeletion(userId: string, folderId: string): WorkflowDeletion {
+export function useWorkflowDeletion(
+  userId: string,
+  folderId: string,
+  onDeleted?: () => void,
+): WorkflowDeletion {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -52,6 +56,7 @@ export function useWorkflowDeletion(userId: string, folderId: string): WorkflowD
       );
       queryClient.removeQueries({ queryKey: traceKeys.folder(userId, folderId) });
       queryClient.removeQueries({ queryKey: traceKeys.shares(userId, folderId) });
+      onDeleted?.();
     } catch (cause) {
       setDeleting(false);
       setError(errorText(cause, "Could not delete workflow."));
@@ -77,10 +82,12 @@ export function useWorkflowDeletion(userId: string, folderId: string): WorkflowD
 function WorkflowRenameForm({
   folder,
   userId,
+  onRenamed,
   onClose,
 }: {
   readonly folder: TraceFolder;
   readonly userId: string;
+  readonly onRenamed?: (workflow: TraceFolder) => void;
   readonly onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -104,6 +111,7 @@ function WorkflowRenameForm({
       queryClient.setQueryData<TraceFolder[]>(traceKeys.folders(userId), (rows) =>
         rows?.map((row) => (row.folder_id === folder.folder_id ? updated : row)),
       );
+      onRenamed?.(updated);
       onClose();
     } catch (cause) {
       setError(errorText(cause, "Could not rename workflow."));
@@ -269,10 +277,12 @@ export function WorkflowManage({
   folder,
   userId,
   deletion,
+  onRenamed,
 }: {
   readonly folder: TraceFolder;
   readonly userId: string;
   readonly deletion: WorkflowDeletion;
+  readonly onRenamed?: (workflow: TraceFolder) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -326,7 +336,12 @@ export function WorkflowManage({
         </div>
       ) : null}
       {renaming ? (
-        <WorkflowRenameForm folder={folder} userId={userId} onClose={() => setRenaming(false)} />
+        <WorkflowRenameForm
+          folder={folder}
+          userId={userId}
+          onRenamed={onRenamed}
+          onClose={() => setRenaming(false)}
+        />
       ) : null}
       {sharing ? (
         <WorkflowSharing folder={folder} userId={userId} onClose={() => setSharing(false)} />
