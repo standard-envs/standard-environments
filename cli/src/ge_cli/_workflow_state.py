@@ -133,6 +133,9 @@ class Settings:
             from ge_cli import _push
 
             raise _push.PushRefused(f"Invalid settings in {path}")
+        # Review #4417 (5038859977), not built (Code rule 14): refusing readable
+        # files would stop hand-written configs under umask 022 (0644). `se` writes
+        # key files 0600, `status` warns and names `chmod 600`, and README says so.
         return cls(cli, path, data, info.st_ctime, bool(info.st_mode & 0o044))
 
     @property

@@ -240,8 +240,15 @@ def _enqueue(
         batches = _take_wakes(folder, lead, adapter)
         if batches is None:
             return
-        if settings != state.Settings.read(adapter):
-            return
+        latest = state.Settings.read(adapter)
+        if latest != settings:
+            settings = latest
+            connection = state.connection(project, settings)
+            resolved, workflow = connection.project, connection.workflow
+            if workflow != lead.row["workflow_id"]:
+                return
+            if not lead.started and lead.row.get("seat") != settings.seat:
+                lead.save(seat=settings.seat)
         periods = settings.periods(resolved)
         if periods.off:
             return

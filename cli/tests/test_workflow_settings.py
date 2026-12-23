@@ -1399,3 +1399,88 @@ def test_done_printed_pull_command_includes_cli_when_passed(
         f"download it with: se workflow pull {returned} --cli codex\n"
         in with_cli.output
     )
+
+
+def test_session_end_completes_when_settings_edited_during_wait(
+    settings: Path, calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A SessionEnd whose settings change during the wait still ends the run."""
+    real_sleep = time.sleep
+    event = _event(settings)
+    path = Path(event["transcript_path"])
+    t0 = settings.stat().st_ctime
+    path.write_text(_message("first", t0 + 0.01))
+    upload(event)
+    assert [str(r.url) for r in calls] == [f"{URL}/workflows/{WORKFLOW}/batches"]
+    calls.clear()
+
+    with path.open("a") as stream:
+        stream.write(_message("unsent-before-edit", t0 + 0.02))
+
+    def edit(seconds: float) -> None:
+        """Edit settings while `_take_wakes` sleeps."""
+        while time.time() <= t0 + 0.03:
+            real_sleep(0.005)
+        data = json.loads(settings.read_text())
+        data.update(agent_id="new-seat", api_url=URL + "/new", api_key=SAVED)
+        state.write_state(settings, data)
+        assert settings.stat().st_ctime > t0 + 0.02
+
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "sleep", edit)
+        upload({**event, "hook_event_name": "SessionEnd"})
+    assert [str(r.url) for r in calls] == [f"{URL}/new/workflows/{WORKFLOW}/end"]
+    assert calls[0].headers["Authorization"] == f"Bearer {SAVED}"
+    assert not any(b"unsent-before-edit" in r.content for r in calls)
+
+
+def test_first_read_uses_updated_seat_when_settings_edited_during_wait(
+    settings: Path, calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unstarted session picks up a seat edited during the coalescing wait."""
+    event = _event(settings)
+    path = Path(event["transcript_path"])
+    path.write_text(_message("before-edit", settings.stat().st_ctime - 1))
+
+    def edit(seconds: float) -> None:
+        """Rename `agent_id` and append a post-edit message during the wait."""
+        data = json.loads(settings.read_text())
+        data["agent_id"] = "renamed-seat"
+        state.write_state(settings, data)
+        with path.open("a") as stream:
+            stream.write(_message("after-edit", settings.stat().st_ctime + 2))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "sleep", edit)
+        upload(event)
+    assert [str(r.url) for r in calls] == [f"{URL}/workflows/{WORKFLOW}/batches"]
+    body = json.loads(calls[0].content)
+    assert body["seat"] == "renamed-seat"
+    assert [s["message"] for s in body["steps"]] == ["after-edit"]
+
+
+@pytest.mark.parametrize("change", [{"workflow_id": OTHER}, {"enabled": False}])
+def test_settings_edit_during_wait_to_other_workflow_or_disabled_sends_nothing(
+    settings: Path,
+    calls: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, Any],
+) -> None:
+    """Switching to another workflow or disabling during the wait sends nothing."""
+    event = _event(settings)
+    path = Path(event["transcript_path"])
+    path.write_text(_message("first", settings.stat().st_ctime + 1))
+    upload(event)
+    assert len(calls) == 1
+    calls.clear()
+
+    def edit(seconds: float) -> None:
+        """Apply a workflow change or pause during the wait."""
+        data = json.loads(settings.read_text())
+        data.update(change)
+        state.write_state(settings, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "sleep", edit)
+        upload({**event, "hook_event_name": "SessionEnd"})
+    assert calls == []
