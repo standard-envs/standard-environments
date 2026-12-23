@@ -121,12 +121,21 @@ def _claude(data: bytes) -> Iterator[Call]:
     opens with; a call that opens with anything else records no first token."""
     sent = requested = None
     seen = set()
-    for row in _rows(data, "user", "attachment", "api-request", "assistant"):
+    copied = False
+    for row in _rows(
+        data, "fork-context-ref", "user", "attachment", "api-request", "assistant"
+    ):
         kind, message = row.get("type"), mapping(row.get("message"))
-        if kind in ("user", "attachment"):
+        if kind == "fork-context-ref":
+            # The parent's call that started this fork comes next, then its own task.
+            copied = True
+        elif kind in ("user", "attachment"):
+            copied = False
             sent = _ms(row.get("timestamp")) or sent
         elif kind == "api-request":
             requested = _ms(row.get("timestamp"))
+        elif copied:
+            continue
         elif kind == "assistant" and (name := str(message.get("id"))) not in seen:
             seen.add(name)
             ended = _ms(row.get("timestamp"))
@@ -267,7 +276,10 @@ SESSION_READERS: dict[str, SessionReader] = {
         re.compile(r"sessions/(?:.*/)?rollout-[^/]*\.jsonl"), _codex
     ),
     "claude-code": SessionReader(
-        re.compile(r"sessions/projects/[^/]+/(?:[^/]+/subagents/)?[^/]+\.jsonl"),
+        re.compile(
+            r"sessions/projects/[^/]+/"
+            r"(?:[^/]+/subagents/(?:workflows/[^/]+/)?)?[^/]+\.jsonl"
+        ),
         _claude,
     ),
     "grok-build": SessionReader(

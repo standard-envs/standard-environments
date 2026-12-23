@@ -334,6 +334,27 @@ def test_claude_subagent_sessions_count_with_the_lead(tmp_path):
     assert _ttft(_metrics(tmp_path, "claude-code", files)) == (700.0, 860.0, 3, 3)
 
 
+def test_claude_workflow_agents_count_with_the_lead(tmp_path):
+    """Claude Code keeps a workflow's agents one folder below its other subagents."""
+    helper = CLAUDE.replace("a.jsonl", "a/subagents/workflows/wf_1/agent-b.jsonl")
+    files = {f"agent/{CLAUDE}": _claude(500), f"agent/{helper}": _claude(700, 900)}
+    assert _ttft(_metrics(tmp_path, "claude-code", files)) == (700.0, 860.0, 3, 3)
+
+
+def test_the_call_a_claude_fork_copies_counts_once(tmp_path):
+    """A fork's log opens with its parent's call, before the fork's own task."""
+    said = {"id": "spawn", "model": "claude-haiku-5-5", "content": []}
+    call = _lines({"type": "assistant", "timestamp": _at(9_000), "message": said})
+    fork = CLAUDE.replace("a.jsonl", "a/subagents/agent-b.jsonl")
+    files = {
+        f"agent/{CLAUDE}": _claude(500) + call,
+        f"agent/{fork}": _lines({"type": "fork-context-ref"})
+        + call
+        + _claude(700, 900),
+    }
+    assert _ttft(_metrics(tmp_path, "claude-code", files)) == (700.0, 860.0, 3, 4)
+
+
 def _failed(ms: int) -> bytes:
     """The row Claude Code writes for a request the API refused."""
     said = {"id": "s", "model": "<synthetic>", "content": [{"type": "text"}]}

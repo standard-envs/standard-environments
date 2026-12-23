@@ -75,7 +75,7 @@ else the projection's, and never one percentile from each. A trial with neither 
 | CLI | Session file | First-token time of a call |
 | -- | -- | -- |
 | `codex` | `sessions/**/rollout-*.jsonl` | the start of its first output item, minus the last input row |
-| `claude-code` | `sessions/projects/*/*.jsonl`, and each `*/subagents/*.jsonl` below it | the start of its thinking, minus the request row, or the last input row when there is none |
+| `claude-code` | `sessions/projects/*/*.jsonl`, and each `*/subagents/*.jsonl` and `*/subagents/workflows/*/*.jsonl` below it | the start of its thinking, minus the request row, or the last input row when there is none |
 | `grok-build` | `sessions/*/*/events.jsonl` | `first_token` minus `loop_started` |
 | `antigravity-cli` | `antigravity-conversation.db`, with its `-wal` file when the CLI was stopped mid-turn | the duration the CLI stores (`gen_metadata`, field 1.11) |
 
@@ -84,14 +84,15 @@ calls that open with thinking are timed. Such a value counts as complete, becaus
 incomplete one, and the metric's help says what was timed.
 
 Calls to another model are left out, as they are for the gateway. The trial's model is the one its
-trace names. When no call names it, the sessions' own name counts if they name just one model, because
-a CLI can write an alias (`sonnet`) or a build name (`grok-4.7-build`); with two or more the trial has
-no session value. A call that names no model counts. Claude Code's `<synthetic>` row, an API error, is
-no call. The parent history copied into a forked Codex session is skipped (`own_events`, which
-workflow tracing uses too), and a Codex call the run was stopped in counts once its first output is
-saved. Negative delays are left out. A file that cannot be read, or is over
-the extractor's 64 MB limit, leaves the trial without a session value and keeps its other trace
-measures. A line cut short ends its file and keeps the calls before it.
+trace names. When no call names it, the sessions' own name counts if they name just one model,
+because a CLI can write an alias (`sonnet`) or a build name (`grok-4.7-build`); with two or more the
+trial has no session value. A call that names no model counts. Claude Code's `<synthetic>` row, an
+API error, is no call. The parent history copied into a forked Codex session is skipped
+(`own_events`, which workflow tracing uses too), as is the parent's call a Claude Code fork's log
+opens with, and a Codex call the run was stopped in counts once its first output is saved. Negative
+delays are left out. A file that cannot be read, or is over the extractor's 64 MB limit, leaves the
+trial without a session value and keeps its other trace measures. A line cut short ends its file and
+keeps the calls before it.
 
 A `-wal` file's committed pages are put into the database in memory, because the control plane writes no
 file to disk.

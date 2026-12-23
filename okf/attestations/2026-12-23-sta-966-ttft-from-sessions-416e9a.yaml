@@ -159,3 +159,10 @@
   status: pass
   method: "Read the sentence on analyze-time-sessions against that paragraph in docs_seed/analyze.json after its model sentence was added. The rest was not read."
   details: "The guide says when a session's other model names leave a trial blank; the note's sentence needed no change."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-966-ttft-from-sessions"
+  at: "2026-12-23T18:27:18.025491Z"
+  kind: reread
+  status: pass
+  method: "Read the session file table and the paragraph on models and forks after editing them, against _claude and SESSION_READERS in session_ttft.py. The rest was not read again."
+  details: "Names the workflow agents' folder and the parent's call that a Claude Code fork copies."
