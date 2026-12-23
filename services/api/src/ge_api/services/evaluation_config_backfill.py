@@ -37,9 +37,11 @@ from ge_api.services.evaluation_config_lineage import (
     frozen_settings,
     load_job_team_seat_rows,
     self_hosted_route_facts,
+    team_operator_classes,
     team_seat_config_map,
 )
 from ge_cli_core.team import TEAM_HARNESS
+from ge_core.gcp_batch.manifest import InstalledTeamOperator
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -81,6 +83,7 @@ async def backfill_evaluation_configs(
     dry_run: bool = False,
     after: UUID | None = None,
     trial_id: UUID | None = None,
+    installed: InstalledTeamOperator | None = None,
 ) -> EvaluationConfigBackfillReport:
     """Populate missing trial configuration identities, and re-prove a misstamped
     regrade or a proxied record under the old `proxy-` model name, in stable pages."""
@@ -398,6 +401,11 @@ async def backfill_evaluation_configs(
                 team_seats=(
                     team_seats_by_job.get(agent_job_id)
                     if _is_team_trial(trial)
+                    else None
+                ),
+                team_operator=(
+                    team_operator_classes(execution[2], installed)
+                    if execution is not None
                     else None
                 ),
             )

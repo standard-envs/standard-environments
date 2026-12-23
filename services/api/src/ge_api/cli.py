@@ -353,6 +353,7 @@ from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import EnumerableSecretStore, SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.publish_progress import end_pass, start_pass
+from ge_core.runner_images import installed_team_operator
 from ge_core.task_taxonomy import (
     TAXONOMY_CLASSIFIER_VERSION,
     TAXONOMY_REGISTRY,
@@ -4943,6 +4944,7 @@ async def _run_evaluation_config_backfill(args: argparse.Namespace) -> int:
             job_id=args.job_id,
             dry_run=args.dry_run,
             after=args.after,
+            installed=installed_team_operator(get_settings().gcpbatch),
         )
     verb = "would project" if args.dry_run else "projected"
     print(

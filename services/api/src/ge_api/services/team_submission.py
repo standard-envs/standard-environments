@@ -43,6 +43,10 @@ from ge_api.services.credentials import (
     reresolve_for_retry,
 )
 from ge_api.services.endpoints import owned_alias_facts
+from ge_api.services.evaluation_config_lineage import (
+    TEAM_OPERATOR_CONFIG_KEY,
+    team_operator_record,
+)
 from ge_api.services.job_env import build_job_env
 from ge_api.services.jobs import (
     DraftRunSubject,
@@ -883,7 +887,10 @@ async def _freeze_task(
         trusted_runtime=trusted,
     )
     return {
-        key: descriptor.model_dump(mode="json")
+        key: {
+            "team_execution": descriptor.model_dump(mode="json"),
+            TEAM_OPERATOR_CONFIG_KEY: team_operator_record(installed),
+        }
         for key, descriptor in descriptors.items()
     }
 
@@ -903,7 +910,7 @@ def _team_job(
     environment, kwargs = sandbox.environment, sandbox.environment_kwargs
     config = team_job_config(task, continuation)
     if descriptors:
-        config["team_execution"] = descriptors[target.lineup_digest]
+        config |= descriptors[target.lineup_digest]
         kwargs = {**kwargs, GRADED_IN_PLACE: True}
     if (source := source_build_environment(environment, kwargs)) is not None:
         config["environment"] = source

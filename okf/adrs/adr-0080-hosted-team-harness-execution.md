@@ -162,6 +162,10 @@ Batch advertises `supports_team_harness` when this object validates and
 its digest differs from any pinned runner digest. The default is off.
 The API checks the same capability before new submissions. It freezes a
 descriptor from the selected lineup, package stamp and admitted archive.
+Beside it, each job's Harbor config keeps the installed `agent`, `environment`
+and `verifier` paths, without the image, so its trials' setup
+[can be read](../architectures/run-outcome-classification.md#hosted-team-harness-evidence-rubric-revisions-and-withheld-grades)
+after the operator changes.
 The worker reconstructs the roster for sizing and launch and checks it
 against the descriptor and installed revision before activating seats.
 

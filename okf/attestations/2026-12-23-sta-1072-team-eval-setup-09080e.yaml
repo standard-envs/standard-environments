@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1072-team-eval-setup"
+  at: "2026-12-23T16:02:15.488522Z"
+  kind: reread
+  status: pass
+  method: "read the edited passage (evaluate_configuration's team paragraph to load_job_team_seat_rows) against evaluation_config.py (TeamClasses, _safe_environment, _safe_options, evaluate_configuration), evaluation_config_lineage.team_operator_classes, both evaluations in results.py, evaluation_config_backfill.py, cli.py and team_submission._freeze_task; retries and regrades copying the config against jobs.py and run_group_retries.py's deepcopy lines. The rest of the note was not reread."
+  details: "STA-1072: a hosted team trial's agent, environment and verifier classes are read from its job row; which operator answers for a job from before that; when to run evaluation-config-backfill."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1072-team-eval-setup"
+  at: "2026-12-23T16:02:18.227115Z"
+  kind: reread
+  status: pass
+  method: "read the whole ADR; checked only the added sentence, that each job's Harbor config keeps the installed class paths without the image, against team_submission._freeze_task and evaluation_config_lineage.team_operator_record. The other passages were not checked against the code."
+  details: "STA-1072: the job config also keeps the installed operator's class paths."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1072-team-eval-setup"
+  at: "2026-12-23T16:03:24.262109Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_team_jobs.py, one of its sources, gained an assertion that a submitted job carries the installed operator's classes. Searched the note for team_operator, import path, class, harbor_job_config, team_execution, evaluation config and freeze; no passage was read against the change."
+  details: "STA-1072: no credential behavior changed."

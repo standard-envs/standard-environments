@@ -1401,6 +1401,11 @@ async def test_installed_slot_freezes_archive(
     assert public["lineup_digest"] == lineup.lineup_digest
     assert public["package_fingerprint"] == "b" * 64
     assert "members" not in public and "seats" not in public
+    assert job.harbor_job_config["team_operator"] == {
+        "agent": "example:Agent",
+        "environment": "example:Environment",
+        "verifier": "example:Verifier",
+    }
     approved.assert_awaited_once()
     _replay(launch, job)
     launch.ceiling.reset_mock()

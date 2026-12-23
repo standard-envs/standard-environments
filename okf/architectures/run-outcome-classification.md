@@ -3068,11 +3068,27 @@ for non-withheld trials lacking rewards and a retry parent, while genuine `rewar
 `"errored"`, and `"incomplete"` grades consistently across `/trials/{id}` detail, `/trials` list
 (`routers/trials.list_trials`), and shared `runs.trial_grade_summaries`.
 `evaluation_config.evaluate_configuration` handles `team-harness` before `model_info`, validates
-config via `_safe_options`/`_safe_environment(allow_team=True)`, requires explicit frozen
+config via `_safe_options`/`_safe_environment(team=...)`, requires explicit frozen
 `team_seats` (failing closed with `NO_MODEL_INFO` when omitted, never falling back to artifact
 `result.json` seats), normalizes seats (allowing omitted `model`, rejecting colliding stripped seat
 names), hashes `lineup_digest = team_digest(...)`, runs the shared judge check, and returns the
 configuration document keyed by `round_identity_digest` without altering other harnesses.
+
+A hosted team trial (GCP Batch) names the classes of its deployment's operator, which hold the
+place of team-harness's own two (2026-12-23). `team_submission._freeze_task` stores the operator's
+agent, environment and verifier paths in each job's `harbor_job_config["team_operator"]`, and
+retries and regrades copy that config. `evaluation_config_lineage.team_operator_classes` reads
+them for ingest and the backfill, and `evaluate_configuration` takes them as `team_operator`;
+without them it expects team-harness's own (`_LOCAL_TEAM_CLASSES`). The stored document holds no
+class name, so a hosted and a local trial with the same seats, judge and payment share a digest.
+On either lane a trial keeps the label `agent_option_not_accepted` when its agent or verifier
+names another class, or its environment names one that is neither the team's nor one of the
+runner's own Docker ones.
+
+A hosted job from before that has no `team_operator` key, so ingest refuses its trials with that
+label. `evaluation-config-backfill` resolves them from the installed operator
+(`GE_GCPBATCH__TEAM_OPERATOR`) while its `contract_id` is the one in the job's `team_execution`.
+Run it before that `contract_id` changes, and again after such a trial is ingested again.
 
 `evaluation_config_lineage.load_job_team_seat_rows` and `team_seat_config_map` load frozen
 `JobTeamSeat` rows for both `results.py` ingest (`ingest_job_result` / `ingest_trial_result`) and
