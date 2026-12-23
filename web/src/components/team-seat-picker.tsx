@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
 import type { Credential } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
+
+/** Each key's own model list, by key id. */
+export type KeyLists = ReadonlyMap<string, CredentialModelListing>;
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import { usePickerRoster } from "@/data/hooks";
 import type { SeatPick } from "@/data/team-plans-client";
@@ -18,9 +21,21 @@ import { selectorVerdictsWithCatalog } from "@/lib/harness-routing";
 export function TeamSeatPicker({ user, credentials, vaultError, pick, change, onKeyLists }: {
   credentials?: readonly Credential[]; vaultError: boolean;
   user: string; pick?: SeatPick; change: (next?: SeatPick) => void;
-  onKeyLists?: (read: ReadonlyMap<string, CredentialModelListing>) => void;
+  onKeyLists?: (read: KeyLists, gone: readonly string[]) => void;
 }) {
   const [keepingTask, setKeepingTask] = useState(false);
+  const reported = useRef<KeyLists>(new Map());
+  /** Pass on what this picker reads, naming the keys it no longer holds, as during a refresh. */
+  const report = useCallback((read: KeyLists) => {
+    const gone = [...reported.current.keys()].filter((id) => !read.has(id));
+    reported.current = read;
+    onKeyLists?.(read, gone);
+  }, [onKeyLists]);
+  // Only an open picker watches a list's deadline, so such a list goes when this one closes.
+  useEffect(() => () => {
+    const expiring = [...reported.current].filter(([, list]) => list.freshUntil).map(([id]) => id);
+    if (expiring.length) onKeyLists?.(new Map(), expiring);
+  }, [onKeyLists]);
   const authored = pick ? !("harness" in pick) : keepingTask;
   const targets = useMemo(() => pick && "harness" in pick ? [pick] : [], [pick]);
   const agents = usePickerRoster(user, targets);
@@ -58,7 +73,7 @@ export function TeamSeatPicker({ user, credentials, vaultError, pick, change, on
           unreadable={agents.unreadable} targets={targets} onTargetsChange={(next) => change(next[0])}
           isLoading={agents.isPending} devUserId={user} credentials={credentials}
           maxTargets={1} offerCompaction={false} onLoadAgentModels={agents.loadAgentModels}
-          onCredentialListingsChange={onKeyLists} />
+          onCredentialListingsChange={report} />
         {!pick && <Button type="button" size="sm" className="justify-self-start"
           onClick={() => setKeepingTask(true)}>Keep task harness</Button>}
       </>}

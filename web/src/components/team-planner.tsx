@@ -6,7 +6,6 @@ import { type ReactNode, useCallback, useId, useMemo, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { RunTargetSelection } from "@/contracts";
-import type { CredentialModelListing } from "@/data/client";
 import { useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
 import { cardRow } from "@/lib/harness-versions";
@@ -14,12 +13,11 @@ import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } fro
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { JudgeControls, useJudgeSetup, useTargetPick } from "./run-setup";
 import { ownKeyRoute, routeLacksModelRefusal } from "./target-refusal";
-import { TeamSeatPicker } from "./team-seat-picker";
+import { type KeyLists, TeamSeatPicker } from "./team-seat-picker";
 import { TeamLaunch } from "./team-launch";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 
 type Version = { id: string; title: string; version: number | string; tags?: readonly string[] };
-type KeyLists = ReadonlyMap<string, CredentialModelListing>;
 const input = "min-w-0 rounded border border-border bg-elev px-2 py-1 text-xs text-text";
 const caption = "font-mono text-[11px] text-muted";
 
@@ -50,12 +48,16 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const [rounds, setRounds] = useState("1");
   const [parallel, setParallel] = useState("1");
   const [launchLocked, setLaunchLocked] = useState(false);
-  // Review findings shown invalid: lists are held by key id, so a pick copied to matching teams is
-  // judged too; one seat picker is mounted, reads uncached and stops on unmount: no older report.
+  // Review findings shown invalid: a list with no deadline is held by key id, so a pick copied to matching
+  // teams is judged too; one seat picker is mounted, reads uncached and stops on unmount: no older report.
   const [keyLists, setKeyLists] = useState<KeyLists>(() => new Map());
-  /** Keep each key's list the seat pickers read; a picker that has read none removes nothing. */
-  const keepKeyLists = useCallback((read: KeyLists) => setKeyLists((held) =>
-    [...read].every(([id, list]) => held.get(id) === list) ? held : new Map([...held, ...read])), []);
+  /** Hold each key's list the seat pickers read, and drop one its picker no longer holds. */
+  const keepKeyLists = useCallback((read: KeyLists, gone: readonly string[]) => setKeyLists((held) => {
+    if (!gone.length && [...read].every(([id, list]) => held.get(id) === list)) return held;
+    const next = new Map([...held, ...read]);
+    for (const id of gone) next.delete(id);
+    return next;
+  }), []);
   const query = (body: TeamRequest) => ({
     queryKey: ["team-plans", user, body],
     queryFn: ({ signal }: { signal: AbortSignal }) => preview(body, signal),
@@ -253,7 +255,7 @@ function SeatRefusal({ user, pick, keyLists, id }: {
 /** Keep the whole roster visible while editing just one member. */
 function Editor({ user, members, value, change, keyLists, onKeyLists }: {
   user: string; members: Seat[]; value: Choices; change: (next: Choices) => void;
-  keyLists: KeyLists; onKeyLists: (read: KeyLists) => void;
+  keyLists: KeyLists; onKeyLists: (read: KeyLists, gone: readonly string[]) => void;
 }) {
   const [selected, setSelected] = useState<string>();
   const active = members.find((member) => member.name === selected);

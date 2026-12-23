@@ -96,9 +96,9 @@ function keyed(choices: string[], truncated = false): AgentRosterEntry {
 }
 
 /** Deliver the key's own list, holding these models, as the open seat picker reports it. */
-function readKeyList(ids: string[], observedAt = "2026-12-23T13:00:00Z", freshness: "fresh" | "stale" = "fresh") {
+function readKeyList(ids: string[], observedAt = "2026-12-23T13:00:00Z", freshness: "fresh" | "stale" = "fresh", freshUntil?: string) {
   const listing: CredentialModelListing = {
-    items: ids.map((id) => ({ ...model(id), efforts: ["medium"] })), total: ids.length, freshness, observedAt,
+    items: ids.map((id) => ({ ...model(id), efforts: ["medium"] })), total: ids.length, freshness, observedAt, freshUntil,
   };
   picker.read = [[key, listing]];
   fireEvent.click(screen.getByText("Read key list"));
@@ -136,6 +136,31 @@ it("judges a cut roster page only once the key's own list is read, and keeps tha
   expect(row).not.toHaveTextContent("does not offer");
   // Nor is a stale one, so a model it holds is not called missing from the cut page.
   readKeyList(["vendor/other", "vendor/model"], "2026-12-23T13:00:00Z", "stale");
+  expect(row).not.toHaveTextContent("does not offer");
+});
+
+/** Pick the lead's model on a cut key page and read a list that lacks it. */
+async function readCutLead(freshUntil?: string) {
+  picker.rows = new Map([["other", keyed(["vendor/other"], true)]]);
+  setup();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  const row = screen.getByLabelText("Configure lead");
+  readKeyList(["vendor/other"], undefined, "fresh", freshUntil);
+  expect(row).toHaveTextContent(lacks);
+  return row;
+}
+
+it("drops a key list the open picker no longer holds, as when its refresh fails", async () => {
+  const row = await readCutLead();
+  picker.read = [];
+  fireEvent.click(screen.getByText("Read key list"));
+  expect(row).not.toHaveTextContent("does not offer");
+});
+
+it("drops a key list with a deadline once the picker that watches it closes", async () => {
+  const row = await readCutLead("2026-12-23T13:05:00Z");
+  fireEvent.click(screen.getByLabelText("Configure worker"));
   expect(row).not.toHaveTextContent("does not offer");
 });
 
