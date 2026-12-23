@@ -5823,8 +5823,9 @@ key's provider and kind, reads that key's own model list, and refuses with 409 a
 - the seat has a model, names no saved key and none can be chosen for it: besides the judge's, the launcher has no
   live key of the harness's own provider, or several and no default. When the harness has no provider of its own, or
   several harnesses install the seat's program, the keys that count are those with a route whose own list has the
-  seat's model (`_listed_key`, [ADR-0082](../adrs/adr-0082-team-credentials.md)). There is no host login to fall
-  back to. A gateway seat gets no default key, so one on a self-hosted model is refused here;
+  seat's model (`_listed_key`, [ADR-0082](../adrs/adr-0082-team-credentials.md)), except one on a `direct` route,
+  which must be named. There is no host login to fall back to. A gateway seat gets no default key, so one on a
+  self-hosted model is refused here;
 - the CLI is not a harness or a program one installs, or an ordinary run of it could not use that provider and
   kind (`team_cli_route`);
 - a picked Codex or Antigravity release has no list of its own on a sign-in or native key. A catalog seat with

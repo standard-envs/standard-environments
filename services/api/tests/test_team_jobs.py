@@ -387,9 +387,10 @@ async def _chosen(
     cli: str,
     model: str,
     keys: Mapping[UserCredential, tuple[str, ...] | None],
+    pick: UserCredential | None = None,
 ) -> team_submission.TeamTargetSeat:
-    """An untouched *cli* seat as admitted, with each saved key's own model list, or
-    None for a list that cannot be read."""
+    """A *cli* seat as admitted, untouched or on *pick*, with each saved key's own model
+    list, or None for a list that cannot be read."""
     lists = {key.credential_id: names for key, names in keys.items()}
 
     async def read(
@@ -406,8 +407,20 @@ async def _chosen(
     monkeypatch.setattr(
         jobs_service, "list_credentials", AsyncMock(return_value=list(keys))
     )
+    monkeypatch.setattr(
+        team_submission, "assert_usable_for_run", AsyncMock(return_value=pick)
+    )
     seat = team_submission.TeamTargetSeat(
-        "s", None, cli, model, None, True, False, False, False
+        "s",
+        None,
+        cli,
+        model,
+        None,
+        True,
+        False,
+        False,
+        False,
+        credential_id=pick.credential_id if pick else None,
     )
     context = team_submission.TeamLaunch(
         launch.session,
@@ -535,6 +548,21 @@ async def test_a_seat_whose_keys_list_cannot_be_read_says_so(
         return
     with pytest.raises(team_submission.RunGroupRefused, match=f"'s': {message}"):
         await _chosen(monkeypatch, launch, cli, "flash", keys)
+
+
+@pytest.mark.parametrize("names", [("maker/m",), None], ids=["listed", "unreadable"])
+async def test_a_key_its_cli_would_hold_runs_a_seat_only_when_picked(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch, names: tuple[str, ...] | None
+) -> None:
+    """Junie holds an OpenRouter key itself, so an untouched seat never gets one,
+    whatever its list says; picked on the seat, it runs."""
+    key = saved(OTHER_KEY, "openrouter", API_KEY)
+    with pytest.raises(team_submission.RunGroupRefused, match="needs a saved cred"):
+        await _chosen(monkeypatch, launch, "junie", "maker/m", {key: names})
+    seat = await _chosen(
+        monkeypatch, launch, "junie", "maker/m", {key: ("maker/m",)}, pick=key
+    )
+    assert (seat.credential_id, (seat.binding or {})["route"]) == (OTHER_KEY, "direct")
 
 
 async def test_a_judge_on_the_platform_gateway_is_refused(launch: Launch) -> None:

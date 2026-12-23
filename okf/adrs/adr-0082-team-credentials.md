@@ -67,7 +67,9 @@ untouched seat runs like a normal run: one whose program several harnesses insta
 one whose harness has no provider of its own, such as `pi`. `_listed_key` checks each
 of the launcher's live credentials, except the judge's, with the check a picked one
 gets (`_seat_binding`). It keeps those that have a route and whose own list has the
-seat's model. The default or only one runs the seat.
+seat's model. The default or only one runs the seat. A key on a `direct` route, which is
+an OpenRouter key on Junie, is never chosen: the CLI holds it in the task's container, and
+an ordinary run uses it only when it is named.
 
 A credential whose list cannot be read is passed over, the default one too, so another
 usable one may run the seat and pay for it. The job stores which one ran

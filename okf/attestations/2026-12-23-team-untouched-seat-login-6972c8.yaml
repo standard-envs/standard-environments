@@ -56,3 +56,17 @@
   status: pass
   method: "Read lines 60-85 against _listed_key in team_submission.py and TeamCatalogUnread and _team_funding in provider_support.py. The other sections were not re-read."
   details: "A credential whose list cannot be read is passed over, and named as the reason when no other runs the seat."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T23:02:00.963239Z"
+  kind: reread
+  status: pass
+  method: "Read lines 60-90 against _own_key and _listed_key in team_submission.py. The other sections were not re-read."
+  details: "A key on a direct route is never chosen automatically."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T23:02:03.695771Z"
+  kind: reread
+  status: pass
+  method: "Read lines 5818-5832 (the seat check's refusal list) against _listed_key in team_submission.py. The rest of the note was not re-read."
+  details: "A key on a direct route must be named."

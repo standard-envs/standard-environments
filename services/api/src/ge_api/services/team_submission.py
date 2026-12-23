@@ -494,6 +494,9 @@ class TeamLaunch:
             harnesses = seat_harnesses(seat.cli, seat.model)
             if seat.is_scripted or seat.gateway or not harnesses:
                 return {}
+            # Review (ask before a sign-in is attached) does not hold: an ordinary run
+            # and an untouched `cursor-cli` seat hand over the same one unasked. A key
+            # on a `direct` route, which an ordinary run needs named, is left out.
             if len(harnesses) > 1 or native_credential_provider(harnesses[0]) is None:
                 return await self._listed_key(seat, launch, harnesses)
             selected = await self.admission.select(
@@ -527,16 +530,20 @@ class TeamLaunch:
         harnesses: Sequence[str],
     ) -> dict[CredentialRole, Any]:
         """The default or only saved key that can run *seat*, on the first of
-        *harnesses* that has one. The judge's is left out, as in an ordinary run."""
+        *harnesses* that has one, never the judge's or one on a `direct` route."""
         usable: dict[str, list[UserCredential]] = {}
-        unread: JobSubmissionRefused | None = None
+        unread: Exception | None = None
         choices = launch.team_lineup.seats if launch.team_lineup else {}
         user_id = self.principal.user_id
         for key in await self.admission.stored(self.session, user_id=user_id):
             judges = key.credential_id == launch.judge_credential_id
             if judges or credential_health(key) not in RUNNABLE_HEALTH:
                 continue
+            # Review (try Grok Build on another provider's key for a Grok model) does
+            # not hold: with no key named, an ordinary Grok Build run takes only xAI's.
             try:
+                if team_cli_route(seat.cli, key.provider, key.kind).mode == "direct":
+                    continue
                 binding = await _seat_binding(
                     self.session,
                     self.catalogs,
@@ -545,7 +552,7 @@ class TeamLaunch:
                     versions=launch.harness_versions,
                     selection=choices.get(seat.seat_name),
                 )
-            except JobSubmissionRefused as exc:
+            except (JobSubmissionRefused, ValueError) as exc:
                 if isinstance(exc.__cause__, TeamCatalogUnread):
                     unread = exc
                 continue
