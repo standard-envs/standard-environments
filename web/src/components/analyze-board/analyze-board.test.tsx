@@ -1668,10 +1668,12 @@ it("places Sector first, opens By task on Chart, keeps frontier scatters in main
   const [a, b] = stored.configurations.map((c) => c.key);
   const term = (key: string, tasks: number) => ({ key, label: key.toUpperCase(), tasks, thin: false, task_keys: [] });
   const cells = [{ config: a, term: "s1", key: "reward", mean: 0.9, n_tasks: 20, sd: 0.1 }];
-  const axis = { axis: "domain", primaries: true, unlabelled: 0, overall_order: [a, b], terms: [term("s1", 20), term("s2", 10), term("s3", 6)], cells, marks: [], ranks: [], balanced: [] };
+  // One real mark, so the marks card is among the folded tables.
+  const marks = [{ config: a, term: "s1", diff: 0.2, p: 0.001, q: 0.002, mark: "strong", contrasts: 1 }];
+  const axis = { axis: "domain", primaries: true, unlabelled: 0, overall_order: [a, b], terms: [term("s1", 20), term("s2", 10), term("s3", 6)], cells, marks, ranks: [], balanced: [] };
   const sectors = { gate: { ok: true, tasks: 36, labelled: 36, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [axis], cross: [] };
   const wallCells = stored.cells.map((c) => (c.key === "wall_seconds" ? { ...c, mean: c.config === A.key ? 30 : 90, lo: c.config === A.key ? 30 : 90, hi: c.config === A.key ? 30 : 90 } : c));
-  serve({ board: { ...stored, cells: wallCells, sectors } });
+  serve({ board: { ...stored, shuffled_marks: true, cells: wallCells, sectors } });
   const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A), row(B)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
   await screen.findByRole("heading", { name: "Outcome and quality" });
   const mainSections = [...view.container.querySelectorAll("section[id^='analyze-']")].filter((el) => !el.closest("details"));
@@ -1747,7 +1749,9 @@ it("keeps a Sector section, nav link, and analyze-sectors docs target inside Sho
   expect(section).not.toBeNull();
   const details = section!.closest("details");
   expect(details?.open).toBe(false);
-  expect(screen.getAllByRole("heading", { name: /^Strong and weak sectors/ })).toHaveLength(1);
+  expect(screen.getAllByRole("heading", { name: /^Where the order changes/ })).toHaveLength(1);
+  // A board with no axis has no mark, so the marks card is left off.
+  expect(screen.queryByRole("heading", { name: /^Strong and weak sectors/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Reveal sectors" }));
   expect(details?.open).toBe(true);
   expect(document.activeElement).toBe(section);

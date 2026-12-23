@@ -1633,7 +1633,8 @@ The board build adds three sections to the document, and the status read adds on
     sectors, so no mark was real, 13% of 300 boards had one; the bootstrap before it marked all
     60 tried. The real board went from 17 marks to 0. The smallest p is 1 in 10,000, so on an
     axis of more than about 1,000 tests one real mark alone cannot show (RandomBench has 224 on
-    its larger axis). The web shows a dash on a board without `shuffled_marks`;
+    its larger axis). The web offers no marks card on a board without `shuffled_marks` (the Strong
+    and weak sectors rule under "Rules that hide");
   - the compared configurations' order per term on the tasks they all ran, with Kendall tau-b
     over their reward values against their overall ones (a tie counts as a tie). `leaders`
     names the ones sharing the term's top value. `reversal` (the web's "Place changes") is
@@ -3532,6 +3533,13 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   task. RandomBench has two such capabilities, of 3 and 2 tasks. This holds on every lane. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
+- **Strong and weak sectors offers only the axes with a mark (2026-12-23, STA-1505).** The web's
+  `markedAxes` (`board-sectors.tsx`) keeps an axis where some sector is marked strong or weak for
+  some run group, and keeps none on a board without `shuffled_marks`. The `sec-marks` card shows
+  when the board passes the Sector gate and that list has an axis. Its switch offers those axes
+  alone, so with one marked axis it opens there with no switch. This holds on every lane. On
+  2026-12-23 RandomBench's Model groups board had a dash in both columns for all 16 rows on each
+  axis, the table this rule leaves off.
 - **"What the benchmark is made of" is one card: a measure switch, an axis switch and term chips, then a row of the ring beside the
   picked term's bars (2026-11-14, pair chips until 2026-11-15; a table beside a ring, and a separate scores card, before;
   the measure switch since 2026-12-01, STA-109, which removed the run group by sector table).** Its

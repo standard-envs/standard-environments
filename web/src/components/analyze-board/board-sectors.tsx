@@ -145,11 +145,18 @@ export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; 
   </div>;
 }
 
+/** The axes the marks card offers: each with a strong or weak mark. Marks stored before the shuffle test come from a bootstrap
+    that marked chance too, so a board without `shuffled_marks` has none until it is rebuilt. */
+// Review finding (a mark for a run group outside `order` would draw an empty table) does not hold: `analyze_stats` builds
+// the marks from the same keys it writes as `configurations`, and `m.order` is all of them.
+export const markedAxes = (v: View) => (v.m.d.shuffled_marks ? (v.m.d.sectors?.axes ?? []).filter((a) => a.marks.some((m) => m.mark)) : []);
+
 /** Per run group, the sectors where its reward is above or below its own other tasks, past the correction. */
 export function SectorMarks({ v }: { v: View }) {
-  const [axis, control] = useAxis(v);
+  const [axis, control] = useAxis(v, markedAxes(v));
   const defs = useDefinitions();
-  if (!axis) return <SectorGate v={v} />;
+  // The board offers this card only where some axis has a mark.
+  if (!axis) return null;
   const label = new Map(axis.terms.map((t) => [t.key, t.label]));
   /** The listed sectors as names with their difference, comma-joined, or a dash when there are none. */
   const named = (marks: Axis["marks"]) => marks.length ? marks.map((m, i) => <Fragment key={m.term}>{i ? ", " : ""}<SectorName defs={defs}
@@ -157,14 +164,12 @@ export function SectorMarks({ v }: { v: View }) {
   const rows = v.m.order.flatMap((id) => {
     const mine = axis.marks.filter((m) => m.config === id);
     if (!mine.length) return [];
-    // Marks stored before the shuffle test come from a bootstrap that marked chance too, so they stay hidden until the rebuild.
-    const marked = v.m.d.shuffled_marks ? mine.filter((m) => m.mark).sort((a, b) => b.diff - a.diff) : [];
+    const marked = mine.filter((m) => m.mark).sort((a, b) => b.diff - a.diff);
     return [{ key: id, cells: [v.m.label[id],
       named(marked.filter((m) => m.mark === "strong")), named(marked.filter((m) => m.mark === "weak")), mine[0].contrasts] }];
   });
   return <div className="space-y-2">{control}
-    {rows.length ? <Table head={[say(v.m, "Run group"), { words: "Strong" }, { words: "Weak" }, "Sectors tested"]} rows={rows} />
-      : <p className="text-sm text-muted">{say(v.m, "No run group has a sector of five or more tasks with enough other tasks to compare.")}</p>}
+    <Table head={[say(v.m, "Run group"), { words: "Strong" }, { words: "Weak" }, "Sectors tested"]} rows={rows} />
   </div>;
 }
 

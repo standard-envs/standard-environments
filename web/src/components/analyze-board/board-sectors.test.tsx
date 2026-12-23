@@ -86,10 +86,38 @@ it("lists each run group's strong and weak sectors with the count tested", () =>
   expect(rightAligned()).toEqual(Array(2).fill([false, false, false, true]));
 });
 
-it("shows no mark from a board stored before the marks were tested by shuffling", () => {
-  const v = view();
-  render(<SectorMarks v={{ ...v, m: buildModel({ ...v.m.d, shuffled_marks: undefined }) }} />);
-  expect(rows()[0].slice(1)).toEqual(["–", "–", "2"]);
+/** Whether the board offers the marks card on *v*. */
+const offersMarks = (v: View) => CARDS.find((c) => c.id === "sec-marks")!.show!(v, null);
+/** The sector board with a mark left on *marked* axes only, each other sector there tested and unmarked. */
+const markedOn = (...marked: string[]) => withAxes((x) => ({ marks: x.marks.map((m) => ({ ...m, mark: marked.includes(x.axis) ? m.mark : null })) }));
+
+it("offers no marks card where no axis has a strong or weak mark", () => {
+  expect(offersMarks(markedOn())).toBe(false);
+});
+
+it("shows no mark, and offers no card, on a board stored before the marks were tested by shuffling", () => {
+  const v = view(), old = { ...v, m: buildModel({ ...v.m.d, shuffled_marks: undefined }) };
+  expect(offersMarks(old)).toBe(false);
+  const { container } = render(<SectorMarks v={old} />);
+  expect(container.textContent).toBe("");
+});
+
+it("opens the marks card on Capability, with no axis switch, when only Capability has a mark", () => {
+  const v = markedOn("capability");
+  expect(offersMarks(v)).toBe(true);
+  render(<SectorMarks v={v} />);
+  expect(screen.queryByRole("group", { name: "Axis" })).toBeNull();
+  expect(rows()[0].slice(1)).toEqual(["–", "Second sector -0.40", "2"]);
+});
+
+it("keeps the marks card's axis switch when both axes have a mark", () => {
+  render(<SectorMarks v={view()} />);
+  const buttons = within(screen.getByRole("group", { name: "Axis" })).getAllByRole("button");
+  expect(buttons.map((b) => b.textContent)).toEqual(["Domain", "Capability"]);
+  fireEvent.click(buttons[1]);
+  // Review finding (a switch that left the table on the first axis would pass) does not hold: `aria-pressed`
+  // reads the axis drawn, not the one clicked, so this fails then.
+  expect(buttons[1].getAttribute("aria-pressed")).toBe("true");
 });
 
 /** The sector board with every axis's fields replaced by what *change* returns. */
