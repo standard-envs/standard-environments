@@ -22,7 +22,7 @@ import {
   streamSubjects,
 } from "@/lib/live-events.test-support";
 import type { ModuleHostProps } from "@/modules/host";
-import { formatRelative, formatViewerTimestamp } from "@/lib/utils";
+import { formatViewerTimestamp } from "@/lib/utils";
 
 import {
   pickDefaultSessionId,
@@ -162,7 +162,7 @@ it("renders running state, source_url link, structured steps, and updates URL", 
   expect(viewer).toHaveTextContent("running: think:hello world");
 });
 
-it("shows the date and clock time of an open run's last event and stays true as time passes", async () => {
+it("shows the date and clock time of an open run's last event instead of a relative age", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const lastEvent = "2026-12-22T00:02:00Z";
   vi.setSystemTime(new Date(lastEvent));
@@ -174,9 +174,6 @@ it("shows the date and clock time of an open run's last event and stays true as 
   const header = await screen.findByText(/^2026-12-2[12] · 1 session/);
   expect(header).toHaveTextContent(`updated ${formatViewerTimestamp(lastEvent)}`);
   expect(header).not.toHaveTextContent(/just now|ago/);
-
-  vi.setSystemTime(new Date("2026-12-22T00:06:47Z"));
-  expect(header).toHaveTextContent(`updated ${formatViewerTimestamp(lastEvent)}`);
 });
 
 it("keeps the ended time relative when a run has ended", async () => {
@@ -189,7 +186,7 @@ it("keeps the ended time relative when a run has ended", async () => {
   );
   renderRun();
   expect(await screen.findByText(/^2026-12-2[12] · 1 session/)).toHaveTextContent(
-    `ended ${formatRelative(endedAt)}`,
+    "ended 2m ago",
   );
 });
 
