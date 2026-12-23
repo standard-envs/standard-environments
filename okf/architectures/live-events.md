@@ -612,8 +612,9 @@ sends nothing; the pass's upsert always names it, so a rewrite with the same dig
 too (Postgres's `UPDATE OF` rule, read from the migration and not tested).
 
 Credential inserts, deletes and supported changes to displayed metadata send
-`credentials:<owner id>` at commit. The owner's Vault REST fallback, agent roster
-and judge catalog re-read, and other users cannot subscribe. The credential PATCH
+`credentials:<owner id>` at commit. The owner's Vault REST fallback, agent roster,
+judge catalog and a workflow's settings page (STA-1441) re-read, and other users cannot
+subscribe. The credential PATCH
 keeps provider and kind fixed. Direct SQL changes to those two columns send only the
 internal `queue:credential-display` wake for display repair. A legacy insert or
 change to a health input schedules the same repair. Last-used-only and unchanged
