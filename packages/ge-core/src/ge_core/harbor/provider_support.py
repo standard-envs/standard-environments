@@ -458,6 +458,10 @@ class TeamModelChoice:
     channel: GatewayChannel | None
 
 
+class TeamCatalogUnread(ValueError):
+    """The selected credential's own model list is stale, failed or not its own."""
+
+
 def _team_funding(
     credential: TeamCredential | None, selected: UUID | None, role: CredentialRole
 ) -> TeamCredential:
@@ -478,7 +482,7 @@ def _team_funding(
         or catalog.freshness is not CatalogFreshness.FRESH
         or catalog.reason is not None
     ):
-        raise ValueError("expected a fresh catalog for the selected credential")
+        raise TeamCatalogUnread("expected a fresh catalog for the selected credential")
     return credential
 
 

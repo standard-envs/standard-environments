@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -65,7 +65,7 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
-from ge_core.ports.model_gateway import ModelCatalog, ModelPrice
+from ge_core.ports.model_gateway import CatalogFreshness, ModelCatalog, ModelPrice
 from ge_core.ports.runner import RunStatus
 
 ORGANIZATION = UUID(int=31)
@@ -386,16 +386,20 @@ async def _chosen(
     launch: Launch,
     cli: str,
     model: str,
-    keys: dict[UserCredential, tuple[str, ...]],
+    keys: Mapping[UserCredential, tuple[str, ...] | None],
 ) -> team_submission.TeamTargetSeat:
-    """An untouched *cli* seat as admitted, with each saved key's own model list."""
-    lists = {key.credential_id: dict.fromkeys(names, ()) for key, names in keys.items()}
+    """An untouched *cli* seat as admitted, with each saved key's own model list, or
+    None for a list that cannot be read."""
+    lists = {key.credential_id: names for key, names in keys.items()}
 
     async def read(
         _session: Any, _source: Any, key: UserCredential, **_: Any
     ) -> ModelCatalog:
         """The list this key's provider answers with."""
-        return listing(key, lists[key.credential_id])
+        names = lists[key.credential_id]
+        catalog = listing(key, dict.fromkeys(names or (), ()))
+        down = CatalogFreshness.UNAVAILABLE
+        return catalog if names is not None else replace(catalog, freshness=down)
 
     monkeypatch.setattr(team_submission, "user_listed_catalog", read)
     monkeypatch.setattr(team_submission, "credential_models_catalog", read)
@@ -498,6 +502,39 @@ async def test_a_seat_no_listed_key_can_be_chosen_for_is_refused_by_name(
     rows = {saved(*key, API_KEY): names for key, names in keys.items()}
     with pytest.raises(team_submission.RunGroupRefused, match=f"'s': .*{message}"):
         await _chosen(monkeypatch, launch, cli, "flash", rows)
+
+
+@pytest.mark.parametrize(
+    "cli, provider, others, message",
+    [
+        ("cursor-agent", "cursor", (), "expected a fresh catalog"),
+        ("pi", "deepseek", (), "expected a fresh catalog"),
+        ("pi", "deepseek", ("sol",), "expected a fresh catalog"),
+        ("pi", "deepseek", ("flash",), None),
+    ],
+    ids=["cursor-agent", "pi", "another key lacks the model", "another key has it"],
+)
+async def test_a_seat_whose_keys_list_cannot_be_read_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    cli: str,
+    provider: str,
+    others: tuple[str, ...],
+    message: str | None,
+) -> None:
+    """An unreadable list is not a missing key: the reason is given when no other key
+    runs the seat, and the key is passed over when one does."""
+    keys: dict[UserCredential, tuple[str, ...] | None] = {
+        saved(CURSOR, provider, API_KEY, is_default=True): None
+    }
+    if others:
+        keys[saved(OTHER_KEY, "openai", API_KEY)] = others
+    if message is None:
+        seat = await _chosen(monkeypatch, launch, cli, "flash", keys)
+        assert seat.credential_id == OTHER_KEY
+        return
+    with pytest.raises(team_submission.RunGroupRefused, match=f"'s': {message}"):
+        await _chosen(monkeypatch, launch, cli, "flash", keys)
 
 
 async def test_a_judge_on_the_platform_gateway_is_refused(launch: Launch) -> None:

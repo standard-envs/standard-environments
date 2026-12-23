@@ -69,6 +69,11 @@ of the launcher's live credentials, except the judge's, with the check a picked 
 gets (`_seat_binding`). It keeps those that have a route and whose own list has the
 seat's model. The default or only one runs the seat.
 
+A credential whose list cannot be read is passed over, the default one too, so another
+usable one may run the seat and pay for it. The job stores which one ran
+(`job_seat_credentials`). When no other can run the seat, the refusal gives the
+unreadable list as its reason instead of a missing credential.
+
 `seat_harnesses` orders the harnesses of a shared program: first the one whose provider
 row the model's first word names, then the one that lists the program first. So
 `cursor-agent` tries Grok Build first on `grok-4.7` and Cursor first on any other model.

@@ -49,3 +49,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for custom-benchmarks and the seat terms: it names three paragraphs of that guide, none of them custom-benchmarks-team-launch. Not re-read."
   details: "One paragraph of the Custom benchmarks guide says how an untouched seat gets its credential."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T22:26:45.756229Z"
+  kind: reread
+  status: pass
+  method: "Read lines 60-85 against _listed_key in team_submission.py and TeamCatalogUnread and _team_funding in provider_support.py. The other sections were not re-read."
+  details: "A credential whose list cannot be read is passed over, and named as the reason when no other runs the seat."

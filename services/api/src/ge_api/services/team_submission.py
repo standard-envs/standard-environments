@@ -113,6 +113,7 @@ from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.provider_support import (
+    TeamCatalogUnread,
     TeamCliRoute,
     TeamCredential,
     native_credential_provider,
@@ -528,6 +529,7 @@ class TeamLaunch:
         """The default or only saved key that can run *seat*, on the first of
         *harnesses* that has one. The judge's is left out, as in an ordinary run."""
         usable: dict[str, list[UserCredential]] = {}
+        unread: JobSubmissionRefused | None = None
         choices = launch.team_lineup.seats if launch.team_lineup else {}
         user_id = self.principal.user_id
         for key in await self.admission.stored(self.session, user_id=user_id):
@@ -543,12 +545,16 @@ class TeamLaunch:
                     versions=launch.harness_versions,
                     selection=choices.get(seat.seat_name),
                 )
-            except JobSubmissionRefused:
+            except JobSubmissionRefused as exc:
+                if isinstance(exc.__cause__, TeamCatalogUnread):
+                    unread = exc
                 continue
             if binding is not None:
                 usable.setdefault(binding["harness"], []).append(key)
         keys = next((usable[name] for name in harnesses if name in usable), None)
         if keys is None:
+            if unread is not None:
+                raise unread
             return {}
         if (preferred := preferred_credential(keys)) is None:
             raise CredentialSelectionAmbiguous(
