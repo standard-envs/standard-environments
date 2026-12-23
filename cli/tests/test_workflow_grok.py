@@ -1919,3 +1919,107 @@ def test_history_reset_with_pending_batch_ending_in_unanswered_prompt(
     assert msgs == ["u2", "a2"]
     assert _steps(sent)[1]["observation"]["results"][0]["content"] == "hi"
     assert not res_file.exists()
+
+
+def test_reply_read_after_switch_to_unmarked_prompt_in_run_is_not_sent(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """A reply read later (split over two reads) for an unmarked prompt in a run
+    cannot borrow the prior prompt's end mark; a marked public prompt's reply sends."""
+    from ge_cli._workflow_batches import Destination, Session
+    from ge_cli._workflow_cli import GROK, _grok_result_path
+    from ge_cli_core.scrubber import Scrubber
+
+    def run_flow(sid: str, *, mark_u2: bool) -> list[str]:
+        """Run the 5-step pre-switch read + post-switch two-read A2 flow."""
+        sent.clear()
+        path = grok.file(sid)
+        grok.user(path, "u1")
+        u1_end = len(path.read_bytes())
+        grok.user(path, "u2")
+        u2_end = len(path.read_bytes())
+
+        # Start with no off-marker (no switch history yet).
+        state.marker(Path.cwd()).unlink(missing_ok=True)
+        turns: list[list[Any]] = [[u1_end, 1.0, 2.0]]
+        if mark_u2:
+            turns.append([u2_end, 3.0, 4.0])
+        row: dict[str, Any] = {
+            "cli": "grok",
+            "session": sid,
+            "seat": None,
+            "offset": 0,
+            "last_batch": 0,
+            "last_step_id": 0,
+            "base_step": 0,
+            "base_tokens": 0,
+            "interval": None,
+            "carried": None,
+            "pending": None,
+            "reset": None,
+            "stopped": {},
+            "files": {sid: str(path.relative_to(grok.home))},
+            "started": False,
+            "ended": False,
+            "turns": turns,
+        }
+        spath = state.home() / "sessions" / f"{sid}.json"
+        state.write_state(spath, row)
+        session = Session(spath, path, grok.home, row)
+
+        with _push.client() as client:
+            # Step 3: first read happens before the project was ever switched.
+            dest_before = Destination(
+                client,
+                f"https://example.test/api/workflows/{WORKFLOW}",
+                KEY,
+                Scrubber(()),
+                Path.cwd(),
+                {"run": f"run-{sid}"},
+                state.off_periods(Path.cwd()),
+                GROK,
+            )
+            session.send(
+                dest_before, session.read(), final_at=None, force=False, batches=[]
+            )
+            assert [s["message"] for s in _steps(sent)] == ["u1", "u2"]
+
+            # Step 4: off, then on, with A2 split over two reads (A2_1 then A2_2).
+            state.write_state(state.marker(Path.cwd()), {"boundaries": [5.0, 10.0]})
+            dest_after = Destination(
+                client,
+                f"https://example.test/api/workflows/{WORKFLOW}",
+                KEY,
+                Scrubber(()),
+                Path.cwd(),
+                {"run": f"run-{sid}"},
+                state.off_periods(Path.cwd()),
+                GROK,
+            )
+            grok.assistant(path, _text("a2_1"), _call("c_a2", "Bash", command="ls"))
+            state.write_state(
+                _grok_result_path(session, "c_a2"),
+                {"id": "c_a2", "content": "ok", "is_error": False},
+            )
+            grok.assistant(path, _text("a2_2"))
+            # Read 2: A2_1 is followed by A2_2 and answered (sends mid-turn if visible).
+            session.send(
+                dest_after, session.read(), final_at=None, force=False, batches=[]
+            )
+            # Read 3: final/force finishes A2_2.
+            session.send(
+                dest_after,
+                session.read(),
+                final_at=len(path.read_bytes()),
+                force=True,
+                batches=[],
+            )
+        return [s["message"] for s in _steps(sent)]
+
+    assert run_flow("unmarked-u2-reply-after-switch", mark_u2=False) == ["u1", "u2"]
+    assert run_flow("marked-u2-reply-after-switch", mark_u2=True) == [
+        "u1",
+        "u2",
+        "a2_1",
+        "a2_2",
+    ]

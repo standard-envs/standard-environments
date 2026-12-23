@@ -296,22 +296,32 @@ def last_grok_user_start(data: bytes) -> int | None:
     return None
 
 
-def trailing_grok_user_run(
+def last_grok_user_run(
     data: bytes, base_offset: int, prior: tuple[int, int, int] | None = None
 ) -> tuple[int, int, int] | None:
-    """Track a trailing run `(start, end, count)` of user records; bad lines stay."""
+    """Track the last user run `(start, end, count)`, keeping it across its replies."""
     records, _, _ = _parse_records(data, force=True)
-    end = base_offset + len(data)
     if not records:
-        return (prior[0], end, prior[2]) if prior and prior[1] == base_offset else None
-    if records[-1].role != "user":
-        return None
-    idx = len(records) - 1
-    while idx > 0 and records[idx - 1].role == "user":
-        idx -= 1
-    if idx == 0 and prior and prior[1] == base_offset:
-        return (prior[0], end, prior[2] + len(records))
-    return (base_offset + records[idx].start, end, len(records) - idx)
+        if prior and prior[1] == base_offset:
+            return (prior[0], base_offset + len(data), prior[2])
+        return prior
+    last_u = next(
+        (i for i in range(len(records) - 1, -1, -1) if records[i].role == "user"), None
+    )
+    if last_u is None:
+        return prior
+    first_u = last_u
+    while first_u > 0 and records[first_u - 1].role == "user":
+        first_u -= 1
+    end = (
+        base_offset + len(data)
+        if last_u == len(records) - 1
+        else base_offset + records[last_u].stop
+    )
+    count = last_u - first_u + 1
+    if first_u == 0 and prior and prior[1] == base_offset:
+        return (prior[0], end, prior[2] + count)
+    return (base_offset + records[first_u].start, end, count)
 
 
 def _user_runs(
@@ -321,13 +331,15 @@ def _user_runs(
     base_offset: int,
     user_run: tuple[int, int, int] | None,
 ) -> dict[int, tuple[int, bool]]:
-    """Map each user group index to `(run_end_idx, has_enough_entries)`."""
+    """Map each checked group index to `(run_end_idx, has_enough_entries)`."""
     runs: dict[int, tuple[int, bool]] = {}
     i = 0
+    if groups and not groups[0].starts_with_user:
+        if user_run and base_offset > 0:
+            start, end, needed = user_run
+            runs[0] = (0, sum(1 for e in turns if start <= e.pos <= end) >= needed)
+        i = 1
     while i < len(groups):
-        if not groups[i].starts_with_user:
-            i += 1
-            continue
         j = i
         while j + 1 < len(groups) and len(groups[j].records) == 1:
             j += 1

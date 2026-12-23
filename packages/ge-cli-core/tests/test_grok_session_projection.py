@@ -11,10 +11,10 @@ from ge_cli_core.grok_session import (
     GrokToolResult,
     GrokTurnEntry,
     format_grok_tool_result,
+    last_grok_user_run,
     last_grok_user_start,
     project_grok_session,
     record_turn_event,
-    trailing_grok_user_run,
 )
 
 
@@ -795,7 +795,7 @@ def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
                     rel = last_grok_user_start(sl)
                     if rel is not None:
                         live_last_user = live_off + rel
-                    live_run = trailing_grok_user_run(sl, live_off, live_run)
+                    live_run = last_grok_user_run(sl, live_off, live_run)
                     live_off += piece.consumed
                     live_step = piece.next_step_id
 
@@ -858,7 +858,7 @@ def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
                 rel = last_grok_user_start(sl)
                 if rel is not None:
                     last_u = off_s + rel
-                run_s = trailing_grok_user_run(sl, off_s, run_s)
+                run_s = last_grok_user_run(sl, off_s, run_s)
                 off_s += piece.consumed
                 step_s = piece.next_step_id
         if "p_miss" not in seq:
@@ -869,13 +869,45 @@ def test_every_order_adjacent_prompts_missing_hook_and_splits() -> None:
             for m in split_msgs:
                 assert not turn_missing[m], f"split leaked missing-hook {m} in {seq}"
 
+        # Also test a first read before any switch followed by a post-switch read.
+        if final_bounds and "p_miss" in seq and len(log.lines) >= 2:
+            for cut in range(1, len(log.lines)):
+                pre_bytes = b"".join(log.lines[:cut])
+                pre_turns = final_turns[: rec_turn_counts[cut - 1]]
+                p1 = project_grok_session(
+                    pre_bytes,
+                    periods=TracingPeriods(),
+                    turns=pre_turns,
+                )
+                off_p = p1.consumed
+                sl1 = pre_bytes[:off_p]
+                rel1 = last_grok_user_start(sl1) if off_p else None
+                run1 = last_grok_user_run(sl1, 0, None) if off_p else None
+                p2 = project_grok_session(
+                    log.data[off_p:],
+                    next_step_id=p1.next_step_id,
+                    force=True,
+                    periods=periods,
+                    turns=final_turns,
+                    base_offset=off_p,
+                    last_user_pos=rel1,
+                    user_run=run1,
+                )
+                for st in p2.steps:
+                    m = st["message"]
+                    assert not turn_missing[m], (
+                        f"pre-switch split cut={cut} leaked {m} in {seq}"
+                    )
+
     for length in range(1, 5):
         for seq in itertools.product(ops_pool, repeat=length):
             if not any(op in seq for op in ("p_start", "p_end", "p_miss")):
                 continue
             check_seq(seq)
-    # Key length-5 switch orders: p_end -> stop -> off -> p_miss -> on (and variants).
+    # Key length-5/6 switch orders: split mirror and pre-switch read before A2.
     for first in ("p_start", "p_end"):
         for second in ("p_miss", "p_start", "p_end"):
             check_seq((first, "stop", "off", second, "on"))
             check_seq((first, "off", second, "on", "asst"))
+            check_seq((first, "stop", second, "off", "asst", "on"))
+            check_seq((first, "stop", second, "off", "asst", "asst"))

@@ -34,10 +34,10 @@ from ge_cli_core.grok_session import (
     GrokTurnEntry,
     extract_grok_call_ids,
     format_grok_tool_result,
+    last_grok_user_run,
     last_grok_user_start,
     project_grok_session,
     record_turn_event,
-    trailing_grok_user_run,
 )
 from ge_cli_core.harbor.safe_read import (
     ConfinedReadRefusedError,
@@ -1092,7 +1092,7 @@ def _grok_read_group(
 
 
 def _grok_user_run(raw: Any) -> tuple[int, int, int] | None:
-    """Decode saved `[start, end, count]` trailing user-record run state."""
+    """Decode saved `[start, end, count]` last user-record run state."""
     if isinstance(raw, list) and len(raw) == 3 and all(type(v) is int for v in raw):
         return (raw[0], raw[1], raw[2])
     return None
@@ -1132,7 +1132,7 @@ def _grok_confirm_steps(session: Session, consumed_bytes: bytes) -> None:
             session.row["last_user_pos"] = pos
             dirty = True
     prior = None if slice_base == 0 else _grok_user_run(session.row.get("user_run"))
-    run = trailing_grok_user_run(consumed_bytes, slice_base, prior)
+    run = last_grok_user_run(consumed_bytes, slice_base, prior)
     if run is None:
         dirty = session.row.pop("user_run", None) is not None or dirty
     elif session.row.get("user_run") != list(run):

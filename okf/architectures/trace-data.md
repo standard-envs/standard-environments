@@ -311,8 +311,8 @@ session's state folder, joins it by `toolUseId` once a later record follows (wit
 calls answered) or at `Stop` (`end_turn`), `StopCancelled`, `StopFailure` or
 `SessionEnd` (without letting a prior turn's `Stop` finalize a trailing open turn
 whose `stop_ts` is unset), deletes result files once the byte cursor advances past their confirmed or
-dropped bytes (keeping turn entries, `last_user_pos`, and any trailing `user_run`
-`[start, end, count]` so a 409 rewind or split read still hides private turns, and
+dropped bytes (keeping turn entries, `last_user_pos`, and the last `user_run`
+`[start, end, count]` across its replies so a 409 rewind or split read still hides private turns, and
 deleting unjoined results on `SessionEnd` only when no batch is
 pending), and excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]`
 entry per `UserPromptSubmit`, closed by `Stop` on the latest earlier open entry (requiring
