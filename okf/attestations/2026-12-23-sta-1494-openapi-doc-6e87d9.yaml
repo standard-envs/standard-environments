@@ -1,0 +1,21 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1494-openapi-doc"
+  at: "2026-12-23T17:35:05.125140Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph, the loop_slow_step fields and the gc_full_pass paragraphs around it against _build_openapi_off_the_loop in main.py and time_loop_steps in performance.py. The 3.6 to 11.8 s figure is from a teammate's read of seven days of production logs, not repeated here. The rest of the note was not re-read."
+  details: "New paragraph: the API builds /openapi.json on a thread kept for it, one build at a time, and a failed build stores nothing."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1494-openapi-doc"
+  at: "2026-12-23T17:35:07.593120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched this body for openapi, loop_slow_step, event loop, to_thread, thread, main.py and middleware: one hit, the sentence on a rescore that stalled the API's event loop, which this does not change. The rest was not read."
+  details: "The API builds /openapi.json on its own thread; no text change."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1494-openapi-doc"
+  at: "2026-12-23T17:35:09.989260Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched this body for openapi, loop_slow_step, event loop, to_thread, thread, main.py and middleware: no hit. The rest was not read."
+  details: "The API builds /openapi.json on its own thread; no text change."

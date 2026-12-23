@@ -554,6 +554,14 @@ Admission tests use a controlled clock to separate principal and process slot
 waits from the subsequent read time. Required and optional authentication
 dependencies are checked through HTTP with a controlled identity-call duration.
 
+Since 2026-12-23 the API builds its own description (`/openapi.json`) on a thread kept for
+that, on the first read after each start (`_build_openapi_off_the_loop` in `main.py`).
+Built on the loop, it held every other request for 3.6 to 11.8 s of CPU, logged as a
+`loop_slow_step` with route `unmatched`. One thread runs one build at a time, so readers
+that arrive together share it and take no thread from the pool `asyncio.to_thread` uses.
+A build that fails stores nothing. The build still competes with the loop for the GIL, so
+other requests slow down while it runs. They no longer wait for its end.
+
 Since 2026-12-09 the same GC callback also keeps each full collection (generation 2) that
 any API thread runs, because a pass on another thread holds the GIL against the loop too.
 The callback only records the pass: a write from inside it could re-enter the stream whose

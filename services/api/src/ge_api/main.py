@@ -18,6 +18,7 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from typing import Any
 
@@ -771,6 +772,27 @@ def _accounting(
     return bound
 
 
+def _build_openapi_off_the_loop(app: ASGIApp, *, api: FastAPI) -> ASGIApp:
+    """Build the API description in a thread: on the loop it stalled every request."""
+    builder = ThreadPoolExecutor(max_workers=1, thread_name_prefix="openapi")
+
+    def build() -> None:
+        """Run on the one thread: FastAPI stores its document before ours is whole."""
+        try:
+            api.openapi()
+        except BaseException:
+            api.openapi_schema = None
+            raise
+
+    async def bound(scope: Scope, receive: Receive, send: Send) -> None:
+        """Have the document built before FastAPI's own route reads it."""
+        if scope.get("path") == api.openapi_url:
+            await asyncio.get_running_loop().run_in_executor(builder, build)
+        await app(scope, receive, send)
+
+    return bound
+
+
 def create_app(
     api_settings: ApiSettings | None = None,
     *,
@@ -811,6 +833,7 @@ def create_app(
     app.add_middleware(
         _accounting, compute=compute_accounting, transfer=transfer_accounting
     )
+    app.add_middleware(_build_openapi_off_the_loop, api=app)
 
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)
