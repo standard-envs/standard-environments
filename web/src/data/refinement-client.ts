@@ -31,6 +31,17 @@ const laneSchema = z.object({
   next_run: z.string().nullable(),
   actions: z.array(actionSchema),
 });
+/** How many of each graded event a run or a seat of its team has. */
+const tallySchema = z.object({
+  outcome: z.number(),
+  round: z.number(),
+  finding: z.number(),
+  reopen: z.number(),
+  regression: z.number(),
+  mistake: z.number(),
+  wrong: z.number(),
+});
+const seatSchema = tallySchema.extend({ seat: z.string(), models: z.array(z.string()), pr_rounds: z.number() });
 const runSchema = z.object({
   workflow: z.string(),
   lane: z.string(),
@@ -38,8 +49,31 @@ const runSchema = z.object({
   importing_since: z.string().nullable(),
   waiting: noteSchema,
   round: z.string().nullable(),
+  rounds: z.array(z.string()),
+  finished: z.boolean(),
+  trace_files: z.number(),
+  refined_by: z.string().nullable(),
+  refined_at: z.string().nullable(),
+  outcomes: z.object({ counts: tallySchema, seats: z.array(seatSchema) }).nullable(),
+  board: noteSchema,
 });
-const roundSchema = z.object({ id: z.string(), workflow: z.string().nullable(), lane: z.string().nullable(), status: z.string() });
+const stageSchema = z.object({
+  label: z.string(),
+  status: z.string(),
+  started_at: z.string().nullable(),
+  ended_at: z.string().nullable(),
+});
+const roundSchema = z.object({
+  id: z.string(),
+  workflow: z.string().nullable(),
+  lane: z.string().nullable(),
+  status: z.string(),
+  created_at: z.string().nullable(),
+  retry_of: z.string().nullable(),
+  agent: z.object({ cli: z.string(), model: z.string(), effort: z.string() }),
+  stages: z.array(stageSchema),
+  failure: noteSchema,
+});
 /** One document of the service. The list of workflows answers no runs and no rounds. */
 const documentSchema = z.object({
   workflows: z.array(workflowSchema),
@@ -78,18 +112,42 @@ export interface RefinementLane {
   readonly groupAction: RefinementAction | null;
 }
 
+export type RefinementOutcomes = NonNullable<z.infer<typeof runSchema>["outcomes"]>;
+
 export interface RefinementRun {
   readonly lane: string;
   readonly name: string;
-  readonly importing: boolean;
+  /** Since when its traces are being imported for a round; null otherwise. */
+  readonly importingSince: string | null;
   readonly waiting: string | null;
+  /** The newest round's id, and every round's. */
   readonly round: string | null;
+  readonly rounds: readonly string[];
+  readonly finished: boolean;
+  readonly refinedBy: string | null;
+  readonly refinedAt: string | null;
+  readonly traceFiles: number;
+  readonly outcomes: RefinementOutcomes | null;
+  /** Why the run's board could not be read. */
+  readonly board: string | null;
+}
+
+export interface RefinementStage {
+  readonly label: string;
+  readonly status: string;
+  readonly startedAt: string | null;
+  readonly endedAt: string | null;
 }
 
 export interface RefinementRound {
   readonly id: string;
   readonly lane: string | null;
   readonly status: string;
+  readonly createdAt: string | null;
+  readonly retryOf: string | null;
+  readonly agent: { readonly cli: string; readonly model: string; readonly effort: string };
+  readonly stages: readonly RefinementStage[];
+  readonly failure: string | null;
 }
 
 /** What the service holds of one workflow. */
@@ -159,13 +217,34 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
       ? documents.flatMap((each) => each.runs ?? []).filter((run) => run.workflow === workflowId).map((run) => ({
           lane: run.lane,
           name: run.name,
-          importing: run.importing_since !== null,
+          importingSince: run.importing_since,
           waiting: run.waiting?.summary ?? null,
           round: run.round,
+          rounds: run.rounds,
+          finished: run.finished,
+          refinedBy: run.refined_by,
+          refinedAt: run.refined_at,
+          traceFiles: run.trace_files,
+          outcomes: run.outcomes,
+          board: run.board?.summary ?? null,
         }))
       : null,
     rounds: full
-      ? documents.flatMap((each) => each.rounds ?? []).filter((round) => round.workflow === workflowId)
+      ? documents.flatMap((each) => each.rounds ?? []).filter((round) => round.workflow === workflowId).map((round) => ({
+          id: round.id,
+          lane: round.lane,
+          status: round.status,
+          createdAt: round.created_at,
+          retryOf: round.retry_of,
+          agent: round.agent,
+          stages: round.stages.map((stage) => ({
+            label: stage.label,
+            status: stage.status,
+            startedAt: stage.started_at,
+            endedAt: stage.ended_at,
+          })),
+          failure: round.failure?.summary ?? null,
+        }))
       : null,
   };
 }

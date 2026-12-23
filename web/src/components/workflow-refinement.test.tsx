@@ -38,12 +38,18 @@ function workflow(over: Record<string, unknown> = {}) {
 
 /** A run's record, as far as the list reads one. */
 function record(name: string, over: Record<string, unknown> = {}) {
-  return { workflow: FIRST, lane: "mac", name, importing_since: null, waiting: null, round: null, ...over };
+  return {
+    workflow: FIRST, lane: "mac", name, importing_since: null, waiting: null, round: null, rounds: [], finished: true,
+    trace_files: 0, refined_by: null, refined_at: null, outcomes: null, board: null, ...over,
+  };
 }
 
 /** A lane's round. */
 function round(id: string, over: Record<string, unknown> = {}) {
-  return { id, workflow: FIRST, lane: "mac", status: "planning", ...over };
+  return {
+    id, workflow: FIRST, lane: "mac", status: "planning", created_at: "2026-12-22T00:00:00Z", retry_of: null,
+    agent: { cli: "claude", model: "made-up-model", effort: "high" }, stages: [], failure: null, ...over,
+  };
 }
 
 /** The app's run list row. */
@@ -546,6 +552,7 @@ it.each([
     (status) => [status, false] as const,
   ),
 ])("an off lane with a round that is %s is left out by Hide: %s", (status, left) => {
-  const rounds = [{ id: "run-1", lane: "mac", status }];
+  const agent = { cli: "claude", model: "made-up-model", effort: "high" };
+  const rounds = [{ id: "run-1", lane: "mac", status, createdAt: null, retryOf: null, agent, stages: [], failure: null }];
   expect(hideable({ name: "mac", runs: [] }, { workflow: null, lanes: [], runs: [], rounds })).toBe(left);
 });
