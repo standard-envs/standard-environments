@@ -39,7 +39,9 @@ change, sign-out and shell unmount clear it, and an identity change replaces the
 app's query cache before the shell remounts. History restores a selected revision
 as a private draft rather than publishing it.
 The editor test checks the settled save before asserting that its own matching
-revision is not a conflict and Publish remains enabled.
+revision is not a conflict and Publish remains enabled. The test for an edit made
+after an earlier save completes holds the clock, so the reopened editor's autosave
+cannot run first and move the draft to another revision.
 
 ## Discussion and review
 
