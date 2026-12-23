@@ -1,0 +1,7 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent9/sta-1061-migrate-zero-publication"
+  at: "2026-12-23T05:04:48.290344Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/approved-database-migrations.md lines 150-185 against .github/workflows/migrate-database.yml lines 295-345 after local-review fix; rest of runbook not re-verified."
+  details: "Updated paired Migrate Zero publication assembly to run after the first guard and before Open the Deployment, using .nvmrc Node, .hosted/scripts/assemble_web_zero.py (--profile production), npm ci --omit=dev --ignore-scripts --no-audit --no-fund, and npm run publication; failures stop before opening a Deployment or touching the DB."

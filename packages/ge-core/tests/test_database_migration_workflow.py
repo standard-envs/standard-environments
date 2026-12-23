@@ -1348,3 +1348,302 @@ def test_migrate_hosted_checkout_and_assembly_match_build_contract() -> None:
     cleanup = steps["Remove the hosted checkout"]
     assert "always()" in cleanup["if"]
     assert 'rm -rf -- "${GITHUB_WORKSPACE:?}/.hosted"' in cleanup["run"]
+
+
+def test_migrate_zero_publication_steps_gate_on_hosted_commit_and_precede_db() -> None:
+    """Paired migrate assembles Zero publication before opening Deployment or DB."""
+    steps = workflow()["jobs"]["migrate"]["steps"]
+    names = [step.get("name", step.get("uses")) for step in steps]
+    by_name = {step.get("name", step.get("uses")): step for step in steps}
+
+    node_step = by_name["Set up Node for combined Zero publication"]
+    zero_step = by_name["Assemble combined Zero publication"]
+    assert node_step["if"] == "needs.pending.outputs.hosted_commit != ''"
+    assert zero_step["if"] == "needs.pending.outputs.hosted_commit != ''"
+    assert (
+        node_step["uses"]
+        == "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+    )
+    assert node_step["with"] == {
+        "node-version-file": ".nvmrc",
+        "cache": "npm",
+        "cache-dependency-path": "services/zero/package-lock.json",
+    }
+    assert "scripts/assemble_web_zero.py" in zero_step["run"]
+    assert "--profile production" in zero_step["run"]
+    assert "npm ci --omit=dev --ignore-scripts --no-audit --no-fund" in zero_step["run"]
+    assert "npm run publication" in zero_step["run"]
+    assert (
+        names.index("Require main's migrations and successful CI before setup")
+        < names.index("Set up Node for combined Zero publication")
+        < names.index("Assemble combined Zero publication")
+        < names.index("Open the Deployment")
+        < names.index("Authenticate to the private Harbor fork")
+        < names.index("Assemble combined migrations")
+        < names.index("Install the pinned Cloud SQL Auth Proxy")
+        < names.index(
+            "Require main's migrations and successful CI before authentication"
+        )
+        < names.index(
+            "google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093"
+        )
+        < names.index("Start the migrator proxy")
+        < names.index("Upgrade and verify the database")
+    )
+
+
+def _zero_assembly_fixture(
+    tmp_path: Path, *, mode: str = "ok"
+) -> tuple[Path, Path, str, str, Path]:
+    """Create minimal public + .hosted trees and an offline npm shim (<1s)."""
+    workspace = tmp_path / "workspace"
+    zero_src = workspace / "services" / "zero" / "src"
+    zero_src.mkdir(parents=True)
+    for name in (
+        "write-publication.ts",
+        "publication.ts",
+        "publication-extensions.ts",
+        "schema-extensions.ts",
+    ):
+        shutil.copy2(ROOT / "services/zero/src" / name, zero_src / name)
+    (zero_src / "schema.ts").write_text(
+        "import {createSchema, string, table} from '@rocicorp/zero';\n"
+        "import {createExtraRelationships, extraTables} "
+        "from './schema-extensions.ts';\n"
+        "const scrubOwners = table('scrubOwners').from('users').columns({\n"
+        "  userId: string().from('user_id'),\n"
+        "  displayName: string().from('display_name').optional(),\n"
+        "}).primaryKey('userId');\n"
+        "export const coreSchemaTables = {scrubOwners} as const;\n"
+        "export type CoreSchemaTables = typeof coreSchemaTables;\n"
+        "export const schema = createSchema({\n"
+        "  tables: [scrubOwners, ...extraTables],\n"
+        "  relationships: [...createExtraRelationships(coreSchemaTables)],\n"
+        "});\n",
+        encoding="utf-8",
+    )
+    (workspace / "services/zero/package.json").write_text(
+        json.dumps(
+            {
+                "name": "@ge/zero",
+                "type": "module",
+                "scripts": {
+                    "publication": (
+                        "node --experimental-strip-types src/write-publication.ts"
+                    )
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (workspace / "services/zero/package-lock.json").write_text("{}\n", encoding="utf-8")
+    core_pub = {
+        "publication": "ge_zero_display",
+        "zero_server_db_login": "ge-dev-zero@general-envs-poc-20260824.iam",
+        "server_reads": [
+            {"table": "users", "columns": ["user_id", "permissions", "role", "email"]}
+        ],
+        "tables": [{"table": "users", "columns": ["display_name", "user_id"]}],
+    }
+    (workspace / "services/zero/publication.json").write_text(
+        json.dumps(core_pub, indent=2) + "\n", encoding="utf-8"
+    )
+    public_sha = "a" * 40
+    private_sha = "b" * 40
+
+    hosted = workspace / ".hosted"
+    (hosted / "scripts").mkdir(parents=True)
+    private_schema = (
+        "throw new Error('broken private schema');\n"
+        if mode == "publication_fail"
+        else (
+            "import {string, table} from '@rocicorp/zero';\n"
+            "const privateLedger = table('privateLedger').from('private_ledger')"
+            ".columns({entryId: string().from('entry_id'), orgId: string()"
+            ".from('org_id')}).primaryKey('entryId');\n"
+            "export const tables = [privateLedger] as const;\n"
+            "export function createRelationships() { return [] as const; }\n"
+        )
+    )
+    priv_zero = hosted / "hosted_web/features/billing/zero"
+    priv_zero.mkdir(parents=True)
+    (priv_zero / "schema.ts").write_text(private_schema, encoding="utf-8")
+    (priv_zero / "publication.ts").write_text(
+        "export const extraServerReads = [{table: 'private_audit', "
+        "columns: ['audit_id', 'org_id']}];\n"
+        "export const publicationOverrides = {};\n",
+        encoding="utf-8",
+    )
+    assembler_body = (
+        "import sys; sys.exit('assemble_web_zero failed')\n"
+        if mode == "assemble_fail"
+        else (
+            "import argparse, os, pathlib, shutil\n"
+            "p = argparse.ArgumentParser()\n"
+            "p.add_argument('dest', type=pathlib.Path)\n"
+            "p.add_argument('--profile', required=True)\n"
+            "p.add_argument('--core-dir', type=pathlib.Path, required=True)\n"
+            "p.add_argument('--core-sha', required=True)\n"
+            "p.add_argument('--private-commit', required=True)\n"
+            "a = p.parse_args()\n"
+            "repo = pathlib.Path(__file__).resolve().parents[1]\n"
+            "assert pathlib.Path.cwd() == repo\n"
+            "assert os.environ.get('PYTHONPATH') == str(repo)\n"
+            "assert a.profile == 'production', a.profile\n"
+            f"assert a.core_sha == {public_sha!r}, a.core_sha\n"
+            f"assert a.private_commit == {private_sha!r}, a.private_commit\n"
+            "shutil.copytree(a.core_dir / 'services/zero', a.dest / 'services/zero')\n"
+            "dst = a.dest / 'services/zero/src/hosted/billing'\n"
+            "shutil.copytree(repo / 'hosted_web/features/billing/zero', dst)\n"
+            "(a.dest / 'services/zero/src/schema-extensions.ts').write_text(\n"
+            '    "import {createRelationships as r0, tables as t0} "\n'
+            "    \"from './hosted/billing/schema.ts';\\n\"\n"
+            '    "export const extraTables = [...t0] as const;\\n"\n'
+            '    "export function createExtraRelationships(c) { "\n'
+            '    "return [...r0(c)]; }\\n"\n'
+            ")\n"
+            "(a.dest / 'services/zero/src/publication-extensions.ts').write_text(\n"
+            '    "import {extraServerReads as r0, publicationOverrides as o0} "\n'
+            "    \"from './hosted/billing/publication.ts';\\n\"\n"
+            '    "export const EXTRA_SERVER_READS = [...r0];\\n"\n'
+            '    "export const PUBLICATION_OVERRIDES = {...o0};\\n"\n'
+            ")\n"
+        )
+    )
+    (hosted / "scripts" / "assemble_web_zero.py").write_text(
+        assembler_body, encoding="utf-8"
+    )
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    npm_log = tmp_path / "npm.log"
+    zero_shim = (
+        "const col = (type, extra = {}) => {\n"
+        "  const c = {type, ...extra};\n"
+        "  c.from = (serverName) => col(type, {...extra, serverName});\n"
+        "  c.optional = () => col(type, {...extra, optional: true});\n"
+        "  return c;\n"
+        "};\n"
+        "export const string = () => col('string');\n"
+        "export const number = () => col('number');\n"
+        "export const boolean = () => col('boolean');\n"
+        "export const table = (name) => ({\n"
+        "  _name: name,\n"
+        "  from(serverName) { this.serverName = serverName; return this; },\n"
+        "  columns(columns) { this.columns = columns; return this; },\n"
+        "  primaryKey() { return this; },\n"
+        "});\n"
+        "export const createSchema = ({tables}) => ({\n"
+        "  tables: Object.fromEntries(tables.map((t) => [t._name, t])),\n"
+        "});\n"
+    )
+    (bin_dir / "npm").write_text(
+        "#!/usr/bin/env bash\nset -euo pipefail\n"
+        f'echo "$*" >> {shlex.quote(str(npm_log))}\n'
+        'if [[ "$1" == "ci" ]]; then\n'
+        + ('  echo "npm ci failed" >&2; exit 1\n' if mode == "npm_ci_fail" else "")
+        + "  mkdir -p node_modules/@rocicorp/zero\n"
+        + '  printf \'{"name":"@rocicorp/zero","type":"module","main":"index.js"}\\n\' '
+        + "> node_modules/@rocicorp/zero/package.json\n"
+        + f"  cat > node_modules/@rocicorp/zero/index.js <<'EOF'\n{zero_shim}EOF\n"
+        + "  exit 0\n"
+        + "fi\n"
+        + 'if [[ "$1" == "run" && "$2" == "publication" ]]; then\n'
+        + "  exec node --experimental-strip-types src/write-publication.ts\n"
+        + "fi\n"
+        + 'echo "unexpected npm call: $*" >&2; exit 2\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "npm").chmod(0o755)
+    return workspace, bin_dir, public_sha, private_sha, npm_log
+
+
+def test_assembled_zero_publication_includes_private_table_for_migrate(
+    tmp_path: Path,
+) -> None:
+    """Running Migrate's Zero assembly step publishes a private-only Zero table."""
+    steps = workflow()["jobs"]["migrate"]["steps"]
+    (step,) = [
+        s for s in steps if s.get("name") == "Assemble combined Zero publication"
+    ]
+    workspace, bin_dir, public_sha, private_sha, npm_log = _zero_assembly_fixture(
+        tmp_path
+    )
+    runner_temp = tmp_path / "runner-temp"
+    runner_temp.mkdir()
+
+    done = subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=workspace,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "GITHUB_WORKSPACE": str(workspace),
+            "RUNNER_TEMP": str(runner_temp),
+            "MIGRATION_SHA": public_sha,
+            "HOSTED_MIGRATION_SHA": private_sha,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert npm_log.read_text().splitlines() == [
+        "ci --omit=dev --ignore-scripts --no-audit --no-fund",
+        "run publication",
+    ]
+    loaded = json.loads(
+        (workspace / "services/zero/publication.json").read_text(encoding="utf-8")
+    )
+    tables = {item["table"]: item["columns"] for item in loaded["tables"]}
+    assert tables == {
+        "private_ledger": ["entry_id", "org_id"],
+        "users": ["display_name", "user_id"],
+    }
+    server_reads = {item["table"]: item["columns"] for item in loaded["server_reads"]}
+    assert server_reads["private_audit"] == ["audit_id", "org_id"]
+
+
+@pytest.mark.parametrize("mode", ["assemble_fail", "npm_ci_fail", "publication_fail"])
+def test_assembled_zero_publication_failure_stops_before_replacing_publication(
+    tmp_path: Path, mode: str
+) -> None:
+    """Any Zero assembly, install or generation error fails before overwriting pub."""
+    steps = workflow()["jobs"]["migrate"]["steps"]
+    (step,) = [
+        s for s in steps if s.get("name") == "Assemble combined Zero publication"
+    ]
+    workspace, bin_dir, public_sha, private_sha, npm_log = _zero_assembly_fixture(
+        tmp_path, mode=mode
+    )
+    pub_path = workspace / "services/zero/publication.json"
+    original = pub_path.read_text(encoding="utf-8")
+    runner_temp = tmp_path / "runner-temp"
+    runner_temp.mkdir()
+
+    done = subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=workspace,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "GITHUB_WORKSPACE": str(workspace),
+            "RUNNER_TEMP": str(runner_temp),
+            "MIGRATION_SHA": public_sha,
+            "HOSTED_MIGRATION_SHA": private_sha,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode != 0
+    assert pub_path.read_text(encoding="utf-8") == original
+    if mode == "assemble_fail":
+        assert not npm_log.exists()
+    elif mode == "npm_ci_fail":
+        assert npm_log.read_text().splitlines() == [
+            "ci --omit=dev --ignore-scripts --no-audit --no-fund"
+        ]
+    else:
+        assert not (
+            runner_temp / "assembled-zero/services/zero/publication.json"
+        ).exists()
