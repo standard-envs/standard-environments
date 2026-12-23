@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, get_args
 
+import pytest
 from harbor.models.trajectories.step import Step
 
 from ge_api.services.docs_content import walk_blocks
@@ -82,21 +83,35 @@ def _pasted(example: str) -> str:
     return "\n".join(found)
 
 
+@pytest.fixture(scope="module")
+def programs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The stand-ins, written once: macOS checks each new program file when it first
+    runs, which took about a second a file."""
+    folder = tmp_path_factory.mktemp("programs")
+    stand_in = folder / "curl"
+    stand_in.write_text(f"#!{sys.executable}\n{_STAND_IN}")
+    stand_in.chmod(0o755)
+    for program in ("date", *_AGENTS):
+        (folder / program).symlink_to(stand_in)
+    return folder
+
+
 def _run(
-    folder: Path, script: str, *, now: int = 0, refused: str = "nothing"
+    programs: Path,
+    folder: Path,
+    script: str,
+    *,
+    now: int = 0,
+    refused: str = "nothing",
 ) -> list[dict[str, Any]]:
     """Run *script* with only the stand-ins and the system's tools on PATH, and
     return the stand-ins' calls."""
-    for program in ("curl", "date", *_AGENTS):
-        stand_in = folder / program
-        stand_in.write_text(f"#!{sys.executable}\n{_STAND_IN}")
-        stand_in.chmod(0o755)
     for placeholder, value in _FILLED.items():
         script = script.replace(placeholder, value)
     calls = folder / "calls"
     calls.write_text("")
     env = {
-        "PATH": f"{folder}:/usr/bin:/bin",
+        "PATH": f"{programs}:/usr/bin:/bin",
         "CALLS": str(calls),
         "NOW": str(now),
         "REFUSED": refused,
@@ -122,19 +137,23 @@ def _event(call: dict[str, Any]) -> RunEndedEvent:
     return read_event(sent)
 
 
-def test_the_team_example_ends_the_run_its_reader_names(tmp_path: Path) -> None:
+def test_the_team_example_ends_the_run_its_reader_names(
+    programs: Path, tmp_path: Path
+) -> None:
     """The team names its run when it starts, so a name of the page's own would be
     another run's, or an old one."""
-    [end] = _run(tmp_path, _pasted("team").replace("<run name>", "tuesday"))
+    [end] = _run(programs, tmp_path, _pasted("team").replace("<run name>", "tuesday"))
     event = _event(end)
     assert (event.lane, event.run) == ("default", "tuesday")
 
 
-def test_the_one_agent_example_ends_a_new_run_each_time(tmp_path: Path) -> None:
+def test_the_one_agent_example_ends_a_new_run_each_time(
+    programs: Path, tmp_path: Path
+) -> None:
     """A name used before joins the old run, which takes no second event."""
     names = []
     for now in (1_800_000_000, 1_800_000_001):
-        agent, end = _run(tmp_path, _pasted("agent"), now=now)
+        agent, end = _run(programs, tmp_path, _pasted("agent"), now=now)
         assert agent["program"] == "claude"
         event = _event(end)
         assert (event.lane, event.run) == ("default", agent["run"])
@@ -143,13 +162,14 @@ def test_the_one_agent_example_ends_a_new_run_each_time(tmp_path: Path) -> None:
 
 
 def test_the_own_code_example_sends_steps_then_ends_a_new_run_each_time(
+    programs: Path,
     tmp_path: Path,
 ) -> None:
     """The batch is one the batch route takes, its steps fit the saved run and the
     event names its run. Two runs started in the same second stay apart."""
     names = []
     for _ in range(2):
-        first, end = _run(tmp_path, _pasted("own"))
+        first, end = _run(programs, tmp_path, _pasted("own"))
         route, content_type, body = _sent(first)
         assert (route, content_type) == ("batches", "application/json")
         batch = SessionBatch.model_validate_json(body)
@@ -163,21 +183,24 @@ def test_the_own_code_example_sends_steps_then_ends_a_new_run_each_time(
 
 
 def test_the_own_code_script_sends_no_event_after_a_refused_batch(
+    programs: Path,
     tmp_path: Path,
 ) -> None:
     """An event sent anyway would be for steps the app does not hold."""
-    calls = _run(tmp_path, _pasted("own"), refused="batches")
+    calls = _run(programs, tmp_path, _pasted("own"), refused="batches")
     assert [_sent(call)[0] for call in calls] == ["batches"]
 
 
-def test_no_block_both_starts_an_agent_and_sends_the_event(tmp_path: Path) -> None:
+def test_no_block_both_starts_an_agent_and_sends_the_event(
+    programs: Path, tmp_path: Path
+) -> None:
     """`se` sends in the background, so an event sent as soon as an agent exits can
     arrive before its last steps: the reader checks the run between the two."""
     agents_started = 0
     for block_id, block in _blocks().items():
         if block["type"] != "codeBlock":
             continue
-        calls = _run(tmp_path, _text(block["content"]))
+        calls = _run(programs, tmp_path, _text(block["content"]))
         started = [call for call in calls if call["program"] in _AGENTS]
         ended = [call for call in calls if call.get("url", "").endswith("/end")]
         assert not (started and ended), block_id
