@@ -24,6 +24,8 @@ NOW = datetime.now(UTC)
 OWNER = "owner"
 MINT = f"POST /app/installations/{INSTALLATION}/access_tokens"
 READ_TOKEN = recorded("installation_access_token")["token"]
+#: A read token that was asked to list pull requests too.
+PULLS_TOKEN = "ghs_pulls"
 
 
 class Store:
@@ -187,7 +189,9 @@ class GitHub:
                 wanted = httpx.Response(200, content=request.content).json()
                 self.permissions.append(wanted["permissions"])
                 pushes = wanted["permissions"].get("contents") == "write"
-                self.made.append("ghs_write" if pushes else READ_TOKEN)
+                lists = wanted["permissions"].get("pull_requests") == "read"
+                read = PULLS_TOKEN if lists else READ_TOKEN
+                self.made.append("ghs_write" if pushes else read)
                 return httpx.Response(
                     201, json={**response.json(), "token": self.made[-1]}
                 )

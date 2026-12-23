@@ -51,7 +51,9 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.github_app import (
     GithubApp,
     GithubFileMissing,
+    GithubInstallationGone,
     GithubPermissionsNotApproved,
+    GithubRepositoryUnavailable,
     OneCallApp,
     Repository,
 )
@@ -65,6 +67,9 @@ class RefinementJobMissing(LookupError):
 #: A job's access ends this long after its admission, if finish was never called: the
 #: life every job's gateway key already has.
 JOB_ACCESS = timedelta(days=VIRTUAL_KEY_DAYS)
+
+#: What a token is minted for: to read, to write, or to read and list pull requests.
+TokenAccess = Literal["read", "write", "pulls"]
 
 #: What the owner deleted while a round was being started, by the foreign key it broke.
 _GONE = {
@@ -529,8 +534,8 @@ async def workflow_read_token(
     workflow_id: UUID,
     caller_left: Callable[[], bool],
 ) -> RepositoryToken:
-    """A read token for a workflow's linked repository, with no job: the service uses it
-    to see the repository's visibility and whether the last round was merged."""
+    """A token with no job that reads a workflow's linked repository and lists its pull
+    requests: the service asks its visibility and whether the last round was merged."""
 
     async def look() -> _MadeFor:
         """The linked repository, while the workflow's owner is active."""
@@ -543,7 +548,7 @@ async def workflow_read_token(
         return _made_for(owner_id, source)
 
     return await _fresh_token(
-        session, github, f"workflow {workflow_id}", look, "read", caller_left
+        session, github, f"workflow {workflow_id}", look, "pulls", caller_left
     )
 
 
@@ -552,7 +557,7 @@ async def _fresh_token(
     github: GithubApp,
     asked_for: str,
     look: Callable[[], Awaitable[_MadeFor]],
-    access: Literal["read", "write"],
+    access: TokenAccess,
     caller_left: Callable[[], bool],
 ) -> RepositoryToken:
     """A new token made from what *look* finds, given out only when it finds the same
@@ -631,20 +636,34 @@ async def _reading(source: RepoSource, github: GithubApp) -> tuple[str, Reposito
         raise RefinementRefused(exc.status, str(exc)) from exc
 
 
+async def _pulls_token(source: RepoSource, github: GithubApp) -> str:
+    """A token that also lists *source*'s pull requests; `disconnected` when GitHub
+    no longer gives one for it."""
+    try:
+        return await github.pulls_token(source.installation_id, source.github_repo_id)
+    except (GithubInstallationGone, GithubRepositoryUnavailable) as exc:
+        raise RefinementRefused("disconnected", str(exc)) from exc
+
+
 async def _token(
-    source: RepoSource, github: GithubApp, access: Literal["read", "write"]
+    source: RepoSource, github: GithubApp, access: TokenAccess
 ) -> RepositoryToken:
     """A new token for *source*, minted for *access* and nothing more."""
-    if access == "read":
-        token, repository = await _reading(source, github)
-    else:
-        try:
+    try:
+        if access == "write":
             write, repository = await authorize_source_write(source, github)
-        except SourceUnavailable as exc:
-            raise RefinementRefused(exc.status, str(exc)) from exc
-        except GithubPermissionsNotApproved as exc:
-            raise RefinementRefused("permissions_not_approved", str(exc)) from exc
-        token = write.token
+            token = write.token
+        else:
+            token, repository = await _reading(source, github)
+            if access == "pulls":
+                # The plain token checked the owner's access and ends with this call.
+                # Review, shown invalid: the ticket asks for a named refusal without
+                # the permission, and ADR-0092 sets this order of the two tokens.
+                token = await _pulls_token(source, github)
+    except SourceUnavailable as exc:
+        raise RefinementRefused(exc.status, str(exc)) from exc
+    except GithubPermissionsNotApproved as exc:
+        raise RefinementRefused("permissions_not_approved", str(exc)) from exc
     return RepositoryToken(
         token=token,
         repository=repository.full_name,

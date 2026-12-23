@@ -224,7 +224,8 @@ async def workflow_token(
     caller_left: CallerLeft,
     response: Response,
 ) -> RepositoryToken:
-    """A read token for a workflow's linked repository, with no job running."""
+    """A read token for a workflow's linked repository that also lists its pull
+    requests, with no job running."""
     response.headers["Cache-Control"] = "no-store"
     try:
         return await workflow_read_token(session, github, workflow_id, caller_left)

@@ -327,6 +327,67 @@ async def test_a_refused_read_token_never_asks_about_write_permissions() -> None
     assert [request.method for request in seen] == ["POST"]
 
 
+async def test_a_pulls_token_reads_one_repository_and_its_pull_requests() -> None:
+    """Nothing it holds can write."""
+    seen: list[httpx.Request] = []
+    minted = (201, recorded("installation_access_token"))
+
+    await github({MINT: minted}, seen).pulls_token(INSTALLATION, 747019986)
+
+    assert [json.loads(request.content) for request in seen] == [
+        {
+            "repository_ids": [747019986],
+            "permissions": {
+                "contents": "read",
+                "metadata": "read",
+                "pull_requests": "read",
+            },
+        }
+    ]
+
+
+async def test_an_installation_without_pull_requests_says_where_to_look() -> None:
+    """The refusal names the permission the installation lacks."""
+    refused = (422, recorded("token_repository_not_accessible"))
+    lacking = (200, installed(pull_requests=None))
+
+    with pytest.raises(GithubPermissionsNotApproved) as caught:
+        await github({MINT: refused, HELD: lacking}, []).pulls_token(INSTALLATION, 1)
+
+    assert "davidbzyk" in str(caught.value)
+    assert "Pull requests: read" in str(caught.value)
+    assert "https://github.com/settings/installations/169715718" in str(caught.value)
+
+
+@pytest.mark.parametrize("held", ["read", "write"])
+async def test_a_pulls_token_refused_with_the_permission_held_is_unavailable(
+    held,
+) -> None:
+    """Holding write includes reading, so the 422 is about the repository."""
+    refused = (422, recorded("token_repository_not_accessible"))
+    app = github({MINT: refused, HELD: (200, installed(pull_requests=held))}, [])
+
+    with pytest.raises(GithubRepositoryUnavailable):
+        await app.pulls_token(INSTALLATION, 1)
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {MINT: (404, recorded("installation_not_found"))},
+        {
+            MINT: (422, recorded("token_repository_not_accessible")),
+            HELD: (404, recorded("installation_not_found")),
+        },
+    ],
+    ids=["before the token is asked for", "between the refusal and the look"],
+)
+async def test_a_pulls_token_for_a_removed_installation_reads_as_gone(answers) -> None:
+    """The App can be uninstalled after the plain read token was made."""
+    with pytest.raises(GithubInstallationGone):
+        await github(answers, []).pulls_token(INSTALLATION, 1)
+
+
 @pytest.mark.parametrize(
     ("permission", "allowed"),
     [("admin", True), ("write", True), ("read", False), ("none", False)],

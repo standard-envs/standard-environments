@@ -18,6 +18,7 @@ from refinement_store_support import (
     MINT,
     NOW,
     OWNER,
+    PULLS_TOKEN,
     READ_TOKEN,
     GitHub,
     Store,
@@ -448,6 +449,8 @@ async def test_a_job_admitted_to_read_never_gets_a_push_token(github, call):
     assert github.asked == []
     read = await call(path, {"access": "read"}, account=JOB, key=KEY)
     assert read.json()["token"] == READ_TOKEN
+    # Only the workflow's token lists pull requests; no job's does.
+    assert not any("pull_requests" in held for held in github.permissions)
 
 
 async def test_a_deleted_workflow_ends_push_tokens_and_unlinking_does_not(
@@ -679,7 +682,7 @@ MAY_ONLY_READ = (
         (JOB_TOKEN, READ, {PERMISSION: (404, {})}, 403, []),
         (JOB_TOKEN, WRITE, {}, 200, ["ghs_write"]),
         (JOB_TOKEN, WRITE, {PERMISSION: MAY_ONLY_READ}, 403, []),
-        (FLOW_TOKEN, None, {}, 200, [READ_TOKEN]),
+        (FLOW_TOKEN, None, {}, 200, [PULLS_TOKEN]),
     ],
 )
 async def test_only_the_token_given_out_stays_alive(
@@ -874,22 +877,20 @@ async def test_a_token_ends_with_the_owners_own_access(store, github, inactive, 
     assert _code(await call(path, {"access": "read"}, **ask)) == (409, "disconnected")
 
 
-async def test_unapproved_write_permissions_say_so(github, call):
-    """The owner has to approve them on GitHub, so the service gets the link."""
-    await call("/jobs", _asked())
+def _refuses_tokens_asking(github: GitHub, word: bytes) -> None:
+    """GitHub answers 422 to a token request that holds *word*, and mints the rest."""
     refused = {"message": "The permissions requested are not granted.", "status": "422"}
-    (held,) = recorded("user_installations")["installations"]
     app = github.app
 
     def refusing() -> Any:
-        """The App over a GitHub that mints read tokens and refuses write ones."""
+        """The App over that GitHub."""
         built = app()
         transport = built._client._transport
         answer = transport.handler
 
         def handler(request: httpx.Request) -> httpx.Response:
-            """GitHub's 422 for a token asked to write."""
-            if b'"write"' in request.content:
+            """The 422 for a token asked with *word*."""
+            if word in request.content:
                 return httpx.Response(422, json=refused)
             return answer(request)
 
@@ -897,6 +898,13 @@ async def test_unapproved_write_permissions_say_so(github, call):
         return built
 
     github.app = refusing
+
+
+async def test_unapproved_write_permissions_say_so(github, call):
+    """The owner has to approve them on GitHub, so the service gets the link."""
+    await call("/jobs", _asked())
+    (held,) = recorded("user_installations")["installations"]
+    _refuses_tokens_asking(github, b'"write"')
     github.changed[f"GET /app/installations/{INSTALLATION}"] = (
         200,
         {**held, "permissions": {"contents": "read", "metadata": "read"}},
@@ -949,10 +957,51 @@ async def test_a_linked_folder_is_part_of_the_answer(store, github, call, folder
 async def test_the_service_reads_a_linked_repository_with_no_job(github, call):
     """It checks visibility and the last round's merge; it never gets a write token."""
     answer = await call(f"/workflows/{WORKFLOW}/github-token")
-    assert answer.json()["token"] == READ_TOKEN
-    assert [held.get("contents") for held in github.permissions] == ["read"]
+    assert answer.json()["token"] == PULLS_TOKEN
+    # Access is checked on a plain read token; the one handed out lists pulls.
+    plain = {"contents": "read", "metadata": "read"}
+    assert github.permissions == [plain, plain | {"pull_requests": "read"}]
+    assert github.alive() == [PULLS_TOKEN]
     unlinked = await call(f"/workflows/{SECOND_WORKFLOW}/github-token")
     assert _code(unlinked) == (409, "no_repository")
+
+
+@pytest.mark.parametrize(
+    ("listing", "code"),
+    [({}, "permissions_not_approved"), ({"pull_requests": "read"}, "disconnected")],
+)
+async def test_a_refused_workflow_token_says_why(github, call, listing, code):
+    """GitHub answers one 422 for a permission the installation lacks and for a
+    repository out of its reach, so the installation's own permissions decide."""
+    (held,) = recorded("user_installations")["installations"]
+    _refuses_tokens_asking(github, b'"pull_requests"')
+    github.changed[f"GET /app/installations/{INSTALLATION}"] = (
+        200,
+        {**held, "permissions": {"contents": "read", "metadata": "read"} | listing},
+    )
+    answer = await call(FLOW_TOKEN)
+    assert _code(answer) == (409, code)
+    if code == "permissions_not_approved":
+        message = answer.json()["detail"]["message"]
+        assert "Pull requests: read" in message
+        assert message.endswith(f" at {held['html_url']}")
+    # The token that passed the access check was made, and ended.
+    assert github.made == [READ_TOKEN]
+    assert github.alive() == []
+
+
+async def test_an_app_removed_before_the_pulls_token_reads_as_disconnected(
+    github, call
+):
+    """The App can be uninstalled between the access check and the second token."""
+    _refuses_tokens_asking(github, b'"pull_requests"')
+    github.changed[f"GET /app/installations/{INSTALLATION}"] = (
+        404,
+        recorded("installation_not_found"),
+    )
+    assert _code(await call(FLOW_TOKEN)) == (409, "disconnected")
+    assert github.made == [READ_TOKEN]
+    assert github.alive() == []
 
 
 async def test_the_service_may_finish_a_dead_job_and_the_first_end_stands(store, call):
