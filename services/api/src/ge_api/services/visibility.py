@@ -101,7 +101,7 @@ def viewer_owns(trial: Trial, principal: Principal) -> bool:
 
 
 def run_group_evidence_allowed(
-    principal: Principal, group: Any = RunGroup
+    principal: QueryViewer, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:
     """Owner-only group metadata is visible only to its submitting principal."""
     return sa.or_(group.owner_only.is_(False), group.submitted_by == principal.user_id)
@@ -226,7 +226,7 @@ def trial_visible_to(
 
 
 def trial_visible_to_candidates(
-    principal: Principal, candidate_job_ids: CandidateJobIds
+    principal: QueryViewer, candidate_job_ids: CandidateJobIds
 ) -> sa.ColumnElement[bool]:
     """`trial_visible_to` anchored to *candidate_job_ids* via positive `EXISTS`, for
     enclosing `EXISTS` set checks where NULL-job FALSE matches UNKNOWN."""
@@ -237,7 +237,7 @@ def trial_visible_to_candidates(
     return sa.and_(_unpurged(), _trial_readable_with(principal, allowed, shared))
 
 
-def trial_plainly_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
+def trial_plainly_visible_to(principal: QueryViewer) -> sa.ColumnElement[bool]:
     """The part of `trial_visible_to` that builds no shared-run lineage; a trial it
     admits is visible, so a set check needs the lineage only for those it leaves."""
     if principal.is_admin:

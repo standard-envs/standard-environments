@@ -275,10 +275,43 @@ async def test_the_plain_check_runs_first_and_the_full_one_only_on_the_rest() ->
 
     assert got is False
     plain = _sql(session.scalars.await_args.args[0])
-    full = _sql(session.scalar.await_args.args[0])
+    statement, values = session.scalar.await_args.args
+    full = _sql(statement.params(values))
     assert "run_group_jobs" not in plain
     assert "run_group_jobs" in full
     assert f"unnest(ARRAY['{low}', '{high}'])" in full
+
+
+def _bound(statement: Any) -> list[Any]:
+    """Every value a statement carries itself, arrays flattened."""
+    values = statement.compile(dialect=postgresql.dialect()).params.values()
+    return [i for v in values for i in (v if isinstance(v, list) else [v])]
+
+
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+async def test_two_readers_of_one_kind_send_the_same_access_statements(
+    role: Role,
+) -> None:
+    """The kept statements carry no reader or trial; each call binds its own."""
+    sent: list[tuple[Any, Any]] = []
+    calls = []
+    for name in ("first-reader", "second-reader"):
+        trials = {uuid4(), uuid4()}
+        session = _session()
+        session.scalars.return_value = [min(trials)]
+        session.scalar.return_value = False
+        assert await observability.trial_set_readable(
+            session, Principal(user_id=name, role=role), frozenset(trials)
+        )
+        plain, full = session.scalars.await_args.args, session.scalar.await_args.args
+        assert plain[1] == {"viewer_id": name, "trial_ids": sorted(trials)}
+        assert full[1] == {"viewer_id": name, "trial_ids": [min(trials)]}
+        sent.append((plain[0], full[0]))
+        calls += [name, *trials]
+
+    assert sent[0][0] is sent[1][0] and sent[0][1] is sent[1][1]
+    for statement in sent[0]:
+        assert not set(calls) & set(_bound(statement))
 
 
 class RuleSession:
@@ -291,24 +324,23 @@ class RuleSession:
         self.asked: list[int] = []
         self.pending = False
 
-    def _ids(self, statement: Any) -> list[UUID]:
-        """The trial ids a statement binds: its largest array is the set it judges."""
-        params = statement.compile(dialect=postgresql.dialect()).params.values()
-        ids: list[UUID] = max((p for p in params if isinstance(p, list)), key=len)
+    def _ids(self, values: Any) -> list[UUID]:
+        """The trial ids a call binds, which are the set its statement judges."""
+        ids: list[UUID] = values["trial_ids"]
         self.asked.append(len(ids))
         return ids
 
-    async def scalars(self, statement: Any) -> list[UUID]:
+    async def scalars(self, _statement: Any, values: Any) -> list[UUID]:
         """What the plain statement leaves, then what the full one cannot read."""
         visible = self.read if self.pending else self.plain
-        found = [i for i in self._ids(statement) if i not in visible]
+        found = [i for i in self._ids(values) if i not in visible]
         self.pending = bool(found) and not self.pending
         return found
 
-    async def scalar(self, statement: Any) -> bool:
+    async def scalar(self, _statement: Any, values: Any) -> bool:
         """Whether the full statement finds one unreadable trial."""
         self.pending = False
-        return not self.read.issuperset(self._ids(statement))
+        return not self.read.issuperset(self._ids(values))
 
 
 SETS = {UUID(int=n): frozenset(uuid4() for _ in range(3)) for n in range(1, 9)}

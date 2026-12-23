@@ -227,7 +227,7 @@ def shared_group(
 
 
 def benchmark_evaluation_access(
-    principal: Principal, group: Any = RunGroup
+    principal: QueryViewer, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:
     """Read benchmark scores under existing owner/operator or current sharing access."""
     if principal.is_admin:

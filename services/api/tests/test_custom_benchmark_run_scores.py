@@ -1015,9 +1015,10 @@ async def test_certified_rounds_skip_history_and_keep_independent_flags(
     assert not session.executes
 
 
-def bound_values(statement: Any) -> list[Any]:
-    """The inputs to a statement without depending on parameter names or SQL text."""
-    return list(statement.compile().params.values())
+def bound_values(statement: Any, values: Any = None) -> list[Any]:
+    """The inputs to a statement, its own or a call's *values*, without depending on
+    parameter names or SQL text."""
+    return list({**statement.compile().params, **(values or {})}.values())
 
 
 @pytest.mark.parametrize("ids", [[], [None], [uuid4()]])
@@ -1045,7 +1046,7 @@ async def test_replaced_rounds_recheck_the_held_ids_in_both_readers(
         page.page_trial_ids = [late]
         return Result()
 
-    async def hit(statement: Any) -> bool | None:
+    async def hit(statement: Any, _values: Any = None) -> bool | None:
         """First the judge board, then graded and ungraded existence in each read."""
         if not checks:
             return None
@@ -1093,7 +1094,7 @@ async def test_visible_omissions_need_exact_group_and_lineage_checks(
     assert run in bound_values(session.execute.await_args.args[0])
     assert session.scalar.await_count == 3
     for call in session.scalar.await_args_list[1:]:
-        args = bound_values(call.args[0])
+        args = bound_values(*call.args)
         assert str(run) in args and [late] in args
 
 
@@ -1120,8 +1121,8 @@ async def test_public_candidates_share_one_exact_check(
     )
     assert result is matched
     session.scalar.assert_awaited_once()
-    query = session.scalar.await_args.args[0]
-    args = bound_values(query)
+    query, values = session.scalar.await_args.args
+    args = bound_values(query, values)
     assert [late] in args and [saved] in args
     assert (str(run) in args) is filtered
     assert viewer.user_id not in args
@@ -1132,6 +1133,53 @@ async def test_public_candidates_share_one_exact_check(
         if isinstance(node, sa.sql.elements.BooleanClauseList)
         and node.operator is sa.sql.operators.or_
     )
+
+
+@pytest.mark.parametrize("visibility", ["public", "private"])
+@pytest.mark.parametrize("filtered", [False, True])
+async def test_two_readers_send_the_same_exact_check_with_their_own_values(
+    visibility: str, filtered: bool
+) -> None:
+    """The kept check carries no reader, benchmark, run or trial; each call binds its
+    own, and a filtered read never shares the whole benchmark's check."""
+    sent: list[list[Any]] = []
+    named: set[Any] = set()
+    for name in ("first-reader", "second-reader"):
+        held, run, late, saved = (
+            benchmark(visibility=visibility),
+            *(uuid4() for _ in range(3)),
+        )
+        session: Any = RoundSession(
+            gets={(CustomBenchmark, held.benchmark_id): held},
+            executes=[[proof(omissions={str(run): [str(late)]})]],
+            scalars=[[late]],
+            scalar=[None, None],
+        )
+        session.scalar = AsyncMock(wraps=session.scalar)
+        assert not await rs._finished_trial_missing(
+            session,
+            rs.HeldRounds.capture(header(held, page_trial_ids=[saved])),
+            Principal(user_id=name, role=Role.CONTRIBUTOR),
+            run if filtered else None,
+            repeatable=True,
+        )
+        calls = [call.args for call in session.scalar.await_args_list]
+        for _, values in calls:
+            assert values["benchmark_id"] == held.benchmark_id
+            assert (values["candidate_ids"], values["held_ids"]) == ([late], [saved])
+            assert values.get("viewer_id") == (None if visibility == "public" else name)
+            assert values.get("round_pool") == (str(run) if filtered else None)
+        sent.append([statement for statement, _ in calls])
+        named |= {name, held.benchmark_id, run, str(run), late, saved}
+
+    assert len(sent[0]) == (1 if visibility == "public" else 2)
+    for first, second in zip(*sent, strict=True):
+        assert first is second
+        carried = first.compile().params
+        assert not named & {
+            i for v in carried.values() for i in (v if isinstance(v, list) else [v])
+        }
+        assert ("round_pool" in carried) is filtered
 
 
 @pytest.mark.parametrize("state", ["archived", "deleting", "malformed", "pause"])
@@ -1169,7 +1217,7 @@ async def test_public_candidate_shortcut_requires_live_repeatable_proof(
             if getattr(node, "table", None) is TrialOutcome.__table__
             and node.key in outcomes
         } == {expected}
-        assert ([late] in bound_values(call.args[0])) is (
+        assert ([late] in bound_values(*call.args)) is (
             state in {"archived", "deleting"}
         )
 
@@ -1201,7 +1249,7 @@ async def test_uncertain_pause_checks_unrestricted_in_its_writing_session(
     assert not session.executes
     assert session.scalar.await_count == 2
     for call in session.scalar.await_args_list:
-        args = bound_values(call.args[0])
+        args = bound_values(*call.args)
         assert [saved] in args and [late] not in args and [run] not in args
 
 

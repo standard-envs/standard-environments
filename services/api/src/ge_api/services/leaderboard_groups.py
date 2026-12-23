@@ -81,6 +81,7 @@ from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.run_visibility import pinned_version_of
 from ge_api.services.score_state import scores_state
 from ge_api.services.task_access import (
+    QueryViewer,
     is_live_public,
     public_benchmark,
     public_task,
@@ -123,7 +124,7 @@ def saved_groups(stored: list[dict[str, Any]]) -> list[LeaderboardComparisonGrou
     )
 
 
-def is_public_benchmark(benchmark_id: UUID) -> sa.Exists:
+def is_public_benchmark(benchmark_id: UUID | sa.BindParameter[UUID]) -> sa.Exists:
     """Whether *benchmark_id* is live and published (`public_benchmark`)."""
     return (
         sa.exists()
@@ -133,7 +134,7 @@ def is_public_benchmark(benchmark_id: UUID) -> sa.Exists:
 
 
 def counted_private_group(
-    principal: Principal, group: Any = RunGroup
+    principal: QueryViewer, group: Any = RunGroup
 ) -> tuple[sa.ColumnElement[bool], ...]:
     """A group of a benchmark not live published that *principal*'s leaderboard counts:
     their own, or one a grant or organization opens, never another's owner-only one."""
@@ -243,7 +244,10 @@ def reader_group_scope(benchmark_id: UUID) -> RoundScope:
 
 
 def _group_round_scope(
-    benchmark_id: UUID, principal: Principal | None, *, granted: bool = False
+    benchmark_id: UUID | sa.BindParameter[UUID],
+    principal: QueryViewer | None,
+    *,
+    granted: bool = False,
 ) -> RoundScope:
     """Select the benchmark's slots and roots under the chosen audience's access; a
     *granted* audience also opens groups through the benchmark's grant."""
