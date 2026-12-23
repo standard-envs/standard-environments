@@ -69386,7 +69386,7 @@
     },
     "/workflows/{workflow_id}/runs/{run_id}/files/{path}": {
       "get": {
-        "description": "Stream the manifest or an ATIF file it names to an authorized reader.",
+        "description": "Stream run.json or an ATIF file in the run's folder to an authorized reader.",
         "operationId": "downloadWorkflowRunFile",
         "parameters": [
           {

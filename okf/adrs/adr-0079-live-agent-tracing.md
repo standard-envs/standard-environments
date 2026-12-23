@@ -190,9 +190,10 @@ and trace-to-skill without slowing the single-process API.
        rewrite only changed sessions' `atif/` files plus `run.json` under version checks
        without a second upload or migration. Raw masked logs and checksums are deferred to
        a separate ticket.
-     - `GET /workflows/{workflow_id}/runs/{run_id}/files/{path}` serves the saved manifest
-       and its named ATIF files under the existing workflow read rule. `se workflow pull`
-       verifies their recorded hashes before publishing the lane and run folder locally.
+     - `GET /workflows/{workflow_id}/runs/{run_id}/files/{path}` streams `run.json`
+       or an ATIF file in the run's folder under the existing workflow read rule.
+       `se workflow pull` reads the file names and hashes from `run.json` and verifies
+       each file before publishing the lane and run folder locally.
      - If the workflow disappears during a write, `add_batch` tries to delete the
        batch, queues a fresh cleanup if that fails and returns 403.
    - Live batches skip the prepaid credit check; session-end uploads (`se traces push`

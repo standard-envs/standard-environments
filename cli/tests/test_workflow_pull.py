@@ -195,7 +195,10 @@ def test_pull_refreshes_manifest_once(
     assert len(calls) == 4
 
 
-@pytest.mark.parametrize("failures", [("missing", "mismatch"), ("mismatch", "missing")])
+@pytest.mark.parametrize(
+    "failures",
+    [("missing", "mismatch"), ("mismatch", "missing"), ("mismatch", "mismatch")],
+)
 def test_pull_stops_after_one_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: tuple[str, str]
 ) -> None:
@@ -220,6 +223,24 @@ def test_pull_stops_after_one_restart(
         pull_run(URL, "made-up-key", tmp_path)
     assert reads == 2
     assert not (tmp_path / "review/2026-12-22-120000-12345678").exists()
+
+
+def test_pull_rejects_malformed_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A truncated manifest cannot publish a run or trigger file downloads."""
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Serve a manifest missing its final brace."""
+        calls.append(request.url.path)
+        return httpx.Response(200, content=_manifest(b"safe")[:-1])
+
+    _client(monkeypatch, respond)
+    with pytest.raises(_push.PushRefused, match="invalid saved run manifest"):
+        pull_run(URL, "made-up-key", tmp_path)
+    assert calls == ["/workflows/one/runs/two/files/run.json"]
+    assert not list(tmp_path.iterdir())
 
 
 def test_pull_rejects_unsafe_paths_and_existing_destination(

@@ -33,3 +33,17 @@
   status: unknown
   method: "Dependency-only: Searched these notes for the new download route and its OpenAPI, router and resolver identifiers; none matched. Other note text was not re-read."
   details: "OpenAPI adds the saved-workflow file download route; these dependency-only notes do not describe that route."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-23T00:56:27.251842Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved-run download sections against download_workflow_run_file, resolve_saved_run and the CLI manifest, download and publication code. Other sections were outside this check."
+  details: "The API streams the requested object in the authorized run folder. The CLI selects files from the manifest and verifies their hashes."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-23T00:56:27.251842Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved-run download sections against download_workflow_run_file, resolve_saved_run and the CLI manifest, download and publication code. Other sections were outside this check."
+  details: "The API streams the requested object in the authorized run folder. The CLI selects files from the manifest and verifies their hashes."

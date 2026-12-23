@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import io
 import json
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,69 +29,124 @@ WORKFLOW = UUID(int=1)
 RUN = UUID(int=2)
 PREFIX = f"users/owner/workflows/{WORKFLOW}/review/2026-12-22-run/"
 ATIF = "atif/codex/session.json"
+ATIF_BYTES = b'{"session_id":"session","steps":[{"step_id":1}]}'
 MANIFEST = json.dumps(
-    {"seats": [{"sessions": [{"atif": ATIF, "sha256": "a" * 64}]}]}
+    {
+        "lane": "review",
+        "folder": "2026-12-22-run",
+        "seats": [
+            {
+                "cli": "codex",
+                "sessions": [
+                    {
+                        "id": "session",
+                        "atif": ATIF,
+                        "sha256": hashlib.sha256(ATIF_BYTES).hexdigest(),
+                        "batches": 1,
+                        "steps": 1,
+                    }
+                ],
+            }
+        ],
+    }
 ).encode()
 
 
+class Reader(io.BytesIO):
+    """Reject unbounded reads and reads on the event loop."""
+
+    def __init__(self, data: bytes, loop_thread: int) -> None:
+        """Remember which thread serves requests."""
+        super().__init__(data)
+        self.loop_thread = loop_thread
+
+    def read(self, size: int | None = -1) -> bytes:
+        """Serve a sized read from a worker thread."""
+        assert threading.get_ident() != self.loop_thread
+        assert size is not None and size > 0
+        return super().read(size)
+
+
 class Store:
-    """Record named-object access while serving made-up run data."""
+    """Record object reads while serving files from a single run."""
 
-    def __init__(self) -> None:
-        """Start with a saved manifest and a single file."""
+    def __init__(self, files: dict[str, bytes]) -> None:
+        """Expose only the supplied objects under the authorized prefix."""
+        self.files = files
+        self.loop_thread = threading.get_ident()
         self.opened: list[str] = []
-        self.saved = True
+        self.handles: list[Reader] = []
+        self.read = AsyncMock(side_effect=self._bytes)
 
-    async def read(self, name: str) -> bytes:
-        """Return the manifest or report that this run is not saved."""
-        assert name == PREFIX + "run.json"
-        if not self.saved:
+    def _bytes(self, name: str) -> bytes:
+        """Serve the same object to either storage method."""
+        if name not in self.files:
             raise NamedObjectMissing(name)
-        return MANIFEST
+        return self.files[name]
 
-    def open_read(self, name: str) -> io.BytesIO:
-        """Record the requested file and return its bytes."""
+    def open_read(self, name: str) -> Reader:
+        """Open a stream off the event loop or report the missing file."""
+        assert threading.get_ident() != self.loop_thread
         self.opened.append(name)
-        return io.BytesIO(b"saved ATIF")
+        handle = Reader(self._bytes(name), self.loop_thread)
+        self.handles.append(handle)
+        return handle
 
 
 @pytest.mark.asyncio
-async def test_only_manifest_named_files_are_streamed(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("path", "data"),
+    [
+        ("run.json", MANIFEST),
+        ("run.json", MANIFEST[:-1]),
+        (ATIF, ATIF_BYTES),
+        ("atif/codex/other.json", ATIF_BYTES),
+    ],
+    ids=["manifest", "malformed", "atif", "previous-atif"],
+)
+async def test_streams_only_requested_object(
+    monkeypatch: pytest.MonkeyPatch, path: str, data: bytes
 ) -> None:
-    """A readable run streams named files and never opens another object."""
+    """Stream one object even for an ATIF omitted from the latest save."""
     run = ResolvedSavedRun("owner", "review", "2026-12-22-run", datetime.now(UTC))
     monkeypatch.setattr(
         workflows.trace_reads, "resolve_saved_run", AsyncMock(return_value=run)
     )
     session = SimpleNamespace(commit=AsyncMock(), close=AsyncMock())
-    store = Store()
+    store = Store({PREFIX + "run.json": MANIFEST, PREFIX + path: data})
     response = await workflows.download_workflow_run_file(
-        WORKFLOW, RUN, ATIF, object(), session, store
+        WORKFLOW, RUN, path, object(), session, store
     )
-    assert b"".join([chunk async for chunk in response.body_iterator]) == b"saved ATIF"
-    assert store.opened == [PREFIX + ATIF]
+    assert b"".join([chunk async for chunk in response.body_iterator]) == data
+    store.read.assert_not_called()
+    assert store.opened == [PREFIX + path]
+    assert store.handles[0].closed
     session.close.assert_awaited_once()
     assert response.headers["cache-control"] == "private, no-store"
 
-    manifest = await workflows.download_workflow_run_file(
-        WORKFLOW, RUN, "run.json", object(), session, store
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    ["atif/../live/secret", "atif/../secret", "live/id/batches/1.jsonl", "other.json"],
+)
+async def test_rejects_paths_outside_saved_files(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Other run objects and traversal attempts never reach storage."""
+    run = ResolvedSavedRun("owner", "review", "2026-12-22-run", datetime.now(UTC))
+    monkeypatch.setattr(
+        workflows.trace_reads, "resolve_saved_run", AsyncMock(return_value=run)
     )
-    assert b"".join([chunk async for chunk in manifest.body_iterator]) == MANIFEST
-
+    session = SimpleNamespace(commit=AsyncMock(), close=AsyncMock())
+    store = Store({})
     with pytest.raises(HTTPException) as error:
         await workflows.download_workflow_run_file(
-            WORKFLOW, RUN, "atif/codex/other.json", object(), session, store
+            WORKFLOW, RUN, path, object(), session, store
         )
     assert error.value.status_code == 404
-    assert store.opened == [PREFIX + ATIF]
-
-    with pytest.raises(HTTPException) as error:
-        await workflows.download_workflow_run_file(
-            WORKFLOW, RUN, "atif/../live/secret", object(), session, store
-        )
-    assert error.value.status_code == 404
-    assert store.opened == [PREFIX + ATIF]
+    store.read.assert_not_called()
+    assert store.opened == []
 
 
 @pytest.mark.asyncio
@@ -99,7 +155,7 @@ async def test_run_access_and_save_states(monkeypatch: pytest.MonkeyPatch) -> No
     resolver = AsyncMock(side_effect=TraceNotFound)
     monkeypatch.setattr(workflows.trace_reads, "resolve_saved_run", resolver)
     session = SimpleNamespace(commit=AsyncMock(), close=AsyncMock())
-    store = Store()
+    store = Store({})
     with pytest.raises(HTTPException) as error:
         await workflows.download_workflow_run_file(
             WORKFLOW, RUN, "run.json", object(), session, store
@@ -116,13 +172,21 @@ async def test_run_access_and_save_states(monkeypatch: pytest.MonkeyPatch) -> No
     resolver.return_value = ResolvedSavedRun(
         "owner", "review", "2026-12-22-run", datetime.now(UTC)
     )
-    store.saved = False
+    assert store.opened == []
+    store.read.assert_not_called()
     with pytest.raises(HTTPException) as error:
         await workflows.download_workflow_run_file(
             WORKFLOW, RUN, "run.json", object(), session, store
         )
     assert error.value.status_code == 409
     assert error.value.detail == "run not saved"
+    with pytest.raises(HTTPException) as error:
+        await workflows.download_workflow_run_file(
+            WORKFLOW, RUN, ATIF, object(), session, store
+        )
+    assert error.value.status_code == 404
+    assert store.opened == [PREFIX + "run.json", PREFIX + ATIF]
+    store.read.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -173,30 +237,8 @@ def test_http_route_keeps_encoded_session_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     """The pull and real route preserve a dot, space and percent in a session ID."""
-    manifest = json.dumps(
-        {
-            "lane": "review",
-            "folder": "2026-12-22-run",
-            "seats": [
-                {
-                    "sessions": [
-                        {
-                            "atif": name,
-                            "sha256": hashlib.sha256(b"saved ATIF").hexdigest(),
-                        }
-                    ]
-                }
-            ],
-        }
-    ).encode()
-    store = Store()
-
-    async def read_manifest(path: str) -> bytes:
-        """Return the manifest written with the encoded filename."""
-        assert path == PREFIX + "run.json"
-        return manifest
-
-    store.read = read_manifest
+    manifest = MANIFEST.replace(ATIF.encode(), name.encode())
+    store = Store({PREFIX + "run.json": manifest, PREFIX + name: ATIF_BYTES})
     monkeypatch.setattr(
         workflows.trace_reads,
         "resolve_saved_run",
@@ -245,5 +287,6 @@ def test_http_route_keeps_encoded_session_name(
         "made-up-key",
         tmp_path,
     )
-    assert (target / name).read_bytes() == b"saved ATIF"
-    assert store.opened == [PREFIX + name]
+    assert (target / name).read_bytes() == ATIF_BYTES
+    assert store.opened == [PREFIX + "run.json", PREFIX + name]
+    store.read.assert_not_called()

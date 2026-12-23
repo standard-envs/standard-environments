@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 import logging
 from collections.abc import AsyncIterator, Iterator
 from pathlib import PurePosixPath
-from typing import IO, Annotated, Any, cast
+from typing import Annotated, Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -363,19 +362,6 @@ async def get_workflow_run(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
 
 
-def _saved_atif_names(manifest: object) -> set[str]:
-    """Return the ATIF paths explicitly named by a saved run manifest."""
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("seats"), list):
-        return set()
-    return {
-        entry["atif"]
-        for seat in manifest["seats"]
-        if isinstance(seat, dict) and isinstance(seat.get("sessions"), list)
-        for entry in seat["sessions"]
-        if isinstance(entry, dict) and isinstance(entry.get("atif"), str)
-    }
-
-
 def _saved_file_path(path: str) -> bool:
     """Accept the manifest or one canonical ATIF path within this run."""
     if path == "run.json":
@@ -404,7 +390,7 @@ async def download_workflow_run_file(
     session: DbSession,
     store: WorkflowTraceStore,
 ) -> StreamingResponse:
-    """Stream the manifest or an ATIF file it names to an authorized reader."""
+    """Stream run.json or an ATIF file in the run's folder to an authorized reader."""
     try:
         run = await trace_reads.resolve_saved_run(
             session, principal, workflow_id, run_id
@@ -419,26 +405,12 @@ async def download_workflow_run_file(
     await session.commit()
     await session.close()
     try:
-        raw = await store.read(prefix + "run.json")
+        handle = await asyncio.to_thread(
+            cast(WorkflowSaveStore, store).open_read, prefix + path
+        )
     except NamedObjectMissing as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, "run not saved") from exc
-    try:
-        manifest = json.loads(raw)
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, "saved run is invalid"
-        ) from exc
-    if path != "run.json" and path not in _saved_atif_names(manifest):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")
-    try:
-        handle: IO[bytes]
         if path == "run.json":
-            handle = io.BytesIO(raw)
-        else:
-            handle = await asyncio.to_thread(
-                cast(WorkflowSaveStore, store).open_read, prefix + path
-            )
-    except NamedObjectMissing as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, "run not saved") from exc
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file") from exc
 
     def chunks() -> Iterator[bytes]:
