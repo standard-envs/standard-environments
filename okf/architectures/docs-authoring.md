@@ -340,6 +340,10 @@ retained trajectory shows No steps recorded, and that `empty_if_unavailable=true
 empty 204 instead of a 404 for the combined, root or step trajectory of a trial the caller may read, while other files,
 a purged run, an unreadable trial and server errors answer as before (`prepared-display-reads.md`);
 `test_docs_seed_content.py` checks the option, the step path and those unchanged answers.
+Since STA-1077 the trial guide's section table has a Team row. Two paragraphs explain that table:
+`read-a-trial-team-seats` says when it shows and what each seat state means, and
+`read-a-trial-team-seat-figures` says how each column is filled. `test_docs_seed_content.py` holds
+the states to those of `TrialTeamMemberRead`.
 Since 2026-12-18 the Runs guide's `runs-not-on-leaderboard` section is titled What reaches the leaderboard: it lists
 the check behind each reason a trial can be left off, says pages show no notice and models show by their own name,
 and the trial guide's `read-a-trial-not-on-leaderboard-p` paragraph about the removed notice is gone.

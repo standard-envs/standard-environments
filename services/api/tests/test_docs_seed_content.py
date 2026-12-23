@@ -10,7 +10,11 @@ from typing import get_args
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.routers.runs import run_filters
-from ge_api.schemas import ImportedRunLabel, JobSubmitRequest
+from ge_api.schemas import (
+    ImportedRunLabel,
+    JobSubmitRequest,
+    TrialTeamMemberRead,
+)
 from ge_api.services.docs_content import walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.jobs import NO_STORED_ARCHIVE_REFUSAL
@@ -1299,6 +1303,13 @@ def test_trial_guide_says_when_each_imported_trial_fact_shows():
     assert "A list that fails to load marks no seat" in text
     assert "the list is empty, every recorded seat reads trace missing" in text
     assert "an import that recorded no seats shows only the files it has" in text
+
+
+def test_trial_guide_explains_every_team_seat_state():
+    """The guide explains each state the API can send for a seat, and no other."""
+    text = _inline(_block("read-a-trial", "read-a-trial-team-seats")["content"])
+    states = get_args(TrialTeamMemberRead.model_fields["lifecycle_status"].annotation)
+    assert set(re.findall(r"(\w+): ", text)) == set(states)
 
 
 def test_cli_proxy_guides_separate_agent_judge_and_backend_keys():

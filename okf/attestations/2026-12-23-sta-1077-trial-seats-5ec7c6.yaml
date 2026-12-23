@@ -1,0 +1,49 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1077-trial-seats"
+  at: "2026-12-23T13:54:49.761186Z"
+  kind: reread
+  status: pass
+  method: "Read the trial-page paragraphs (lines 120-168) against trial-review.tsx, trial-team-members.tsx, retained-metrics.ts, trial_projection.py 352-363, visibility.py viewer_owns, team_evidence.py 164-423, results.py 3421-3440 and task_history.py 235-282. The rest of the note was not re-read."
+  details: "New Team table paragraph: when it shows, who gets startup_error, Messages received, partial and unknown cost, and what an import lacks."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1077-trial-seats"
+  at: "2026-12-23T13:54:53.232907Z"
+  kind: reread
+  status: pass
+  method: "Read lines 95-121 against trial_projection.py 352-363, results.py 3421-3440 and trial-team-members.tsx. The rest of the ADR was not re-read."
+  details: "The trial page lists each stored seat; it shows none while the trial runs."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1077-trial-seats"
+  at: "2026-12-23T13:54:57.018850Z"
+  kind: reread
+  status: pass
+  method: "Read lines 334-352 against read-a-trial.json and test_docs_seed_content.py. The rest of the note was not re-read."
+  details: "New sentences on the trial guide's Team row and its two paragraphs."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1077-trial-seats"
+  at: "2026-12-23T13:55:00.821517Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for team_members, read-a-trial, llms.txt, client.ts, trialWireSchema, trial page and TrialDetail, and read the paragraphs around the matches; none describes a trial's seats. The rest of each body was not read."
+  details: "llms.txt gains one sentence on a team trial's seats; client.ts reads the trial's team_members. No text change."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1077-trial-seats"
+  at: "2026-12-23T13:55:00.821517Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for team_members, read-a-trial, llms.txt, client.ts, trialWireSchema, trial page and TrialDetail, and read the paragraphs around the matches; none describes a trial's seats. The rest of each body was not read."
+  details: "llms.txt gains one sentence on a team trial's seats; client.ts reads the trial's team_members. No text change."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-1077-trial-seats"
+  at: "2026-12-23T13:55:00.821517Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for team_members, read-a-trial, llms.txt, client.ts, trialWireSchema, trial page and TrialDetail, and read the paragraphs around the matches; none describes a trial's seats. The rest of each body was not read."
+  details: "llms.txt gains one sentence on a team trial's seats; client.ts reads the trial's team_members. No text change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1077-trial-seats"
+  at: "2026-12-23T13:55:00.821517Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for team_members, read-a-trial, llms.txt, client.ts, trialWireSchema, trial page and TrialDetail, and read the paragraphs around the matches; none describes a trial's seats. The rest of each body was not read."
+  details: "llms.txt gains one sentence on a team trial's seats; client.ts reads the trial's team_members. No text change."

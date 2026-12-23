@@ -145,6 +145,16 @@ read counts as an empty list, so every roster seat reads "trace missing"; any ot
 marks none, and an import with no roster adds no such rows. `imported` is null for a hosted
 trial and for a viewer who fails `viewer_owns`, another admin included, because the importer
 stores every import `owner_only`.
+A `team-harness` trial also has a Team table above Traces (`TrialTeamMembers`), one row per
+stored `TrialDetail.team_members` seat, on every lane and for every reader of the trial. The
+table is absent when that list is empty: before the trial's results are stored, for an imported
+regrade, and for stored results that name no seats. `lifecycle_status` shows as the API sends it.
+The API sends `startup_error` only to a viewer who passes `viewer_owns`. `assignment_count` is
+headed "Messages received", because team-harness reports no count of assignments and ingest counts
+the direct messages addressed to the seat. `seatCostLabel` marks a cost with unpriced calls
+`recorded · partial`, and shows a dash when the priced part is zero or unknown. Any other null
+value also shows a dash. A seat of an import has no messages, tokens or cost, because ingest reads
+it from `result.json` alone.
 When a workbench source job becomes terminal, its existing refresh also invalidates
 that viewer's detail so cached partial grading metadata cannot survive the refresh.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately
