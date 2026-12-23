@@ -41,6 +41,8 @@ class RefinementRound(Base):
     full_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The folder inside the repository; empty for all of it.
     folder: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The lane whose settings its jobs run with; empty for one without a lane.
+    lane: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="")
     #: The default branch's newest commit when the round's first job was admitted.
     commit_sha: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()
@@ -74,3 +76,33 @@ class RefinementJob(Base):
     key_sha256: Mapped[str] = mapped_column(sa.Text, nullable=False)
     admitted_at: Mapped[datetime] = created_at()
     ended_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+
+class RefinementJobRole(Base):
+    """What one role of a job runs, chosen when the job is admitted; a saved API key has
+    a `plugin_run_gateway_routes` row too, by the job's id and `refinement/<role>`."""
+
+    __tablename__ = "refinement_job_roles"
+    __table_args__ = (
+        sa.Index("ix_refinement_job_roles_credential_id", "credential_id"),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("refinement_jobs.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    role: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    cli: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The model as the service asked for it, and the name the CLI calls it by.
+    model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    cli_model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    credential_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    #: The saved sign-in this role was last handed, while a renewal of it may come back;
+    #: null for an API key, for a sign-in the app cannot renew, and once one came back.
+    secret_ref: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = created_at()

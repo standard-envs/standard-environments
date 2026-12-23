@@ -61,11 +61,17 @@ DEFAULT_ROLE = "default"
 #: A job's grader, when its judge spends a saved API key on the gateway.
 JUDGE_ROLE = "judge"
 SEAT_ROLE_PREFIX = "seat/"
+REFINEMENT_ROLE_PREFIX = "refinement/"
 
 
 def seat_role(seat_name: str) -> str:
     """Name a job seat outside the slash-free plugin role namespace."""
     return f"{SEAT_ROLE_PREFIX}{seat_name}"
+
+
+def refinement_role(role: str) -> str:
+    """Name a refinement job's role outside the slash-free plugin role namespace."""
+    return f"{REFINEMENT_ROLE_PREFIX}{role}"
 
 
 def seat_model_alias(route_id: UUID) -> str:

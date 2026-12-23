@@ -58,7 +58,7 @@ class ActivationDeps(Protocol):
 @dataclass(frozen=True)
 class GatewayActivation:
     """What minting a key on a frozen route needs, for a caller that is not a plugin
-    run: a job launch whose grader spends a saved API key."""
+    run: a job's grader on a saved API key, or a refinement job's role."""
 
     gateway: GatewayRouteLifecycle | None
     byok_enabled: bool
@@ -103,7 +103,7 @@ def _check_seat_route(
             "the seat's gateway route no longer matches its binding"
         )
     if (route.token_id is not None or route.minted_at is not None) and (
-        route.token_id is None or not _key_is_live(route)
+        route.token_id is None or not key_is_live(route)
     ):
         raise PluginRunUnavailable("the seat's recorded gateway key is not live")
 
@@ -169,16 +169,17 @@ async def activate_gateway(
     *,
     payer: str,
     seat: SeatActivation | None = None,
+    lifetime: timedelta | None = None,
 ) -> GatewayRuntime:
-    """Adopt a live seat key or mint a model-scoped key. A plugin, chat or judge
-    activation replaces its previous key."""
+    """Adopt a live seat key or mint a model-scoped key, for *lifetime* when it must end
+    sooner than any other. A plugin, chat or judge activation replaces its last key."""
     lifecycle = deps.gateway
     if lifecycle is None:
         raise PluginRunUnavailable("the run's gateway is not reachable from here")
     if route.gateway_id != lifecycle.gateway_id:
         if seat is not None:
             raise PluginRunUnavailable("the seat was frozen on another gateway")
-        if _key_is_live(route):
+        if key_is_live(route):
             raise PluginRunUnavailable("the run's key is still live on another gateway")
         # No live key holds the route to its old gateway (a cutover since it was
         # frozen, or its last key lapsed), so its next key is minted on this one.
@@ -222,6 +223,7 @@ async def activate_gateway(
             user_id=payer,
             model=route.cli_model,
             deployment_alias=route.deployment_alias,
+            lifetime=lifetime,
         )
     )
     if seat is not None:
@@ -283,7 +285,7 @@ def plugin_gateway_route(route: PluginRunGatewayRoute) -> GatewayRoute:
     )
 
 
-def _key_is_live(route: PluginRunGatewayRoute) -> bool:
+def key_is_live(route: PluginRunGatewayRoute) -> bool:
     """Whether the route's last minted key is unreleased and inside its lifetime."""
     return (
         route.minted_at is not None

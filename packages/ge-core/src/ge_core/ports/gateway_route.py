@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from math import isfinite
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
@@ -199,6 +200,8 @@ class GatewayRouteRequest:
     deployment_alias: str | None = None
     #: Extra model aliases allowed on the minted key (e.g. team short_model -> model).
     aliases: Mapping[str, str] = field(default_factory=dict)
+    #: How long the key works; None for the gateway's usual life of a job's key.
+    lifetime: timedelta | None = None
 
     def __post_init__(self) -> None:
         """Validate non-empty route fields and normalize optional model aliases."""

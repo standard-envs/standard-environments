@@ -6,7 +6,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import JobGatewayRoute, JobSubmission, PluginRunGatewayRoute
 from ge_core.ports.runner import RunStatus
-from ge_core.run_plugins import JUDGE_ROLE, SEAT_ROLE_PREFIX
+from ge_core.run_plugins import JUDGE_ROLE, REFINEMENT_ROLE_PREFIX, SEAT_ROLE_PREFIX
 
 # A running job keeps its key: an entry gone under a live key falls through
 # to the operator's key.
@@ -28,6 +28,15 @@ def open_job_role_route() -> sa.ColumnElement[bool]:
     """A job's judge or seat route not yet marked ended."""
     return sa.and_(
         job_owned_role(),
+        PluginRunGatewayRoute.ended_at.is_(None),
+        PluginRunGatewayRoute.released_at.is_(None),
+    )
+
+
+def open_refinement_route() -> sa.ColumnElement[bool]:
+    """A refinement job's key not yet marked ended."""
+    return sa.and_(
+        PluginRunGatewayRoute.role.startswith(REFINEMENT_ROLE_PREFIX),
         PluginRunGatewayRoute.ended_at.is_(None),
         PluginRunGatewayRoute.released_at.is_(None),
     )
