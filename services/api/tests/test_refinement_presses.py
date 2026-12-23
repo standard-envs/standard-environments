@@ -179,15 +179,16 @@ async def test_an_api_key_of_the_owner_presses_nothing(
     assert (answer.status_code, world.calls, world.store.log) == (403, [], [])
 
 
-async def test_every_route_that_writes_refuses_an_api_key(world: Presses) -> None:
-    """Break: a later button's route added without the helper that refuses a key."""
-    writes = [
+async def test_every_button_refuses_an_api_key(world: Presses) -> None:
+    """Break: a later button's route added without the helper that refuses a key. A
+    button is a POST; a credential choice is a PUT the app keeps itself (ADR-0092)."""
+    buttons = [
         route.path
         for route in refinement.router.routes
-        if isinstance(route, APIRoute) and route.methods - {"GET", "HEAD"}
+        if isinstance(route, APIRoute) and "POST" in route.methods
     ]
-    assert writes
-    for path in writes:
+    assert buttons
+    for path in buttons:
         at = re.sub(r"\{[^}]+\}", str(WORKFLOW), path)
         answer = await world.press(OWNER, at, {}, Authorization="Bearer se_a.key")
         assert (path, answer.status_code) == (path, 403)
