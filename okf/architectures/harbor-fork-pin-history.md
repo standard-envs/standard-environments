@@ -8,7 +8,7 @@ tags:
   - harbor
   - pin
   - history
-timestamp: "2026-12-23T04:02:00Z"
+timestamp: "2026-12-23T04:31:25Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -1176,9 +1176,10 @@ changes only the `harbor` and `harbor-rewardkit` revisions.
   none.
 - GE needs no code change: `collection_failed` parses rows with Harbor's own model, the split-lane
   comparison is by digest, and human review reads only the row fields it names.
-- Local Docker oracle and regrade on this repo's locked install, with a git checkout that tracks
-  three links: the verifier's `git diff` shows three deleted files on `5dc6e129` and none on this pin.
-  The two benchmark references read 1.0 on fork commit `49fab1e1`, which lacks only a later fix to
+- Local Docker on this repo's locked install, with a git checkout that tracks symlinks: on this pin
+  the oracle and the regrade both read 1.0 and the verifier's `git diff` is clean. On `5dc6e129` the
+  oracle failed (`RewardFileNotFoundError`), its `git diff` shows three deleted links, and no regrade
+  ran. The two benchmark references read 1.0 on fork commit `49fab1e1`, which lacks only a later fix to
   the cleanup after a disk fault.
 - Still without links: the agent's mounted `/logs/artifacts` on a Docker run, uncounted, and any
   trial recorded on an older pin, whose regrade logs `links unknown`.

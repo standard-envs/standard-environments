@@ -3,7 +3,7 @@
   at: "2026-12-23T03:57:02.159459Z"
   kind: reread
   status: pass
-  method: "Read the new 2026-12-23 section against the installed Harbor at a97c9a32 (MAX_STEPS and MAX_LINK_BYTES), MAX_INGEST_JSON_BYTES, collection_failed in regrade_policy.py, the uv.lock diff and the output of the local Docker oracle and regrade on both pins. The earlier sections were not re-read."
+  method: "Read the new 2026-12-23 section against the installed Harbor at a97c9a32 (MAX_STEPS and MAX_LINK_BYTES), MAX_INGEST_JSON_BYTES, collection_failed in regrade_policy.py, the uv.lock diff and the local Docker output: oracle and regrade on the new pin, and on the old pin an oracle that failed, after which no regrade ran. The earlier sections were not re-read."
   details: "New section for harbor-patches#148."
 - note: "okf/architectures/harbor-fork-chain.md"
   by: "claude/chore-pin-harbor-148"
@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read the 2026-12-23 section after its last edit; read the trailers of a97c9a32 with git interpret-trailers and the diff from 49fab1e1 to a97c9a32 in a clone of the fork. The earlier sections were not re-read."
   details: "Says #148 needs no trailer row and that the two references were not rerun on the pinned commit."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/chore-pin-harbor-148"
+  at: "2026-12-23T04:31:26.660874Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-12-23 section after its last edit against the logs of the local Docker runs on 5dc6e129 (oracle RewardFileNotFoundError, no regrade) and on a97c9a32 (oracle and regrade 1.0). The earlier sections were not re-read."
+  details: "Corrects the Docker result: on the old pin the oracle failed and no regrade ran."
