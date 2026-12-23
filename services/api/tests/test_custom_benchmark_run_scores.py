@@ -1046,11 +1046,11 @@ async def test_replaced_rounds_recheck_the_held_ids_in_both_readers(
         page.page_trial_ids = [late]
         return Result()
 
-    async def hit(statement: Any, _values: Any = None) -> bool | None:
+    async def hit(statement: Any, values: Any = None) -> bool | None:
         """First the judge board, then graded and ungraded existence in each read."""
         if not checks:
             return None
-        arms.append(statement)
+        arms.append((statement, values))
         return True if len(arms) % 2 == 0 and None not in ids else None
 
     session.execute = AsyncMock(side_effect=replace)
@@ -1064,12 +1064,12 @@ async def test_replaced_rounds_recheck_the_held_ids_in_both_readers(
         assert 17 in bound_values(check)
         assert ids not in bound_values(check)
     for arm in arms:
-        assert ids in bound_values(arm)
-        assert [late] not in bound_values(arm)
+        assert ids in bound_values(*arm)
+        assert [late] not in bound_values(*arm)
         assert any(
             node.operator is sa.sql.operators.ne
             and getattr(node.right, "operator", None) is sa.sql.operators.all_op
-            for node in sa.sql.visitors.iterate(arm)
+            for node in sa.sql.visitors.iterate(arm[0])
             if isinstance(node, sa.sql.elements.BinaryExpression)
         )
 
