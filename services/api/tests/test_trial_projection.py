@@ -899,6 +899,22 @@ async def test_the_list_says_each_rows_job_status_and_whether_an_analysis_runs(
     assert [RunStatus.PENDING, RunStatus.RUNNING] in asked.params.values()
 
 
+async def test_the_list_judges_running_by_the_attempt_the_row_would_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An older attempt still running behind a newer one does not label the row."""
+    trial = _trial()
+    jobs = [(trial.job_id, True, RunStatus.SUCCEEDED)]
+    _, session = await _listed(monkeypatch, OWNER, [trial], jobs)
+    text, _ = _sql(session.scalars.await_args_list[2].args[0])
+    asked = " ".join(text.split())
+    assert "DISTINCT ON (trial_analyses.source_trial_id)" in asked
+    assert (
+        "ORDER BY trial_analyses.source_trial_id, trial_analyses.created_at DESC, "
+        "trial_analyses.job_id DESC" in asked
+    )
+
+
 async def test_an_admin_reads_neither_row_field_on_a_private_trial(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

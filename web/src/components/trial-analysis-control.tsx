@@ -75,6 +75,8 @@ export function TrialAnalysisControl({
     queryKey: key,
     queryFn: () => fetchTrialAnalysis(trialId),
     // A trial listed as idle is read once opened; an attempt read as running stays followed.
+    // Review (STA-1495), accepted: an idle row subscribes to nothing, so one started elsewhere
+    // after the list loaded leaves it reading "Analyze", and that click returns it.
     enabled: (query) => analysisRunning !== false || expanded !== null || Boolean(restoredId) || active(query.state.data),
   });
   // The list's answer labels the button until the read lands; a refused read reads "Analyze".

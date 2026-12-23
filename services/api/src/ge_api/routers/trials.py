@@ -799,17 +799,26 @@ def _sse(event: str, data: dict[str, Any], *, event_id: int | None = None) -> st
 
 
 async def _mark_running_analyses(session: DbSession, reads: list[TrialRead]) -> None:
-    """Say on each analyzable row whether an attempt is pending or running."""
+    """Say on each analyzable row whether its newest attempt is pending or running."""
     if not reads:
         return
+    # The attempt `GET /trials/{id}/analysis` reads, so the list answers as it would.
+    newest = (
+        sa.select(TrialAnalysis.source_trial_id, TrialAnalysis.job_id)
+        .where(TrialAnalysis.source_trial_id.in_([read.trial_id for read in reads]))
+        .distinct(TrialAnalysis.source_trial_id)
+        .order_by(
+            TrialAnalysis.source_trial_id,
+            TrialAnalysis.created_at.desc(),
+            TrialAnalysis.job_id.desc(),
+        )
+        .subquery()
+    )
     running = set(
         await session.scalars(
-            sa.select(TrialAnalysis.source_trial_id)
-            .join(JobSubmission, JobSubmission.job_id == TrialAnalysis.job_id)
-            .where(
-                TrialAnalysis.source_trial_id.in_([read.trial_id for read in reads]),
-                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
-            )
+            sa.select(newest.c.source_trial_id)
+            .join(JobSubmission, JobSubmission.job_id == newest.c.job_id)
+            .where(JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)))
         )
     )
     for read in reads:
@@ -953,6 +962,8 @@ async def list_trials(
         )
     }
     # The history read's own function, once for the page; no jobs name no target.
+    # Review (STA-1495), shown needed: redacted and unfinished rows mount GE analyze
+    # too, and theirs is the refused read this spares, so every row's job is asked.
     history_job_ids: set[UUID] = set()
     if source_job_ids:
         target = target_spec(

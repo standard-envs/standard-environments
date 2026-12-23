@@ -296,7 +296,7 @@ with the message in the tooltip; every lane and harness is shown the same way. T
 table scrolls sideways when it is wider than the pane. One observer mounts each row's
 analysis controls within 100 px of the pane's scroll edge. Its trace link stays available
 while they load. Since 2026-12-23 (STA-1495) `GET /trials` names each run's `job_status`,
-only for a viewer who may read the job, and on `can_analyze` rows `analysis_running`, so a
+only for a viewer who may read the job, and on `can_analyze` rows `analysis_running` (of the newest attempt, the one the row reads), so a
 row the list calls ended and idle reads neither its job nor its trial analysis on its own.
 A row reads its job only for a viewer who may launch and while the list does not call it
 ended, and follows that job's events until it ends. It reads its trial analysis only when the
