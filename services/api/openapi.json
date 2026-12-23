@@ -69491,7 +69491,7 @@
     },
     "/workflows/{workflow_id}/end": {
       "post": {
-        "description": "End the run and its open sessions, or the one session named; ending twice\nreturns the first time. Takes the workflow's key, or its owner signed in.\n\nWith `type` and `version` it is the owner's one event that the run has ended.",
+        "description": "End a run, or one session of it, once; with `type` and `version`, also keep the\nowner's event that it ended. Takes the workflow's key, or its owner signed in.",
         "operationId": "endWorkflowRun",
         "parameters": [
           {

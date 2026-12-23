@@ -270,10 +270,8 @@ async def send_batch(
 async def end_workflow_run(
     workflow_id: UUID, request: Request, principal: CurrentUser
 ) -> EndReceipt:
-    """End the run and its open sessions, or the one session named; ending twice
-    returns the first time. Takes the workflow's key, or its owner signed in.
-
-    With `type` and `version` it is the owner's one event that the run has ended."""
+    """End a run, or one session of it, once; with `type` and `version`, also keep the
+    owner's event that it ended. Takes the workflow's key, or its owner signed in."""
     sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     prefix = None
     # The caller is settled before the body is read, on a connection given back at once.
@@ -297,6 +295,7 @@ async def end_workflow_run(
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
     except EventRefused as exc:
         if prefix is not None:
+            # If this fails the answer is a 5xx: sent again, the call is in the log.
             await log_refusal(sessions, workflow_id, exc)
         raise HTTPException(
             status.HTTP_404_NOT_FOUND

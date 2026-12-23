@@ -338,9 +338,8 @@ async def end_run(
     event: bool = False,
     se_key_prefix: str | None = None,
 ) -> EndReceipt:
-    """End the run and its open sessions, or only the session named; a second end
-    returns the first one's time. With *event*, also keep the run's one end event, and
-    log the call when a key sent it."""
+    """End the run and its open sessions, or only the session named, once. With *event*,
+    also keep the run's one end event, and log the call when a key sent it."""
     # FOR NO KEY UPDATE, as in `_record`: a second end waits and sees the first one's.
     row = await session.scalar(
         sa.select(TraceRun)

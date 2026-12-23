@@ -97,7 +97,8 @@ nothing to show why.
 11. **A refused call says why, and is logged** (STA-1372). The route settles the key, then
     reads the body itself, so a stranger's call costs no parsing and leaves no row. Each call
     with the workflow's own key that means to send an event leaves one: a taken call in the
-    event's transaction, a refused one in its own. The row holds a code and never what the
+    event's transaction, a refused one in its own. A body that isn't a JSON object leaves one
+    too, since nobody can tell what it was meant to be. The row holds a code and never what the
     caller sent, since that can be a secret in the wrong place. The codes are in
     [trace data](../architectures/trace-data.md#the-run-ended-event-sta-1364).
 

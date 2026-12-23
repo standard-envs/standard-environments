@@ -104,7 +104,8 @@ def read_object(content_type: str, body: bytes) -> dict[str, Any]:
 
 
 def is_event(sent: dict[str, Any]) -> bool:
-    """Whether *sent* means to be an event; without either field it is a plain end."""
+    """Whether *sent* means to be an event; without either field it is a plain end. A
+    null one counts as sent: no caller from before events could send the field."""
     return "type" in sent or "version" in sent
 
 
