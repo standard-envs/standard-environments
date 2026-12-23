@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched both notes for backfill and billing: no match. The notes were not re-read."
   details: "task-qa.md changed one sentence, on which build rebuilds usage history, and dropped two deleted sources."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1061-remove-billing-pass"
+  at: "2026-12-23T17:18:35.612505Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read only the two changed sentences, on what ge-billing runs and on the shared plugin_run_jobs helper, against billing_job.py and plugin_runs.py, after searching the note for billing, backfill, estimate and allocate. The rest was not re-read."
