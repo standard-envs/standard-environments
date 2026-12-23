@@ -287,6 +287,20 @@ async def test_a_lane_is_asked_for_as_one_query_value(
     assert dict(call.url.params) == sent
 
 
+@pytest.mark.parametrize(
+    "lane",
+    ["a/b", "/Users/made-up", "~made-up/x", r"C:\Users\made-up", "a\0b"],
+    ids=["a path", "a home", "someone's home", "a Windows home", "NUL"],
+)
+async def test_a_lane_the_service_would_refuse_is_never_asked_for(
+    world: World, lane: str
+) -> None:
+    """Break: the lane taken as any text, so the service's refusal of it reads as an
+    outage. These are the kinds of name it refuses, beside the empty one."""
+    answer = await world.get(OWNER, f"{ONE}/settings", params={"lane": lane})
+    assert (answer.status_code, world.calls) == (422, [])
+
+
 async def test_a_person_with_no_workflow_gets_an_empty_list_without_a_call(
     world: World,
 ) -> None:
