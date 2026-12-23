@@ -28,6 +28,8 @@ output "kernel_boot_images" {
   }
 }
 output "registry" { value = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.ge.repository_id}" }
+# Passed as `--registry` to the private team operator build.
+output "team_operator_registry" { value = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.team_operator.repository_id}" }
 # Notification topic every Batch job names, and each deployment's pull subscription.
 output "batch_events_topic" { value = google_pubsub_topic.batch_events.id }
 output "batch_events_subscriptions" {

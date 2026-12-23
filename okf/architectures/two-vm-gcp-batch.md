@@ -63,6 +63,7 @@ verified:
 stale_after: "2027-08-29"
 covers:
   - "infra/gcpbatch/job_identities.tf"
+  - "infra/gcpbatch/team_operator.tf"
   - "packages/ge-core/src/ge_core/gcp_batch/handle.py"
   - "packages/ge-core/tests/test_gcp_batch_runner_live.py"
   - "packages/ge-core/tests/test_gcp_batch_compose_shape.py"
@@ -1481,6 +1482,13 @@ one `team-harness` agent without options. Attempts and concurrency default
 to one and must equal one. The VM ignores `debug` and refuses other config
 keys, skill overlays, shared model routes and gateway channels. The operator
 digest cannot appear in the manifest's image map as a pin on either side.
+
+The operator image has an Artifact Registry repository of its own,
+`ge-team-operator` (`infra/gcpbatch/team_operator.tf`). On it, the trial VM's
+account (`ge-batch-runner`) is a reader and the member in
+`TF_VAR_operator_impersonator_member` is a writer. Project-wide Artifact Registry
+roles apply to it too, so these two grants do not limit who reads or pushes. The
+private build takes `infra/gcpbatch`'s `team_operator_registry` output as `--registry`.
 
 The VM stages the egress sidecar and pulls the operator separately.
 Once the task image is built, `run_phase` also stages the approved
