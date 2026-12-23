@@ -92,6 +92,10 @@ the available balance. A person's SSH or command connection starts a stopped san
 service connections, browser terminals and ports do not. Opened ports are accessible
 to signed-in people only, rather than publicly, to restrict access.
 
+Whatever `network` says, a sandbox cannot send on TCP port 25: the sandbox network denies
+it on every machine, because a sandbox machine and a container on it both reached a mail
+server on that port when measured on 2026-12-23. That rule leaves ports 465 and 587 alone.
+
 If saving has not succeeded when its retention deadline arrives, the machine is
 stopped and kept for recovery; if stopping itself fails, it is deleted. Keeping it
 allows a person to reconnect and retry the save.

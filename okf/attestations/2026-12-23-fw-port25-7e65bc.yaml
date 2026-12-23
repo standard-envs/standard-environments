@@ -1,0 +1,7 @@
+- note: "okf/architectures/network-topology.md"
+  by: "claude/fw-port25"
+  at: "2026-12-23T14:27:00.630955Z"
+  kind: reread
+  status: pass
+  method: "Read the se-sandboxes row of the networks table against infra/sandboxes/network.tf, and the se-sandboxes rules paragraph and the sentence on its own outbound rules against infra/sandboxes/firewall.tf. The rest of the note was not checked."
+  details: "FW-PORT25: se-sandboxes denies TCP port 25 out of every machine."

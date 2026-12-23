@@ -28,6 +28,11 @@ locals {
       direction = "INGRESS", priority = 900, effect = "allow", protocol = "tcp", ports = ["22"]
       ranges    = ["35.235.240.0/20"], tags = ["sandbox-gateway"]
     }
+    # Mail between servers. Google lifts its own block for some projects, so this is ours.
+    deny-port-25 = {
+      direction = "EGRESS", priority = 800, effect = "deny", protocol = "tcp", ports = ["25"]
+      ranges    = ["0.0.0.0/0"], tags = null
+    }
     sandbox-to-gateway-subnet = {
       direction = "EGRESS", priority = 900, effect = "allow", protocol = "all", ports = null
       ranges    = [local.gateway_range], tags = ["sandbox"]
