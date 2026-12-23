@@ -1,0 +1,35 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1149-settle-read"
+  at: "2026-12-23T16:35:55.612774Z"
+  kind: reread
+  status: pass
+  method: "Re-read the member-read paragraph and the settlement passage under it against custom-benchmark-detail.tsx, useMembersRefreshOnSettle and useRunGroups. The rest of the note was not re-read."
+  details: "The settlement read of run groups waits for the benchmark header on every tab, and a refused header reads none."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1149-settle-read"
+  at: "2026-12-23T16:35:58.498751Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run group list passage, on completeness of forSource and idsForSource and on SE Analyze, against openRunGroupList and useZeroRunGroupList, and searched the note for the settlement hook: no mention. The rest was not re-read."
+  details: "No text changed: the note does not say when the benchmark page opens this read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1149-settle-read"
+  at: "2026-12-23T16:36:00.429741Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three notes for useMembersRefreshOnSettle and useRunGroups: no match. None was re-read."
+  details: "Named only because custom-benchmarks.md changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1149-settle-read"
+  at: "2026-12-23T16:36:00.429741Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three notes for useMembersRefreshOnSettle and useRunGroups: no match. None was re-read."
+  details: "Named only because custom-benchmarks.md changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-1149-settle-read"
+  at: "2026-12-23T16:36:00.429741Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three notes for useMembersRefreshOnSettle and useRunGroups: no match. None was re-read."
+  details: "Named only because custom-benchmarks.md changed."

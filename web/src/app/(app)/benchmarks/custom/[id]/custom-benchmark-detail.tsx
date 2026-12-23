@@ -162,9 +162,12 @@ function CustomBenchmarkDetailView({
     benchmarkId,
     view === "tasks" || qaOpened,
   );
-  // Run counts move only when a run group over this benchmark settles; members are reread
-  // then, never on a timer, since a reread walks every member page. On Tasks, groups wait until rows show.
-  useMembersRefreshOnSettle(identity.userId, source, benchmarkId, view !== "tasks" || !members.isPending);
+  // Ordinary reads and transient failures retain drafts; a confirmed refusal clears them.
+  const refused = accessFailure(benchmark.error);
+  const data = refused ? undefined : benchmark.data;
+  // Run counts move only when a run group over this benchmark settles; members are reread then, never on a timer, since
+  // a reread walks every member page. Groups wait for the header, which their summaries would hold back, and on Tasks for rows.
+  useMembersRefreshOnSettle(identity.userId, source, benchmarkId, data !== undefined && (view !== "tasks" || !members.isPending));
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -266,9 +269,6 @@ function CustomBenchmarkDetailView({
   const list = (listed: boolean) =>
     adminChange(() => setBenchmarkListed(benchmarkId, listed), listed ? "Listing failed" : "Unlisting failed");
 
-  // Ordinary reads and transient failures retain drafts; a confirmed refusal clears them.
-  const refused = accessFailure(benchmark.error);
-  const data = refused ? undefined : benchmark.data;
   // A failed members reread keeps the cached rows beside its notice (below), so the table is on screen and the page marks.
   useMarkContent(view === "tasks" && members.data !== undefined && data !== undefined);
   const hasPrompts = data?.hasPrompts === true;

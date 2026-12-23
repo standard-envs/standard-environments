@@ -689,6 +689,52 @@ it("reads run groups only once the tasks show", /** Only a later settle needs th
   await waitFor(/** The settle watcher opens once rows show. */ () => expect(runGroupsApi.fetchRunGroups).toHaveBeenCalled());
 });
 
+/** One page holding a single run group with *running* trials in flight. */
+function oneGroup(running: number) {
+  const progress = { queuedCount: 0, runningCount: running, succeededCount: 1 - running, failedCount: 0, cancelledCount: 0 };
+  return { items: [{ groupId: "grp-1", benchmarkId: BENCH_ID, progress } as unknown as runGroupsApi.RunGroup], total: 1, limit: 50, offset: 0 };
+}
+
+it("reads run groups on Run scores only once the header shows, and never beside a refused one", /** A refused reread keeps the cached header, so the error decides. */ async () => {
+  navigation.search = "view=scores";
+  let showHeader: (header: customBenchmarksApi.CustomBenchmark) => void = () => {};
+  const header = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockReturnValue(new Promise((resolve) => { showHeader = resolve; }));
+  const { client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="scores" />);
+  await act(/** Flush mount effects and the reads they start. */ async () => {});
+  expect(runGroupsApi.fetchRunGroups).not.toHaveBeenCalled();
+
+  await act(/** Answer the header read. */ async () => showHeader(benchmarkHeader(3)));
+  await waitFor(/** The settle watcher opens with the header. */ () => expect(runGroupsApi.fetchRunGroups).toHaveBeenCalledTimes(1));
+
+  header.mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("forbidden", 403));
+  expect(screen.getByText("My Custom Bench")).toBeTruthy();
+  await act(/** Reread everything as access is withdrawn. */ () => client.refetchQueries({ queryKey: customBenchmarkKeys.all("alice") }));
+  await waitFor(/** The page drops the withdrawn header. */ () => expect(screen.queryByText("My Custom Bench")).toBeNull());
+  // Review finding (this refetch may match nothing), shown invalid: with the gate on the cached header, the count below is 2.
+  await act(/** Ask for the groups again. */ () => client.refetchQueries({ queryKey: ["run-groups"], type: "active" }));
+  expect(runGroupsApi.fetchRunGroups).toHaveBeenCalledTimes(1);
+});
+
+it("rereads Task QA's members when a group settles after a baseline that waited for the header", /** Task QA holds members while the header is still loading. */ async () => {
+  navigation.search = "view=qa";
+  qaMocks.access = { known: true, shown: true, needsPick: false, closed: false, failed: false };
+  let showHeader: (header: customBenchmarksApi.CustomBenchmark) => void = () => {};
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockReturnValue(new Promise((resolve) => { showHeader = resolve; }));
+  const members = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({ items: [restMember(0, TASK_A, "alpha", "Alpha Task")], total: 1, limit: 500, offset: 0 });
+  const groups = vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue(oneGroup(1));
+  const { client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="qa" />);
+  await waitFor(/** Members load ahead of the header. */ () => expect(members).toHaveBeenCalledTimes(1));
+  expect(groups).not.toHaveBeenCalled();
+
+  await act(/** Answer the header read. */ async () => showHeader(benchmarkHeader(1)));
+  await waitFor(/** The baseline read sees the group running. */ () => expect(groups).toHaveBeenCalledTimes(1));
+  expect(screen.getByTestId("qa-catalog")).toHaveTextContent("ready:1");
+  expect(members).toHaveBeenCalledTimes(1);
+  groups.mockResolvedValue(oneGroup(0));
+  await act(/** The group settles. */ () => client.refetchQueries({ queryKey: ["run-groups"] }));
+  await waitFor(/** Its settling rereads the members once. */ () => expect(members).toHaveBeenCalledTimes(2));
+});
+
 const BENCH_B = "11111111-1111-4111-8111-111111111112";
 
 /** Drain microtasks, await *key* settling idle via cache event (no polling), and flush notifyManager's batch. */
