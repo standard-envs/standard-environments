@@ -236,3 +236,17 @@
   status: pass
   method: "Read decision 17's paragraph on refusals after its last edit, against _sentence and _refusal in services/workflow_databases.py, and the count of ten routes against routers/internal_refinement.py. Scratch Postgres servers gave each refusal: a wrong login, password and database, both limits, no right, the access rules, a full server and one shutting down; three of these also in six other languages; Kerberos and OAuth; no TLS, four certificates and TLS 1.1; a closed port, silence, a web and a mail server. A server still starting was not tried. The rest of the note, which main has changed since 08:57 UTC, was not read again."
   details: "STA-1431: decision 17, a refused login has one sentence that names every cause; old TLS and a server that wants no password share the closed port's."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1431-connection"
+  at: "2026-12-23T21:23:27.169430Z"
+  kind: reread
+  status: pass
+  method: "Read the Host state section up to the 6.1 GiB line after the edit, against _authorities in services/workflow_databases.py, the new row in control_plane_allowlist.toml and the test that finds the data folder empty after a save. The rest of the runbook was not read again."
+  details: "STA-1431: the CA certificate of a workflow's database is one more SCRATCH writer."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-1431-connection"
+  at: "2026-12-23T21:23:29.455620Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the socket directory after the edit, against tailnets._join, _reap and peer_database. The rest of the note was not read again."
+  details: "STA-1431: a workflow's private database is tried through the same kind of socket directory."
