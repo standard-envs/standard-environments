@@ -334,8 +334,13 @@ def hook(
         "--wait",
         help="Wait for the detached uploader to finish before exiting.",
     ),
+    capture_pos: bool = typer.Option(
+        False,
+        "--capture-pos",
+        help="Measure the confined transcript byte position before detaching.",
+    ),
 ) -> None:
     """Pass an agent hook payload to the detached uploader."""
     from ge_cli._entry import launch_hook
 
-    launch_hook(cli, wait=wait)
+    launch_hook(cli, wait=wait, capture_pos=capture_pos)

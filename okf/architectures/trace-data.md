@@ -290,7 +290,12 @@ For Grok terminal 2.0.25, `se workflow connect <id> --cli grok` merges nine hook
 modifying other hook files. Installed hooks keep the Python, `se` package and user
 package folder that `connect` ran with (`hook_command("grok")`), and reconnecting
 updates existing entries in place via `is_hook_command(command, "grok")` (stripping a
-trailing `--wait` on `SessionEnd` before matching). In-turn hooks detach at once;
+trailing `--wait` on `SessionEnd` or `--capture-pos` on `UserPromptSubmit` before
+matching). `UserPromptSubmit` adds `--capture-pos`: `_entry.py` reads the prompt
+payload from stdin, measures the confined transcript byte size via `POS_CAPTURE`
+before detaching (0 when the file is absent), and pipes the payload with `--pos <n>`
+to `ge_cli._workflow_upload` (which applies `--pos` to any wake carrying a `"pos"`
+key). Every other in-turn hook inherits `stdin=None` and detaches at once;
 `SessionEnd` adds `--wait` (bounded by `timeout: 10`; exit can wait up to 10 seconds
 when the server does not answer) because Grok's daemon reaps subreaper descendants as
 soon as `SessionEnd` exits. Each Grok terminal runs its own

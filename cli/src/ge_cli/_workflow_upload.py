@@ -281,7 +281,11 @@ def _hook_scrubber(workflow: str) -> Any:
 
 
 def upload(
-    event: dict[str, Any], *, cli: str | None = None, wait: bool = False
+    event: dict[str, Any],
+    *,
+    cli: str | None = None,
+    wait: bool = False,
+    pos: int | None = None,
 ) -> None:
     """Accept a hook payload for a registered CLI and connected project."""
     from ge_cli import _workflow_cli as registry
@@ -299,6 +303,8 @@ def upload(
     accepted = adapter.accept_hook(event)
     if accepted is None:
         return
+    if pos is not None and "pos" in accepted.wake:
+        accepted.wake["pos"] = pos
     periods = state.off_periods(project)
     off = periods.off
     kind = accepted.wake["kind"]
@@ -334,19 +340,38 @@ def upload(
     _enqueue(adapter, lead, accepted.wake, run, local=off, wait=wait)
 
 
-def main(cli: str | None = None, *, wait: bool = False) -> None:
+def main(cli: str | None = None, *, wait: bool = False, pos: int | None = None) -> None:
     """Drain the inherited stdin before loading the CLI and ignore unusable hooks."""
     try:
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
             return
-        upload(event, cli=cli, wait=wait)
+        upload(event, cli=cli, wait=wait, pos=pos)
     except (OSError, ValueError, TypeError, KeyError):
         return
 
 
+def _parse_argv(argv: list[str]) -> tuple[str | None, bool, int | None]:
+    """Parse optional CLI name, `--wait`, and non-negative `--pos` byte offset."""
+    cli: str | None = None
+    wait_flag = False
+    pos: int | None = None
+    idx = 0
+    while idx < len(argv):
+        arg = argv[idx]
+        if arg == "--wait":
+            wait_flag = True
+        elif arg == "--pos" and idx + 1 < len(argv):
+            idx += 1
+            raw = argv[idx]
+            if raw.isascii() and raw.isdigit():
+                pos = int(raw)
+        elif not arg.startswith("-") and cli is None:
+            cli = arg
+        idx += 1
+    return cli, wait_flag, pos
+
+
 if __name__ == "__main__":
-    argv = sys.argv[1:]
-    wait_flag = "--wait" in argv
-    positional = [arg for arg in argv if arg != "--wait"]
-    main(positional[0] if positional else None, wait=wait_flag)
+    cli_arg, wait_flag, pos_arg = _parse_argv(sys.argv[1:])
+    main(cli_arg, wait=wait_flag, pos=pos_arg)

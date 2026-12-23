@@ -10,7 +10,7 @@ import shlex
 import site
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
+from ge_cli._entry import cli_home, cli_transcript_rel, confined_file_size
 from ge_cli_core.antigravity_session import (
     project_antigravity_session,
     reset_antigravity_saved,
@@ -398,15 +399,15 @@ def _codex_read_group(
     return group
 
 
-def _is_our_hook(command: Any, cli: str, *, allow_wait: bool) -> bool:
-    """Whether *command* is our hook entry, including an optional trailing `--wait`."""
+def _is_our_hook(command: Any, cli: str, *, flag: str | None = None) -> bool:
+    """Whether *command* is our hook entry, with or without trailing *flag*."""
     if is_hook_command(command, cli):
         return True
     return (
-        allow_wait
+        flag is not None
         and isinstance(command, str)
-        and command.endswith(" --wait")
-        and is_hook_command(command.removesuffix(" --wait"), cli)
+        and command.endswith(f" {flag}")
+        and is_hook_command(command.removesuffix(f" {flag}"), cli)
     )
 
 
@@ -416,10 +417,11 @@ def _merge_command_hooks(
     events: dict[str, int | None],
     label: str,
     *,
-    wait_events: frozenset[str] = frozenset(),
+    event_flags: Mapping[str, str] | None = None,
 ) -> tuple[Path, str]:
     """Add our handler after existing entries, or update ours in place."""
     command = hook_command(cli)
+    flags = event_flags or {}
     try:
         settings = json.loads(path.read_text())
     except FileNotFoundError:
@@ -433,19 +435,19 @@ def _merge_command_hooks(
         groups = hooks.setdefault(event, [])
         if not isinstance(groups, list):
             raise ValueError(f"{path} does not hold a list for {event}")
-        wait = event in wait_events
-        event_command = f"{command} --wait" if wait else command
+        flag = flags.get(event)
+        event_command = f"{command} {flag}" if flag else command
         ours = [
             (group["hooks"], hook)
             for group in groups
             if isinstance(group, dict) and isinstance(group.get("hooks"), list)
             for hook in group["hooks"]
             if isinstance(hook, dict)
-            and _is_our_hook(hook.get("command"), cli, allow_wait=wait)
+            and _is_our_hook(hook.get("command"), cli, flag=flag)
         ]
         if ours:
             ours[0][1]["command"] = event_command
-            if event in wait_events and timeout is not None:
+            if flag == "--wait" and timeout is not None:
                 ours[0][1].setdefault("timeout", timeout)
             for hooks_of_group, extra in ours[1:]:
                 hooks_of_group.remove(extra)
@@ -905,33 +907,17 @@ def _grok_event_name(event: dict[str, Any]) -> str:
 
 def _grok_home() -> Path:
     """The Grok folder as the user spells it."""
-    return Path(os.environ.get("GROK_HOME") or Path.home() / ".grok").absolute()
+    return cli_home("grok")
 
 
 def _grok_log(raw: str, name: str, homes: tuple[Path, Path]) -> str | None:
     """The relative path of *name*'s transcript inside either Grok home spelling."""
-    path = Path(raw)
-    for home in homes:
-        if path.is_relative_to(home / "agent-host" / "projects"):
-            rel = path.relative_to(home / "agent-host" / "projects")
-            if (
-                len(rel.parts) == 4
-                and ".." not in rel.parts
-                and rel.parts[1:] == ("agent-transcripts", name, f"{name}.jsonl")
-            ):
-                return (Path("agent-host") / "projects" / rel).as_posix()
-    return None
+    return cli_transcript_rel("grok", raw, name, homes)
 
 
 def _grok_file_size(root: Path, rel: str | None) -> int | None:
     """Return the confined transcript's byte size, or None when absent or refused."""
-    if not rel:
-        return None
-    try:
-        with open_confined_bytes(root / rel, root=root) as stream:
-            return stream.seek(0, os.SEEK_END)
-    except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError, OSError):
-        return None
+    return confined_file_size(root, rel)
 
 
 def _grok_event_ts(event: dict[str, Any]) -> float:
@@ -967,23 +953,20 @@ def _grok_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         wake_kind = canonical
     else:
         wake_kind = "Activity"
-    pos = (
-        _grok_file_size(root, files.get(name))
-        if wake_kind == "UserPromptSubmit"
-        else None
-    )
+    wake: dict[str, Any] = {
+        "kind": wake_kind,
+        "resume": canonical == "SessionStart" and event.get("source") == "load",
+        "agent": None,
+        "files": files,
+        "ts": _grok_event_ts(event),
+    }
+    if wake_kind == "UserPromptSubmit":
+        wake["pos"] = _grok_file_size(root, files.get(name))
     return AcceptedHook(
         root=root,
         file=root / files.get(name, ""),
         session_id=name,
-        wake={
-            "kind": wake_kind,
-            "resume": canonical == "SessionStart" and event.get("source") == "load",
-            "agent": None,
-            "files": files,
-            "ts": _grok_event_ts(event),
-            "pos": pos,
-        },
+        wake=wake,
     )
 
 
@@ -1152,14 +1135,14 @@ def _grok_cleanup_results(session: Session) -> None:
 
 def _grok_add_hooks() -> tuple[Path, str]:
     """Add our handlers to `$GROK_HOME/hooks/standardenvs.json` cleanly."""
-    # Grok's daemon reaps subreaper descendants as soon as SessionEnd exits, so
-    # SessionEnd waits (bounded by timeout: 10) while in-turn hooks detach at once.
+    # SessionEnd waits (timeout 10s) before Grok's daemon reaps children;
+    # UserPromptSubmit captures confined transcript pos before detaching.
     return _merge_command_hooks(
         _grok_home() / "hooks" / "standardenvs.json",
         "grok",
         _GROK_HOOKS,
         "Grok",
-        wait_events=frozenset({"SessionEnd"}),
+        event_flags={"UserPromptSubmit": "--capture-pos", "SessionEnd": "--wait"},
     )
 
 

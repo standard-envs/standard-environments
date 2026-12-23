@@ -917,6 +917,7 @@ def test_hook_detaches_in_own_session_from_both_start_paths(
     for argv, waited in (
         (["workflow", "hook", "grok"], False),
         (["workflow", "hook", "grok", "--wait"], True),
+        (["workflow", "hook", "grok", "--capture-pos"], False),
     ):
         calls.clear()
         monkeypatch.setattr(sys, "argv", ["se", *argv])
@@ -994,7 +995,9 @@ def test_connect_writes_standardenvs_hooks_preserving_other_files_and_entries(
 
     ours = {ev: saved["hooks"][ev][-1]["hooks"][0] for ev in expected_events}
     command = _workflow_cli.hook_command("grok")
-    assert {h["command"] for ev, h in ours.items() if ev != "SessionEnd"} == {command}
+    plain_events = expected_events - {"SessionEnd", "UserPromptSubmit"}
+    assert {ours[ev]["command"] for ev in plain_events} == {command}
+    assert ours["UserPromptSubmit"]["command"] == f"{command} --capture-pos"
     assert ours["SessionEnd"]["command"] == f"{command} --wait"
     assert ours["SessionEnd"]["timeout"] == 10
 
@@ -1090,6 +1093,14 @@ def test_connecting_again_replaces_our_own_entry_in_its_place(
                         ],
                         after,
                     ],
+                    "UserPromptSubmit": [
+                        before,
+                        *[
+                            {"hooks": [{"type": "command", "command": cmd}]}
+                            for cmd in earlier
+                        ],
+                        after,
+                    ],
                     "SessionEnd": [
                         before,
                         *[
@@ -1126,6 +1137,14 @@ def test_connecting_again_replaces_our_own_entry_in_its_place(
     assert end_hooks == [
         {"type": "command", "command": "se workflow hook grok"},
         {"type": "command", "command": f"{expected} --wait", "timeout": 5},
+        {"type": "command", "command": "/old/se workflow hook grok"},
+    ]
+    prompt_hooks = [
+        hook for group in saved["hooks"]["UserPromptSubmit"] for hook in group["hooks"]
+    ]
+    assert prompt_hooks == [
+        {"type": "command", "command": "se workflow hook grok"},
+        {"type": "command", "command": f"{expected} --capture-pos"},
         {"type": "command", "command": "/old/se workflow hook grok"},
     ]
 
@@ -1433,3 +1452,213 @@ def test_queued_turn_tool_call_before_prior_stop_flushes_keeps_turn_open_for_res
         {"source_call_id": "c2", "content": "real c2 output"}
     ]
     assert "[no output recorded]" not in json.dumps(sent)
+
+
+def _run_hook_through_entry(
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    payload: bytes,
+) -> tuple[list[str], bytes]:
+    """Run `_entry.main()` with *payload* on stdin and return child `(argv, stdin)`."""
+    import io
+
+    launched: list[tuple[list[str], bytes]] = []
+
+    class _PipeBuffer(io.BytesIO):
+        """Capture written bytes even after the parent closes its pipe end."""
+
+        def __init__(self) -> None:
+            """Start an empty buffer that remembers its bytes on close."""
+            super().__init__()
+            self.captured = b""
+
+        def close(self) -> None:
+            """Save written bytes before closing."""
+            self.captured = self.getvalue()
+            super().close()
+
+    class _FakeProc:
+        """Hold a writable pipe stand-in for `Popen(..., stdin=PIPE)`."""
+
+        def __init__(self, args: list[str]) -> None:
+            """Record *args* and expose a pipe buffer."""
+            self.args = args
+            self.stdin = _PipeBuffer()
+
+    procs: list[_FakeProc] = []
+
+    def fake_popen(args: list[str], **kw: Any) -> _FakeProc:
+        """Record the detached worker launch without running it yet."""
+        assert kw.get("start_new_session") is True
+        proc = _FakeProc(args)
+        procs.append(proc)
+        return proc
+
+    class _Stdin:
+        """Provide raw bytes through `.buffer`, matching a real pipe."""
+
+        def __init__(self, data: bytes) -> None:
+            """Expose *data* via `buffer`."""
+            self.buffer = io.BytesIO(data)
+
+    monkeypatch.setattr(_entry.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(sys, "argv", ["se", *argv])
+    monkeypatch.setattr(sys, "stdin", _Stdin(payload))
+    _entry.main()
+    for proc in procs:
+        launched.append((proc.args, proc.stdin.captured))
+    assert len(launched) == 1
+    return launched[0]
+
+
+def _run_detached_worker(
+    monkeypatch: pytest.MonkeyPatch, child_argv: list[str], child_stdin: bytes
+) -> None:
+    """Execute `ge_cli._workflow_upload` in-process from captured child argv/stdin."""
+    import io
+    import runpy
+
+    monkeypatch.setattr(sys, "argv", child_argv[3:])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(child_stdin.decode("utf-8")))
+    runpy.run_module("ge_cli._workflow_upload", run_name="__main__")
+
+
+def test_delayed_prompt_worker_after_off_on_keeps_visible_turn(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Measuring pos before detach keeps a visible turn if the answer arrives first."""
+    t = 1_766_400_001.0
+    monkeypatch.setattr(time, "time", lambda: t)
+    path = grok.file()
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+    grok.hook("user_prompt_submit", None, ts=t + 2.0)
+    grok.user(path, "private 1")
+    grok.assistant(path, _text("private ans 1"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 4.0)
+    t = 1_766_400_010.0
+    with state.tracing_switch(Path.cwd(), off=False):
+        pass
+
+    # Turn 2 writes its user record, fires prompt hook, and Grok writes its answer
+    # before the detached prompt worker starts.
+    grok.user(path, "public 2")
+    user_end = path.stat().st_size
+    prompt_payload = json.dumps(
+        {
+            "hookEventName": "user_prompt_submit",
+            "sessionId": SID,
+            "transcriptPath": str(path),
+            "timestamp": datetime.fromtimestamp(t + 2.0, tz=UTC)
+            .isoformat()
+            .replace("+00:00", "Z"),
+            "prompt": "public 2",
+        }
+    ).encode("utf-8")
+    child_argv, child_stdin = _run_hook_through_entry(
+        monkeypatch, ["workflow", "hook", "grok", "--capture-pos"], prompt_payload
+    )
+    assert "--pos" in child_argv
+    assert child_argv[child_argv.index("--pos") + 1] == str(user_end)
+
+    grok.assistant(path, _text("visible answer 2"))
+    _run_detached_worker(monkeypatch, child_argv, child_stdin)
+    grok.hook("stop", path, reason="end_turn", ts=t + 6.0)
+    assert [s["message"] for s in _steps(sent)] == ["public 2", "visible answer 2"]
+    assert "private" not in json.dumps(sent)
+
+
+def test_capture_pos_missing_confined_transcript_records_zero(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An absent confined transcript at prompt time captures pos=0 before detach."""
+    t = 1_766_400_001.0
+    monkeypatch.setattr(time, "time", lambda: t)
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+    t = 1_766_400_010.0
+    with state.tracing_switch(Path.cwd(), off=False):
+        pass
+
+    path = grok.file()
+    assert not path.exists()
+    prompt_payload = json.dumps(
+        {
+            "hookEventName": "user_prompt_submit",
+            "sessionId": SID,
+            "transcriptPath": str(path),
+            "timestamp": datetime.fromtimestamp(t + 2.0, tz=UTC)
+            .isoformat()
+            .replace("+00:00", "Z"),
+            "prompt": "first after switch",
+        }
+    ).encode("utf-8")
+    child_argv, child_stdin = _run_hook_through_entry(
+        monkeypatch, ["workflow", "hook", "grok", "--capture-pos"], prompt_payload
+    )
+    assert "--pos" in child_argv
+    assert child_argv[child_argv.index("--pos") + 1] == "0"
+
+    grok.user(path, "first after switch")
+    grok.assistant(path, _text("answer after switch"))
+    _run_detached_worker(monkeypatch, child_argv, child_stdin)
+    grok.hook("stop", path, reason="end_turn", ts=t + 6.0)
+    assert [s["message"] for s in _steps(sent)] == [
+        "first after switch",
+        "answer after switch",
+    ]
+
+
+def test_capture_pos_refuses_symlink_transcript_before_detach(
+    grok: Grok, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A symlinked transcript under GROK_HOME is refused and passes no --pos."""
+    outside = tmp_path / "secret.jsonl"
+    outside.write_text('{"role":"user","message":{"content":"nope"}}\n')
+    path = grok.file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to(outside)
+    prompt_payload = json.dumps(
+        {
+            "hookEventName": "user_prompt_submit",
+            "sessionId": SID,
+            "transcriptPath": str(path),
+            "timestamp": "2026-12-23T00:00:00Z",
+        }
+    ).encode("utf-8")
+    child_argv, child_stdin = _run_hook_through_entry(
+        monkeypatch, ["workflow", "hook", "grok", "--capture-pos"], prompt_payload
+    )
+    assert "--pos" not in child_argv
+    assert child_stdin == prompt_payload
+
+
+def test_post_tool_use_inherits_stdin_without_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-prompt hooks keep stdin=None and never read or copy tool output."""
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    class _NoReadStdin:
+        """Fail if the fast hook touches stdin on a non-prompt event."""
+
+        @property
+        def buffer(self) -> Any:
+            """Forbid binary reads."""
+            raise AssertionError("stdin.buffer must not be read on PostToolUse")
+
+        def read(self, *_args: Any) -> str:
+            """Forbid text reads."""
+            raise AssertionError("stdin.read must not be read on PostToolUse")
+
+    monkeypatch.setattr(
+        _entry.subprocess, "Popen", lambda args, **kw: calls.append((args, kw))
+    )
+    monkeypatch.setattr(sys, "argv", ["se", "workflow", "hook", "grok"])
+    monkeypatch.setattr(sys, "stdin", _NoReadStdin())
+    _entry.main()
+    assert len(calls) == 1
+    args, kw = calls[0]
+    assert args == [sys.executable, "-PE", "-m", "ge_cli._workflow_upload", "grok"]
+    assert kw["stdin"] is None
+    assert "--pos" not in args

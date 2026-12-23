@@ -110,3 +110,10 @@
   status: pass
   method: "Reread docs-authoring.md lines 132-141 against the cli-workflow-grok paragraph in services/api/src/ge_api/docs_seed/cli.json. Did not reread the rest of the note."
   details: "Added the Grok paragraph covering hook setup, trust, masked results, resume and missing cost estimates."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-23T01:00:57.965720Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:280-325 in full without truncation against _entry.py (POS_CAPTURE, _capture_pos, launch_hook, main), _workflow.py (hook --capture-pos), _workflow_cli.py (_is_our_hook, _merge_command_hooks, _grok_accept_hook, _grok_add_hooks) and _workflow_upload.py (_parse_argv, upload). The rest of the note was not read again."
+  details: "Updated Grok paragraph for UserPromptSubmit --capture-pos measuring confined transcript byte size via POS_CAPTURE before detaching and piping stdin with --pos to _workflow_upload."
