@@ -570,14 +570,16 @@ async def test_untargeted_group_visibility_consumers_keep_join_arm_without_offse
     assert await trial_data_visible_to_group_list(asked, group, principal=contrib)
     assert await _hidden_shared_group_ids(asked, (group,)) == set()
     assert await _hidden_job_group_ids(asked, [group.group_id], contrib) == set()
-    for captured in (
-        session.scalar.await_args.args[0],
-        session.scalars.await_args_list[0].args[0],
-        session.scalars.await_args_list[1].args[0],
+    for captured, has_trials in (
+        (session.scalar.await_args.args[0], True),
+        (session.scalars.await_args_list[0].args[0], True),
+        (session.scalars.await_args_list[1].args[0], False),
     ):
         captured_sql = " ".join(_sql(captured).split())
         assert _PROBE_RE.search(captured_sql) is None
         assert _JOB_PROBE_RE.search(captured_sql) is None
+        if has_trials:
+            assert "JOIN trials ON trials.trial_id =" in captured_sql
         assert "JOIN job_submissions ON job_submissions.job_id =" in captured_sql
 
 
