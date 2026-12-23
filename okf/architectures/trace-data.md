@@ -1128,7 +1128,7 @@ reopens it also calls `notify_trace_folder`, so a runs list need not re-read on 
 **The runs list (STA-1143).** Each workflow's row on Evaluations › Workflows lists its runs,
 grouped by lane and newest start first inside a lane, from `GET /workflows/{id}/runs`. A run
 shows its name, running or ended, its session count, its tokens, its cost and
-its last event time, and
+the date and clock time of its last event while open (relative once ended), and
 links to `/tasks/workflows/<workflow_id>/runs/<run_id>`. The list is one `useInfiniteQuery`
 under `workflowKeys.runs`, subscribed to `trace_folder:<workflow_id>` and, when `owned`, to
 `gateway_calls:<user_id>` (including after runs end); Show more asks for
@@ -1149,7 +1149,10 @@ four decimals below `$0.01`, two decimals at or above `$0.01`), or
 `<amount> known (<known>/<calls> calls)` when `cost_usd_known < call_count`, reusing the same
 wording as Settings > API keys (which keeps `$0.0000` for zero). On the list and header, a
 non-null `unmatched_estimated_cost_usd` renders separately beside it as `estimated <amount>`
-and is never added into one number. On the session pane, a Claude Code or Codex helper marked
+and is never added into one number. While a run is open the header shows the date and clock
+time of `last_event_at` in the viewer's time zone rather than a relative age; an ended run
+keeps `ended` with a relative age, and each Sessions row shows the date and clock time of its
+own `last_event_at` (`formatViewerTimestamp`). On the session pane, a Claude Code or Codex helper marked
 `gateway_cost_included_in_parent` hides its own estimate with no note or caption while the run
 has a known `gateway_cost.cost_usd`. When `gateway_cost` is absent or its `cost_usd` is null
 (no priced call or overflow), and for shared readers, all three surfaces show the labelled

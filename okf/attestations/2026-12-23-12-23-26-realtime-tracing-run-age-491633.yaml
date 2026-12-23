@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek/12-23-26-realtime-tracing-run-age"
+  at: "2026-12-23T14:43:08.903694Z"
+  kind: reread
+  status: pass
+  method: "Read the edited runs-list and run-page header paragraphs (lines 1104-1142) against workflow-runs.tsx and workflow-run.tsx at the PR head; the file was not otherwise re-read and no command was run."
+  details: "RUN-AGE: open run header and session rows show formatViewerTimestamp(last_event_at), ended run stays relative, open runs-list rows show formatViewerTimestamp while ended rows stay relative."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/12-23-26-realtime-tracing-run-age"
+  at: "2026-12-23T14:43:11.575160Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for tasks.json, docs_seed, Live workflow runs, runs list and last event; it maps the guide files and summarizes the Workflows guide subsections without their last-event wording. Not re-read."
+  details: "RUN-AGE updates three existing Agent traces guide paragraphs in tasks.json for date-and-clock last-event display; no seed-loader or target rule changes."

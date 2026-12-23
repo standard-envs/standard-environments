@@ -14,7 +14,7 @@ import {
 } from "@/data/workflow-runs-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatWorkflowRunCostParts } from "@/lib/retained-metrics";
-import { formatRelative } from "@/lib/utils";
+import { formatRelative, formatViewerTimestamp } from "@/lib/utils";
 
 import { hideable, HideOffLanes, isOn, LaneHeading } from "./workflow-lane-controls";
 import type { WorkflowRefinement } from "./workflow-refinement";
@@ -190,7 +190,7 @@ function WorkflowRunRow({
         {shown.session_count === 1 ? "1 session" : `${shown.session_count} sessions`}
         {shown.total_tokens !== null ? ` · ${shown.total_tokens.toLocaleString()} tokens` : ""}
         {formatWorkflowRunCostParts(shown).map((part) => ` · ${part}`).join("")}
-        {` · ${formatRelative(shown.last_event_at)}`}
+        {` · ${shown.ended_at === null ? formatViewerTimestamp(shown.last_event_at) : formatRelative(shown.last_event_at)}`}
       </span>
       {owned && shown.ended_at === null ? (
         <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} />
