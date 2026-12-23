@@ -286,6 +286,10 @@ async def _sync_platform_catalogs_at_start(
             if isinstance(exc, PlatformCatalogUnavailable):
                 failed = tuple(pid for pid in exc.failed if pid not in exc.empty)
                 reason = str(exc)
+                # Review (a booting gateway's empty list needs a retry) does not hold:
+                # STA-1469 asks for none and the stored row stays; by answer size, none
+                # of the CheaperInference failures read on 2026-12-23 was an empty list.
+                # A Refresh or the next worker start reads the list again.
                 if exc.empty and not failed:
                     logger.warning(
                         "platform catalog sync at start not retried, "
