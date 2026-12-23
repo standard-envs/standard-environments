@@ -1718,46 +1718,24 @@ def test_a_single_agent_launch_compares_no_lineup() -> None:
     ) == ["team lineup"]
 
 
-@pytest.mark.parametrize("before_classes", [False, True])
-async def test_installed_slot_freezes_archive(
-    launch: Launch, monkeypatch: pytest.MonkeyPatch, before_classes: bool
+@pytest.mark.parametrize("in_place", [False, True])
+async def test_a_team_job_takes_the_sandbox_an_ordinary_run_of_its_task_takes(
+    launch: Launch, monkeypatch: pytest.MonkeyPatch, in_place: bool
 ) -> None:
-    """Bind the original lineup to the package without publishing commands."""
-    from ge_core.config import GcpBatchSettings
-
-    launch.services.settings.gcpbatch = GcpBatchSettings(
-        team_operator=dict(
-            contract_id=str(TASK_ID),
-            image="registry.example/operator@sha256:" + "d" * 64,
-            agent="example:Agent",
-            environment="example:Environment",
-            verifier="example:Verifier",
-        )
-    )
-    launch.task.state = ReviewState.ACCEPTED
-    launch.task.archive_digest = "sha256:" + "e" * 64
-    raw = TEAM + b"\n# se-team-package-sha256=" + b"b" * 64 + b"\n"
+    """A draft task with only a Dockerfile and no package stamp launches, and is graded
+    on its agents' machine only when the task's own admission said so."""
+    kwargs = {"project_id": "p", "region": "r", "images": {"base:1": "copy:1"}}
+    if in_place:
+        kwargs["graded_in_place"] = True
     monkeypatch.setattr(
-        team_submission, "read_bundle_files", AsyncMock(return_value={"task.toml": raw})
+        router, "resolve_sandbox", AsyncMock(return_value=("gcpbatch", kwargs))
     )
-    approved = AsyncMock(return_value={})
-    monkeypatch.setattr(team_submission, "hosted_team_images", approved, raising=False)
+    launch.task.state = ReviewState.DRAFT
     job = await launch.submit(_body())
-    assert job.sandbox_graded_in_place
-    [lineup] = launch.session.of(JobTeamLineup)
-    public = job.harbor_job_config["team_execution"]
-    assert public["task_digest"] == "sha256:" + "e" * 64
-    assert public["lineup_digest"] == lineup.lineup_digest
-    assert public["package_fingerprint"] == "b" * 64
-    assert "members" not in public and "seats" not in public
-    assert job.harbor_job_config["team_operator"] == {
-        "agent": "example:Agent",
-        "environment": "example:Environment",
-        "verifier": "example:Verifier",
-    }
-    approved.assert_awaited_once()
-    if before_classes:  # still active from before jobs froze them: the same request
-        del job.harbor_job_config["team_operator"]
+    assert job.environment_kwargs == kwargs
+    config = job.harbor_job_config
+    assert config["agents"] == [{"name": "team-harness"}]
+    assert {"team_execution", "team_operator", "environment"}.isdisjoint(config)
     _replay(launch, job)
     launch.ceiling.reset_mock()
     assert await launch.submit(_body()) is job

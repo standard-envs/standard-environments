@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -1445,63 +1447,69 @@ async def test_a_target_read_lists_its_seats_without_keys_or_commands(
     assert "claude --model" not in text and str(LEAD_KEY) not in text
 
 
-@pytest.mark.parametrize(
-    "image, runner, enabled",
-    [
-        (None, None, False),
-        ("repo:tag", None, False),
-        ("registry.example/operator@sha256:" + "a" * 64, None, True),
-        ("registry.example/operator@sha256:" + "a" * 64, "b", True),
-        ("registry.example/operator@sha256:" + "a" * 64, "a", False),
-    ],
-)
-async def test_installed_team_lane(
-    image: str | None, runner: str | None, enabled: bool
-) -> None:
-    """Readiness and admission require a pinned operator that is not the runner."""
-    from ge_api.services.run_group_lanes import lane_readiness
-    from ge_core.config import GcpBatchSettings
+@pytest.fixture
+def released(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    """Serve requests from a deployed image that carries these wheels."""
+    from ge_core import runner_code
+    from ge_core.config import get_settings
 
-    runtime = dict(
-        contract_id=str(TASK_ID),
-        image=image,
-        agent="example:Agent",
-        environment="example:Environment",
-        verifier="example:Verifier",
-    )
-    batch = GcpBatchSettings.model_validate(
-        {
-            "team_operator": runtime if image else None,
-            "runner_image": runner and "registry.example/runner@sha256:" + runner * 64,
-        }
-    )
+    def release(*names: str, manifest: bool = True) -> None:
+        """Lay the wheels out as the image build does and drop what is remembered."""
+        wheels = []
+        for name in names:
+            path = tmp_path / f"{name}-1.0.0-py3-none-any.whl"
+            path.write_bytes(name.encode())
+            digest = "sha256:" + hashlib.sha256(name.encode()).hexdigest()
+            wheels.append(runner_code.CodeWheel(path.name, digest, path))
+        if manifest:
+            runner_code.write_manifest(wheels, tmp_path)
+        monkeypatch.setenv("GE_RUNNER__CODE_WHEELS_DIR", str(tmp_path))
+        get_settings.cache_clear()
+        runner_code.process_wheels.cache_clear()
+
+    yield release
+    monkeypatch.undo()
+    get_settings.cache_clear()
+    runner_code.process_wheels.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "wheels, enabled",
+    [
+        (None, False),
+        ((), False),
+        (("ge_core",), False),
+        (("ge_core", "team_harness_docs"), False),
+        (("ge_core", "team_harness"), True),
+    ],
+    ids=["checkout", "unreadable", "public", "another package", "with the team"],
+)
+async def test_every_lane_runs_teams_once_the_release_has_their_package(
+    released: Any, wheels: tuple[str, ...] | None, enabled: bool
+) -> None:
+    """The wheels in the image are the one switch, for discovery and admission alike."""
+    from ge_api.services.run_group_lanes import lane_readiness
+
+    if wheels is not None:
+        released(*wheels, manifest=bool(wheels))
     services = MagicMock()
-    services.settings.gcpbatch = batch
     services.settings.runner.lane_refusal.return_value = "other readiness condition"
     lanes = await lane_readiness(services, MagicMock())
     assert [s.lane.provider for s in lanes if s.lane.supports_team_harness] == (
-        ["gcpbatch"] if enabled else []
+        ["docker", "gcpbatch"] if enabled else []
     )
-    assert (team_lane_refusal("gcpbatch", batch) is None) == enabled
-    assert team_lane_refusal("docker", batch)
+    for provider in ("docker", "gcpbatch"):
+        assert (team_lane_refusal(provider) is None) == enabled
+    # gke has no lane row, whatever the release carries.
+    assert team_lane_refusal("gke") is not None
 
 
-async def test_an_installed_lane_admits_the_own_key_price_check(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_a_lane_with_teams_admits_the_own_key_price_check(
+    monkeypatch: pytest.MonkeyPatch, released: Any
 ) -> None:
-    """A price lookup rechecks the lane with the same operator that admitted it."""
-    from ge_core.config import GcpBatchSettings
-
+    """A price lookup rechecks the lane against the release that admitted it."""
+    released("team_harness")
     services = MagicMock()
-    services.settings.gcpbatch = GcpBatchSettings(
-        team_operator=dict(
-            contract_id=str(TASK_ID),
-            image="registry.example/operator@sha256:" + "d" * 64,
-            agent="example:Agent",
-            environment="example:Environment",
-            verifier="example:Verifier",
-        )
-    )
 
     async def prime(*_: Any, before_own_key_read: Any, **__: Any) -> None:
         """Read an own-key price, which asks for the source check first."""
@@ -1517,33 +1525,21 @@ async def test_an_installed_lane_admits_the_own_key_price_check(
     assert await router.create_run_group(*arguments) == "read"
 
 
-async def test_installed_group_keeps_individual_contracts(
+async def test_a_groups_jobs_are_ordinary_jobs_of_their_own_lineups(
     monkeypatch: pytest.MonkeyPatch, listed: Any
 ) -> None:
-    """Every target retains its own digest across repeated rounds of the same task."""
-    from ge_core.config import GcpBatchSettings
+    """Each job keeps its own lineup across repeated rounds of the same task, on the
+    sandbox that task's ordinary admission gave it."""
     from ge_core.harbor.continuation import TaskContinuation
-    from ge_core.models.review import ReviewState
 
     context = _keyed(monkeypatch)
-    context.services.settings.gcpbatch = GcpBatchSettings(
-        team_operator=dict(
-            contract_id=str(TASK_ID),
-            image="registry.example/operator@sha256:" + "d" * 64,
-            agent="example:Agent",
-            environment="example:Environment",
-            verifier="example:Verifier",
-        )
-    )
     prepared = _prepared()
     task: Any = prepared.tasks[0].ran
-    task.state = ReviewState.ACCEPTED
-    raw = TEAM + b"\n# se-team-package-sha256=" + b"b" * 64 + b"\n"
     monkeypatch.setattr(
-        team_submission, "read_bundle_files", AsyncMock(return_value={"task.toml": raw})
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(return_value={"task.toml": TEAM}),
     )
-    approved = AsyncMock(return_value={})
-    monkeypatch.setattr(team_submission, "hosted_team_images", approved)
     monkeypatch.setattr(team_submission, "require_judge_key", MagicMock())
     jobs, targets = await team_submission.submit_team_jobs(
         context,
@@ -1555,23 +1551,18 @@ async def test_installed_group_keeps_individual_contracts(
         AsyncMock(),
     )
     assert len(targets) == 6 and len(jobs) == 12
-    assert all(job.sandbox_graded_in_place for job in jobs)
-    assert (
-        len(
-            {job.harbor_job_config["team_execution"]["contract_digest"] for job in jobs}
+    for job in jobs:
+        assert not job.sandbox_graded_in_place
+        assert job.harbor_job_config["agents"] == [{"name": "team-harness"}]
+        assert {"team_execution", "team_operator"}.isdisjoint(job.harbor_job_config)
+    stored = context.session.of(JobTeamLineup)
+    assert [(row.job_id, row.lineup_digest) for row in stored] == [
+        (job.job_id, digest)
+        for job, digest in zip(
+            jobs, (t.lineup_digest for t in targets for _ in range(2)), strict=True
         )
-        == 6
-    )
-    assert [
-        job.harbor_job_config["team_execution"]["lineup_digest"] for job in jobs
-    ] == [t.lineup_digest for t in targets for _ in range(2)]
-    classes = {
-        "agent": "example:Agent",
-        "environment": "example:Environment",
-        "verifier": "example:Verifier",
-    }
-    assert all(job.harbor_job_config["team_operator"] == classes for job in jobs)
-    approved.assert_awaited_once()
+    ]
+    assert len({row.lineup_digest for row in stored}) == 6
 
 
 @pytest.mark.parametrize("stage", ["agent", "grader"])

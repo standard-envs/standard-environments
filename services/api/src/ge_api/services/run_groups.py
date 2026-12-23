@@ -168,7 +168,7 @@ from ge_core.comparison_fingerprint import (
     ModelIdentity,
     build_comparison_fingerprint,
 )
-from ge_core.config import GcpBatchSettings, RunnerEnvironment
+from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS, UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
@@ -1202,13 +1202,11 @@ async def prepare_run_group(
     )
 
 
-def require_team_lane(
-    run: RunGroupLaunchRequest, batch: GcpBatchSettings | None
-) -> None:
+def require_team_lane(run: RunGroupLaunchRequest) -> None:
     """Refuse a team launch on a lane that cannot run one, before it writes, prices
     or probes anything."""
     if run.team_lineup is not None and (
-        refusal := team_lane_refusal(run.sandbox.provider, batch)
+        refusal := team_lane_refusal(run.sandbox.provider)
     ):
         raise RunGroupRefused(refusal)
 
@@ -1217,7 +1215,6 @@ async def can_price_run_groups(
     session: AsyncSession,
     principal: Principal,
     bodies: Sequence[RunGroupSubmitRequest],
-    batch: GcpBatchSettings | None,
 ) -> bool:
     """Preview source admission before provider I/O and leave replay to its lock."""
     existing = sa.exists().where(
@@ -1227,7 +1224,7 @@ async def can_price_run_groups(
     if await session.scalar(sa.select(existing)):
         return False
     for body in bodies:
-        require_team_lane(body.run, batch)
+        require_team_lane(body.run)
     # Comparison arms share the source and selection. Preparation rechecks both.
     await select_tasks(session, principal, bodies[0], for_share=False)
     return True

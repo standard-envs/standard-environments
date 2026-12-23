@@ -210,6 +210,22 @@ def process_wheels() -> tuple[CodeWheel, ...]:
     return wheels
 
 
+def _names_package(wheels: tuple[CodeWheel, ...], package: str) -> bool:
+    """Whether one of *wheels* is *package*'s."""
+    return any(wheel.filename.startswith(f"{package}-") for wheel in wheels)
+
+
+def release_runs_teams() -> bool:
+    """Whether this release was built with the team package; a checkout never is, and
+    an image whose wheels cannot be read runs nothing."""
+    if get_settings().runner.code_wheels_dir is None:
+        return False
+    try:
+        return _names_package(process_wheels(), TEAM_WHEEL)
+    except CodeBundleUnavailable:
+        return False
+
+
 class RunnerCode:
     """Ships this process's wheels to one lane store and names them for the VM."""
 
@@ -223,7 +239,7 @@ class RunnerCode:
     async def carries(self, package: str) -> bool:
         """Whether the VM of a job from this release gets *package*'s wheel."""
         wheels = await asyncio.to_thread(self._wheels)
-        return any(wheel.filename.startswith(f"{package}-") for wheel in wheels)
+        return _names_package(wheels, package)
 
     async def env(self, storage: ObjectStorage, store_url: str) -> dict[str, str]:
         async with self._lock:

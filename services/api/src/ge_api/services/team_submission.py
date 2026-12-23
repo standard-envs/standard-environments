@@ -44,10 +44,6 @@ from ge_api.services.credentials import (
     reresolve_for_retry,
 )
 from ge_api.services.endpoints import owned_alias_facts
-from ge_api.services.evaluation_config_lineage import (
-    TEAM_OPERATOR_CONFIG_KEY,
-    team_operator_record,
-)
 from ge_api.services.job_env import build_job_env
 from ge_api.services.jobs import (
     DraftRunSubject,
@@ -65,7 +61,6 @@ from ge_api.services.jobs import (
     active_task_job,
     estimate_task_job_usd,
     gateway_option_models,
-    hosted_team_images,
     launch_judge_env,
     launch_option_kwargs,
     require_judge_key,
@@ -95,7 +90,6 @@ from ge_cli_core.models.model_providers import (
     CatalogSource,
 )
 from ge_cli_core.models.model_shapes import is_self_hosted_alias
-from ge_cli_core.repo_manifest import authored_package_task
 from ge_cli_core.team import (
     TEAM_HARNESS,
     Experiment,
@@ -109,7 +103,6 @@ from ge_cli_core.team import TeamJudge as JudgeSelection
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import LegacyTarballBundle, read_bundle_files
-from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.provider_support import (
@@ -123,15 +116,13 @@ from ge_core.harbor.provider_support import (
     team_cli_route,
     team_owner_route,
 )
-from ge_core.harbor.team_contract import authored_workflow, effective_contract
+from ge_core.harbor.team_contract import authored_workflow
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialRole
-from ge_core.models.review import ReviewState
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
-from ge_core.runner_images import installed_team_operator
 from ge_core.task_judge import names_no_judge_selector
 
 
@@ -188,7 +179,6 @@ class TeamPlan:
 
     targets: tuple[TeamTarget, ...]
     teams: Mapping[UUID, Sequence[dict[str, Any]]]
-    fingerprints: Mapping[UUID, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,20 +286,16 @@ async def _read_lineups(
     archive_digest: str | None,
     run: RunGroupLaunchRequest | JobSubmitRequest,
     harness_versions: Mapping[str, str],
-) -> tuple[tuple[TeamTarget, ...], list[dict[str, Any]], str]:
+) -> tuple[tuple[TeamTarget, ...], list[dict[str, Any]]]:
     """The lineups *run* selects from the stored task *name*, refused by that name."""
     try:
         with task_storage_reachable(storage):
             files = await read_bundle_files(
                 storage, archive_digest or "", ("task.toml",)
             )
-        raw = files["task.toml"]
-        targets, teams = await asyncio.to_thread(
-            plan_lineups, raw, run, harness_versions
+        return await asyncio.to_thread(
+            plan_lineups, files["task.toml"], run, harness_versions
         )
-        stamp = raw.removeprefix(authored_package_task(raw))
-        fingerprint = stamp.partition(b"=")[2].partition(b"\n")[0].decode()
-        return targets, teams, fingerprint
     # Review finding shown invalid: a malformed member is a ValidationError below,
     # so a KeyError here is only a bundle with no task.toml.
     except (FileNotFoundError, LegacyTarballBundle, KeyError) as exc:
@@ -334,14 +320,9 @@ async def plan_group(
     stores one lineup and one roster per target for all of its tasks."""
     shared: tuple[TeamTarget, ...] | None = None
     teams = {}
-    fingerprints = {}
     for selected in prepared.tasks:
         name = f"{selected.task.org}/{selected.task.name}"
-        (
-            targets,
-            teams[selected.task.task_id],
-            fingerprints[selected.task.task_id],
-        ) = await _read_lineups(
+        targets, teams[selected.task.task_id] = await _read_lineups(
             storage, name, selected.ran.archive_digest, run, harness_versions
         )
         if shared is not None and targets != shared:
@@ -351,7 +332,7 @@ async def plan_group(
             )
         shared = targets
     assert shared is not None
-    return TeamPlan(shared, teams, fingerprints)
+    return TeamPlan(shared, teams)
 
 
 async def _team_credential(
@@ -997,57 +978,6 @@ async def _team_judge(
     return TeamJudge(env, keys)
 
 
-async def _freeze_task(
-    context: TeamLaunch,
-    task: Task | DraftRunSubject,
-    sandbox: ChildSandbox,
-    targets: Sequence[TeamTarget],
-    teams: Sequence[dict[str, Any]],
-    fingerprint: str,
-) -> dict[str, dict[str, Any]]:
-    """Bind one archive and approved image set to each planned lineup before writes."""
-    from ge_api.services.sandbox import _require_generated_validation, _trusted_runtime
-
-    installed = installed_team_operator(
-        getattr(context.services.settings, "gcpbatch", None)
-    )
-    if installed is None or sandbox.environment != "gcpbatch":
-        return {}
-    if not fingerprint or not task.archive_digest:
-        raise JobSubmissionRefused("hosted teams require a versioned team package")
-    descriptors = {
-        target.lineup_digest: effective_contract(
-            team,
-            target.lineup_digest,
-            contract_id=installed.contract_id,
-            task_digest=task.archive_digest,
-            package_fingerprint=fingerprint,
-        ).descriptor()
-        for target, team in zip(targets, teams, strict=True)
-    }
-    storage = context.services.storage
-    trusted = task.state is not ReviewState.ACCEPTED and _trusted_runtime(
-        task, await _require_generated_validation(context.session, [task], storage)
-    )
-    # Review finding (a job held on an image publish loses its approved images) shown
-    # invalid: `_admission_images` gives a source-built package no local references, so
-    # it is never held, and a package with no source build is refused here anyway.
-    await hosted_team_images(
-        storage,
-        task,
-        next(iter(descriptors.values())),
-        sandbox.environment_kwargs.get("images", {}),
-        trusted_runtime=trusted,
-    )
-    return {
-        key: {
-            "team_execution": descriptor.model_dump(mode="json"),
-            TEAM_OPERATOR_CONFIG_KEY: team_operator_record(installed),
-        }
-        for key, descriptor in descriptors.items()
-    }
-
-
 def _team_job(
     context: TeamLaunch,
     task: Task | DraftRunSubject,
@@ -1055,16 +985,13 @@ def _team_job(
     sandbox: ChildSandbox,
     continuation: TaskContinuation | None,
     judge: TeamJudge,
-    descriptors: dict[str, dict[str, Any]],
     organization_id: UUID | None = None,
 ) -> JobSubmission:
-    """One lineup's pending job, priced at one trial per model-backed seat."""
+    """One lineup's pending job, priced at one trial per model-backed seat. Its task,
+    machine and grading are an ordinary run's (ADR-0095)."""
     settings = context.settings
     environment, kwargs = sandbox.environment, sandbox.environment_kwargs
     config = team_job_config(task, continuation)
-    if descriptors:
-        config |= descriptors[target.lineup_digest]
-        kwargs = {**kwargs, GRADED_IN_PLACE: True}
     if (source := source_build_environment(environment, kwargs)) is not None:
         config["environment"] = source
     return JobSubmission(
@@ -1132,17 +1059,6 @@ async def submit_team_jobs(
         selected.task.task_id: sandbox
         for selected, sandbox in zip(prepared.tasks, sandboxes, strict=True)
     }
-    descriptors = {
-        selected.task.task_id: await _freeze_task(
-            context,
-            selected.ran,
-            sandbox_by_task[selected.task.task_id],
-            plan.targets,
-            plan.teams[selected.task.task_id],
-            plan.fingerprints[selected.task.task_id],
-        )
-        for selected in prepared.tasks
-    }
     jobs = await add_team_jobs(
         context.session,
         prepared,
@@ -1156,7 +1072,6 @@ async def submit_team_jobs(
             sandbox_by_task[selected.task.task_id],
             continuations[selected.ran.archive_digest],
             judge,
-            descriptors[selected.task.task_id],
             organization_id,
         ),
     )
@@ -1213,7 +1128,7 @@ async def submit_team_job(
     """Check one task's single lineup, its keys and its judge, then write its job, or
     answer with the active one when it runs the same launch."""
     session, user_id = context.session, context.principal.user_id
-    targets, [team], fingerprint = await _read_lineups(
+    targets, [team] = await _read_lineups(
         context.services.storage,
         f"{task.org}/{task.name}",
         task.archive_digest,
@@ -1223,10 +1138,7 @@ async def submit_team_job(
     judge = await _team_judge(context, launch, [task])
     admitted = await context.admit(launch, targets)
     [target], [team] = _freeze_seats(admitted, [team])
-    descriptors = await _freeze_task(
-        context, task, sandbox, [target], [team], fingerprint
-    )
-    job = _team_job(context, task, target, sandbox, continuation, judge, descriptors)
+    job = _team_job(context, task, target, sandbox, continuation, judge)
     grants = _seat_grants(target)
     bindings = {role: key.credential_id for role, key in judge.keys.items()}
     await credential_preflight(
@@ -1250,9 +1162,7 @@ async def submit_team_job(
             bindings=bindings,
             env_rows=job.env,
             model_route=None,
-            environment_kwargs=job.environment_kwargs
-            if descriptors
-            else sandbox.environment_kwargs,
+            environment_kwargs=sandbox.environment_kwargs,
             active_team_lineup=await _active_lineup(session, active.job_id, picked),
             team_lineup=_lineup_identity(
                 target.lineup_digest, target.seats, grants, picked
