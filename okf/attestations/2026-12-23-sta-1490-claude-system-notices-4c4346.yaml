@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1490-claude-system-notices"
+  at: "2026-12-23T18:50:49.918763Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/trace-data.md:625-690 against claude_code_projection.py:1-870 (read in full at 820f96b96e) and verified all predicates of _opens_turn, _user_text, _NOT_TYPED, and ClaudeSessionProjector._emit_user."
+  details: "Documented that workflow tracing emits source system for emitted user records rejected by _opens_turn, keeping text and leaving privacy, turn starts, and Harbor live previews unchanged; run page still starts a new turn on any setup step after agent work."

@@ -889,3 +889,148 @@ def test_a_cancel_after_a_finished_tool_marks_nothing() -> None:
     )
     assert early.steps + later.steps == held
     assert [step.get("extra") for step in held] == [None, None, None]
+
+
+CAPTURED_TASK_NOTICE = (
+    "<task-notification>\n<summary>made-up stop notice</summary>\n</task-notification>"
+)
+CAPTURED_COMPACT = "made-up continuation summary"
+CAPTURED_CLEAR = (
+    "<command-name>/clear</command-name>\n"
+    "<command-message>clear</command-message>\n"
+    "<command-args></command-args>"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "extra"),
+    [
+        (
+            CAPTURED_TASK_NOTICE,
+            {
+                "promptSource": "system",
+                "turnOrigin": "task_notification",
+                "origin": {"kind": "task-notification"},
+            },
+        ),
+        (
+            CAPTURED_COMPACT,
+            {
+                "isCompactSummary": True,
+                "isVisibleInTranscriptOnly": True,
+                "turnOrigin": "task_notification",
+            },
+        ),
+        (CAPTURED_CLEAR, {}),
+    ],
+    ids=["task-notification", "compact-summary", "clear"],
+)
+def test_captured_claude_notices_emit_system_steps(
+    text: str, extra: dict[str, Any]
+) -> None:
+    """Real 2.1.354 notice shapes become system steps with their text kept."""
+    [step] = _whole(_line("user", {"content": text}, **extra)).steps
+    assert (step["source"], step["message"]) == ("system", text)
+
+
+@pytest.mark.parametrize(
+    ("text", "extra"),
+    [
+        (NOTICE, {}),
+        ("made-up system prompt", {"promptSource": "system"}),
+        ("[Request interrupted by user for tool use]", {}),
+        ("<bash-stdout>made-up</bash-stdout>", {}),
+        ("<local-command-stdout>made-up</local-command-stdout>", {}),
+        ("   ", {}),
+    ],
+    ids=[
+        "notice-without-prompt-source",
+        "system-plain-text",
+        "interrupted",
+        "bash-stdout",
+        "local-command-stdout",
+        "whitespace-only",
+    ],
+)
+def test_uncaptured_non_prompt_records_follow_opens_turn_as_system(
+    text: str, extra: dict[str, Any]
+) -> None:
+    """Records with no local capture still become system steps via _opens_turn."""
+    [step] = _whole(_line("user", {"content": text}, **extra)).steps
+    assert (step["source"], step["message"]) == ("system", text)
+
+
+@pytest.mark.parametrize(
+    ("text", "extra"),
+    [
+        (
+            "made-up typed prompt",
+            {
+                "promptSource": "typed",
+                "turnOrigin": "human",
+                "origin": {"kind": "human"},
+            },
+        ),
+        (
+            "made-up queued prompt",
+            {
+                "promptSource": "queued",
+                "turnOrigin": "human",
+                "origin": {"kind": "human"},
+                "sentAtMs": 1_000,
+            },
+        ),
+        (
+            "<command-message>made-up</command-message>\n<command-name>/made-up</command-name>",
+            {"turnOrigin": "human", "origin": {"kind": "human"}},
+        ),
+    ],
+    ids=["typed", "queued", "command-message"],
+)
+def test_captured_human_prompts_stay_user_steps(
+    text: str, extra: dict[str, Any]
+) -> None:
+    """Typed, queued and slash command-message prompts remain user steps."""
+    [step] = _whole(_line("user", {"content": text}, **extra)).steps
+    assert (step["source"], step["message"]) == ("user", text)
+
+
+def test_uncaptured_interrupt_keeps_cancel_mark_on_reply() -> None:
+    """The flushed reply keeps the abort mark while the interrupt line is system."""
+    data = PROMPT + CUT + _interrupt()
+    steps = _whole(data).steps
+    assert [(s["source"], s.get("extra")) for s in steps] == [
+        ("user", None),
+        ("agent", {"stop_reason": "aborted"}),
+        ("system", None),
+    ]
+
+
+def test_stream_projector_keeps_captured_task_notice_as_user() -> None:
+    """Harbor live previews (IncrementalClaudeCodeProjector) stay on user."""
+    raw = _line(
+        "user",
+        {"content": CAPTURED_TASK_NOTICE},
+        promptSource="system",
+        turnOrigin="task_notification",
+        origin={"kind": "task-notification"},
+    ).decode()
+    [step] = IncrementalClaudeCodeProjector().feed([raw], finalize=True).steps
+    assert (step["source"], step["message"]) == ("user", CAPTURED_TASK_NOTICE)
+
+
+def test_system_relabel_preserves_tracing_switch_gating() -> None:
+    """Relabeling notices leaves kept messages, consumed offset and carried intact."""
+    before_notice = _said(CAPTURED_TASK_NOTICE, 1, promptSource="system")
+    after_notice = _said(CAPTURED_TASK_NOTICE, 6, promptSource="system")
+    data = b"".join([_said("ask", 1), before_notice, _said("next", 5), after_notice])
+    piece = project_claude_session(data, force=True, periods=TracingPeriods((2, 4)))
+    assert [(s["source"], s["message"]) for s in piece.steps] == [
+        ("user", "ask"),
+        ("system", CAPTURED_TASK_NOTICE),
+        ("user", "next"),
+    ]
+    assert piece.consumed == len(data)
+    assert piece.carried == {
+        "turns": ["1970-01-01T00:00:01.000Z", "1970-01-01T00:00:05.000Z"]
+    }
