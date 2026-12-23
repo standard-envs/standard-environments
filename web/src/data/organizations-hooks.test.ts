@@ -137,6 +137,20 @@ it.each([
   expect(result.current.data).toBeUndefined();
 });
 
+it("asks REST again when the invitations are withdrawn after REST answered for the members", /** The later withdrawal is the boundary, as for plugin cards. */ async () => {
+  const first = { members: [{ userId: "old", displayName: "Old", role: "owner" as const }], invitations: [] };
+  vi.mocked(fetchBillingMembers).mockResolvedValueOnce(first).mockReturnValue(new Promise(() => {}));
+  replica.detail = { zeroReadRevokedAt: Date.now() };
+  const { result, rerender } = renderHook(/** The members read alone. */ () => useBillingMembers(ACME, true), { wrapper: provider() });
+  await waitFor(() => expect(result.current.data).toEqual(first));
+
+  replica.invitations = { zeroReadRevokedAt: Date.now() + 1 };
+  rerender();
+
+  await waitFor(() => expect(fetchBillingMembers).toHaveBeenCalledTimes(2));
+  expect(result.current.data).toBeUndefined();
+});
+
 /** Render Acme's members beside the changes, then invite Carol and let the write's one shot end. */
 async function inviteCarolAndExpire() {
   vi.useFakeTimers({ shouldAdvanceTime: true });
