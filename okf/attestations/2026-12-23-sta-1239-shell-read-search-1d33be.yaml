@@ -96,3 +96,10 @@
   status: pass
   method: "Read the analyze-behaviour-p line against that paragraph in docs_seed/analyze.json after its variable clause was added. The rest was not read."
   details: "The guide names a variable as a run; the note's line needed no change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1239-shell-read-search"
+  at: "2026-12-23T17:24:17.057088Z"
+  kind: reread
+  status: pass
+  method: "Read the skills bullet after editing it, against _PATH_VARIABLE and reads_skill_file in trace_tool_metrics.py. The rest was not read again."
+  details: "A variable that begins a path still loads a skill."

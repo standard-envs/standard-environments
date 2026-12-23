@@ -494,6 +494,8 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
 CODE_MODE_MCP = {"codex": "exec"}
 #: A skill loaded by reading its file through the shell, as Codex does.
 SKILL_FILE = re.compile(r"(?<![\w.-])skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
+#: A variable that begins a path, as in `cat "$HOME/skills/pdf/SKILL.md"`.
+_PATH_VARIABLE = re.compile(r"(?<![^\s\"<=])\$(?:\w++|\{\w++\})/")
 #: Output sent to /dev/null or to another descriptor, which writes no file.
 _HARMLESS_REDIRECT = re.compile(r"(?<!\d)\d*>>?\s*(?:/dev/null(?![^\s;&|)])|&\s*\d+)")
 #: Standard output sent to /dev/null (`>`, `1>`, `&>`), so nothing reaches the agent.
@@ -534,6 +536,7 @@ def reads_skill_file(line: str) -> bool:
     SKILL.md in it is loaded rather than listed, searched or written."""
     if _DISCARDED_STDOUT.search(line):
         return False
+    line = _PATH_VARIABLE.sub("/", line)
     if shell_class(line) == "read":
         return True
     # Any other lone `sed -n` counts as before STA-1239: no `-i`, and none of these even

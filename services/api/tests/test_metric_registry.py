@@ -934,7 +934,6 @@ def test_a_line_that_only_reads_is_not_mistaken_for_a_write(command, expected):
         ("sed -n '1!p' {}", True),
         ("sed -n '1, 20p' {}", True),
         ("sed --posix -n '/needle/Ip' {}", True),
-        ('cat < "$HOME/{}"', False),
         ("sed -n 'w {}&&q' a.py", False),
         ("sed -n 'w {}||q' a.py", False),
         ("sed -n 'w {}&q' a.py", False),
@@ -1380,6 +1379,26 @@ def test_the_kept_trace_facts_survive_the_projection_read():
     assert read["trace_steps"][0]["model"] == "m"
     assert read["trace_steps"][0]["at"] == "2026-10-21T12:00:00.000Z"
     assert read["trace_steps"][0]["cache_write_tokens"] == 9
+
+
+@pytest.mark.parametrize(
+    ("command", "loaded"),
+    [
+        ("cat $HOME/{}", True),
+        ('cat "${{CODEX_HOME}}/{}"', True),
+        ('cat < "$HOME/{}"', True),
+        ("find $HOME/{} -delete", False),
+        ("p='w out'; sed -n \"$p\" {}", False),
+    ],
+)
+def test_a_skill_loads_through_a_variable_that_begins_its_path(command, loaded):
+    """Codex can name its home by a variable; Tool mix still calls the line a run."""
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    line = command.format("skills/pdf/SKILL.md")
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": line}))
+    assert trace["skills"] == ({"pdf": 1} if loaded else {})
+    assert shell_class(line) is None
 
 
 def test_a_glob_over_skill_files_names_no_skill():
