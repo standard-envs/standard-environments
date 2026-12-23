@@ -59,9 +59,11 @@ record holds the parts later PRs build on.
    `leaderboard_groups.reader_group_scope` passes the benchmark to
    `shared_group(None, group, benchmark_id=B)` at every group join and to
    `task_access.visible_to(None, benchmark_id=B)` for newer task versions, and keeps
-   `trial_evidence_allowed(None)`. It therefore reads the benchmark's committed groups: no
-   owner-only credentials, no draft revision, and no generated task whose security review
-   has not passed. Of newer task versions it reads those that are public or, on an
+   `trial_evidence_allowed(None)`. It excludes owner-only groups, groups that ran
+   a draft and groups with a generated task still awaiting security approval.
+   Deleting a draft sets `run_groups.owner_only` in the transaction that removes
+   the revision pins. Even the group's committed trials stay out of the shared answer.
+   Of newer task versions it reads those that are public or, on an
    unpublished benchmark, its own members with an approved origin. Building this answer
    grants no access. A read still needs the reader's own current grant or publication. The
    campaign comparison keeps `shared_group_scope`, which opens a published benchmark's

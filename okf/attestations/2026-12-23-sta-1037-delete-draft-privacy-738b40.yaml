@@ -1,0 +1,56 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1037-delete-draft-privacy"
+  at: "2026-12-23T00:36:28.463004Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for draft_deletion, delete_draft, _keep_runs_private, _bound_jobs, both binding tables, draft deletion wording and getting-started-run-readers-sharing. No matches. Did not read the full notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1037-delete-draft-privacy"
+  at: "2026-12-23T00:36:28.463004Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for draft_deletion, delete_draft, _keep_runs_private, _bound_jobs, both binding tables, draft deletion wording and getting-started-run-readers-sharing. No matches. Did not read the full notes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1037-delete-draft-privacy"
+  at: "2026-12-23T00:36:28.463004Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for draft_deletion, delete_draft, _keep_runs_private, _bound_jobs, both binding tables, draft deletion wording and getting-started-run-readers-sharing. No matches. Did not read the full notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1037-delete-draft-privacy"
+  at: "2026-12-23T00:36:28.463004Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for draft_deletion, delete_draft, _keep_runs_private, _bound_jobs, both binding tables, draft deletion wording and getting-started-run-readers-sharing. No matches. Did not read the full notes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1037-delete-draft-privacy"
+  at: "2026-12-23T00:36:28.463004Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for draft_deletion, delete_draft, _keep_runs_private, _bound_jobs, both binding tables, draft deletion wording and getting-started-run-readers-sharing. No matches. Did not read the full notes."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1037-delete-draft-privacy"
+  at: "2026-12-23T00:36:28.463004Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for draft_deletion, delete_draft, _keep_runs_private, _bound_jobs, both binding tables, draft deletion wording and getting-started-run-readers-sharing. No matches. Did not read the full notes."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "codex/sta-1037-delete-draft-privacy"
+  at: "2026-12-23T00:36:28.463004Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for draft_deletion, delete_draft, _keep_runs_private, _bound_jobs, both binding tables, draft deletion wording and getting-started-run-readers-sharing. No matches. Did not read the full notes."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1037-delete-draft-privacy"
+  at: "2026-12-23T00:36:31.145055Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for draft_revision_runs, Deleting a draft, post-creation writer and owner_only. Checked the public pool and version removal paragraphs against _keep_runs_private. Did not read the full note."
+  details: "The earlier search for writers predates draft deletion setting owner_only on retained groups and trials. Shared boards exclude these groups both before and after deletion. The version removal marks are unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1037-delete-draft-privacy"
+  at: "2026-12-23T00:36:33.798143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for owner_only and draft runs. Checked the round visibility paragraph against the final recount and _keep_runs_private. Did not read the full runbook."
+  details: "The pre-trial timing applies to launches. Final draft deletion now also sets owner_only after purge on retained task-backed draft jobs and trials. The purge already removed those runs from rounds."

@@ -308,6 +308,8 @@ the guides say and runs without the database. It checks the Round row, that the 
 `Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of
 the order `AUDIENCES` lists them in, and the admin row naming each role in `ADMIN_ROLES`), that the Run on row names
 every lane in `EXECUTION_LANES`, and the report location.
+Getting started explains that deleting a draft leaves its group visible to the
+submitter and keeps it out of published rankings and Analyze on every lane.
 The Runs guide explains why a quota-paced agent or grader can show acquiring capacity after
 an unused Google Cloud reservation has been released and where to find the quota limit.
 The Runs and Read a trial guides explain why workbench actions depend on current task
