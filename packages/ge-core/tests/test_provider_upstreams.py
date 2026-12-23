@@ -692,8 +692,12 @@ def test_every_registration_site_agrees_for_each_model_in_the_fixtures() -> None
         assert gateway.cache_control_points(model_id) is None
 
 
-async def test_an_old_saved_list_keeps_the_rows_price() -> None:
-    """A saved list over a day old takes the row's price again, not OpenRouter's."""
+@pytest.mark.parametrize(
+    "reason", [None, CatalogUnavailableReason.CACHE_EXPIRED], ids=["old", "expired"]
+)
+async def test_an_old_saved_list_keeps_the_rows_price(reason) -> None:
+    """A list over a day old takes the row's price again, not OpenRouter's, and a
+    model marked expired for that old price is available again."""
     now = datetime.now(UTC)
     row = MODEL_PROVIDERS["deepseek"]
     row = replace(
@@ -707,11 +711,13 @@ async def test_an_old_saved_list_keeps_the_rows_price() -> None:
         provider=CredentialProvider.DEEPSEEK,
         credential_id=None,
         endpoint="stored",
-        freshness=CatalogFreshness.FRESH,
+        freshness=CatalogFreshness.STALE if reason else CatalogFreshness.FRESH,
+        reason=reason,
         models=tuple(
             replace(
                 _model(price.slug, "deepseek"),
                 price=ModelPrice(*row.price_for_model(price.slug), old),
+                availability_reason=reason,
             )
             for price in row.static_prices
         ),
@@ -758,4 +764,6 @@ async def test_an_old_saved_list_keeps_the_rows_price() -> None:
         price.slug: (price.input_usd_per_million, price.output_usd_per_million, True)
         for price in row.static_prices
     }
+    assert (catalog.freshness, catalog.reason) == (CatalogFreshness.FRESH, None)
+    assert all(model.available for model in catalog.models)
     read_public.assert_not_awaited()

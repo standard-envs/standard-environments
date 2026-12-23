@@ -109,17 +109,19 @@ def row_priced(
     if price is None or current_price(model.price) is not None:
         return model
     verified = provider.static_prices_by_slug[model.provider_model_id]
-    return replace(
-        model,
-        price=ModelPrice(
-            input_usd_per_token=price[0],
-            output_usd_per_token=price[1],
-            input_cache_read_usd_per_token=provider.cache_read_price_for_model(
-                model.provider_model_id
-            ),
-            observed_at=static_price_observed_at(verified, now),
+    priced = ModelPrice(
+        input_usd_per_token=price[0],
+        output_usd_per_token=price[1],
+        input_cache_read_usd_per_token=provider.cache_read_price_for_model(
+            model.provider_model_id
         ),
+        observed_at=static_price_observed_at(verified, now),
     )
+    reason = model.availability_reason
+    # A current price ends the one reason that was about an old price.
+    if reason is CatalogUnavailableReason.CACHE_EXPIRED and current_price(priced):
+        reason = None
+    return replace(model, price=priced, availability_reason=reason)
 
 
 class _Failure(Exception):
@@ -325,6 +327,8 @@ class _HttpCatalog:
                 CatalogUnavailableReason.PROVIDER_UNAVAILABLE, credential_id
             )
         now = datetime.now(UTC)
+        # Review (a listed old price is replaced here too) does not hold: only DeepSeek
+        # has row prices and its parser sets none, so a live list prices as before.
         models = tuple(row_priced(self._provider, model, now) for model in models)
         return ModelCatalog(
             provider=self._provider.credential_provider,

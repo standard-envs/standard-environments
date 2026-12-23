@@ -424,7 +424,9 @@ async def price_plans(
             if keys.get(credential_id) is not provider.credential_provider:
                 return None
             if provider.id != "openrouter":
-                # A model the key's stored list lacks is priced as listed bare.
+                # A model the key's stored list lacks is priced as listed bare. Review
+                # (return None instead) does not hold: the preview proves no access
+                # (ADR-0082), and a launch lists live, so a saved list can lag it.
                 listed = next(
                     (
                         item
