@@ -126,7 +126,8 @@ BEGIN
     RETURN false;
   END IF;
   COMMENT ON ROLE t2s_jobs IS NULL;
-  -- Tried on 2026-12-23: a job that names this login in an open transaction holds the drop up until that job ends.
+  -- Measured on a scratch server on 2026-12-23, never met in use: a job that names this login in an open
+  -- transaction holds the drop up until that job ends.
   SET LOCAL lock_timeout = '1s';
   IF to_regrole(login) IS NOT NULL THEN
     EXECUTE format('DROP OWNED BY %I', login);
