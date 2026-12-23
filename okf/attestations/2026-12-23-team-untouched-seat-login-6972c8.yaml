@@ -1,0 +1,72 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T22:16:28.310278Z"
+  kind: reread
+  status: pass
+  method: "Read lines 5783-5796 and 5806-5832 (default seat key, refusal list) against _own_key, _listed_key and _seat_binding in team_submission.py and seat_harnesses and team_cli_route in provider_support.py. The rest of the note was not re-read."
+  details: "An untouched seat on a shared program, or on a harness with no provider of its own, takes a saved key whose list has its model."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T22:16:31.034279Z"
+  kind: reread
+  status: pass
+  method: "Read lines 52-125 against _own_key and _listed_key in team_submission.py and seat_harnesses, team_cli_route and _harness_route in provider_support.py. The other sections were not re-read."
+  details: "How a seat that names no credential gets one, and which harness a shared program means."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T22:16:33.877421Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched the body for team seat, seat key, untouched seat, seat_harness, cursor-agent, _own_key, several harnesses install and default credential; no passage describes how a seat's default key is chosen. Not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T22:16:33.882943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched the body for team seat, seat key, untouched seat, seat_harness, cursor-agent, _own_key, several harnesses install and default credential; no passage describes how a seat's default key is chosen. Not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T22:16:33.888748Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched the body for team seat, seat key, untouched seat, seat_harness, cursor-agent, _own_key, several harnesses install and default credential; no passage describes how a seat's default key is chosen. Not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T22:16:33.909006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched the body for team seat, seat key, untouched seat, seat_harness, cursor-agent, _own_key, several harnesses install and default credential; no passage describes how a seat's default key is chosen. Not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T22:16:33.971583Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed. Searched the body for team seat, seat key, untouched seat, seat_harness, cursor-agent, _own_key, several harnesses install and default credential; no passage describes how a seat's default key is chosen. Not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T22:16:36.792532Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for custom-benchmarks and the seat terms: it names three paragraphs of that guide, none of them custom-benchmarks-team-launch. Not re-read."
+  details: "One paragraph of the Custom benchmarks guide says how an untouched seat gets its credential."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T22:26:45.756229Z"
+  kind: reread
+  status: pass
+  method: "Read lines 60-85 against _listed_key in team_submission.py and TeamCatalogUnread and _team_funding in provider_support.py. The other sections were not re-read."
+  details: "A credential whose list cannot be read is passed over, and named as the reason when no other runs the seat."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T23:02:00.963239Z"
+  kind: reread
+  status: pass
+  method: "Read lines 60-90 against _own_key and _listed_key in team_submission.py. The other sections were not re-read."
+  details: "A key on a direct route is never chosen automatically."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-untouched-seat-login"
+  at: "2026-12-23T23:02:03.695771Z"
+  kind: reread
+  status: pass
+  method: "Read lines 5818-5832 (the seat check's refusal list) against _listed_key in team_submission.py. The rest of the note was not re-read."
+  details: "A key on a direct route must be named."

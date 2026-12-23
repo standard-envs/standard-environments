@@ -40,6 +40,7 @@ from ge_api.services.credentials import (
     credential_health,
     credential_requirements_for_agents,
     lock_credential_admission_scope,
+    preferred_credential,
     reresolve_for_retry,
 )
 from ge_api.services.endpoints import owned_alias_facts
@@ -112,11 +113,13 @@ from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.provider_support import (
+    TeamCatalogUnread,
     TeamCliRoute,
     TeamCredential,
+    native_credential_provider,
     resolve_team_judge,
     resolve_team_seat,
-    seat_harness,
+    seat_harnesses,
     team_cli_route,
     team_owner_route,
 )
@@ -488,13 +491,18 @@ class TeamLaunch:
         sits between; a seat that names none gets the one an ordinary run would."""
         user_id = self.principal.user_id
         if seat.credential_id is None:
-            harness = seat_harness(seat.cli)
-            if seat.is_scripted or seat.gateway or harness is None:
+            harnesses = seat_harnesses(seat.cli, seat.model)
+            if seat.is_scripted or seat.gateway or not harnesses:
                 return {}
+            # Review (ask before a sign-in is attached) does not hold: an ordinary run
+            # and an untouched `cursor-cli` seat hand over the same one unasked. A key
+            # on a `direct` route, which an ordinary run needs named, is left out.
+            if len(harnesses) > 1 or native_credential_provider(harnesses[0]) is None:
+                return await self._listed_key(seat, launch, harnesses)
             selected = await self.admission.select(
                 self.session,
                 user_id=user_id,
-                agents=[harness],
+                agents=[harnesses[0]],
                 judge_credential_id=launch.judge_credential_id,
                 task_default_judge=names_no_judge_selector(launch.env.as_mapping()),
             )
@@ -514,6 +522,54 @@ class TeamLaunch:
             agents=[seat.cli],
             agent_credential_id=seat.credential_id,
         )
+
+    async def _listed_key(
+        self,
+        seat: TeamTargetSeat,
+        launch: RunGroupLaunchRequest | JobSubmitRequest,
+        harnesses: Sequence[str],
+    ) -> dict[CredentialRole, Any]:
+        """The default or only saved key that can run *seat*, on the first of
+        *harnesses* that has one, never the judge's or one on a `direct` route."""
+        usable: dict[str, list[UserCredential]] = {}
+        unread: Exception | None = None
+        choices = launch.team_lineup.seats if launch.team_lineup else {}
+        user_id = self.principal.user_id
+        for key in await self.admission.stored(self.session, user_id=user_id):
+            judges = key.credential_id == launch.judge_credential_id
+            if judges or credential_health(key) not in RUNNABLE_HEALTH:
+                continue
+            # Review (try Grok Build on another provider's key for a Grok model) does
+            # not hold: with no key named, an ordinary Grok Build run takes only xAI's.
+            try:
+                if team_cli_route(seat.cli, key.provider, key.kind).mode == "direct":
+                    continue
+                binding = await _seat_binding(
+                    self.session,
+                    self.catalogs,
+                    seat,
+                    key,
+                    versions=launch.harness_versions,
+                    selection=choices.get(seat.seat_name),
+                )
+            except (JobSubmissionRefused, ValueError) as exc:
+                if isinstance(exc.__cause__, TeamCatalogUnread):
+                    unread = exc
+                continue
+            if binding is not None:
+                usable.setdefault(binding["harness"], []).append(key)
+        keys = next((usable[name] for name in harnesses if name in usable), None)
+        if keys is None:
+            if unread is not None:
+                raise unread
+            return {}
+        if (preferred := preferred_credential(keys)) is None:
+            raise CredentialSelectionAmbiguous(
+                "more than one stored credential could run this seat ("
+                + ", ".join(sorted(repr(key.label) for key in keys))
+                + "); name one explicitly with credential_id"
+            )
+        return {CredentialRole.AGENT: preferred}
 
     async def _gateway_model(self, seat: TeamTargetSeat, *, own_key: bool) -> str:
         """The model a gateway seat routes to, on the caller's key or the platform's."""

@@ -61,8 +61,25 @@ A seat that names no credential and no gateway gets one from
 launcher's live credentials of the harness's own provider, leaves out the
 judge's, and takes the default one or the only one. Several with no default, or
 none, refuse the launch and name the seat. It never moves to the owner's keys.
-No credential is chosen for a program several harnesses install, because the
-credential would be guessing the harness too.
+
+Two kinds of seat need more than that, decided for STA-1072 on 2026-12-23 so that an
+untouched seat runs like a normal run: one whose program several harnesses install, and
+one whose harness has no provider of its own, such as `pi`. `_listed_key` checks each
+of the launcher's live credentials, except the judge's, with the check a picked one
+gets (`_seat_binding`). It keeps those that have a route and whose own list has the
+seat's model. The default or only one runs the seat. A key on a `direct` route, which is
+an OpenRouter key on Junie, is never chosen: the CLI holds it in the task's container, and
+an ordinary run uses it only when it is named.
+
+A credential whose list cannot be read is passed over, the default one too, so another
+usable one may run the seat and pay for it. The job stores which one ran
+(`job_seat_credentials`). When no other can run the seat, the refusal gives the
+unreadable list as its reason instead of a missing credential.
+
+`seat_harnesses` orders the harnesses of a shared program: first the one whose provider
+row the model's first word names, then the one that lists the program first. So
+`cursor-agent` tries Grok Build first on `grok-4.7` and Cursor first on any other model.
+The seat runs on the first harness with a usable credential.
 
 A seat runs on what an ordinary run of its harness runs on: a sign-in, a raw
 key or a CLI proxy. The principal ruled this on 2026-12-23 for
@@ -102,7 +119,9 @@ usual one, which is Messages on an Anthropic channel and chat completions on any
 A member's `cli` is a harness name or a program in a row's `programs`. When two
 harnesses install one program, the credential's provider picks the harness it is
 native to: `cursor-agent` is Grok Build on an xAI credential and Cursor on a Cursor
-one. With no such harness the seat is refused and must name one, as for `kimi`.
+one. When the credential is native to neither, it is the harness that lists the program
+first: `kimi` is Kimi Code. Such a seat had to name its harness until 2026-12-23, which
+refused an untouched seat that a normal run would start.
 
 A seat is refused when no route exists. Fourteen harnesses have none, because an
 ordinary run takes no saved credential for them either.
