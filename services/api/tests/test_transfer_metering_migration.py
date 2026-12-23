@@ -10,11 +10,9 @@ import pytest
 
 from ge_api.db.tables import (
     COMPUTE_USAGE_APPEND_ONLY_TABLES,
-    TransferLedgerWatermark,
     TransferUsageEvent,
 )
 from ge_api.testing import API_ROOT
-from ge_core.models.market import LedgerEntryKind
 
 _MIGRATION = API_ROOT / "migrations" / "versions" / "20261214_transfer_metering.py"
 
@@ -30,10 +28,9 @@ def _load_migration() -> Any:
     return module
 
 
-def test_transfer_models_match_append_only_registry_and_columns() -> None:
-    """`transfer_usage_events` is append-only; watermarks table is mutable."""
+def test_the_transfer_model_is_append_only_with_its_columns() -> None:
+    """`transfer_usage_events` is append-only and holds these columns."""
     assert "transfer_usage_events" in COMPUTE_USAGE_APPEND_ONLY_TABLES
-    assert "transfer_ledger_watermarks" not in COMPUTE_USAGE_APPEND_ONLY_TABLES
     assert set(TransferUsageEvent.__table__.columns.keys()) == {
         "event_id",
         "event_key",
@@ -54,12 +51,6 @@ def test_transfer_models_match_append_only_registry_and_columns() -> None:
         "occurred_at",
         "recorded_at",
     }
-    assert set(TransferLedgerWatermark.__table__.columns.keys()) == {
-        "organization_id",
-        "unposted_micros",
-        "updated_at",
-    }
-    assert LedgerEntryKind.TRANSFER_CHARGE.value == "transfer_charge"
 
 
 def test_upgrade_and_downgrade_manage_enum_tables_indexes_and_triggers(

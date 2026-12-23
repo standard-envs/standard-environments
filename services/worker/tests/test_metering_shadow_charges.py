@@ -14,7 +14,6 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
-    ComputePrice,
     ComputeUsageAttempt,
     JobSubmission,
 )
@@ -23,7 +22,7 @@ from ge_api.services.compute_accounting import (
     compute_accounting_scope,
 )
 from ge_core.metering.payer import AttemptOutcome, Payer
-from ge_core.metering.usage import PriceSource, UsageSource
+from ge_core.metering.usage import UsageSource
 from ge_core.ports.runner import RunStatus
 from ge_worker.metering import (
     Launch,
@@ -36,43 +35,6 @@ from ge_worker.metering import (
 PG = postgresql.dialect()
 AUG = date(2026, 8, 1)
 LAUNCH_AT = datetime(2026, 10, 15, 18, 0, tzinfo=UTC)
-
-
-def _price_orm(
-    sku: str,
-    unit: str,
-    price: str,
-    region: str | None = "us-east1",
-    source: PriceSource = PriceSource.BILL_EXPORT,
-    *,
-    effective_from: date = AUG,
-) -> ComputePrice:
-    """One `ComputePrice` ORM row for a mock session."""
-    return ComputePrice(
-        price_id=uuid4(),
-        source=source,
-        sku=sku,
-        sku_id="SKU-ID",
-        region=region,
-        unit=unit,
-        unit_price=Decimal(price),
-        effective_from=effective_from,
-        recorded_at=datetime(
-            effective_from.year, effective_from.month, effective_from.day, tzinfo=UTC
-        ),
-    )
-
-
-#: Exact prices for hand-computed assertions: diskless n2-standard-4 = 560 µ$/s,
-#: and with a $36/h L4 GPU = 10,560 µ$/s (10,000 µ$/s GPU + 560 µ$/s host).
-BASE_PRICES = [
-    _price_orm("N2 Instance Core running in Americas", "hour", "0.36"),
-    _price_orm("N2 Instance Ram running in Americas", "gibibyte hour", "0.036"),
-    _price_orm("Balanced PD Capacity", "gibibyte month", "7.30"),
-    _price_orm("Nvidia L4 GPU running in Americas", "hour", "36"),
-    _price_orm("Jobs CPU in us-east1", "second", "0.000018"),
-    _price_orm("Jobs Memory in us-east1", "gibibyte second", "0.000002"),
-]
 
 
 class _ScalarsResult:
@@ -107,7 +69,6 @@ class _ExecuteResult:
 class _FakeSession:
     """In-memory mock `AsyncSession` capturing Postgres-compiled SQL and inserts."""
 
-    prices: list[ComputePrice] = field(default_factory=list)
     closed_months: list[str] = field(default_factory=list)
     attempts: dict[str, ComputeUsageAttempt] = field(default_factory=dict)
     jobs: list[JobSubmission] = field(default_factory=list)
@@ -185,8 +146,6 @@ class _FakeSession:
             return _ScalarsResult([uuid4() for _ in rows])
         self.selects.append(sql)
         self.select_params.append((sql, bound))
-        if "FROM compute_prices" in sql:
-            return _ScalarsResult(self.prices)
         if "FROM compute_month_closes" in sql:
             return _ScalarsResult(self.closed_months)
         if "FROM job_submissions" in sql:
@@ -272,7 +231,7 @@ async def test_record_launch_skips_an_existing_key() -> None:
 
 async def test_an_unbound_recorder_stores_the_facts_and_no_money() -> None:
     """With no policy a launch keeps NULL rates and a close writes no amount."""
-    launched = _FakeSession(prices=BASE_PRICES)
+    launched = _FakeSession()
     await record_launch(launched, _batch_launch())  # type: ignore[arg-type]
     ((table, sql, params),) = launched.inserts
     assert table == "compute_usage_attempts"
@@ -442,7 +401,7 @@ async def test_bound_accounting_policy_drives_launch_and_close_and_unwinds() -> 
             await self.close(*args, **kwargs)
 
     policy = _Policy()
-    launch_session = _FakeSession(prices=BASE_PRICES)
+    launch_session = _FakeSession()
     with compute_accounting_scope(policy):
         await record_launch(launch_session, _batch_launch())  # type: ignore[arg-type]
 
@@ -507,7 +466,7 @@ async def test_bound_accounting_policy_drives_launch_and_close_and_unwinds() -> 
         AttemptOutcome.NEVER_STARTED,
     ]
 
-    unbound = _FakeSession(prices=BASE_PRICES)
+    unbound = _FakeSession()
     await record_launch(unbound, _batch_launch())  # type: ignore[arg-type]
     assert unbound.inserts[0][2]["cost_micros_per_second"] is None
     assert policy.launch.await_count == 1
@@ -545,7 +504,7 @@ async def test_record_launch_passes_rates_at_to_bound_policy() -> None:
 
     policy = _Policy()
     rates_at = LAUNCH_AT - timedelta(days=30)
-    session = _FakeSession(prices=BASE_PRICES)
+    session = _FakeSession()
     with compute_accounting_scope(policy):
         await record_launch(
             session,  # type: ignore[arg-type]

@@ -78,7 +78,7 @@ share a table, enum, Batch label, ledger prefix, or URL segment.
 | Surface | Billing organization | Task org (`task-orgs.md`) |
 | --- | --- | --- |
 | Tables | `organizations`, `organization_members`, `organization_invitations` | `orgs`, `org_members` |
-| Models | `Organization`, `OrganizationMember`, `OrganizationInvitation` | `Org`, `OrgMember` |
+| Models | `Organization`, `OrganizationMember`; since STA-1061 slice 1.16 a build that manages shared organizations maps `organization_invitations` | `Org`, `OrgMember` |
 | Postgres enums | `organization_kind`, `organization_role` | none (`TEXT` check) |
 | Key / FK column | `organization_id` (UUID) | `org` (slug) |
 | GCP Batch label | `ge-organization` (step 2) | none |

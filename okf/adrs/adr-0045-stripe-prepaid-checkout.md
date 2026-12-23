@@ -2,13 +2,12 @@
 type: adr
 title: "ADR-0045: Stripe Checkout funds prepaid organizations"
 description: "A paid Checkout credits its organization once. Settled refunds and dispute withdrawals debit it once. A failed or canceled refund restores its debit."
-resource: "services/api/src/ge_api/db/tables/stripe_billing.py"
+resource: "services/api/migrations/versions/20261213_stripe_prepaid.py"
 tags: [adr, billing, organizations, ledger, stripe]
 timestamp: "2026-12-13"
 status: stable
 sources:
   - "services/api/migrations/versions/20261213_stripe_prepaid.py"
-  - "services/api/src/ge_api/db/tables/stripe_billing.py"
 related:
   - "okf/adrs/adr-0043-organization-balance-and-grants.md"
   - "okf/architectures/organizations.md"
@@ -50,5 +49,5 @@ The customer ID and payment tables stay outside Zero, while `organization_billin
 `charges.balance` (`STA-951`), in a build that serves charges; this repository declares neither
 since STA-1061 slice 1.14. Stripe retries failed deliveries. An authorized client can also
 confirm a session after Stripe returns. The Settings → Charges Balance & Add credit control and
-its ref-guarded one-shot return confirmation shipped in PR 3b (`STA-951`). Since STA-1061 slice 1.1 this repository has neither that control nor the `/api/stripe/webhook` web relay and its proxy exemption, so a public-only build takes no Stripe delivery through its web; a build that takes payments supplies its own. Since slice 1.5 its API has no Checkout, confirmation or `POST /stripe/webhook` route either, so a public-only build answers 404 on all three and nothing in it moves a prepaid balance. The tables and applied migration stay.
+its ref-guarded one-shot return confirmation shipped in PR 3b (`STA-951`). Since STA-1061 slice 1.1 this repository has neither that control nor the `/api/stripe/webhook` web relay and its proxy exemption, so a public-only build takes no Stripe delivery through its web; a build that takes payments supplies its own. Since slice 1.5 its API has no Checkout, confirmation or `POST /stripe/webhook` route either, so a public-only build answers 404 on all three and nothing in it moves a prepaid balance. The tables and applied migration stay; since slice 1.16 a build that takes payments maps them and this repository has no class for them.
 The migration can be downgraded while the Stripe tables and customer IDs are empty.

@@ -39,7 +39,6 @@ from ge_core.models.user import (
     OrganizationRole,
     Role,
 )
-from ge_core.ports.identity import BillingPlan
 
 
 class User(Base):
@@ -468,45 +467,6 @@ class Organization(Base):
     )
 
 
-class OrganizationBilling(Base):
-    """An organization's plan and balance; a trigger adds the row with the organization,
-    and only `ledger_entries` moves the balance (ADR-0043)."""
-
-    __tablename__ = "organization_billing"
-
-    organization_id: Mapped[UUID] = mapped_column(
-        sa.Uuid,
-        sa.ForeignKey("organizations.organization_id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    plan: Mapped[BillingPlan] = mapped_column(
-        pg_enum(BillingPlan, "organization_billing_plan"),
-        nullable=False,
-        server_default=BillingPlan.PREPAID.value,
-    )
-    #: Credits less debits on `organization:<id>`; accepted work can take it below zero,
-    #: and the launch gate starts no new work there (ADR-0046).
-    balance_cents: Mapped[int] = mapped_column(
-        sa.BigInteger, nullable=False, server_default="0"
-    )
-
-
-class StarterGrant(Base):
-    """The one stored starter amount a personal organization gets at enrollment;
-    no row, no grant (ADR-0043)."""
-
-    __tablename__ = "starter_grant"
-    __table_args__ = (
-        sa.CheckConstraint("singleton", name="one_row"),
-        sa.CheckConstraint("amount_cents > 0", name="amount_positive"),
-    )
-
-    singleton: Mapped[bool] = mapped_column(
-        sa.Boolean, primary_key=True, server_default=sa.true()
-    )
-    amount_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
-
-
 class OrganizationMember(Base):
     """One user's membership and flat role (`owner` or `member`) in an organization."""
 
@@ -527,45 +487,5 @@ class OrganizationMember(Base):
         pg_enum(OrganizationRole, "organization_role"),
         nullable=False,
         server_default=OrganizationRole.MEMBER.value,
-    )
-    created_at: Mapped[datetime] = created_at()
-
-
-class OrganizationInvitation(Base):
-    """One organization invitation, kept until joined, declined, revoked or replaced.
-
-    `people_invitations` cannot hold it: its sync deletes accepted rows."""
-
-    __tablename__ = "organization_invitations"
-    __table_args__ = (
-        sa.CheckConstraint(
-            "email = lower(btrim(email)) AND email <> ''", name="email_normalized"
-        ),
-        #: Email first, because an account's received list looks them up by email alone.
-        sa.Index(
-            "uq_organization_invitations_email",
-            "email",
-            "organization_id",
-            unique=True,
-        ),
-    )
-
-    invitation_id: Mapped[UUID] = mapped_column(
-        sa.Uuid,
-        primary_key=True,
-        default=uuid4,
-        server_default=sa.text("gen_random_uuid()"),
-    )
-    organization_id: Mapped[UUID] = mapped_column(
-        sa.Uuid,
-        sa.ForeignKey("organizations.organization_id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    email: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    role: Mapped[OrganizationRole] = mapped_column(
-        pg_enum(OrganizationRole, "organization_role"), nullable=False
-    )
-    invited_by: Mapped[str] = mapped_column(
-        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
     )
     created_at: Mapped[datetime] = created_at()

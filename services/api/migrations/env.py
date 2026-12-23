@@ -34,6 +34,7 @@ from ge_api.db.migration_retry import (  # noqa: E402
     upgrade_until_applied,
 )
 from ge_api.db.tables import Base  # noqa: E402  -- needs the path above
+from ge_api.db.unmapped_tables import autogenerate_reads  # noqa: E402
 from ge_api.db.zero_publication import publication_notifications  # noqa: E402
 from ge_api.settings import get_api_settings  # noqa: E402
 
@@ -109,6 +110,7 @@ def run_migrations_online() -> None:
             context.configure(
                 connection=connection,
                 target_metadata=target_metadata,
+                include_name=autogenerate_reads,
                 # Review (Devin #2698): upgrade head commits each revision's stamp.
                 # Older and relative targets keep the outer transaction, so a later
                 # downgrade refusal rolls back the earlier steps. Standalone version

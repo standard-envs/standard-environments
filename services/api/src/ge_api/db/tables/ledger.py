@@ -1,18 +1,7 @@
-"""Category B -- the ledger and cost attribution (SPEC 8.8, 5.5).
+"""Category B -- what model calls cost and who served them (SPEC 5.5).
 
-The ledger is double-entry from the start even though there is no payment
-processor yet. Retrofitting double-entry onto a table of single-sided amounts
-means recomputing history you no longer have the inputs for. Adding Stripe
-Connect later should be an adapter, not a schema change.
-
-Entries are **append-only, enforced by a trigger**. A correction is a reversing
-entry, never an edit -- that is the property that makes the ledger auditable at
-all, and a rule that lives only in a code review is a rule that gets broken by
-the first migration script someone writes at 2am.
-
-Accounts are opaque strings (`user:<user_id>`, `platform:fees`,
-`external:stripe`) so a new account type never needs a migration. The split
-percentages that produce these entries are config, not code.
+The double-entry ledger (`ledger_entries`) is a billing build's to map; its table
+and append-only trigger stay in the migrations.
 """
 
 from __future__ import annotations
@@ -26,58 +15,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ge_api.db.base import Base, created_at, pg_enum
 from ge_core.models.market import (
     CredentialSource,
-    LedgerEntryKind,
     is_delivery_eligible,
 )
 from ge_core.models.trial import CostMeasurementSource
-
-
-class LedgerEntry(Base):
-    """One double-entry event."""
-
-    __tablename__ = "ledger_entries"
-    __table_args__ = (
-        sa.CheckConstraint("amount_usd_cents >= 0", name="amount_non_negative"),
-        # Money moving from an account to itself is a no-op that will later be
-        # read as real activity.
-        sa.CheckConstraint("debit_account <> credit_account", name="accounts_differ"),
-        sa.CheckConstraint(
-            "(ref_type IS NULL) = (ref_id IS NULL)", name="ref_type_and_id_together"
-        ),
-        sa.Index("ix_ledger_entries_transaction_id", "transaction_id"),
-        sa.Index("ix_ledger_entries_debit_account", "debit_account"),
-        sa.Index("ix_ledger_entries_credit_account", "credit_account"),
-        #: An entry is reversed at most once, and only by its mirror (ADR-0043).
-        sa.Index(
-            "uq_ledger_entries_reverses_entry_id",
-            "reverses_entry_id",
-            unique=True,
-            postgresql_where=sa.text("reverses_entry_id IS NOT NULL"),
-        ),
-    )
-
-    entry_id: Mapped[UUID] = mapped_column(
-        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
-    )
-    kind: Mapped[LedgerEntryKind] = mapped_column(
-        pg_enum(LedgerEntryKind, "ledger_entry_kind"), nullable=False, index=True
-    )
-    amount_usd_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
-    debit_account: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    credit_account: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: Groups the entries of one economic event, so a purchase's payment, fee,
-    #: and contributor credit can be read -- and reversed -- together.
-    transaction_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
-    #: "listing", "rfq_submission", "trial". Deliberately not a foreign key:
-    #: the ledger must outlive the rows it describes, and a delivered task
-    #: being deleted must never cascade into someone's payment history.
-    ref_type: Mapped[str | None] = mapped_column(sa.Text)
-    ref_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
-    memo: Mapped[str | None] = mapped_column(sa.Text)
-    occurred_at: Mapped[datetime] = created_at()
-    reverses_entry_id: Mapped[UUID | None] = mapped_column(
-        sa.Uuid, sa.ForeignKey("ledger_entries.entry_id", ondelete="RESTRICT")
-    )
 
 
 class CostAttribution(Base):
@@ -175,7 +115,7 @@ class CostAttribution(Base):
 
         **This is not a compensation signal.** It says provenance was
         captured; it says nothing about who should be paid for the run, and no
-        payout processor exists to ask (`LedgerEntryKind.PAYOUT` is a stub).
+        payout processor exists to ask (the ledger's `payout` kind is a stub).
         If one is ever built, whether a BYO-funded trial earns the contributor
         anything is a commercial question in its own right and must not be
         answered by reusing this property because the name happens to fit.
@@ -218,13 +158,3 @@ class JobServingProvider(Base):
     cached_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cache_write_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     recorded_at: Mapped[datetime] = created_at()
-
-
-#: Name of the trigger that makes `ledger_entries` append-only.
-#:
-#: The DDL itself lives in the initial migration, not here: a migration is a
-#: historical record, and importing this module into it would let a later
-#: refactor silently rewrite what that revision did. Tests assert the
-#: *behaviour* (an UPDATE raises) rather than the text, which is the thing
-#: anyone actually depends on.
-LEDGER_APPEND_ONLY_TRIGGER = "trg_ledger_entries_append_only"

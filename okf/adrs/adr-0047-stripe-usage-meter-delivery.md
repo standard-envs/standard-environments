@@ -9,7 +9,6 @@ status: stable
 sources:
   - "services/api/migrations/versions/20261214_stripe_usage_delivery.py"
   - "services/api/migrations/versions/20261215_stripe_transfer_deliveries.py"
-  - "services/api/src/ge_api/db/tables/stripe_billing.py"
   - "services/api/src/ge_api/services/transfer_metering.py"
   - "services/worker/src/ge_worker/metering.py"
   - "services/worker/src/ge_worker/main.py"
@@ -75,7 +74,8 @@ usage registers the control-queue consumer (`usage_delivery_consumers`) and the
 reconcile wake (`usage_delivery_recovery`) through `WorkerRegistration`, under the
 same lease, outbox and wake contract (STA-1053). This repository has neither since
 STA-1061 slice 1.5, and since slice 1.6 a public-only build posts no charge and
-writes no delivery row; rows written before then stay pending there.
+writes no delivery row; rows written before then stay pending there. Since slice 1.16
+`stripe_usage_deliveries` and `transfer_ledger_watermarks` have no class here either.
 
 The request uses `ge:attempt:{attempt_id}` (compute) or `ge:transfer:{event_id}`
 (transfer) as its identifier and

@@ -14,8 +14,6 @@ import pytest
 from pydantic import ValidationError
 
 from ge_core.models import (
-    LedgerEntry,
-    LedgerEntryKind,
     ReviewState,
     Submission,
     SubmissionTarget,
@@ -182,23 +180,6 @@ def test_trial_promotes_harbors_cost_field_names() -> None:
 
 
 # -- category B: ours ----------------------------------------------------
-
-
-def test_ledger_entries_are_double_entry_integer_cents() -> None:
-    entry = LedgerEntry(
-        entry_id=uuid4(),
-        kind=LedgerEntryKind.CONTRIBUTOR_CREDIT,
-        amount_usd_cents=25_000,
-        debit_account="platform:escrow",
-        credit_account="user:contributor-1",
-        transaction_id=uuid4(),
-    )
-
-    assert isinstance(entry.amount_usd_cents, int)
-    assert entry.debit_account != entry.credit_account
-
-    with pytest.raises(ValidationError):
-        LedgerEntry.model_validate(entry.model_dump() | {"amount_usd_cents": -1})
 
 
 def test_category_b_models_have_no_dict_catchalls() -> None:

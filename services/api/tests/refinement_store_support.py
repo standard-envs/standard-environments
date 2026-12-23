@@ -18,6 +18,7 @@ import sqlalchemy as sa
 from repo_sources_api_support import INSTALLATION, github_app, recorded
 from selected_reads_support import bound, passes, selected_rows
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoNothing, OnConflictDoUpdate
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from ge_api.db.tables import (
     ComputeUsageActive,
@@ -25,7 +26,6 @@ from ge_api.db.tables import (
     ComputeUsageClose,
     ComputeUsageStart,
     CredentialRenewal,
-    LedgerEntry,
     RefinementJob,
     RepoSource,
 )
@@ -43,9 +43,20 @@ READ_TOKEN = recorded("installation_access_token")["token"]
 PULLS_TOKEN = "ghs_pulls"
 
 
+class _Books(DeclarativeBase):
+    """The tables a build that charges keeps for itself; core maps none."""
+
+
+class Charge(_Books):
+    """One charge for a close a person pays for."""
+
+    __tablename__ = "charges"
+    attempt_id: Mapped[UUID] = mapped_column(primary_key=True)
+
+
 class Accounting:
     """The pricing a deployment binds: made-up rates, the public rule for who pays, and
-    one ledger row for each close a person pays for."""
+    one charge for each close a person pays for."""
 
     def __init__(self) -> None:
         """Nothing priced yet."""
@@ -70,7 +81,7 @@ class Accounting:
     ) -> None:
         """Charge the person's organization."""
         if payer is Payer.USER:
-            session.rows.append(LedgerEntry(ref_id=attempt.attempt_id))
+            session.rows.append(Charge(attempt_id=attempt.attempt_id))
 
 
 class Store:
