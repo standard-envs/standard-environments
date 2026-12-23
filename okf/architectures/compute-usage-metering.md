@@ -503,7 +503,8 @@ Since STA-1061 slice 1.8 this repository also has no consumer for the stored tab
 launch check of a prepaid balance and no reads of charges. A public-only build still records
 attempts and closes, and the triggers still append asks, but nothing rewrites the stored rows or
 removes the asks. The stored views, their consumer and the charge tables work as described from
-here on in a build that registers `compute_usage_stored`.
+here on in a build that registers `compute_usage_stored`. The functions and version constants
+named with them are that build's, and since slice 1.9 this repository defines none of them.
 
 Since 2026-12-07 (STA-65) a month is also split by organization. An attempt counts
 under the organization stored on it, or under `platform` when it has none.

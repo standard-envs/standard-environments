@@ -12,3 +12,31 @@
   status: pass
   method: "read against the code"
   details: "Read decisions 1 to 5 against transfer_metering.py and the deleted services/compute_usage.py, which held only the monthly transfer summary decision 5 gives to a build that keeps stored views."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-remove-usage-service"
+  at: "2026-12-23T18:05:57.189519Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the stored-views section again after the review and searched services, packages, web, scripts and cli for each function and version constant it names; only a migration still has one of them, _latest_runs. The section now says they belong to the build that registers compute_usage_stored."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-remove-usage-service"
+  at: "2026-12-23T18:05:58.943899Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the Compute usage section only, against the removed services/compute_usage.py and the routes in main.py: no month close is served here. The rest of the note was not read again."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1061-remove-usage-service"
+  at: "2026-12-23T18:06:00.663436Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because zero-display-sync.md changed one sentence about closing a compute usage month. Searched both notes for compute usage, computeUsage, months/ and month close: no match. Neither note was read again."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1061-remove-usage-service"
+  at: "2026-12-23T18:06:00.663436Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because zero-display-sync.md changed one sentence about closing a compute usage month. Searched both notes for compute usage, computeUsage, months/ and month close: no match. Neither note was read again."

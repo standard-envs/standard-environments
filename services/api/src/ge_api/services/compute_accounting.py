@@ -57,7 +57,8 @@ class ComputeAccounting(Protocol):
         ...
 
     async def current_markup(self, session: AsyncSession, today: date) -> Markup | None:
-        """The markup row in effect *today*."""
+        """The markup row in effect *today*, for the pages of the build that binds
+        a policy: nothing in this repository reads it."""
         ...
 
     def payer_for(
