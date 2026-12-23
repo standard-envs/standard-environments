@@ -500,35 +500,36 @@ def test_a_session_traced_only_while_off_makes_no_run(saved, server, monkeypatch
     assert server.sent == [] and server.ends == []
 
 
+def _thread(run: Path, name: str, parent: str | None, *turns: tuple[int, str]) -> Path:
+    """A Codex thread's rollout naming its parent, with a turn at each second given."""
+    meta = {"id": name, "session_id": TRACED, "cli_version": "0.179.0"}
+    if parent:
+        meta["parent_thread_id"] = parent
+    records = [_codex("session_meta", meta, "2026-12-20T09:00:00.000Z")]
+    for second, text in turns:
+        at = f"2026-12-20T09:00:{second:02}.000Z"
+        records += [
+            _codex("event_msg", {"type": "task_started"}, at),
+            _said("user", f"{text}?", at),
+            _said("assistant", f"{text}.", at),
+            _codex("event_msg", {"type": "task_complete"}, at),
+        ]
+    day = run / ".codex" / "sessions" / "2026" / "12" / "20"
+    log = day / f"rollout-2026-12-20T09-00-00-{name}.jsonl"
+    _write(log, *records)
+    return log
+
+
 def test_a_sub_agent_thread_of_a_traced_codex_session_is_read_as_traced_too(
     saved, server, monkeypatch
 ):
     """Its own log, never seen by a hook, hides what ran while tracing was off."""
-    day = saved / ".codex" / "sessions" / "2026" / "12" / "20"
-
-    def thread(name: str, *turns: tuple[int, str]) -> Path:
-        """A thread's rollout, with a turn at each second given."""
-        meta = {"id": name, "session_id": TRACED, "cli_version": "0.179.0"}
-        if name != TRACED:
-            meta["parent_thread_id"] = TRACED
-        records = [_codex("session_meta", meta, "2026-12-20T09:00:00.000Z")]
-        for second, text in turns:
-            at = f"2026-12-20T09:00:{second:02}.000Z"
-            records += [
-                _codex("event_msg", {"type": "task_started"}, at),
-                _said("user", f"{text}?", at),
-                _said("assistant", f"{text}.", at),
-            ]
-        log = day / f"rollout-2026-12-20T09-00-00-{name}.jsonl"
-        _write(log, *records)
-        return log
-
     _off("2026-12-20T08:59:00+00:00", "2026-12-20T09:00:10+00:00")
-    log = thread(TRACED, (1, "lead off"), (20, "lead on"))
+    log = _thread(saved, TRACED, None, (1, "lead off"), (20, "lead on"))
     _hook(saved, monkeypatch, "Stop", TRACED, log, cli="codex")
-    thread("kidoff", (2, "kid off"))
-    thread("kidlate", (12, "kid late"))  # of work begun while off
-    thread("kidon", (21, "kid on"))
+    _thread(saved, "kidoff", TRACED, (2, "kid off"))
+    _thread(saved, "kidlate", TRACED, (12, "kid late"))  # of work begun while off
+    _thread(saved, "kidon", TRACED, (21, "kid on"))
 
     result = _push_run(saved, "--run", "old run")
 
@@ -537,6 +538,60 @@ def test_a_sub_agent_thread_of_a_traced_codex_session_is_read_as_traced_too(
     assert _texts(server, "kidon") == ["kid on?", "kid on."]
     assert _texts(server, "kidoff") == []
     assert _texts(server, "kidlate") == []
+
+
+def test_a_sub_agent_further_down_follows_the_traced_session_above_it(
+    saved, server, monkeypatch
+):
+    """Two levels below what was traced, nothing said while off is sent, nor what
+    came of its own parent's turn begun while off."""
+    _off("2026-12-20T09:00:10+00:00", "2026-12-20T09:00:15+00:00")
+    log = _thread(saved, TRACED, None, (1, "lead"), (16, "lead later"))
+    _hook(saved, monkeypatch, "Stop", TRACED, log, cli="codex")
+    _thread(saved, "kid", TRACED, (2, "kid"), (12, "kid off"))
+    # Its file lists before its parent's. At second 17 the traced session is in a
+    # turn begun after tracing went on, its parent in one begun while off.
+    _thread(saved, "grand", "kid", (3, "grand"), (12, "gone off"), (17, "came late"))
+
+    result = _push_run(saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, TRACED) == ["lead?", "lead.", "lead later?", "lead later."]
+    assert _texts(server, "kid") == ["kid?", "kid."]
+    assert _texts(server, "grand") == ["grand?", "grand."]
+    assert "not among these files" not in result.output
+
+
+def test_a_session_whose_way_up_leaves_the_files_goes_whole_and_is_named(
+    saved, server, monkeypatch
+):
+    """Nobody can say whether tracing was off for it, so the command says which."""
+    _off("2026-12-20T09:00:10+00:00", "2026-12-20T09:00:15+00:00")
+    log = _thread(saved, TRACED, None, (1, "lead"))
+    _hook(saved, monkeypatch, "Stop", TRACED, log, cli="codex")
+    _thread(saved, "kid", "not-here", (12, "kid off"))
+    _thread(saved, "grand", "kid", (13, "grand off"))
+
+    result = _push_run(saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, "kid") == ["kid off?", "kid off."]
+    assert _texts(server, "grand") == ["grand off?", "grand off."]
+    named = [line for line in result.output.splitlines() if "not among these" in line]
+    assert sorted(line.split()[2] for line in named) == ["grand", "kid"]
+
+
+def test_sessions_that_name_each_other_as_parent_are_still_sent(saved, server):
+    """A circle in the parents ends the way up: no history, and nothing missing."""
+    _thread(saved, "one", "two", (1, "one"))
+    _thread(saved, "two", "one", (2, "two"))
+
+    result = _push_run(saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, "one") == ["one?", "one."]
+    assert _texts(server, "two") == ["two?", "two."]
+    assert "not among these files" not in result.output
 
 
 def _signed_out() -> _push.Login:

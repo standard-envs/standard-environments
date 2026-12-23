@@ -47,8 +47,12 @@ run of a workflow and starts nothing.
    uses it for the run's start and folder when that batch creates the run. A time without a
    zone is refused; one before 1970 or after the server's clock counts as the server's clock,
    so a wrong clock neither tops the run list nor stops the upload.
-4. **Files are sent whole, unless this machine's tracing keeps a state of that session in
-   that run.** The server's count was then made from a reading that left steps out, so the
+4. **Files are sent whole, unless this machine's tracing keeps a state, in that run, of
+   that session or of one above it.** A session follows the nearest such state, its own
+   first: the way up is the parent each pushed log names (Codex; Claude Code's sub-agents
+   are read with their lead). Where it leaves the pushed logs before any state, the session
+   goes whole and the command names it. The server's count was made from a reading that left
+   steps out, so the
    push reads the session as tracing did: with that project's off periods, a parent before
    its sub-agents, and with what the hooks saved of which turns were private. It reads from
    the log's start, except after a repaired tracing history, where only tracing's saved
@@ -72,4 +76,4 @@ run of a workflow and starts nothing.
   pushed from here into the same run, can lose steps and store others twice; under another
   run name it arrives whole.
 - What a log never held stays missing: Antigravity's files do not link its conversations,
-  and Grok's hold no tool output and no times.
+  so one that no hook read goes whole, and Grok's hold no tool output and no times.

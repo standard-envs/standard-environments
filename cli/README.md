@@ -382,15 +382,17 @@ in a connected project. It takes folders or log files laid out as each CLI write
 sends files whole, also what was said while tracing was off, and ends the run. It sends
 the run-ended event only with `--run-ended`; running it again stores nothing twice.
 
-A session this computer traced into the same run goes as tracing would send it instead,
-so what was said while tracing was off stays off. This computer does not know what another
+A session this computer traced into the same run, itself or a session above it, goes as
+tracing would send it instead, so what was said while tracing was off stays off. Where the
+session that started one is not among the files and was not traced here, that one is sent
+whole and the command names it. This computer does not know what another
 one traced: if tracing was off there, push its session under another run name, or steps
 can be lost and others sent twice.
 
 `se workflow off` stops tracing for this project for your user, even
 if a CLI settings file is broken. Tracing never sends work done while it is off;
 `se workflow push` sends the files you name whole, unless
-this computer traced that session into the same run.
+this computer traced that session, or one above it, into the same run.
 Connect again without `--all-projects` to resume. Once tracing is off at any point of a Claude Code or
 Codex turn, nothing more of that turn is sent, sub-agents included, and sending
 resumes with your next prompt. If a Claude Code session that only hooks wake is

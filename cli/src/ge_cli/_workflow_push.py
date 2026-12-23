@@ -126,6 +126,28 @@ def _saved(
         return None
 
 
+def _histories(
+    parents: dict[tuple[str, str], str | None],
+    saved: Callable[[str, str], tuple[Path, dict[str, Any]] | None],
+) -> tuple[dict[tuple[str, str], dict[str, Any]], list[tuple[str, str]]]:
+    """What tracing saved for each session or the nearest one above it, and the sessions
+    whose way up leaves the pushed logs before anything saved."""
+    histories, lost = {}, []
+    for cli, name in parents:
+        above: str | None = name
+        walked: set[str] = set()
+        while above and above not in walked:
+            walked.add(above)
+            if kept := saved(cli, above):
+                histories[cli, name] = kept[1]
+                break
+            if (cli, above) not in parents:
+                lost.append((cli, name))
+                break
+            above = parents[cli, above]
+    return histories, lost
+
+
 def _group(
     logs: list,
     name: str,
@@ -197,8 +219,9 @@ def _send(
     workflow: str,
     run: dict[str, str],
     seat: str | None,
-) -> tuple[dict[str, int], list[bool]]:
-    """Send every session and count them by CLI; a failed batch stops the push."""
+) -> tuple[dict[str, int], list[bool], list[tuple[str, str]]]:
+    """Send every session and count them by CLI; a failed batch stops the push.
+    Also name the sessions of which nobody can say what tracing left out."""
     counts: dict[str, int] = {}
     made: list[bool] = []
     mask = _build_scrubber(login_key, key)
@@ -231,23 +254,21 @@ def _send(
             """Read one session, so only one is held in memory at a time."""
             return _group(found[one], one[1], staging, target, names, **traced)
 
-        starts, traced = {}, {}
+        starts, parents = {}, {}
         for one in found:
             group = read(one, targets[one[0]])
             starts[one] = _earliest(one[0], group)
-            lead = group[0][0]
-            # A traced session's sub-agent in a log of its own is read as traced too.
-            parent = lead.row.get("parent_session")
-            kept = _saved(workflow, run, *one)
-            if parent and not kept:
-                kept = _saved(workflow, run, one[0], parent)
-            if kept:
-                project = Path(kept[1]["project"])
-                periods = state.off_periods(project)
-                if periods.damaged:
-                    raise _push.PushRefused(f"{lead.file}: {state.HISTORY_REPAIR}")
-                target = replace(targets[one[0]], project=project, periods=periods)
-                traced[one] = target, parent
+            parents[one] = group[0][0].row.get("parent_session")
+        # Over all logs at once: a session may list before the one that started it.
+        histories, lost = _histories(parents, partial(_saved, workflow, run))
+        traced = {}
+        for one, row in histories.items():
+            project = Path(row["project"])
+            periods = state.off_periods(project)
+            if periods.damaged:
+                file = found[one][-1][1]
+                raise _push.PushRefused(f"{file}: {state.HISTORY_REPAIR}")
+            traced[one] = replace(targets[one[0]], project=project, periods=periods)
         known = [at for at in starts.values() if at]
         if known:
             for target in targets.values():
@@ -257,9 +278,9 @@ def _send(
         for one in sorted(found, key=lambda one: (not starts[one], starts[one] or 0)):
             cli = one[0]
             if one in traced:
-                target, parent = traced[one]
+                target = traced[one]
                 saved = partial(_saved, workflow, run, cli)
-                group = read(one, target, saved=saved, parent=parent)
+                group = read(one, target, saved=saved, parent=parents[one])
             else:
                 target, group = targets[cli], read(one, targets[cli])
             # A parent's turns bound what tracing would show of its sub-agents.
@@ -281,7 +302,7 @@ def _send(
                     raise _push.PushRefused(f"{session.file}: {exc}") from exc
                 sent[cli, session.row["session"]] = session
                 counts[cli] = counts.get(cli, 0) + 1
-    return counts, made
+    return counts, made, lost
 
 
 def push(
@@ -305,8 +326,8 @@ def push(
     ] = False,
 ) -> None:
     """Push a run recorded elsewhere and end it. Files named here are sent whole,
-    also what was said while tracing was off, except a session this computer traced
-    into the same run: that one goes as tracing would send it."""
+    also what was said while tracing was off, except a session that this computer
+    traced into the same run, itself or one above it: that one goes as traced."""
     from ge_cli._workflow import _connection, _workflow_endpoint
 
     names = {"run": run, "lane": lane} if lane else {"run": run}
@@ -321,7 +342,7 @@ def push(
             raise _push.PushRefused("no session logs found")
         login_key = _push.load_login().key
         with _push.client() as client:
-            counts, made = _send(
+            counts, made, lost = _send(
                 client, url, key, login_key, found, workflow_id, names, seat
             )
             event = {"type": "workflow.run.ended", "version": 1} if run_ended else {}
@@ -342,6 +363,12 @@ def push(
         raise typer.Exit(1) from exc
     sent = ", ".join(f"{name} {count}" for name, count in counts.items())
     typer.echo(f"Pushed {sum(counts.values())} sessions to run {run}: {sent}")
+    for agent, name in lost:
+        typer.echo(
+            f"{agent} session {name} was started, directly or further up, by a session "
+            "that is not among these files, so times when tracing was off can't be "
+            "left out of it."
+        )
     if made and not made[0]:
         typer.echo(
             f"The lane already had a run named {run}, from live tracing or an earlier "
