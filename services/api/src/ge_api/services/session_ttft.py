@@ -254,7 +254,7 @@ def _antigravity(data: bytes, log: bytes) -> Iterator[Call]:
         if database.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
             raise ValueError("Damaged Antigravity conversation database")
         for (blob,) in database.execute("SELECT data FROM gen_metadata"):
-            timing = _fields(_fields(blob).get(1, b"")).get(11)
+            timing = _fields(_fields(blob or b"").get(1, b"")).get(11)
             if timing is None:
                 yield None, None
                 continue

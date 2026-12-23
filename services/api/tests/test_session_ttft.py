@@ -530,6 +530,14 @@ def test_a_databases_own_check_rules_are_not_run(tmp_path):
     assert _ttft(metrics) == (2_500.0, 2_500.0, 1, 1)
 
 
+def test_a_call_antigravity_saved_no_data_for_keeps_the_others_time(tmp_path):
+    """The CLI's schema allows an empty row, which counts as an untimed call."""
+    script = "INSERT INTO gen_metadata (idx, data, size) VALUES (1, NULL, 0)"
+    files = {f"agent/{ANTIGRAVITY}": _altered(tmp_path, script)}
+    metrics = _metrics(tmp_path, "antigravity-cli", files)
+    assert _ttft(metrics) == (2_500.0, 2_500.0, 1, 2)
+
+
 @pytest.mark.parametrize("shared", ["child page", "blob"])
 def test_a_database_that_uses_a_page_twice_is_not_read(tmp_path, shared):
     """28 KB of pages sharing one child kept the reader busy for over 15 s."""
