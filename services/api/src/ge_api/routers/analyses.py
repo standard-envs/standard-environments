@@ -344,7 +344,7 @@ async def readable_analyses(
 ) -> list[AnalysisRead]:
     """The target's newest analyses the caller may read, of status *only* if given."""
     await _target(session, spec, principal, shared_read=True)
-    listed = await list_analyses(
+    listed, facts = await list_analyses(
         session,
         spec,
         principal,
@@ -353,7 +353,6 @@ async def readable_analyses(
         comparisons=comparisons,
         before=before,
     )
-    facts = await analysis_facts(session, [row for row, _ in listed], principal)
     return [
         analysis_read(row, name, facts)
         for row, name in listed
@@ -451,7 +450,7 @@ async def list_target_analyses(
             dataset_id=dataset_id,
             custom_benchmark_id=custom_benchmark_id,
         )
-        listed = await list_analyses(
+        listed, facts = await list_analyses(
             session,
             None,
             principal,
@@ -460,7 +459,6 @@ async def list_target_analyses(
             custom_benchmark_id=custom_benchmark_id,
             before=before,
         )
-        facts = await analysis_facts(session, [row for row, _ in listed], principal)
         return [
             analysis_read(row, name, facts)
             for row, name in listed

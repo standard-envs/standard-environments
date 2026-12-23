@@ -4317,8 +4317,10 @@ older shape. `group_trial_evidence_readable_to` is the same check without its pu
 built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`, keeping the
 same submitter override, trial-less job arm, and 3-valued `IS NOT TRUE` semantics while
 probing each contributing trial via correlated `EXISTS (... OFFSET 0)` in `_hidden_trials_probe`
-so `OFFSET 0` keeps the subquery boundary; `group_trial_data_readable_to` and
-`_hidden_shared_group_ids` retain the join arm by default). `GET /run-groups`
+and each trial-less job via correlated `EXISTS (... OFFSET 0)` in `_hidden_jobs_probe` when
+`probe_each_trial=True` so `OFFSET 0` keeps both subquery boundaries; `group_trial_data_readable_to`
+without `probe_each_trial`, `_hidden_job_group_ids`, `trial_data_visible_to_group_list`, and
+`_hidden_shared_group_ids` retain the join arms). `GET /run-groups`
 (`list_run_groups`) and `GET /run-groups/{id}` (`read_stored_run_group`) ask
 `group_trial_data_readable_to` with `probe_each_trial=True`, the same predicates and purge
 filter read through that probe: the list asks it for every group up to the page's end, the

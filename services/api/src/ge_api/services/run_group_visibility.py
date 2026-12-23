@@ -211,6 +211,23 @@ def _hidden_jobs(
     )
 
 
+def _hidden_jobs_probe(
+    jobs: sa.Subquery, job_readable: sa.ColumnElement[bool]
+) -> sa.Select[tuple[UUID]]:
+    """Correlated per-job readability probe fenced with `OFFSET 0`."""
+    unreadable = (
+        sa.select(1)
+        .select_from(JobSubmission)
+        .where(
+            JobSubmission.job_id == jobs.c.job_id,
+            job_readable.is_not(True),
+        )
+        .correlate(jobs)
+        .offset(0)
+    )
+    return sa.select(jobs.c.group_id).select_from(jobs).where(unreadable.exists())
+
+
 def _hidden_trials_probe(
     contributing: sa.Subquery, trial_readable: sa.ColumnElement[bool]
 ) -> sa.Select[tuple[UUID]]:
@@ -242,14 +259,16 @@ def _hidden_group_arms(
 ) -> tuple[sa.Select[tuple[UUID]], sa.Select[tuple[UUID]]]:
     """Trial and trial-less job arms selecting groups that fail the access rule."""
     if probe_each_trial:
-        hidden_trials = _hidden_trials_probe(contributing, trial_readable)
-    else:
-        hidden_trials = (
-            sa.select(contributing.c.group_id)
-            .select_from(contributing)
-            .join(Trial, Trial.trial_id == contributing.c.trial_id)
-            .where(trial_readable.is_not(True))
+        return (
+            _hidden_trials_probe(contributing, trial_readable),
+            _hidden_jobs_probe(jobs, job_readable),
         )
+    hidden_trials = (
+        sa.select(contributing.c.group_id)
+        .select_from(contributing)
+        .join(Trial, Trial.trial_id == contributing.c.trial_id)
+        .where(trial_readable.is_not(True))
+    )
     return hidden_trials, _hidden_jobs(jobs, job_readable)
 
 
