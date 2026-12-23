@@ -493,8 +493,9 @@ gap (margin at the markup on user-paid compute, less always-on, per cost basis),
 (a lane whose attempts are billed per run reads pending until its bill matches), Cloud
 Run by day (`/months/{month}/cloud-run-days`), and one person's features and paged attempts.
 This repository has no Settings → Compute usage page since STA-1061 slices 1.2 and 1.3: a public-only
-build shows the platform owner no page for these figures, while the tables below and
-their Zero queries stay. A build that registers the panel brings its own page and browser data files.
+build shows the platform owner no page for these figures, while the tables below stay. Since slice
+1.14 it does not publish them to Zero either. A build that registers the panel brings its own page,
+browser data files, publication rows and Zero queries.
 
 Since STA-1061 slice 1.8 this repository also has no consumer for the stored tables below, no
 launch check of a prepaid balance and no reads of charges. A public-only build still records
@@ -688,8 +689,8 @@ unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them (`VIEWS_VERSIO
 A run's attempts are added together, so a retry is not a separate charge. A run still going shows
 the charge of its finished attempts. An attempt with no organization is under `platform`.
 
-This repository has no REST route for these since STA-1061 slice 1.7. The REST column names the
-routes of a build that serves charges.
+This repository has no REST route for these since STA-1061 slice 1.7 and no Zero query for them
+since slice 1.14. Both columns name what a build that serves charges has.
 
 | Read | Zero | REST |
 | --- | --- | --- |
@@ -704,7 +705,7 @@ The organization reads are for its current owners. REST answers 404 to someone n
 to a plain member and for a personal or the internal organization. Zero sends those viewers no
 rows, and takes an owner's rows away when they are removed.
 
-This repository has no Settings → Charges page since STA-1061 slice 1.1: a public-only build shows accounts no charges page, while the Zero queries above stay. In a build that serves it, `GET /charges/runs` answers a month's runs newest first, 50 per page, optionally narrowed to one person or feature. A running run can have a nonzero charge, and a charged run can be zero; launches before the cutoff are absent.
+This repository has no Settings → Charges page since STA-1061 slice 1.1: a public-only build shows accounts no charges page. In a build that serves it, `GET /charges/runs` answers a month's runs newest first, 50 per page, optionally narrowed to one person or feature. A running run can have a nonzero charge, and a charged run can be zero; launches before the cutoff are absent.
 
 The worker that runs the registered consumer sums those same charge totals by
 organization during the view rebuild. When the total exceeds that build's `GE_WORKER_SPEND_ALERT_USD` (default $100), it

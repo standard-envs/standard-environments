@@ -135,8 +135,6 @@ const pluginSourcesArgs = z.strictObject({plugin: z.string()});
 const agentVerdictArgs = z.strictObject({plugin: z.boolean()});
 /** How long a GitHub App grant proves org membership; `GITHUB_MEMBERSHIP_LIFETIME` in `services/api/src/ge_api/services/orgs.py` is the API's authority. */
 export const GITHUB_MEMBERSHIP_MS = 30 * 24 * 60 * 60 * 1000;
-/** How long an organization's invitation can be accepted; the API of a build that accepts them must use the same number. */
-export const ORGANIZATION_INVITATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Whether the viewer may read org lists, as `GET /orgs` requires Contributor; the browser's local context carries no role, so the server decides. */
 function mayReadOrganizations(ctx?: SyncContext): boolean | undefined {
@@ -163,29 +161,6 @@ function withOrgMembers(rows: Query<'orgs', Schema>) {
 // only about 7,000 account ids fill zero-cache's 256 KiB transform body, and no incident calls for it (Code rule 12).
 /** The account ids a page shows: the identity provider's text, with no maximum, as no incident asks for one (Code rule 12). */
 const personNamesArgs = z.strictObject({userIds: z.array(z.string().min(1)).min(1)});
-/** One compute usage month, in the `YYYY-MM` form the REST month routes accept. */
-export const usageMonthArgs = z.strictObject({month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)});
-/** One user-month's attempts query, optionally narrowed to an organization or a feature, in REST's sort order. */
-export const usageAttemptsArgs = z.strictObject({
-  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
-  userId: z.string().min(1),
-  organizationId: z.string().min(1).optional(),
-  feature: z.string().min(1).optional(),
-  sort: z.enum(['started', 'estimate', 'billed', 'outcome']),
-  limit: z.int().positive(),
-});
-/** Inferred argument type for `computeUsage.attempts`. */
-export type UsageAttemptsArgs = z.input<typeof usageAttemptsArgs>;
-/** A month's runs: the viewer's own, or with an organization those its owners read, narrowed to a person or a kind of work. */
-export const chargeRunsArgs = z.strictObject({
-  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
-  organizationId: lowerUuid.optional(),
-  userId: z.string().min(1).optional(),
-  feature: z.string().min(1).optional(),
-  limit: z.int().positive(),
-});
-/** Inferred argument type for `charges.runs`. */
-export type ChargeRunsArgs = z.input<typeof chargeRunsArgs>;
 // Review (REST's page-size cap): a client can request more windows even with a cap, and no measured incident calls for one here (Code rule 12).
 /** A bounded definitions window, starting after the previous window's last row. */
 export const pipelineDefinitionsArgs = z.strictObject({limit: z.int().positive(), start: z.strictObject({
@@ -294,12 +269,6 @@ function readyForkFacts(facts: Query<'benchmarkMemberForkFacts', Schema, Row<Sch
       .where(({or, cmp, exists}) => or(cmp('latestTaskId', 'IS', null), exists('latestTaskKeys', held => held.where('key', 'IN', keys))));
   });
 }
-/** Picks a shared organization that *userId* owns now. */
-export const ownedBy = (userId: string) => /** Never a personal or the internal one. */ (organization: Query<'billingOrganizations', Schema>) => organization
-  .where('kind', 'shared').whereExists('members', /** Their own row. */ member => member.where('userId', userId).where('role', 'owner'));
-/** Picks a personal or shared organization that *userId* owns now; never the internal one (ADR-0043). */
-export const billingOwnedBy = (userId: string) => /** Allow only billable organization kinds with a current owner row. */ (organization: Query<'billingOrganizations', Schema>) => organization
-  .where('kind', 'IN', ['personal', 'shared']).whereExists('members', /** Their own owner row. */ member => member.where('userId', userId).where('role', 'owner'));
 
 // Review note (STA-220): mirrors `ACTIVITY_WINDOW_DAYS = 30` in `ge_api/services/activity.py`
 // and `WINDOWS = [7, 30]` in `activity.tsx`; Node cannot share Python constants without a generated JSON artifact.
@@ -1075,13 +1044,7 @@ const coreQueryHelpers = {
   defineValidatedQuery,
   viewerArgs,
   lowerUuid,
-  ownedBy,
-  billingOwnedBy,
   billingOrganizationArgs,
-  chargeRunsArgs,
-  usageMonthArgs,
-  usageAttemptsArgs,
-  ORGANIZATION_INVITATION_MS,
 };
 export type CoreQueryHelpers = typeof coreQueryHelpers;
 

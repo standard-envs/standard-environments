@@ -1,0 +1,56 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-empty-zero-extensions"
+  at: "2026-12-23T19:30:42.845162Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read People directory, Billing organizations, Compute usage, Charges and Build-time composition seams against queries.ts, schema-extensions.ts, queries-extensions.ts, publication.json, zero-reads.tsx and composition.test.ts. The rest of the note was not read again."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-empty-zero-extensions"
+  at: "2026-12-23T19:30:44.726586Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read who reads the balance, invitation expiry, Live reads, Settings Organizations and Rollout boundary against queries.ts, publication.json and web/src/data/organizations-hooks.ts. The rest of the note was not read again."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-empty-zero-extensions"
+  at: "2026-12-23T19:30:46.563547Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read only the sentences on which stored usage and charge tables Zero publishes and which queries read them, against publication.json and queries-extensions.ts. The rest of the note was not read again."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1061-empty-zero-extensions"
+  at: "2026-12-23T19:30:48.719436Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the build-time seam paragraphs of decision 3 against schema-extensions.ts, queries-extensions.ts, composition.test.ts and handler.test.ts. The other decisions were not read again."
+- note: "okf/adrs/adr-0045-stripe-prepaid-checkout.md"
+  by: "claude/sta-1061-empty-zero-extensions"
+  at: "2026-12-23T19:30:50.751073Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read only the Consequences sentence on organization_billing and charges.balance against publication.json and queries-extensions.ts. The rest of the note was not read again."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1061-empty-zero-extensions"
+  at: "2026-12-23T19:30:52.742030Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read only the browser access paragraph's sentences on the People tables, invitations and the stored email against publication.json, permissions.ts and queries-extensions.ts. The rest of the note was not read again."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1061-empty-zero-extensions"
+  at: "2026-12-23T19:30:55.045300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for what changed"
+  details: "Listed because zero-display-sync.md changed. Searched both for the People, compute usage, charge, balance and invitation tables and queries, billingOrganizations, the two extension files and zero-settings-reads: no mention. Neither note was read through."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1061-empty-zero-extensions"
+  at: "2026-12-23T19:30:55.045300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for what changed"
+  details: "Listed because zero-display-sync.md changed. Searched both for the People, compute usage, charge, balance and invitation tables and queries, billingOrganizations, the two extension files and zero-settings-reads: no mention. Neither note was read through."

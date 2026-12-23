@@ -127,9 +127,6 @@ test('accounts replicate their id, name, role and two counters, and the permissi
   const columns = committed.tables.find(/** Locate the accounts table. */ (entry: {table: string}) => entry.table === 'users')?.columns;
   assert.deepEqual(columns, ['display_name', 'display_scrub_generation', 'permissions_generation', 'role', 'user_id']);
   assert.deepEqual(committed.server_reads, [{table: 'users', columns: ['user_id', 'permissions', 'role', 'email']}]);
-  assert.deepEqual(columnsOf('people_directory_rows'), ['created_at', 'display_name', 'email', 'github_username', 'has_identity', 'is_active', 'linkedin_url', 'owner_key', 'role', 'user_id', 'website_url']);
-  assert.deepEqual(columnsOf('people_invitations'), ['created_at', 'email', 'expires_at', 'invitation_id', 'owner_key', 'state']);
-  assert.deepEqual(columnsOf('people_directory_state'), ['checked_at', 'configured', 'interval_seconds', 'invitations_at', 'owner_key', 'state_id']);
 });
 
 test('org tables publish their display columns, and grants only non-secret columns', /** Pin the org allowlist. */ () => {
@@ -139,11 +136,11 @@ test('org tables publish their display columns, and grants only non-secret colum
   assert.deepEqual(columns('github_installation_grants'), ['account_login', 'account_type', 'installation_id', 'user_id', 'verified_at']);
 });
 
-test('billing organizations publish no email but a pending invitation’s', /** Pin the billing organization allowlist. */ () => {
+test('billing organizations publish no email, invitation, balance or charge', /** Pin the billing organization allowlist. */ () => {
   const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(columns('organizations'), ['created_at', 'kind', 'name', 'organization_id']);
   assert.deepEqual(columns('organization_members'), ['created_at', 'organization_id', 'role', 'user_id']);
-  assert.deepEqual(columns('organization_invitations'), ['created_at', 'email', 'invitation_id', 'invited_by', 'organization_id', 'role']);
+  for (const name of ['organization_invitations', 'organization_billing', 'ledger_entries', 'compute_charges']) assert.equal(columns(name), undefined, `${name} must stay unpublished`);
 });
 
 test('canonical datasets and publications publish approved Library and header columns only', /** Pin datasets and canonical_dataset_publications allowlists. */ () => {

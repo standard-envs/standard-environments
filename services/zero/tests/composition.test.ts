@@ -50,21 +50,11 @@ test('core schema tables, relationships and keyed queries have unique names and 
   }
 });
 
-/** What `schema-extensions.ts` and `queries-extensions.ts` declare in a public build, so a build that replaces those files replaces all of it. */
-const EXTENSION_TABLES = ['billingOrganizationInvitations', 'computeChargeTotals', 'computeCharges', 'computeUsageAttemptViews',
-  'computeUsageMarkupViews', 'computeUsageMonthAsks', 'computeUsageMonthViews', 'computeUsageViewAsks', 'computeUsageViewState',
-  'organizationBilling', 'peopleDirectory', 'peopleDirectoryState', 'peopleInvitations'];
-const EXTENSION_QUERIES = ['billingOrganizations.invitations', 'billingOrganizations.received',
-  'charges.balance', 'charges.mine', 'charges.organization', 'charges.runs',
-  'computeUsage.attempts', 'computeUsage.index', 'computeUsage.markups', 'computeUsage.month', 'computeUsage.pendingMonths', 'computeUsage.pendingViews',
-  'people.accounts', 'people.invitations', 'people.state'];
-
-test('core builds without the People, charges, compute usage and invitation tables and queries, and the public build adds them', /** Both halves are named, so a table or query left in core, or lost from the build, fails. */ () => {
+test('the public build declares no table, relationship or query of its own beyond core', /** A build that replaces the extension files then adds all of what it has. */ () => {
   const core = composeSchema();
-  const added = /** The names the build has and core does not. */ (all: object, own: object) => Object.keys(all).filter(name => !Object.hasOwn(own, name)).sort();
-  assert.deepEqual(added(schema.tables, core.tables), EXTENSION_TABLES);
-  assert.deepEqual(added(KEYED_QUERIES, CORE_KEYED_QUERIES), EXTENSION_QUERIES);
-  assert.deepEqual(Object.keys(core.relationships.billingOrganizations), ['members']);
+  assert.deepEqual(Object.keys(schema.tables).sort(), Object.keys(core.tables).sort());
+  assert.deepEqual(schema.relationships, core.relationships);
+  assert.deepEqual(Object.keys(KEYED_QUERIES).sort(), Object.keys(CORE_KEYED_QUERIES).sort());
 });
 
 test('composes a private table, relationship, query, handler registry and publication without changing public defaults', /** Exercise end-to-end Zero composition including authorization, denial, revocation and publication output. */ async () => {

@@ -16,19 +16,7 @@ it("takes the viewer's role from their own member row, never another member's", 
     { organizationId: "std", name: "Standard Environments", kind: "internal", createdAt: T0, members: [] },
   ];
 
-  const { organizations } = billingFromZero(rows, [], ME);
+  const { organizations } = billingFromZero(rows, ME);
 
   expect(organizations.map(/** Each organization's role. */ (org) => [org.organizationId, org.role])).toEqual([["acme", "member"], ["std", null]]);
-});
-
-it("drops a received invitation whose organization the replica has not delivered", /** The accept button needs the organization's name. */ () => {
-  const org = { organizationId: "acme", name: "Acme", kind: "shared", createdAt: T0 };
-  const received = [
-    { invitationId: "i1", organizationId: "acme", email: "me@example.test", role: "owner", invitedBy: "cat", createdAt: T0, organization: org, inviter: { displayName: "Cat" } },
-    { invitationId: "i2", organizationId: "late", email: "me@example.test", role: "member", invitedBy: "cat", createdAt: T0, organization: null },
-  ];
-
-  const { invitations } = billingFromZero([], received, ME);
-
-  expect(invitations).toEqual([{ invitationId: "i1", organizationId: "acme", organizationName: "Acme", invitedByName: "Cat", role: "owner" }]);
 });

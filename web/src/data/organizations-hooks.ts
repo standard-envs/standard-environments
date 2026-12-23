@@ -11,10 +11,8 @@ import { applyPending, useExpiredWrites, usePendingWrites, type PendingWrite } f
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import {
-  useZeroReceivedInvitations,
   useZeroUsableOrganizations,
   type ZeroBillingOrganization,
-  type ZeroReceivedInvitation,
 } from "@/lib/zero-reads";
 
 /** Query keys for an account's organizations and their member lists. */
@@ -38,10 +36,9 @@ function shownRows<T>(replica: T | undefined, rest: { isSuccess: boolean; isFetc
   return applyPending(base, held.length && fresh === undefined ? [...held, ...writes] : writes);
 }
 
-/** The page's organizations from the replica: the viewer's own member row decides the role. */
+/** The page's organizations from the replica: the viewer's own member row decides the role, and no query here syncs invitations. */
 export function billingFromZero(
   usable: readonly ZeroBillingOrganization[],
-  received: readonly ZeroReceivedInvitation[],
   viewerId: string,
 ): BillingOrganizations {
   return {
@@ -51,22 +48,17 @@ export function billingFromZero(
       kind: org.kind as BillingKind,
       role: roleOf(org.members?.find(/** The viewer's own row. */ (member) => member.userId === viewerId)?.role),
     })),
-    invitations: received.flatMap(/** An invitation whose organization the replica carries. */ (each) => each.organization
-      ? [{ invitationId: each.invitationId, organizationId: each.organizationId, organizationName: each.organization.name,
-        invitedByName: each.inviter?.displayName ?? null, role: roleOf(each.role) ?? "member" }]
-      : []),
+    invitations: [],
   };
 }
 
-/** The account's organizations and the invitations it can accept: the replica answers, REST only when it cannot. */
-export function useBillingOrganizations(userId: string, email?: string | null) {
+/** The account's organizations: the replica answers, REST only when it cannot. */
+export function useBillingOrganizations(userId: string) {
   const enabled = !!userId;
-  // The browser can run `received` only with the session's email; without one, REST answers the whole list.
-  const usable = useZeroUsableOrganizations(enabled && !!email);
-  const received = useZeroReceivedInvitations(enabled && !!email);
-  const fromZero = Array.isArray(usable) && Array.isArray(received);
-  const zeroPending = enabled && [usable, received].some(/** Any read still starting. */ (rows) => rows === ZERO_PENDING);
-  const replica = fromZero ? billingFromZero(usable, received, userId) : undefined;
+  const usable = useZeroUsableOrganizations(enabled);
+  const fromZero = Array.isArray(usable);
+  const zeroPending = enabled && usable === ZERO_PENDING;
+  const replica = fromZero ? billingFromZero(usable, userId) : undefined;
   // A write's answer is shown instead of the replica's rows until the replica lists it; after its one shot, REST answers.
   const held = useExpiredWrites<BillingOrganizations | undefined>(listKey(userId), replica);
   const expired = held.length > 0;

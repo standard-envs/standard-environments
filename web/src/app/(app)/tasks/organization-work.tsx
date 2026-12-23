@@ -21,7 +21,7 @@ export function useSharedOrganization(identity: Identity): {
   readonly isError: boolean;
   readonly refetch: () => void;
 } {
-  const mine = useBillingOrganizations(identity.userId, identity.email);
+  const mine = useBillingOrganizations(identity.userId);
   const sharedId = mine.data?.organizations.find(
     /** Match an organization people are invited to. */ (each) => each.kind === "shared",
   )?.organizationId;

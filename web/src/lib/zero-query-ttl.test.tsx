@@ -476,7 +476,6 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     zeroReads.useZeroGithubOrgs(true);
     zeroReads.useZeroGithubOrganizations(true);
     zeroReads.useZeroUsableOrganizations(true);
-    zeroReads.useZeroReceivedInvitations(true);
     zeroReads.useZeroActivityInFlight(true);
     zeroReads.useZeroActivityInFlightDeltas(true);
     zeroReads.useZeroActivityLaunches(true);
@@ -561,7 +560,7 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     for (const call of immediate) expect(call.ttl).toBe(0);
 
     // Every non-zero-TTL read hook and prefetch site must pass a 60_000 ms (1m) TTL, never numeric 60 ms.
-    expect(retained.length).toBeGreaterThanOrEqual(75);
+    expect(retained.length).toBeGreaterThanOrEqual(74);
     const bad = retained.filter((call) => parseZeroTtlMs(call.ttl) !== 60_000);
     expect(bad).toEqual([]);
   } finally {

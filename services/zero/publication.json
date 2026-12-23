@@ -415,93 +415,6 @@
       ]
     },
     {
-      "table": "compute_charge_totals",
-      "columns": [
-        "charge_cents",
-        "feature",
-        "month",
-        "organization_id",
-        "running",
-        "runs",
-        "user_id"
-      ]
-    },
-    {
-      "table": "compute_charges",
-      "columns": [
-        "charge_cents",
-        "feature",
-        "launched_at",
-        "month",
-        "organization_id",
-        "state",
-        "subject_id",
-        "subject_kind",
-        "user_id"
-      ]
-    },
-    {
-      "table": "compute_usage_attempt_views",
-      "columns": [
-        "attempt_id",
-        "attempt_key",
-        "billed_cents",
-        "document",
-        "estimate_cents",
-        "feature",
-        "has_billed",
-        "has_estimate",
-        "month",
-        "organization_id",
-        "outcome",
-        "owner_key",
-        "started_at_key",
-        "user_id"
-      ]
-    },
-    {
-      "table": "compute_usage_markup_views",
-      "columns": [
-        "effective_from",
-        "markup_id",
-        "multiplier",
-        "owner_key"
-      ]
-    },
-    {
-      "table": "compute_usage_month_asks",
-      "columns": [
-        "ask_id",
-        "month",
-        "owner_key"
-      ]
-    },
-    {
-      "table": "compute_usage_month_views",
-      "columns": [
-        "document",
-        "month",
-        "owner_key"
-      ]
-    },
-    {
-      "table": "compute_usage_view_asks",
-      "columns": [
-        "ask_id",
-        "month",
-        "owner_key"
-      ]
-    },
-    {
-      "table": "compute_usage_view_state",
-      "columns": [
-        "id",
-        "month_index",
-        "owner_key",
-        "ready"
-      ]
-    },
-    {
       "table": "credential_vault_options",
       "columns": [
         "display_facts",
@@ -723,25 +636,6 @@
       ]
     },
     {
-      "table": "organization_billing",
-      "columns": [
-        "balance_cents",
-        "organization_id",
-        "plan"
-      ]
-    },
-    {
-      "table": "organization_invitations",
-      "columns": [
-        "created_at",
-        "email",
-        "invitation_id",
-        "invited_by",
-        "organization_id",
-        "role"
-      ]
-    },
-    {
       "table": "organization_members",
       "columns": [
         "created_at",
@@ -766,44 +660,6 @@
         "github_installation_id",
         "github_login",
         "name"
-      ]
-    },
-    {
-      "table": "people_directory_rows",
-      "columns": [
-        "created_at",
-        "display_name",
-        "email",
-        "github_username",
-        "has_identity",
-        "is_active",
-        "linkedin_url",
-        "owner_key",
-        "role",
-        "user_id",
-        "website_url"
-      ]
-    },
-    {
-      "table": "people_directory_state",
-      "columns": [
-        "checked_at",
-        "configured",
-        "interval_seconds",
-        "invitations_at",
-        "owner_key",
-        "state_id"
-      ]
-    },
-    {
-      "table": "people_invitations",
-      "columns": [
-        "created_at",
-        "email",
-        "expires_at",
-        "invitation_id",
-        "owner_key",
-        "state"
       ]
     },
     {
