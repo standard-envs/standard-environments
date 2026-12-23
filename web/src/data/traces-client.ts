@@ -17,6 +17,11 @@ const folderSchema = z.object({
   name: z.string(),
   created_at: z.string(),
 });
+const folderShareSchema = z.object({
+  user_id: z.string(),
+  email: z.string().nullable(),
+  display_name: z.string().nullable(),
+});
 const groupSchema = z.object({
   group_id: z.string(),
   folder_id: z.string(),
@@ -97,6 +102,7 @@ const laneDisplaySchema = z.object({
 });
 
 export type TraceFolder = z.infer<typeof folderSchema>;
+export type TraceFolderShare = z.infer<typeof folderShareSchema>;
 export type TraceGroup = z.infer<typeof groupSchema>;
 export type LinkedRepository = z.infer<typeof linkedRepositorySchema>;
 export type TraceFolderDetail = z.infer<typeof folderDetailSchema>;
@@ -106,6 +112,7 @@ export type TraceGroupDetail = TraceGroup & { lanes: TraceLane[] };
 export const traceKeys = {
   folders: (userId: string) => ["trace-folders", userId] as const,
   folder: (userId: string, folderId: string) => ["trace-folder", userId, folderId] as const,
+  shares: (userId: string, folderId: string) => ["trace-folder-shares", userId, folderId] as const,
   group: (userId: string, groupId: string) => ["trace-groups", userId, groupId] as const,
   lane: (userId: string, laneId: string) => ["trace-lanes", userId, laneId] as const,
 };
@@ -123,6 +130,65 @@ export async function createTraceFolder(name: string): Promise<TraceFolder> {
 /** One folder with its uploaded groups. */
 export async function fetchTraceFolder(folderId: string, signal?: AbortSignal): Promise<TraceFolderDetail> {
   return folderDetailSchema.parse(await datasetJson(`/trace-folders/${encodeURIComponent(folderId)}`, signal));
+}
+
+/** Rename a workflow the caller owns and return the stored folder. */
+export async function renameTraceFolder(folderId: string, name: string): Promise<TraceFolder> {
+  return folderSchema.parse(
+    await datasetJson(
+      `/trace-folders/${encodeURIComponent(folderId)}`,
+      undefined,
+      false,
+      "PATCH",
+      { name },
+    ),
+  );
+}
+
+/** Delete a workflow the caller owns; its runs and saved traces go with it. */
+export async function deleteTraceFolder(folderId: string): Promise<void> {
+  await datasetJson(
+    `/trace-folders/${encodeURIComponent(folderId)}`,
+    undefined,
+    true,
+    "DELETE",
+  );
+}
+
+/** Read the accounts a workflow is shared with, for its owner. */
+export async function fetchTraceFolderShares(
+  folderId: string,
+  signal?: AbortSignal,
+): Promise<TraceFolderShare[]> {
+  return z
+    .array(folderShareSchema)
+    .parse(
+      await datasetJson(
+        `/trace-folders/${encodeURIComponent(folderId)}/shares`,
+        signal,
+      ),
+    );
+}
+
+/** Share a workflow with one active account by its exact email. */
+export async function shareTraceFolder(folderId: string, email: string): Promise<void> {
+  await datasetJson(
+    `/trace-folders/${encodeURIComponent(folderId)}/shares`,
+    undefined,
+    true,
+    "POST",
+    { email },
+  );
+}
+
+/** Withdraw one account's read access to a workflow. */
+export async function unshareTraceFolder(folderId: string, userId: string): Promise<void> {
+  await datasetJson(
+    `/trace-folders/${encodeURIComponent(folderId)}/shares/${encodeURIComponent(userId)}`,
+    undefined,
+    true,
+    "DELETE",
+  );
 }
 
 /** One group with its lane tree, the lead first. */
