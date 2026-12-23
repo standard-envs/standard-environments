@@ -24,7 +24,7 @@ from ge_api.services.credentials import (
     select_credentials_for_job,
 )
 from ge_api.services.gateway_activation import PluginRunUnavailable
-from ge_api.services.jobs import JobSubmissionRefused
+from ge_api.services.jobs import JobSubmissionRefused, OwnKeyCatalogRetryable
 from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
@@ -94,7 +94,7 @@ _WHY = {
     "no_sign_in": "this role was handed no sign-in that can come back",
     "sign_in_replaced": "this sign-in was replaced or removed since",
     "not_a_renewal": "the provider did not renew this sign-in for its account",
-    "provider_unavailable": "the sign-in's provider did not answer; ask again",
+    "provider_unavailable": "the credential's provider did not answer; ask again",
 }
 
 
@@ -112,6 +112,8 @@ def role_refusals(role: str) -> Iterator[None]:
         return
     except PluginRunRefused as exc:
         code = exc.code
+    except OwnKeyCatalogRetryable:
+        code = "provider_unavailable"
     except JobSubmissionRefused:
         code = "model_unavailable"
     except CredentialSelectionAmbiguous:

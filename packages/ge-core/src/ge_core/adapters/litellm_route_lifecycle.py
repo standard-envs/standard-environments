@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
-from datetime import timedelta
 from uuid import UUID
 
 from pydantic import SecretStr
@@ -97,7 +97,9 @@ class LiteLlmRouteLifecycle:
                 aliases=aliases,
             )
             if request.lifetime is not None:
-                minted.duration = f"{request.lifetime // timedelta(seconds=1)}s"
+                # At least one second: what the gateway makes of "0s" is not known.
+                seconds = math.ceil(request.lifetime.total_seconds())
+                minted.duration = f"{max(1, seconds)}s"
             grant = await self._proxy.mint_virtual_key(minted)
             secret_ref = self.secret_ref(request.job_id)
             await self._secrets.put_at(secret_ref, grant.secret.get_secret_value())

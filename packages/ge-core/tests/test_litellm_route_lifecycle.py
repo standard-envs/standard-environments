@@ -103,7 +103,7 @@ async def test_first_activation_mints_after_absent_alias_cleanup(
 async def test_a_key_that_must_end_sooner_is_minted_for_that_long(
     tmp_path: Path,
 ) -> None:
-    """The gateway ends it by itself, in the whole seconds it reads."""
+    """The gateway ends it by itself, in whole seconds and never in none."""
     durations: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -122,7 +122,12 @@ async def test_a_key_that_must_end_sooner_is_minted_for_that_long(
             ),
             secrets=LocalFileSecretStore(tmp_path / "secrets"),
         )
-        for lifetime in (timedelta(hours=3, milliseconds=700), None):
+        for lifetime in (
+            timedelta(minutes=90),
+            timedelta(milliseconds=400),
+            timedelta(milliseconds=-400),
+            None,
+        ):
             await lifecycle.prepare(
                 GatewayRouteRequest(
                     job_id=JOB_ID,
@@ -132,7 +137,7 @@ async def test_a_key_that_must_end_sooner_is_minted_for_that_long(
                 )
             )
 
-    assert durations == ["10800s", "16d"]
+    assert durations == ["5400s", "1s", "1s", "16d"]
 
 
 async def test_activation_deletes_a_key_a_dead_worker_left_before_minting(

@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import tomllib
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -47,7 +48,11 @@ from ge_api.services import (
 )
 from ge_api.services.gateway_cleanup import CLEANUP_KEY
 from ge_api.services.gateway_cleanup_predicates import expired_refinement_route
-from ge_api.services.jobs import JobSubmissionRefused, OwnKeyPrice
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    OwnKeyCatalogRetryable,
+    OwnKeyPrice,
+)
 from ge_api.services.launch_admission import admission_scope
 from ge_api.services.refinement_jobs import JOB_ACCESS
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
@@ -381,8 +386,13 @@ async def test_an_api_key_stays_in_the_app_and_a_role_gets_one_key(app: App) -> 
     await app.api_key()
     await app.admit()
     first = await app.access()
-    assert first.json()["env"]["OPENAI_API_KEY"] == "sk-run-token-1"
-    assert "https://gateway.example" in json.dumps(first.json())
+    address = "https://gateway.example/v1"
+    assert first.json()["env"] == {
+        "OPENAI_BASE_URL": address,
+        "OPENAI_API_KEY": "sk-run-token-1",
+    }
+    config = tomllib.loads(first.json()["files"][".codex/config.toml"])
+    assert config["model_providers"]["ge_gateway"]["base_url"] == address
     assert SAVED_KEY not in first.text
     assert (await app.access()).json() == first.json()
     other = await app.access("critic")
@@ -590,6 +600,23 @@ async def test_a_model_the_credential_does_not_serve_is_refused(
     assert _code(answer) == (409, "model_unavailable")
     assert LABEL not in answer.text + caplog.text
     assert (app.store.of(RefinementJob), app.github.asked) == ([], [])
+
+
+async def test_a_model_list_that_does_not_answer_is_worth_another_ask(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody knows yet whether the key serves the model, so the job is not refused for
+    good, and the next ask works."""
+    await app.api_key()
+    silent = OwnKeyCatalogRetryable("the provider's model list is unreachable")
+    with monkeypatch.context() as outage:
+        outage.setattr(
+            plugin_runs, "admit_own_key_price", AsyncMock(side_effect=silent)
+        )
+        answer = await app.admit()
+    assert _code(answer) == (503, "provider_unavailable")
+    assert app.store.of(RefinementJob) == []
+    assert (await app.admit()).status_code == 200
 
 
 async def test_no_refusal_names_the_credential(
