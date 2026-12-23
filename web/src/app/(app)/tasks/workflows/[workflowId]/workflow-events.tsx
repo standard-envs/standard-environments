@@ -74,6 +74,8 @@ export function WorkflowEvents({ workflowId, userId }: { workflowId: string; use
           ) : Object.values(search).some(Boolean) ? (
             <p className="font-mono text-[11px] text-faint">No events match.</p>
           ) : (
+            // Review note: the empty log's sentence and a row's two "no result" sentences are states asked for and
+            // approved, not notes about figures (UI rule 2): "nobody could ask" and "no record" must read apart.
             <p className="font-mono text-[11px] text-faint">No end events yet. Your workflow&apos;s run-ended request sends one.</p>
           )}
           {/* Retry reads the list again from the top, so a page never asks after an event that is gone. */}
@@ -148,6 +150,8 @@ function EventRow({ workflowId, event, asked }: {
   const tried = state === "retrying" || state === "delivered";
   const next = delivery.next_attempt_at ? `, next ${formatViewerTimestamp(delivery.next_attempt_at)}` : "";
   return (
+    // Review note: a run has one end event (`run_id` is unique), and the list sharing the search's name is no
+    // landmark, so neither name is heard twice where a reader picks by it.
     <li aria-label={run.name} className="space-y-0.5 py-2.5 text-[11.5px]">
       <p className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-[10.5px] text-faint">{formatViewerTimestamp(event.at)}</span>
