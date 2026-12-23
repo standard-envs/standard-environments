@@ -1,0 +1,35 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-remove-billing-pass"
+  at: "2026-12-23T17:16:44.543326Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the bill section and the history-rebuild paragraph against the deleted billing_sync.py, usage_allocate.py and usage_backfill.py (its Task QA step), and the late-pricing sentences against ge_worker/metering.py; the rest of the note was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1061-remove-billing-pass"
+  at: "2026-12-23T17:16:46.643094Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read only the changed passages: Task QA's history-rebuild sentence against backfill_task_qa, and decision 3's price-learning sentence against billing_sync._refresh_prices, both deleted here. The rest of each note was not re-read."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-1061-remove-billing-pass"
+  at: "2026-12-23T17:16:46.643094Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read only the changed passages: Task QA's history-rebuild sentence against backfill_task_qa, and decision 3's price-learning sentence against billing_sync._refresh_prices, both deleted here. The rest of each note was not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1061-remove-billing-pass"
+  at: "2026-12-23T17:16:49.281379Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for backfill and billing: no match. The notes were not re-read."
+  details: "task-qa.md changed one sentence, on which build rebuilds usage history, and dropped two deleted sources."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-1061-remove-billing-pass"
+  at: "2026-12-23T17:16:49.281379Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for backfill and billing: no match. The notes were not re-read."
+  details: "task-qa.md changed one sentence, on which build rebuilds usage history, and dropped two deleted sources."
