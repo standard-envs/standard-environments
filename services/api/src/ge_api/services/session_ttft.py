@@ -257,7 +257,8 @@ SESSION_READERS: dict[str, SessionReader] = {
         re.compile(r"sessions/(?:.*/)?rollout-[^/]*\.jsonl"), _codex
     ),
     "claude-code": SessionReader(
-        re.compile(r"sessions/projects/[^/]+/[^/]+\.jsonl"), _claude
+        re.compile(r"sessions/projects/[^/]+/(?:[^/]+/subagents/)?[^/]+\.jsonl"),
+        _claude,
     ),
     "grok-build": SessionReader(
         re.compile(r"sessions/[^/]+/[^/]+/events\.jsonl"), _grok

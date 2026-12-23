@@ -322,6 +322,13 @@ def test_every_step_and_subagent_session_is_pooled(tmp_path):
     assert _ttft(metrics) == (270.0, 888.0, 4, 4)
 
 
+def test_claude_subagent_sessions_count_with_the_lead(tmp_path):
+    """In one committed session a subagent made 42 calls and the lead 10."""
+    helper = CLAUDE.replace("a.jsonl", "a/subagents/agent-b.jsonl")
+    files = {f"agent/{CLAUDE}": _claude(500), f"agent/{helper}": _claude(700, 900)}
+    assert _ttft(_metrics(tmp_path, "claude-code", files)) == (700.0, 860.0, 3, 3)
+
+
 def test_calls_to_a_second_model_are_left_out(tmp_path):
     """The trial's model is the one most calls name; a helper model's do not count."""
     beside = CLAUDE.replace("/a.", "/b.")
