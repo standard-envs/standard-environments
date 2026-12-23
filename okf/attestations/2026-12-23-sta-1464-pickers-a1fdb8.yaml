@@ -35,3 +35,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because web/src/data/client.ts or hooks.ts changed (one optional include-revoked query on the credential read and one new hook). Searched each body with rg for fetchCredentials, useVault, useRemovedCredential, include_revoked, settings/credentials, client.ts, hooks.ts, choose a credential, removed sign-in/credential/key, combobox, tab stop, keyboard, arrow key, vault and saved pick and read the matching lines. None says anything about that read or hook that the change makes untrue. The rest of each note was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1464-pickers"
+  at: "2026-12-23T04:28:15.575250Z"
+  kind: reread
+  status: pass
+  method: "Read only the added sentence after the edit, against the changed paragraph settings-plugins-plugins-p of docs_seed/settings-plugins.json. The rest of the note was not re-read."
+  details: "The Plugins guide says the button names a removed sign-in."
