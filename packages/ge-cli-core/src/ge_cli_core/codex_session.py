@@ -272,7 +272,8 @@ def project_codex_session(
         elif "turns" not in reading and (record.recaps or record.ends_reply):
             # Work before any turn: nothing says when it began.
             periods.open_turn(reading, None, subagent=subagent)
-        record.visible = periods.shows(record.interval, reading, record.recaps)
+        at = periods.interval(record.event.get("timestamp"))
+        record.visible = periods.shows(at, reading, record.recaps)
         record.turns = reading.get("turns")
         if record.is_input:
             close()

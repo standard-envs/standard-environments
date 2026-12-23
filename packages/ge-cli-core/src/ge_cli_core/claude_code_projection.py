@@ -640,12 +640,12 @@ def session_lines(
             periods.open_turn(known, event.get("timestamp"), sent, subagent=subagent)
         recap = _recaps(event)
         # Judged first, as a recap that opens the log's turn may repeat work before it.
-        visible = recap and periods.shows(previous, known, recap)
+        visible = recap and periods.shows(interval, known, recap)
         if "turns" not in known and not subagent and _starts_work(event):
             at = None if event.get("isCompactSummary") else event.get("timestamp")
             periods.open_turn(known, at, subagent=False)
         if not recap:
-            visible = periods.shows(previous, known, recap)
+            visible = periods.shows(interval, known, recap)
         lines.append(SessionLine(event, stop, previous, visible))
     if not periods.boundaries:
         return lines

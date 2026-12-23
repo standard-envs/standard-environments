@@ -13,6 +13,7 @@ import pytest
 
 from ge_cli_core.claude_code_projection import TracingPeriods, project_claude_session
 from ge_cli_core.codex_session import project_codex_session
+from ge_cli_core.pi_session import project_pi_session
 
 #: A period no switch gives, for work whose own is not known.
 UNKNOWN = -1
@@ -63,6 +64,15 @@ def _codex(event: str, at: int) -> list[bytes]:
     return [_line(when, type="event_msg", payload={"type": "task_started"}), said]
 
 
+@cache
+def _pi(event: str, at: int) -> list[bytes]:
+    """The records Pi writes for *event*."""
+    name, when = f"{event}{at}", None if event == "undated" else at
+    role = "assistant" if event == "reply" else "user"
+    message = {"role": role, "content": [{"type": "text", "text": name}]}
+    return [_line(when, type="message", message=message)]
+
+
 def _orders(recaps: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
     """All orders of three events, and those of five that hold a switch. Losing the
     state first or last says no more than the shorter order does."""
@@ -97,12 +107,12 @@ def _sent(
 
 
 def _allowed(order: tuple[str, ...], opens: tuple[str, ...]) -> list[str]:
-    """What may be sent, undated prompts aside. *opens* is what starts a log's first
-    turn when no prompt has."""
+    """What may be sent: nothing undated once there is a switch. *opens* starts
+    a log's first turn when no prompt has."""
     period, began, answers = 0, None, None
     names = []
     for at, event in enumerate(order):
-        shown = period % 2 == 0
+        shown = period % 2 == 0 and event != "undated"
         if event == "switch":
             period += 1
         elif event == "lose":
@@ -120,7 +130,7 @@ def _allowed(order: tuple[str, ...], opens: tuple[str, ...]) -> list[str]:
                 shown = shown and answers == period
         if event not in ("switch", "lose") and (shown or "switch" not in order):
             names.append(f"{event}{at}")
-    return [name for name in names if "undated" not in name]
+    return names
 
 
 @pytest.mark.parametrize(
@@ -128,8 +138,9 @@ def _allowed(order: tuple[str, ...], opens: tuple[str, ...]) -> list[str]:
     [
         (project_claude_session, _claude, ("notice", "summary"), ("notice", "reply")),
         (project_codex_session, _codex, ("notice",), ()),
+        (project_pi_session, _pi, (), ()),
     ],
-    ids=["claude", "codex"],
+    ids=["claude", "codex", "pi"],
 )
 def test_every_order_sends_only_work_known_to_be_public(
     project: Callable[..., Any],
@@ -150,7 +161,6 @@ def test_every_order_sends_only_work_known_to_be_public(
         parts = [part for part in parts if part]
         split = _sent(project, parts, switches)
         whole = _sent(project, [[b"".join(part)] for part in parts], switches)
-        named = [name for name in split if "undated" not in name]
-        if split != whole or named != _allowed(order, opens):
+        if split != whole or split != _allowed(order, opens):
             wrong.append((order, whole, split, _allowed(order, opens)))
     assert wrong == []
