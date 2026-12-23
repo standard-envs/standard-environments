@@ -1538,6 +1538,9 @@ class LocalHarborRunner:
             env: dict[str, str] = {}
             if seat.credential is not None and base_url is None:
                 # Two sign-ins of one CLI share a file name, so each has a folder.
+                # Review finding shown invalid (apply the login's `unset`): that clears
+                # names an agent entry already has, and this one starts empty. Harbor's
+                # own process gets `_child_env`, as in an ordinary run.
                 env = self._materialise_agent_credential_files(
                     seat.credential.apply({}), secrets_dir / f"seat-{index}"
                 )
@@ -1785,6 +1788,9 @@ class LocalHarborRunner:
         # Freeze the executable and bootstrap environment before reading any
         # contributor-controlled job fields. Neither resolution input comes
         # from `spec`, and later ambient PATH changes cannot alter this runner.
+        # Review finding shown invalid (compare a plain team's job ID here): the worker
+        # builds the grants and this spec from one job, and on a Batch VM `check_team`
+        # has compared them. A refusal nobody asked for is not added (Code rule 14).
         if self._operator is None and (
             spec.team_execution is not None
             or (spec.team_roles is not None and spec.plain_team is None)
