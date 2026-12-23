@@ -252,7 +252,8 @@ async def _look_ask_look[Seen, Answer](
     """What *look* finds once GitHub answered *ask*, and that answer; *fit* refuses what
     must not differ from the look before. Every token but the one handed out ends."""
     first = await look()
-    # No connection is held while GitHub answers, and the second look reads anew.
+    # No connection is held while GitHub answers, and the second look reads anew. What a
+    # caller wrote before this and did not commit is lost.
     await session.close()
     app = OneCallApp(github, asked_for)
     try:

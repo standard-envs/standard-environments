@@ -487,7 +487,9 @@ class GcsNamedObjectStore:
         with requests.Session() as http:
             credentials.refresh(Request(http))
         token, ends = credentials.token, credentials.expiry
-        assert token is not None and ends is not None  # the refresh set both
+        # Review, shown invalid: "raise here, or a missing end is a 500". With no end in
+        # Google's answer, google-auth takes the one of the token it was made from.
+        assert token is not None and ends is not None
         # google-auth keeps the end in UTC, with no zone.
         return FolderToken(self._name, folder, token, ends.replace(tzinfo=UTC))
 

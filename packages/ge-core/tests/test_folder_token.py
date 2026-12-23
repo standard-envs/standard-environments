@@ -6,13 +6,13 @@ import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, unquote
 
 import pytest
 import requests
 from google.auth import credentials
+from google.cloud import storage
 
 from ge_core.gcp_batch.objects import GcsNamedObjectStore, LocalNamedObjectStore
 from ge_core.live_relay import workflow_batch_name, workflow_run_prefix
@@ -64,8 +64,8 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
 
 
 def _store() -> GcsNamedObjectStore:
-    """The runs' bucket, with the app's own token."""
-    client = SimpleNamespace(bucket=lambda name: None, _credentials=Own())
+    """The runs' bucket, with the app's own token in Google's real client."""
+    client = storage.Client(project="p", credentials=Own())
     return GcsNamedObjectStore("runs", project="p", client=client)
 
 

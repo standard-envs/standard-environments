@@ -64,6 +64,8 @@ router = APIRouter(
 )
 
 #: The status a refusal answers with, by its code; any other is a 409.
+#: Review, shown invalid: "map `run_missing` to 404, or its 409 reads as try again".
+#: A caller goes by the code: `round_taken` is a 409 that no second try changes either.
 _REFUSAL_STATUS = {
     BALANCE_EXHAUSTED: status.HTTP_402_PAYMENT_REQUIRED,
     "user_inactive": status.HTTP_403_FORBIDDEN,

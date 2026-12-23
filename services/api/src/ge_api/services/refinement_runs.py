@@ -37,6 +37,9 @@ class RunStorage(BaseModel):
     """Where the steps are. Batch N of a session is the object
     `<folder><session_id>/batches/<N in 8 digits>.jsonl`, for N from 1 to its last."""
 
+    # Review, shown invalid: "name the `.restart.jsonl` objects too". A trial's machine
+    # writes those in its job's folder; `trace_ingest` writes a run only as batches.
+
     bucket: str
     folder: str
     #: Reads the objects in *folder* by name; it lists, writes and deletes nothing.
