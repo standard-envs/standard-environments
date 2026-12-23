@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { model, openRouterAgent } from "./agent-selector.test-support";
@@ -80,7 +80,7 @@ function setup(tasks = [task], source?: { kind: "custom"; id: string }) {
   return fetch;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); picker.rows = new Map(); picker.read = []; });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); picker.rows = new Map(); picker.read = []; });
 
 const lacks = "Lab key does not offer vendor/model; pick a model it lists or another key.";
 
@@ -165,6 +165,24 @@ it("drops a key list the open picker no longer holds, as when its refresh fails"
 it("drops a key list with a deadline once the picker that watches it closes", async () => {
   const row = await readCutLead("2026-12-23T13:05:00Z");
   fireEvent.click(screen.getByLabelText("Configure worker"));
+  expect(row).not.toHaveTextContent("does not offer");
+});
+
+it.each([
+  ["stays open", () => {}],
+  ["keeps the task harness", () => fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }))],
+])("drops a key list at its deadline when the picker that read it %s and reports nothing more", async (_, leave) => {
+  picker.rows = new Map([["other", keyed(["vendor/other"], true)]]);
+  setup();
+  fireEvent.click(await screen.findByLabelText("Configure worker"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  const row = screen.getByLabelText("Configure worker");
+  fireEvent.click(screen.getByLabelText("Configure lead"));
+  vi.useFakeTimers();
+  readKeyList(["vendor/other"], undefined, "fresh", new Date(Date.now() + 60_000).toISOString());
+  expect(row).toHaveTextContent(lacks);
+  leave();
+  act(() => { vi.advanceTimersByTime(61_000); });
   expect(row).not.toHaveTextContent("does not offer");
 });
 
