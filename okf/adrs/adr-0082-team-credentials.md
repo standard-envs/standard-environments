@@ -211,8 +211,8 @@ gateway protocol.
 For [STA-1072](https://linear.app/standard-environments/issue/STA-1072), the
 worker also puts `run` in each seat's grant: the agent entry an ordinary run of
 the same pick gives Harbor. `team_seat_run` builds it from the functions an
-ordinary run uses, so the operator can start Harbor's own agent class for any
-harness and needs no table of its own.
+ordinary run uses, so the operator can build Harbor's own agent class from it
+and needs no table of its own.
 
 - The version and options come from the seat's row, which its page shows. A seat
   on the task's own command has no version there, so none is sent.
