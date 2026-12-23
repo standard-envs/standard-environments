@@ -342,7 +342,7 @@ _WRITING_FLAGS: dict[str, re.Pattern[str]] = {
     "rg": re.compile(r"--pre(?:=.*)?", re.S),
 }
 #: The pieces of a shell line this reader knows. Any other text (a substitution, a
-#: redirect into a file, a heredoc, a lone `&`, an open quote) matches none of them.
+#: redirect into a file, a heredoc, a lone `&`, `(`, an open quote) matches none.
 _SHELL_PIECE = re.compile(
     # Repeats are possessive (`++`), so a long word keeps no state to backtrack to.
     r"""
@@ -352,7 +352,7 @@ _SHELL_PIECE = re.compile(
         # Input read from a file.
         |\d*+<[ \t]*+(?:[^ \t\n'"\\`$;&|<>()\#]++|\$(?![('"])|'[^']*+'
             |"(?:[^"\\`$]++|\\[^\n]|\$(?!\())*+")++(?![^ \t\n;&|)]))
-    |(?P<end>&&|\|\|?|[;\n()]++)
+    |(?P<end>&&|\|\|?|[;\n]++)
     |(?P<joined_line>\\\n)
     |'(?P<single>[^']*+)'
     |"(?P<double>(?:[^"\\`$]++|\\[^\n]|\$(?!\())*+)"
@@ -366,7 +366,7 @@ _SHELL_PIECE = re.compile(
 _SED_ADDRESS = r"(?:\d++(?:~\d++)?|\$|/(?:[^/\\\n]++|\\[^\n])*+/[IM]*+)"
 _SED_PRINT = re.compile(
     rf"(?:{_SED_ADDRESS}(?:,[ \t]*(?:{_SED_ADDRESS}|[+~]\d+))?"
-    r"[ \t]*(?:![ \t]*)?)?([plq])"
+    r"[ \t]*(?:![ \t]*)?)?([pPlq])"
 )
 
 
@@ -383,11 +383,7 @@ def command_words(line: str) -> Iterator[list[str] | None]:
             i = len(line) if newline < 0 else newline
             continue
         piece = _SHELL_PIECE.match(line, i)
-        # A `(` opens a subshell only where a command may start; elsewhere it fills
-        # an array (`a=(rg x)`) or defines a function (`cat () (rg x)`).
-        if piece is None or (
-            line[i] == "(" and (word or any(w not in _LEAD_WORDS for w in words))
-        ):
+        if piece is None:
             yield None
             return
         i, kind = piece.end(), piece.lastgroup
@@ -420,7 +416,7 @@ def _sed_prints_only(arguments: list[str]) -> bool:
         if command := part.strip(" \t"):
             if (found := _SED_PRINT.fullmatch(command)) is None:
                 return False
-            prints = prints or found[1] in "pl"
+            prints = prints or found[1] in "pPl"
     return prints
 
 

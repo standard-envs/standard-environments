@@ -564,9 +564,9 @@ def test_a_long_shell_word_keeps_no_backtracking_state(line):
         tracemalloc.stop()
 
 
-@pytest.mark.parametrize("piece", [";()", ";", "&&", "\n ", "cat a;"])
+@pytest.mark.parametrize("piece", [";", "&&", "\n ", "cat a;"])
 def test_a_line_of_many_commands_is_read_one_at_a_time(piece):
-    """4 MB of parentheses took 277 MiB when each one kept an empty command."""
+    """4 MB of `;` took 276 MiB when each one kept an empty command."""
     import tracemalloc
 
     from ge_api.services.trace_tool_metrics import shell_class
@@ -813,12 +813,14 @@ def test_a_backslash_that_hides_a_command_stays_a_run(hidden):
         "less --log-file=log a.py",
         "cat <<EOF",
         "source 'a.py; cat'",
-        # An array or a function definition runs nothing.
+        # A parenthesis can be a subshell, arithmetic, an array, a function or a branch.
+        "((cat))",
+        "(cat a.py)",
+        "(cd src && cat < a.py)",
+        "cat a.py;(cat b.py)",
         "cmd=(rg needle)",
-        "cmd=(cat file)",
-        "cat()(rg x)",
         "cat () (rg x)",
-        "cat ()\n(rg x)",
+        "case $x in a) cat a.py;; esac",
     ],
 )
 def test_a_write_the_line_hides_stays_a_run(command):
@@ -861,23 +863,20 @@ def test_a_sed_outside_the_one_shape_read_stays_a_run(command):
         ("FOO=1; cat a.py", "read"),
         ("cat a.py # don't rm it", "read"),
         ("cat a.py \\\n  b.py", "read"),
-        ("(cd src && cat < a.py)", "read"),
+        ("cd src && cat < a.py", "read"),
         ("sed -n '1p;/a\\/b/,$p' a.py", "read"),
         ("sed --quiet '5q;l' a.py", "read"),
         ("sed --silent 1p a.py b.py", "read"),
+        ("sed -n '1!P' a.py", "read"),
         ("env A=1 timeout 5 cat a.py", "read"),
         ("time cat a.py", "read"),
         ("A='x; rm y' cat a.py", "read"),
-        ("((cat a.py));;\n(cat b.py)", "read"),
-        ("cat a.py;(cat b.py)", "read"),
-        ("! (cat a.py)", "read"),
-        ("if (cat a.py); then cat b.py; fi", "read"),
-        ("case $x in a) cat a.py;; esac", "read"),
         ("cat ''a.py", "read"),
         ("sed -n '1~2p\n5,+3p' a.py", "read"),
         ("sed -n ' 1 ! p ; $p; ' a.py", "read"),
         ("rg '#include' src", "search"),
         ("rg '|' src", "search"),
+        ("rg '(a|b)' src", "search"),
         ("rg 'a => `b` & $(c)' src", "search"),
         ("rg 'end$' src 2>/dev/null", "search"),
         ("find . \\( -name a -o -name b \\)", "search"),
@@ -903,7 +902,7 @@ def test_a_line_that_only_reads_is_not_mistaken_for_a_write(command, expected):
         ("sed -n '1,20p' {} 2>/dev/null", True),
         ("cat {} # load", True),
         ("for f in a; do cat {}; done", True),
-        ("(cat {})", True),
+        ("(cat {})", False),
         ("source '{}; cat'", False),
         ("sed -n '1,20p' {} >/dev/null", False),
         ("sed -n -e 1p -i {}", False),
