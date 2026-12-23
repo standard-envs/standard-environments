@@ -145,3 +145,10 @@
   status: pass
   method: "Read only the section on gateway keys for hosted seats, against gateway_activation.py. The rest was not re-read."
   details: "gateway_activation.py is named as a source; the section is unchanged."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1435-job-model-access"
+  at: "2026-12-23T02:39:48.588228Z"
+  kind: reread
+  status: pass
+  method: "Read only decision 6's table and decision 10, against _admission, _check_admission and admit_roles. The rest was not re-read."
+  details: "The credential each role runs on is compared between the two looks at admission."

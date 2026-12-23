@@ -101,6 +101,7 @@ another: every job's machine runs as the same Google account.
    | The workflow's link, on the workflow's route | there | there, to the same repository |
    | The workflow's link, for a round's first job | there | there, to the same repository and folder |
    | The round, for a new job | none yet, or stored | the same, or stored meanwhile by another job: its folder and commit then count |
+   | The credential each role runs on, for a new job | chosen | the same one |
    | The repository's connection | there; for a job, the one its round fixed | the same one, for the same repository |
    | The App's installation GitHub is asked through | read from the connection | the same one |
    | The GitHub user whose access is asked about | read from the connection | the same one |
