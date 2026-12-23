@@ -27,6 +27,8 @@ def test_push_skips_sandbox_for_older_task_collection(tmp_path: Path) -> None:
         (None, "se.toml"),
         ("[broken", "se.toml"),
         ("[tasks]", "[sandbox]"),
+        ('[sandbox]\nname="build"', "sandbox.size"),
+        ('[sandbox]\nname="build"\nsize="tiny"', "sandbox.size"),
         (MINIMAL, "dockerfile"),
         (MINIMAL + 'privileged="false"', "privileged"),
         (MINIMAL + '[sandbox.access]\nsecrets=["KEY=hidden"]', "access.secrets"),

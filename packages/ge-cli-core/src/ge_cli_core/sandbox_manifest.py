@@ -125,6 +125,8 @@ class SandboxSection(_Table):
     )
     branch: Annotated[str, Field(pattern=r"^[^\s-]\S*$")] | None = None
     size: Literal["micro", "small", "medium", "large", "xl"]
+    # Review #4452: Pydantic skips this data-dependent factory when size fails
+    # validation. The CLI reports sandbox.size for both missing and invalid sizes.
     disk_gb: int = Field(default_factory=lambda data: _DISKS[data["size"]])
     stop_after: str = "1h"
     privileged: bool = True
