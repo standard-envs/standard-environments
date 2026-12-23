@@ -26,3 +26,10 @@
   status: pass
   method: "reread the two paragraphs on hosted team classes after the review fixes, against team_operator_classes, backfill_evaluation_configs (which now reads the installed operator itself), soft_refusal_backfill.py:238 and jobs._fanout_config. cli.py, named in the earlier record, no longer changes. The rest of the note was not reread."
   details: "STA-1072: the soft-refusal repair resolves such trials too; a record of another shape counts as none; the duplicate-submission compare leaves the key out."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/sta-1072-team-eval-setup"
+  at: "2026-12-23T16:23:12.075021Z"
+  kind: reread
+  status: pass
+  method: "read the whole ADR; checked the sentences that evaluation_config.py and jobs.py hold: the two excluded paths and the optional key, the round identity that drops an empty model_parameters, and the active-job check that compares the window only for a route that compacts. Read this PR's diff of both files. The leaderboard, run group, round completion, web and migration sentences were not checked against the code."
+  details: "STA-1072 changes which classes a team trial may name and leaves one key out of the active-job compare; a team trial passes no window and no compaction setting, as before."
