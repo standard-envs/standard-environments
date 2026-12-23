@@ -148,6 +148,16 @@ def entry_present(path: TaskPath) -> bool:
     return path.is_symlink() or path.exists()
 
 
+def linked_path(root: Path, relative: str) -> bool:
+    """Match the repository walk, which never descends into a directory link."""
+    current = root
+    for part in Path(relative).parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 @contextmanager
 def open_confined_bytes(path: TaskPath, *, root: TaskPath | None) -> Iterator[BinaryIO]:
     """Open *path* in binary read mode, refusing local symlinks and special files."""
@@ -222,6 +232,7 @@ __all__ = [
     "ConfinedReadRefusedError",
     "MAX_INGEST_JSON_BYTES",
     "entry_present",
+    "linked_path",
     "open_confined_bytes",
     "open_confined_text",
     "read_confined_bytes",

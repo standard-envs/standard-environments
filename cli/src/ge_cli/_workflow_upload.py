@@ -152,8 +152,9 @@ def _take_wakes(
     time.sleep(1)
     # The batch hook starts just after its last tool's own, so its wake lands in this
     # wait. It stays for the next sender; its calls count only with their results.
-    events = (json.loads(wake.read_text()) for wake in folder.glob("*.wake"))
-    batches = [event["calls"] for event in events if event.get("calls")]
+    after = sorted(folder.glob("*.wake"))
+    after_events = [json.loads(wake.read_text()) for wake in after]
+    batches = [event["calls"] for event in after_events if event.get("calls")]
     stopped = lead.row.get("stopped", {}).copy()
     send = False
     for wake in wakes:
@@ -176,6 +177,11 @@ def _take_wakes(
             stopped[lead.row["session"]] = None
         elif kind == "SubagentStop" and isinstance(event["agent"], str):
             stopped[event["agent"]] = None
+    if adapter.peek_wake is not None:
+        seen = set(wakes)
+        for wake, event in zip(after, after_events, strict=True):
+            if wake not in seen:
+                adapter.peek_wake(lead, event)
     lead.save(stopped=stopped)
     for wake in wakes:
         wake.unlink()
@@ -190,6 +196,7 @@ def _enqueue(
     *,
     local: bool,
     wait: bool = False,
+    project_cwd: Path | None = None,
 ) -> None:
     """Leave a wake before electing one sender and at most one waiter per lead."""
     import fcntl
@@ -213,7 +220,7 @@ def _enqueue(
                     return
                 fcntl.flock(sender, fcntl.LOCK_EX)
         # Reload after acquiring the lock: another holder may have just sent a batch.
-        project = Path.cwd()
+        project = Path.cwd() if project_cwd is None else project_cwd
         resolved, workflow = state.connection(project)
         if workflow != lead.row["workflow_id"]:
             return
@@ -286,15 +293,20 @@ def upload(
     cli: str | None = None,
     wait: bool = False,
     pos: int | None = None,
+    generation: int | None = None,
 ) -> None:
     """Accept a hook payload for a registered CLI and connected project."""
     from ge_cli import _workflow_cli as registry
     from ge_cli import _workflow_state as state
+    from ge_cli._entry import POS_CAPTURE, hook_cwd
 
     adapter = registry.WORKFLOW_CLIS.get(registry.DEFAULT_CLI if cli is None else cli)
     if adapter is None:
         return
-    project, workflow = state.connection(Path.cwd())
+    project_cwd = hook_cwd(event, adapter.cwd_key)
+    if project_cwd is None:
+        return
+    project, workflow = state.connection(project_cwd)
     # Review #4333: ADR-0079 lets a clone name a workflow whose key the user saved.
     # Binding that key to one project would require reconnecting each checkout.
     # Code rule 14 reserves that new refusal for the principal.
@@ -303,13 +315,17 @@ def upload(
     accepted = adapter.accept_hook(event)
     if accepted is None:
         return
-    if pos is not None and "pos" in accepted.wake:
-        accepted.wake["pos"] = pos
+    if pos is not None:
+        pos_key = POS_CAPTURE.get(adapter.name, {}).get("wake_key", "pos")
+        if pos_key in accepted.wake:
+            accepted.wake[pos_key] = pos
     periods = state.off_periods(project)
     off = periods.off
     kind = accepted.wake["kind"]
     if adapter.note_wake is not None:
-        accepted.wake["generation"] = len(periods.boundaries)
+        accepted.wake["generation"] = (
+            len(periods.boundaries) if generation is None else generation
+        )
     if (
         off
         and kind != "SessionEnd"
@@ -341,25 +357,40 @@ def upload(
     # (e.g., missing login with pending=None) until resumed with tracing on.
     if not off and adapter.record_hook is not None:
         adapter.record_hook(lead, event, lambda: _hook_scrubber(workflow))
-    _enqueue(adapter, lead, accepted.wake, run, local=off, wait=wait)
+    _enqueue(
+        adapter,
+        lead,
+        accepted.wake,
+        run,
+        local=off,
+        wait=wait,
+        project_cwd=project_cwd,
+    )
 
 
-def main(cli: str | None = None, *, wait: bool = False, pos: int | None = None) -> None:
+def main(
+    cli: str | None = None,
+    *,
+    wait: bool = False,
+    pos: int | None = None,
+    generation: int | None = None,
+) -> None:
     """Drain the inherited stdin before loading the CLI and ignore unusable hooks."""
     try:
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
             return
-        upload(event, cli=cli, wait=wait, pos=pos)
+        upload(event, cli=cli, wait=wait, pos=pos, generation=generation)
     except (OSError, ValueError, TypeError, KeyError):
         return
 
 
-def _parse_argv(argv: list[str]) -> tuple[str | None, bool, int | None]:
-    """Parse optional CLI name, `--wait`, and non-negative `--pos` byte offset."""
+def _parse_argv(argv: list[str]) -> tuple[str | None, bool, int | None, int | None]:
+    """Parse optional CLI name, `--wait`, `--pos`, and `--generation`."""
     cli: str | None = None
     wait_flag = False
     pos: int | None = None
+    generation: int | None = None
     idx = 0
     while idx < len(argv):
         arg = argv[idx]
@@ -370,12 +401,17 @@ def _parse_argv(argv: list[str]) -> tuple[str | None, bool, int | None]:
             raw = argv[idx]
             if raw.isascii() and raw.isdigit():
                 pos = int(raw)
+        elif arg == "--generation" and idx + 1 < len(argv):
+            idx += 1
+            raw = argv[idx]
+            if raw.isascii() and raw.isdigit():
+                generation = int(raw)
         elif not arg.startswith("-") and cli is None:
             cli = arg
         idx += 1
-    return cli, wait_flag, pos
+    return cli, wait_flag, pos, generation
 
 
 if __name__ == "__main__":
-    cli_arg, wait_flag, pos_arg = _parse_argv(sys.argv[1:])
-    main(cli_arg, wait=wait_flag, pos=pos_arg)
+    cli_arg, wait_flag, pos_arg, generation_arg = _parse_argv(sys.argv[1:])
+    main(cli_arg, wait=wait_flag, pos=pos_arg, generation=generation_arg)

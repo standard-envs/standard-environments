@@ -255,11 +255,31 @@ Antigravity hooks keep `SE_WORKFLOW_` variables from their own terminal process,
 ignore them for a shared server, headless process or unreadable caller. `status` still
 reads `SE_WORKFLOW_ID`; `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
 Installed hook commands keep the Python, `se` package and user package folder used
-by connect; reconnecting updates existing commands in place.
+by connect; `Stop` adds `--capture-pos` (leaving `PostInvocation` and `PostToolUse`
+plain) and reconnecting updates or upgrades existing commands in place.
+Antigravity runs hooks from `~/.gemini/config/hooks.json` with the hook process in
+`~/.gemini/config` and passes the workspace path in `event["cwd"]`; `ANTIGRAVITY` and
+`POS_CAPTURE["antigravity"]` set `cwd_key = "cwd"`, so `_entry.py`, `upload()` and
+`_enqueue()` all resolve the project from `event["cwd"]` via `hook_cwd()` with no
+fallback to `Path.cwd()` (an event missing a usable absolute `"cwd"` captures nothing
+and sends nothing; Claude Code, Codex, Pi and Grok leave `cwd_key` unset and use
+`Path.cwd()`).
 A switch while work is open holds that session until its own idle Stop, even
-when the Stop arrives while tracing is off. Each idle Stop keeps the file byte
-size recorded when the hook ran and clears only work whose record started before
-that boundary; a delayed Stop behind already-read work is ignored. The worker
+when the Stop arrives while tracing is off. On `Stop` with `fullyIdle` set to `true`,
+`_entry.py` reads the hook payload from stdin, resolves `event["cwd"]`, measures the
+confined transcript byte size via `POS_CAPTURE["antigravity"]`, reads that project's
+current switch count via `state.off_boundaries(project)` (avoiding heavy imports), and
+pipes the payload with `--pos <n>` and `--generation <k>` before detaching
+`ge_cli._workflow_upload`; non-idle Stops, unusable `"cwd"` values, missing files and
+refused links pass neither flag, and `_antigravity_accept_hook` adds `"idle_boundary"`
+only when `idle` is `True`. The worker applies `--pos` to `"idle_boundary"` and
+`--generation` (falling back to `len(periods.boundaries)` when omitted) before both
+off-period recording and enqueuing, so each idle Stop keeps the boundary and switch
+generation from when the hook ran and clears only work whose record started before that
+boundary; a delayed Stop behind already-read work is ignored. During `_take_wakes()`'s
+1-second coalesce wait, `ANTIGRAVITY.peek_wake` also observes any newly landed idle Stop
+wakes (without unlinking them) so an earlier `PostInvocation` flush does not read past a
+queued prompt before that turn's Stop boundary is applied. The worker
 saves the privacy state, pending idle stops and effective idle history (every
 hold-releasing stop plus the latest non-clearing stop per switch generation)
 with the byte cursor, and saves off-period idle wakes without transcript text or
@@ -298,8 +318,8 @@ trailing `--wait` on `SessionEnd` or `--capture-pos` on `UserPromptSubmit` befor
 matching). `UserPromptSubmit` adds `--capture-pos`: `_entry.py` reads the prompt
 payload from stdin, measures the confined transcript byte size via `POS_CAPTURE`
 before detaching (0 when the file is absent), and pipes the payload with `--pos <n>`
-to `ge_cli._workflow_upload` (which applies `--pos` to any wake carrying a `"pos"`
-key). Every other in-turn hook inherits `stdin=None` and detaches at once;
+to `ge_cli._workflow_upload` (which applies `--pos` to the wake key named by
+`POS_CAPTURE[cli]["wake_key"]`, defaulting to `"pos"`). Every other in-turn hook inherits `stdin=None` and detaches at once;
 `SessionEnd` adds `--wait` (bounded by `timeout: 10`; exit can wait up to 10 seconds
 when the server does not answer) because Grok's daemon reaps subreaper descendants as
 soon as `SessionEnd` exits. Each Grok terminal runs its own

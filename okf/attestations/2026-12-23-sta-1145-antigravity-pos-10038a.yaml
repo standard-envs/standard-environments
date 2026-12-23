@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent9/sta-1145-antigravity-pos"
+  at: "2026-12-23T06:10:59.894288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven ADRs with rg for _config_homes, config_homes, off_boundaries, linked_path, capture-pos, idle_boundary (0 matches); ADRs were not read in full because _push._config_homes, team.linked_path and _workflow_state.off_periods preserve their public behavior while moving pure helpers to avoid heavy hook imports."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent9/sta-1145-antigravity-pos"
+  at: "2026-12-23T06:10:59.894288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven ADRs with rg for _config_homes, config_homes, off_boundaries, linked_path, capture-pos, idle_boundary (0 matches); ADRs were not read in full because _push._config_homes, team.linked_path and _workflow_state.off_periods preserve their public behavior while moving pure helpers to avoid heavy hook imports."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "agent9/sta-1145-antigravity-pos"
+  at: "2026-12-23T06:10:59.894288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven ADRs with rg for _config_homes, config_homes, off_boundaries, linked_path, capture-pos, idle_boundary (0 matches); ADRs were not read in full because _push._config_homes, team.linked_path and _workflow_state.off_periods preserve their public behavior while moving pure helpers to avoid heavy hook imports."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "agent9/sta-1145-antigravity-pos"
+  at: "2026-12-23T06:10:59.894288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven ADRs with rg for _config_homes, config_homes, off_boundaries, linked_path, capture-pos, idle_boundary (0 matches); ADRs were not read in full because _push._config_homes, team.linked_path and _workflow_state.off_periods preserve their public behavior while moving pure helpers to avoid heavy hook imports."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agent9/sta-1145-antigravity-pos"
+  at: "2026-12-23T06:10:59.894288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven ADRs with rg for _config_homes, config_homes, off_boundaries, linked_path, capture-pos, idle_boundary (0 matches); ADRs were not read in full because _push._config_homes, team.linked_path and _workflow_state.off_periods preserve their public behavior while moving pure helpers to avoid heavy hook imports."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "agent9/sta-1145-antigravity-pos"
+  at: "2026-12-23T06:10:59.894288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven ADRs with rg for _config_homes, config_homes, off_boundaries, linked_path, capture-pos, idle_boundary (0 matches); ADRs were not read in full because _push._config_homes, team.linked_path and _workflow_state.off_periods preserve their public behavior while moving pure helpers to avoid heavy hook imports."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "agent9/sta-1145-antigravity-pos"
+  at: "2026-12-23T06:10:59.894288Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all seven ADRs with rg for _config_homes, config_homes, off_boundaries, linked_path, capture-pos, idle_boundary (0 matches); ADRs were not read in full because _push._config_homes, team.linked_path and _workflow_state.off_periods preserve their public behavior while moving pure helpers to avoid heavy hook imports."

@@ -10,12 +10,13 @@ import re
 import tomllib
 from collections import Counter
 from collections.abc import Iterator
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, FiniteFloat, PositiveInt, field_validator
 
+from ge_cli_core.harbor.safe_read import linked_path as linked_path
 from ge_cli_core.models.job_env import refused_job_env_selector_names
 from ge_cli_core.models.model_shapes import (
     SELF_HOSTED_MODEL_PREFIX,
@@ -37,16 +38,6 @@ def workflow(task: bytes) -> dict[str, Any]:
     metadata = tomllib.loads(task.decode("utf-8")).get("metadata")
     team = metadata.get("team") if isinstance(metadata, dict) else None
     return team if isinstance(team, dict) else {}
-
-
-def linked_path(root: Path, relative: str) -> bool:
-    """Match the repository walk, which never descends into a directory link."""
-    current = root
-    for part in Path(relative).parts:
-        current = current / part
-        if current.is_symlink():
-            return True
-    return False
 
 
 def plugin_sources(task: bytes) -> tuple[str, ...]:

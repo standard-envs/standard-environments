@@ -98,6 +98,7 @@ def test_background_output_from_off_period_stays_private_after_worker_reload(
                 "conversationId": SESSION,
                 "rootConversationId": SESSION,
                 "transcriptPath": str(path),
+                "cwd": str(project),
                 **fields,
             },
             cli="antigravity",
@@ -263,6 +264,7 @@ class FixtureSession:
                 "conversationId": SESSION,
                 "rootConversationId": SESSION,
                 "transcriptPath": str(self.path),
+                "cwd": str(self.project),
                 **fields,
             },
             cli="antigravity",
@@ -395,6 +397,7 @@ def test_named_log_rejects_other_homes_and_symlinks(
             "conversationId": SESSION,
             "rootConversationId": SESSION,
             "transcriptPath": str(other),
+            "cwd": str(agy.project),
         },
         cli="antigravity",
     )
@@ -486,6 +489,7 @@ def test_child_idle_does_not_release_the_lead(agy: FixtureSession) -> None:
             "conversationId": "made-up-child",
             "rootConversationId": SESSION,
             "transcriptPath": str(child),
+            "cwd": str(agy.project),
             "fullyIdle": True,
         },
         cli="antigravity",
@@ -718,14 +722,14 @@ def test_installed_hooks_use_the_connect_installation(
     hooks = json.loads(content)["standardenvs-workflow"]
     command = _workflow_cli.hook_command("antigravity")
     assert hooks["PostInvocation"][0]["command"] == command
-    assert hooks["Stop"][0]["command"] == command
+    assert hooks["Stop"][0]["command"] == f"{command} --capture-pos"
     assert hooks["PostToolUse"][0]["hooks"][0]["command"] == command
 
 
 def test_connect_updates_previous_installation_hook_in_place(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reconnect updates existing commands while preserving the user's hooks."""
+    """Reconnect upgrades existing commands in place while preserving user hooks."""
     from ge_cli import _workflow_cli
 
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -755,11 +759,12 @@ def test_connect_updates_previous_installation_hook_in_place(
         )
     )
     _, content = _workflow_cli._antigravity_add_hooks()
+    expected = f"{_workflow_cli.hook_command('antigravity')} --capture-pos"
     hooks = json.loads(content)["standardenvs-workflow"]["Stop"]
-    assert hooks == [
-        {"command": "user-hook"},
-        {"command": _workflow_cli.hook_command("antigravity")},
-    ]
+    assert hooks == [{"command": "user-hook"}, {"command": expected}]
+    path.write_text(content)
+    _, again = _workflow_cli._antigravity_add_hooks()
+    assert json.loads(again)["standardenvs-workflow"]["Stop"] == hooks
 
 
 def _deliver_captured_stop(
@@ -798,6 +803,7 @@ def test_delayed_stop_does_not_free_newer_running_command(
         "conversationId": SESSION,
         "rootConversationId": SESSION,
         "transcriptPath": str(agy.path),
+        "cwd": str(agy.project),
         "fullyIdle": True,
     }
     captured = registry.ANTIGRAVITY.accept_hook(stop_event)
@@ -829,6 +835,7 @@ def test_delayed_stop_while_off_does_not_free_newer_running_command(
         "conversationId": SESSION,
         "rootConversationId": SESSION,
         "transcriptPath": str(agy.path),
+        "cwd": str(agy.project),
         "fullyIdle": True,
     }
     captured = registry.ANTIGRAVITY.accept_hook(stop_event)
@@ -896,6 +903,7 @@ def test_409_rewind_after_two_off_on_cycles_replays_same_steps_and_skips_late_st
         "conversationId": SESSION,
         "rootConversationId": SESSION,
         "transcriptPath": str(agy.path),
+        "cwd": str(agy.project),
         "fullyIdle": True,
     }
 
@@ -996,3 +1004,642 @@ def test_restart_from_zero_via_reset_position_and_deleted_state(
     agy.batches.clear()
     agy.hook("PostInvocation")
     assert agy.messages() == ["prompt 1"]
+
+
+def _run_hook_through_entry(
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    payload: bytes,
+) -> tuple[list[str], bytes]:
+    """Run `_entry.main()` with *payload* on stdin and return child `(argv, stdin)`."""
+    import io
+    import sys
+
+    from ge_cli import _entry
+
+    class _PipeBuffer(io.BytesIO):
+        """Capture written bytes even after the parent closes its pipe end."""
+
+        def __init__(self) -> None:
+            """Start an empty buffer that retains bytes on close."""
+            super().__init__()
+            self.captured = b""
+
+        def close(self) -> None:
+            """Save written bytes before closing."""
+            self.captured = self.getvalue()
+            super().close()
+
+    class _FakeProc:
+        """Hold a writable pipe stand-in for `Popen(..., stdin=PIPE)`."""
+
+        def __init__(self, args: list[str]) -> None:
+            """Record *args* and expose a pipe buffer."""
+            self.args = args
+            self.stdin = _PipeBuffer()
+
+    class _Stdin:
+        """Provide raw bytes through `.buffer`, matching a real pipe."""
+
+        def __init__(self, data: bytes) -> None:
+            """Expose *data* via `buffer`."""
+            self.buffer = io.BytesIO(data)
+
+    procs: list[_FakeProc] = []
+    real_popen = _entry.subprocess.Popen
+
+    def fake_popen(args: list[str], **kw: Any) -> Any:
+        """Record the detached worker launch without running it yet."""
+        if not (isinstance(args, list) and "ge_cli._workflow_upload" in args):
+            return real_popen(args, **kw)
+        assert kw.get("start_new_session") is True
+        proc = _FakeProc(args)
+        if kw.get("stdin") is None:
+            proc.stdin.captured = payload
+        procs.append(proc)
+        return proc
+
+    monkeypatch.setattr(_entry.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(sys, "argv", ["se", *argv])
+    monkeypatch.setattr(sys, "stdin", _Stdin(payload))
+    _entry.main()
+    assert len(procs) == 1
+    return procs[0].args, procs[0].stdin.captured
+
+
+def _run_detached_worker(
+    monkeypatch: pytest.MonkeyPatch, child_argv: list[str], child_stdin: bytes
+) -> None:
+    """Execute `ge_cli._workflow_upload` in-process from captured child argv/stdin."""
+    import io
+    import runpy
+    import sys
+
+    monkeypatch.setattr(sys, "argv", child_argv[3:])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(child_stdin.decode("utf-8")))
+    runpy.run_module("ge_cli._workflow_upload", run_name="__main__")
+
+
+def _stop_payload(
+    path: Path, *, cwd: Path | str | None = None, fully_idle: Any = True
+) -> bytes:
+    """Encode an Antigravity Stop hook payload for *path* and optional *cwd*."""
+    payload: dict[str, Any] = {
+        "hookEventName": "Stop",
+        "conversationId": SESSION,
+        "rootConversationId": SESSION,
+        "transcriptPath": str(path),
+        "fullyIdle": fully_idle,
+    }
+    if cwd is not None:
+        payload["cwd"] = str(cwd)
+    return json.dumps(payload).encode("utf-8")
+
+
+def test_delayed_off_stop_worker_after_bg_turn_and_reconnect_hides_private_text(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pre-detach capture stops a late off-period Stop from leaking a bg turn."""
+    agy.switches(100.0)
+    agy.write("USER_INPUT", "private turn 1", 110)
+    agy.write("PLANNER_RESPONSE", "private ans 1", 111)
+    boundary_at_stop = agy.path.stat().st_size
+
+    child_argv, child_stdin = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        _stop_payload(agy.path, cwd=agy.project),
+    )
+
+    agy.write("USER_INPUT", "private bg prompt", 150)
+    agy.write("GENERIC", "private bg running", 151, status="RUNNING")
+    agy.switches(100.0, 200.0)
+
+    _run_detached_worker(monkeypatch, child_argv, child_stdin)
+    agy.write("SYSTEM_MESSAGE", "PRIVATE_BG_RESULT", 210)
+    agy.write("PLANNER_RESPONSE", "PRIVATE_REPLY_QUOTING_BG", 211)
+    agy.hook("PostInvocation")
+
+    assert agy.messages() == []
+    assert "PRIVATE" not in json.dumps(agy.batches)
+    assert child_argv[child_argv.index("--pos") + 1] == str(boundary_at_stop)
+    assert child_argv[child_argv.index("--generation") + 1] == "1"
+
+
+def test_delayed_idle_stop_worker_while_held_keeps_queued_visible_turn(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pre-detach capture keeps a queued visible turn after a held switch."""
+    agy.switches(100.0, 200.0)
+    agy.write("USER_INPUT", "private q", 150)
+    agy.write("GENERIC", "private running", 151, status="RUNNING")
+    agy.write("SYSTEM_MESSAGE", "private res", 210)
+    agy.write("PLANNER_RESPONSE", "private reply", 211)
+    agy.hook("PostInvocation")
+    assert agy.messages() == []
+    boundary_at_stop = agy.path.stat().st_size
+
+    child_argv, child_stdin = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        _stop_payload(agy.path, cwd=agy.project),
+    )
+
+    agy.write("USER_INPUT", "VISIBLE_QUEUED_U", 220)
+    agy.write("PLANNER_RESPONSE", "VISIBLE_QUEUED_A", 221)
+
+    _run_detached_worker(monkeypatch, child_argv, child_stdin)
+    agy.hook("PostInvocation")
+
+    assert agy.messages() == ["VISIBLE_QUEUED_U", "VISIBLE_QUEUED_A"]
+    assert "private" not in json.dumps(agy.batches)
+    assert child_argv[child_argv.index("--pos") + 1] == str(boundary_at_stop)
+    assert child_argv[child_argv.index("--generation") + 1] == "2"
+
+
+def test_delayed_on_stop_worker_after_off_switch_keeps_pre_off_generation(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An on-period Stop keeps gen 0 even if off, bg work and reconnect beat it."""
+    agy.write("USER_INPUT", "visible 1", 50)
+    agy.write("PLANNER_RESPONSE", "visible ans 1", 51)
+    boundary_at_stop = agy.path.stat().st_size
+
+    child_argv, child_stdin = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        _stop_payload(agy.path, cwd=agy.project),
+    )
+
+    agy.switches(100.0)
+    agy.write("USER_INPUT", "private bg prompt", 150)
+    agy.write("GENERIC", "private bg running", 151, status="RUNNING")
+    agy.switches(100.0, 200.0)
+
+    _run_detached_worker(monkeypatch, child_argv, child_stdin)
+    agy.write("SYSTEM_MESSAGE", "PRIVATE_AFTER_ON_STOP", 210)
+    agy.write("PLANNER_RESPONSE", "PRIVATE_REPLY_AFTER_ON_STOP", 211)
+    agy.hook("PostInvocation")
+
+    assert agy.messages() == ["visible 1", "visible ans 1"]
+    assert "PRIVATE" not in json.dumps(agy.batches)
+    assert child_argv[child_argv.index("--pos") + 1] == str(boundary_at_stop)
+    assert child_argv[child_argv.index("--generation") + 1] == "0"
+
+
+def test_capture_generation_in_subdir_and_symlink_cwd_matches_worker_project(
+    agy: FixtureSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hook capture with a nested or symlinked event cwd resolves the same project."""
+    (agy.project / ".git").mkdir()
+    subdir = agy.project / "packages" / "sub"
+    subdir.mkdir(parents=True)
+    link_cwd = tmp_path / "cwd-link"
+    link_cwd.symlink_to(subdir)
+    config_dir = tmp_path / ".gemini" / "config"
+    config_dir.mkdir(parents=True)
+    agy.switches(100.0, 200.0, 300.0)
+    agy.write("USER_INPUT", "sub prompt", 310)
+    expected_pos = agy.path.stat().st_size
+
+    monkeypatch.chdir(config_dir)
+    child_argv, _ = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        _stop_payload(agy.path, cwd=link_cwd),
+    )
+    assert child_argv[child_argv.index("--pos") + 1] == str(expected_pos)
+    assert child_argv[child_argv.index("--generation") + 1] == "3"
+    resolved, _ = state.connection(link_cwd)
+    assert resolved == agy.project.resolve()
+    assert len(state.off_periods(resolved).boundaries) == 3
+
+
+@pytest.mark.parametrize("fully_idle", [False, 1, "true", None])
+def test_non_idle_stop_does_not_capture_pos_or_generation(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch, fully_idle: Any
+) -> None:
+    """Only `fullyIdle is True` captures pos/generation or accepts a pos override."""
+    from ge_cli import _workflow_cli as registry
+
+    agy.switches(100.0, 200.0)
+    agy.write("USER_INPUT", "in flight", 210)
+    child_argv, _ = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        _stop_payload(agy.path, cwd=agy.project, fully_idle=fully_idle),
+    )
+    assert "--pos" not in child_argv
+    assert "--generation" not in child_argv
+    accepted = registry.ANTIGRAVITY.accept_hook(
+        json.loads(_stop_payload(agy.path, cwd=agy.project, fully_idle=fully_idle))
+    )
+    assert accepted is not None
+    assert "idle_boundary" not in accepted.wake
+
+
+def test_capture_pos_refuses_symlink_and_missing_transcript_for_antigravity(
+    agy: FixtureSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Missing or symlinked transcripts capture neither pos nor generation."""
+    agy.switches(100.0, 200.0)
+    child_argv, _ = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        _stop_payload(agy.path, cwd=agy.project),
+    )
+    assert "--pos" not in child_argv
+    assert "--generation" not in child_argv
+
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text('{"type":"USER_INPUT"}\n')
+    agy.path.symlink_to(outside)
+    child_argv, _ = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        _stop_payload(agy.path, cwd=agy.project),
+    )
+    assert "--pos" not in child_argv
+    assert "--generation" not in child_argv
+
+
+def test_antigravity_capture_pos_imports_no_heavy_packages(
+    agy: FixtureSession,
+) -> None:
+    """Idle Stop pre-detach capture avoids httpx, pydantic, typer and registry."""
+    import os
+    import subprocess
+    import sys
+
+    agy.switches(100.0, 200.0)
+    agy.write("USER_INPUT", "hello", 210)
+    expected_pos = agy.path.stat().st_size
+    probe = "\n".join(
+        [
+            "import io, json, sys",
+            "import ge_cli._entry as e",
+            "seen, real = [], e.subprocess.Popen",
+            "class P:",
+            "    def __init__(self, a):",
+            "        self.a = a",
+            "        self.stdin = io.BytesIO()",
+            "def fake(a, **kw):",
+            "    if isinstance(a, list) and 'ge_cli._workflow_upload' in a:",
+            "        seen.append(a)",
+            "        return P(a)",
+            "    return real(a, **kw)",
+            "e.subprocess.Popen = fake",
+            "sys.argv = ['se', 'workflow', 'hook', 'antigravity', '--capture-pos']",
+            "e.main()",
+            "heavy = sorted(m for m in ('httpx', 'pydantic', 'typer', "
+            "'ge_cli._workflow_cli', 'ge_cli._push') if m in sys.modules)",
+            "print(json.dumps({'argv': seen[0], 'heavy': heavy}))",
+        ]
+    )
+    result = subprocess.run(
+        [sys.executable, "-P", "-c", probe],
+        input=_stop_payload(agy.path, cwd=agy.project),
+        cwd=agy.project,
+        env=dict(os.environ),
+        capture_output=True,
+        check=True,
+    )
+    report = json.loads(result.stdout.decode("utf-8"))
+    assert report["heavy"] == []
+    assert report["argv"][report["argv"].index("--pos") + 1] == str(expected_pos)
+    assert report["argv"][report["argv"].index("--generation") + 1] == "2"
+
+
+def test_antigravity_hook_in_config_dir_uploads_from_event_cwd(
+    agy: FixtureSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hooks run from ~/.gemini/config still upload from the event's project cwd."""
+    config_dir = tmp_path / ".gemini" / "config"
+    config_dir.mkdir(parents=True)
+    monkeypatch.chdir(config_dir)
+    agy.write("USER_INPUT", "from config dir", 90)
+    agy.write("PLANNER_RESPONSE", "answer from config dir", 91)
+    expected_pos = agy.path.stat().st_size
+
+    child_argv, child_stdin = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        _stop_payload(agy.path, cwd=agy.project),
+    )
+    _run_detached_worker(monkeypatch, child_argv, child_stdin)
+
+    assert agy.messages() == ["from config dir", "answer from config dir"]
+    assert child_argv[child_argv.index("--pos") + 1] == str(expected_pos)
+    assert child_argv[child_argv.index("--generation") + 1] == "0"
+
+
+def test_antigravity_hook_in_config_dir_with_se_workflow_id_honors_project_off(
+    agy: FixtureSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With SE_WORKFLOW_ID set in config dir, an off project sends nothing."""
+    config_dir = tmp_path / ".gemini" / "config"
+    config_dir.mkdir(parents=True)
+    monkeypatch.chdir(config_dir)
+    monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW)
+    agy.switches(100.0)
+    agy.write("USER_INPUT", "private while off", 150)
+    agy.write("PLANNER_RESPONSE", "private reply", 151)
+
+    child_argv, child_stdin = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        _stop_payload(agy.path, cwd=agy.project),
+    )
+    _run_detached_worker(monkeypatch, child_argv, child_stdin)
+    agy.hook("PostInvocation")
+
+    assert agy.messages() == []
+    assert not agy.batches
+    assert child_argv[child_argv.index("--generation") + 1] == "1"
+
+
+@pytest.mark.parametrize("bad_cwd", [None, "", "relative/path", 42])
+def test_antigravity_hook_without_usable_cwd_sends_nothing(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch, bad_cwd: Any
+) -> None:
+    """Missing or non-absolute cwd never falls back to Path.cwd() and sends nothing."""
+    agy.write("USER_INPUT", "should not send", 90)
+    event: dict[str, Any] = {
+        "hookEventName": "Stop",
+        "conversationId": SESSION,
+        "rootConversationId": SESSION,
+        "transcriptPath": str(agy.path),
+        "fullyIdle": True,
+    }
+    if bad_cwd is not None:
+        event["cwd"] = bad_cwd
+    payload = json.dumps(event).encode("utf-8")
+
+    child_argv, child_stdin = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        payload,
+    )
+    _run_detached_worker(monkeypatch, child_argv, child_stdin)
+
+    assert agy.messages() == []
+    assert not agy.batches
+    assert "--pos" not in child_argv
+    assert "--generation" not in child_argv
+
+
+def test_antigravity_hook_with_subfolder_event_cwd_resolves_project(
+    agy: FixtureSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An event cwd inside a subfolder of the connected project finds that project."""
+    (agy.project / ".git").mkdir()
+    subdir = agy.project / "packages" / "nested"
+    subdir.mkdir(parents=True)
+    config_dir = tmp_path / ".gemini" / "config"
+    config_dir.mkdir(parents=True)
+    monkeypatch.chdir(config_dir)
+    agy.switches(100.0, 200.0)
+    agy.write("USER_INPUT", "from subfolder", 210)
+
+    child_argv, child_stdin = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        _stop_payload(agy.path, cwd=subdir),
+    )
+    _run_detached_worker(monkeypatch, child_argv, child_stdin)
+
+    assert agy.messages() == ["from subfolder"]
+    assert child_argv[child_argv.index("--generation") + 1] == "2"
+
+
+def test_other_clis_use_process_cwd_not_event_cwd(
+    agy: FixtureSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Claude Code, Codex, Pi and Grok keep using Path.cwd(), ignoring event cwd."""
+    from ge_cli import _entry, _workflow_cli
+
+    wrong = str(tmp_path / "unconnected-other")
+    for name in ("claude-code", "codex", "pi", "grok"):
+        row = _workflow_cli.WORKFLOW_CLIS[name]
+        assert row.cwd_key is None
+        assert _entry.hook_cwd({"cwd": wrong}, row.cwd_key) == Path.cwd()
+    assert _workflow_cli.ANTIGRAVITY.cwd_key == "cwd"
+    assert _entry.hook_cwd({"cwd": wrong}, "cwd") == Path(wrong)
+
+    for env_name in (
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "PI_CODING_AGENT_DIR",
+        "PI_CODING_AGENT_SESSION_DIR",
+        "GROK_HOME",
+    ):
+        monkeypatch.delenv(env_name, raising=False)
+
+    # Verify each of the four CLIs uploads from Path.cwd() despite an invalid event cwd.
+    claude_dir = tmp_path / ".claude" / "projects" / "p"
+    claude_dir.mkdir(parents=True)
+    claude_log = claude_dir / "c1.jsonl"
+    claude_log.write_text(
+        json.dumps(
+            {
+                "type": "user",
+                "uuid": "u1",
+                "timestamp": "2026-01-01T00:00:00Z",
+                "message": {"role": "user", "content": "claude ok"},
+            }
+        )
+        + "\n"
+    )
+    upload(
+        {
+            "hook_event_name": "Stop",
+            "session_id": "c1",
+            "transcript_path": str(claude_log),
+            "cwd": wrong,
+        },
+        cli="claude-code",
+    )
+
+    codex_dir = tmp_path / ".codex" / "sessions" / "2026"
+    codex_dir.mkdir(parents=True)
+    codex_log = codex_dir / "rollout-2026-01-01T00-00-00-x1.jsonl"
+    codex_log.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "timestamp": "2026-01-01T00:00:00Z",
+                        "type": "session_meta",
+                        "payload": {"id": "x1", "session_id": "x1"},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "timestamp": "2026-01-01T00:00:01Z",
+                        "type": "response_item",
+                        "payload": {
+                            "type": "message",
+                            "role": "user",
+                            "content": [{"type": "output_text", "text": "codex ok"}],
+                        },
+                    }
+                ),
+            ]
+        )
+        + "\n"
+    )
+    upload(
+        {
+            "hook_event_name": "Stop",
+            "session_id": "x1",
+            "transcript_path": str(codex_log),
+            "cwd": wrong,
+        },
+        cli="codex",
+    )
+
+    pi_dir = tmp_path / ".pi" / "agent" / "sessions" / "--proj--"
+    pi_dir.mkdir(parents=True)
+    pi_log = pi_dir / "2026_p1.jsonl"
+    pi_log.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "type": "session",
+                        "version": 3,
+                        "id": "p1",
+                        "timestamp": "2026-01-01T00:00:00Z",
+                        "cwd": wrong,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "message",
+                        "id": "m1",
+                        "parentId": None,
+                        "timestamp": "2026-01-01T00:00:01Z",
+                        "message": {
+                            "role": "user",
+                            "content": [{"type": "text", "text": "pi ok"}],
+                            "timestamp": 1767225601000,
+                        },
+                    }
+                ),
+            ]
+        )
+        + "\n"
+    )
+    upload(
+        {
+            "event": "turn_end",
+            "session_id": "p1",
+            "session_file": str(pi_log),
+            "cwd": wrong,
+        },
+        cli="pi",
+    )
+
+    grok_dir = (
+        tmp_path
+        / ".grok"
+        / "agent-host"
+        / "projects"
+        / "p"
+        / "agent-transcripts"
+        / "g1"
+    )
+    grok_dir.mkdir(parents=True)
+    grok_log = grok_dir / "g1.jsonl"
+    grok_log.write_text(
+        json.dumps(
+            {
+                "role": "user",
+                "message": {"content": [{"type": "text", "text": "grok ok"}]},
+            }
+        )
+        + "\n"
+    )
+    upload(
+        {
+            "hookEventName": "user_prompt_submit",
+            "sessionId": "g1",
+            "transcriptPath": str(grok_log),
+            "cwd": wrong,
+        },
+        cli="grok",
+    )
+    upload(
+        {
+            "hookEventName": "stop",
+            "sessionId": "g1",
+            "transcriptPath": str(grok_log),
+            "reason": "end_turn",
+            "cwd": wrong,
+        },
+        cli="grok",
+    )
+
+    assert agy.messages() == ["claude ok", "codex ok", "pi ok", "grok ok"]
+
+
+def test_antigravity_idle_stop_arriving_during_post_invocation_wait_keeps_queued_turn(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An idle Stop wake written during PostInvocation's wait unblocks a queued turn."""
+    from ge_cli._workflow_upload import _digest
+
+    agy.switches(100.0, 200.0)
+    agy.write("USER_INPUT", "private q", 150)
+    agy.write("GENERIC", "private running", 151, status="RUNNING")
+    agy.write("SYSTEM_MESSAGE", "private res", 210)
+    agy.write("PLANNER_RESPONSE", "private reply", 211)
+    boundary_at_stop = agy.path.stat().st_size
+
+    child_argv, _ = _run_hook_through_entry(
+        monkeypatch,
+        ["workflow", "hook", "antigravity", "--capture-pos"],
+        _stop_payload(agy.path, cwd=agy.project),
+    )
+    pos = int(child_argv[child_argv.index("--pos") + 1])
+    generation = int(child_argv[child_argv.index("--generation") + 1])
+    assert (pos, generation) == (boundary_at_stop, 2)
+
+    identity = _digest(WORKFLOW, "default", SESSION, "antigravity", SESSION)
+    wake_dir = state.home() / "sessions" / identity
+    injected = False
+
+    def stop_and_queued_turn_arrive(_: float) -> None:
+        """Simulate Stop wake and queued Turn 3 landing during PostInvocation's wait."""
+        nonlocal injected
+        if injected:
+            return
+        injected = True
+        state.write_state(
+            wake_dir / "9999999999999999999-stop.wake",
+            {
+                "kind": "AntigravityActivity",
+                "resume": False,
+                "agent": SESSION,
+                "files": {
+                    SESSION: (
+                        f"brain/{SESSION}/.system_generated/logs/transcript_full.jsonl"
+                    )
+                },
+                "idle": True,
+                "idle_boundary": pos,
+                "generation": generation,
+                "local": False,
+            },
+        )
+        agy.write("USER_INPUT", "VISIBLE_QUEUED_DURING_SLEEP_U", 220)
+        agy.write("PLANNER_RESPONSE", "VISIBLE_QUEUED_DURING_SLEEP_A", 221)
+
+    monkeypatch.setattr(time, "sleep", stop_and_queued_turn_arrive)
+    agy.hook("PostInvocation")
+
+    assert agy.messages() == [
+        "VISIBLE_QUEUED_DURING_SLEEP_U",
+        "VISIBLE_QUEUED_DURING_SLEEP_A",
+    ]
+    assert "private" not in json.dumps(agy.batches)

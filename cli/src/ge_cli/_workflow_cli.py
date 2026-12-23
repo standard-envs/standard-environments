@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
-from ge_cli._entry import cli_home, cli_transcript_rel, confined_file_size
+from ge_cli._entry import POS_CAPTURE, cli_home, cli_transcript_rel, confined_file_size
 from ge_cli_core.antigravity_session import (
     project_antigravity_session,
     reset_antigravity_saved,
@@ -39,7 +39,6 @@ from ge_cli_core.grok_session import (
 )
 from ge_cli_core.harbor.safe_read import (
     ConfinedReadRefusedError,
-    open_confined_bytes,
     read_confined_text,
     resolve_chosen_root,
 )
@@ -104,6 +103,8 @@ class WorkflowCli:
     add_hooks: Callable[[], tuple[Path, str]] | None = None
     approval: str = ""
     note_wake: Callable[[Session, dict[str, Any]], None] | None = None
+    #: Idempotent wake observer also called on wakes arriving during the 1s wait.
+    peek_wake: Callable[[Session, dict[str, Any]], None] | None = None
     prepare_read: Callable[[Session, Session, Destination, bytes], bytes] | None = None
     #: Optional per-hook capture while tracing is on, with a lazy scrubber factory.
     record_hook: (
@@ -118,6 +119,8 @@ class WorkflowCli:
     on_confirmed: Callable[[Session, bytes], None] | None = None
     #: Optional cleanup after a session's end is confirmed.
     on_ended: Callable[[Session], None] | None = None
+    #: Hook payload key carrying the workspace dir when the hook runs elsewhere.
+    cwd_key: str | None = None
 
 
 #: Our own package, without Python settings (`-E`) or the folder a hook runs in (`-P`):
@@ -498,36 +501,28 @@ def _antigravity_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         and raw
     ):
         return None
-    if any(
-        Path(value).name != value or value in (".", "..") for value in (name, root_name)
-    ):
+    if Path(root_name).name != root_name or root_name in (".", ".."):
         return None
-    chosen = (Path.home() / ".gemini" / "antigravity-cli").absolute()
+    chosen = cli_home("antigravity")
     root = resolve_chosen_root(chosen)
-    path = Path(raw)
-    relative = Path("brain") / name / ".system_generated/logs/transcript_full.jsonl"
-    if ".." in relative.parts or path not in (chosen / relative, root / relative):
+    rel = cli_transcript_rel("antigravity", raw, name, (chosen, root))
+    if rel is None:
         return None
     idle = kind == "Stop" and event.get("fullyIdle") is True
-    boundary = None
+    wake: dict[str, Any] = {
+        "kind": "AntigravityActivity",
+        "resume": False,
+        "agent": name,
+        "files": {name: rel},
+        "idle": idle,
+    }
     if idle:
-        try:
-            with open_confined_bytes(root / relative, root=root) as stream:
-                boundary = stream.seek(0, os.SEEK_END)
-        except (OSError, ConfinedReadRefusedError):
-            pass
+        wake["idle_boundary"] = confined_file_size(root, rel)
     return AcceptedHook(
         root=root,
-        file=root / relative if name == root_name else root,
+        file=root / rel if name == root_name else root,
         session_id=root_name,
-        wake={
-            "kind": "AntigravityActivity",
-            "resume": False,
-            "agent": name,
-            "files": {name: relative.as_posix()},
-            "idle": idle,
-            "idle_boundary": boundary,
-        },
+        wake=wake,
     )
 
 
@@ -566,11 +561,13 @@ def _antigravity_add_hooks() -> tuple[Path, str]:
     hook = settings.setdefault("standardenvs-workflow", {"enabled": True})
     if not isinstance(hook, dict):
         raise ValueError(f"{path} does not hold our Antigravity hook")
+    command = hook_command("antigravity")
     for event in ("PostInvocation", "PostToolUse", "Stop"):
         entries = hook.setdefault(event, [])
         if not isinstance(entries, list):
             raise ValueError(f"{path} does not hold a list for {event}")
-        command = hook_command("antigravity")
+        flag = "--capture-pos" if event == "Stop" else None
+        event_command = f"{command} {flag}" if flag else command
         if event == "PostToolUse":
             ours = [
                 (entry["hooks"], item)
@@ -578,22 +575,22 @@ def _antigravity_add_hooks() -> tuple[Path, str]:
                 if isinstance(entry, dict) and isinstance(entry.get("hooks"), list)
                 for item in entry["hooks"]
                 if isinstance(item, dict)
-                and is_hook_command(item.get("command"), "antigravity")
+                and _is_our_hook(item.get("command"), "antigravity", flag=flag)
             ]
             handler: dict[str, Any] = {
                 "matcher": ".*",
-                "hooks": [{"type": "command", "command": command}],
+                "hooks": [{"type": "command", "command": event_command}],
             }
         else:
             ours = [
                 (entries, item)
                 for item in entries
                 if isinstance(item, dict)
-                and is_hook_command(item.get("command"), "antigravity")
+                and _is_our_hook(item.get("command"), "antigravity", flag=flag)
             ]
-            handler = {"command": command}
+            handler = {"command": event_command}
         if ours:
-            ours[0][1]["command"] = command
+            ours[0][1]["command"] = event_command
             for container, extra in ours[1:]:
                 container.remove(extra)
         else:
@@ -679,10 +676,12 @@ ANTIGRAVITY = WorkflowCli(
     add_hooks=_antigravity_add_hooks,
     approval="Trust the workspace in Antigravity to allow the workflow hooks to run.",
     note_wake=_antigravity_note_wake,
+    peek_wake=_antigravity_note_wake,
     prepare_read=_antigravity_prepare_read,
     record_off_hook=_antigravity_record_off,
     project_stateful=_antigravity_project,
     reset_saved=reset_antigravity_saved,
+    cwd_key=POS_CAPTURE["antigravity"]["cwd_key"],
 )
 
 _PI_EXTENSION_MARKER = "// Managed by se workflow connect --cli pi."
