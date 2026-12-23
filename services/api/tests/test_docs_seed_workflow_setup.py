@@ -1,11 +1,10 @@
-"""The "Set up a workflow" guide's examples work as a reader pastes them (STA-1383).
-
-Each code block runs in a shell with stand-ins for `curl`, `date` and the agent CLIs,
-and what they were sent is read the way the routes read it."""
+"""The "Set up a workflow" guide's code blocks, pasted into a shell with stand-ins for
+`curl`, `date` and the agent CLIs, reading what they send as routes do (STA-1383)."""
 
 import json
 import subprocess
 import sys
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, get_args
 
@@ -85,10 +84,12 @@ def _pasted(example: str) -> str:
 
 @pytest.fixture(scope="module")
 def programs(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The stand-ins, written once: macOS checks each new program file when it first
-    runs, which took about a second a file."""
+    """The stand-ins, written once: macOS checks a new program file when it first runs,
+    which took about a second a file on a loaded Mac."""
     folder = tmp_path_factory.mktemp("programs")
     stand_in = folder / "curl"
+    # Review note: invalid, a shebang too long for the kernel. The repo's stand-ins
+    # are written this way (`test_dev_zero.py`), and a 103-byte worktree path runs it.
     stand_in.write_text(f"#!{sys.executable}\n{_STAND_IN}")
     stand_in.chmod(0o755)
     for program in ("date", *_AGENTS):
@@ -116,7 +117,7 @@ def _run(
         "NOW": str(now),
         "REFUSED": refused,
     }
-    subprocess.run(["/bin/sh", "-c", script], env=env, check=False)
+    subprocess.run(["/bin/sh", "-c", script], env=env, check=refused == "nothing")
     return [json.loads(line) for line in calls.read_text().splitlines()]
 
 
@@ -150,15 +151,21 @@ def test_the_team_example_ends_the_run_its_reader_names(
 def test_the_one_agent_example_ends_a_new_run_each_time(
     programs: Path, tmp_path: Path
 ) -> None:
-    """A name used before joins the old run, which takes no second event."""
+    """A name used before joins the old run: the next paste in a terminal, and a paste
+    in another terminal in the same second, must each make a new one."""
+    block = _pasted("agent")
+    again = f"{block}\nexport NOW=1800000001\n{block}"
+    calls = [
+        *_run(programs, tmp_path, again, now=1_800_000_000),
+        *_run(programs, tmp_path, block, now=1_800_000_000),
+    ]
     names = []
-    for now in (1_800_000_000, 1_800_000_001):
-        agent, end = _run(programs, tmp_path, _pasted("agent"), now=now)
+    for agent, end in zip(calls[::2], calls[1::2], strict=True):
         assert agent["program"] == "claude"
         event = _event(end)
         assert (event.lane, event.run) == ("default", agent["run"])
         names.append(event.run)
-    assert names[0] != names[1]
+    assert len(names) == len(set(names)) == 3
 
 
 def test_the_own_code_example_sends_steps_then_ends_a_new_run_each_time(
@@ -206,6 +213,13 @@ def test_no_block_both_starts_an_agent_and_sends_the_event(
         assert not (started and ended), block_id
         agents_started += len(started)
     assert agents_started, "no block started an agent, so nothing was checked"
+
+
+def test_no_two_code_blocks_sit_together() -> None:
+    """The docs page draws neighbouring code blocks as one window with tabs, which
+    hid the block that sends the event."""
+    for first, second in pairwise(_blocks().values()):
+        assert not first["type"] == second["type"] == "codeBlock", second["id"]
 
 
 def test_the_refusal_table_names_every_code_the_api_sends() -> None:
