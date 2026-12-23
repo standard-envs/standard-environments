@@ -419,7 +419,8 @@ platform sync shares, writes the four token prices (input, output, cache read, c
 checks them in the reply's `litellm_params`; the pricing stamps and the per-request fee stay in
 `model_info`, where the reply is checked for them (STA-1500). Before that, a synced row lost its price and
 was recreated on every pass: a model LiteLLM's own list prices showed that list's price, and any other was
-refused as `invalid_response`. The API reads those tagged rows for
+refused as `invalid_response`. When the catalog quotes no cache read price for a model on LiteLLM's own list,
+the row still serves that list's cache price, and cached tokens are billed at it. The API reads those tagged rows for
 the gateway-proven roster; a provider-qualified model remains unambiguous at
 job admission and is forwarded through the same per-job virtual key. A catalog
 with no usable models fails before gateway writes so a transient empty response
