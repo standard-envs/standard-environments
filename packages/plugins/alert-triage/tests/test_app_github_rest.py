@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -21,6 +22,7 @@ FakeGithub = app_module("fake_github_rest").GithubRest
 
 github_app = step_module("step.github_app")
 GithubApp, GithubAppError, READ = github_app.GithubApp, github_app.GithubAppError, github_app.READ
+signing_module = step_module("intake.github_app")
 PullStates = step_module("intake.record").PullStates
 identity = step_module("step.session_login").identity
 
@@ -48,10 +50,12 @@ class Secrets:
 class Wired:
     """A fake GitHub with its log, and an httpx transport that hands it the plugin's requests."""
 
-    def __init__(self, tmp_path) -> None:
+    def __init__(self, tmp_path, monkeypatch) -> None:
         """Installations on the target repository and on the signed-in account's own `octo/app`, and that account."""
         self.log = Log(tmp_path / "sidecar" / "calls.jsonl")
-        self.now = time.time()
+        self.offset = 0.0
+        frozen = time.time()
+        monkeypatch.setattr(signing_module, "time", SimpleNamespace(time=lambda: frozen))
         self.fake = FakeGithub(
             self.log,
             app_id="42",
@@ -69,6 +73,11 @@ class Wired:
 
         self.transport = httpx.MockTransport(handler)
 
+    @property
+    def now(self) -> float:
+        """The fake's clock: the time the App signs with, plus the offset a test moved the fake by."""
+        return signing_module.time.time() + self.offset
+
     def app(self, credentials: str = CREDENTIALS) -> object:
         """The plugin's App client, its requests answered by the fake."""
         return GithubApp(credentials, transport=self.transport)
@@ -79,9 +88,9 @@ class Wired:
 
 
 @pytest.fixture
-def wired(tmp_path) -> Wired:
+def wired(tmp_path, monkeypatch) -> Wired:
     """One fake GitHub per test."""
-    return Wired(tmp_path)
+    return Wired(tmp_path, monkeypatch)
 
 
 def test_the_app_mints_a_read_token_and_the_log_holds_what_was_asked_and_no_token(wired):
@@ -252,7 +261,7 @@ def test_the_fake_answers_only_for_the_host_its_contract_names_and_logs_what_it_
 
 def test_dates_are_judged_on_the_fakes_own_clock(wired):
     """Two hours on, an assertion dated now is expired and one dated then is taken."""
-    wired.now += 7200
+    wired.offset += 7200
     later = int(wired.now)
     assert wired.fake.answer(_mint_call(wired, _assertion())).status == 401
     assert wired.fake.answer(_mint_call(wired, _assertion(iat=later - 30, exp=later + 540))).status == 201
@@ -264,7 +273,7 @@ def test_a_minted_token_stops_working_when_it_expires(wired):
     wired.fake.open_pull(REPO, 7, head="bot/x", title="t")
     states = PullStates(Secrets(), wired.transport)
     assert states(PULL) == "open"
-    wired.now += 3601
+    wired.offset += 3601
     assert states(PULL) == "unknown" and wired.logged()[-1]["status"] == 401
 
 
@@ -358,7 +367,7 @@ def test_an_installation_token_asking_who_it_is_gets_a_403_and_not_bad_credentia
     token = wired.app().token(REPO, READ)
 
     live = wired.fake.answer(Call("GET", "api.github.com", "/user", {"authorization": f"Bearer {token}"}, b""))
-    wired.now += 3601
+    wired.offset += 3601
     dead = wired.fake.answer(Call("GET", "api.github.com", "/user", {"authorization": f"Bearer {token}"}, b""))
 
     assert [live.status, dead.status] == [403, 401]
@@ -393,7 +402,7 @@ def test_a_search_token_live_on_arrival_is_answered_when_the_git_refresh_outlast
 
         def refs(self, repo: str) -> dict[str, str]:
             """No branch, read two seconds late."""
-            wired.now += 2
+            wired.offset += 2
             return {}
 
     fake = FakeGithub(
@@ -407,7 +416,7 @@ def test_a_search_token_live_on_arrival_is_answered_when_the_git_refresh_outlast
     )
     fake.open_pull(REPO, 7, head="fix", title="Fix", author="octo", base="main")
     token = fake.answer(_mint_call(wired, _assertion())).body["token"]
-    wired.now += app_module("fake_github_rest").TOKEN_SECONDS - 1
+    wired.offset += app_module("fake_github_rest").TOKEN_SECONDS - 1
     headers = {"authorization": f"Bearer {token}"}
 
     answer = fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=repo:{REPO}+is:pr"))
@@ -554,7 +563,7 @@ def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
     token = wired.app().token(REPO, READ)
     headers = {"authorization": f"Bearer {token}"}
     wired.fake.open_pull(REPO, 20, head="bot/a", title="Fixes #3248 first", author="octo")
-    wired.now += 60
+    wired.offset += 60
     wired.fake.open_pull(REPO, 21, head="bot/b", title="Fixes #3248 second", author="octo")
     wired.fake.open_pull("octo/app", 1, head="bot/c", title="Owner PR #3248", author="octo")
 
@@ -588,7 +597,7 @@ def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
     app_mine = wired.fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", "q=author:@me"))
     assert [row["number"] for row in oauth_mine.body["items"]] == [1] and app_mine.status == 422
 
-    wired.now += 60
+    wired.offset += 60
     wired.fake.add_comment(REPO, 20, author="octo", body="Updated older PR")
     by_upd_comment = wired.fake.answer(
         Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}+sort:updated-desc")
@@ -596,7 +605,7 @@ def test_issue_search_hash_terms_sort_and_oauth_user_scope(wired):
     assert [row["number"] for row in by_upd_comment.body["items"]] == [20, 21]
     assert by_upd_comment.body["items"][0]["updated_at"] > by_upd_comment.body["items"][0]["created_at"]
 
-    wired.now += 60
+    wired.offset += 60
     wired.fake.close_pull(REPO, 21, merged=True)
     by_upd_close = wired.fake.answer(
         Call("GET", "api.github.com", "/search/issues", headers, b"", f"q=%233248+repo:{REPO}+sort:updated-desc")
@@ -680,7 +689,7 @@ def test_the_front_page_answers_anyone_and_names_scopes_only_to_a_sign_in(wired)
     assert [(each.status, each.body) for each in (bare, signed, app)] == [(200, real)] * 3
     assert "X-Oauth-Scopes" not in bare.headers and "X-Oauth-Scopes" not in app.headers
     assert signed.headers["X-Oauth-Scopes"] == "repo"
-    wired.now += 3601
+    wired.offset += 3601
     assert [(each.status, each.body) for each in (_front(wired, "/", s) for s in ("gho_junk", token))] == [
         (401, refused)
     ] * 2

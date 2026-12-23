@@ -12,6 +12,7 @@ from base64 import b64encode
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -26,6 +27,7 @@ GithubGit = app_module("fake_github_git").GithubGit
 
 github_app = step_module("step.github_app")
 GithubApp, READ = github_app.GithubApp, github_app.READ
+signing_module = step_module("intake.github_app")
 git_module = step_module("step.git")
 
 REPO = "davidbzyk/general-environments"
@@ -116,7 +118,7 @@ class GitWorld:
         """Seed `main` with one commit, and sign in the repository's owner and a stranger."""
         self.tmp = tmp_path
         self.log = Log(tmp_path / "sidecar" / "calls.jsonl")
-        self.now = time.time()
+        self.offset = 0.0
         self.github = GithubRest(
             self.log,
             app_id="42",
@@ -126,7 +128,7 @@ class GitWorld:
                 OWNER: {"login": "davidbzyk", "id": 7, "name": "Dave"},
                 STRANGER: {"login": "octo", "id": 42, "name": "Octo Cat"},
             },
-            clock=lambda: self.now,
+            clock=lambda: signing_module.time.time() + self.offset,
         )
         root = tmp_path / "served"
         bare = root / f"{REPO}.git"
@@ -227,7 +229,7 @@ def test_a_request_with_no_credential_or_a_dead_one_is_asked_to_sign_in(world):
     path, query = f"/{REPO}.git/info/refs", "service=git-upload-pack"
     token = world.app_token()
     basic = b64encode(f"x-access-token:{token}".encode()).decode()
-    world.now += 3601
+    world.offset += 3601
 
     bare = world.fake.answer(Call("GET", "github.com", path, {}, b"", query))
     expired = world.fake.answer(Call("GET", "github.com", path, {"authorization": f"Basic {basic}"}, b"", query))
@@ -235,6 +237,21 @@ def test_a_request_with_no_credential_or_a_dead_one_is_asked_to_sign_in(world):
 
     assert [bare.status, expired.status, scheme.status] == [401, 401, 401]
     assert bare.headers["WWW-Authenticate"].startswith("Basic")
+
+
+def test_a_token_minted_a_minute_after_setup_works_and_still_expires(world, monkeypatch):
+    """A mint a minute after setup is taken, because the fake reads the App's time, and the token still dies."""
+    later = time.time() + 60
+    monkeypatch.setattr(signing_module, "time", SimpleNamespace(time=lambda: later))
+    token = world.app_token()
+    path, query = f"/{REPO}.git/info/refs", "service=git-upload-pack"
+    basic = {"authorization": f"Basic {b64encode(f'x-access-token:{token}'.encode()).decode()}"}
+
+    live = world.fake.answer(Call("GET", "github.com", path, basic, b"", query))
+    world.offset += 3601
+    dead = world.fake.answer(Call("GET", "github.com", path, basic, b"", query))
+
+    assert [live.status, dead.status] == [200, 401]
 
 
 def test_the_owner_pushes_a_bot_branch_and_the_log_says_what_moved(world):
