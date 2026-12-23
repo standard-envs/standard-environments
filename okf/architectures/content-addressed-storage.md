@@ -5,6 +5,7 @@ description: "Repository-wide Content-Addressed Storage (CAS) design using SHA-2
 resource: "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
 covers:
   - "packages/ge-core/src/ge_core/gcs_http.py"
+  - "packages/ge-core/src/ge_core/google_http.py"
   - "packages/ge-core/src/ge_core/gcs_locations.py"
   - "packages/ge-core/src/ge_core/config.py"
 tags:
