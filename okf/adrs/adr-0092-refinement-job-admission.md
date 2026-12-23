@@ -250,8 +250,11 @@ another: every job's machine runs as the same Google account.
     (`no_bucket`).
 15. **The app books a job's machine time itself, once.** Admission writes the job's line in
     the [usage books](../architectures/compute-usage-metering.md) under the id of its Batch
-    job, before the machine starts, and fixes the rates. The books never stop a job: if that
-    write fails, the job is admitted and the worker's check writes the line. The worker
+    job, before the machine starts, and fixes the rates. The line goes by that id because
+    Google's bill names the machine by it. Admission refuses a Batch id that is on another
+    launch's line, since this job's end would close that line and charge its owner.
+    Otherwise the books never stop a job: if the line can't be written, the job is admitted
+    and the worker's check writes it. The worker
     learns of an end in two ways: Google's message about the job, and a check at every
     reconcile (5 minutes by default) of each job whose line is open or missing. The check
     never goes by the job's own row, which may say that the job ended long ago. Both ask

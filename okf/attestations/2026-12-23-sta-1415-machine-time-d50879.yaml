@@ -54,3 +54,10 @@
   status: pass
   method: "Read the Status, all 15 decisions and the Consequences after the rebase onto STA-1420. Checked decisions 1, 7, 12 and 15 against refinement_jobs.py, refinement_ends.py and service.close_refinement_jobs. Decision 15's table was checked before the rebase against payer.py, batch_events.py and Google's Batch troubleshooting page and jobs reference, and not again: its text and that code did not change. Decisions 2 to 6, 8 to 11, 13 and 14 and the Alternatives were not checked against the code."
   details: "STA-1415: admission takes the job's Batch id, region, disk and address; the worker books its machine time and ends it (decision 15, with every way a job ends, the four exit codes of a lost machine and the last update as a missing end); keys end in two steps."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1415-machine-time"
+  at: "2026-12-23T09:37:34.598855Z"
+  kind: reread
+  status: pass
+  method: "Read decision 15's first paragraph after the last edit, against _start_job and record_machine in refinement_jobs.py, record_launch in launch_records.py and the bill match in usage_allocate.py. The rest of the note was not read again in this round."
+  details: "STA-1415, review of PR 4500: admission refuses a Batch id that is on another launch's usage line."

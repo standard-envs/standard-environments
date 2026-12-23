@@ -416,6 +416,27 @@ async def test_a_batch_job_belongs_to_one_job(store, call):
     assert len(store.of(RefinementJob)) == 1
 
 
+async def test_a_batch_job_on_anothers_usage_line_is_refused(store, call):
+    """The end of this job would close that line and charge its owner."""
+    theirs = {"attempt_id": UUID(int=31), "attempt_key": "ge-trial-agent"}
+    store.rows.append(ComputeUsageAttempt(**theirs, user_id=STRANGER))
+    refused = await call("/jobs", _asked(batch_job="ge-trial-agent"))
+    assert _code(refused) == (409, "job_taken")
+    (line,) = store.of(ComputeUsageAttempt)
+    assert (line.attempt_id, line.user_id) == (theirs["attempt_id"], STRANGER)
+
+
+async def test_one_ask_sent_twice_at_once_does_not_meet_its_own_line(store, call):
+    """The other answer stored the round, the job and its line a moment before."""
+    first = await call("/jobs", _asked())
+    stored = store.of(RefinementRound) + store.of(RefinementJob)
+    store.rivals = stored + store.of(ComputeUsageAttempt)
+    store.rows = [row for row in store.rows if row not in store.rivals]
+    again = await call("/jobs", _asked())
+    assert (again.status_code, again.json()) == (200, first.json())
+    assert len(store.of(RefinementJob)) == len(store.of(ComputeUsageAttempt)) == 1
+
+
 @pytest.mark.parametrize(
     "changed",
     [

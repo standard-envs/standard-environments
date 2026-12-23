@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    ComputeUsageAttempt,
     PluginRunGatewayRoute,
     RefinementJob,
     RefinementJobRole,
@@ -469,7 +470,8 @@ def _naming_what_is_gone() -> Iterator[None]:
 async def _start_job(
     session: AsyncSession, asked: JobAdmission, seen: _Admission
 ) -> bool:
-    """Store the job; False when its id or its Batch job is stored already."""
+    """Store the job; False when its id or its Batch job is stored already. A Batch job
+    that is on another launch's usage line is refused: its end would close that line."""
     # No target: of two equal asks at once, one may meet the other on either of the two.
     stored = await session.scalar(
         insert(RefinementJob)
@@ -489,7 +491,18 @@ async def _start_job(
         .on_conflict_do_nothing()
         .returning(RefinementJob.job_id)
     )
-    return stored is not None
+    if stored is None:
+        return False
+    # Only once the job is new, or the same ask sent twice at once meets its own line.
+    if await session.scalar(
+        sa.select(ComputeUsageAttempt.attempt_id).where(
+            ComputeUsageAttempt.attempt_key == asked.batch_job
+        )
+    ):
+        raise RefinementRefused(
+            "job_taken", "this Batch job's machine is on another launch's usage line"
+        )
+    return True
 
 
 async def record_machine(session: AsyncSession, known: KnownJob) -> None:
