@@ -102,11 +102,29 @@ run "a_sandbox_reaches_the_gateway_and_no_other_private_address" {
       "${rule.priority} ${name}: ${try(join(" ", sort(rule.target_tags)), "every machine")} to ${join(" ", sort(rule.destination_ranges))}, ${join(" ", concat([for a in rule.allow : "allow ${a.protocol}"], [for d in rule.deny : "deny ${d.protocol}"]))}"
       if rule.direction == "EGRESS"
       ]) == toset([
+      "800 deny-port-25: every machine to 0.0.0.0/0, deny tcp",
       "900 sandbox-to-gateway-subnet: sandbox to 10.125.16.0/24, allow all",
       "950 gateway-only: sandbox-gateway-only to 0.0.0.0/0, deny all",
       "960 private-ranges: sandbox to 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16, deny all",
     ])
-    error_message = "Outbound: the gateway first, then nothing for a gateway-only sandbox, then no private range."
+    error_message = "Outbound: no port 25, then the gateway, then nothing for a gateway-only sandbox, then no private range."
+  }
+}
+
+# Google lifts its own port 25 block for some projects, so ours is a rule of its own.
+# The outbound table above pins which machines and where to; this pins the port and the order.
+run "no_machine_sends_on_port_25" {
+  command = plan
+
+  assert {
+    condition = (
+      one(google_compute_firewall.rule["deny-port-25"].deny).ports == tolist(["25"])
+      && alltrue([
+        for rule in google_compute_firewall.rule : rule.priority > google_compute_firewall.rule["deny-port-25"].priority
+        if rule.direction == "EGRESS" && length(rule.allow) > 0
+      ])
+    )
+    error_message = "TCP 25 alone is denied, ahead of every rule that lets traffic out."
   }
 }
 

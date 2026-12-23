@@ -41,6 +41,12 @@ and `sandbox-gateway` on the gateway machine.
 Google's metadata server answers a VM whatever these rules say, with the project's own metadata
 too, so never store a secret in the metadata of `sandbox_project_id`.
 
+No machine on the network can send on TCP port 25, the port mail servers use between themselves.
+Google blocks it by default but
+[lifts that block](https://docs.cloud.google.com/firewall/docs/firewalls) for projects it judges
+low risk, so this root denies it itself. The rule leaves ports 465 and 587, where mail providers
+accept mail, as they were.
+
 ## Accounts
 
 | Account | Who acts as it |
