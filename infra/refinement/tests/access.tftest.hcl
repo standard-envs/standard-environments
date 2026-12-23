@@ -72,7 +72,7 @@ override_resource {
 }
 
 # Every expected account and role is written out, so a grant added or lost in the .tf files fails here.
-run "the_service_has_exactly_three_callers" {
+run "the_service_has_exactly_four_callers" {
   command = plan
 
   assert {
@@ -83,9 +83,10 @@ run "the_service_has_exactly_three_callers" {
         "serviceAccount:ge-dev-runtime@general-envs-poc-20260824.iam.gserviceaccount.com",
         "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com",
         "serviceAccount:ge-refinement-push@test.iam.gserviceaccount.com",
+        "serviceAccount:ge-refinement-job@test.iam.gserviceaccount.com",
       ])
     )
-    error_message = "Only the app's API, its worker and the push account may call the service; no unsigned call."
+    error_message = "Only the app's API, its worker, the push account and the jobs may call the service; no unsigned call."
   }
 
   assert {
@@ -159,9 +160,10 @@ run "each_account_holds_only_its_own_project_roles" {
         "serviceAccount:ge-refinement@test.iam.gserviceaccount.com roles/cloudsql.instanceUser",
         "serviceAccount:ge-refinement-job@test.iam.gserviceaccount.com roles/batch.agentReporter",
         "serviceAccount:ge-refinement-job@test.iam.gserviceaccount.com roles/logging.logWriter",
+        "serviceAccount:ge-refinement-job@test.iam.gserviceaccount.com roles/cloudsql.client",
       ])
     )
-    error_message = "A project role reaches every resource of its kind: no storage, secret, image or IAM role here."
+    error_message = "A project role reaches every resource of its kind: no storage, secret, image or IAM role here, and no cloudsql.instanceUser for a job."
   }
 
   assert {
@@ -171,6 +173,20 @@ run "each_account_holds_only_its_own_project_roles" {
       && google_service_account_iam_member.service_starts_jobs_as.member == "serviceAccount:ge-refinement@test.iam.gserviceaccount.com"
     )
     error_message = "The service starts jobs as the job account and no other."
+  }
+}
+
+run "only_the_service_reads_what_job_passwords_are_made_from" {
+  command = plan
+
+  assert {
+    condition = (
+      google_secret_manager_secret_iam_binding.job_keys.secret_id == "ge-refinement-job-keys"
+      && google_secret_manager_secret_iam_binding.job_keys.role == "roles/secretmanager.secretAccessor"
+      && google_secret_manager_secret_iam_binding.job_keys.members == toset(["serviceAccount:ge-refinement@test.iam.gserviceaccount.com"])
+      && output.deploy.job_keys_secret == "ge-refinement-job-keys"
+    )
+    error_message = "A job that read this secret could work out every other job's password."
   }
 }
 

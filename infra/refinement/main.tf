@@ -18,10 +18,10 @@ locals {
   worker_member = "serviceAccount:ge-batch-worker@${var.project_id}.iam.gserviceaccount.com"
 
   # A project role reaches all of its kind, so no files, images or secrets here; batch.jobsEditor has no
-  # narrower form (ADR-0086). All jobs share one account: with files or rows, each could read them all.
+  # narrower form (ADR-0086). A job's cloudsql.client only opens the way to the server: it has no user there.
   project_roles = {
     service = ["roles/batch.jobsEditor", "roles/cloudsql.client", "roles/cloudsql.instanceUser"]
-    job     = ["roles/batch.agentReporter", "roles/logging.logWriter"]
+    job     = ["roles/batch.agentReporter", "roles/logging.logWriter", "roles/cloudsql.client"]
   }
 }
 
@@ -84,13 +84,13 @@ resource "google_cloud_run_v2_job" "updates" {
   }
 }
 
-# The full list for this role: one added by hand is removed on the next release. The deployer can
-# call the service too, since run.developer includes run.routes.invoke.
+# The full list for this role: one added by hand is removed on the next release. A job asks for its own run's
+# access. The deployer can call the service too, since run.developer includes run.routes.invoke.
 resource "google_cloud_run_v2_service_iam_binding" "callers" {
   name     = google_cloud_run_v2_service.refinement.name
   location = var.region
   role     = "roles/run.invoker"
-  members  = [local.api_member, local.worker_member, local.members["push"]]
+  members  = [local.api_member, local.worker_member, local.members["push"], local.members["job"]]
 }
 
 resource "google_storage_bucket" "files" {
@@ -127,6 +127,22 @@ resource "google_storage_bucket_iam_policy" "files" {
       },
     ]
   })
+}
+
+# Every job's key for the app and password for the database are worked out from this and the job's id.
+# Terraform makes the secret; a person adds its versions (README.md), so no value enters state.
+resource "google_secret_manager_secret" "job_keys" {
+  secret_id = "${local.name}-job-keys"
+  replication {
+    auto {}
+  }
+}
+
+# The full list for this role: with the secret, a job could work out every other job's password.
+resource "google_secret_manager_secret_iam_binding" "job_keys" {
+  secret_id = google_secret_manager_secret.job_keys.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  members   = [local.members["service"]]
 }
 
 resource "google_artifact_registry_repository" "images" {

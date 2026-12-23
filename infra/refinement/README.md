@@ -7,12 +7,21 @@ private repository. This root holds names only, and Deploy's log is public.
 | Account | May |
 |---|---|
 | `ge-refinement`, the service | start Batch jobs as the job account, use the bucket, sign in to the database |
-| `ge-refinement-job`, a job's VM | read the images, report to Batch, write logs |
+| `ge-refinement-job`, a job's VM | read the images, report to Batch, write logs, call the service, open the way to the database server |
 | `ge-refinement-deployer`, the private repository's `deploy.yml` on `main` | write images, read the app's images, update the service and call it, change and run the updates job, act as the service's account |
 | `ge-refinement-push`, Pub/Sub | call the service with job events |
 
-Every job runs as the same account and works on files an agent wrote, so that account reaches no
-file and no database. How a job gets its own run's data is not built yet.
+Every job runs as the same account and works on files an agent wrote, so that account can read no
+file, no table and no secret. `cloudsql.client` lets the proxy on its VM reach the server, where the
+account has no user. A job asks the service for its own run's access, with the identity token Google
+signs for its VM. The service checks with Batch that the VM is that job's and that the job hasn't
+ended. It then gives three things, for that job only: a key for the app's internal routes, a login on
+its owner's rows, and a storage token that creates files in the job's folder and reads its run's. The
+login ends with the job. The token can't be taken back, and lasts an hour at most.
+
+A hijacked job can still read and change all of its owner's rows, in all of that owner's workflows,
+until the job ends. Postgres shares its advisory locks across the database, so it can also hold up
+another person's work by taking a lock under their name, until it ends.
 
 A file deleted from the bucket is gone at once, with no copy to restore.
 
@@ -28,6 +37,20 @@ their templates and the service's traffic, which belong to the private repositor
 
 `ge-refinement-updates` is a Cloud Run job that updates the database's tables. It runs as the
 service's account, and only when a release starts it.
+
+## The jobs' secret
+
+The service works out each job's key and password from the secret `ge-refinement-job-keys` and the
+job's id, and stores neither. Terraform makes the secret empty. Before the first job, add a value that
+nobody sees:
+
+```bash
+openssl rand -base64 32 | gcloud secrets versions add ge-refinement-job-keys --data-file=-
+```
+
+To replace it, run the same command and release the service with the new version's number. A job keeps
+the version it started with, so leave the old one enabled until the last of those jobs has ended, then
+destroy it. Anyone who reads a version can work out the passwords of the jobs that started with it.
 
 ## Close the database, once
 
@@ -47,17 +70,19 @@ It stops before changing anything if that user cannot create roles, if Terraform
 service's login, or if that login could connect to another database. It names those databases. Close
 each one, or, once that is agreed, pass it in `-v left_open=<name>,<name>`.
 
-It accepts two starting states only: a new database, or exactly what an earlier run made.
+It accepts three starting states only: a new database, exactly what an earlier run made, or exactly
+what its version from before jobs had logins made, with people already in it.
 `check_roles.sql` lists that state: what each role may do, every membership to and from it, who owns
-the database, its schemas and the function, every grant on them, any other right these roles were
+the database, its schemas and the functions, every grant on them, any other right these roles were
 given, and what the database holds outside people's own schemas. `public` must be empty. On any
 difference the script changes nothing and names each line that is unexpected or missing. Undo those
 lines and run it again. If roles with these names are left from something else, remove them all first.
 After its own changes it compares once more, and undoes them if anything differs.
 
-Whatever a person's schema holds must belong to that person, with no right to it for anyone else. The
-schema alone doesn't keep others out: `pg_stats` shows them a granted table's values, and a sequence
-or large object answers to its number. Only everyone's right to use a function or type may stay.
+Whatever a person's schema holds must belong to that person, with no right to it for anyone else but
+their jobs' role, which may read and change the rows of every table and view. The schema alone
+doesn't keep others out: `pg_stats` shows them a granted table's values, and a sequence or large
+object answers to its number. Only everyone's right to use a function or type may stay.
 Postgres gives it to each new one, and asks for the schema's right first.
 
 If the first run names something that nobody here made, in `public` or anywhere else, Cloud SQL may
@@ -68,8 +93,28 @@ A person's role, `t2s_<32 hex digits>`, is part of that state only if `t2s_maker
 Postgres records itself, and only with the memberships and the schema that `make_owner` gives it.
 
 The comparison can't see whether a role has a password, since only a superuser can. The script takes
-any password away from its two roles, and neither can log in.
+any password away from its three roles, and none can log in.
 
-The script lets the service call `t2s_shared.make_owner('t2s_<32 hex digits>')`, which makes one
-person's role and schema. The service then switches to that role, which can reach no other person's
-schema. Its own login can read no table.
+The script lets the service call five functions in `t2s_shared`, and no job's login can call any:
+
+| Function | Does |
+|---|---|
+| `make_owner(owner)` | makes one person's role, `t2s_<32 hex digits>`, their schema, and `<owner>_rows`, the role their jobs work as |
+| `open_job(job, owner, verifier, until)` | makes one job's login, `t2s_job_<32 hex digits>`; asking again changes neither its password nor its end |
+| `shut_job(job)` | ends its sessions and takes away its password and rights |
+| `drop_job(job)` | frees what its sessions still held and drops it, in a transaction of its own after `shut_job` |
+| `drop_owner(owner)` | ends the person's jobs, then removes everything they have here; it fails when another job holds it up, and can be called again. Nothing calls it yet |
+
+The service switches to a person's role, which can reach no other person's schema. Its own login can
+read no table. A job's login can switch to its owner's `_rows` role and to nothing else: it can't make
+a table, function or trigger, which the service would later run as somebody else.
+
+Any login can make large objects, and a job that makes tens of thousands leaves a login that can't be
+dropped in one transaction. It stays closed, with no rights, and each new job tries again and logs a
+warning with the job's id. This script then stops and names the objects. Run this until it says 0, as
+the user above:
+
+```sql
+SET ROLE cloudsqlsuperuser; SET ROLE t2s_maker;
+SELECT count(lo_unlink(oid)) FROM (SELECT oid FROM pg_largeobject_metadata LIMIT 1000);
+```

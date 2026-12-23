@@ -13,6 +13,7 @@ output "deploy" {
     # The connection name, for the proxy beside the service and the updates job.
     database_instance = "${var.project_id}:${var.region}:${var.cloud_sql_instance}"
     updates_job       = google_cloud_run_v2_job.updates.name
+    job_keys_secret   = google_secret_manager_secret.job_keys.secret_id
   }
 }
 
