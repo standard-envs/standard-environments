@@ -1,4 +1,4 @@
-"""Loading the shared package turns Harbor's usage reports off for the process."""
+"""Loading the shared package sets Harbor's usage-report switch for the process."""
 
 from __future__ import annotations
 

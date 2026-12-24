@@ -8,5 +8,5 @@ def harbor_telemetry_env() -> dict[str, str]:
     return {"HARBOR_TELEMETRY": os.environ.get("HARBOR_TELEMETRY") or "0"}
 
 
-# Applied in the package our processes load, so every Harbor they start inherits it.
+# Applied in the package our processes load, so a child that inherits their env has it.
 os.environ.update(harbor_telemetry_env())
