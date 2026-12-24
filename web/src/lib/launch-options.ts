@@ -186,7 +186,7 @@ export function pickedCatalogModel(
   return own ?? find(agent.gatewayModels?.models);
 }
 
-/** A refusal's words for a required option left unset; the team planner reads them back for a level. */
+/** A refusal's words for an unset required option; the team planner matches them to spot a missing level. */
 export function unsetOptionWords(name: string): string {
   return `needs a ${name.replaceAll("_", " ")}`;
 }
