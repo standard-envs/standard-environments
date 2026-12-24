@@ -348,7 +348,10 @@ for a reply the user stopped part-way. The first reply of a session has no total
 there the message Codex adds for the stop shows it, if the read has it. Anything else
 stays without usage, and the session then has no cost. The uploader keeps the turn's
 model and the total with the byte position (`SessionPiece.carried`), so a read from the
-middle of a log gives the same steps as one read of it all.
+middle of a log gives the same steps as one read of it all. The session record takes the
+turn's model at the newest prompt or reply that a read makes, and a system step does not
+count. Codex writes the next turn's `turn_context`, and the text a session-start hook
+adds, before that turn's prompt, so neither renames the run that a `done` cut ends.
 Usage that belongs to no step, such as a compaction's, counts in the session's total. With
 no step left to send, it goes in a batch with no steps.
 Usage without an input or output count is left out rather than read as zero.
