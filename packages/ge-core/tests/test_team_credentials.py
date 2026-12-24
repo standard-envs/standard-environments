@@ -382,7 +382,7 @@ def test_effort_must_match_catalog_and_cli(effort):
         ("codex", "sol-low", "high", "high"),
         ("pi", "sol", "bogus", None),
         ("opencode", "sol", "high", "high"),
-        ("kimi-cli", "sol", "high", None),
+        ("qwen-coder", "sol", "high", None),
         ("codex", "sol-{reasoning}", "xhigh", "xhigh"),
         ("pi", "sol-{reasoning}", "bogus", None),
     ],
