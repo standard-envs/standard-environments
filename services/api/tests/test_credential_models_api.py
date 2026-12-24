@@ -284,3 +284,106 @@ def test_a_provider_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> None:
     )
 
     assert listed == "listing for vault:new-key"
+
+
+class _HeldReads:
+    """The database under many list requests: notes whose key is read, in order, and
+    answers each read only when told to."""
+
+    def __init__(self) -> None:
+        """Start with no key read."""
+        self.asked: list[str] = []
+        self._held: list[asyncio.Event] = []
+
+    def request(self, user_id: str) -> asyncio.Task[Any]:
+        """One person's own request for one key's list, on its own session."""
+        from types import SimpleNamespace
+
+        from ge_api.routers import settings
+        from ge_core.models.credential import CredentialKind, CredentialProvider
+
+        async def get(_model: Any, credential_id: Any) -> Any:
+            """The request's first database read, held until `answer`."""
+            self.asked.append(user_id)
+            held = asyncio.Event()
+            self._held.append(held)
+            await held.wait()
+            return SimpleNamespace(
+                credential_id=credential_id,
+                user_id=user_id,
+                provider=CredentialProvider.GOOGLE,
+                kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            )
+
+        return asyncio.create_task(
+            settings.get_credential_models(
+                SimpleNamespace(user_id=user_id),  # type: ignore[arg-type]
+                SimpleNamespace(get=get),  # type: ignore[arg-type]
+                ModelCatalogService({}, MODEL_PROVIDERS),
+                uuid4(),
+            )
+        )
+
+    async def settle(self) -> None:
+        """Let every request run until it waits for a slot or for its read."""
+        for _ in range(50):
+            await asyncio.sleep(0)
+
+    async def answer(self) -> None:
+        """Answer the oldest held read and let the requests run on."""
+        self._held.pop(0).set()
+        await self.settle()
+
+    async def finish(self, requests: list[asyncio.Task[Any]]) -> None:
+        """Answer every read until each request has its list."""
+        while self._held:
+            await self.answer()
+        await asyncio.gather(*requests)
+
+
+@pytest.fixture
+def held_reads(monkeypatch: pytest.MonkeyPatch) -> _HeldReads:
+    """Held reads behind the route's own slots, free and new to this test's loop."""
+    from ge_api.routers import settings
+
+    size = settings._LISTING_PROCESS_SLOTS._value
+    monkeypatch.setattr(settings, "_LISTING_PROCESS_SLOTS", asyncio.Semaphore(size))
+    monkeypatch.setattr(settings, "_LISTING_TENANT_SLOTS", {})
+    return _HeldReads()
+
+
+def test_four_of_one_persons_lists_are_read_at_once(held_reads: _HeldReads) -> None:
+    """STA-1545: a form with 13 saved keys waited for them one after another; the
+    lists still waiting for a slot have made no database read."""
+
+    async def scenario() -> None:
+        """Thirteen lists of one person, the first four held at their first read."""
+        requests = [held_reads.request("one") for _ in range(13)]
+        await held_reads.settle()
+        assert len(held_reads.asked) == 4
+        await held_reads.answer()
+        assert len(held_reads.asked) == 5
+        await held_reads.finish(requests)
+        assert len(held_reads.asked) == 13
+
+    asyncio.run(scenario())
+
+
+def test_a_second_persons_list_goes_before_the_firsts_fifth(
+    held_reads: _HeldReads,
+) -> None:
+    """A person's later lists wait at their own slot, not in the process's queue, so
+    another person waits for one of them and not for all."""
+
+    async def scenario() -> None:
+        """Thirteen lists of one person, then one of another."""
+        requests = [held_reads.request("one") for _ in range(13)]
+        await held_reads.settle()
+        requests.append(held_reads.request("two"))
+        await held_reads.settle()
+        while "two" not in held_reads.asked:
+            await held_reads.answer()
+        assert held_reads.asked.count("one") <= 4
+        await held_reads.finish(requests)
+
+    asyncio.run(scenario())
