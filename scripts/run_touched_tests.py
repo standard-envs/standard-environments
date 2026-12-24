@@ -140,6 +140,7 @@ HARBOR_READERS = (
 GUIDE_READERS = (
     "services/api/tests/test_call_models_guide.py",
     "services/api/tests/test_docs_seed_content.py",
+    "services/api/tests/test_docs_seed_workflow_setup.py",
     "services/api/tests/test_owner_keys_copy.py",
 )
 GUIDE_FILES = (

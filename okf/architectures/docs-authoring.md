@@ -361,6 +361,13 @@ start can redeliver a queued run. A conflicting start names the unfinished run
 (`dataset-loading-pipeline.md`). It also says a cancel that cannot read how the stopped workflow ended returns 503
 `cancellation_dispatch_failed` and can be retried, and that publication for a finished run is refused with
 `publication_run_finished`. Its Compute usage amounts paragraph (`settings-admin-compute-usage-amounts-p`) describes the displayed cost and actual charge fields and missing values. STA-701 removes the pricing derivation from the guide. STA-844 adds the monthly spend email to the operator section, including the default amount, exclusions and where to inspect the charges. The Organizations guide’s Charges section describes My charges, the shared owner scope, month, person and feature filters, 50-run pages, and the three run states.
+The Set up a workflow guide (`workflow-setup`, a child of Evaluations, STA-1383) takes a new workflow from nothing to
+its run-ended event: what it needs, the names, when a run is over, the request for a team with a lead, for one agent
+and for a caller's own code over HTTP, the answer and the refusal codes, common mistakes and what refinement works
+from. It points at the CLI reference's team section and at Evaluations instead of repeating them. Where agents send
+through `se`, no block on it both starts an agent and sends the event: the reader checks the run in between.
+`test_docs_seed_workflow_setup.py` runs each code block with stand-ins for `curl`, `date` and the agent CLIs, reads what
+they were sent the way the routes do and holds the code table to `RefusalCode`.
 `test_docs_seed_guides.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
 `Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of
