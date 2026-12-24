@@ -67,7 +67,8 @@ an operator-level friend must not be able to spend them.
 1. **Sign-in is WorkOS AuthKit, invite-only.** Email one-time code, Google and
    GitHub are enabled on the WorkOS hosted page and sign-up is off, so only an
    invitation creates an account. GE's `/auth/sign-in` is a plain page that says
-   so and continues to `/auth/start`, the PKCE handoff. GE still owns every role.
+   so and continues to `/auth/start`, the PKCE handoff, in a build that signs people in
+   (this repository has neither since STA-1061 slice 1.13). GE still owns every role.
    When GE records a WorkOS session revocation, requests using that session are refused.
    See [WorkOS identity lifecycle](../runbooks/workos-identity-lifecycle.md#session-revocation).
 2. **A `dev` role has the owner's admin reach but cannot spend the owner's keys.**

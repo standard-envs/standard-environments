@@ -619,8 +619,9 @@ nothing. No log-based metric is added, because those bill per data point.
   and calls no API and no database. An API page-view route cost a full identity resolve per
   navigation, about 14 queries (production `/sync/token` lines, 2026-11-05), on top of the
   2 to 7 API calls a page already makes. `user` is the WorkOS user id the web session holds
-  (`identities.subject`), or the dev bridge's user locally. A path with a query string or
-  fragment is refused (400), and so is a call with no session (401).
+  (`identities.subject`), in a build that signs people in, or the dev bridge's user
+  locally. A path with a query string or fragment is refused (400), and so is a call with
+  no session (401).
 - Six SQL charts sit in the "GE control plane" dashboard's `dashboard_charts` rows, as a
   `sql` row beside the metric-filter rows:
   - users online (distinct `user` per 5 minutes; an idle Zero tab refreshes `/sync/token`
@@ -694,7 +695,7 @@ line tags, the page and view shapes, and every fallback reason.
   `slow` is reported when a read's replica delivers nothing within `ZERO_WAIT_DEADLINE_MS` (3 s), at the moment the wait runs out and REST may answer, before REST's answer arrives; `useZeroPendingDeadline` reports it for the read primitives and the leaderboard hook (`zero-leaderboard-page.ts`) reports it for its pages.
 - Since 2026-12-01 (STA-130) Settings Profile, API keys and the Repositories list answer from the owner's own rows in Zero (`viewer.profile`, `apiKeys.own`, `repoSources.own`); a fallback names that read. The Repositories page's per-source manifest and import reads stay REST because they ask GitHub, and they are not fallbacks.
 - Both beacons go with `navigator.sendBeacon` to the web server's own `POST /api/usage/page-reads`
-  (`usage-viewer.ts` reads the session), which logs the line and calls no API and no database.
+  (`usage-viewer.ts` names the viewer), which logs the line and calls no API and no database.
   Since 2026-12-04 (STA-228-BEACON) a report the browser refuses to queue (`sendBeacon` returns false, or throws) is sent once more by a plain `fetch` to the same route, without `keepalive`: a keepalive request draws on the in-flight quota that made the browser refuse, so it would fail in that case too. A fallback sent while the page unloads can still be cut off and lost. A failed fallback logs a browser console warning and is not retried, and a report the browser queued is never repeated.
   A malformed beacon is refused (400) and an unsigned one is refused (401). They carry a path, a
   view and the WorkOS user id, never a query string, name or email, for the same 30 days.

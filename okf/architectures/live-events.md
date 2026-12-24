@@ -104,7 +104,6 @@ covers:
   - "services/api/src/ge_api/services/identity_sync.py"
   - "services/api/src/ge_api/services/workos_webhook.py"
   - "services/api/src/ge_api/routers/workos_webhook.py"
-  - "web/src/app/api/workos/webhook/route.ts"
   - "infra/main-vm/ge-release.sh"
   - "infra/main-vm/set-release.sh"
   - "infra/zero/ge-zero-release.sh"
@@ -966,8 +965,11 @@ local dev-header simulation still uses its effective fixture role. A revoked or 
 stream cannot regain subjects; it needs a new connection with fresh credentials.
 
 This uses the same credential and account policy as a fresh request. The API receives
-Authorization or development identity headers; the web bridge turns a browser's AuthKit
-session into an Authorization bearer before forwarding. API-key authentication may update
+Authorization or development identity headers; in a build that signs people in, the web
+bridge turns a browser's AuthKit session into an Authorization bearer before forwarding.
+Since STA-1061 slice 1.13 this repository's own bridge sends only the development
+identity, and the AuthKit stream expiry described below belongs to that other build.
+API-key authentication may update
 its usage timestamp once per five minutes. OIDC verifies JWT signature and expiry with
 cached JWKS (five-minute lifetime and bounded discovery), and normal account resolution may
 update signed email or recover missing WorkOS profile fields under its five-minute claim
@@ -1689,7 +1691,7 @@ authorization and durable evidence rules.
 - WorkOS identity sync no longer has a standalone schedule row or timer (the `identity-sync`
   compose service was deleted earlier and the `workos-identity` row was retired in STA-577).
   Signed `user.deleted`, `session.revoked`, `user.updated`, and `invitation.{created,accepted,resent,revoked}`
-  webhooks (`web/src/app/api/workos/webhook/route.ts` relays them to
+  webhooks (a build that signs people in relays them from its web's `/api/workos/webhook` to
   `services/api/src/ge_api/routers/workos_webhook.py`) act as hints that read authoritative
   WorkOS APIs (`IdentityLifecycle.drain`, `drain_revocations`, `WorkOSUsers.get`,
   `WorkOSInvitations.pending`). Missed deletion and revocation webhooks are recovered by

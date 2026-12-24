@@ -1,0 +1,112 @@
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:39.562953Z"
+  kind: reread
+  status: pass
+  method: "Read the sign-in item that names /auth/start against the web routes left in web/src/app. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/adrs/adr-0051-open-self-signup.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:41.340565Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against web/src/lib/auth-config.ts (openSignUpEnabled, signUpHref, signInHref, reauthHref). WorkOS dashboard settings were not checked. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:42.977206Z"
+  kind: reread
+  status: pass
+  method: "Read the registration paragraphs and the new web paragraph against web/src/proxy.ts, lib/auth-session.ts, lib/usage-viewer.ts, app/auth/actions.ts, the API bridge and blog/draft-access. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:44.757505Z"
+  kind: reread
+  status: pass
+  method: "Read the signed-out visitor paragraph against web/src/lib/auth-config.ts and the routes left in web/src/app. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:46.571552Z"
+  kind: reread
+  status: pass
+  method: "Read the page_view and page-load beacon bullets against web/src/lib/usage-viewer.ts and its two routes. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:48.310429Z"
+  kind: reread
+  status: pass
+  method: "Read the stream credential paragraph, the AuthKit stream expiry paragraph and the WorkOS webhook bullet against the API bridge route. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:49.916619Z"
+  kind: reread
+  status: pass
+  method: "Read row TM-31 and the WorkOS webhook bullet against web/src/proxy.ts, the API bridge and the routes left in web/src/app. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:51.566863Z"
+  kind: reread
+  status: pass
+  method: "Read the dev-header authentication section against web/src/proxy.ts and web/src/lib/auth-session.ts. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:53.205325Z"
+  kind: reread
+  status: pass
+  method: "Read the opening paragraphs and the AuthKit transport regression paragraph against web/src/proxy.ts and the web tests left. The setup helper was not run. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:54.842144Z"
+  kind: reread
+  status: pass
+  method: "Read the opening paragraphs, the frontend test commands, the draft posts paragraph and the four webhook route paragraphs against web/src/proxy.ts, lib/proxy-matcher.ts, the API bridge, blog/draft-access and the tests named. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:56.945958Z"
+  kind: reread
+  status: pass
+  method: "Read the reauthentication paragraph and the webhook delivery paragraph against the routes left in web/src/app. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:58.659243Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for .env.local.example: each lists it as a source, and main-vm.md names it once more, in the settings row rule. The one added comment line in that file changes neither. The rest was not read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:46:58.659243Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for .env.local.example: each lists it as a source, and main-vm.md names it once more, in the settings row rule. The one added comment line in that file changes neither. The rest was not read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:47:00.395554Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for gcp-control-plane.md, page_view, usage-viewer and beacon: each only lists gcp-control-plane.md as a source or related note, and neither describes the page-view line whose wording changed. The rest was not read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:47:00.395554Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for gcp-control-plane.md, page_view, usage-viewer and beacon: each only lists gcp-control-plane.md as a source or related note, and neither describes the page-view line whose wording changed. The rest was not read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:47:16.494306Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the image and video upload paragraphs, the only ones that describe the API bridge, against the bridge route and the upload limits in web/src/lib/api-transport.ts, which this change leaves alone: images keep their request limit and videos have none. The live-events.md passages that changed are about sign-in. The rest was not read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."

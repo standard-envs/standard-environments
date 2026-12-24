@@ -2,13 +2,11 @@
 type: adr
 title: "ADR-0051: Open Self Sign-Up"
 description: "Open WorkOS Production sign-up with contributor defaults and own credentials."
-resource: "web/src/app/auth/sign-in/page.tsx"
+resource: "web/src/lib/auth-config.ts"
 tags: [adr, identity, workos, security]
 timestamp: "2026-12-15"
 status: stable
 sources:
-  - "web/src/app/auth/sign-in/page.tsx"
-  - "web/src/app/auth/start/route.ts"
   - "web/src/lib/auth-config.ts"
   - "services/api/src/ge_api/services/identity.py"
   - "services/api/src/ge_api/services/owner_key_spend.py"
@@ -59,6 +57,10 @@ Continue invitation-only access: rejected for the Production launch. A waitlist
 was also rejected. WorkOS Staging retains invitations for local development.
 
 ## Consequences
+
+Since STA-1061 slice 1.13 the sign-in pages are in the build that signs people in, not in
+this repository, which keeps the `GE_WEB_OPEN_SIGN_UP` switch and the sign-in links in
+`web/src/lib/auth-config.ts`.
 
 The app reads `GE_WEB_OPEN_SIGN_UP` (defaulting to `false` until cutover). When
 `GE_WEB_OPEN_SIGN_UP=true`, `/auth/sign-in` shows a Create account link,

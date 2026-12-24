@@ -68,7 +68,9 @@ Pick one of the three blocks in [.env.local.example](.env.local.example):
   stays on Cloud SQL ([ADR-0011](okf/adrs/adr-0011-main-vm-hosting.md)).
 - **Developer mode** (invited contributors): your own WorkOS sign-in against the
   shared Cloud SQL database, GCS bucket and KMS vault, through a developer identity
-  the owner provisions. The rest of this section sets it up.
+  the owner provisions. It needs a build that signs people in: the web app in this
+  repository has no sign-in pages and answers 503 in this mode. With this repository
+  alone, use Isolated mode. The rest of this section sets Developer mode up.
 - **Shared mode** (the owner): the Cloud SQL instance, the GCS bucket and the KMS
   vault under a deployment name of your own, opened in-process
   (`services/api/src/ge_api/db/cloud_sql.py`) with your
@@ -197,6 +199,9 @@ Keep the shared fingerprint salt consistent too: the current deployment leaves
 salt when writing to the shared database.
 
 ## 4. Configure local WorkOS sign-in
+
+Skip this section in Isolated mode. It needs a build that signs people in, because the
+web app in this repository has no sign-in pages.
 
 Use the same WorkOS staging client as the hosted app, so signing in as yourself
 resolves to the same GE account in the shared database. WorkOS staging permits

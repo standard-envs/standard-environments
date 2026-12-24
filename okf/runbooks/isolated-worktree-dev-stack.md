@@ -74,7 +74,9 @@ credentials outside the temporary data directory. Keep the test's temporary
 ## Authentication mode
 
 Dev-header authentication requires an explicit `GE_ENVIRONMENT_NAME=local`.
-Keep it in the copied `.env` block or supply it to direct launch commands. With
+Keep it in the copied `.env` block or supply it to direct launch commands. This
+repository's web serves only that identity and answers 503 under `oidc` (STA-1061 slice
+1.13); the rest of this section is for a build that signs people in. With
 `GE_IDENTITY__BACKEND=oidc`, `next.config.ts` embeds the auth mode at build time
 and browser clients use the authenticated `/api/ge` bridge. Rebuild after changing
 the mode; a browser dev-identity switch cannot select a WorkOS account. Follow the

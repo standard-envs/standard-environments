@@ -76,7 +76,6 @@ covers:
 sources:
   - resource: "scripts/setup_local_workos.py"
   - resource: "packages/ge-core/tests/test_setup_local_workos_script.py"
-  - resource: "web/src/lib/workos-public-client.test.ts"
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "services/api/src/ge_api/cli.py"
@@ -86,14 +85,11 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - resource: "services/api/src/ge_api/routers/identity.py"
   - resource: "web/src/lib/auth-session.ts"
-  - resource: "web/src/app/auth/unverified/route.ts"
-  - resource: "web/src/app/auth/signed-out/page.tsx"
   - resource: "web/src/app/(app)/layout.tsx"
   - resource: "web/src/lib/viewer-cache.tsx"
   - resource: "web/src/proxy.ts"
   - resource: "web/src/lib/app-path.ts"
   - resource: "web/src/app/page.tsx"
-  - resource: "web/src/app/auth/callback/route.ts"
   - resource: "web/src/components/app-shell.tsx"
   - resource: "web/src/lib/auth-config.ts"
   - resource: "web/src/lib/api-transport.ts"
@@ -108,7 +104,6 @@ sources:
   - resource: "services/api/src/ge_api/services/blog_reviews.py"
   - resource: "services/api/src/ge_api/services/blog_comments.py"
   - resource: "web/src/app/api/blog/[...path]/route.ts"
-  - resource: "web/src/app/api/workos/webhook/route.ts"
   - resource: "web/src/lib/request-limits.ts"
   - resource: "services/api/src/ge_api/routers/workos_webhook.py"
 related:
@@ -122,15 +117,26 @@ supersedes: []
 
 ## Scope and current evidence
 
+Since STA-1061 slice 1.13 this repository's own web signs nobody in. It has no
+`/auth/*` pages, reads no AuthKit session and relays no WorkOS webhook. It serves only
+the local development identity. With `GE_IDENTITY__BACKEND=oidc` its proxy, API bridge
+and `/blog/draft-access` answer 503, the app layout fails, and the message says to set
+`GE_IDENTITY__BACKEND=dev_header` (`SIGN_IN_UNAVAILABLE` in `web/src/lib/auth-config.ts`);
+none of them falls back to the development user. A build that signs people in, such as
+the production build, supplies those pages and the relay and replaces `web/src/proxy.ts`,
+`lib/auth-session.ts`, `lib/usage-viewer.ts`, the sign-out action, the bridge and the
+draft route. Everything below about the web in OIDC mode describes that build. The API and
+worker in this repository still verify WorkOS tokens as described.
+
 GE's hosted development app uses invite-only WorkOS sign-in until the Production
 cutover in [ADR-0051](../adrs/adr-0051-open-self-signup.md). The existing
 application is in WorkOS staging. On 2026-10-01 its dashboard was updated to
 allow localhost callback and sign-out URLs on ports 3000 and 3028, preserving
 the hosted defaults and initiate-login URL. New-developer local
 setup uses the same client and shared database so identity mappings remain the
-same. Local contributor sign-in uses the installed AuthKit PKCE flow without
-a WorkOS administration API key; the owner retains invitation and administration
-authority. Follow [Contributing](../../CONTRIBUTING.md#4-configure-local-workos-sign-in).
+same. In a build that signs people in, local contributor sign-in uses the installed
+AuthKit PKCE flow without a WorkOS administration API key; the owner retains invitation
+and administration authority. Follow [Contributing](../../CONTRIBUTING.md#4-configure-local-workos-sign-in).
 
 Live acceptance used the owner's staging/local worktree. On 2026-10-01 at
 localhost:3028, it resolved the existing shared GE
@@ -353,15 +359,16 @@ Run the retained frontend authentication checks from the repository root:
 (cd web && pnpm exec vitest run \
   src/lib/auth-config.test.ts src/lib/auth-session.test.ts \
   src/lib/api-transport.test.ts src/lib/verified-identity.test.tsx \
-  src/proxy.test.ts 'src/app/api/ge/[...path]/route.test.ts' \
-  src/app/auth/routes.test.ts src/app/auth/signed-out/page.test.tsx)
+  src/lib/usage-viewer.test.ts src/proxy.test.ts \
+  'src/app/api/ge/[...path]/route.test.ts' src/app/blog/draft-access/route.test.ts)
 ```
 
-These tests cover configured redirects, request-derived return paths, header stripping,
-origin checks, streaming, oversized requests, non-disclosing callback errors,
-unauthenticated API denial and verified identity ignoring localStorage. AuthKit is
-mocked at the SDK boundary. They do not prove actual PKCE/cookie issuance, forged-cookie
-decoding, session refresh, or Next's assembled middleware/render/navigation behavior.
+These tests cover safe return paths, header stripping, origin checks, streaming, oversized
+requests, verified identity ignoring localStorage, the development identity and the OIDC
+refusal. The callback, session bridge and sign-in page tests live with the build that signs
+people in, which mocks AuthKit at the SDK boundary. None of them proves actual PKCE/cookie
+issuance, forged-cookie decoding, session refresh, or Next's assembled
+middleware/render/navigation behavior.
 The retired browser suites provide no current release evidence.
 
 Before enabling an invited test user, exercise the configured OIDC deployment manually:
@@ -578,7 +585,7 @@ Links are checked on save. GitHub is stored as a username, LinkedIn must be an `
 
 The public site's draft posts are visible to the admin and dev roles only, and to nobody signed out. That rule lives in `services/api/src/ge_api/services/blog_drafts.py` (`DRAFT_ROLES`). `POST /blog/draft-access` answers a signed-in admin or dev with a twelve-hour HS256 token (audience `ge-blog-drafts`, claims `sub`, `iat`, `exp`, `jti` only, no role or credential), signed with `GE_API_BLOG_DRAFT_SIGNING_SECRET`. It answers 403 for other roles and 503 when the secret is unset or shorter than 32 bytes. It is on the read-POST list, so it needs no saved profile.
 
-The web route `/blog/draft-access` (`web/src/app/blog/draft-access/route.ts`) sits behind the AuthKit proxy like any page. Signed out, it sends the browser to `/auth/start` and back. Signed in, it mints that POST itself, with the app's own Origin so the bridge's origin check passes. It then redirects to `GE_PUBLIC_SITE_ORIGIN/blog/drafts/_access` with a return path that must start with `/blog/drafts/`, and the token after the `#`, where no server or edge log records it; the Worker's page there posts the token back to itself to set the cookie. Under `dev_header` it asks as the role switcher's user and answers loopback callers only, as the API bridge does. The public-site Worker checks the token and keeps it as a cookie; `landing/README.md` ("Drafts") and the main-VM runbook describe that side.
+The web route `/blog/draft-access` (`web/src/app/blog/draft-access/route.ts`) sits behind the proxy like any page. In a build that signs people in, it sends a signed-out browser to `/auth/start` and back. Signed in, it mints that POST itself, with the app's own Origin so the bridge's origin check passes. It then redirects to `GE_PUBLIC_SITE_ORIGIN/blog/drafts/_access` with a return path that must start with `/blog/drafts/`, and the token after the `#`, where no server or edge log records it; the Worker's page there posts the token back to itself to set the cookie. Under `dev_header` it asks as the role switcher's user and answers loopback callers only, as the API bridge does. The public-site Worker checks the token and keeps it as a cookie; `landing/README.md` ("Drafts") and the main-VM runbook describe that side.
 
 ## Blog reviews and comments (2026-10-25)
 
@@ -601,15 +608,15 @@ Who may do what with draft reviews and public comments, and the code that enforc
 
 ## WorkOS webhook relay (2026-11-07)
 
-`/api/workos/webhook` (`web/src/app/api/workos/webhook/route.ts`) is left out of the AuthKit matcher in `web/src/proxy.ts` (the matcher test pins it), because WorkOS calls it with a signature and no session. It accepts POST only, refuses a body over the shared `MAX_BODY_BYTES` (256 KiB, `web/src/lib/request-limits.ts`) with 413 before the API sees any of it, and forwards the raw bytes and the `WorkOS-Signature` header, with no cookie or authorization, to the API's `/workos/webhook` (10 s deadline, redirects refused). It holds no secret, parses nothing and returns the API's status with an empty body, or 503 when the API is unreachable. The API verifies the signature, so a signed-in user's call through the bridge to that API route still needs WorkOS's signature to do anything. What the API does with a verified delivery is in [WorkOS identity lifecycle](workos-identity-lifecycle.md). `/api/slack/interactions` is left out the same way, for Slack's signed button presses (`okf/architectures/alert-triage.md`).
+This repository has no WorkOS webhook relay since STA-1061 slice 1.13, and its proxy matcher exempts no WorkOS path. In a build that signs people in, `/api/workos/webhook` is left out of that build's AuthKit matcher, because WorkOS calls it with a signature and no session. It accepts POST only, refuses a body over the shared `MAX_BODY_BYTES` (256 KiB, `web/src/lib/request-limits.ts`) with 413 before the API sees any of it, and forwards the raw bytes and the `WorkOS-Signature` header, with no cookie or authorization, to the API's `/workos/webhook` (10 s deadline, redirects refused). It holds no secret, parses nothing and returns the API's status with an empty body, or 503 when the API is unreachable. The API verifies the signature, so a signed-in user's call through the bridge to that API route still needs WorkOS's signature to do anything. What the API does with a verified delivery is in [WorkOS identity lifecycle](workos-identity-lifecycle.md). `/api/slack/interactions` is left out the same way, for Slack's signed button presses (`okf/architectures/alert-triage.md`).
 
 ## Review runners relay (2026-11-15)
 
-`/api/github/review-runners` (`web/src/app/api/github/review-runners/route.ts`) is the third route left out of the AuthKit matcher for a caller that signs its body and has no session (the matcher test pins it, and that only that exact path is exempt). It accepts POST only, refuses a body over `MAX_BODY_BYTES` with 413, and forwards the raw bytes with the `X-Hub-Signature-256` and `X-GitHub-Event` headers, and no cookie or authorization, to the API's `/github/review-runners` (10 s deadline, redirects refused). It holds no secret and returns the API's status with an empty body, or 503 when the API is unreachable. The API reads its settings from `GE_API_REVIEW_RUNNERS_*` (`settings.py`), where the key's one-line `\n` escapes are restored as the platform App's are. What a verified delivery does is in [review runners](../architectures/review-runners.md).
+`/api/github/review-runners` (`web/src/app/api/github/review-runners/route.ts`) is, like Slack's, a route left out of the proxy matcher for a caller that signs its body and has no session (the matcher test pins it, and that only that exact path is exempt). It accepts POST only, refuses a body over `MAX_BODY_BYTES` with 413, and forwards the raw bytes with the `X-Hub-Signature-256` and `X-GitHub-Event` headers, and no cookie or authorization, to the API's `/github/review-runners` (10 s deadline, redirects refused). It holds no secret and returns the API's status with an empty body, or 503 when the API is unreachable. The API reads its settings from `GE_API_REVIEW_RUNNERS_*` (`settings.py`), where the key's one-line `\n` escapes are restored as the platform App's are. What a verified delivery does is in [review runners](../architectures/review-runners.md).
 
 ## Stripe webhook relay (STA-937)
 
-This repository has no Stripe webhook relay since STA-1061 slice 1.1, and its AuthKit matcher exempts no Stripe path. A
+This repository has no Stripe webhook relay since STA-1061 slice 1.1, and its proxy matcher exempts no Stripe path. A
 build that takes Stripe's signed POST supplies the relay and names `api/stripe/webhook$` in its own matcher.
 [ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)
 
