@@ -25,3 +25,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because temporal-orchestration.md changed. Searched capacity-model.md for temporal-orchestration, housekeeping, reconcile, timing, usage, pass_timing and ROW_FIELDS: only the sources entry and lines on bill and model usage matched, none on the reconcile line. The note was not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/usage-closed-count"
+  at: "2026-12-24T02:27:14.647553Z"
+  kind: reread
+  status: pass
+  method: "Read the usage_closed sentence of the housekeeping line against record_close (its new inserted list), _close_job_attempts, close_job_attempts and close_usage_attempts. The rest of the note was not re-read."
+  details: "An attempt whose close row another writer wrote first is no longer counted, so the note's exception for a racing terminal ack is gone."

@@ -461,12 +461,26 @@ async def test_a_close_rolled_back_with_its_job_counts_nothing(
 ) -> None:
     """The second close fails, so the job's savepoint drops the first one too."""
     _job, session = _marked_job(2)
-    close = AsyncMock(side_effect=[True, RuntimeError("storage failed")])
-    monkeypatch.setattr("ge_worker.metering.record_close", close)
+    closes = iter([record_close, AsyncMock(side_effect=RuntimeError("storage failed"))])
+
+    async def second_fails(*args: Any, **kwargs: Any) -> bool:
+        """Close the first attempt for real, then fail."""
+        return await next(closes)(*args, **kwargs)
+
+    monkeypatch.setattr("ge_worker.metering.record_close", second_fails)
     with timed_row("reconcile_remote_lanes") as fields:
         await _sweeper(session).close_usage_attempts()
         assert " usage_closed=0 " in fields()
-    assert close.await_count == 2
+    assert len(session.closed_ids) == 1
+
+
+async def test_a_close_another_writer_made_first_is_not_counted() -> None:
+    """The sweep read both attempts as open, but one row is there when it inserts."""
+    job, session = _marked_job(2)
+    session.closed_ids.add(session.open_attempts_by_job[str(job.job_id)][0].attempt_id)
+    with timed_row("reconcile_remote_lanes") as fields:
+        await _sweeper(session).close_usage_attempts()
+        assert " usage_closed=1 " in fields()
 
 
 async def test_a_sweep_whose_commit_fails_counts_nothing() -> None:
