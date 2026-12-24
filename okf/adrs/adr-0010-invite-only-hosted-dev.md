@@ -63,11 +63,10 @@ an operator-level friend must not be able to spend them.
 
 ## Decision
 
-1. **Sign-in is WorkOS AuthKit, invite-only.** Email one-time code, Google and
-   GitHub are enabled on the WorkOS hosted page and sign-up is off, so only an
-   invitation creates an account. GE's `/auth/sign-in` is a plain page that says
-   so and continues to `/auth/start`, the PKCE handoff, in a build that signs people in
-   (this repository has neither since STA-1061 slice 1.13). GE still owns every role.
+1. **Sign-in is WorkOS AuthKit, and GE owns every role.** Who may create an account is now
+   [ADR-0051](adr-0051-open-self-signup.md)'s. The sign-in pages and the sign-in methods they
+   offer belong to a build that signs people in (this repository has none since STA-1061
+   slice 1.13), and so does the rest of this decision since 2026-12-24 (STA-1062).
    When GE records a WorkOS session revocation, requests using that session are refused.
    See [WorkOS identity lifecycle](../runbooks/workos-identity-lifecycle.md#session-revocation).
 2. **A `dev` role has the owner's admin reach but cannot spend the owner's keys.**
@@ -75,30 +74,15 @@ an operator-level friend must not be able to spend them.
    true for `admin` only. Launching or retrying a run on the owner's keys needs
    `is_owner`, except for local `dev_header` fixtures; local OIDC has no exemption
    (`services/owner_key_spend.py`, `may_spend_owner_keys`; renamed from
-   `platform_spend.py` and `may_spend_platform` in #1581). In a build with the People
-   page and routes (this repository has neither since STA-1061 slice 1.12), invitations need
-   `is_owner` (`deps.Owner`), and role changes (`PUT /admin/people/{user_id}/role`)
-   require `deps.FreshOwner` (OIDC `auth_time` within `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS`,
-   900 s default, else `403 reauthentication_required`).
-   Since 2026-12-12 (STA-830) an organization's owner may invite any email to it, in a build
-   with the invitation routes (this repository has none since STA-1061 slice 1.12). The 201
-   is the same whether or not the email has an account, and an email a member holds is a
-   409 "already a member". The platform owner's invitation also requests a WorkOS
-   sign-up if no account that can sign in has the email and no unexpired sign-up
-   invitation is on file. If WorkOS says the user already exists, the organization
-   invitation stands without a new sign-up. Nobody joins until they accept ([Billing organizations](../architectures/organizations.md)).
-   In a build with the page, People in Settings sends, resends and revokes WorkOS
-   invitations and moves accounts only between `contributor` and `dev`. People and
-   `users set-role`, which this repository keeps, lock
-   the account key and linked identities, take the board key lock, then reload
-   the account. People checks the role it reads under those locks. A successful
-   command reports that role as the previous one. Both refuse missing or inactive
-   accounts and accounts with a tombstoned identity.
-   Since 2026-10-07 People lists each account by its saved name ("Unnamed"
-   when it has none), its WorkOS email ("no
-   email" when none is stored, "no WorkOS account" when no identity maps to the
-   account) and its profile links, never by account id, and labels
-   the `admin` role "admin"; email and links reach only the account itself and the
+   `platform_spend.py` and `may_spend_platform` in #1581).
+   Inviting people and changing roles in Settings → People belong to a build with that page,
+   and so do their rules since 2026-12-24 (STA-1062); this repository has neither since
+   STA-1061 slice 1.12. It keeps what such routes depend on, `deps.Owner` and
+   `deps.FreshOwner`, and the operator's `users set-role`, which locks
+   the account key and linked identities, takes the board key lock, then reloads
+   the account, so the previous role it reports is the one it replaced. It refuses a missing
+   or inactive account and one with a tombstoned identity.
+   Email and profile links reach only the account itself and the
    admin ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
 3. **Visitors browse benchmarks without an account.** A request with no
    credential resolves to no principal (`deps.OptionalUser`); a bad credential is
@@ -147,7 +131,6 @@ in the KMS vault instead of the file vault on a snapshotted disk.
 
 ## Alternatives considered
 
-- **Open sign-up.** Rejected: the site is for invited friends.
 - **Cloud Run.** Rejected for cost: the worker and Temporal need always-on instances.
 - **A tunnel to beast.** Rejected so the site does not depend on one box.
 - **Granting `admin` to friends.** Rejected: `admin` would let them spend the

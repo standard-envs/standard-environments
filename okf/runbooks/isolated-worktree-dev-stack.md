@@ -84,8 +84,8 @@ for a build that signs people in. With
 `GE_IDENTITY__BACKEND=oidc`, `next.config.ts` embeds the auth mode at build time
 and browser clients use the authenticated `/api/ge` bridge. Rebuild after changing
 the mode; a browser dev-identity switch cannot select a WorkOS account. Follow the
-[WorkOS foundation runbook](workos-auth-foundation.md) with explicit web/API origins;
-the staging application has callbacks registered for web ports 3000 and 3028 only
+[WorkOS foundation runbook](workos-auth-foundation.md) with explicit web/API origins,
+and register the port's callback as that build's development guide says
 ([Contributing](../../CONTRIBUTING.md#4-configure-local-workos-sign-in)). Its route, return-path and proxy checks run in Vitest
 (Playwright was retired on 2026-09-10); a real
 WorkOS login and production run authorization remain separate release gates.

@@ -202,56 +202,17 @@ salt when writing to the shared database.
 Skip this section in Isolated mode. It needs a build that signs people in, because this
 repository has no sign-in pages and checks no sign-in token.
 
-Use the same WorkOS staging client as the hosted app, so signing in as yourself
-resolves to the same GE account in the shared database. WorkOS staging permits
-HTTP localhost callbacks. Production has different redirect requirements and
-separate users; see [WorkOS environments](https://workos.com/docs/authkit/environments).
+Set it up as that build's own development guide says; the owner gives you access to it with
+your invitation. Two things on this side matter:
 
-The existing staging application has these local URLs registered as of
-2026-10-01, with its hosted URLs retained as defaults:
+- Set `GE_IDENTITY__OIDC_ISSUER` to the client-specific value in the table above. The API base
+  URL `https://api.workos.com/` is not that issuer; a mismatch causes successful
+  callbacks to fail GE account verification.
+- `GE_IDENTITY__BACKEND` switches the checkout between identities. To go back to dev-header
+  identity, set `GE_IDENTITY__BACKEND=dev_header` in the root `.env` and in `web/.env.local`,
+  and restart the web dev server. Rebuild a production web build when the auth mode changes.
 
-- Standard setup: `http://localhost:3000/auth/callback` and `/auth/signed-out`
-- Separate validation stack: `http://localhost:3028/auth/callback` and `/auth/signed-out`
-
-For another port, ask the owner to register the exact callback and sign-out URLs.
-Keep the application's initiate-login URL at the hosted `/auth/start` so invitations
-continue through the hosted app.
-
-Local contributor login uses WorkOS's public-client PKCE flow. You need the
-staging client ID, which is public configuration, and a private cookie password;
-you do not need the shared WorkOS administration API key. Hosted invitation and
-identity administration stay with the owner. Never import that server key from
-the owner's or Beast's environment.
-
-Set the backend issuer to the client-specific value in the table above. The API base
-URL `https://api.workos.com/` is not that issuer; a mismatch causes successful
-callbacks to fail GE account verification.
-
-After filling the root backend configuration, write `web/.env.local` and restrict it
-with `chmod 600 web/.env.local`:
-
-```dotenv
-GE_ENVIRONMENT_NAME=local
-GE_IDENTITY__BACKEND=oidc
-GE_WEB_ORIGIN=http://localhost:3000
-GE_API_INTERNAL_URL=http://127.0.0.1:8001
-WORKOS_CLIENT_ID=<same-client-as-GE_IDENTITY__WORKOS_CLIENT_ID>
-WORKOS_API_KEY=
-WORKOS_COOKIE_PASSWORD=<your-generated-secret-at-least-32-characters>
-WORKOS_COOKIE_MAX_AGE=28800
-NEXT_PUBLIC_WORKOS_REDIRECT_URI=http://localhost:3000/auth/callback
-```
-
-Make the cookie password with `openssl rand -hex 32`. Next.js expands `$` references in
-env files, so a password with dollar signs, quotes or backslashes can reach it changed.
-`WORKOS_COOKIE_MAX_AGE=28800` is eight hours; AuthKit keeps the cookie 400 days when it
-is unset. WorkOS session policy is managed separately by the owner. Restart the
-web dev server after changing auth settings. Rebuild a production web build when
-the auth mode changes.
-Use `localhost` consistently for the browser, callback and sign-out URLs.
-These settings switch the checkout from dev-header identity to WorkOS; to go back, set
-`GE_IDENTITY__BACKEND=dev_header` in both files. The owner's existing dev-header setup
-is not the new-developer login workflow.
+The owner's existing dev-header setup is not the new-developer login workflow.
 
 ## 5. Start and verify the stack
 
