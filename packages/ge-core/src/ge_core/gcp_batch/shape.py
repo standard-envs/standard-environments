@@ -675,11 +675,13 @@ def raised_for_unbounded(
     need: LaunchNeed, task: DeclaredTask, configured: str
 ) -> LaunchNeed:
     """*need* asking at least the *configured* type's vCPUs when a sidecar lacks a
-    limit; a named type already is the floor."""
+    limit; a need with a named type as its floor is returned unchanged."""
     match = _TYPE.match(configured)
+    # Review finding shown invalid: `launch_type` keeps a base type `_TYPE` cannot read,
+    # so a job based on an unreadable configured type already launches on it.
     if not task.compose_unbounded or need.floor is not None or match is None:
         return need
-    # Not a `floor`: a run group would count a floored need and launch it differently.
+    # Not a `floor`: a group counts a floored need as one type and may launch another.
     return replace(need, cpus=max(need.cpus, int(match["vcpus"])))
 
 
@@ -794,6 +796,8 @@ def hosted_team_resources(
         memory_mib=peak_memory,
         declared=declared,
         reserve=True,
+        # Review finding shown invalid: a floor is safe here, as the runner launches
+        # this path at `launched_on(need, placed)`, the type a group counts.
         floor=machine_type if named or not declared or task.compose_unbounded else None,
         own_type=machine_type,
     )

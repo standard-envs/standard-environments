@@ -253,11 +253,11 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    other than `main` that lacks a readable CPU or memory limit also sets
    `DeclaredTask.compose_unbounded`, and when the launch named no type, `shape.raised_for_unbounded`
    raises the agent need's vCPUs to those of the configured type (`GcpBatchSettings.machine_type`, not a
-   run group's placed type), so the agent VM never has fewer vCPUs than the default machine's. Memory is
-   not raised: under a highmem default, a job sized on a standard type can get less memory than the
-   default. It is not a count either: where `main` already asks as many vCPUs, that service shares
-   `main`'s machine. It sets no `LaunchNeed.floor`, under which a run group counted one type and the
-   runner launched another. The team preview (`team_plans._agent_machine`) applies the same. `team-agent`
+   run group's placed type), so the agent VM never has fewer vCPUs than the default machine's. Only
+   vCPUs are asked for, so under a highmem default a job sized on a standard type can get less memory
+   than the default. The missing limit itself is not counted: where the need already asks that many
+   vCPUs, the unlimited service gets no extra room. It sets no `LaunchNeed.floor`, because a run group
+   counts a floored need as one type and the runner may launch another. The team preview (`team_plans._agent_machine`) applies the same. `team-agent`
    does not: its pinned environment refuses a task that has `environment/docker-compose.yaml`.
    A limit that cannot be read (a variable Harbor
    fills, as `cpus: ${CPUS}` in sop-bench; zero; a number too large to convert) is skipped with a warning

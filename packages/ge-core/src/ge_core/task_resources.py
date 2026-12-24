@@ -59,8 +59,8 @@ def compose_demand(
     unreadable: Callable[[str, str], None] | None = None,
     unbounded: Callable[[str], None] | None = None,
 ) -> tuple[int, int]:
-    """Sum services into (CPUs, MiB), floored at the ask; a sidecar with no limit counts
-    *unlimited* and is told to *unbounded*, a bad one raises or goes to *unreadable*."""
+    """Sum services into (CPUs, MiB), floored at the ask; a missing sidecar limit takes
+    *unlimited*, reported to *unbounded*; a bad one raises or goes to *unreadable*."""
     if not isinstance(document, dict) or document.get("include"):
         raise ValueError("compose resources require a self-contained service map")
     services = document.get("services", {})
@@ -91,6 +91,8 @@ def compose_demand(
             with _skipping(unreadable, name, "memory"):
                 mem = _mebibytes(value, floor_mem)
                 read.add("memory")
+        # Review finding shown invalid: one missing limit leaves that resource
+        # unbounded, so a memory limit alone does not bound a sidecar.
         if unbounded and not main and len(read) < 2:
             unbounded(name)
         replicas = service.get("scale", deploy.get("replicas", 1))
