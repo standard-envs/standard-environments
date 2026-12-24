@@ -27,6 +27,15 @@ RUN set -eux; \
     rm -rf /stage; \
     python -c "import ge_api.main, ge_worker.main, ge_orchestrator.main; print('control plane import ok')"
 
+# The private team-harness wheel turns team runs on (ADR-0095): listed for the batch VMs,
+# and installed because the worker's Harbor imports it here for a local Docker team
+# (review finding shown invalid: it is not unused). An unpaired build's team/ is empty.
+COPY team /team
+RUN set -eux; \
+    find /team -name '*.whl' -exec pip install --no-cache-dir --no-deps {} +; \
+    python -c "from pathlib import Path; from ge_core.runner_code import add_wheels; add_wheels(Path('/team'), Path('/opt/ge/runner-code'))"; \
+    rm -rf /team
+
 COPY --from=tailnet /ge-tailnet /usr/local/bin/ge-tailnet
 # Keep private CLI uploads on Docker's separate in-memory volume.
 ENV GE_CLI_PROXY_SPOOL=/dev/shm

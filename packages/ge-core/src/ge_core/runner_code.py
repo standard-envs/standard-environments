@@ -114,6 +114,18 @@ def execution_members(root: Path) -> tuple[str, ...]:
     )
 
 
+def _wheels_in(directory: Path) -> tuple[CodeWheel, ...]:
+    """Every wheel file in *directory*, by name, with its digest."""
+    return tuple(
+        CodeWheel(
+            filename=path.name,
+            digest="sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+            path=path,
+        )
+        for path in sorted(directory.glob("*.whl"))
+    )
+
+
 def build_wheels(root: Path, out_dir: Path) -> tuple[CodeWheel, ...]:
     """ge-core plus the workspace members it depends on, built from `root`."""
     backend_wheels = os.environ.get("GE_RUNNER_BUILD_BACKENDS")
@@ -136,14 +148,7 @@ def build_wheels(root: Path, out_dir: Path) -> tuple[CodeWheel, ...]:
             cwd=root / project,
             check=True,
         )
-    return tuple(
-        CodeWheel(
-            filename=path.name,
-            digest="sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
-            path=path,
-        )
-        for path in sorted(out_dir.glob("*.whl"))
-    )
+    return _wheels_in(out_dir)
 
 
 #: Filename and digest of every wheel in a prebuilt directory.
@@ -183,6 +188,15 @@ def read_manifest(directory: Path) -> tuple[CodeWheel, ...]:
             )
         wheels.append(CodeWheel(filename=path.name, digest=actual, path=path))
     return tuple(wheels)
+
+
+def add_wheels(source: Path, directory: Path) -> None:
+    """Copy *source*'s wheels into a prebuilt *directory* and list them in its
+    manifest, so every VM installs them; the image build runs it."""
+    read_manifest(directory)  # Refuses a changed wheel before the list is rewritten.
+    for wheel in _wheels_in(source):
+        shutil.copy(wheel.path, directory)
+    write_manifest(_wheels_in(directory), directory)
 
 
 @lru_cache(maxsize=1)

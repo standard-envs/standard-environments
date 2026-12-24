@@ -1,0 +1,52 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/team-wheel-switch"
+  at: "2026-12-24T06:13:41.730728Z"
+  kind: reread
+  status: pass
+  method: "Read the paired-build paragraph (line 125) and 4. Release from the hosted SHA selection to the plugin-run sentence against scripts/build_hosted_image.py _stage_control_plane, _run_hosted_script, _stage_image and control_plane_context, images/control-plane/Dockerfile and ge_core/runner_code.py add_wheels. The rest of the note was not re-read."
+  details: "A paired control-plane build stages the private team-harness wheel, installs it and adds it to the runner wheel list."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/team-wheel-switch"
+  at: "2026-12-24T06:13:44.546610Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR; checked What turns it on against runner_code.py release_runs_teams, add_wheels and RunnerCode.env, runner_bootstrap.py install, run_group_lanes.py EXECUTION_LANES and _configured_lanes, and scripts/build_hosted_image.py _stage_control_plane. The other sections were not checked against the code."
+  details: "The wheel comes from a release built with the private repository, in control-plane, and every GCP Batch job's VM installs it."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/team-wheel-switch"
+  at: "2026-12-24T06:13:47.454202Z"
+  kind: reread
+  status: pass
+  method: "Read decision 8's table and the consequences; checked the job images and runner wheels row against scripts/build_hosted_image.py _stage_runtime, _stage_plugin_run and _stage_control_plane. The rest of the note was not re-read."
+  details: "The runner wheels row names its one exception, the team-harness wheel of ADR-0095."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-wheel-switch"
+  at: "2026-12-24T06:13:50.154948Z"
+  kind: reread
+  status: pass
+  method: "Read the per-job code passage (process_wheels, the bootstrap and the deployed image's manifest) against runner_code.py and runner_bootstrap.py. The rest of the note was not re-read."
+  details: "A paired control-plane build adds the team-harness wheel to the deployed image's wheels and manifest."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/team-wheel-switch"
+  at: "2026-12-24T06:13:52.874566Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for control-plane, build_hosted_image, runner-code and runner_code. Read the matches in place: adr-0012 line 241 (baked CLIs), harbor-fork-chain lines 76-92 and 198 (Harbor wheels and the runner contract), pre-push-reviews lines 1000-1020 (merge_check reads the Dockerfile's first import line, which did not move). nightly-database-dumps matches only its Terraform and SQL paths. The rest of each note was not read."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/team-wheel-switch"
+  at: "2026-12-24T06:13:52.874566Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for control-plane, build_hosted_image, runner-code and runner_code. Read the matches in place: adr-0012 line 241 (baked CLIs), harbor-fork-chain lines 76-92 and 198 (Harbor wheels and the runner contract), pre-push-reviews lines 1000-1020 (merge_check reads the Dockerfile's first import line, which did not move). nightly-database-dumps matches only its Terraform and SQL paths. The rest of each note was not read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/team-wheel-switch"
+  at: "2026-12-24T06:13:52.874566Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for control-plane, build_hosted_image, runner-code and runner_code. Read the matches in place: adr-0012 line 241 (baked CLIs), harbor-fork-chain lines 76-92 and 198 (Harbor wheels and the runner contract), pre-push-reviews lines 1000-1020 (merge_check reads the Dockerfile's first import line, which did not move). nightly-database-dumps matches only its Terraform and SQL paths. The rest of each note was not read."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/team-wheel-switch"
+  at: "2026-12-24T06:13:52.874566Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for control-plane, build_hosted_image, runner-code and runner_code. Read the matches in place: adr-0012 line 241 (baked CLIs), harbor-fork-chain lines 76-92 and 198 (Harbor wheels and the runner contract), pre-push-reviews lines 1000-1020 (merge_check reads the Dockerfile's first import line, which did not move). nightly-database-dumps matches only its Terraform and SQL paths. The rest of each note was not read."

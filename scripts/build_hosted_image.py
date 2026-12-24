@@ -3,9 +3,10 @@
 One row per image in `IMAGES`. `runtime` stages ge-core's execution wheels,
 Harbor wheels (from its pinned fork, as the batch runner does) and locked
 requirements; `control-plane` stages the API, worker and orchestrator wheels plus
-their locked requirements and app; `web` stages the Next app from `git archive`;
-`plugin-run` stages the pinned Node and Bun installers and builds on the same
-version's runtime image; `zero` stages the Zero replica service (the Zero VM pulls it).
+their locked requirements and app, and a paired build's team-harness wheel;
+`web` stages the Next app from `git archive`; `plugin-run` stages the pinned Node
+and Bun installers and builds on the same version's runtime image; `zero` stages
+the Zero replica service (the Zero VM pulls it).
 Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 
     uv run python scripts/build_hosted_image.py control-plane
@@ -216,6 +217,29 @@ def _hosted_script_env(hosted: HostedPair) -> dict[str, str]:
     )
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
+
+
+def _run_hosted_script(
+    hosted: HostedPair, script: str, out: Path, core_sha: str, *extra: str
+) -> None:
+    """Have the private checkout's *script* write into *out* for this exact pair, or
+    from its working tree when the build is a dirty one."""
+    subprocess.run(
+        [
+            sys.executable,
+            str(hosted.root / "scripts" / script),
+            str(out),
+            *extra,
+            "--core-dir",
+            str(REPO_ROOT),
+            "--core-sha",
+            core_sha,
+            *(["--live"] if hosted.allow_dirty else ["--private-commit", hosted.sha]),
+        ],
+        check=True,
+        cwd=hosted.root,
+        env=_hosted_script_env(hosted),
+    )
 
 
 def _archive_from(repo: Path, commit: str, context: Path, *paths: str) -> None:
@@ -452,6 +476,15 @@ def _stage_control_plane(
         _stage_app(context)
     else:
         _stage_app(context, source_commit=source_commit, hosted=hosted)
+    # The Dockerfile copies team/, so an unpaired build stages it empty. Review finding
+    # shown invalid: the private script's exit code says whether the wheel is there, and
+    # Code rule 14 adds no second check here.
+    team = context / "team"
+    team.mkdir()
+    if hosted is not None:
+        _run_hosted_script(
+            hosted, "stage_team_harness.py", team, _core_sha(source_commit)
+        )
     _stage_runner_contract(context)
     _stage_clis(context)
 
@@ -479,6 +512,19 @@ def _stage_clis(context: Path) -> None:
         "packages/ge-core/src/ge_core/pinned_clis.toml",
     )
     (context / "clis" / "baked_clis.toml").write_text(_baked_clis_toml())
+
+
+def _core_sha(source_commit: str | None) -> str:
+    """The public commit a paired build names to the private scripts."""
+    return (
+        source_commit
+        or subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    )
 
 
 def _stage_app(
@@ -516,36 +562,17 @@ def _stage_app(
         )
     else:
         _archive_from(hosted.root, hosted.sha, app, "ge_hosted")
-    core_sha = (
-        source_commit
-        or subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-    )
     # Review finding shown invalid: running this script unsandboxed adds no trust,
     # because private main's writers can all write public main, whose scripts run
     # here the same way, and this step's environment carries only the read-only
     # workflow token.
-    assemble_cmd = [
-        sys.executable,
-        str(hosted.root / "scripts" / "assemble_migrations.py"),
-        str(app),
+    _run_hosted_script(
+        hosted,
+        "assemble_migrations.py",
+        app,
+        _core_sha(source_commit),
         "--repo-root",
         str(hosted.root),
-        "--core-dir",
-        str(REPO_ROOT),
-        "--core-sha",
-        core_sha,
-        *(["--live"] if hosted.allow_dirty else ["--private-commit", hosted.sha]),
-    ]
-    subprocess.run(
-        assemble_cmd,
-        check=True,
-        cwd=hosted.root,
-        env=_hosted_script_env(hosted),
     )
 
 
@@ -598,23 +625,13 @@ def _run_assemble_web_zero(
     context: Path, source_commit: str, hosted: HostedPair
 ) -> None:
     """Invoke the private checkout's assemble_web_zero.py into *context*."""
-    cmd = [
-        sys.executable,
-        str(hosted.root / "scripts" / "assemble_web_zero.py"),
-        str(context),
+    _run_hosted_script(
+        hosted,
+        "assemble_web_zero.py",
+        context,
+        source_commit,
         "--profile",
         hosted.profile,
-        "--core-dir",
-        str(REPO_ROOT),
-        "--core-sha",
-        source_commit,
-        *(["--live"] if hosted.allow_dirty else ["--private-commit", hosted.sha]),
-    ]
-    subprocess.run(
-        cmd,
-        check=True,
-        cwd=hosted.root,
-        env=_hosted_script_env(hosted),
     )
 
 

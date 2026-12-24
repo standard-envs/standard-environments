@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
@@ -627,6 +628,49 @@ def test_the_runtime_image_points_the_worker_at_its_runner_code() -> None:
     assert "COPY runner-code" not in control
 
 
+@pytest.mark.parametrize("wheel", [None, "team_harness-1.0.0-py3-none-any.whl"])
+def test_the_control_plane_image_installs_and_lists_a_staged_team_wheel(
+    tmp_path: Path, wheel: str | None
+) -> None:
+    """The Dockerfile's own step runs here on scratch folders with a stand-in pip."""
+    from ge_core import runner_code
+
+    dockerfile = (
+        SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
+    ).read_text()
+    step = dockerfile.split("COPY team /team\nRUN ", 1)[1].split("\n\n", 1)[0]
+    # A temp folder may itself sit under a /team path, so each path is swapped once.
+    team, listed = tmp_path / "team" / "team", tmp_path / "team" / "runner-code"
+    for folder in (team, listed, tmp_path / "bin"):
+        folder.mkdir(parents=True)
+    runner_code.write_manifest([], listed)
+    if wheel is not None:
+        (team / wheel).write_bytes(b"team")
+    paths = {"/opt/ge/runner-code": str(listed), "/team": str(team)}
+    pip = tmp_path / "bin" / "pip"
+    pip.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/pip.log\n')
+    pip.chmod(0o755)
+
+    subprocess.run(
+        [
+            "/bin/sh",
+            "-c",
+            re.sub("/opt/ge/runner-code|/team", lambda m: paths[m[0]], step),
+        ],
+        check=True,
+        env={"PATH": f"{pip.parent}:{Path(sys.executable).parent}:/usr/bin:/bin"},
+    )
+
+    names = [w.filename for w in runner_code.read_manifest(listed)]
+    installed = (tmp_path / "pip.log").read_text() if wheel else ""
+    assert names == ([wheel] if wheel else [])
+    assert (tmp_path / "pip.log").exists() == (wheel is not None)
+    assert installed.split() == (
+        ["install", "--no-cache-dir", "--no-deps", str(team / wheel)] if wheel else []
+    )
+    assert not team.exists()
+
+
 def test_hosted_build_refuses_an_unknown_runner_contract(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1021,6 +1065,8 @@ def test_control_plane_stages_only_application_wheels(
     ]
     assert not list((tmp_path / "stage").glob("*.whl"))
     assert (tmp_path / "stage" / "requirements.txt").is_file()
+    # The Dockerfile copies team/, so an unpaired build has it too, with no wheel.
+    assert list((tmp_path / "team").iterdir()) == []
 
 
 def test_control_plane_runner_contract_is_metadata_without_wheels(

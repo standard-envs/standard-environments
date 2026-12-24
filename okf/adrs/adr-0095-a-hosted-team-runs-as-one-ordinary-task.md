@@ -54,9 +54,15 @@ old path. That code goes in a later change, once a paid run has passed.
 ## What turns it on
 
 A lane takes teams when the release carries a `team_harness-*` wheel
-(`release_runs_teams`). This repository never builds one, so its own releases and a
-checkout run no teams. The private build that adds the wheel turns teams on, for GCP Batch
-and local Docker alike. `gke` has no lane row, so it stays refused.
+(`release_runs_teams`). The package is private, so a checkout, or an image built from this
+repository alone, runs no teams. A release built together with the private repository adds
+the wheel to its `control-plane` image ([how](../runbooks/main-vm.md#4-release)).
+That turns teams on for every user, on GCP Batch and local Docker alike. `gke` has no lane
+row, so it stays refused.
+
+The worker sends every wheel its image lists with every GCP Batch job, so each job's VM
+installs the team package. Only a team's job imports it. The `runtime` and `plugin-run`
+images do not get it.
 
 ## What an agent runs with
 

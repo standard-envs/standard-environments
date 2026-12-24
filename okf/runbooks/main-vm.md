@@ -122,7 +122,7 @@ Deploy tries to build it again. Paired Deploy keeps the empty Zero reference.
 When Zero is enabled, an empty reference stops a forward release at the Zero
 step before the web ships. A paired release then needs a Build with a Zero digest.
 
-When `scripts/build_hosted_image.py` receives `--hosted-dir`, `--hosted-sha` and optional `--hosted-profile` (default `production`), the combined images (`control-plane`, `web`, `zero`) compose from that exact public+private commit pair while `runtime` and `plugin-run` ignore the hosted flags and stay byte-identical to standalone public builds. In paired mode, `control-plane` patches only the `if __name__ == "__main__":` tails of `ge_api.serve`, `ge_api.cli`, `ge_worker.main` and `ge_worker.billing_job` inside the staged wheels (keeping `main(...)` callable with no recursion and failing staging if any tail drifts), archives `ge_hosted/` at `--hosted-sha`, assembles both Alembic branches through the private checkout's `scripts/assemble_migrations.py`, passes `GE_HOSTED_PROFILE` into `images/control-plane/Dockerfile` (which registers `/app` via `ge_hosted_app.pth` and verifies `ge_hosted.{api,billing_job,cli,serve,worker}` imports at build time), and emits top-level `alembic_head` (sorted effective heads read from the assembled `HEAD` file, comma-joined), `private_commit`, `hosted_profile` and (in `--build-record` mode) `build_private_commit` on its JSON row; standalone public rows keep their existing shape. Paired `web` and `zero` stage through the private checkout's `scripts/assemble_web_zero.py`, always with `--core-sha` and then `--live` when `--allow-dirty` (`--live` stages both working trees, and public HEAD must equal `--core-sha`) or `--private-commit` otherwise, hashing the composed `web` context and normalized staged `zero` inputs respectively so a web-only hosted change leaves `zero`'s tag unchanged. Paired builds never take the public-only `commit_tag` reuse shortcut and verify `hosted_profile`, `build_private_commit` and `alembic_head` on `--build-record` reuse.
+When `scripts/build_hosted_image.py` receives `--hosted-dir`, `--hosted-sha` and optional `--hosted-profile` (default `production`), the combined images (`control-plane`, `web`, `zero`) compose from that exact public+private commit pair while `runtime` and `plugin-run` ignore the hosted flags and stay byte-identical to standalone public builds. In paired mode, `control-plane` patches only the `if __name__ == "__main__":` tails of `ge_api.serve`, `ge_api.cli`, `ge_worker.main` and `ge_worker.billing_job` inside the staged wheels (keeping `main(...)` callable with no recursion and failing staging if any tail drifts), archives `ge_hosted/` at `--hosted-sha`, assembles both Alembic branches through the private checkout's `scripts/assemble_migrations.py`, has its `scripts/stage_team_harness.py` put the team-harness wheel in the staged `team/` folder, passes `GE_HOSTED_PROFILE` into `images/control-plane/Dockerfile` (which registers `/app` via `ge_hosted_app.pth` and verifies `ge_hosted.{api,billing_job,cli,serve,worker}` imports at build time), and emits top-level `alembic_head` (sorted effective heads read from the assembled `HEAD` file, comma-joined), `private_commit`, `hosted_profile` and (in `--build-record` mode) `build_private_commit` on its JSON row; standalone public rows keep their existing shape. Paired `web` and `zero` stage through the private checkout's `scripts/assemble_web_zero.py`, always with `--core-sha` and then `--live` when `--allow-dirty` (`--live` stages both working trees, and public HEAD must equal `--core-sha`) or `--private-commit` otherwise, hashing the composed `web` context and normalized staged `zero` inputs respectively so a web-only hosted change leaves `zero`'s tag unchanged. Paired builds never take the public-only `commit_tag` reuse shortcut and verify `hosted_profile`, `build_private_commit` and `alembic_head` on `--build-record` reuse.
 
 The tag is trusted because only the project's owners and editors can write the `ge` registry, and each
 of them can already write `zero.json`, which picks Zero's image. A record of built digests in the
@@ -638,6 +638,14 @@ SHA and CI workflow run ID plus the Build run ID and attempt as `release_id`.
 When a pair is set, Build passes it to `scripts/build_hosted_image.py` for
 `control-plane`, `web` and `zero`. Runtime and plugin-run stay public.
 Without a pair every image builds from public HEAD.
+
+The control-plane Dockerfile installs the team-harness wheel that a paired build stages in
+`team/`, and adds it to `/opt/ge/runner-code/manifest.json`
+(`ge_core.runner_code.add_wheels`). That turns team runs on ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)).
+An unpaired build stages `team/` empty, and its image keeps the runtime's list. A paired
+`control-plane` build fails when the private commit has no `scripts/stage_team_harness.py`, or
+when that script fails.
+
 A paired Build adds the immutable sidecar digest to this record and fails
 if it cannot upload it. Without a pair, a failed upload does not fail Build.
 The production `main-vm-release` Deployment records which pair shipped.
@@ -656,7 +664,8 @@ Web hashes its archived files and build URL. Runtime hashes its staged execution
 Harbor wheels and locked requirements, including the ge-core extras named by
 `services/api`'s `ge-core` dependency so plugin-run keeps the harness packages
 control-plane supplied before the split; control-plane hashes its staged application files
-including the baked CLIs, runner contract and Python requirements, and takes its base
+including the baked CLIs, runner contract, Python requirements and a paired build's
+team-harness wheel, and takes its base
 from the same Build job's runtime digest. Pip verifies the artifact hashes exported from
 `uv.lock`. Build fetches Git history on Beast so it can check the recorded runner source
 is an ancestor and the contract matches. Plugin-run uses the runtime digest from the same

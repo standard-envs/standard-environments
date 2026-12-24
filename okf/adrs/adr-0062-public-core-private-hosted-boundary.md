@@ -267,7 +267,7 @@ running product or its data.
    | WorkOS identity and sessions | private; the identity port stays public | STA-1056 |
    | Hosted signup, invitations and organization administration | private; membership and ownership contracts stay public | STA-1057 |
    | Production infrastructure and capacity policy | public | STA-1058 |
-   | Job images and runner wheels | public, holding no private application code | STA-1059 |
+   | Job images and runner wheels | public, holding no private application code except the team-harness wheel, which a combined release's control plane adds to those every GCP Batch job installs ([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)) | STA-1059 |
    | Build, migration and deployment ownership | public; the private repository keeps only isolated candidate builds | STA-1060 |
    | Retired commercial code at the public tip | removed once its replacement is proven | STA-1061 |
    | Contributor docs and commercial operating details | split | STA-1062 |
