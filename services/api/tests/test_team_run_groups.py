@@ -19,6 +19,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import make_transient_to_detached
 from test_run_group_skill_overlay_visibility import _patch_calc_helpers, _Result
 
 from ge_api.db.tables import (
@@ -1563,6 +1564,36 @@ async def test_a_groups_jobs_are_ordinary_jobs_of_their_own_lineups(
         )
     ]
     assert len({row.lineup_digest for row in stored}) == 6
+
+
+async def test_a_group_reads_its_stored_jobs_without_the_database(
+    monkeypatch: pytest.MonkeyPatch, listed: Any
+) -> None:
+    """The group compares its jobs right after their insert, where a field `_team_job`
+    never set would be loaded lazily, which an async session refuses."""
+    from ge_core.harbor.continuation import TaskContinuation
+
+    prepared = _prepared()
+    task: Any = prepared.tasks[0].ran
+    monkeypatch.setattr(
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(return_value={"task.toml": TEAM}),
+    )
+    monkeypatch.setattr(team_submission, "require_judge_key", MagicMock())
+    jobs, _ = await team_submission.submit_team_jobs(
+        _keyed(monkeypatch),
+        _body(GRID, profile_credentials=KEYS).run,
+        prepared,
+        [team_submission.ChildSandbox("gcpbatch", {})],
+        {task.archive_digest: TaskContinuation(default=False)},
+        None,
+        AsyncMock(),
+    )
+    for job in jobs:
+        make_transient_to_detached(job)
+        snapshot = execution_snapshot(job, team=True)
+        assert (snapshot.gateway, snapshot.model_sampling) == (None, ())
 
 
 @pytest.mark.parametrize("stage", ["agent", "grader"])

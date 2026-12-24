@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/team-launch-500"
+  at: "2026-12-24T06:03:59.769356Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for gateway_route, _team_job, execution_snapshot and lazy; read ADR-0066 lines 60 to 72 and ADR-0082 lines 300 to 308. The rest of the notes was not read."
+  details: "_team_job now sets gateway_route to None, the value it had by default, so the group write no longer loads it lazily. No note states how that field is filled."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-launch-500"
+  at: "2026-12-24T06:03:59.769356Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for gateway_route, _team_job, execution_snapshot and lazy; read ADR-0066 lines 60 to 72 and ADR-0082 lines 300 to 308. The rest of the notes was not read."
+  details: "_team_job now sets gateway_route to None, the value it had by default, so the group write no longer loads it lazily. No note states how that field is filled."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/team-launch-500"
+  at: "2026-12-24T06:03:59.769356Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for gateway_route, _team_job, execution_snapshot and lazy; read ADR-0066 lines 60 to 72 and ADR-0082 lines 300 to 308. The rest of the notes was not read."
+  details: "_team_job now sets gateway_route to None, the value it had by default, so the group write no longer loads it lazily. No note states how that field is filled."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/team-launch-500"
+  at: "2026-12-24T06:03:59.769356Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for gateway_route, _team_job, execution_snapshot and lazy; read ADR-0066 lines 60 to 72 and ADR-0082 lines 300 to 308. The rest of the notes was not read."
+  details: "_team_job now sets gateway_route to None, the value it had by default, so the group write no longer loads it lazily. No note states how that field is filled."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-launch-500"
+  at: "2026-12-24T06:03:59.769356Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for gateway_route, _team_job, execution_snapshot and lazy; read ADR-0066 lines 60 to 72 and ADR-0082 lines 300 to 308. The rest of the notes was not read."
+  details: "_team_job now sets gateway_route to None, the value it had by default, so the group write no longer loads it lazily. No note states how that field is filled."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/team-launch-500"
+  at: "2026-12-24T06:03:59.769356Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for gateway_route, _team_job, execution_snapshot and lazy; read ADR-0066 lines 60 to 72 and ADR-0082 lines 300 to 308. The rest of the notes was not read."
+  details: "_team_job now sets gateway_route to None, the value it had by default, so the group write no longer loads it lazily. No note states how that field is filled."
