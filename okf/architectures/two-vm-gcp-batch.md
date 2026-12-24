@@ -564,6 +564,19 @@ its recorded exceptions all come from Harbor's exhausted-budget cause. It still 
 the phase, source, task and manifest bindings. Live ingest and CLI import require
 the verifier sidecars to have been checked before assigning zero when the verifier
 wrote no reward or grading failure (STA-345).
+
+Since Harbor 0.28 (pinned 2026-12-06), a one-step regrade copies the agent's error onto
+the grader's record once the verifier has finished. `batch_evidence._grader_raised`
+reads an error with the type and the recorded time of the agent record's own error as
+that copy. Any other error there is the grader's own, one with no recorded time included,
+and marks the trial `batch_grader_incomplete`. A copied error does not, so ingest keeps
+the grade when Harbor counts that error's reward, as for a timeout or a context or output
+limit, and fails the attempt when it does not, as for a non-zero exit or a rate limit.
+Such a failed attempt no longer shows the Grades panel's warning that its evidence
+validation failed. Retry grading reads its criteria files by the same rule. Before
+STA-1564 every copied error was read as the grader's, and a graded run whose agent ran
+out of time was stored as `verifier_not_scored`.
+
 On gcpbatch, a job ended at its agent phase attests only failure records; any record
 there that carries rewards or agent output is marked `batch_grader_incomplete` and is
 not scored, and so is one where no record, the trial's own or any step's, carries an

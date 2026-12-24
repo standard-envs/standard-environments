@@ -535,9 +535,11 @@ a failed, retryable `agent_environment_error` and its grader's 0.0 was dropped (
 804d2bd2 in RandomBench group 8720905a, 8 attempts in production). A non-zero exit now never
 counts, whatever work it recorded: Harbor's table does not count its reward, and most are
 infrastructure failures, such as a harness install that cannot create its home directory
-(`EACCES` on `/var/lib/claude`). Every exception recorded on the trial, its agent record and
-each step must be such an error, so a refusal beside a non-zero exit fails, while a step that
-refused or timed out does not fail a multi-step attempt whose grading completed. Without a
+(`EACCES` on `/var/lib/claude`). On split Batch, an error that Harbor's regrade copied
+from the agent record is still the agent's, not the grader's
+([two-vm-gcp-batch.md](two-vm-gcp-batch.md), STA-1564). Every exception recorded on the
+trial, its agent record and each step must be such an error, so a refusal beside a
+non-zero exit fails, while a step that refused or timed out does not fail a multi-step attempt whose grading completed. Without a
 reward a refused step fails the attempt without retry. Since harbor-patches#99 Harbor
 writes a refused step's 0 itself and stops the trial there. Ingest treats a typed
 `ContentPolicyViolationError` on the completed agent record or an executed step as
@@ -634,8 +636,8 @@ attempt failed because its kind is not `aggregate`. An aggregate error keeps it 
 too, because ingest stores one only on a dimension with no score. The pass requires the
 same finished timestamp, evidence and model-call proof as the timeout repair. An attempt
 whose grader attested `batch_grader_incomplete`, which ingest fails as
-`verifier_not_scored`, also stays failed. A rewardless split grade always carries that
-reason, so this pass never writes a 0. It is not paged by
+`verifier_not_scored`, also stays failed. This pass never writes a 0: it restores an
+attempt only when its stored grade holds the primary `reward`. It is not paged by
 `--limit`: the outcome cursor never visits failed attempts. A job flips to succeeded only
 when a trial counts (and not every attempt failed) and its `last_error` and
 `terminal_error` are empty or repeat the failure message of an attempt the job stores,

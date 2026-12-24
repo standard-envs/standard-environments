@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -108,6 +110,68 @@ async def test_ingest_persists_a_split_budget_zero_only_with_readable_grader_evi
 
     assert ("_ge_budget_zero" in stored["harbor_payload"]) == (expected == 0.0)
     assert rewards == ([] if expected is None else [("reward", expected, "scored")])
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "team-harness"])
+@pytest.mark.parametrize(
+    ("kind", "graded", "own_error", "expected", "failure"),
+    [
+        ("AgentTimeoutError", {"reward": 0.84}, None, 0.84, None),
+        ("AgentTimeoutError", {}, "VerifierTimeoutError", None, "agent"),
+        ("NonZeroAgentExitCodeError", {"reward": 0.84}, None, None, "agent"),
+    ],
+)
+async def test_ingest_scores_a_two_vm_grade_carrying_the_agents_copied_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    harness: str,
+    kind: str,
+    graded: dict[str, float],
+    own_error: str | None,
+    expected: float | None,
+    failure: str | None,
+) -> None:
+    """STA-1564, from the two phase trees to the stored rows: a counted agent error
+    keeps its grade, for one agent or a team, and any other failure stays unscored."""
+    fixture = Path(__file__).parents[3] / "packages/ge-core/tests"
+    spec = importlib.util.spec_from_file_location(
+        "batch_fixture", fixture / "test_gcp_batch_evidence.py"
+    )
+    assert spec is not None and spec.loader is not None
+    batch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(batch)
+    tree = batch.Tree(tmp_path)
+    finished = "2026-08-28T12:00:00Z"
+    batch.grade_after_agent_error(
+        tree,
+        kind,
+        graded,
+        own_error=own_error,
+        fields={
+            "agent_info": {"name": harness, "version": "1.0.0", "model_info": None},
+            "agent_execution": {"finished_at": finished},
+            "agent_result": {
+                "n_input_tokens": 10,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 5,
+            },
+        },
+    )
+    [candidate] = results._read_trial_results(
+        tree.grader_out, expected_platform_job_id=tree.job_id
+    ).candidates
+    assert isinstance(candidate.result, dict)
+
+    stored, rewards = await _capture_grade(
+        monkeypatch, candidate.result, candidate.evidence
+    )
+
+    attempt = stored["harbor_payload"].get("_ge_attempt_failure")
+    assert (attempt and attempt["phase"]) == failure
+    assert [value for _, value, status in rewards if status == "scored"] == (
+        [] if expected is None else [expected]
+    )
+    assert (stored["exception_type"] is None) == (failure is None)
 
 
 @pytest.mark.parametrize("earned", [None, 0.5])
@@ -332,7 +396,11 @@ async def _capture_grade(
     rewards: list[tuple[str, float | None, str]] = []
 
     async def scalar(statement: Any) -> Any:
-        """Capture the trial upsert and return its credential source."""
+        """Capture the trial upsert and return its credential source; the lookup of a
+        locked task digest finds no indexed task."""
+        if isinstance(statement, sa.TextClause):
+            assert "FROM tasks WHERE digest" in statement.text
+            return None
         assert isinstance(statement, sa.Insert) and statement.table.name == "trials"
         stored.update(statement.compile(dialect=postgresql.dialect()).params)
         return stored["credential_source"]
@@ -356,7 +424,10 @@ async def _capture_grade(
         return Mock(one_or_none=Mock(return_value=None))
 
     writer: Any = SimpleNamespace(
-        execute=AsyncMock(side_effect=execute), scalar=AsyncMock(side_effect=scalar)
+        execute=AsyncMock(side_effect=execute),
+        scalar=AsyncMock(side_effect=scalar),
+        scalars=AsyncMock(return_value=[]),
+        get=AsyncMock(return_value=None),
     )
     monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
     monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
@@ -382,6 +453,7 @@ async def _capture_grade(
             _judge_credential_exposed=False,
             _judge_isolation_unproven=False,
             _judge_model_exposed=False,
+            _job_team_seats=(),
         )
 
     return stored, rewards
