@@ -100,3 +100,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: services/credentials.py gained login_parts and resolve_start_env. Searched this note for start_env, start.sh, start_sh, sign_in_is_file, login_parts, _runnable_secret, resolve_for_run, resolve_task_secrets and record_credential_use; its body names none of them. The note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:45:51.946563Z"
+  kind: reread
+  status: pass
+  method: "Read the start.sh launch subsection of run-submission and the start.sh sentences of docs-authoring against StartShSetup, sandbox._resolve_sandbox and _start_sh_machine, and gcp_batch/client.py's retry count. The rest of each note was not re-read."
+  details: "The task page offers the start.sh launch and names no machine; the guide names the default machine and why it is not Spot (STA-1585)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:45:51.946563Z"
+  kind: reread
+  status: pass
+  method: "Read the start.sh launch subsection of run-submission and the start.sh sentences of docs-authoring against StartShSetup, sandbox._resolve_sandbox and _start_sh_machine, and gcp_batch/client.py's retry count. The rest of each note was not re-read."
+  details: "The task page offers the start.sh launch and names no machine; the guide names the default machine and why it is not Spot (STA-1585)."

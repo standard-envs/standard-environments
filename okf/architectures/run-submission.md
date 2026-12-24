@@ -6056,7 +6056,7 @@ A seat whose binding says a saved key paid never does: without that key the retr
 
 ### A launch from the package's own start.sh (2026-12-24)
 
-`POST /jobs` with `start_sh: {"args": [...]}` runs the version's own launcher
+`POST /jobs` with `start_sh: {"args": [...], "env": {...}}` runs the version's own launcher
 ([ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md)). The request must name
 a stored task and `agents: ["team-harness"]`, and may add only `sandbox` and
 `estimated_usd`, since the launcher sees no other choice (422 otherwise). Submit answers 409 when the caller is not the version's
@@ -6070,7 +6070,9 @@ no `machine_type` stores `e2-custom-8-16384`, or a larger type when the sizes th
 declares already take more (`_start_sh_machine`), and one that names no `disk_gb` stores
 100, or the deployment's default when that is larger. A GPU task stores no machine type. The worker's own Compose check (`_require_job_compose`) skips it too. A regrade drops the key and the agent name, so it never starts the launcher. Such a
 job has no lineup row, so `runs_team` does not count it as a team run; its trials name
-`team-harness` and read as a team's. The Import from GitHub guide describes the request; no page offers this launch yet.
+`team-harness` and read as a team's. The task page offers this launch to the person who
+added the version and names no machine, so it takes the defaults above; no other page
+does. The Import from GitHub guide describes the page and the request.
 
 ## Multi-agent team submission (2026-12-08, STA-571)
 
