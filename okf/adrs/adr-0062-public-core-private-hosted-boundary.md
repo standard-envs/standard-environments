@@ -150,9 +150,9 @@ running product or its data.
    shared reconcile (STA-1056). `invitation_expiries` on that registration
    runs an invitation expiry consumer on the control queue (STA-1057), and
    `usage_delivery_consumers` and `usage_delivery_recovery` run a usage delivery
-   drain and its reconcile wake there (STA-1053). This repository has no built-in
-   one of any of them since STA-1061 slices 1.15, 1.12 and 1.5, so leaving them unset
-   runs none. STA-1044 owns the private repository and its
+   drain and its reconcile wake there (STA-1053). Since STA-1061 slices 1.5, 1.12 and
+   1.15 this repository supplies none of these, so one left unset runs nothing.
+   STA-1044 owns the private repository and its
    release-pair record, and STA-1046 owns web and Zero composition.
 
    Pass the same `launch_admission=`, `compute_accounting=` and
