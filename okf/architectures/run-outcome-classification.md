@@ -3319,7 +3319,7 @@ Ingest (`services/api/src/ge_api/services/results.py`) reads the files from the 
 Batch from both the agent's and the grader's, and keeps the result as `harbor_payload["_ge_start"]`,
 masked by the run's credential scrubber. It adds each artifact whose manifest row says `absent` or
 `failed`, except the row every manifest has for Harbor's own `/logs/artifacts` when it is `absent`.
-A row or part of the wrong shape, as an uploaded run can hold, is skipped.
+A part or row that is not an object, as an uploaded run's file can hold, is skipped.
 
 A multi-step task's step healthcheck writes the same start-up entry. A failed one ends the trial, so
 a later step never replaces it.

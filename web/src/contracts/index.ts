@@ -955,7 +955,7 @@ export interface ForkUpdatePlan {
   readonly files: readonly { readonly path: string; readonly source: ForkUpdateSource }[];
 }
 
-/** What a run's start did, part by part; *log* holds the last lines of what was not up. */
+/** What a run's start did, part by part; *log* holds a part's last output lines. */
 export interface GateStart {
   readonly containers: readonly {
     readonly service: string;

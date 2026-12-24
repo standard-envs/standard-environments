@@ -3,7 +3,7 @@
   at: "2026-12-24T20:27:48.920329Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Searched this note for validity_gate, ValidityGate, harbor_payload, draft workspace, DraftRevisionGate, gate checks and _ge_start against STA-1574's changes to schemas.py, services/authoring.py, trial_projection.py, task-sections.tsx and data/client.ts, which add a gate answer's start and drop it from a trial record for non-authors. No match. The note was not re-read."
+  method: "Dependency-only: Searched this note for validity_gate, ValidityGate, harbor_payload, draft workspace, DraftRevisionGate, gate checks and _ge_start against STA-1574's changes to schemas.py, services/authoring.py, trial_projection.py, task-sections.tsx and data/client.ts, which add a gate answer's start and drop it from a trial record for anyone but the author or an admin. No match. The note was not re-read."
 - note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
   by: "claude/sta-1574-dry-start"
   at: "2026-12-24T20:27:54.169786Z"
