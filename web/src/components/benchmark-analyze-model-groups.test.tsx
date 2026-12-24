@@ -1748,6 +1748,24 @@ it.each(["custom", "dataset"] as const)("never draws the old figures again for a
   expect(screen.queryByText(calculated(BUILT)), "OLD_ANSWER_ON_REOPEN").toBeNull();
 });
 
+it.each((["custom", "dataset"] as const).flatMap((kind) => [[kind, "nothing", 0], [kind, "a rebuild", 1], [kind, "a lost attempt", 1]] as const))(
+  "asks a %s setup's board for its status as often as its first REST rows need after %s", async (kind, change, asks) => {
+  window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? "&leaderboard_models_audience=public" : ""}`);
+  const { page, reads } = holdModelRows(kind);
+  mount(kind);
+  await expectBothLineup();
+  expect(screen.getByText(/^Calculated /)).toBeInTheDocument();
+  const asked = statusSources().length;
+  vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));
+  const [first, ...others] = page.items;
+  const items = change === "a lost attempt" ? [{ ...first, evidence: first.evidence.slice(1) }, ...others] : page.items;
+  // The stand-in's row was stored at 1000 ms, which REST writes to the microsecond.
+  await act(async () => reads[0]!.resolve({ ...page, items, computed_at: change === "a rebuild" ? REBUILT : "1970-01-01T00:00:01.000400+00:00" }));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+  expect(statusSources(), "STATUS_AFTER_FIRST_ROWS").toHaveLength(asked + asks);
+  expect(!!screen.queryByText(/^Calculated /), "OLD_BOARD_DRAWN").toBe(change !== "a lost attempt");
+});
+
 it.each(["custom", "dataset"] as const)("draws no board from before a lost attempt when a %s setup's Analyze opens again", async (kind) => {
   const server = await leaveOpen(kind, "models");
   vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));

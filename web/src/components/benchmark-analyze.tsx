@@ -676,7 +676,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // owner keeps one per audience, edited in place.
   // Review finding (removing a group from the setup starts the board over) shown invalid: Standard boards do the same, as the
   // rows do not tell an edit from a lost right.
-  const modelLosses = useRowLosses(hashKey(modelPageKey), client.getQueryData<ModelGroupPage>(modelPageKey));
+  // Review finding (a cache read does not subscribe) shown invalid: `modelPage` below observes this key, so each write renders again.
+  const modelScope = hashKey(modelPageKey);
+  // The replica's page, listed while it stands in for the first REST answer: a loss between the two counts too.
+  const [standIn, setStandIn] = useState<{ scope: string; page: ModelGroupPage }>();
+  const modelLosses = useRowLosses(modelScope, client.getQueryData<ModelGroupPage>(modelPageKey) ?? (standIn?.scope === modelScope ? standIn.page : undefined));
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", modelLosses || undefined, undefined, modelMetrics && !!settingsId);
   const modelFallback = !modelView || modelSummary.isPending ? null : modelFallbackReason(modelSummary, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
   const modelDeciding = followsGrouping && (grouping.waiting || (modelView && modelSummary.isPending));
@@ -700,6 +704,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const storedRefused = useQueryScopeAccessRefused(modelGroupScopes.page(modelOwnerKey));
   const modelSplit: ModelGroupPage | undefined = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: custom ? "benchmark" : "dataset", limit: Infinity },
     modelBoardShown && modelPage.isPending && !modelPage.errorUpdateCount && !storedRefused).page;
+  if (standIn?.page !== modelSplit) setStandIn(modelSplit && { scope: modelScope, page: modelSplit });
   // Subscribed with the summary, so the ready that releases the summary already covers this page.
   // Completion can arrive before the definition read's Building response.
   // Review finding shown invalid: AnalyzeBoard refetches status when its delivered
@@ -718,6 +723,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // A board stored before `group_id` is matched by name through the model page, so the board draws once that page has loaded, from Zero or REST.
   const modelBoard = modelBoardShown && (modelPage.isSuccess || !!modelSplit);
   const namedPage = modelPage.data ?? modelSplit;
+  // The replica and REST spell one build's time differently, and only another build asks for the status again.
+  const modelBuild = rowsBuild({ data: namedPage && { ...namedPage, computed_at: namedPage.computed_at && new Date(namedPage.computed_at).toISOString() }, dataUpdatedAt: modelPage.dataUpdatedAt });
   const groupIds = useMemo(() => new Map((namedPage?.items ?? []).map((row) => [row.model_group_name, row.model_group_id])), [namedPage]);
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.group_id ?? (c.name ? groupIds.get(c.name) : undefined); return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
   const rowsRead = modelRows ? modelPage : group.query;
@@ -1144,7 +1151,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {/* The page names the partition the leaderboard shows; reading before it would read twice. */}
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
-    <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard key={`models:${modelLosses}`} source={modelSource} revision={modelLosses || undefined} rows={rowsBuild(modelPage)} userId={identity.userId ?? ""}
+    {/* Review finding (a dataset board drawn from Zero's `split` misses its rebuild) shown invalid: only a custom benchmark has a `split`. */}
+    <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard key={`models:${modelLosses}`} source={modelSource} revision={modelLosses || undefined} rows={modelBuild} userId={identity.userId ?? ""}
       rowIdOf={modelRowId} selected={boardLineup} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} standing={standing(GROUPING_ROWS.models.field, boardLineup)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />

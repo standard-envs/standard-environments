@@ -2271,7 +2271,8 @@ holds. It skips a page still building or whose source is unavailable. When a run
 attempts, the reader may have lost them, so `AnalyzeBoard` starts over (its `key`) and shows
 "Loading stored statistics…" until the new status answers. A withdrawn, removed or excluded attempt
 does the same, and so does Zero withdrawing the page. This covers custom benchmark and dataset groups, and
-since STA-1034 (2026-12-23) a model setup's board, whose saved groups are compared through its REST rows. No answer read before a loss is drawn after it, though the query cache
+since STA-1034 (2026-12-23) a model setup's board, whose saved groups are compared through its REST rows. The replica's page that stands
+in for the first of those rows is compared with them too, for a loss and for another build. No answer read before a loss is drawn after it, though the query cache
 still holds it: the count of losses is part of the board's read keys (`revision`), and each loss removes the
 benchmark's board reads that nothing shows, so leaving Analyze and opening it again asks anew. A list that
 only shrank while Analyze was closed is not compared. A custom benchmark asks anew there too, as its read keys
