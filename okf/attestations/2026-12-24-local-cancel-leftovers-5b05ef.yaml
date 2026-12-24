@@ -18,3 +18,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because live-events.md, a source of this note, changed in item 13 (the Harbor supervisor). Searched the note for supervisor, grace, sigterm, harbor, item 13 and poll: no match. The note was not read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T03:10:43.502492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because lane-contract.md, a source of this note, changed in its docker-lane checks-tail paragraph. Searched the note for harbor_checks, checks tail, supervisor, SIGTERM, SIGKILL, lane-contract and cancel: only the source entry and cancels of platform-paid runs and refunds, nothing on the docker lane's stop. The note was not read."

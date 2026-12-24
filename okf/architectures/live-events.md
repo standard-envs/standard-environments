@@ -1548,17 +1548,17 @@ authorization and durable evidence rules.
 13. `packages/ge-cli-core/src/ge_cli_core/harbor/supervisor.py` waits for child exit in
     100 ms slices and checks process-group existence during its one-shot kill grace
     (`_PROCESS_GROUP_GRACE_SECONDS`). The worker runs it through `ge_core.harbor_process`,
-    and `se`'s judge rungs run it directly. Each group gets one stop signal and then only
-    the SIGKILL at the end of the grace, because a second signal ends Harbor's container
-    teardown early; a Local Docker cancel therefore signals Harbor directly only when no
-    live supervisor is recorded for the job. The ordering between forwarded signals and
-    child exit is a durable boundary; pidfd alone does not replace full process-group
-    cleanup. The supervisor places the config pipe link (YAML for the worker, JSON for
-    `se`) in an owner-only OS temporary directory and removes that directory during
-    cleanup. With the standard runner layout, cancellation, phase receipt and live
-    publication watches remain clear of the temporary link. The config payload stays in the
-    pipe. The control-plane guard's `EH` row scopes the temporary directory to the
-    supervisor's `main`.
+    and `se`'s judge rungs run it directly. The supervisor sends each group one stop signal
+    and then only the SIGKILL at the end of the grace, because a second signal ends
+    Harbor's container teardown early; a Local Docker cancel therefore signals Harbor
+    directly only when no live supervisor is recorded for the job. The ordering between
+    forwarded signals and child exit is a durable boundary; pidfd alone does not replace
+    full process-group cleanup. The supervisor places the config pipe link (YAML for the
+    worker, JSON for `se`) in an owner-only OS temporary directory and removes that
+    directory during cleanup. With the standard runner layout, cancellation, phase receipt
+    and live publication watches remain clear of the temporary link. The config payload
+    stays in the pipe. The control-plane guard's `EH` row scopes the temporary directory to
+    the supervisor's `main`.
     `LocalHarborRunner._submit_sync` starts the supervisor with HUP, INT and TERM blocked
     (`hold_forwarded_signals`), and `main()` installs its handlers and unblocks them first,
     before argparse or any I/O, so a cancel sent before then writes the 143 receipt instead

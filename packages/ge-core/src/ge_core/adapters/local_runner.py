@@ -2406,7 +2406,7 @@ class LocalHarborRunner:
                 self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE, signal.SIGTERM
             )
         # Do not stamp CANCELLED over a result that won the signal race. The supervisor
-        # publishes it once Harbor has cleaned up; until then stay RUNNING, fail-closed.
+        # publishes it once Harbor's group ends; until then stay RUNNING, fail-closed.
         # Review finding shown invalid: a supervisor slower than this to start used
         # to die by TERM with no receipt (RUNNING too); now its main() gets the held
         # TERM and writes 143.
