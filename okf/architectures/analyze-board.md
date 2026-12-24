@@ -3460,7 +3460,7 @@ records no row filter, since the board applies none. A Ranked card over a measur
 tool calls) still sorts largest first, and its subtitle says the
 order is by size alone. The Trial outcomes stack has a Scored, refusal segment beside Scored, no answer, a Failed (grading)
 segment between Failed (agent) and Failed (system), and an Unscored
-segment for an attempt the projector classes `unscored`. A stacked card starts its bars under every row its
+segment for an attempt the projector classes `unscored`; its x axis is named Attempts (STA-1514, `outcomes`). A stacked card starts its bars under every row its
 legend wraps to (`belowLegend`; under 480 px the phone layout below does), so a phone's legend never covers the first
 run group. A pair of graders too small for either agreement level
 (fewer than three run groups and five cases) gets a row naming its counts, and a pair with
