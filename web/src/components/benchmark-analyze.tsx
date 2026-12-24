@@ -672,8 +672,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
   const modelOwnerKey = modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience);
   const modelPageKey = [...modelOwnerKey, "analyze-rows"];
-  // From the cache, as the read itself waits below for this status to allow the setup.
-  const modelLosses = useRowLosses(hashKey([...modelPageKey, settingsId]), client.getQueryData<ModelGroupPage>(modelPageKey));
+  // From the cache, as the read itself waits below for this status to allow the setup. The key names that setup: an
+  // owner keeps one per audience, edited in place.
+  const modelLosses = useRowLosses(hashKey(modelPageKey), client.getQueryData<ModelGroupPage>(modelPageKey));
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", modelLosses || undefined, undefined, modelMetrics && !!settingsId);
   const modelFallback = !modelView || modelSummary.isPending ? null : modelFallbackReason(modelSummary, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
   const modelDeciding = followsGrouping && (grouping.waiting || (modelView && modelSummary.isPending));

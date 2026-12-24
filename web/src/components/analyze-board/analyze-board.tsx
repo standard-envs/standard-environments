@@ -342,6 +342,8 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
 
 /** When a rows page's build was stored, or when a page scored live for this reader was read, and whether its scores are updating. */
 type RowsBuild = { at: string | number; updating: boolean };
+// Review finding (rows with no build time ask at every re-read) is the agreed design (STA-1034): rows scored live for this
+// reader name no build, so nothing else tells them of one, and they are read again on an event or a reconnect, never on a timer.
 /** The build *read*'s rows came from, once there are any. */
 export const rowsBuild = (read: { data?: { computed_at?: string | null; scores_updating?: boolean }; dataUpdatedAt: number }): RowsBuild | undefined =>
   read.data && { at: read.data.computed_at ?? read.dataUpdatedAt, updating: !!read.data.scores_updating };
@@ -378,6 +380,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const parts = grant ? grant.parts : ownParts;
   const judgeParts = grant ? (ids?.judge_board_id ? grant.judgeParts : undefined) : ownJudgeParts;
   // Whether a rebuild shows without a reload: a shared answer read over REST is stored after its rebuild's event.
+  // Review finding (false for a dataset whose rows are hidden) shown invalid: with no rows the page draws no dataset board.
   const refreshes = !source.shared || status.served || (!!replica && !!ids?.replicated);
   const live = useMemo(() => (ids && Array.isArray(parts) && (!ids.judge_board_id || Array.isArray(judgeParts))
     ? boardFromParts(ids, parts, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, parts, judgeParts]);
@@ -424,7 +427,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const overRest = !Array.isArray(parts) && !status.pending;
   const statusUpdating = !!ids && (ids.scores_updating || !!ids.run_in_progress);
   const seenRows = useRef<{ key: string; builtAt: string | number; updating: boolean }>(undefined);
-  useEffect(() => {
+  useEffect(/** Ask for the status again once the rows show this board's rebuild. */ () => {
     if (builtAt === undefined) return;
     const last = seenRows.current;
     seenRows.current = { key: keptKey, builtAt, updating };
