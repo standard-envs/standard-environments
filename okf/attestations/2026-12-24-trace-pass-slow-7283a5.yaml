@@ -1,0 +1,32 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/trace-pass-slow"
+  at: "2026-12-24T00:33:37.154298Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1858-1948 and 1960-2130 (score drain, trace saves, the first-token pass) against score_drain.py, project_pending and _removes in score_projection.py, read_metrics in trace_metrics.py and refresh_stale_metrics; ran the pass and the drain on a scratch Postgres. The rest of the note was not read."
+  details: "The start pass and page trace reads leave their score rows for the drain, with the 2026-12-23 log figures; corrects the sentence that said trace measures go missing from boards until the pass reaches a trial."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/trace-pass-slow"
+  at: "2026-12-24T00:33:39.865667Z"
+  kind: reread
+  status: pass
+  method: "Read lines 340-362 (which commits wait for the drain) against project_pending and _removes in score_projection.py and leave_to_drain in score_drain.py. The rest of the note was not read."
+  details: "A commit that only re-reads a trace waits for the drain without the _removes check."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/trace-pass-slow"
+  at: "2026-12-24T00:33:42.651402Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed. Searched for drain, queue, project_ and commit: the hits describe campaign queues and the ordinary drain's owner lock, none says which commit projects a trace save. The note was not re-read."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/trace-pass-slow"
+  at: "2026-12-24T00:33:45.357815Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because trace_metrics.py changed. Searched for drain, start pass, re-read, rebuild, refresh_stale, save_trial and commit: no hit says that a trace save projects scores in its own commit. The notes were not re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/trace-pass-slow"
+  at: "2026-12-24T00:33:45.357815Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because trace_metrics.py changed. Searched for drain, start pass, re-read, rebuild, refresh_stale, save_trial and commit: no hit says that a trace save projects scores in its own commit. The notes were not re-read."

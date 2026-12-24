@@ -2009,7 +2009,7 @@ marks it `files_not_on_host` when its output path is absent and it names no stor
 The mark makes later starts and the backfill skip that row until the revision or
 extractor version changes or a shipped phase tree is recorded. A cold read can still
 fill it if the files become readable. The marker
-update triggers one refresh of the trial's task family for its job at commit, through
+update triggers one refresh of the trial's task family for its job, through
 the existing score projection queue. A read that stores nothing leaves the trace stale
 for the next start. This includes unreadable sources, partial traces (counted as
 `available`) and a regrade during the read (counted as `pending`). The pass logs
