@@ -20,7 +20,6 @@ from sqlalchemy.orm import Session, SessionTransaction, selectinload
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     EndpointModel,
-    JobGatewayRoute,
     JobSubmission,
     ModelEndpoint,
 )
@@ -29,6 +28,8 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import StudioLoadOptionsRead, StudioLoadRequest
 from ge_api.services.endpoints import (
+    JOB_MODEL_SERVED,
+    JOB_MODELS,
     EditSuperseded,
     EndpointNotFound,
     EndpointRefused,
@@ -454,21 +455,18 @@ def verify_loaded_settings(
 
 
 async def _endpoint_in_use(session: AsyncSession, endpoint_id: UUID) -> bool:
-    """Whether running trials still use this endpoint as model or judge."""
+    """Whether running trials still use this endpoint as model, judge or team seat."""
     busy = await session.scalar(
         sa.select(
-            sa.exists().where(
+            sa.select(JobSubmission.job_id)
+            .join(JOB_MODELS, sa.true())
+            .join(EndpointModel, JOB_MODEL_SERVED)
+            .where(
                 JobSubmission.status == RunStatus.RUNNING,
                 JobSubmission.terminal_status.is_(None),
-                JobGatewayRoute.job_id == JobSubmission.job_id,
                 EndpointModel.endpoint_id == endpoint_id,
-                sa.or_(
-                    EndpointModel.gateway_alias == JobGatewayRoute.entry_model,
-                    EndpointModel.gateway_alias == JobGatewayRoute.judge_model,
-                    EndpointModel.legacy_gateway_alias == JobGatewayRoute.entry_model,
-                    EndpointModel.legacy_gateway_alias == JobGatewayRoute.judge_model,
-                ),
             )
+            .exists()
         )
     )
     return bool(busy)

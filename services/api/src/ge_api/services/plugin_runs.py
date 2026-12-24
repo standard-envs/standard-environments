@@ -1465,13 +1465,15 @@ def owner_seat_route(binding: Mapping[str, Any]) -> dict[str, Any]:
         or protocol not in GATEWAY_PROTOCOL_DEFINITIONS
     ):
         raise ValueError("the seat has no matching gateway route")
+    # A binding from before self-hosted seats has no record: its model is its entry.
+    entry = binding.get("self_hosted", {}).get("entry", binding["model"])
     return {
         "credential_id": None,
         "provider": provider,
         "model": binding["model"],
         "protocol": protocol.value,
         "upstream_model": binding["model"],
-        "deployment_alias": binding["model"],
+        "deployment_alias": entry,
     }
 
 

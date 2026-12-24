@@ -2967,6 +2967,7 @@ async def _require_team(
         session,
         source.job_id,
         keys,
+        user_id=source.submitted_by or "",
         catalogs=catalogs,
         refusal=RunGroupCredentialRefused,
     )

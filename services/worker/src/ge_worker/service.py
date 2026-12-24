@@ -366,6 +366,7 @@ from ge_core.harbor.provider_support import (
 from ge_core.harbor.regrade_policy import (
     recorded_trial_complete,
 )
+from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.harbor.task_env import required_host_vars
 from ge_core.harbor.team_contract import effective_contract
 from ge_core.harbor.team_environment import is_team_job_config
@@ -1928,6 +1929,8 @@ class JobService:
             if seat.credential_id is not None
             else team_owner_route(binding["harness"], binding["model"])
         )
+        # An agent that sends its own sampling is handed the model's, as in any run.
+        sampling = binding.get("self_hosted", {}).get("sampling")
         version = row.harness_version
         digests: dict[str, str] = {}
         if version is not None:
@@ -1941,7 +1944,7 @@ class JobService:
             model,
             upstream=upstream,
             effort=binding["effort"],
-            options=row.options,
+            options={**row.options, **run_sampling_kwargs(route.harness, sampling)},
             version=version,
             digests=digests.get(route.harness),
         )

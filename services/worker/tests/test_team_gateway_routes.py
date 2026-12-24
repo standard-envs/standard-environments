@@ -137,8 +137,9 @@ class Attempt:
     def owner_paid(self, name: str, model: str, **binding: Any) -> None:
         """Store a Pi seat the platform's gateway serves with no saved key, as a launch
         writes it."""
-        provider = CredentialProvider(model.partition("/")[0])
+        provider = CredentialProvider(model.partition("/")[0].replace("-", "_"))
         role = f"seat/{name}"
+        entry = binding.get("self_hosted", {}).get("entry", model)
         route_id = uuid5(self.job.job_id, role)
         self.grants.append(
             JobSeatCredential(
@@ -171,7 +172,7 @@ class Attempt:
                 secret_ref=self.gateway.secret_ref(route_id),
                 provider=provider,
                 upstream_model=model,
-                deployment_alias=model,
+                deployment_alias=entry,
                 request_cost_known=False,
             )
         )
@@ -558,6 +559,70 @@ async def test_an_owner_paid_seat_mints_on_the_gateways_own_entry(
     }
     attempt.register.assert_not_awaited()
     attempt.service._services.secrets.get.assert_not_awaited()
+
+
+SELF_HOSTED_MODEL = "self-hosted/unsloth/Qwen2.5-7B"
+#: What a launch froze of that model, in the binding.
+SELF_HOSTED = {
+    "entry": "sh-0a1b2c3d-qwen2.5-7b",
+    "quantization": "Q8_0",
+    "context_length": 32768,
+    "sampling": {"temperature": 0.5, "top_k": 20},
+    "load_settings": {},
+}
+
+
+async def test_a_self_hosted_seat_mints_on_its_endpoints_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The CLI asks for the model's own name and the key names the entry serving it, as
+    on an ordinary run; its tokens cost nothing."""
+    attempt = Attempt(monkeypatch)
+    attempt.grants.clear()
+    attempt.routes.clear()
+    attempt.owner_paid("local", SELF_HOSTED_MODEL, self_hosted=SELF_HOSTED)
+    [(alias, runtime)] = (await attempt.activate()).values()
+    [request] = attempt.gateway.prepared
+    assert (request.model, request.deployment_alias) == (
+        SELF_HOSTED_MODEL,
+        "sh-0a1b2c3d-qwen2.5-7b",
+    )
+    assert alias == SELF_HOSTED_MODEL
+    assert runtime.model_pricing == {"input": 0, "output": 0}
+
+
+@pytest.mark.parametrize(
+    "harness, sent",
+    [
+        ("apex-swe-integration", {"sampling_temperature": 0.5}),
+        ("pi", {}),
+    ],
+    ids=["sends its own", "leaves it to the gateway"],
+)
+async def test_a_harness_that_sends_its_own_sampling_gets_the_self_hosted_models(
+    monkeypatch: pytest.MonkeyPatch, harness: str, sent: dict[str, float]
+) -> None:
+    """The gateway cannot replace a value a request carries, so such an agent is handed
+    the model's, as an ordinary run's is; no other agent gets an option."""
+    attempt = Attempt(monkeypatch)
+    row = JobTeamSeat(cli=harness, options={}, harness_version=None)
+    session: Any = SimpleNamespace(get=AsyncMock(return_value=row))
+    seat = JobSeatCredential(
+        job_id=attempt.job.job_id,
+        seat_name="local",
+        binding={
+            "kind": None,
+            "harness": harness,
+            "model": SELF_HOSTED_MODEL,
+            "effort": None,
+            "self_hosted": SELF_HOSTED,
+        },
+    )
+    run = await attempt.service._seat_run(
+        session, seat, SELF_HOSTED_MODEL, "https://gateway.test"
+    )
+    options = {k: v for k, v in run.kwargs.items() if k.startswith("sampling_")}
+    assert options == sent
 
 
 @pytest.mark.parametrize(
