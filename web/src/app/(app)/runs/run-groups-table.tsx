@@ -12,6 +12,7 @@ import { useWorkbenchNavigation } from "@/lib/workbench-navigation";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { FailureTrace } from "@/components/failure-trace";
 import { PersonName } from "@/components/person-name";
+import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { PersonName as PersonNameData } from "@/data/person-names-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
@@ -75,6 +76,7 @@ import {
   useRunGroups,
 } from "@/data/run-groups-hooks";
 import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
+import { useCancelRun } from "@/data/runs-hooks";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
 import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
@@ -102,6 +104,24 @@ function WorkbenchAction({ label, open, inactiveLabel = label }: {
 function WorkbenchReadError({ error, notice, className }: { error: Error; notice: string | null; className?: string }) {
   if (error.message === notice) return null;
   return <p role="alert" className={cn("mt-1 text-err", className)}>{error.message}</p>;
+}
+
+/** One group job's Cancel button, which reads "cancel requested" once the server takes it and shows a refusal below. */
+function JobCancel({ jobId, cancellation }: { jobId: string; cancellation: ReturnType<typeof useCancelRun> }) {
+  const pending = cancellation.pendingIds.has(jobId);
+  const refusal = cancellation.errors.get(jobId);
+  return (
+    <>
+      {cancellation.requestedIds.has(jobId) ? (
+        <span className="font-mono text-[10.5px] text-warn">cancel requested</span>
+      ) : (
+        <Button variant="danger" size="sm" disabled={pending} aria-label={`Cancel run ${jobId.slice(0, 8)}`} onClick={() => void cancellation.cancel(jobId)}>
+          {pending ? "Cancelling…" : "Cancel"}
+        </Button>
+      )}
+      {refusal ? <span role="alert" className="basis-full text-err">{refusal}</span> : null}
+    </>
+  );
 }
 
 /** A benchmark's run groups, one page at a time; ticking groups (or select-all) opens Add a judge for them. */
@@ -407,6 +427,12 @@ function GroupRow({
     mutationFn: () => cancelRunGroup(group.groupId),
     onSuccess: refreshGroup,
   });
+  // Review finding (an admin gets a 404 cancelling a private job) shown invalid: a group holding one is
+  // owner_only, and no list, read, lineage or replica key gives it to anyone but its submitter.
+  const jobCancel = useCancelRun();
+  // Review finding (a task on two rows would lose its Cancel) shown invalid: the read builds one child per task.
+  /** Tasks with one current job have Cancel on their task row, so their lineage rows do not repeat it. */
+  const singleJobTaskIds = new Set(group.children.filter((child) => child.currentJobId !== null).map((child) => child.taskId));
   const pausing = useMutation({
     mutationFn: (pause: boolean) =>
       pause ? pauseRunGroup(group.groupId) : resumeRunGroup(group.groupId),
@@ -1146,6 +1172,9 @@ function GroupRow({
                       {outcomeSummary(child.outcomes)}
                     </Chip>
                   )}
+                  {mayControl && child.currentJobId && child.status && isActiveRunStatus(child.status) ? (
+                    <JobCancel jobId={child.currentJobId} cancellation={jobCancel} />
+                  ) : null}
                   <div className="basis-full">
                     <VoidTrialLinks trials={child.voidTrials ?? []} />
                   </div>
@@ -1204,6 +1233,9 @@ function GroupRow({
                           )}
                           {execution.jobSlotCount > 1 ? (
                             <span className="text-faint">shared by {execution.jobSlotCount} slots</span>
+                          ) : null}
+                          {mayControl && execution.isCurrent && isActiveRunStatus(execution.status) && !singleJobTaskIds.has(execution.taskId) ? (
+                            <JobCancel jobId={execution.jobId} cancellation={jobCancel} />
                           ) : null}
                         </div>
                         <VoidTrialLinks trials={execution.voidTrials} />
