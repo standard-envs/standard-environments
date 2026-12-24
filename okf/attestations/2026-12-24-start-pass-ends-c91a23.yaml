@@ -28,13 +28,13 @@
   details: "The step lines are the same; the repairs' lines now come before the queue steps'."
 - note: "okf/architectures/campaigns.md"
   by: "claude/start-pass-ends"
-  at: "2026-12-24T18:44:49.353474Z"
+  at: "2026-12-24T18:49:14.082300Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because analyze-board.md and zero-display-sync.md changed. Searched both notes for project_queued, start-up pass, start pass, startup pass, _project_families, backfill_ and score worker: no match. The notes were not re-read."
+  method: "Dependency-only: named because analyze-board.md and zero-display-sync.md changed. Searched for project_queued, start-up pass, start pass, startup pass, _project_families, backfill_ and score worker: two lines matched and were read. Line 148's startup pass is the control worker's campaign and comparison recovery, not the score worker's start pass; line 234 only has the words 'The start passes it'. The rest of the note was not re-read."
 - note: "okf/research/zero-comparison-2026-10-20.md"
   by: "claude/start-pass-ends"
-  at: "2026-12-24T18:44:49.353474Z"
+  at: "2026-12-24T18:49:17.238776Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because analyze-board.md and zero-display-sync.md changed. Searched both notes for project_queued, start-up pass, start pass, startup pass, _project_families, backfill_ and score worker: no match. The notes were not re-read."
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched for project_queued, start-up pass, start pass, startup pass, _project_families, backfill_ and score worker: 0 lines matched. The note was not re-read."
