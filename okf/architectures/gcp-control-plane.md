@@ -232,7 +232,7 @@ published release's `Release` run (ADR-0028), not on a merge, migrating when its
 job finds something to apply (the
 [migrations runbook](../runbooks/approved-database-migrations.md#release-sequence) lists
 the triggers), or on an owner-only dispatch that makes the same decision. The protected
-environment has a branch policy and one required reviewer (davidbzyk); the owner actor and
+environment has a branch policy and no required reviewer (GitHub API, 2026-12-24); the owner actor and
 workflow restrictions provide the authorization boundary. GitHub OIDC is restricted to the
 repository, migration workflow on `main`, the dispatch, `workflow_run` or `schedule`
 event, and migration environment, and to the immutable owner actor for every event, a
