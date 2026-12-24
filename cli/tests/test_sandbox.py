@@ -2018,3 +2018,466 @@ def test_build_reports_running_billed_build_on_ambiguous_start_or_wait_refusal(
     assert "keeps running" in res.stderr
     assert "billed for builder time" in res.stderr
     assert "no such setup" in res.stderr
+
+
+ORG = "44444444-4444-4444-8444-444444444444"
+SANDBOX = "55555555-5555-4555-8555-555555555555"
+KEYED = (
+    '[sandbox]\nname="my-team"\nsize="large"\n'
+    '[sandbox.access]\nsecrets=["OPENAI_API_KEY","GH_TOKEN"]\n'
+)
+_LAUNCH_KEYS = {"setup_id", "revision_id", "size", "disk_gb", "stop_after", "name"}
+_LAUNCH_KEYS |= {"prompt", "network", "privileged", "secrets", "mcp", "tailnet"}
+_LAUNCH_KEYS |= {"repo", "branch"}
+
+
+class _LaunchServer(_BuildServer):
+    """The build stand-in plus the secret and sandbox routes."""
+
+    def __init__(self) -> None:
+        """Start in a personal workspace with a launch that becomes ready."""
+        super().__init__()
+        self.entries: list[dict[str, Any]] = []
+        self.launch: httpx.Response | BaseException | None = None
+        self.launch_calls: list[dict[str, Any]] = []
+        self.rows: list[dict[str, Any]] = []
+        self.reads: list[dict[str, Any] | httpx.Response] = []
+        self.paths: list[str] = []
+
+    def row(self, state: str = "starting", **changes: Any) -> dict[str, Any]:
+        """One sandbox row, one hour long, not yet ready unless a change says so."""
+        now = datetime(2030, 1, 2, 13, 10, tzinfo=UTC)
+        row = _sandbox_row(
+            sandbox_id=SANDBOX, state=state, expires_at=now + timedelta(hours=1)
+        )
+        return {**row, "created_at": now.isoformat(), "ready_at": None, **changes}
+
+    def ready(self) -> dict[str, Any]:
+        """A running row whose start command is ready."""
+        return self.row("running", ready_at=datetime.now(UTC).isoformat())
+
+    def _wake(self) -> httpx.Response:
+        """One live connection that wakes its reader once."""
+        subject = f"sandboxes:{self.user_id}"
+        return httpx.Response(200, content=_sse_body(("ready", [subject])))
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Serve the launch routes, refusing unknown launch fields like the server."""
+        path = request.url.path.removeprefix("/api/ge")
+        self.paths.append(f"{request.method} {path}")
+        if path == "/sandbox-secrets":
+            assert request.url.params["organization_id"] == ORG
+            return httpx.Response(200, json={"presets": {}, "entries": self.entries})
+        if path == "/sandboxes" and request.method == "POST":
+            body = json.loads(request.content)
+            if set(body) - _LAUNCH_KEYS:
+                return httpx.Response(422, json={"detail": "extra field"})
+            self.launch_calls.append(body)
+            if isinstance(self.launch, BaseException):
+                raise self.launch
+            return self.launch or httpx.Response(201, json=self.row())
+        if path == "/sandboxes":
+            return httpx.Response(200, json=self.rows)
+        if path == f"/sandboxes/{SANDBOX}":
+            step = self.reads.pop(0) if self.reads else self.ready()
+            if isinstance(step, httpx.Response):
+                return step
+            return httpx.Response(200, json=step)
+        if path == "/live/stream" and not self.stream_steps:
+            return self._wake()
+        return super().__call__(request)
+
+
+def _launch_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, toml: str = MINIMAL
+) -> tuple[Path, _LaunchServer]:
+    """A setup folder and a stand-in wired to the client."""
+    folder = tmp_path / "app"
+    _write_setup_folder(folder, toml)
+    server = _LaunchServer()
+    _mock_http(monkeypatch, server)
+    return folder, server
+
+
+def _key(name: str, owner: str, *, selected: bool = True) -> dict[str, Any]:
+    """One entry of the secrets preview."""
+    return {"name": name, "owner_key": owner, "selected": selected, "source": "sandbox"}
+
+
+def test_create_own_key_in_organization_without_terminal_builds_nothing(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A personal key is named and every `--secret` printed before anything is sent."""
+    folder, server = _launch_setup(tmp_path, monkeypatch, KEYED)
+    server.workspace = {"organization_id": ORG, "name": "Acme"}
+    server.entries = [
+        _key("OPENAI_API_KEY", "user:user-1"),
+        _key("GH_TOKEN", f"org_member:{ORG}"),
+        _key("GH_TOKEN", "user:user-1", selected=False),
+    ]
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: False)
+    res = CliRunner().invoke(app, ["sandbox", "create", str(folder)])
+    assert res.exit_code == 2, res.output
+    assert (
+        "OPENAI_API_KEY: Members of Acme can use this while the sandbox runs."
+        in res.stderr
+    )
+    assert "GH_TOKEN:" not in res.stderr
+    assert "--secret OPENAI_API_KEY --secret GH_TOKEN" in res.stderr
+    assert server.setup_calls == server.image_calls == server.launch_calls == []
+
+
+def _fake_ssh(monkeypatch: pytest.MonkeyPatch, code: int = 0) -> list[str]:
+    """Record the sandbox ids a shell is opened for, ending with *code*."""
+    opened: list[str] = []
+
+    def _run(sandbox_id: str, command: list[str], **_: Any) -> int:
+        """Stand in for `ssh`."""
+        assert command == []
+        opened.append(sandbox_id)
+        return code
+
+    monkeypatch.setattr(_sandbox_ssh, "run", _run)
+    return opened
+
+
+def test_create_builds_launches_once_and_prints_ssh(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Free questions come first, only the ids are sent, and the SSH line comes last."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.reads = [server.row(), server.row("running"), server.ready()]
+    subject = f"sandboxes:{server.user_id}"
+    server.stream_steps = [
+        server._wake(),
+        httpx.Response(
+            200,
+            content=_sse_body(
+                ("ready", [subject]), ("message", [subject]), ("message", [subject])
+            ),
+        ),
+    ]
+    res = CliRunner().invoke(app, ["sandbox", "create", str(folder)])
+    assert res.exit_code == 0, res.output
+    assert server.paths[:4] == [
+        "GET /identity/current",
+        "GET /sandbox-workspace",
+        "POST /sandbox-setups",
+        f"POST /sandbox-setups/{server.setup_id}/images",
+    ]
+    assert server.launch_calls == [
+        {"setup_id": server.setup_id, "revision_id": server.revision_id}
+    ]
+    assert server.paths.count(f"GET /sandboxes/{SANDBOX}") == 3
+    said = res.stdout.splitlines()
+    assert said[1].startswith("A blank start.command opens an idle shell")
+    assert said[3:] == [
+        f"Image    ready ({server.image_id})",
+        "Repo     my-org/my-project, branch main",
+        "Sandbox  my-team  large (8 vCPU, 16 GB memory, 100 GB disk, linux/amd64)",
+        "Price    $0.40 per hour; estimated compute until expiry about $0.40 "
+        "(60s min; save billed to delete; build/egress separate)",
+        "Expires  2030-01-02 14:10 UTC (in 1h 0m)",
+        "Starting ... ready",
+        "ssh my-team.sandbox",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("flags", "sent"),
+    [
+        (
+            "--name n --type small --ttl 2h --prompt hi --repo o/r --branch b "
+            "--secret A --secret B --static-mcp m --network open --privileged",
+            {
+                "name": "n",
+                "size": "small",
+                "stop_after": "2h",
+                "prompt": "hi",
+                "repo": "o/r",
+                "branch": "b",
+                "secrets": ["A", "B"],
+                "mcp": ["m"],
+                "network": "open",
+                "privileged": True,
+            },
+        ),
+        ("--no-privileged", {"privileged": False}),
+    ],
+)
+def test_create_sends_only_the_options_given(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: str,
+    sent: dict[str, Any],
+) -> None:
+    """Each option reaches the launch under its body key; the rest is not sent."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "create", str(folder), *flags.split()])
+    assert res.exit_code == 0, res.output
+    ids = {"setup_id": server.setup_id, "revision_id": server.revision_id}
+    assert server.launch_calls == [ids | sent]
+
+
+@pytest.mark.parametrize("flags", ["--ttl 1d", "--type huge"])
+def test_create_refuses_a_bad_option_before_any_call(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch, flags: str
+) -> None:
+    """A value the launch would refuse costs no build first."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "create", str(folder), *flags.split()])
+    assert res.exit_code == 2, res.output
+    assert server.paths == []
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [
+        httpx.ReadTimeout("timed out"),
+        httpx.Response(500, json={"detail": "boom"}),
+        httpx.Response(201, content=b"<html>"),
+    ],
+)
+def test_create_never_sends_a_lost_launch_again(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lost: httpx.Response | BaseException,
+) -> None:
+    """The person is told where to look, and no second sandbox is paid for."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.launch = lost
+    res = CliRunner().invoke(app, ["sandbox", "create", str(folder)])
+    assert res.exit_code == 2, res.output
+    assert len(server.launch_calls) == 1
+    assert "may be running, check `se sandbox ls`" in res.stderr
+
+
+@pytest.mark.parametrize(
+    ("row", "code", "said"),
+    [
+        (
+            {"state": "running", "error": "The start command failed."},
+            1,
+            "still runs and costs money. Delete it with `se sandbox rm my-team`",
+        ),
+        (
+            {"state": "failed", "error": "No machine."},
+            1,
+            "did not start: No machine.",
+        ),
+        (
+            {"state": "ended", "end_reason": "deleted_by_user"},
+            1,
+            "did not start: deleted by user",
+        ),
+        ({"state": "saving"}, 1, "did not start: it is saving its files"),
+        (
+            {"state": "ended", "end_reason": "done", "ready_at": "2030-01-02T13:11Z"},
+            0,
+            "my-team ended: done",
+        ),
+        ({"state": "stopped"}, 0, "my-team is stopped."),
+    ],
+)
+def test_create_start_outcomes_exit_code_and_json(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    row: dict[str, Any],
+    code: int,
+    said: str,
+) -> None:
+    """Every end of a start says why, offers no SSH and still prints its row."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.reads = [server.row(**row)]
+    res = CliRunner().invoke(app, ["sandbox", "create", "--json", str(folder)])
+    assert res.exit_code == code, res.output
+    assert said in res.stderr
+    answer = json.loads(res.stdout)
+    assert answer["state"] == row["state"] and "ssh" not in answer
+    assert {"sandbox_id", "name", "ready_at", "error", "end_reason"} <= set(answer)
+
+
+def test_create_json_names_ssh_and_refusal_while_waiting_says_it_may_run(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reachable row carries `ssh`; a lost row is printed with how to delete it."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "create", "--json", str(folder)])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.stdout)["ssh"] == "my-team.sandbox"
+
+    server.reads = [httpx.Response(404, json={"detail": "no such sandbox"})]
+    res = CliRunner().invoke(app, ["sandbox", "create", "--json", str(folder)])
+    assert res.exit_code == 2, res.output
+    assert "no such sandbox; my-team may still be running" in res.stderr
+    assert "`se sandbox rm my-team`" in res.stderr
+    assert json.loads(res.stdout)["state"] == "starting"
+
+
+def test_create_failed_build_launches_nothing(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed image exits 1 with the server's sentence."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    failed = {"id": server.image_id, "state": "failed", "error": "bad step"}
+    server.image_states = [failed | {"lines": []}]
+    res = CliRunner().invoke(app, ["sandbox", "create", str(folder)])
+    assert res.exit_code == 1, res.output
+    assert "error: bad step" in res.stderr
+    assert server.launch_calls == []
+
+
+@pytest.mark.parametrize(
+    ("stage", "said"),
+    [
+        ("before the build", "Nothing was started."),
+        ("during the launch", "The sandbox may be running; check `se sandbox ls`."),
+        ("while waiting", "my-team keeps running and costs money"),
+    ],
+)
+def test_create_ctrl_c_says_what_is_running(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+    said: str,
+) -> None:
+    """The note moves along as the money starts."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    if stage == "before the build":
+
+        def _interrupt(*_: Any) -> None:
+            """Ctrl-C before anything is sent."""
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr("ge_cli._sandbox._workspace", _interrupt)
+    elif stage == "during the launch":
+        server.launch = KeyboardInterrupt()
+    else:
+        server.stream_steps = [server._wake(), KeyboardInterrupt()]
+    res = CliRunner().invoke(app, ["sandbox", "create", str(folder)])
+    assert res.exit_code == 130, res.output
+    assert said in res.stderr
+
+
+@pytest.mark.parametrize(
+    ("typed", "flags", "asked", "launched"),
+    [
+        ("y\n", [], 1, 1),
+        ("n\n", [], 1, 0),
+        ("", ["--secret", "OPENAI_API_KEY"], 0, 1),
+    ],
+)
+def test_create_asks_once_about_own_keys_on_a_terminal(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typed: str,
+    flags: list[str],
+    asked: int,
+    launched: int,
+) -> None:
+    """One question for every own key; a key named with `--secret` is not asked."""
+    folder, server = _launch_setup(tmp_path, monkeypatch, KEYED)
+    server.workspace = {"organization_id": ORG, "name": "Acme"}
+    server.entries = [
+        _key("OPENAI_API_KEY", "user:user-1"),
+        _key("GH_TOKEN", "user:user-1"),
+    ]
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: True)
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), *flags], input=typed
+    )
+    assert res.stderr.count("Use your own keys? [y/N]") == asked, res.output
+    assert len(server.launch_calls) == len(server.image_calls) == launched
+    assert res.exit_code == (0 if launched else 2)
+    if launched:
+        assert server.setup_calls[0]["params"] == {"organization_id": ORG}
+
+
+def test_run_running_name_opens_its_shell_and_launches_nothing(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shell's exit code is `run`'s, and a running name costs nothing new."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    server.rows = [server.ready()]
+    opened = _fake_ssh(monkeypatch, code=7)
+    res = CliRunner().invoke(app, ["sandbox", "run", "My-Team.sandbox"])
+    assert res.exit_code == 7, res.output
+    assert opened == [SANDBOX]
+    assert server.paths == ["GET /sandboxes"]
+
+    server.rows = [server.row()]
+    res = CliRunner().invoke(app, ["sandbox", "run", "my-team"])
+    assert res.exit_code == 2, res.output
+    assert "my-team is starting" in res.stderr
+    assert server.launch_calls == []
+
+
+def test_run_path_creates_then_opens_the_shell_unless_detached(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`run` adds a shell to `create`; `--detach` does not, and `--json` needs it."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "run", str(folder)])
+    assert res.exit_code == 0, res.output
+    assert opened == [SANDBOX] and len(server.launch_calls) == 1
+
+    res = CliRunner().invoke(app, ["sandbox", "run", "-d", "--json", str(folder)])
+    assert res.exit_code == 0, res.output
+    assert opened == [SANDBOX] and len(server.launch_calls) == 2
+
+    server.reads = [server.row("running", error="The start command failed.")]
+    res = CliRunner().invoke(app, ["sandbox", "run", str(folder)])
+    assert res.exit_code == 1 and opened == [SANDBOX]
+
+    server.paths.clear()
+    res = CliRunner().invoke(app, ["sandbox", "run", "--json", str(folder)])
+    assert res.exit_code == 2 and server.paths == []
+    assert "--detach" in res.stderr
+
+
+@pytest.mark.parametrize(
+    ("argv", "status_path", "detail", "said"),
+    [
+        (["ls"], "/sandboxes", "Not Found", "does not run sandboxes"),
+        (
+            ["inspect", SANDBOX],
+            f"/sandboxes/{SANDBOX}",
+            "no such sandbox",
+            "no such sandbox",
+        ),
+        (["create"], "/sandboxes", "no such setup", "no such setup"),
+    ],
+)
+def test_404_keeps_the_reason_an_existing_route_writes(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    status_path: str,
+    detail: str,
+    said: str,
+) -> None:
+    """A list, an id route and a launch: only an absent route means no sandboxes."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    missing = httpx.Response(404, json={"detail": detail})
+    server.launch = missing
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer 404 on the route under test, outside the launch."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == status_path and request.method == "GET":
+            return missing
+        return server(request)
+
+    _mock_http(monkeypatch, handler)
+    extra = [str(folder)] if argv == ["create"] else []
+    res = CliRunner().invoke(app, ["sandbox", *argv, *extra])
+    assert res.exit_code == 2, res.output
+    assert said in res.stderr
