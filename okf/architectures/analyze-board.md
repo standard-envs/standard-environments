@@ -3398,7 +3398,7 @@ there). With JIT off, one such page read on the scratch copy takes this much dat
 
 Live had 13,258 shared jobs on 2026-12-13, so the plan is left as PostgreSQL picks it. Sending the
 statement through `viewer_rows` (`force_generic_plan`), with its SQL and answers unchanged, is due
-when live misses cost over 0.3 s of database time or shared jobs pass 40,000 (STA-1542).
+when live misses cost over 0.3 s of database time or shared jobs pass 40,000 (STA-880).
 
 Measured on 2026-10-28 on the production copy over loopback, with Postgres 18.6
 (`wal_level=logical`), the real API and `zero-cache` 1.10 and a Node client: APEX's 1,926

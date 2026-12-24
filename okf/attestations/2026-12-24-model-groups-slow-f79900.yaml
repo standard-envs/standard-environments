@@ -44,3 +44,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched this note for jit, leaderboard_store_read, leaderboard_live_read, leaderboard_building, answer_from_store, _stored_model_page, _hidden_trials, _note_backend and Model groups: no hit. The note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/model-groups-slow"
+  at: "2026-12-24T15:50:14.979260Z"
+  kind: reread
+  status: pass
+  method: "Read the new leaderboard_store_read passage, the opening of the Served (STA-880, Model) bullet and the paragraphs on the viewer check's second statement against store_read and answer_from_store in stored_leaderboard.py, _stored_model_page in leaderboard_model_groups.py, _model_gap_page in round_completion.py and _any_inaccessible in observability.py; the changed code was run on a scratch PostgreSQL 18 database and the lines of each kind of read were read. The rest of the note was not read."
+  details: "The answer of the store to a leaderboard read is logged as leaderboard_store_read; the shared-run check timings with and without JIT, and when to pin its plan."
