@@ -23,7 +23,7 @@ from ge_api.services.credentials import (
     RenewalBusy,
 )
 from ge_api.services.gateway_activation import PluginRunUnavailable
-from ge_api.services.jobs import JobSubmissionRefused, OwnKeyCatalogRetryable
+from ge_api.services.jobs import JobSubmissionRefused, ModelListUnread
 from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
@@ -38,6 +38,7 @@ from ge_core.credentials.oauth_refresh import (
     OAuthRefreshUnavailable,
 )
 from ge_core.pinned_clis import PinnedCli, pinned_cli, plugin_harnesses_for
+from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.run_plugins import refinement_role
 
 logger = logging.getLogger(__name__)
@@ -92,7 +93,8 @@ _WHY = {
     "gateway_required": "saved API keys need the gateway, which is off here",
     "model_unavailable": "the saved credential does not serve this model",
     "credential_unusable": (
-        "the credential chosen for this role was changed, removed or has expired"
+        "the credential chosen for this role was changed, removed or refused, or has "
+        "expired"
     ),
     "gateway_unavailable": "the gateway has no key for this role; ask again",
     "no_sign_in": "this role was handed no sign-in that can come back",
@@ -121,8 +123,11 @@ def role_refusals(role: str) -> Iterator[None]:
         raise role_refused("sign_in_busy", role, ask_again_in=exc.left) from None
     except PluginRunRefused as exc:
         code = exc.code
-    except OwnKeyCatalogRetryable:
-        code = "provider_unavailable"
+    except ModelListUnread as exc:
+        # Only a refused credential is a verdict. Review, shown invalid: "ask again only
+        # if `retryable`": a list still being made (`LISTING`) is not `retryable`.
+        refused = exc.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+        code = "credential_unusable" if refused else "provider_unavailable"
     except JobSubmissionRefused:
         code = "model_unavailable"
     except CredentialSelectionAmbiguous:
@@ -170,6 +175,8 @@ async def admit_roles(
                 saved=PluginPick(pick.cli, pick.model, credential.credential_id),
                 credential=credential,
                 run_id=job_id,
+                # The service sends a CLI's own name; a plugin's pick has Harbor's.
+                by_id=True,
             )
         rows.append(
             RefinementJobRole(

@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -123,6 +123,7 @@ from ge_core.ports.gateway_route import (
 )
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
+from ge_core.ports.model_gateway import ModelCatalog
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
@@ -1314,6 +1315,19 @@ async def launch_plugin_run(
     return analysis
 
 
+def _listed_id(served: Mapping[str, ModelCatalog], pick: PickedModel) -> str:
+    """The id *pick*'s list gives its model, by whichever name it was picked."""
+    return next(
+        (
+            model.provider_model_id
+            for catalog in served.values()
+            for model in catalog.models
+            if pick.name in (model.provider_model_id, model.harbor_model_name)
+        ),
+        pick.cli_model,
+    )
+
+
 async def admit_role(
     session: AsyncSession,
     services: Services,
@@ -1324,21 +1338,25 @@ async def admit_role(
     saved: PluginPick,
     credential: UserCredential,
     run_id: UUID,
+    by_id: bool = False,
 ) -> tuple[PickedModel, PluginRunGatewayRoute | None]:
-    """One role's pick as its run would use it: the model the key's catalog serves, and
-    the gateway route frozen for it (None for a sign-in)."""
+    """One role's pick as its run would use it, and its frozen gateway route (None for a
+    sign-in). *by_id* takes the list's own id too, and tells the CLI that one."""
     assert saved.agent and saved.model
     # Review (PR 827), edge case: `picked_model` is the same catalog choice's CLI id
     # (settings `pickFromRequest`); only a hand-built admin request splits them.
     pick = picked_model(saved.model, saved.picked_model, credential)
-    await validate_models_for_selected_credential(
+    served = await validate_models_for_selected_credential(
         session,
         models=[pick.name],
         selected={CredentialRole.AGENT: credential},
         catalogs=api.credential_model_catalogs,
         service=catalogs,
         agents=[saved.agent],
+        by_id=by_id,
     )
+    if by_id:
+        pick = replace(pick, cli_model=_listed_id(served, pick))
     route = await freeze_gateway_route(
         session,
         services,

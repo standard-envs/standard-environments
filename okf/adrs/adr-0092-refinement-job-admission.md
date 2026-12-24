@@ -190,6 +190,14 @@ another: every job's machine runs as the same Google account.
     none fits, or more than one does and none is the default, the job is refused before a
     machine starts. A job that asks for another role, CLI or model is refused. If the owner
     removes the chosen credential, the role gets no other.
+    - The model may have the name its CLI takes (`claude-opus-5-5`) or Harbor's
+      (`anthropic/claude-opus-5-5`). The CLI is told its own name either way.
+    - A list of the credential's models that is still being made, or that could not be read,
+      does not say whether it serves the model. The answer is then `provider_unavailable`, a
+      503 that means ask again, and never `model_unavailable`. If the provider refused the
+      credential itself, asking again does not help: that is `credential_unusable`.
+    - Nothing tells the service that such a list is there now. A click made while it is read
+      waits until the service next wakes for that owner.
     - An API key never leaves the app. The role gets a gateway key that serves its one model,
       and a repeated ask gets the same key while it is live. A key asked for late ends with
       the job's access.

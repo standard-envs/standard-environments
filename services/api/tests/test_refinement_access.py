@@ -53,6 +53,7 @@ from ge_api.routers import internal_refinement
 from ge_api.services import (
     credentials,
     gateway_activation,
+    jobs,
     plugin_runs,
     refinement_access,
     refinement_jobs,
@@ -68,6 +69,7 @@ from ge_api.services.jobs import (
 from ge_api.services.launch_admission import admission_scope
 from ge_api.services.refinement_jobs import JOB_ACCESS
 from ge_api.services.refinement_roles import role_refused
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.credentials import oauth_refresh
@@ -75,13 +77,22 @@ from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
 )
+from ge_core.harbor.provider_support import provider_for_harness
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    ModelCatalog,
+)
 from ge_core.run_plugins import DEFAULT_ROLE, JUDGE_ROLE, role_route_id
 
 WORKFLOW, SOURCE, ROUND, FIRST, SECOND = (UUID(int=n) for n in (1, 2, 11, 12, 13))
 KEYS = {FIRST: "first-job-key", SECOND: "second-job-key"}
 SIGN_IN = CredentialKind.OAUTH_SUBSCRIPTION
+API_KEY = CredentialKind.API_KEY
+AGY = CredentialProvider.ANTIGRAVITY
 CLAUDE_TOKEN = "sk-ant-oat01-made-up"
 SAVED_KEY = "sk-the-owners-own-key"
 #: A name its owner gave a credential, which no answer or log line may carry.
@@ -192,6 +203,68 @@ class Gateway:
         )
 
 
+class Lists:
+    """Every model list the launch's check reads. Each names a model twice, as its CLI
+    takes it and as Harbor does."""
+
+    def __init__(self) -> None:
+        """Serve the models these tests ask for."""
+        self.ids = (CODEX["model"], CLAUDE["model"])
+        #: Why the credential's list cannot be read, and an API key's own list at its
+        #: provider, which prices the gateway route.
+        self.unread: CatalogUnavailableReason | None = None
+        self.own_unread: CatalogUnavailableReason | None = None
+
+    def read(
+        self, row: ModelProvider, reader: UUID, unread: CatalogUnavailableReason | None
+    ) -> ModelCatalog:
+        """The list of *row* as *reader*'s credential reads it."""
+        ids = () if unread else self.ids
+        return ModelCatalog(
+            provider=row.credential_provider,
+            credential_id=reader,
+            endpoint=f"{row.id} 1.0",
+            freshness=CatalogFreshness.UNAVAILABLE
+            if unread
+            else CatalogFreshness.FRESH,
+            models=tuple(CatalogModel(i, row.harbor_model_name(i), i) for i in ids),
+            observed_at=NOW,
+            fresh_until=None,
+            stale_until=None,
+            reason=unread,
+        )
+
+    async def stored(
+        self, _session: Any, row: ModelProvider, credential: UserCredential, **_: Any
+    ) -> ModelCatalog:
+        """The list the main VM stored for a CLI's sign-in or key."""
+        return self.read(row, credential.credential_id, self.unread)
+
+    async def catalog(
+        self, provider_id: str, *, credential: Any, **_: Any
+    ) -> ModelCatalog:
+        """A provider's own list, for a key that runs another vendor's CLI."""
+        row = MODEL_PROVIDERS[provider_id]
+        return self.read(row, credential.credential_id, self.unread)
+
+    async def own_key_catalog(
+        self, provider_id: str, *, credential: Any, **_: Any
+    ) -> ModelCatalog:
+        """What an API key's provider lists for it."""
+        row = MODEL_PROVIDERS[provider_id]
+        return self.read(row, credential.credential_id, self.own_unread)
+
+    provider_for_harness = staticmethod(provider_for_harness)
+
+    def providers_for(self, _surface: Any) -> tuple[ModelProvider, ...]:
+        """Every provider's row."""
+        return tuple(MODEL_PROVIDERS.values())
+
+    def stored_provider_ids(self) -> tuple[str, ...]:
+        """No public list is stored."""
+        return ()
+
+
 class App:
     """The routes over stored rows, real saved secrets and a fake gateway."""
 
@@ -199,6 +272,7 @@ class App:
         """An owner's linked workflow, with no job yet and nothing saved."""
         self.secrets = LocalFileSecretStore(folder)
         self.gateway, self.openai, self.github = Gateway(), OpenAI(), GitHub()
+        self.lists = Lists()
         self.refreshed: list[tuple[dict[UUID, str], float]] = []
         #: Whether a request held a connection each time its sign-in was made to last.
         self.held: list[bool] = []
@@ -280,7 +354,7 @@ class App:
             deps.get_session: lambda: self.store,
             deps.get_api_config: lambda: settings(),
             deps.get_services: lambda: services,
-            deps.get_model_catalogs: lambda: object(),
+            deps.get_model_catalogs: lambda: self.lists,
             deps.get_github_app: self.github.app,
         }
         headers = {"authorization": f"Bearer {token(email=account)}"}
@@ -335,13 +409,14 @@ class App:
 
 @pytest.fixture
 def app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> App:
-    """The routes with the model lists, prices and provider calls answered here."""
+    """The routes with the model lists, prices and provider calls answered here; the
+    launch's own check reads those lists."""
     trust_google_key(monkeypatch)
     # Harbor's own discovery is slow; it lists a proxy for both CLIs beside these kinds.
     roster = [
         replace(row, credential_kinds=(*row.credential_kinds, CredentialKind.API_PROXY))
         for row in ROSTER[:2]
-    ]
+    ] + [replace(ROSTER[0], name="antigravity-cli", credential_provider=AGY)]
     monkeypatch.setattr(credentials, "native_agent_definitions", lambda: roster)
     built = App(tmp_path)
 
@@ -366,9 +441,7 @@ def app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> App:
         built.held.append(built.store.connected)
         return {}
 
-    monkeypatch.setattr(
-        plugin_runs, "validate_models_for_selected_credential", AsyncMock()
-    )
+    monkeypatch.setattr(jobs, "user_listed_catalog", built.lists.stored)
     monkeypatch.setattr(plugin_runs, "admit_own_key_price", price)
     monkeypatch.setattr(plugin_runs, "own_key_request_cost", lambda _price: None)
     monkeypatch.setattr(gateway_activation, "ensure_login_model", AsyncMock())
@@ -654,6 +727,116 @@ async def test_a_model_list_that_does_not_answer_is_worth_another_ask(
     assert _code(answer) == (503, "provider_unavailable")
     assert app.store.of(RefinementJob) == []
     assert (await app.admit()).status_code == 200
+
+
+@pytest.mark.parametrize("sent", ["the CLI's name", "Harbor's name"])
+@pytest.mark.parametrize(
+    ("cli", "provider", "kind", "model", "harbors"),
+    [
+        ("claude-code", "anthropic", SIGN_IN, "opus", "anthropic/opus"),
+        ("codex", "openai", SIGN_IN, "sol", "openai/sol"),
+        ("antigravity-cli", "antigravity", SIGN_IN, "neon", "antigravity/neon"),
+        ("claude-code", "anthropic", API_KEY, "opus", "anthropic/opus"),
+        ("codex", "openai", API_KEY, "sol", "openai/sol"),
+        ("claude-code", "openrouter", API_KEY, "a/opus", "openrouter/a/opus"),
+        ("codex", "openrouter", API_KEY, "openai/sol", "openrouter/openai/sol"),
+    ],
+)
+async def test_a_role_is_told_the_name_its_cli_takes(
+    app: App,
+    cli: str,
+    provider: str,
+    kind: CredentialKind,
+    model: str,
+    harbors: str,
+    sent: str,
+) -> None:
+    """The service sends a CLI's own name, or for an eval's reviewer Harbor's; either is
+    admitted, and the CLI and its gateway key hear the one the CLI takes."""
+    app.lists.ids = (model,)
+    app.choose(await app.save(CredentialProvider(provider), kind, SAVED_KEY), cli=cli)
+    asked = {"cli": cli, "model": model if sent == "the CLI's name" else harbors}
+    admitted = await app.admit(writer=asked)
+    assert admitted.status_code == 200, admitted.text
+    assert (await app.access(**asked)).json()["model"] == model
+    routes = app.store.of(PluginRunGatewayRoute)
+    served = [(route.cli_model, route.model) for route in routes]
+    assert served == ([(model, harbors)] if kind is API_KEY else [])
+
+
+#: What an unread list answers, by why: asking again helps, unless the provider refused
+#: the credential itself.
+UNREAD = [
+    (CatalogUnavailableReason.LISTING, (503, "provider_unavailable")),
+    (CatalogUnavailableReason.PROVIDER_TIMEOUT, (503, "provider_unavailable")),
+    (CatalogUnavailableReason.INVALID_RESPONSE, (503, "provider_unavailable")),
+    (CatalogUnavailableReason.CREDENTIAL_UNUSABLE, (409, "credential_unusable")),
+]
+
+
+@pytest.mark.parametrize("provider", ["openai", "openrouter"])
+@pytest.mark.parametrize(("reason", "refusal"), UNREAD)
+async def test_a_list_nobody_could_read_says_nothing_of_the_model(
+    app: App,
+    provider: str,
+    reason: CatalogUnavailableReason,
+    refusal: tuple[int, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A sign-in saved a moment ago is still being listed: "choose another model" would
+    be wrong. Once the list is there, the same ask passes or the model is refused."""
+    kind = SIGN_IN if provider == "openai" else API_KEY
+    app.choose(await app.save(CredentialProvider(provider), kind, _login("rt-1")))
+    app.lists.unread = reason
+    answer = await app.admit(writer=CODEX)
+    assert _code(answer) == refusal
+    assert LABEL not in answer.text + caplog.text
+    assert app.store.of(RefinementJob) == []
+    app.lists.unread, app.lists.ids = None, ("another",)
+    assert _code(await app.admit(writer=CODEX)) == (409, "model_unavailable")
+    app.lists.ids = (CODEX["model"],)
+    assert (await app.admit(writer=CODEX)).status_code == 200
+
+
+@pytest.mark.parametrize(("reason", "refusal"), UNREAD)
+async def test_an_api_keys_own_list_that_nobody_could_read_answers_alike(
+    app: App,
+    monkeypatch: pytest.MonkeyPatch,
+    reason: CatalogUnavailableReason,
+    refusal: tuple[int, str],
+) -> None:
+    """The provider's list for the key is read again to price its gateway route."""
+    monkeypatch.setattr(plugin_runs, "admit_own_key_price", jobs.admit_own_key_price)
+    await app.api_key()
+    app.lists.own_unread = reason
+    assert _code(await app.admit()) == refusal
+    app.lists.own_unread = None
+    assert (await app.admit()).status_code == 200
+
+
+async def test_a_plugin_runs_pick_still_goes_by_harbors_name(app: App) -> None:
+    """Only a refinement's role may be named by its CLI's own name, or have its name
+    changed to that one."""
+    saved = await app.codex()
+
+    async def admit(model: str) -> plugin_runs.PickedModel:
+        """The pick as a plugin run would keep it."""
+        picked, _ = await plugin_runs.admit_role(
+            app.store,  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            settings(),
+            app.lists,  # type: ignore[arg-type]
+            role=DEFAULT_ROLE,
+            saved=plugin_runs.PluginPick("codex", model, saved.credential_id),
+            credential=saved,
+            run_id=FIRST,
+        )
+        return picked
+
+    with pytest.raises(JobSubmissionRefused, match="models not allowed"):
+        await admit("gpt-6-luna")
+    name = "openai/gpt-6-luna"
+    assert await admit(name) == plugin_runs.PickedModel(name, name, None)
 
 
 async def test_no_refusal_names_the_credential(

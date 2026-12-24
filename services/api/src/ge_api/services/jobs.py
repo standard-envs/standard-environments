@@ -357,7 +357,19 @@ class JobSubmissionRefused(RuntimeError):
     """
 
 
-class OwnKeyCatalogUnreadable(JobSubmissionRefused):
+class ModelListUnread(JobSubmissionRefused):
+    """The credential's model list is still being made or could not be read, so nobody
+    knows whether it serves the model."""
+
+    def __init__(
+        self, message: str, reason: CatalogUnavailableReason | None = None
+    ) -> None:
+        """Keep the list's *reason* beside the text a person reads."""
+        super().__init__(message)
+        self.reason = reason
+
+
+class OwnKeyCatalogUnreadable(ModelListUnread):
     """The key's model list could not be read, whatever the credential's state."""
 
 
@@ -1531,13 +1543,16 @@ async def admit_own_key_price(
         # Report the listing error before checking the model's price.
         if catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE:
             # A rejected key is no unreadable list: a retry never keeps the old quote.
-            raise JobSubmissionRefused(f"{name} rejected this API key")
+            raise ModelListUnread(f"{name} rejected this API key", catalog.reason)
         refusal = (
             OwnKeyCatalogRetryable
             if catalog.reason.retryable
             else OwnKeyCatalogUnreadable
         )
-        raise refusal(f"{name} could not list models for this key ({catalog.reason})")
+        raise refusal(
+            f"{name} could not list models for this key ({catalog.reason})",
+            catalog.reason,
+        )
     match = next(
         (model for model in catalog.models if model.provider_model_id == model_id),
         None,
@@ -3742,7 +3757,7 @@ async def validate_models_for_selected_credential(
         allowed: set[str] = set()
         if not rows and static is not None:
             allowed = set(static.choices)
-        unavailable: list[str] = []
+        unavailable: dict[str, CatalogUnavailableReason] = {}
         for row in rows:
             assert service is not None
             if row.catalog_source is CatalogSource.USER_LISTED:
@@ -3778,7 +3793,7 @@ async def validate_models_for_selected_credential(
                     )
             served = served_cache[row.id]
             if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
-                unavailable.append(f"{row.id} catalog {served.reason.value}")
+                unavailable[row.id] = served.reason
             allowed |= _listed_names(served, by_id=by_id)
             # Earlier runs stored agy's tier-suffixed slugs; their base still vouches.
             allowed |= {
@@ -3796,8 +3811,9 @@ async def validate_models_for_selected_credential(
         if disallowed:
             # A dead catalog is the actual story, not "models not allowed"
             # (Devin, PR 103) — name it so the caller retries, not re-picks.
-            detail = f" ({'; '.join(unavailable)})" if unavailable else ""
-            raise JobSubmissionRefused(
+            dead = [f"{name} catalog {why.value}" for name, why in unavailable.items()]
+            detail = f" ({'; '.join(dead)})" if dead else ""
+            message = (
                 "models not allowed for credential "
                 f"{credential.credential_id} ({credential.provider.value}/"
                 f"{credential.kind.value})"
@@ -3806,6 +3822,11 @@ async def validate_models_for_selected_credential(
                 + ", ".join(disallowed)
                 + detail
             )
+            if unavailable:
+                # Review, shown invalid: "another list may be fresh": a job's role reads
+                # one list, and a launch shows this text, with every reason in it.
+                raise ModelListUnread(message, next(iter(unavailable.values())))
+            raise JobSubmissionRefused(message)
     return served_cache
 
 
@@ -4175,11 +4196,11 @@ async def _listed_for_admission(
         return catalog
     what = f"{catalog.endpoint} models for credential {credential.label!r}"
     if catalog.reason is CatalogUnavailableReason.LISTING:
-        raise JobSubmissionRefused(
-            f"{what} are being listed on the main VM; retry shortly"
+        raise ModelListUnread(
+            f"{what} are being listed on the main VM; retry shortly", catalog.reason
         )
     reason = catalog.reason.value if catalog.reason is not None else "unavailable"
-    raise JobSubmissionRefused(f"{what} are unavailable ({reason})")
+    raise ModelListUnread(f"{what} are unavailable ({reason})", catalog.reason)
 
 
 async def gateway_option_models(
