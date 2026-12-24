@@ -22,8 +22,6 @@ export interface SignIn {
   readonly saved: CredentialChoice | undefined;
   /** What the select calls picking nothing. */
   readonly unpicked: string;
-  /** The CLI's default credential, or "". */
-  readonly byDefault: string;
   /** Why a start with nothing picked would be refused, or null when it would not. */
   readonly problem: string | null;
 }
@@ -50,7 +48,7 @@ export function signInOf(
   } else if (!offered.credentials.length) problem = `No sign-in or key for ${cliName}. Add one in Settings.`;
   else if (offered.default_problem === "credential_ambiguous") problem = `You have more than one for ${cliName}. Choose one.`;
   else if (offered.default_problem) problem = `Your default can't run ${cliName} here. Choose one.`;
-  return { offered: offered.credentials, saved, unpicked, byDefault: offered.default_id ?? "", problem };
+  return { offered: offered.credentials, saved, unpicked, problem };
 }
 
 /** A role's harness, model and effort, and which sign-in or key it runs on for this eval. */

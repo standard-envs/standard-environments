@@ -259,12 +259,11 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
       const still = (id = "") => (signIn && !signIn.offered.some((each) => each.credential_id === id) ? "" : id);
       let credential = still(kept.picks[key]);
       if (same) {
-        // The solver that is the builder signs in as the builder does. The builder's default is
-        // named only when a sign-in saved for the solver would otherwise win.
+        // The solver that is the builder signs in as the builder does: what is picked, else what is
+        // saved for it. Settings save none for the solver, so sending none leaves both on the default.
         const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
-        let usual = signIn?.saved ? (theirs?.byDefault ?? "") : "";
-        if (theirs?.saved) usual = theirs.saved.problem ? "" : (theirs.saved.credential?.credential_id ?? "");
-        credential = still(kept.picks[`builder ${agent.cli}`]) || usual;
+        const saved = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
+        credential = still(kept.picks[`builder ${agent.cli}`]) || saved;
       }
       return { role, sameable, same, agent, key, signIn, credential };
     });

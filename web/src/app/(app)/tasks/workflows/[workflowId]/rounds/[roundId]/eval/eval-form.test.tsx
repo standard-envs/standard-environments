@@ -300,22 +300,14 @@ it("starts a role that has no model of its own on the workflow's for that CLI, a
   expect(made.sent[0].roles).toEqual({ builder: opus, solver: opus, judge: opus, review: opus });
 });
 
-/** The sign-ins with one choice saved for the solver on Codex, broken when *problem* says why. */
-function solverSaved(problem: string | null) {
-  const credential = problem ? null : { credential_id: "codex-other", label: "Other", kind: "api_key" };
-  return { ...KEYS, choices: [{ lane: "", role: "solver", cli: "codex", credential, problem }] };
-}
-
-it.each([null, "choice_removed"])("signs the solver in as the builder, whatever is saved for the solver (%s)", async (problem) => {
+it("names only the builder as short of a sign-in when the solver is the builder", async () => {
   const made = app();
-  made.keys = solverSaved(problem);
+  made.keys = { ...KEYS, clis: KEYS.clis.map((each) => ({ ...each, default_id: null, default_problem: "credential_ambiguous" })) };
   renderForm();
   await startButton();
-  await chooseJudge();
-  await userEvent.click(await startButton());
-  await waitFor(() => expect(made.sent).toHaveLength(1));
-  const roles = made.sent[0].roles as Record<string, { credential_id?: string }>;
-  expect([roles.builder.credential_id, roles.solver.credential_id]).toEqual([undefined, "codex-mine"]);
+  const missing = screen.getByText(/^Choose .+\.$/);
+  expect(missing).toHaveTextContent("a key or sign-in for the builder");
+  expect(missing).not.toHaveTextContent("solver");
 });
 
 it("sends no picked sign-in that has since gone", async () => {
