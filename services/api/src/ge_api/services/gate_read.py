@@ -126,6 +126,9 @@ async def read_gate_start(
         .order_by(Trial.agent_name != "nop", Trial.trial_id)
         .limit(1)
     )
+    # Review finding shown invalid: gate runs come only from the platform (gate.py,
+    # harbor_checks.py), never an upload, and task Compose cannot mount the trial
+    # folder (compose_networks.py), so this report is our environment's own.
     return None if report is None else GateStartRead.model_validate(report)
 
 

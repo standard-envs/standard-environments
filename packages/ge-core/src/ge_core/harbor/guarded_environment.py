@@ -151,6 +151,8 @@ class GuardedDockerEnvironment(DockerEnvironment):
         its last output lines, which Harbor drops."""
         if healthcheck is None and self.task_env_config.healthcheck is None:
             return
+        # Review finding shown invalid: Harbor ends a trial at a failed step's
+        # healthcheck (multi_step.py), so a later pass never replaces a failure.
         with self._last_output() as lines:
             try:
                 await super().run_healthcheck(healthcheck)

@@ -3330,9 +3330,10 @@ A container can print what a task keeps private, so only the task's author and a
   Harbor checks run; while that run has no record there is none, never an earlier run's.
 - A draft's gate sets it for the draft's author or an admin, not for someone who may only edit its
   base task.
-- `GET /trials/{id}`, whose `harbor_payload` already goes only to the run's submitter or an admin,
-  drops `_ge_start` unless the viewer wrote the task or is an admin. A trial that names no task, as a
-  draft's gate run does, keeps it only for an admin.
+- `GET /trials/{id}`, whose `harbor_payload` already goes only to the trial's owner
+  (`visibility.viewer_owns`: the submitter, or an admin unless the trial is owner-only), drops
+  `_ge_start` unless that viewer wrote the task or is an admin. A trial that names no task keeps it
+  only for an admin.
 - Trial analysis is never given it.
 
 Lanes: `docker` and `gcpbatch` record it for every launch that uses our environment class, not only

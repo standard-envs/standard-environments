@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 from collections.abc import Callable
@@ -28,6 +29,9 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.services import results
 from ge_api.services.job_logs import scrubber_for_materials
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.harbor.batch_evidence import load_phase_tree
 from ge_core.harbor.evidence import EvidenceAuthority, EvidenceReason
 
 
@@ -630,6 +634,18 @@ async def _capture_grade(
     return stored, rewards
 
 
+async def _stored_output(tree: Any, bucket_root: Path) -> Any:
+    """The grader's output as Batch ingest reads it, from both shipped manifests."""
+    bucket = LocalFileStorage(bucket_root)
+    phases = []
+    for phase in BatchPhase:
+        shipped = await bucket.put_dir_layered(tree.job_dir / phase.value)
+        phases.append((phase, bucket, shipped.digest))
+    handle = (tree.job_dir / "handle.json").read_text()
+    root = (await load_phase_tree(tree.job_id, phases, handle)).root
+    return root / str(tree.job_id) / "grader" / "jobs" / str(tree.job_id)
+
+
 def _write_start(
     trial: Path, session_id: str, grader: bool, containers: list[dict[str, Any]]
 ) -> None:
@@ -639,13 +655,14 @@ def _write_start(
     )
 
 
-@pytest.mark.parametrize("two_vm", [False, True])
+@pytest.mark.parametrize("machines", ["one", "two", "two-stored"])
 async def test_ingest_keeps_the_recorded_start_with_the_run_key_masked(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, two_vm: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, machines: str
 ) -> None:
     """STA-1574: the run's scrubber masks a key in a container's log, on one machine and
-    on two, and each declared file that never arrived is named."""
+    on two, from folders or the stored tree Batch reads, and missing files are named."""
     key = "made-up-run-key-9f2c41d7"
+    two_vm = machines != "one"
     if two_vm:
         fixture = Path(__file__).parents[3] / "packages/ge-core/tests"
         spec = importlib.util.spec_from_file_location(
@@ -678,9 +695,12 @@ async def test_ingest_keeps_the_recorded_start_with_the_run_key_masked(
     )
     if two_vm:
         tree.write_handle()
-    [candidate] = results._read_trial_results(
-        output, expected_platform_job_id=job_id
-    ).candidates
+    if machines == "two-stored":
+        output = await _stored_output(tree, tmp_path / "bucket")
+    batch_read = await asyncio.to_thread(
+        results._read_trial_results, output, expected_platform_job_id=job_id
+    )
+    [candidate] = batch_read.candidates
     assert isinstance(candidate.result, dict)
     scrubber, _ = scrubber_for_materials([key])
 

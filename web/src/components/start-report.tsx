@@ -59,6 +59,8 @@ function Part({ title, empty, children }: { title: string; empty: boolean; child
   return (
     <section aria-label={title} className="space-y-1">
       <h4 className="section-label">{title}</h4>
+      {/* Review finding shown invalid: an empty state, as "no check run yet" over a
+          gate's checks, not a caption on a figure. */}
       {empty ? <p className="text-faint">Nothing recorded</p> : children}
     </section>
   );
