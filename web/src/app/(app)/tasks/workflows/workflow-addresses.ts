@@ -13,6 +13,11 @@ export function workflowRunHref(workflowId: string, runId: string): string {
   return `${workflowHref(workflowId)}/runs/${runId}`;
 }
 
+/** Where the plan of one of a workflow's rounds is. */
+export function workflowRoundHref(workflowId: string, roundId: string): string {
+  return `${workflowHref(workflowId)}/rounds/${roundId}`;
+}
+
 /** Where a workflow's settings are, or those of one of its lanes. */
 export function workflowSettingsHref(workflowId: string, lane?: string): string {
   const path = `${workflowHref(workflowId)}/settings`;

@@ -4,6 +4,7 @@ and whose credentials its agents use, kept here (ADR-0092)."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Protocol
 from uuid import UUID
@@ -100,6 +101,56 @@ async def get_refinement(
     return await refinement.read(
         principal.user_id, workflow, f"/v1/workflows/{workflow_id}"
     )
+
+
+NO_SUCH_PLAN = "Plan not found"
+#: A round's id as the service shapes one, so nothing that could name another address.
+ROUND_ID = r"[a-z0-9][a-z0-9_.-]*"
+
+
+async def _with_run_names(
+    session: DbSession, workflow_id: UUID, document: dict[str, Any]
+) -> dict[str, Any]:
+    """*document* with the app's name for each round's run, where it has one: the
+    service knows a run by its folder alone (ADR-0093), a date and part of an id."""
+    # Review note: one query a round is kept. Both routes answer one round's document.
+    for each in document.get("rounds") or []:
+        if each.get("lane") and each.get("run"):
+            named = NamedRun(lane=each["lane"], folder=each["run"])
+            run = await named_run(session, workflow_id, named)
+            if run is not None:
+                each["run_name"] = run.name
+    return document
+
+
+def _round_id(round_id: str) -> str:
+    """A round's id from a page's address, shaped as `ROUND_ID`."""
+    # Review note: 404, not the retry press's 422, on purpose. This id comes from a page
+    # address a person can type, so a bad one reads as no such plan.
+    if not re.fullmatch(ROUND_ID, round_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_PLAN)
+    return round_id
+
+
+@router.get(
+    "/workflows/{workflow_id}/rounds/{round_id}",
+    response_model=dict[str, Any],
+    summary="One refinement round with its plan and comments",
+)
+async def get_refinement_round(
+    workflow_id: UUID,
+    workflow: OneWorkflow,
+    round_id: Annotated[str, Depends(_round_id)],
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """The service's document for a round of this workflow: the claim names no other.
+    Someone who may not act is sent no buttons and no drafts."""
+    document = await refinement.read(
+        principal.user_id, workflow, f"/v1/rounds/{round_id}", missing=NO_SUCH_PLAN
+    )
+    return await _with_run_names(session, workflow_id, document)
 
 
 @router.get(
@@ -247,9 +298,10 @@ class Press(Protocol):
         *,
         of: str | None = None,
         read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+        missing: str | None = None,
     ) -> Awaitable[dict[str, Any]]:
         """Send *action*. *of*: what is pressed on, if not the workflow. *read*: facts
-        the app adds."""
+        the app adds. *missing*: the 404 when the service has nothing there."""
         ...
 
 
@@ -283,6 +335,7 @@ async def _owner_press(
         *,
         of: str | None = None,
         read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+        missing: str | None = None,
     ) -> dict[str, Any]:
         """Send one press for a workflow the caller owns, and tell its open pages."""
         try:
@@ -303,6 +356,7 @@ async def _owner_press(
             body,
             tell,
             unhurried=_starts_work(action, body),
+            missing=missing,
         )
 
     return press
@@ -399,9 +453,42 @@ async def mark_run(sent: Mark, press: OwnerPress) -> dict[str, Any]:
 )
 async def retry_refinement_build(
     # The shape of the service's ids, so nothing that could name another address.
-    round_id: Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9_.-]*$")],
+    round_id: Annotated[str, Path(pattern=f"^{ROUND_ID}$")],
     press: OwnerPress,
 ) -> dict[str, Any]:
     """The round's records once the build is asked for. The claim names this workflow
     alone, so the service finds no round of another."""
     return await press("build/retry", of=f"/v1/rounds/{round_id}")
+
+
+class PointComment(BaseModel):
+    """What the reader typed on one point of a plan. An empty text removes the draft."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item: StrictStr
+    text: StrictStr
+
+
+@router.post(
+    "/workflows/{workflow_id}/rounds/{round_id}/comments",
+    response_model=dict[str, Any],
+    summary="Save or remove the caller's draft comment on one point of a plan",
+    responses=_REFUSED,
+)
+async def save_plan_comment(
+    workflow_id: UUID,
+    round_id: Annotated[str, Depends(_round_id)],
+    sent: PointComment,
+    session: DbSession,
+    press: OwnerPress,
+) -> dict[str, Any]:
+    """The round's records once the draft is kept. The claim names this workflow alone,
+    so the service finds no round of another."""
+    document = await press(
+        "comments",
+        sent.model_dump(),
+        of=f"/v1/rounds/{round_id}",
+        missing=NO_SUCH_PLAN,
+    )
+    return await _with_run_names(session, workflow_id, document)

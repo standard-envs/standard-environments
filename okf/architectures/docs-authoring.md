@@ -264,6 +264,10 @@ page says when it holds nothing or the service does not answer. Its actions para
 (`tasks-agent-traces-workflow-page-actions-p`, STA-1440) covers the owner's buttons on a
 finished run and on a failed or unstarted build, what a pressed run reads until its round shows,
 and what the page says when a press gets no answer.
+Its subsection "A plan's page" (`tasks-agent-traces-plan-page`, STA-1398) covers reaching a
+round's plan with Open the plan, its versions and what Compare with marks, who may comment and
+when a comment is saved, what happens to words not yet saved, and what an approved plan and a
+shared reader show.
 Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396) covers opening a
 workflow's or a lane's settings, who sees controls, the Harness box before an agent's model,
 how each kind of value saves and is refused, and what a lane or workflow shows for a value it

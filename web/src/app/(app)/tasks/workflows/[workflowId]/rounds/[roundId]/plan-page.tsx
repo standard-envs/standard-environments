@@ -1,0 +1,211 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+import { useState } from "react";
+
+import { counted, Failure, UNAVAILABLE } from "@/components/workflow-refinement";
+import { RoundChip } from "@/components/workflow-round";
+import { DatasetRequestError } from "@/data/dataset-client";
+import { fetchRoundPlan, type PlanVersion, refinementKeys, type RoundPlan } from "@/data/refinement-client";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useTypedComments } from "@/lib/plan-draft";
+import { formatRelative } from "@/lib/utils";
+
+import { workflowHref } from "../../../workflow-addresses";
+import { WorkflowFolder } from "../../workflow-page";
+import type { CommentMode, CommentPlace } from "./plan-comment";
+import { PlanPoints } from "./plan-points";
+
+/** Where each version came from, in words. */
+function sourceWords(source: string, owned: boolean): string {
+  if (source === "edit") return owned ? "Your edit" : "Edit";
+  return { draft: "First draft", revised: "Revised", approved: "Approved" }[source] ?? source;
+}
+
+/** Round statuses under which a planner has the plan. */
+const AT_PLANNING: ReadonlySet<string> = new Set(["starting", "plan_queued", "planning"]);
+
+/** The page of one round's plan: its text point by point, its versions, and the comments on it. */
+export function PlanPageView({ workflowId, roundId }: { workflowId: string; roundId: string }) {
+  return (
+    <WorkflowFolder workflowId={workflowId}>
+      {(folder, userId, failed) => (
+        <RoundView
+          // Review finding shown invalid: round ids are random, so two workflows don't share one, and
+          // neither this key nor the kept words' key needs the workflow in it.
+          key={`${userId} ${roundId}`}
+          place={{ userId, workflowId, roundId }}
+          workflowName={folder.name}
+          owned={folder.owner_id === userId}
+          failed={failed}
+        />
+      )}
+    </WorkflowFolder>
+  );
+}
+
+/** The round as it was last read, or why there is nothing to show. */
+function RoundView({
+  place,
+  workflowName,
+  owned,
+  failed,
+}: {
+  place: Omit<CommentPlace, "approved">;
+  workflowName: string;
+  owned: boolean;
+  failed: React.ReactNode;
+}) {
+  const { userId, workflowId, roundId } = place;
+  const key = refinementKeys.round(userId, workflowId, roundId);
+  const round = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => fetchRoundPlan(workflowId, roundId, signal),
+    // A round's document holds every version's text, so only its own notices read it again. A page opened
+    // again subscribes anew, and a newly ready stream re-reads what it newly hears.
+    staleTime: Infinity,
+  });
+  useLiveSubjects([liveSubject.refinementRound(workflowId, roundId)], key);
+  /** Read the round again. */
+  const retry = () => void round.refetch();
+  const status = round.error instanceof DatasetRequestError ? round.error.status : undefined;
+  const data = status === 404 ? undefined : round.data;
+
+  let body;
+  if (status === 404) body = <Failure text="This plan was not found." />;
+  else if (!data) {
+    body = round.isError ? (
+      <Failure text={status === 503 ? UNAVAILABLE : "Could not load this plan."} onRetry={retry} />
+    ) : (
+      <p role="status" className="font-mono text-[11px] text-faint">Loading plan…</p>
+    );
+  } else {
+    body = <Plan place={{ ...place, approved: data.approved !== null }} data={data} owned={owned} />;
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-5xl">
+      <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+        <Link className="button-secondary" href={workflowHref(workflowId)}>
+          {workflowName}
+        </Link>
+        <h1 className="min-w-0 break-words text-[15px] font-medium">
+          {[data?.lane, data?.run].filter(Boolean).join(" · ") || "Plan"}
+        </h1>
+        {/* A revision that did not finish says so below; the round's own status would say otherwise. */}
+        {data && data.problem === null ? <RoundChip status={data.status} /> : null}
+      </header>
+      <div className="space-y-3 p-4">
+        {failed}
+        {data && round.isError ? <Failure text="Could not refresh this plan." onRetry={retry} /> : null}
+        {body}
+      </div>
+    </div>
+  );
+}
+
+/** A round's plan, or what stands in its place while there is none. */
+function Plan({ place, data, owned }: { place: CommentPlace; data: RoundPlan; owned: boolean }) {
+  const newest = data.versions.at(-1);
+  if (!newest) {
+    if (AT_PLANNING.has(data.status)) return <p className="text-[12.5px] text-muted">The plan appears here when it is written.</p>;
+    if (data.status === "plan_failed" && data.failure !== null) return <p className="text-[12.5px] text-err">{data.failure}</p>;
+    return <p className="text-[12.5px] text-muted">This round has no plan.</p>;
+  }
+  return <Versions place={place} data={data} owned={owned} newest={newest} />;
+}
+
+/** The plan's versions, the one shown, what it is compared with, and the comments. */
+function Versions({ place, data, owned, newest }: { place: CommentPlace; data: RoundPlan; owned: boolean; newest: PlanVersion }) {
+  // Null follows the newest version and the one before the shown one.
+  const [picked, setPicked] = useState<number | null>(null);
+  const [against, setAgainst] = useState<number | "nothing" | null>(null);
+  const typed = useTypedComments(place.userId, place.roundId);
+  const shown = data.versions.find((version) => version.version === picked) ?? newest;
+  // Only a version with text can be compared with; a kept-back one says why when it is shown.
+  const earlier = data.versions.filter((version) => version.version < shown.version && version.text !== null);
+  const older = against === "nothing" ? undefined : (earlier.find((version) => version.version === against) ?? earlier.at(-1));
+  const latest = shown === newest;
+  let mode: CommentMode = "read";
+  if (latest && data.commentAction) mode = data.commentAction.enabled ? "write" : "closed";
+  const unsent = data.comments.filter((comment) => comment.state === "draft");
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11.5px]">
+        <p className="font-mono text-[10.5px] text-faint">
+          Version {shown.version} of {data.versions.length} · {sourceWords(shown.source, owned)}
+          {shown.at ? ` · ${formatRelative(shown.at)}` : ""}
+        </p>
+        {data.versions.length > 1 ? (
+          <label className="flex items-center gap-1.5">
+            Show
+            <select
+              className="input text-[11.5px]"
+              aria-label="Show version"
+              value={shown.version}
+              onChange={(event) => setPicked(Number(event.target.value) === newest.version ? null : Number(event.target.value))}
+            >
+              {data.versions.map((version) => (
+                <option key={version.version} value={version.version}>Version {version.version}</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {earlier.length > 0 ? (
+          <label className="flex items-center gap-1.5">
+            Compare with
+            <select
+              className="input text-[11.5px]"
+              aria-label="Compare with"
+              value={older?.version ?? "nothing"}
+              onChange={(event) => setAgainst(event.target.value === "nothing" ? "nothing" : Number(event.target.value))}
+            >
+              <option value="nothing">Nothing</option>
+              {earlier.map((version) => (
+                <option key={version.version} value={version.version}>Version {version.version}</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+      </div>
+      {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-muted">Being revised.</p> : null}
+      {data.problem !== null ? <p className="text-[12.5px] text-err">{data.problem}</p> : null}
+      {data.approved !== null ? <p className="text-[12.5px] text-muted">Version {data.approved} is approved.</p> : null}
+      {mode === "write" && unsent.length > 0 ? (
+        <p className="text-[12.5px]">
+          {/* Review note: the first draft is enough. The service holds a point's name back from no ordinary
+              heading, so each draft has its box, and points of one name share one draft and one box. */}
+          <button
+            type="button"
+            className="text-accent underline underline-offset-2"
+            onClick={() => document.getElementById(`draft-${unsent[0].id}`)?.focus()}
+          >
+            {counted(unsent.length, "comment")} saved, not sent.
+          </button>
+        </p>
+      ) : null}
+      {!latest && data.commentAction ? (
+        <p>
+          <button type="button" className="button-secondary" onClick={() => setPicked(null)}>
+            Comment on the newest version
+          </button>
+        </p>
+      ) : null}
+      {shown.text === null ? (
+        <p className="text-[12.5px] text-muted">{shown.withheld}</p>
+      ) : (
+        <PlanPoints
+          place={place}
+          shown={{ ...shown, text: shown.text }}
+          older={older}
+          comments={data.comments}
+          mode={mode}
+          newest={latest}
+          typed={typed}
+        />
+      )}
+    </>
+  );
+}

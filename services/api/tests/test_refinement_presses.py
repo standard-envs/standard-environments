@@ -47,12 +47,14 @@ REFINE = (f"{ONE}/refine", {**NIGHTLY, "seen": None})
 MARK = (f"{ONE}/mark", {**NIGHTLY, "refined": True})
 ROUND = "run-0123456789abcdef"
 RETRY = (f"{ONE}/rounds/{ROUND}/build/retry", None)
+COMMENT = (f"{ONE}/rounds/{ROUND}/comments", {"item": "Skills", "text": "Why?"})
 PRESSES = {
     "switch": SWITCH,
     "setting": GROUP,
     "refine": REFINE,
     "mark": MARK,
     "retry": RETRY,
+    "comment": COMMENT,
 }
 RUN = UUID(int=7)
 STARTED = datetime(2026, 12, 22, 10, tzinfo=UTC)
@@ -278,7 +280,14 @@ async def test_a_refusal_carries_the_services_sentence(
 
 @pytest.mark.parametrize(
     "action",
-    ["switch", "settings/{name}", "refine", "mark", "rounds/{round_id}/build/retry"],
+    [
+        "switch",
+        "settings/{name}",
+        "refine",
+        "mark",
+        "rounds/{round_id}/build/retry",
+        "rounds/{round_id}/comments",
+    ],
 )
 def test_a_press_does_not_document_every_422_as_a_list(action: str) -> None:
     """Break: a client generated to read a list, where a refusal sends a sentence."""
@@ -499,3 +508,90 @@ async def test_only_a_press_that_can_start_work_is_waited_for(
     world.answer = slow
     answer = await world.press(OWNER, *press)
     assert answer.status_code == (200 if waited_for else 503)
+
+
+async def test_a_comment_goes_to_its_rounds_own_address_as_typed(
+    world: Presses,
+) -> None:
+    """Break: a comment sent to the workflow's address, its words changed, an emptied
+    box not sent so the draft stays, or the round's pages not told."""
+    sent = {"item": "A heading, as it reads", "text": ""}
+    answer = await world.press(OWNER, f"{ONE}/rounds/{ROUND}/comments", sent)
+
+    (call,) = world.calls
+    assert (call.method, str(call.url)) == (
+        "POST",
+        f"{SERVICE_URL}/v1/rounds/{ROUND}/comments",
+    )
+    assert json.loads(call.content) == sent
+    claim = _claim(call)
+    assert (claim["may_act"], claim["workflows"]) == (True, [str(WORKFLOW)])
+    assert answer.status_code == 200
+    assert f"notify {ABOUT} {ABOUT}:run-1 {ABOUT}:run-2" in world.store.log
+
+
+@pytest.mark.parametrize(
+    ("said", "status", "detail"),
+    [("not_found", 404, "Plan not found"), ("unknown_format", 503, UNAVAILABLE)],
+)
+async def test_a_comment_on_a_round_the_service_does_not_have_is_not_found(
+    world: Presses, said: str, status: int, detail: str
+) -> None:
+    """Break: a round that is gone read as an outage, so the reader waits for it to come
+    back; or a service of another format read as a plan that is gone."""
+    world.answer = lambda _r: httpx.Response(404, json={"error": said})
+    answer = await world.press(OWNER, *COMMENT)
+    assert (answer.status_code, answer.json()) == (status, {"detail": detail})
+
+
+@pytest.mark.parametrize(
+    "round_id", ["Shop-1", "..%2Fworkflows", "%2e%2e", "a%3Fb", ".hidden"]
+)
+async def test_a_comment_on_an_id_no_round_has_is_not_sent(
+    world: Presses, round_id: str
+) -> None:
+    """Break: the browser's text put into the service's address."""
+    path = f"{ONE}/rounds/{round_id}/comments"
+    answer = await world.press(OWNER, path, COMMENT[1])
+    assert (answer.status_code, world.calls) == (404, [])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"item": "Skills"},
+        {"text": "Why?"},
+        {"item": "Skills", "text": None},
+        {"item": "Skills", "text": "Why?", "lane": "mac"},
+    ],
+    ids=["no text", "no point", "null text", "a field more"],
+)
+async def test_a_comment_of_another_shape_is_not_sent(
+    world: Presses, body: dict[str, Any]
+) -> None:
+    """Break: a missing text sent on as an empty one, which removes the draft."""
+    answer = await world.press(OWNER, f"{ONE}/rounds/{ROUND}/comments", body)
+    assert (answer.status_code, world.calls) == (422, [])
+
+
+@pytest.mark.parametrize("how", ["read", "comment"])
+async def test_a_round_names_its_run_as_the_app_does(world: Presses, how: str) -> None:
+    """Break: a plan headed by its run's folder, which the service knows it by, or
+    by the name of another workflow's or lane's run in a folder spelled alike."""
+    rounds = [
+        {"lane": "mac", "run": "f-nightly"},
+        {"lane": "mac", "run": "f-theirs"},
+        {"lane": "linux", "run": "f-nightly"},
+        {"lane": None, "run": None},
+    ]
+    world.answer = lambda _r: httpx.Response(
+        200,
+        json={"rounds": rounds},
+        headers={"X-Refinement-Changed": str(WORKFLOW)},
+    )
+    if how == "read":
+        answer = await world.get(OWNER, f"{ONE}/rounds/{ROUND}")
+    else:
+        answer = await world.press(OWNER, *COMMENT)
+    named = [each.get("run_name") for each in answer.json()["rounds"]]
+    assert (answer.status_code, named) == (200, ["nightly", None, None, None])

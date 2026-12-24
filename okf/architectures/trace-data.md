@@ -718,6 +718,22 @@ record and not the service's (ADR-0092). The page reads
 `refinement:<id>`, which a saved or cleared choice queues, and draws
 no row where that read answers 404.
 
+A round's plan has its own page, `/tasks/workflows/{id}/rounds/{round}` (STA-1398), which
+the workflow's page links to from each round whose planner has started, and an event log
+line links to where its result names a round. The page reads `GET
+/refinement/workflows/{id}/rounds/{round}` under the read rules above and reads it again
+only on `refinement:<id>:<round>`. The service knows a run by its folder alone, so both
+plan routes add the run's own name to the round, and the page shows that name. The owner's
+draft comment on a point is saved with
+`POST .../rounds/{round}/comments` `{item, text}`, under the buttons' rule of who may;
+an empty text removes the draft. The round's id must have the service's shape, so it can
+name no other address, and the service's `not_found` answers 404 where any other 404
+stays 503. The page takes points and their line numbers from the record and parses no
+headings, draws a comment control only where the record offers the `comment` action, and
+shows why the service keeps a version or an answer back. Words typed and not saved stay
+in the browser's storage under the user, the round and the point until they are saved,
+discarded or seen on an approved plan.
+
 Creation and rename trim surrounding whitespace and reject an empty name.
 
 Group and folder responses omit all CAS digests. Group reads build and encode the

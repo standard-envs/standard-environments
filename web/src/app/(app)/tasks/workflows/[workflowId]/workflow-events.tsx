@@ -10,7 +10,7 @@ import { type EventSearch, fetchWorkflowEvents, refinementKeys, type WorkflowEve
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
-import { workflowRunHref } from "../workflow-addresses";
+import { workflowRoundHref, workflowRunHref } from "../workflow-addresses";
 
 const EVERY_EVENT: EventSearch = { run: "", outcome: "", from: "", to: "" };
 
@@ -160,7 +160,17 @@ function EventRow({ workflowId, event, asked }: {
           {run.name}
         </Link>
       </p>
-      {result ? <p className={OUTCOME_COLORS[result.outcome] ?? "text-muted"}>{result.summary}</p> : null}
+      {result ? (
+        <p className={OUTCOME_COLORS[result.outcome] ?? "text-muted"}>
+          {result.round === null ? (
+            result.summary
+          ) : (
+            <Link className="underline underline-offset-2" href={workflowRoundHref(workflowId, result.round)}>
+              {result.summary}
+            </Link>
+          )}
+        </p>
+      ) : null}
       {state === "waiting" ? <p className="text-muted">Waiting to be sent.</p> : null}
       {state === "retrying" ? <p className="text-err">{`Not delivered yet. Tried ${counted(attempts, "time")}${next}.`}</p> : null}
       {problem ? <p className="text-err">{problem}</p> : null}

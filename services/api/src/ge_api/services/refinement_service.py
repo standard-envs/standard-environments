@@ -65,12 +65,16 @@ class RefinementService:
         workflows: OwnedWorkflows,
         path: str,
         params: dict[str, str | int | list[str]] | None = None,
+        *,
+        missing: str | None = None,
     ) -> dict[str, Any]:
-        """The records at *path* that *viewer_id* may see of *workflows*, or 503; why
-        goes to the log, without the address, the claim or the service's own text."""
+        """The records at *path* that *viewer_id* may see of *workflows*, 404 with
+        *missing* for none, or 503; logs why, without address, claim or its text."""
         try:
             headers = await self._headers(viewer_id, workflows)
-            return _records(await self._call("GET", path, headers, params=params))
+            reply = await self._call("GET", path, headers, params=params)
+            _refuse_missing(reply, missing)
+            return _records(reply)
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc) from None
 
@@ -83,9 +87,10 @@ class RefinementService:
         changed: Callable[[list[str]], Awaitable[None]],
         *,
         unhurried: bool = False,
+        missing: str | None = None,
     ) -> dict[str, Any]:
-        """The service's records after a press, its sentence as a 409 or 422, or 503.
-        *changed* hears which rounds' pages to tell, unless nothing was done."""
+        """The service's records after a press, its sentence as a 409 or 422, *missing*
+        as a 404, or 503. *changed* gets the rounds to tell, if anything was done."""
         try:
             headers = await self._headers(viewer_id, workflows)
         except _NoAnswer as exc:
@@ -113,6 +118,7 @@ class RefinementService:
             httpx.codes.UNPROCESSABLE_ENTITY,
         ):
             raise HTTPException(reply.status_code, _sentence(reply))
+        _refuse_missing(reply, missing)
         try:
             return _records(reply)
         except _NoAnswer as exc:
@@ -185,6 +191,19 @@ def _unavailable(
         "refinement service gave no answer owner=%s: %s", workflows.owner_id, reason
     )
     return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, told)
+
+
+def _refuse_missing(reply: httpx.Response, missing: str | None) -> None:
+    """404 with *missing* for the service's own "not_found": another 404 is a service
+    that doesn't fit."""
+    # Review note: the word in the body is enough. The service's 404s say "not_found"
+    # or "unknown_format", and a workflow outside the claim says the first on purpose.
+    if (
+        missing
+        and reply.status_code == httpx.codes.NOT_FOUND
+        and "not_found" in reply.text
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, missing)
 
 
 def _records(reply: httpx.Response) -> dict[str, Any]:
