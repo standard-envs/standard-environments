@@ -2771,6 +2771,8 @@ async def test_same_key_writers_keep_distinct_retry_budgets(
         registered, ordinary = (first, second) if registered_first else (second, first)
         # The registered writer ends first: thread order must not pick who fails.
         release[True].set()
+        # Review (local), shown invalid: a failed check below leaves the timeout block
+        # at once and is reported as itself, so no try/finally is needed.
         with pytest.raises(requests.exceptions.ReadTimeout):
             await registered
         assert len(bucket.upload_calls) == 1
