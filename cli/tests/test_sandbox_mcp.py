@@ -381,6 +381,8 @@ def test_mcp_auth_opens_browser_only_on_a_terminal(
     monkeypatch.setattr("ge_cli._sandbox_mcp._stdout_is_tty", lambda: True)
     monkeypatch.delenv("SSH_CONNECTION", raising=False)
     monkeypatch.delenv("SSH_TTY", raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("DISPLAY", ":0")
     _StandIn().install(monkeypatch)
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear"])
     assert res.exit_code == 0, res.output
