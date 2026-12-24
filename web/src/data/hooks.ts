@@ -1644,7 +1644,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
         const { data: row, isInvalidated } = state ?? {};
         if (!row || isInvalidated || (row.clientReadSequence ?? 0) <= lastChange.current) return undefined;
         const readAt = row.clientReadAt ?? 0;
-        return failedAt > readAt || vault.some(({ expiresAt }) => expiresAt &&
+        return failedAt >= readAt || vault.some(({ expiresAt }) => expiresAt &&
           Date.parse(expiresAt) >= readAt && Date.parse(expiresAt) <= Date.now()) ? undefined : row;
       };
       const plain = current("");

@@ -171,6 +171,16 @@ describe("heldAgentModels", () => {
     expect(listed(held(picked))).toEqual(["vendor/second"]);
   });
 
+  it("holds nothing when a read fails in the millisecond the row's own read began", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T12:00:00Z") });
+    const { held, read, result } = await picker();
+    await read();
+    expect(held(OWN)).toBeDefined();
+    answer = () => { throw new api.ApiRequestError("down", 403); };
+    await act(() => result.current.loadAgentModels("goose", OWN).catch(() => undefined));
+    expect(held(OWN)).toBeUndefined();
+  });
+
   it("counts a card as old once a key has expired since it was read, never for one that lapsed before", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T12:00:00Z") });
     const { held, read } = await picker();
