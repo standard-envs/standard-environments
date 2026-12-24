@@ -19,7 +19,7 @@ const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: u
   boards: new Map<string, unknown>(),
   // A published selection's replicated grant, and whether each shared read was enabled.
   shared: undefined as unknown, sharedReads: [] as boolean[],
-  // Set, the params the router answers with, as while its transition has not drawn a newer address.
+  // When set, the router answers with these params, as before its transition draws a newer address.
   heldSearch: undefined as string | undefined, datasetRounds: new Map<string, ReturnType<typeof useZeroDatasetRounds>>(), listeners: new Set<() => void>(),
   datasetRoundsEnabled: new Set<string>(), membersCalls: 0, personNamesIds: [] as string[][],
   /** Replace a board's replicated parts, as zero-cache would after a refresh. */
