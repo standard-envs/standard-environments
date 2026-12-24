@@ -81,7 +81,8 @@ later locks and writes, breaking the commit-end lock order.
    - **Pass 5 (public Analyze boards, STA-1034)** takes a separate transaction advisory
      lock `(1034, 1)` after four marker hops. In a fresh READ COMMITTED statement
      `settle_public_analyze` withdraws changed grants, deletes the asked boards'
-     non-grant outcomes (revision `1e2ab0933b2e`) and records requests. The
+     denied outcomes (revision `1e2ab0933b2e`), swaps the grant of a board only a rebuild
+     changed for a waiting outcome (revision `5b0e71c4da92`) and records requests. The
      worker takes this lock only for registration and publication after its source
      reads. Neither path writes earlier sources or locks their rows. See
      [ADR-0061](adr-0061-public-analyze-boards.md).

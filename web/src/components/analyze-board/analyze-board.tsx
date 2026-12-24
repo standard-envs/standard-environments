@@ -338,8 +338,9 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
     // The answer is owed and being prepared; the replica's own outcome says so when it is `served`.
     pending, served,
     grant, epoch,
-    // A grant just taken away, or the API's first answer after the replica answered: nothing kept is drawn until it arrives.
-    masked: (withdrawn && (read.isPending || read.isPlaceholderData)) || (answeredByReplica && rest && read.isPending),
+    // A grant just taken away with no rebuild waiting, or the API's first answer after the replica answered: nothing kept is
+    // drawn until it arrives. The database leaves a waiting outcome only where no reader lost access (ADR-0061).
+    masked: (withdrawn && answering !== "waiting" && (read.isPending || read.isPlaceholderData)) || (answeredByReplica && rest && read.isPending),
   };
 }
 
@@ -610,8 +611,10 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
     [`${legacyModel ? "All compared" : "All complete"} (${picked.size})`, m.order.filter((id) => picked.has(id))],
     ["Clear", []],
   ];
+  // Charts kept while their next build is owed are being recalculated, whatever their own flags said.
+  const recalculating = !heldForRun && (read.data.scores_updating || marked || status.pending);
   const emptyComplete = isFullRounds(m) && m.ids.length === 0 && m.complete.length === 0
-    && !heldForRun && !read.data.scores_updating && !marked && !read.data.scores_stale && !read.isRefetchError;
+    && !heldForRun && !recalculating && !read.data.scores_stale && !read.isRefetchError;
   const judge = read.data.judge;
   /** Whether *c* has data to draw on this board. */
   const hasCard = (c: Card) => { const w = viewFor(c); return (!c.show || c.show(w, judge)) && (!c.list || c.list(w, judge).length > 0 || (c.flat?.(w).length ?? 0) > 0); };
@@ -640,7 +643,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
       <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
     </div>
     {heldForRun && <p role="status" className="text-sm text-warn">A run is in progress. These statistics are calculated once, when the run finishes{refreshes ? "." : "; reload when it finishes to see them."}</p>}
-    {!heldForRun && (read.data.scores_updating || marked) && <p role="status" className="text-sm text-warn">Scores are being recalculated; {refreshes ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p>}
+    {recalculating && <p role="status" className="text-sm text-warn">Scores are being recalculated; {refreshes ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p>}
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
     {emptyComplete ? <p role="status" className="text-sm text-warn">No complete round yet.</p> : null}

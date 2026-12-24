@@ -560,9 +560,20 @@ def test_analyze_guide_explains_a_published_benchmarks_shared_board():
     assert "an owner's private reports never change them" in shared
     assert "no shared board reads the board with your own access" in shared
     assert "the shared board updates by itself on an open page" in shared
-    assert "while it is recalculated it keeps the last numbers and says so" in shared
-    assert "while a new one is built the page shows Building this board" in shared
-    assert "drew this group's or setup's board with your own access" in shared
+    assert (
+        "while new scores, a regrade or a public re-run recalculate it, an open page"
+        " keeps the last charts and says they are being recalculated"
+    ) in shared
+    assert (
+        "a page opened before the new ones are stored shows Building this board"
+        in shared
+    )
+    assert "takes the shared charts off until the new ones are stored" in shared
+    assert (
+        "a task or run the board counts is withdrawn or made private, the page"
+        in shared
+    )
+    assert "even while it is being recalculated" in shared
     assert (
         "the page asks the server, which still answers with the shared board" in shared
     )

@@ -3108,12 +3108,17 @@ calculation times, the default selection and the ten status fields together.
 Only assessments the stand-in may read enter the counts.
 
 An unpublish, archive, deletion start, loss of access or document change
-withdraws the affected grant at commit. When a live public board gets no grant,
+withdraws the affected grant at commit. Since revision `5b0e71c4da92` the rows
+of a public regrade or run-group re-run leave the grant in place, and a change only a rebuild made swaps it for a
+`waiting=true` row in that commit; every other change deletes the waiting row too
+([ADR-0061](../adrs/adr-0061-public-analyze-boards.md) lists each). When a live public
+board gets no grant,
 the worker stores a separate `public_analyze_states` row with no relation to
 parts (`waiting=true` when an unbuilt partition falls back to another marked
-partition, `waiting=false` on `AnalyzeStatsUnavailable`, a non-pending mismatch
+partition and the board still holds a grant or a waiting row, `waiting=false` when it
+holds neither, as after a loss of access, on `AnalyzeStatsUnavailable`, a non-pending mismatch
 or a hidden-task alias) and deletes it when a grant is written or the board
-stops being live. Since revision `1e2ab0933b2e` pass five deletes that row in the
+stops being live. Since revision `1e2ab0933b2e` pass five deletes a denied row in the
 commit that asks again, so a repeated identical denial is a new row; the
 revision also asked once for every board then stored as denied.
 
@@ -3170,16 +3175,19 @@ rule, in `web/src`:
   a board stored without `first_view`. Its board is read over REST, under a key of its own,
   only while its main or named judge parts hold no built document or its later parts yielded
   to REST (`viaRest`); a refusal the viewer got earlier never covers it.
-- A waiting outcome asks nothing and shows the building view, unless the page keeps the
-  board it drew. The kept board is tied to the viewer and selection, so a user or
-  selection change drops it, and a refusal or a withdrawal masks it.
+- A waiting outcome asks nothing. A page that drew the board keeps it, a grant's board
+  included, with the line "Scores are being recalculated; this board refreshes when the
+  new statistics are stored."; any other page shows the building view. The kept board is
+  tied to the viewer and selection, so a user or selection change drops it, and a refusal
+  or a withdrawal that leaves nothing waiting masks it.
 - The replica before its deadline shows Loading.
 - The API answers with one status GET whose key holds both queries' answers, so each
   new answer asks once and no timer asks again. A pending answer shows the building
   view, and says to reload when Zero does not serve the page.
-- A withdrawn grant hides the kept board and its held controls until a status GET
-  answers after the withdrawal, which with no grant answers under the viewer's own
-  access, as the board read then does.
+- A withdrawn grant with no waiting outcome, or whose waiting outcome then goes, hides the
+  kept board and its held controls at once, until a status GET answers after the
+  withdrawal, which with no grant answers under the viewer's own access, as the board read
+  then does. The page forgets what it drew, so a later waiting outcome does not show it.
 - Each time a grant or a waiting outcome starts answering, a count shared by every view
   of the board, never fetched or collected, goes up (`useAnalyzeBoardStatus`), and the status key and the viewer's
   own board REST key end with it (a grant's REST key ends with `grant` instead); neither
@@ -3625,7 +3633,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   withdraw the grant at commit. The next status or board read then answers under the
   reader's own access. Since STA-1034-P2Z the page hides the board it drew from the
   grant and its held card choices until a status GET answers after the withdrawal, and
-  shows the building view while that answer is pending. This holds on every lane.
+  shows the building view while that answer is pending. After a change only a rebuild made
+  (revision `5b0e71c4da92`), an open page keeps the charts it drew and says they are being
+  recalculated until the next grant, and still hides them at once if access is lost
+  meanwhile. This holds on every lane.
 - **No judge criterion, criteria count or Rubric row is stored (2026-11-30, STA-110).** Once
   STA-110 removed the Quality cards, no card read the `judge:`, `criteria_passed:`,
   `criteria_scored:` or `criteria_pass:` keys, `criterion_pass_fraction` or `criterion_all_pass`,

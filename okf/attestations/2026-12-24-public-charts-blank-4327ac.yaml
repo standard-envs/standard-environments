@@ -1,0 +1,30 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/public-charts-blank"
+  at: "2026-12-24T04:40:18.653954Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed on what an open shared Analyze board shows during a rebuild, and db/tables/__init__.py now exports PublicAnalyzeRebuild. Searched each note with grep -niE for public_analyze, shared board, publicSelection, publicState, Building this board, published benchmark's, being recalculated and shared answer: only three campaign lines matched (converting a round, read rule, Convert button) and none describes this. The bodies were not otherwise read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/public-charts-blank"
+  at: "2026-12-24T04:40:18.653954Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed on what an open shared Analyze board shows during a rebuild, and db/tables/__init__.py now exports PublicAnalyzeRebuild. Searched each note with grep -niE for public_analyze, shared board, publicSelection, publicState, Building this board, published benchmark's, being recalculated and shared answer: only three campaign lines matched (converting a round, read rule, Convert button) and none describes this. The bodies were not otherwise read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/public-charts-blank"
+  at: "2026-12-24T04:40:18.653954Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed on what an open shared Analyze board shows during a rebuild, and db/tables/__init__.py now exports PublicAnalyzeRebuild. Searched each note with grep -niE for public_analyze, shared board, publicSelection, publicState, Building this board, published benchmark's, being recalculated and shared answer: only three campaign lines matched (converting a round, read rule, Convert button) and none describes this. The bodies were not otherwise read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/public-charts-blank"
+  at: "2026-12-24T04:40:18.653954Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed on what an open shared Analyze board shows during a rebuild, and db/tables/__init__.py now exports PublicAnalyzeRebuild. Searched each note with grep -niE for public_analyze, shared board, publicSelection, publicState, Building this board, published benchmark's, being recalculated and shared answer: only three campaign lines matched (converting a round, read rule, Convert button) and none describes this. The bodies were not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/public-charts-blank"
+  at: "2026-12-24T04:40:18.653954Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed on what an open shared Analyze board shows during a rebuild, and db/tables/__init__.py now exports PublicAnalyzeRebuild. Searched each note with grep -niE for public_analyze, shared board, publicSelection, publicState, Building this board, published benchmark's, being recalculated and shared answer: only three campaign lines matched (converting a round, read rule, Convert button) and none describes this. The bodies were not otherwise read."

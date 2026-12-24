@@ -410,6 +410,7 @@ async def test_shared_standard_grants_only_what_every_reader_may_read(
         "replaced judge",
         "denied",
         "waiting",
+        "waiting after a loss",
         "not live",
         "new input",
         "pruned input",
@@ -448,7 +449,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         group_id=group_id,
         partition_id="v1",
         is_default=True,
-        waiting=case == "waiting",
+        waiting=case.startswith("waiting"),
     )
     events: list[str] = []
     writes: list[tuple[str, str, Any, Any]] = []
@@ -471,7 +472,7 @@ async def test_drain_never_publishes_over_a_new_generation(
             assert "REPEATABLE READ" in str(statement)
             return []
         watched = [source, main, judge]
-        if case == "pruned input":
+        if case in {"pruned input", "waiting"}:
             watched.append(obsolete)
         return [(main, 7, watched)]
 
@@ -488,6 +489,10 @@ async def test_drain_never_publishes_over_a_new_generation(
                     if case == "already served"
                     else [(main, 8 if case == "late" else 7)]
                 )
+            if "FROM public_analyze_states" in str(statement):
+                assert "FROM public_analyze_boards" in str(statement)
+                assert "public_analyze_states.waiting" in str(statement)
+                return [(main,)] if case == "waiting" else []
             if "FROM public_analyze_boards" in str(statement):
                 return [(main,)] if case == "still granted" else []
             stored = new if case == "replaced judge" else judge
@@ -519,7 +524,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         events.append("compute")
         if case == "failure":
             raise RuntimeError("transient")
-        if case in {"denied", "waiting"}:
+        if case in {"denied", "waiting", "waiting after a loss"}:
             return [], [outcome]
         return [answer], []
 
@@ -585,7 +590,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         assert events == ["read", "compute", "write", "locked"]
         if case in {"late", "already served", "replaced judge"}:
             assert not ops
-        elif case in {"denied", "waiting"}:
+        elif case in {"denied", "waiting", "waiting after a loss"}:
             assert not any(table == "public_analyze_inputs" for _, table in ops)
             assert ("delete", "public_analyze_boards") in ops
             state_inserts = [
@@ -819,3 +824,280 @@ def test_pass_five_drops_stale_states_and_asks_denied_boards_once(
         "SELECT board_id FROM denied ON CONFLICT (board_id) "
         "DO UPDATE SET generation = excluded.generation"
     )
+
+
+#: What a change to each captured table does to a stored answer. A public regrade's or
+#: re-run's rows and a rebuild keep the charts; a table not sorted here must hide them.
+_CAPTURED = {
+    "rerun": {
+        "job_submissions",
+        "run_group_attempt_executions",
+        "trial_rewards",
+        "trials",
+    },
+    "rebuild": {
+        "analyze_board_parts",
+        "analyze_group_stats",
+        "analyze_judge_stats",
+        "analyze_model_stats",
+    },
+    "asks": {
+        "analysis_attempts",
+        "analyze_board_configs",
+        "analyze_board_trials",
+        "canonical_dataset_publications",
+        "canonical_dataset_tasks",
+        "dataset_pipeline_definitions",
+        "dataset_pipeline_runs",
+        "job_env",
+        "score_refresh_queue",
+        "trial_grades",
+        "trial_outcomes",
+    },
+    "hides": {
+        "analyses",
+        "analysis_jobs",
+        "custom_benchmark_tasks",
+        "custom_benchmarks",
+        "draft_revision_runs",
+        "leaderboard_groups",
+        "leaderboard_model_settings",
+        "run_group_jobs",
+        "run_group_task_revisions",
+        "run_group_tasks",
+        "run_groups",
+        "task_run_returns",
+        "tasks",
+    },
+}
+
+
+def _installed(monkeypatch: pytest.MonkeyPatch, step: str = "") -> dict[str, str]:
+    """The public Analyze functions every migration leaves installed, by name; *step*
+    names a revision file to take back down again."""
+    import re
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic import op
+
+    ran: list[str] = []
+    monkeypatch.setattr(op, "execute", ran.append)
+    for name in ("create_table", "create_index", "drop_table"):
+        monkeypatch.setattr(op, name, MagicMock())
+    versions = Path(__file__).parents[1] / "migrations/versions"
+    for path in sorted(versions.glob("*.py")):
+        if "public_analyze_pending" in path.read_text():
+            revision = run_path(str(path))
+            revision["upgrade"]()
+            if path.name == step:
+                revision["downgrade"]()
+    functions: dict[str, str] = {}
+    for ddl in ran:
+        if found := re.match(r"CREATE (?:OR REPLACE )?FUNCTION (\w+)\(\)", ddl):
+            functions[found[1]] = ddl.replace("OR REPLACE ", "", 1)
+    return functions
+
+
+def _records(body: str) -> dict[str, list[tuple[str, str]]]:
+    """Per event, each write of a capture: the bit it records, or "rebuild", and the
+    rows it compares."""
+    import re
+
+    events = dict(
+        zip(
+            ("INSERT", "DELETE", "UPDATE"),
+            re.split(r"ELSIF TG_OP = 'DELETE' THEN|\n    ELSE ", body),
+            strict=True,
+        )
+    )
+    write = re.compile(
+        r"INSERT INTO public_analyze_(pending|rebuilds) .*?"
+        r"SELECT DISTINCT txid_current\(\), changed\.id(.*?) FROM "
+        r"\((SELECT .*?|\(SELECT .*?\))\) delta",
+        re.S,
+    )
+    return {
+        event: [
+            ("rebuild" if into == "rebuilds" else bit.removeprefix(", "), rows)
+            for into, bit, rows in write.findall(text)
+        ]
+        for event, text in events.items()
+    }
+
+
+def test_every_captured_table_is_sorted_and_an_unlisted_one_hides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A table captured by any migration is in exactly one list, and its installed
+    function records what that list says for every event."""
+    functions = _installed(monkeypatch)
+    captured = {name.removeprefix("pa_") for name in functions if name[:3] == "pa_"}
+    listed = [table for tables in _CAPTURED.values() for table in tables]
+    assert sorted(listed) == sorted(captured - {"truncate"})
+    for kind, bit in (("hides", "true"), ("asks", "false"), ("rebuild", "rebuild")):
+        for table in _CAPTURED[kind]:
+            for event, writes in _records(functions[f"pa_{table}"]).items():
+                bits = [
+                    bit
+                    for bit, rows in writes
+                    if """WHERE part = '["stale"]'""" not in rows
+                ]
+                assert bits == [bit], (table, event)
+    mark = [
+        [bit for bit, rows in writes if """WHERE part = '["stale"]'""" in rows]
+        for writes in _records(functions["pa_analyze_board_parts"]).values()
+    ]
+    assert mark == [["false"]] * 3
+
+
+def test_only_a_public_regrade_or_re_run_keeps_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A regrade's or run-group re-run's rows, saved or stepping status, record no
+    withdrawal. A first attempt's, or a private, owner-only or purged job's, do."""
+    functions = _installed(monkeypatch)
+    records = {
+        table: _records(functions[f"pa_{table}"]) for table in _CAPTURED["rerun"]
+    }
+    conditional = {
+        (table, event)
+        for table, events in records.items()
+        for event, writes in events.items()
+        if any(bit != "true" for bit, _ in writes)
+    }
+    assert conditional == {
+        ("job_submissions", "INSERT"),
+        ("job_submissions", "UPDATE"),
+        ("run_group_attempt_executions", "INSERT"),
+        ("trials", "INSERT"),
+        ("trial_rewards", "INSERT"),
+        ("trial_rewards", "UPDATE"),
+        ("trial_rewards", "DELETE"),
+    }
+    for table, event in conditional:
+        bit = " ".join(records[table][event][0][0].split())
+        assert bit.startswith("(NOT EXISTS ( SELECT 1 FROM job_submissions j")
+        assert (
+            "AND (j.retry_of_trial_id IS NOT NULL OR EXISTS ( "
+            "SELECT 1 FROM run_group_attempt_executions e "
+            "WHERE e.job_id = j.job_id AND e.attempt_number > 0)) "
+            "AND j.purged_at IS NULL AND NOT coalesce("
+        ) in bit
+        assert bit.count("AND NOT coalesce((j.harbor_job_config->") == 2
+        assert ") OR EXISTS ( SELECT 1 FROM trials o WHERE o.job_id = " in bit
+        assert bit.endswith(" AND o.owner_only))")
+    (_, every), (always, access) = records["job_submissions"]["UPDATE"]
+    assert always == "true"
+    fields = [
+        {
+            part.strip()
+            for part in rows.split(" FROM ")[0].split("SELECT ")[1].split(",")
+        }
+        for rows in (every, access)
+    ]
+    assert fields[0] - fields[1] == {
+        "submitted_at",
+        "status",
+        "source_evidence_digest",
+        "retained_output_ref",
+    }
+    assert fields[1] < fields[0]
+
+
+@pytest.mark.parametrize(
+    ("loss", "table", "event", "field"),
+    [
+        ("unpublished", "custom_benchmarks", "UPDATE", "visibility"),
+        ("archived", "custom_benchmarks", "UPDATE", "archived_at"),
+        ("deleting", "custom_benchmarks", "UPDATE", "deletion_started_at"),
+        ("task made private", "tasks", "UPDATE", "visibility"),
+        ("task withdrawn", "tasks", "UPDATE", "state"),
+        ("task removed", "custom_benchmark_tasks", "DELETE", "task_id"),
+        ("run purged", "job_submissions", "UPDATE", "purged_at"),
+        ("job made owner-only", "job_submissions", "UPDATE", "AS private"),
+        ("trial made owner-only", "trials", "UPDATE", "owner_only"),
+        ("run made owner-only", "run_groups", "UPDATE", "owner_only"),
+    ],
+)
+def test_access_lost_while_a_rebuild_waits_removes_the_waiting_outcome(
+    loss: str, table: str, event: str, field: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The change records an unconditional withdrawal, and pass five then deletes the
+    grant and the waiting outcome in that commit and leaves no new one."""
+    functions = _installed(monkeypatch)
+    assert any(
+        bit == "true" and field in rows
+        for bit, rows in _records(functions[f"pa_{table}"])[event]
+    ), loss
+    settle = " ".join(functions["settle_public_analyze"].split())
+    # The worker stores under this lock too, so its answer cannot miss the loss.
+    assert settle.index("PERFORM pg_advisory_xact_lock(1034, 1);") < settle.index(
+        "WITH affected AS"
+    )
+    assert "bool_or(withdraw) AS withdraw, bool_or(rebuilt) AS rebuilt" in settle
+    assert (
+        "DELETE FROM public_analyze_boards b USING targets t "
+        "WHERE b.board_id = t.board_id AND (t.withdraw OR t.rebuilt)"
+    ) in settle
+    assert (
+        "DELETE FROM public_analyze_states s USING targets t "
+        "WHERE s.board_id = t.board_id AND (t.withdraw OR NOT s.waiting)"
+    ) in settle
+    waits = settle[settle.index("INSERT INTO public_analyze_states") :]
+    assert waits.index("FROM closed WHERE NOT withdraw") < waits.index(
+        "INSERT INTO public_analyze_asks"
+    )
+
+
+def test_a_kept_job_made_private_later_withdraws_through_its_run_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A re-run or regrade keeps the charts before its board watches the new job, so
+    losing access to that job withdraws through ids the board already watches."""
+    import re
+
+    functions = _installed(monkeypatch)
+    lost = re.compile(
+        r"INSERT INTO public_analyze_pending \(txid, source_id, withdraw\) "
+        r"SELECT DISTINCT txid_current\(\), reached\.id, true FROM \((.*?)\) delta "
+        r"CROSS JOIN LATERAL \( SELECT r\.retry_of_trial_id FROM job_submissions r "
+        r"WHERE r\.job_id = delta\.job_id UNION ALL "
+        r"SELECT e\.group_id FROM run_group_attempt_executions e "
+        r"WHERE e\.job_id = delta\.job_id AND e\.attempt_number > 0 \) reached\(id\) "
+        r"WHERE reached\.id IS NOT NULL AND (.*?) ON CONFLICT DO NOTHING; "
+        r"IF FOUND THEN INSERT INTO public_analyze_markers"
+    )
+    found = {
+        table: lost.findall(" ".join(functions[f"pa_{table}"].split()))
+        for table in _CAPTURED["rerun"]
+    }
+    assert {table: len(writes) for table, writes in found.items()} == {
+        "job_submissions": 1,
+        "trials": 2,
+        "trial_rewards": 0,
+        "run_group_attempt_executions": 0,
+    }
+    ((access, hidden),) = found["job_submissions"]
+    # Its status steps alone never reach the run group again.
+    assert "AS private" in access and "AS skill_private" in access
+    assert "purged_at" in access and " status" not in access
+    assert hidden.startswith("(NOT EXISTS (") and "o.owner_only" in hidden
+    for rows, turned in found["trials"]:
+        assert "owner_only" in rows
+        assert turned.startswith("delta.owner_only AND EXISTS ( SELECT 1 FROM job_s")
+
+
+def test_the_rebuild_waits_downgrade_restores_each_installed_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Taking the revision down leaves the functions the earlier ones installed."""
+    from pathlib import Path
+
+    name = "20261224_public_analyze_rebuild_waits.py"
+    down = _installed(monkeypatch, step=name)
+    glob = Path.glob
+    monkeypatch.setattr(
+        Path, "glob", lambda path, at: [p for p in glob(path, at) if p.name != name]
+    )
+    assert down == _installed(monkeypatch)
