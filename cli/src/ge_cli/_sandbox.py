@@ -304,8 +304,9 @@ def inspect(
     """Show one sandbox's details."""
     with _errors():
         login = _push.load_login()
+        target = name.lower().removesuffix(".sandbox")
         with _push.client() as http:
-            sandbox_id = _uuid_str(name.lower().removesuffix(".sandbox"))
+            sandbox_id = _uuid_str(target)
             if sandbox_id is None:
                 rows = request("GET", "/sandboxes", login=login, client=http)
                 sandbox_id = str(find(name, rows=rows)["sandbox_id"])
@@ -344,7 +345,7 @@ def inspect(
         and detail.get("ready_at") is not None
         and not detail.get("error")
     ):
-        fields.append(("SSH", f"ssh {_cell(detail['name'])}.sandbox"))
+        fields.append(("SSH", f"ssh {_cell(target)}.sandbox"))
     if detail.get("end_reason"):
         fields.append(("End reason", _cell(detail["end_reason"])))
     if detail.get("error"):

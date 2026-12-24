@@ -800,3 +800,27 @@ def test_noncanonical_uuid_spellings_and_32_hex_name_behave_as_names(
         assert f"no sandbox named {bad_spelling.lower()}" in res_bad.stderr
         assert seen == [("GET", "/sandboxes", {})]
         assert deleted == [FIRST]
+
+
+def test_inspect_duplicate_names_ssh_line_uses_typed_id(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When two sandboxes share a name, `inspect <id>` suggests `ssh <id>.sandbox`."""
+    now = datetime.now(UTC)
+    one = _sandbox_row(sandbox_id=FIRST, name="box", state="running", ready_at=now)
+    two = _sandbox_row(sandbox_id=SECOND, name="box", state="running", ready_at=now)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Return detail for FIRST when queried by ID."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/sandboxes":
+            return httpx.Response(200, json=[one, two])
+        if path == f"/sandboxes/{FIRST}":
+            return httpx.Response(200, json=one)
+        raise AssertionError(path)
+
+    _mock_http(monkeypatch, handler)
+    res = CliRunner().invoke(app, ["sandbox", "inspect", FIRST])
+    assert res.exit_code == 0, res.output
+    assert f"ssh {FIRST}.sandbox" in res.output
+    assert "ssh box.sandbox" not in res.output
