@@ -1,7 +1,7 @@
 - note: "okf/architectures/trace-data.md"
   by: "claude/sta-1145-codex-model-name"
-  at: "2026-12-24T10:24:00.102910Z"
+  at: "2026-12-24T10:49:09.154090Z"
   kind: reread
   status: pass
-  method: "Read trace-data.md:328-362 against codex_session.py (whole file), the metadata sent in _workflow_batches.py and the cut in _workflow_upload.py. The rest of the note was not read."
-  details: "The Codex session record takes the turn's model at the newest step a read makes, so a later turn's turn_context no longer renames the run a done cut ends."
+  method: "Read trace-data.md:328-364 against codex_session.py (whole file), the metadata sent in _workflow_batches.py and the cut in _workflow_upload.py, and the record order real Codex 0.179.0 wrote in a resumed session. The rest of the note was not read."
+  details: "The Codex session record takes the turn's model at the newest prompt or reply a read makes, not at a system step, so neither a later turn's turn_context nor hook text under it renames the run a done cut ends."

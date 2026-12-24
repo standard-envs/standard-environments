@@ -284,8 +284,8 @@ def project_codex_session(
                     extra = {name: usage.pop(name) for name in written}
                     step["metrics"] = {**usage, **({"extra": extra} if extra else {})}
             steps.extend(made)
-            if made:
-                # Not a later turn's: its record can be read before any of its steps.
+            if made and made[-1]["source"] != "system":
+                # A later turn's record, and a hook's text under it, precede its prompt.
                 session_model = known.get("model") or session_model
         consumed, interval = group[-1].stop, group[-1].interval
         if group[-1].turns is not None:

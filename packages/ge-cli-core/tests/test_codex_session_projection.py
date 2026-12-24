@@ -163,15 +163,21 @@ def test_names_the_model_and_version() -> None:
     assert (later.model_name, later.agent_version) == (None, None)
 
 
-def test_a_later_turn_with_no_step_yet_does_not_name_the_session() -> None:
-    """`done` cuts at the next prompt, so the ended read holds that turn's record."""
+def test_a_later_turn_names_the_session_only_from_its_prompt() -> None:
+    """`done` cuts at the next prompt, so the ended read holds that turn's record and
+    what a session-start hook added under it, as a resumed Codex 0.179.0 writes them."""
     log = Log().meta()
     log.add("turn_context", model="model-a").message("user", "one")
     log.message("assistant", "reply").usage(1, 1, "model-a").close()
     log.add("event_msg", type="task_started").add("turn_context", model="model-b")
+    log.message("developer", "what the hook added")
     piece = project_codex_session(log.data)
     assert piece.model_name == "model-a"
-    assert [step.get("model_name") for step in piece.steps] == [None, "model-a"]
+    assert [(step["source"], step.get("model_name")) for step in piece.steps] == [
+        ("user", None),
+        ("agent", "model-a"),
+        ("system", None),
+    ]
 
 
 def test_each_reply_names_its_own_model() -> None:
@@ -214,6 +220,7 @@ def test_reads_that_start_anywhere_give_what_one_read_gives(records: bool) -> No
         (step["model_name"], step["metrics"]["prompt_tokens"]) for step in replies
     ] == [("model-a", 100), ("model-a", 104), ("model-a", 0), ("model-b", 106)]
     assert whole.total_tokens == 109 + 105 + 111
+    assert whole.model_name == "model-b"  # a switch inside one read keeps the newest
     ends = [at + 1 for at, byte in enumerate(data) if byte == ord("\n")]
     for end in ends[:-1]:
         first = project_codex_session(data[:end])
