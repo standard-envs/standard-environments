@@ -3320,8 +3320,8 @@ async def _benchmark_outside(
     groups: Sequence[LeaderboardComparisonGroup],
 ) -> dict[UUID, Outside]:
     """Each group's `Outside` as the benchmark's owner sees it, from one count over its
-    stored totals; none while its owner is gone or its totals are unstored."""
-    from ge_api.services.leaderboard_totals import attempt_counts, folded_totals
+    attempts; none while its owner is gone."""
+    from ge_api.services.leaderboard_totals import owner_attempts
 
     benchmark = await session.get(CustomBenchmark, benchmark_id)
     if benchmark is None:
@@ -3329,12 +3329,12 @@ async def _benchmark_outside(
     owner = await DatabasePrincipalRepository.read_principal(
         session, benchmark.owner_id
     )
-    totals = await folded_totals(session, ("benchmark", benchmark_id, ""))
-    if owner is None or totals is None:
+    counted = await owner_attempts(session, ("benchmark", benchmark_id, ""))
+    if owner is None or counted is None:
         return {}
     # The runs and their attempts come from one statement, so no run is counted that
     # the page does not name: the named runs decide who may read it.
-    held = attempt_counts(totals).subquery("held_attempts")
+    held = counted.subquery("held_attempts")
     found = (
         await session.execute(
             sa.select(RunGroup.group_id, held.c.org, held.c.name, held.c.attempts)
@@ -3376,22 +3376,20 @@ async def _dataset_outside(
     dataset_id: UUID, session: AsyncSession, groups: Sequence[LeaderboardGroup]
 ) -> dict[UUID, Outside]:
     """Each dataset group's `Outside`, from one count per pool the groups read: the
-    community's, and each custom group's creator's; none for an unstored pool."""
-    from ge_api.services.leaderboard_totals import attempt_counts, folded_totals
+    community's, and each custom group's creator's."""
+    from ge_api.services.leaderboard_totals import owner_attempts
 
     pools: dict[str, list[LeaderboardGroup]] = {}
     for group in groups:
         pools.setdefault(_dataset_builder(group) or "", []).append(group)
     outside = {}
     for creator, held in pools.items():
-        totals = await folded_totals(session, ("dataset", dataset_id, creator))
-        if totals is None:
+        counted = await owner_attempts(session, ("dataset", dataset_id, creator))
+        if counted is None:
             continue
         attempts = [
             (pool, (org, name), count)
-            for pool, org, name, count in (
-                await session.execute(attempt_counts(totals))
-            ).all()
+            for pool, org, name, count in (await session.execute(counted)).all()
         ]
         for group in held:
             counts = outside_exclusions(

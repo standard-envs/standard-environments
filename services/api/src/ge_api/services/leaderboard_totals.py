@@ -293,6 +293,25 @@ async def folded_totals(session: AsyncSession, owner: Owner) -> sa.Subquery | No
     return own.subquery("folded_totals")
 
 
+async def owner_attempts(session: AsyncSession, owner: Owner) -> sa.Select[Any] | None:
+    """`attempt_counts` of *owner*'s stored totals, or of its live evidence while it is
+    unstored, as an owner with no eligible attempt always is; None once it left."""
+    totals = await folded_totals(session, owner)
+    if totals is not None:
+        return attempt_counts(totals)
+    scope = await owner_scope(session, owner)
+    if scope is None:
+        return None
+    live = group_evidence(scope).c
+    org, name = live.task_org, live.family_name
+    return sa.select(
+        live.round_pool,
+        org.label("org"),
+        name.label("name"),
+        sa.func.count().label("attempts"),
+    ).group_by(live.round_pool, org, name)
+
+
 async def reader_folded_evidence(
     session: AsyncSession, benchmark_id: UUID
 ) -> sa.CTE | None:

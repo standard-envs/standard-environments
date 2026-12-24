@@ -135,7 +135,7 @@ class Database:
         sql = str(compiled)
         self.statements.append(sql)
         rows: list[Any] = []
-        if "leaderboard_task_totals" in sql:
+        if "leaderboard_task_totals" in sql or "group_evidence" in sql:
             scoped = "owner" in compiled.params.values()
             rows = self.counts if scoped else [*self.counts, *self.unseen]
         elif "analyze_board_parts.digest" in sql:
@@ -241,7 +241,7 @@ def owner(monkeypatch):
         monkeypatch.setattr(
             analyze_stats.DatabasePrincipalRepository,
             "read_principal",
-            AsyncMock(return_value=SimpleNamespace(user_id="owner")),
+            AsyncMock(return_value=Principal(user_id="owner", role=Role.CONTRIBUTOR)),
         )
         monkeypatch.setattr(
             GroupOwner, "definitions", AsyncMock(return_value=[_definition(runs)])
@@ -671,6 +671,35 @@ async def test_a_dataset_group_gets_its_count_and_no_run_count(owner):
     assert _built(step) == [] and database.keyed == []
 
 
+@pytest.mark.parametrize("table", [AnalyzeGroupStats, AnalyzeDatasetStats])
+async def test_an_owner_with_no_stored_totals_is_counted_live(
+    owner, monkeypatch, table
+):
+    """An owner whose last eligible attempt is deleted has no totals row, as one not
+    stored yet has none, so its pages take their counts and runs from live evidence."""
+    benchmark = table is AnalyzeGroupStats
+    database, step = owner(
+        table,
+        exclusions={FAMILY: 1, VERSION: 1} | ({EMPTY: 0} if benchmark else {}),
+        counts=[(RUN_A, None, None, None), (RUN_C, None, None, None)]
+        if benchmark
+        else [],
+    )
+    monkeypatch.setattr(
+        leaderboard_totals, "stored_owners", AsyncMock(return_value=set())
+    )
+    rebuild = analyze_stats.rebuild_benchmark
+    if not benchmark:
+        rebuild = analyze_stats.rebuild_dataset
+
+    assert await rebuild(database, OWNER_ID) == RebuildPass()
+
+    [row] = database.rows
+    assert row.page["exclusions"] == {VERSION: 1} | ({EMPTY: 2} if benchmark else {})
+    assert row.named_run_group_ids == ([RUN_A, RUN_C] if benchmark else [RUN_A])
+    assert _built(step) == []
+
+
 def test_a_run_boundary_is_counted_before_the_family_boundary():
     """An unselected run's attempts count once, as not selected, whatever they ran; its
     lack of any attempt counts nowhere, as `group_page` counts both."""
@@ -700,3 +729,17 @@ def test_attempts_are_counted_by_the_family_that_ran():
     assert [str(column) for column in counts.selected_columns] == [*keys, "count(*)"]
     assert sql.rsplit("GROUP BY ", 1)[1].split(", ") == keys
     assert "unnest(folded.task_orgs, folded.family_names)" in sql
+
+
+async def test_live_attempts_are_counted_by_the_family_that_ran(monkeypatch):
+    """The live count reads the same pools and executed families as the stored one."""
+    monkeypatch.setattr(
+        leaderboard_totals, "stored_owners", AsyncMock(return_value=set())
+    )
+    counts = await leaderboard_totals.owner_attempts(
+        AsyncMock(), ("dataset", OWNER_ID, "")
+    )
+    keys = ["round_pool", "task_org", "family_name"]
+    expected = [f"group_evidence.{key}" for key in keys]
+    assert counts.selected_columns.keys() == ["round_pool", "org", "name", "attempts"]
+    assert str(counts).rsplit("GROUP BY ", 1)[1].split(", ") == expected
