@@ -150,9 +150,16 @@ async def test_disputed_regrade_retains_files_without_replacing_the_grade():
         } == {"t/" + name for name in docs}
 
 
-@pytest.mark.parametrize("held", [True, False], ids=["with-reward", "without"])
-async def test_history_hands_ingest_the_reward_harbor_marked_invalid(held):
-    """STA-1572: ingest withholds only a reward it can see, so history keeps it."""
+@pytest.mark.parametrize(
+    ("held", "under_verifier"),
+    [(True, False), (False, False), (True, True)],
+    ids=["with-reward", "without", "marked-under-verifier"],
+)
+async def test_history_hands_ingest_the_reward_harbor_marked_invalid(
+    held, under_verifier
+):
+    """STA-1572: ingest withholds only a reward it can see, so history keeps it, with
+    a mark the record put under its verifier."""
     import json
     from unittest.mock import AsyncMock
     from uuid import uuid4
@@ -162,13 +169,15 @@ async def test_history_hands_ingest_the_reward_harbor_marked_invalid(held):
     from ge_core.layer_manifest import LayerEntry, digest_bytes
 
     rewards = {"reward": 1} if held else {}
+    mark = {"reward_valid": False}
+    verifier = {"rewards": rewards, **(mark if under_verifier else {})}
     raw = json.dumps(
         {
             "id": str(uuid4()),
             "finished_at": "2026-12-24T01:00:00Z",
             "exception_info": {"exception_type": "NonZeroAgentExitCodeError"},
-            "verifier_result": {"rewards": rewards},
-            "reward_valid": False,
+            "verifier_result": verifier,
+            **({} if under_verifier else mark),
         }
     ).encode()
     store = AsyncMock()
@@ -177,9 +186,7 @@ async def test_history_hands_ingest_the_reward_harbor_marked_invalid(held):
 
     attempt = await read_attempt(store, [entry], "j", "t", ("t",))
 
-    assert attempt.payload["verifier_result"] == (
-        {"rewards": rewards} if held else None
-    )
+    assert attempt.payload["verifier_result"] == (verifier if held else None)
     assert _reward_withheld(attempt.payload) is held
     assert attempt.provenance["earned"] is None
 

@@ -3145,8 +3145,8 @@ stored grade and rubric columns stay intact. On every lane a grade is withheld (
 where the trial or a step holds rewards and `reward_valid` is `False` on that record or its
 `verifier_result`. Harbor computes the trial's flag as `False` whenever the trial has no rewards, so
 there it says nothing and the other rules here decide (STA-1572). No writer is known for the flag on a
-step or on a verifier result. History import hands ingest the rewards Harbor marked invalid, so that
-ingest can withhold them. Withheld grades set
+step or on a verifier result. History import hands ingest the rewards marked invalid on the trial or
+its verifier result, keeping a verifier's mark, so that ingest can withhold them. Withheld grades set
 `Trial.grade_status = "withheld"`, clear scored `TrialReward` and `TrialCriterionResult` rows, keep
 `reward_errors`, and suppress `error_zero`/`scored_error`, while genuine `reward = 0.0` persists as
 `grade_status = "complete"`. For `team-harness` trials, `TeamEvidence.has_artifact_evidence`
