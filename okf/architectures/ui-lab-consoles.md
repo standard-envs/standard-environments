@@ -605,8 +605,9 @@ and its error shows only on the task it belongs to.
 Submit, where it is offered, needs an authored run (`services/authored_runs.py`, refused
 in `services/review.py`, on every execution lane): a run by the contributor of that
 version or draft revision whose job succeeded, holding a finished trial of its digest
-that raised no error and names a model or is a team's (`team-harness`, whose seats each
-name one), at any grade. For a saved version a Retry's job does not count. Otherwise the
+that raised no error and names a model or is a team's (`team-harness`, whose models are
+on its seats), at any grade. For a saved version a grading retry or regrade job
+(`retry_of_trial_id`) does not count. Otherwise the
 header reads running while a run is going, else how the run that ended last did
 (cancelled or failed), else not run.
 

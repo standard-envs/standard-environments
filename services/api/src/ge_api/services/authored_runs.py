@@ -28,7 +28,7 @@ _Run = tuple[RunStatus, bool, datetime]
 
 
 def _model_worked() -> sa.ColumnElement[bool]:
-    """A trial that names its model, or a team's, whose seats each name one."""
+    """A trial that names its model, or a team's, whose models are on its seats."""
     return sa.or_(
         sa.func.length(sa.func.trim(Trial.model_name)) > 0,
         Trial.agent_name == TEAM_HARNESS,
