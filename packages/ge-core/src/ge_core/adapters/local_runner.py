@@ -164,6 +164,7 @@ from ge_core.ports.runner import (
     TeamRolePayload,
     TeamSeatPayload,
 )
+from ge_core.process_identity import process_start_identity
 
 if TYPE_CHECKING:
     from ge_core.gcp_batch.operator_exec import OperatorLaunch
@@ -1974,6 +1975,7 @@ class LocalHarborRunner:
                     job_id=spec.job_id,
                     status=RunStatus.RUNNING,
                     external_ref=str(process.pid),
+                    supervisor_start_identity=process_start_identity(process.pid),
                     output_dir=self._harbor_output_dir(spec.job_id),
                     started_at=datetime.now(UTC),
                     launch_nonce=run_id,
@@ -2020,15 +2022,14 @@ class LocalHarborRunner:
         leaves no file, and a restarted worker no longer waits on the child."""
         if (self.job_dir(job_id) / _EXIT_CODE_FILE).exists():
             return True
-        # Review note: a reused pid reads as alive, as every `_pid_alive` here has.
-        # It takes a kill with no exit file, a worker restart and a pid reused while the
-        # job waits, on the development lane.
+        # Review note: only a handle with no start identity still reads a reused pid as
+        # alive here; it takes a kill with no exit file and a restart, on the dev lane.
         handle = self.read_handle(job_id)
         if not handle or not handle.external_ref:
             return False
         if self._waiters.supervisor_exited(job_id, handle.external_ref):
             return True
-        return not _pid_alive(int(handle.external_ref))
+        return _pid_reused(handle) or not _pid_alive(int(handle.external_ref))
 
     def _watch_surviving_runtime(
         self,
@@ -2288,8 +2289,10 @@ class LocalHarborRunner:
         exit_nonce = (
             handle.launch_nonce if supervisor_exited else persisted.launch_nonce
         )
-        supervisor_exited = supervisor_exited or self._waiters.supervisor_exited(
-            handle.job_id, persisted.external_ref
+        supervisor_exited = (
+            supervisor_exited
+            or self._waiters.supervisor_exited(handle.job_id, persisted.external_ref)
+            or _pid_reused(persisted)
         )
 
         runtime_state, next_look_at = self._watch_surviving_runtime(
@@ -2392,16 +2395,16 @@ class LocalHarborRunner:
         cancel_marker = self.job_dir(handle.job_id) / _CANCEL_REQUESTED_FILE
         cancel_marker.write_text("requested\n")
         os.chmod(cancel_marker, 0o600)
-        if persisted.external_ref:
+        if persisted.external_ref and not _pid_reused(persisted):
             # Kill the process group: `harbor run` spawns containers and child
             # processes, and signalling only the shell orphans them. An already
             # dead process is not an error -- cancelling a finished job should
             # be idempotent.
             with contextlib.suppress(ProcessLookupError, PermissionError, ValueError):
                 os.killpg(os.getpgid(int(persisted.external_ref)), signal.SIGTERM)
-        # Only a gone supervisor leaves Harbor to us: a live one forwards the cancel,
-        # and a second signal ends Harbor's clean-up early (STA-1534).
-        if not persisted.external_ref or self.exited(handle.job_id):
+        # Harbor is ours to signal once the supervisor is gone (a second signal ends its
+        # clean-up early, STA-1534), and for an older handle, which records no identity.
+        if persisted.supervisor_start_identity is None or self.exited(handle.job_id):
             signal_runtime(
                 self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE, signal.SIGTERM
             )
@@ -2569,6 +2572,16 @@ def _pid_alive(pid: int) -> bool:
     except PermissionError:
         return not pid_is_zombie(pid)
     return not pid_is_zombie(pid)
+
+
+def _pid_reused(handle: RunHandle) -> bool:
+    """True when the handle's pid is another process than its supervisor now; an
+    identity never recorded, or unreadable, proves nothing."""
+    recorded = handle.supervisor_start_identity
+    if recorded is None or handle.external_ref is None:
+        return False
+    current = process_start_identity(int(handle.external_ref))
+    return current is not None and current != recorded
 
 
 def _read_exit_code(path: Path) -> int:

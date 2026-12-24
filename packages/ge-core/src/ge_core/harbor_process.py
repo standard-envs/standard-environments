@@ -27,6 +27,7 @@ from ge_core.harbor_runtime import (
     write_recovery_handle,
 )
 from ge_core.ports.runner import RunHandle, RunStatus
+from ge_core.process_identity import process_start_identity
 
 
 def _snapshot_task(config: dict[str, Any]) -> str | None:
@@ -162,6 +163,7 @@ class _Worker:
                 job_id=args.job_id,
                 status=RunStatus.RUNNING,
                 external_ref=str(os.getpid()),
+                supervisor_start_identity=process_start_identity(os.getpid()),
                 output_dir=args.output_dir,
                 started_at=datetime.now(UTC),
                 launch_nonce=args.runtime_id,

@@ -353,16 +353,36 @@ async def test_reaped_supervisor_retires_only_owned_unclaimed_intent(
 
 
 @pytest.mark.parametrize(
-    ("pid_alive", "waiter_saw_exit", "direct_signals"),
-    [(True, False, 0), (False, False, 1), (True, True, 1)],
+    ("recorded", "current", "pid_alive", "waiter_saw_exit", "supervisor", "direct"),
+    [
+        ("boot:1", "boot:1", True, False, [4242], 0),
+        ("boot:1", "boot:1", False, False, [4242], 1),
+        ("boot:1", "boot:1", True, True, [4242], 1),
+        ("boot:1", "boot:2", True, False, [], 1),
+        ("boot:1", None, True, False, [4242], 0),
+        (None, "boot:2", True, False, [4242], 1),
+    ],
+    ids=["live", "zombie", "exit-seen", "reused-pid", "unreadable", "older-handle"],
 )
 def test_cancel_signals_harbor_itself_only_without_its_supervisor(
-    tmp_path, monkeypatch, pid_alive, waiter_saw_exit, direct_signals
+    tmp_path,
+    monkeypatch,
+    recorded,
+    current,
+    pid_alive,
+    waiter_saw_exit,
+    supervisor,
+    direct,
 ):
-    """A live supervisor forwards the cancel, and a second signal from the worker
-    ends Harbor's clean-up early."""
+    """A live supervisor forwards the cancel, and a second signal from the worker ends
+    Harbor's clean-up early. A reused pid is not that supervisor."""
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
-    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING, external_ref="4242")
+    handle = RunHandle(
+        job_id=uuid4(),
+        status=RunStatus.RUNNING,
+        external_ref="4242",
+        supervisor_start_identity=recorded,
+    )
     runner.job_dir(handle.job_id).mkdir(parents=True)
     runner._write_handle(handle)
     supervisor_groups: list[int] = []
@@ -380,6 +400,9 @@ def test_cancel_signals_harbor_itself_only_without_its_supervisor(
     monkeypatch.setattr(
         "ge_core.adapters.local_runner._pid_alive", lambda _pid: pid_alive
     )
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.process_start_identity", lambda _pid: current
+    )
     monkeypatch.setattr("os.getpgid", lambda pid: pid)
     monkeypatch.setattr(
         "os.killpg", lambda group, _signum: supervisor_groups.append(group)
@@ -390,5 +413,27 @@ def test_cancel_signals_harbor_itself_only_without_its_supervisor(
 
     assert runner._cancel_sync(handle).status is RunStatus.RUNNING
 
-    assert supervisor_groups == [4242]
-    assert harbor_signals == [signal.SIGTERM] * direct_signals
+    assert supervisor_groups == supervisor
+    assert harbor_signals == [signal.SIGTERM] * direct
+
+
+def test_a_reused_pid_does_not_keep_a_cancelled_job_running(tmp_path, monkeypatch):
+    """The process now holding a dead supervisor's pid settles nothing about the job."""
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(
+        job_id=uuid4(),
+        status=RunStatus.RUNNING,
+        external_ref="4242",
+        supervisor_start_identity="boot:1",
+    )
+    job = runner.job_dir(handle.job_id)
+    job.mkdir(parents=True)
+    runner._write_handle(handle)
+    (job / "cancel_requested").write_text("requested\n")
+    monkeypatch.setattr("ge_core.adapters.local_runner._pid_alive", lambda _pid: True)
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.process_start_identity", lambda _pid: "boot:2"
+    )
+
+    assert runner.exited(handle.job_id)
+    assert runner._status_sync(handle).status is RunStatus.CANCELLED

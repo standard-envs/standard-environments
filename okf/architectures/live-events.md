@@ -1551,7 +1551,10 @@ authorization and durable evidence rules.
     and `se`'s judge rungs run it directly. The supervisor sends each group one stop signal
     and then only the SIGKILL at the end of the grace, because a second signal ends
     Harbor's container teardown early; a Local Docker cancel therefore signals Harbor
-    directly only when no live supervisor is recorded for the job. The ordering between
+    directly only once the supervisor is gone. The job's handle records the supervisor's
+    kernel start identity beside its pid, so cancel, status and the exit check do not take
+    a reused pid for the supervisor; a handle with no identity, written before it was
+    recorded, has the supervisor's group and Harbor both signalled. The ordering between
     forwarded signals and child exit is a durable boundary; pidfd alone does not replace
     full process-group cleanup. The supervisor places the config pipe link (YAML for the
     worker, JSON for `se`) in an owner-only OS temporary directory and removes that
