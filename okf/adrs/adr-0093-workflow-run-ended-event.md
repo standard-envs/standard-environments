@@ -130,8 +130,8 @@ nothing to show why.
   [how to end it](../runbooks/refinement-service.md#when-a-run-ended-event-doesnt-arrive).
 - On the day the address is set, every event kept until then goes out, oldest first
   ([runbook](../runbooks/refinement-service.md#the-day-the-address-is-set)).
-- A worker with a local service's address sends it the events of the database it reads. Such
-  a worker needs a database of its own.
+- A local worker sends only from a database of its own, which `mise run dev:db` makes. On
+  production's it would give a local service the events and mark them delivered.
 - An owner who forgets `type` gets a 200 with a null `event_id`, and no round. The log of
   calls can't show it: the CLI's own ends look the same.
 - The log of calls grows with every call a key makes. It goes with its workflow, and has no limit.

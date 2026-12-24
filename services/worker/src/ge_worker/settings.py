@@ -28,8 +28,19 @@ if TYPE_CHECKING:
 
 def cli_model_listing_enabled(settings: Settings, api: ApiSettings) -> bool:
     """List on the opted-in VM or a direct loopback database created by `dev:db`."""
-    if settings.cli_model_listing_enabled:
-        return True
+    return settings.cli_model_listing_enabled or has_dev_database(api)
+
+
+def sends_to_refinement(settings: Settings, api: ApiSettings) -> bool:
+    """Whether a refinement service is named and the database is this stack's own: a
+    local worker on production's would tell its local service what is production's."""
+    return bool(api.refinement_service_url) and (
+        not settings.is_local_environment or has_dev_database(api)
+    )
+
+
+def has_dev_database(api: ApiSettings) -> bool:
+    """Whether the database is a direct loopback one created by `dev:db`."""
     if api.cloud_sql_instance or not api.database_url:
         return False
     url = make_url(api.database_url)

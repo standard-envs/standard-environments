@@ -112,9 +112,9 @@ The control worker reads the address and the audience from the same file as the 
 calls as the Batch worker's account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`), which needs
 `roles/run.invoker` on the service.
 
-**A local service.** A worker with a local service's address sends it the events of the
-database it reads. Give such a worker its own database (`mise run dev:db`), never the shared
-one: the events would be marked delivered, and the real service would not get them.
+**A local service.** A local worker sends it events only from a database of its own, made by
+`mise run dev:db`. On the shared one it sends none, whatever address it has, and logs nothing
+about it: the events would be marked delivered, and the real service would not get them.
 
 ## Replace the key
 

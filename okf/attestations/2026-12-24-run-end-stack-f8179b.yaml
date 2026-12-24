@@ -1,0 +1,21 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/run-end-stack"
+  at: "2026-12-24T11:07:32.634902Z"
+  kind: reread
+  status: pass
+  method: "Read only the section on run-ended events after its last edit against sends_to_refinement in ge_worker/settings.py, build_run_end_events and wake_run_end_events. The rest was not re-read."
+  details: "Says when a local worker sends and wakes."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/run-end-stack"
+  at: "2026-12-24T11:07:33.996082Z"
+  kind: reread
+  status: pass
+  method: "Read only the section on the day the address is set after its last edit against sends_to_refinement in ge_worker/settings.py and build_run_end_events. The rest was not re-read."
+  details: "A local worker sends only from a database of its own."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "claude/run-end-stack"
+  at: "2026-12-24T11:07:35.341964Z"
+  kind: reread
+  status: pass
+  method: "Read only the Status and the Consequences after the last edit against sends_to_refinement in ge_worker/settings.py and build_run_end_events. The decisions were not re-read."
+  details: "A local worker sends only from a database of its own."

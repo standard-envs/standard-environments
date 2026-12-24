@@ -8,6 +8,7 @@ import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -20,6 +21,7 @@ from selected_reads_support import bound, passes, selected_rows
 from ge_api.db.tables import TraceFolder, TraceRun, WorkflowRunEvent
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_api.settings import ApiSettings
+from ge_core.config import IdentityBackend, IdentitySettings, Settings
 from ge_worker import run_end_events
 from ge_worker.run_end_events import (
     RefinementSender,
@@ -28,6 +30,7 @@ from ge_worker.run_end_events import (
     wake_due_run_end_events,
     worker_identity,
 )
+from ge_worker.service import JobService
 
 NOW = datetime(2026, 12, 23, 6, tzinfo=UTC)
 URL = "https://refinement.test"
@@ -513,6 +516,50 @@ def test_with_no_service_named_nothing_is_sent() -> None:
     """The events are kept until an address is set."""
     settings = ApiSettings(_env_file=None, refinement_service_url="")
     assert build_run_end_events(settings, None, None) is None  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("environment", "instance", "database", "sends"),
+    [
+        ("prod", "p:r:i", "ge", True),
+        ("local", "p:r:i", "ge", False),
+        ("local", "p:r:i", "ge_test_dev_ann", False),
+        ("local", "", "ge", False),
+        ("local", "", "ge_test_dev_ann", True),
+    ],
+)
+async def test_a_local_worker_sends_only_from_a_database_of_its_own(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    environment: str,
+    instance: str,
+    database: str,
+    sends: bool,
+) -> None:
+    """On production's database it neither takes an event nor wakes for one: the
+    service it would tell is a local one."""
+    api = ApiSettings(
+        _env_file=None,
+        refinement_service_url=URL,
+        cloud_sql_instance=instance,
+        database_url=f"postgresql+asyncpg://ge:ge@localhost:5432/{database}",
+    )
+    core = Settings(
+        _env_file=None,
+        data_dir=tmp_path,
+        environment_name=environment,
+        identity=IdentitySettings(backend=IdentityBackend.OIDC),
+    )
+    monkeypatch.setattr("ge_worker.service.get_api_settings", lambda: api)
+    service = object.__new__(JobService)
+    service._services = SimpleNamespace(settings=core)  # type: ignore[assignment]
+    service._sessionmaker = world.session  # type: ignore[assignment]
+    world.event(1)
+    sender = build_run_end_events(api, core, world.session)  # type: ignore[arg-type]
+    assert (sender is not None) == sends
+    assert await service.wake_run_end_events() == int(sends)
+    assert ("queue:run-end-events" in world.notices) == sends
 
 
 class Google:

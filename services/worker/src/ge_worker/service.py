@@ -528,7 +528,11 @@ from ge_worker.schema_gate import (
     assert_database_schema_current,
     is_schema_programming_error,
 )
-from ge_worker.settings import WorkerSettings, cli_model_listing_enabled
+from ge_worker.settings import (
+    WorkerSettings,
+    cli_model_listing_enabled,
+    sends_to_refinement,
+)
 from ge_worker.studio_admission import (
     STUDIO_LANE_REFRESH_SECONDS,
     StudioTickAdmission,
@@ -9793,9 +9797,9 @@ class JobService:
         return int(await wake_for_waiting_syncs(self._sessionmaker))
 
     async def wake_run_end_events(self) -> int:
-        """Wake the sender when a run-ended event is due and its wake was lost; nothing
-        is sent, so nothing is woken, with no refinement service named."""
-        if not get_api_settings().refinement_service_url:
+        """Wake the sender when a run-ended event is due and its wake was lost; a
+        worker that sends none wakes nobody."""
+        if not sends_to_refinement(self._services.settings, get_api_settings()):
             return 0
         from ge_worker.run_end_events import wake_due_run_end_events
 
