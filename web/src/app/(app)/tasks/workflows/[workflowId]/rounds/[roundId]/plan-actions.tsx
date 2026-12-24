@@ -103,6 +103,8 @@ export function PlanActions({
   });
   const id = useId();
 
+  // Review note: the service turns Comment off only once a plan is approved or its build exists, never for
+  // work in progress; a build can exist with no approved version, so `approved` alone would miss that plan.
   const closed = data.approved !== null || data.commentAction?.enabled === false;
   // A text that reads as the newest version is saved, whoever saved it.
   const edit = kept.edit !== null && kept.edit.text !== newest.text ? kept.edit : null;
@@ -161,16 +163,20 @@ export function PlanActions({
     }
   }
 
+  /** Send comments: the boxes are saved first. */
   const revise = () =>
     press.mutate({ kind: "revise", send: () => saveBoxes().then(() => revisePlan(workflowId, roundId)) });
+  /** Save plan. */
   const save = () => {
     const edited = sending();
     if (edited) press.mutate({ kind: "save", send: () => savePlanText(workflowId, roundId, edited) });
   };
+  /** Approve the version on screen, or the unsaved edit with it. */
   const approve = () => {
     const edited = sending() ?? { version: newest.version };
     press.mutate({ kind: "approve", send: () => approvePlan(workflowId, roundId, edited) });
   };
+  /** Send to the master, with the boxes and any unsaved edit. */
   const toMaster = () => {
     const edited = sending();
     press.mutate({ kind: "send", send: () => saveBoxes().then(() => sendPlan(workflowId, roundId, edited)) });
