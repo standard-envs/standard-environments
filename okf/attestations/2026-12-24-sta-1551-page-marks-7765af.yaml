@@ -1,0 +1,47 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1551-page-marks"
+  at: "2026-12-24T14:16:49.933737Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because gcp-control-plane.md changed, which adds which web pages send page_load. Searched this note for page_load, useMarkContent, beacon and page view: none. Not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1551-page-marks"
+  at: "2026-12-24T14:16:51.915389Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because gcp-control-plane.md changed, which adds which web pages send page_load. Searched this note for page_load, useMarkContent, beacon and page view: none. Not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1551-page-marks"
+  at: "2026-12-24T14:16:53.801431Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench tabs and grading-retry passage, the exact-run logs and stage chip passages, the private-task Edit control and the GE Analyze launch passage against this branch's diff of workbench.tsx. The rest of the note was not read."
+  details: "workbench.tsx adds one useMarkContent call and passes marks to TaskFiles and TaskRunsSection; what those passages describe is unchanged."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1551-page-marks"
+  at: "2026-12-24T14:16:55.557160Z"
+  kind: reread
+  status: pass
+  method: "Read the shared trial-detail and regrade passage, the Runs cost labels, the task page sections and Files section passages and the trial page load-failure passage against this branch's diff of workbench.tsx, trial-review.tsx and task-sections.tsx. The rest of the note was not read."
+  details: "Those files gain page_load calls that read state the pages already hold: no read, view or label changes, and Files and Runs still mount lazily."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-1551-page-marks"
+  at: "2026-12-24T14:16:57.596765Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision section's sidebar, scoped-reads and shared-shell points against this branch's diff of benchmarks-pane.tsx, tasks-pane.tsx and agent-traces.tsx. The rest of the ADR was not read."
+  details: "Each section gains one useMarkContent call on reads it already makes; the sidebar, tabs and query scoping are unchanged."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1551-page-marks"
+  at: "2026-12-24T14:16:59.765364Z"
+  kind: reread
+  status: pass
+  method: "Read the Agent traces under Workflows section against this branch's diff of agent-traces.tsx and agent-traces.test.tsx. The rest of the note was not read."
+  details: "AgentTraces gains one useMarkContent call on the folder list read; its states, drop zone and key slot are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1551-page-marks"
+  at: "2026-12-24T14:17:01.522148Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on the task page's Files section with a file previewed against this branch's diff of task-sections.tsx. The rest of the note was not read."
+  details: "TaskFiles gains a marks prop and a useMarkContent call; what it previews is unchanged."

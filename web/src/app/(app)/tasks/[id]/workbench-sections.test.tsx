@@ -13,6 +13,8 @@ import { stubAgentRoster } from "@/data/roster.test-support";
 import * as lanesApi from "@/data/run-groups-client";
 import { IdentityProvider } from "@/lib/identity";
 import type { TaskSection } from "@/lib/task-links";
+import { loads, loadsSent, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 
 import TaskWorkbenchPage from "./page";
 import { Workbench } from "./workbench";
@@ -66,7 +68,7 @@ function scrollNear(section: string) {
 }
 
 /** Mounts the real task page with hermetic API seams. */
-function renderTaskPage(task: Task = TASK, options: { view?: TaskSection; file?: string; workbench?: ReactElement } = {}) {
+function renderTaskPage(task: Task = TASK, options: { view?: TaskSection; file?: string; workbench?: ReactElement; arrange?: () => void } = {}) {
   vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({ task, criteria: { aggregation: "weighted_mean", criteria: [] } });
   vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
   vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue([
@@ -82,6 +84,7 @@ function renderTaskPage(task: Task = TASK, options: { view?: TaskSection; file?:
   vi.spyOn(lanesApi, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] });
   vi.spyOn(benchmarks, "fetchCustomBenchmarks").mockResolvedValue([]);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
+  options.arrange?.();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   /** The page at one address, under the same query client across rerenders. */
   const page = (file?: string) => (
@@ -320,4 +323,62 @@ it("lets the reader resize the definition and run panes, keeping the split per b
   expect(row.style.getPropertyValue("--pane-left")).toBe("min(52%, calc(100% - 401px))");
   expect(localStorage.getItem("ge.task-pane-share")).toBe("52");
   expect(row.className).toContain("minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1.1fr)");
+});
+
+const never = new Promise<never>(() => undefined);
+
+/** How each row of the mark table is arranged: the reads behind the address's view answer as the row names. */
+const MARK_STATES: Record<string, () => Promise<unknown>> = {
+  "workspace pending": async () => {
+    renderTaskPage(TASK, { arrange: () => { vi.mocked(authoringApi.loadTaskPreviewWorkspace).mockReturnValue(never); } });
+    await screen.findByText("loading workspace…");
+  },
+  "workspace read failed": async () => {
+    renderTaskPage(TASK, { arrange: () => { vi.mocked(authoringApi.loadTaskPreviewWorkspace).mockRejectedValue(new Error("task unavailable")); } });
+    await screen.findByText(/Failed to load task/);
+  },
+  "workspace read": async () => {
+    renderTaskPage();
+    await screen.findByText("v3");
+  },
+  "Files view, listing pending": async () => {
+    renderTaskPage(TASK, { view: "files", arrange: () => { vi.mocked(datasetApi.fetchTaskManifest).mockReturnValue(never); } });
+    await screen.findByText("v3");
+  },
+  "Files view, file pending": async () => {
+    renderTaskPage(TASK, { view: "files", arrange: () => { vi.mocked(datasetApi.fetchTaskFile).mockReturnValue(never); } });
+    await screen.findAllByText(/1 files/);
+  },
+  "Files view, file read failed": async () => {
+    renderTaskPage(TASK, { view: "files", arrange: () => { vi.mocked(datasetApi.fetchTaskFile).mockRejectedValue(new Error("file unavailable")); } });
+    await screen.findByText(/file unavailable/);
+  },
+  "Files view read": async () => {
+    renderTaskPage(TASK, { view: "files" });
+    await screen.findByText(/# cited/);
+  },
+  "Runs view, runs pending": async () => {
+    renderTaskPage(TASK, { view: "runs", arrange: () => { vi.mocked(datasetApi.fetchTaskRuns).mockReturnValue(never); } });
+    await screen.findByText("v3");
+  },
+  "Runs view, runs read failed": async () => {
+    renderTaskPage(TASK, { view: "runs", arrange: () => { vi.mocked(datasetApi.fetchTaskRuns).mockRejectedValue(new Error("runs unavailable")); } });
+    await screen.findByText("Runs unavailable");
+  },
+  "Runs view read": async () => {
+    renderTaskPage(TASK, { view: "runs" });
+    await screen.findByText("No visible runs");
+  },
+};
+
+it("has an arrangement for every task-page row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("task-page").map((row) => row.state).sort());
+});
+
+it.each(markCases("task-page"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  const view = state.startsWith("Files view") ? "?view=files" : state.startsWith("Runs view") ? "?view=runs" : "";
+  visitFresh(`/tasks/${TASK_ID}${view}`);
+  await MARK_STATES[state]();
+  if (marks) await loadsSent(marks);
+  expect(loads()).toHaveLength(marks);
 });

@@ -59,6 +59,7 @@ import { fetchTrialTraces } from "@/data/trial-stream";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 import { useIdentity } from "@/lib/identity";
+import { useMarkContent } from "@/lib/page-reads";
 import { useRestoreFocus } from "@/lib/modal-focus";
 import { displayModelName } from "@/lib/self-hosted";
 import type { TaskSection } from "@/lib/task-links";
@@ -320,6 +321,9 @@ export function Workbench({
   const gateOfferable =
     task?.gate.some((check) => check.offerable) ?? false;
 
+  // The `files` and `runs` sections read apart from the workspace; opened on one, the page is timed by it.
+  useMarkContent(!error && !isLoading && !!task && openView !== "files" && openView !== "runs");
+
   if (error) {
     return (
       <p className="p-4 font-mono text-[12px] text-err">
@@ -568,10 +572,10 @@ export function Workbench({
             </TaskPageSection>
             {/* Keyed by the address so a new `?file=` reopens Files at that file and scrolls to it. */}
             <TaskPageSection key={`${task.id}:${initialFile ?? ""}`} id="files" label="Files" root={definitionPane} lazy focused={openView === "files"}>
-              <TaskFiles task={task} devUserId={identity.userId} initialFile={initialFile} />
+              <TaskFiles task={task} devUserId={identity.userId} initialFile={initialFile} marks={openView === "files"} />
             </TaskPageSection>
             <TaskPageSection id="runs" label="Runs" root={definitionPane} lazy focused={openView === "runs"}>
-              <TaskRunsSection task={task} devUserId={identity.userId} scrollRoot={definitionPane} />
+              <TaskRunsSection task={task} devUserId={identity.userId} scrollRoot={definitionPane} marks={openView === "runs"} />
             </TaskPageSection>
             <TaskPageSection id="gate" label="Gate checks" root={definitionPane} focused={openView === "gate"}>
               <TaskGateEvidence task={task} />

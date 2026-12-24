@@ -706,6 +706,16 @@ line tags, the page and view shapes, and every fallback reason.
   hold the rule by an explicit condition, since no one query decides their view; the Failed runs form and a Task QA
   start panel mark at once. Settings Credentials marks once both vault reads settle, and a failed self-hosted servers
   or saved usage read draws its notice beside the page without blocking the mark. The Harness library (`/harnesses`) marks by `queryView` with `keepsData: true` on whichever of the public catalog or private versions tab is active, and Harness source (`/harnesses/[name]` and `/harnesses/versions/[versionId]`) marks once catalog/version metadata, the tree (including empty trees and external-only upstream notices), and any selected file preview have settled; a 404 tree (such as `claude-code`'s original source until `STA-470`) is a failed read and emits no `page_load`.
+  Since STA-1551 the trial page, the task page, the `/tasks` sections and a workflow run page mark too. The trial
+  page's content is its header, the transcript's first steps (or `No transcript yet`) and the verdict (or `Not
+  graded`): later transcript chunks, the artifact list and gradings are not waited for. The task page marks on its
+  workspace read, or, opened on Files or Runs (`?view=`, `?file=` or a linked analysis), on that section's own read.
+  Benchmarks, Tasks and its sub-tabs, Evals and Workflows mark on their list's read; all but Drafts and Forks keep
+  cached rows beside a failed refetch, so they mark, and a sub-tab whose rows are not in yet shows the default tab,
+  which is what the mark times. A run page marks once the selected session's first steps are on screen, or at once
+  for a session or run with none. On each, a pending read of what is named here sends nothing, and a failed one
+  sends nothing unless what it had read stays drawn: a kept verdict, transcript steps under their error line, or a
+  lane's steps under its stream error.
 - `read_fallback {path, view, read, reason, user}` is sent once per page view, read and reason
   when a Zero-gated read answers from REST. Reasons are the registry's keys: `no-url`,
   `mint-failed`, `connect-failed`, `skew`, `revoked`, `not-answering`, `hidden`, `no-row`, `withdrawn`,

@@ -8,6 +8,7 @@ import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { fetchEvals, type RefinementEval, refinementKeys } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { formatRelative } from "@/lib/utils";
 
 /** What an eval's status reads as; a status added later reads as its own word. */
@@ -69,6 +70,7 @@ export function EvalsList({ userId }: { userId: string }) {
     getNextPageParam: (page) => page.next ?? undefined,
   });
   useLiveSubjects([liveSubject.refinementEvals(userId)], key);
+  useMarkContent(queryView(list, { keepsData: true }) === "content");
   const retry = () => void list.refetch();
   const evals = list.data?.pages.flatMap((page) => page.evals) ?? [];
   const status = list.error instanceof DatasetRequestError ? list.error.status : undefined;

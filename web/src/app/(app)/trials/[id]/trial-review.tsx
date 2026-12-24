@@ -61,6 +61,7 @@ import {
 import { saveBlob } from "@/lib/download";
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 import { useIdentity } from "@/lib/identity";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { retainedCostLabel } from "@/lib/retained-metrics";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
@@ -182,6 +183,14 @@ export function TrialReview({ trialId }: { trialId: string }) {
   // Review finding (a lost trial stays on the page) shown invalid: `dropRefusedRows` clears
   // `association.data` on a 403 or 404, so that error shows here.
   const loadError = error ?? (association.data ? null : association.error);
+  // The page's content is its header, the transcript's first steps (or that there are none) and the verdict.
+  // Review finding (a failed verdict read sends nothing under "Not graded") shown invalid: a failed read is
+  // timed only where what it had read stays drawn.
+  useMarkContent(
+    !loadError && !isLoading && !(apiTrial && association.isPending) &&
+    !transcriptRead?.isPending && (!transcriptRead?.error || Boolean(resources.transcript?.steps.length)) &&
+    (!apiTrial || queryView(verifier, { keepsData: true }) === "content"),
+  );
   if (loadError) {
     return (
       <p className="p-4 font-mono text-[12px] text-err">

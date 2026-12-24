@@ -16,6 +16,10 @@ import { TrialReview } from "./trial-review";
 import { trialReviewLayout } from "@/data/layouts";
 import { transcriptViewerConfigSchema } from "@/modules/transcript-viewer/manifest";
 import { appears } from "@/test/events";
+import { loads, loadsSent, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import * as trialStream from "@/data/trial-stream";
+import type { TranscriptReadState } from "@/lib/transcript-read";
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -54,7 +58,7 @@ afterEach(() => {
 });
 
 /** Render the whole trial page for *trialId* with no transcript yet and a finished run. */
-function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}, refusal: "off" | null = null, traces?: string[] | "fail") {
+function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}, refusal: "off" | null = null, traces?: string[] | "fail", transcriptRead?: TranscriptReadState) {
   /** Keep the detail observer the real workspace mounts while stubbing panel data. */
   function useObservedWorkspace(_taskId: string | undefined, selectedTrialId: string | undefined, _intents: unknown, userId?: string) {
     useQuery({
@@ -66,6 +70,7 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
       actions: {},
       isLoading: false,
       error: null,
+      transcriptRead,
     } as unknown as ReturnType<typeof hooks.useWorkspace>;
   }
   vi.spyOn(hooks, "useWorkspace").mockImplementation(useObservedWorkspace);
@@ -515,4 +520,120 @@ it("shows no Team section on a trial with no seats", async () => {
 
   expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Team" })).not.toBeInTheDocument();
+});
+
+/** A transcript read as the workspace reports it, settled unless the row says otherwise. */
+function readState(overrides: Partial<TranscriptReadState> = {}): TranscriptReadState {
+  return { isPending: false, error: null, hasMore: false, isFetching: false, loadedSteps: 0, totalSteps: null, loadMore: vi.fn(), retry: vi.fn(), ...overrides };
+}
+
+/** Render the trial page with *read* as its transcript read and *transcript* on screen. */
+function renderRead(read: TranscriptReadState, transcript?: Transcript) {
+  return renderPage(TRIAL, transcript, {}, null, undefined, read);
+}
+
+/** A recorded transcript holding *steps*. */
+function recorded(...steps: string[]): Transcript {
+  return hooks.transcriptFromAtif(TRIAL, {
+    schema_version: "ATIF-v1.7",
+    agent: { name: "test-agent", model_name: "test-model" },
+    steps: steps.map((message, index) => ({ step_id: index + 1, source: "agent", message })),
+  }, "complete");
+}
+
+/** How each row of the mark table is arranged: the trial, transcript and verdict reads answer as the row names. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "trial read pending": async () => {
+    vi.spyOn(hooks, "useTrialAssociation").mockReturnValue({ isPending: true, data: undefined, error: null } as ReturnType<typeof hooks.useTrialAssociation>);
+    renderRead(readState());
+    await screen.findByText("loading trial…");
+  },
+  "transcript pending": async () => {
+    renderRead(readState({ isPending: true }));
+    await screen.findByText("Not graded");
+    expect(screen.getByText("Loading transcript…")).toBeInTheDocument();
+  },
+  "transcript read failed": async () => {
+    renderRead(readState({ error: new Error("transcript unavailable") }));
+    await screen.findByText("Not graded");
+    expect(screen.getByText("transcript unavailable")).toBeInTheDocument();
+  },
+  "verdict pending": async () => {
+    vi.spyOn(trialStream, "fetchTrialVerifier").mockReturnValue(new Promise(() => undefined));
+    renderRead(readState());
+    await screen.findByText("Loading verdict…");
+    await screen.findByRole("button", { name: "SE analyze" });
+  },
+  "verdict read failed": async () => {
+    vi.spyOn(trialStream, "fetchTrialVerifier").mockRejectedValue(new Error("rewards unavailable"));
+    const { queries } = renderRead(readState());
+    await screen.findByText("Not graded");
+    expect(queries.getQueryState(["trial", TRIAL, "verifier", "dev-contributor"])?.status).toBe("error");
+  },
+  "transcript and verdict read": async () => {
+    // Later steps still wait for the reader: the first ones are the page's content.
+    renderRead(readState({ hasMore: true, loadedSteps: 1, totalSteps: 40 }), recorded("First recorded step."));
+    await screen.findByText("Not graded");
+    await appears(() => screen.queryByText("First recorded step."));
+  },
+  "transcript read failed under its steps": async () => {
+    renderRead(readState({ error: new Error("transcript unavailable") }), recorded("First recorded step."));
+    await screen.findByText("Not graded");
+    await appears(() => screen.queryByText("First recorded step."));
+    expect(screen.getByText("transcript unavailable")).toBeInTheDocument();
+  },
+  "transcript read failed under no steps": async () => {
+    renderRead(readState({ error: new Error("transcript unavailable") }), recorded());
+    await screen.findByText("Not graded");
+    await appears(() => screen.queryByText("transcript unavailable"));
+  },
+  "verdict cached with a retained failure": async () => {
+    const page = renderRead(readState());
+    vi.mocked(fetch).mockImplementation(async (url) =>
+      rewardsRead(String(url), [{ dimension: "reward", value: 1, status: "scored" }]) ?? new Response("{}", { status: 404 }));
+    await loadsSent(1);
+    vi.spyOn(trialStream, "fetchTrialVerifier").mockRejectedValue(new Error("rewards unavailable"));
+    const key = ["trial", TRIAL, "verifier", "dev-contributor"];
+    await act(() => page.queries.refetchQueries({ queryKey: key }));
+    expect(page.queries.getQueryState(key)).toMatchObject({ status: "error", data: expect.anything() });
+    expect(screen.queryByText("Not graded")).not.toBeInTheDocument();
+    // Open the page again as a fresh view, which finds the verdict and the failure together.
+    vi.mocked(navigator.sendBeacon).mockClear();
+    visitFresh(`/trials/${TRIAL}`);
+    page.rerender(
+      <QueryClientProvider client={page.queries}>
+        <TrialReview trialId={TRIAL} />
+      </QueryClientProvider>,
+    );
+  },
+};
+
+it("has an arrangement for every trial-review row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("trial-review").map((row) => row.state).sort());
+});
+
+it.each(markCases("trial-review"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh(`/trials/${TRIAL}`);
+  await MARK_STATES[state]();
+  if (marks) await loadsSent(marks);
+  expect(loads()).toHaveLength(marks);
+});
+
+it("sends its own page_load for a second trial reached without a reload", async () => {
+  visitFresh(`/trials/${TRIAL}`);
+  const page = renderPage(TRIAL);
+  await loadsSent(1);
+
+  window.history.pushState({}, "", `/trials/${SOURCE}`);
+  page.rerender(
+    <QueryClientProvider client={page.queries}>
+      <TrialReview trialId={SOURCE} />
+    </QueryClientProvider>,
+  );
+  // The second trial is still loading, and the first one's view is over: nothing more is sent yet.
+  expect(screen.getByText("loading trial…")).toBeInTheDocument();
+  expect(loads()).toHaveLength(1);
+
+  await loadsSent(2);
+  expect(loads().map((load) => load.path)).toEqual([`/trials/${TRIAL}`, `/trials/${SOURCE}`]);
 });

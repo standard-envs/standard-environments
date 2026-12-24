@@ -22,6 +22,7 @@ import {
 } from "@/data/workflow-runs-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useMarkContent } from "@/lib/page-reads";
 import { formatWorkflowGatewayCost, formatWorkflowRunCostParts } from "@/lib/retained-metrics";
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
@@ -214,6 +215,13 @@ function WorkflowRunBody({
   );
 
   const missing = runMissing || stream.notFound;
+  // The lane's content is its first steps, drawn under a stream error too; a state frame alone is not them.
+  // Review finding (a zero-count lane marks before its stream) shown invalid: it draws "No steps yet.", not a wait,
+  // and a step landing later is a live update.
+  useMarkContent(
+    !missing && run.data !== undefined &&
+    (stream.stepCount > 0 || (!stream.error && !selectedSession?.step_count)),
+  );
   if (missing || (run.isError && !run.data)) {
     return <RunFailure missing={missing} onRetry={() => void run.refetch()} className="p-6" />;
   }

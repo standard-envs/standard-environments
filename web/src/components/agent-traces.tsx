@@ -20,6 +20,7 @@ import {
 } from "@/data/traces-client";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { formatRelative } from "@/lib/utils";
 
@@ -81,6 +82,7 @@ export function AgentTraces() {
   const apiKeys = useApiKeys(identity.userId);
   const createKey = useCreateApiKey(identity.userId, apiKeys.data);
   useLiveSubjects([liveSubject.traceFolders(identity.userId)], key);
+  useMarkContent(queryView(folders, { keepsData: true }) === "content");
   const [createdWorkflow, setCreatedWorkflow] = useState<TraceFolder | null>(null);
   const [slot, setSlot] = useState<KeySlot>({ step: "idle" });
   // The slot's synchronous side: two clicks before a re-render both read the old `slot`.

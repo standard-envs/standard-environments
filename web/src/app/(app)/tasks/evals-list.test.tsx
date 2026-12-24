@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { refinementKeys } from "@/data/refinement-client";
 import * as identityStore from "@/lib/identity-store";
+import { loads, loadsSent, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 import { cancelAction, EVAL, evalRecord, stages } from "./evals/eval-records.test-support";
@@ -149,4 +151,34 @@ it("reads again when an eval of theirs changes, and keeps its rows if that read 
   act(() => emitChange([NOTICE]));
   expect(await screen.findByText("Could not refresh your evals.")).toBeVisible();
   expect(rows()[0]).toContain("Cancelled");
+});
+
+/** How each row of the mark table is arranged: the list read answers as the row names. */
+const MARK_STATES: Record<string, () => Promise<unknown>> = {
+  "list pending": async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+    renderList();
+    await screen.findByRole("region", { name: "Evals" });
+  },
+  "list read failed": async () => {
+    app({ "": { status: 500, body: {} } });
+    renderList();
+    await screen.findByText("Could not load your evals.");
+  },
+  "list read": async () => {
+    app({ "": page([evalRecord()]) });
+    renderList();
+    await screen.findByRole("list", { name: "Evals" });
+  },
+};
+
+it("has an arrangement for every tasks-evals row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("tasks-evals").map((row) => row.state).sort());
+});
+
+it.each(markCases("tasks-evals"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/tasks?section=evals");
+  await MARK_STATES[state]();
+  if (marks) await loadsSent(marks);
+  expect(loads()).toHaveLength(marks);
 });
