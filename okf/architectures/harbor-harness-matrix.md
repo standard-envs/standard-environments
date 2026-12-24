@@ -388,16 +388,14 @@ under its choice id (`_own_key_route(models=True)`); `storedListings` (harness-r
 to the plugin page and its selector as that key's listing, so no listing read is sent for it and a
 held or in-flight one is dropped. A page of a longer list, a list not fresh or with a deadline and
 an older card carry `choices` only; they and every `GET /agents` row are read as above.
-A card list that is not the whole list proves no model missing (STA-872): a cut page (`truncated`) or a stale list stored
-empty (`ownKeyListPartial`), for any pick but a Studio alias. `agentOffersByokModel` and `ownKeyRouteLacksModel` then leave
-the saved pick unmarked and Save and Run unblocked by it, on the plugin page and the launchers. No key's route is
-labelled "no model available" for a stale list stored empty (`byokRouteUnjudged`): it stays pickable, and if the read made
-on picking it still answers that way, the card keeps its route and says "<harness>: The model list could not be read."
-If the read of that list, or of an unread route's, is rejected, the card says
-"<key>: The model list could not be read." A fresh listing replaces the card's list with `truncated: false`, and a model it
-lacks is refused as before. Moving a native model onto a key (`targetForByokRoute`, `listedOnly`) and the keyless provider
-guess (`byokModelProvider`) still count only what a list names. Launch admission (`admit_own_key_price`) reads the provider's
-list itself and refuses a model that is gone with "<Provider> model is unavailable for this credential".
+A card list that is not the whole list proves no model missing (STA-872): a cut page (`truncated`), for any pick but a
+Studio alias. `agentOffersByokModel` and `ownKeyRouteLacksModel` then leave the saved pick unmarked and Save and Run
+unblocked by it, on the plugin page and the launchers. If the read of that list, or of an unread route's, is rejected, the
+card says "<key>: The model list could not be read." A fresh listing replaces the card's list with `truncated: false`, and
+a model it lacks is refused as before. Moving a native model onto a key (`targetForByokRoute`, `listedOnly`) and the
+keyless provider guess (`byokModelProvider`) still count only what a list names. Launch admission
+(`admit_own_key_price`) reads the provider's list itself and refuses a model that is gone with "<Provider> model is
+unavailable for this credential".
 A failed first search puts Show more back (the combobox clears its asked state), so pressing it asks again.
 An own-key route the roster emitted unread (no freshness, models or choices, as `_own_key_route` does for a key the
 card did not pick) proves no absence: `ownKeyRouteUnread` (harness-routing.ts) keeps `ownKeyRouteLacksModel` false for it and

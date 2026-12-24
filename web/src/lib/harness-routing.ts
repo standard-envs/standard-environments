@@ -554,19 +554,9 @@ export function ownKeyRouteUnread(route: NonNullable<AgentRosterEntry["modelRout
   return route.catalog.freshness === undefined && !route.catalog.models?.length && route.catalog.choices.length === 0;
 }
 
-/** True when a stale list reached the card emptied, so it names no model at all (STA-872). */
-export function ownKeyListStaleEmpty(route: NonNullable<AgentRosterEntry["modelRoutes"]>[number]): boolean {
-  return route.catalog.freshness === "stale" && !route.catalog.models?.length && route.catalog.choices.length === 0;
-}
-
-/** True when the card holds less than the key's whole list: a cut page, or a stale list emptied (STA-872). */
-export function ownKeyListPartial(route: NonNullable<AgentRosterEntry["modelRoutes"]>[number]): boolean {
-  return route.catalog.truncated === true || ownKeyListStaleEmpty(route);
-}
-
-/** A partial list proves no absence; a Studio alias is never a key's model, whatever the list holds. */
+/** A cut list proves no absence; a Studio alias is never a key's model, whatever the list holds. */
 function ownKeyListCannotSay(route: NonNullable<AgentRosterEntry["modelRoutes"]>[number], id: string): boolean {
-  return ownKeyListPartial(route) && !isSelfHostedAlias(id);
+  return route.catalog.truncated === true && !isSelfHostedAlias(id);
 }
 
 /** True when the own-key route on `credentialId` read its catalog and lacks the model;

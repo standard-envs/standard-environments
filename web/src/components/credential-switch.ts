@@ -16,7 +16,6 @@ import {
   firstSelectableNativeModel,
   isByokRoute,
   nativeListIsWhole,
-  ownKeyListStaleEmpty,
 } from "@/lib/harness-routing";
 import { isSelfHostedAlias } from "@/lib/self-hosted";
 import { cardRow, cardRowKey } from "@/lib/harness-versions";
@@ -169,11 +168,6 @@ export function targetForByokRoute(
   };
 }
 
-/** A stale list stored empty that no fresh or unavailable read has judged: it proves nothing (STA-872). */
-export function byokRouteUnjudged(route: AgentModelRoute, listing?: CredentialModelListing): boolean {
-  return ownKeyListStaleEmpty(route) && listing?.freshness !== "fresh" && listing?.freshness !== "unavailable";
-}
-
 /** A BYO gateway route with nothing selectable stays listed, disabled with the
  *  reason (SPEC §8.4a), instead of yielding a model-less target (CodeRabbit, PR 379). */
 export function byokRouteRefusal(
@@ -310,10 +304,7 @@ export function useCredentialSwitch({
       );
       const listing = credentialListings.get(route.credentialId);
       // The read drops a key whose listing has no model, so the card keeps its current route.
-      // An emptied stale list still listed after the read could not be read (STA-872).
-      const refusal = listed && (byokRouteUnjudged(listed, listing)
-        ? "The model list could not be read."
-        : byokRouteRefusal(listed, listing));
+      const refusal = listed && byokRouteRefusal(listed, listing);
       if (!listed || refusal) {
         setPickRefusal(`${card.harness}: ${refusal || "no model available"}`);
         return;

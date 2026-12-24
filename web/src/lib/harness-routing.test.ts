@@ -1406,11 +1406,8 @@ describe("ownKeyRouteLacksModel on a route never read (STA-866)", () => {
     ).toBe(false);
   });
 
-  it.each([
-    ["a cut page", { state: "gateway_proven" as const, choices: ["anthropic/sonnet"], freshness: "fresh" as const, truncated: true }],
-    ["a stale list stored empty", { state: "gateway_proven" as const, choices: [], freshness: "stale" as const }],
-  ])("proves no absence for %s, and still does for a Studio alias (STA-872)", (_name, catalog) => {
-    const route = withRoute(catalog);
+  it("proves no absence for a cut page, and still does for a Studio alias (STA-872)", () => {
+    const route = withRoute({ state: "gateway_proven", choices: ["anthropic/sonnet"], freshness: "fresh", truncated: true });
 
     expect(ownKeyRouteLacksModel(route, "anthropic/haiku", "cred-a")).toBe(false);
     expect(agentOffersByokModel(route, "anthropic/haiku", "cred-a")).toBe(true);

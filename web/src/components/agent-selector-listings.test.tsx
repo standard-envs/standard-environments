@@ -459,7 +459,6 @@ describe("AgentSelector with a saved pick its card list cannot judge (STA-872)",
   const target = { ...OWN_KEY_TARGET, providerModelId: PICK };
   const NOTE = "OpenRouter · Personal CI: The model list could not be read.";
   const CUT: Partial<AgentModelCatalog> = { choices: ["vendor/a"], truncated: true, providerTotal: 440 };
-  const STALE_EMPTY: Partial<AgentModelCatalog> = { choices: [], freshness: "stale", reason: "cache_expired", providerTotal: 0 };
   const UNREAD: Partial<AgentModelCatalog> = { choices: [], freshness: undefined };
 
   /** The plugin page's drop-down on a card holding `catalog` for the pick's key, reading it through `load`. */
@@ -472,21 +471,18 @@ describe("AgentSelector with a saved pick its card list cannot judge (STA-872)",
     );
   }
 
-  it.each([["a cut page", CUT], ["a stale list stored empty", STALE_EMPTY]])(
-    "shows the saved pick, unmarked, while the read behind %s is open",
-    async (_name, catalog) => {
-      const load = vi.fn<LoadCredentialModels>(() => new Promise(() => {}));
-      show(catalog, load);
-      await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  it("shows the saved pick, unmarked, while the read behind a cut page is open", async () => {
+    const load = vi.fn<LoadCredentialModels>(() => new Promise(() => {}));
+    show(CUT, load);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
 
-      expect(document.body).toHaveTextContent(PICK);
-      expect(document.body).not.toHaveTextContent("not offered");
-      expect(document.body).not.toHaveTextContent("no model available");
-      expect(screen.queryByText(NOTE)).toBeNull();
-    },
-  );
+    expect(document.body).toHaveTextContent(PICK);
+    expect(document.body).not.toHaveTextContent("not offered");
+    expect(document.body).not.toHaveTextContent("no model available");
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
 
-  it.each([["a cut page", CUT], ["a stale list stored empty", STALE_EMPTY], ["a list never read", UNREAD]])(
+  it.each([["a cut page", CUT], ["a list never read", UNREAD]])(
     "says the list could not be read when the read behind %s fails",
     async (_name, catalog) => {
       show(catalog, vi.fn<LoadCredentialModels>().mockRejectedValue(new Error("offline")));
@@ -496,12 +492,6 @@ describe("AgentSelector with a saved pick its card list cannot judge (STA-872)",
       expect(document.body).not.toHaveTextContent("no model available");
     },
   );
-
-  it("keeps a rejected key's reason on its route when its card list is stored stale and empty", async () => {
-    show(STALE_EMPTY, vi.fn<LoadCredentialModels>().mockResolvedValue({ items: [], total: 0, freshness: "unavailable", reason: "credential_unusable" }));
-
-    await waitFor(() => expect(document.body).toHaveTextContent(`OpenRouter · Personal CI (${catalogUnavailableText("credential_unusable")})`));
-  });
 
   it("adds no note when the read fails behind a card list that is already whole", async () => {
     const load = vi.fn<LoadCredentialModels>().mockRejectedValue(new Error("offline"));

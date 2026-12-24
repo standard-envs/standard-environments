@@ -1655,14 +1655,8 @@ describe("a plugin card's whole own-key list (STA-872)", () => {
     );
   });
 
-  /** The card's list as the server stores it when it is not the whole list: a cut page, or a stale one emptied. */
-  const PARTIAL = [
-    ["a cut page", { choices: choices.slice(0, 1), truncated: true }],
-    ["a stale list stored empty", { choices: [], freshness: "stale" as const, reason: "cache_expired" as const, providerTotal: 0 }],
-  ] as const;
-
-  it.each(PARTIAL)("never calls a saved pick missing from %s not offered", (_name, catalog) => {
-    const card = [row({ ...catalog, choices: [...catalog.choices] })];
+  it("never calls a saved pick missing from a cut page not offered", () => {
+    const card = [row({ choices: choices.slice(0, 1), truncated: true })];
     const target = pick(choices[2]);
 
     expect(runTargetRefusal(card, [target])).toBeNull();

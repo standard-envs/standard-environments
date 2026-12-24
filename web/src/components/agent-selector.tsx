@@ -19,7 +19,6 @@ import {
   gatewayPickNotOffered,
   nativeListIsWhole,
   ownKeyRouteLacksModel,
-  ownKeyListPartial,
   ownKeyRouteUnread,
   agentOffersGatewayModel,
   agentOffersModel,
@@ -49,7 +48,6 @@ import {
 } from "@/lib/harness-routing";
 import {
   byokRouteRefusal,
-  byokRouteUnjudged,
   credentialRouteRefusal,
   targetForByokRoute,
   targetForCredential,
@@ -1612,12 +1610,9 @@ export function AgentSelector({
           const listingStalled =
             listedCatalog?.reason === "listing" && Boolean(rosterAgent.listingWait?.stalled);
           // A rejected read of the picked key's list leaves a card list that cannot judge: say so (STA-872).
-          // Review (this hides the stale list's own reason), shown intended: STA-872 asks for the failed
-          // read to be said, and the key's partial card list holds no models whose reasons this could hide.
-          // A refused key is not hidden: its list is `unavailable`, and that read resolves with the reason.
           const listRead = activeByokRoute?.credentialId ? listingRecords.get(activeByokRoute.credentialId) : undefined;
           const unreadList = listRead && !listRead.listing && !listRead.rosterRecovered && activeByokRoute &&
-            (ownKeyListPartial(activeByokRoute) || ownKeyRouteUnread(activeByokRoute))
+            (activeByokRoute.catalog.truncated || ownKeyRouteUnread(activeByokRoute))
             ? `${byokRouteLabel(activeByokRoute)}: The model list could not be read.`
             : undefined;
           // The main VM lists only its baked CLI: the wait is the sign-in's, and a
@@ -1657,9 +1652,12 @@ export function AgentSelector({
           const routeOptions: RouteOption[] = [
             ...credentialOptions,
             ...byokRoutes.map((route) => {
-              const listing = route.credentialId ? credentialListings.get(route.credentialId) : undefined;
-              // A stale list stored empty is not "no model available": the key stays pickable (STA-872).
-              const refusal = byokRouteUnjudged(route, listing) ? undefined : byokRouteRefusal(route, listing);
+              const refusal = byokRouteRefusal(
+                route,
+                route.credentialId
+                  ? credentialListings.get(route.credentialId)
+                  : undefined,
+              );
               // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
               const twin = byokRoutes.some(
                 (other) => other !== route && byokRouteLabel(other) === byokRouteLabel(route),

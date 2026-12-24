@@ -209,23 +209,6 @@ describe("AgentSelector own-key route picks", () => {
     expect(screen.getByText(refusal)).toBeInTheDocument();
   });
 
-  it("leaves a key stored stale and empty pickable, and keeps the card when the read answers the same (STA-872)", async () => {
-    const listedKey = ownKey(CREDENTIAL_ID, "Default CI", [listedModel]);
-    const spare = ownKey(OTHER_CREDENTIAL_ID, "Personal CI", []);
-    const row = gooseRow([listedKey, { ...spare, catalog: { ...spare.catalog, freshness: "stale" as const, reason: "cache_expired" as const } }]);
-    const onChange = vi.fn();
-    render(
-      <AgentSelector {...selectorRoster([row])} onLoadAgentModels={async () => row} targets={[gooseCard]} onTargetsChange={onChange} loadCredentialModels={() => new Promise(() => undefined)} />,
-    );
-    const route = screen.getByRole("combobox", { name: "goose route" });
-    expect(within(route).getByRole("option", { name: /Personal CI$/ })).toBeEnabled();
-
-    await userEvent.selectOptions(route, `byok:${OTHER_CREDENTIAL_ID}`);
-
-    expect(await screen.findByText("goose: The model list could not be read.")).toBeInTheDocument();
-    expect(onChange).not.toHaveBeenCalled();
-  });
-
   it("shows an own key's refusal on a locked join, which has no harness picker (#1784 review)", async () => {
     const listedKey = ownKey(CREDENTIAL_ID, "Default CI", [listedModel]);
     const onChange = vi.fn();
