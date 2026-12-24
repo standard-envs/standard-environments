@@ -317,8 +317,10 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
         "PYTHONPATH",
         "LC_CTYPE",
         "__CF_USER_TEXT_ENCODING",
+        "HARBOR_TELEMETRY",
         *DOCKER_CLIENT_ENV_NAMES,
     }
+    assert capture["env"]["HARBOR_TELEMETRY"] == "0"
     assert capture["env"]["PYTHONPATH"] == capture["plugin_root"]
     assert "GE_R2_R3_HOST_SECRET" not in capture["env"]
     selector_surface = json.dumps(
