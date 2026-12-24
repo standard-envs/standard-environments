@@ -29,8 +29,8 @@ const LOGS = ["agent/agent7/antigravity-cli.err", "agent/agent7/trajectory.json"
 const SENT = { n: 1, utc: "2026-12-24T15:15:56.912098Z", from: "orchestrator", to: ["agent7"], text: "ping: roll call" };
 
 /** Render the team of a trial whose run folder holds *files*. */
-function renderTeam(files: readonly TrialFile[], canReadFolder = true) {
-  vi.mocked(fetchAllTrialFiles).mockResolvedValue({ files, truncated: false, directories: [] });
+function renderTeam(files: readonly TrialFile[], canReadFolder = true, truncated = false) {
+  vi.mocked(fetchAllTrialFiles).mockResolvedValue({ files, truncated, directories: [] });
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <TrialTeam
@@ -98,6 +98,12 @@ it("says a run folder it cannot list failed, rather than showing none", async ()
   );
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Failed to read the team's files: HTTP 503");
+});
+
+it("says when the listing was cut, so a missing log or message is not read as none", async () => {
+  renderTeam([], true, true);
+
+  expect(await screen.findByText("Not every file in the run folder is listed.")).toBeInTheDocument();
 });
 
 it("reads no run folder for a viewer who may not", () => {

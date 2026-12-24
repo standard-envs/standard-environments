@@ -55,6 +55,9 @@ export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, 
           Failed to read the team&apos;s files: {listing.error.message}
         </p>
       ) : null}
+      {listing.data?.truncated ? (
+        <p className="px-3 pb-3 font-mono text-[10.5px] text-warn">Not every file in the run folder is listed.</p>
+      ) : null}
       <TeamMessages
         trialId={trialId}
         devUserId={devUserId}
