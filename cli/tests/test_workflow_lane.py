@@ -237,9 +237,16 @@ def test_a_session_joining_an_ended_run_in_a_file_lane_does_not_reopen_it(
     _say(_claude_log(root, "lead"), "one")
     assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
 
-    _say(_claude_log(root, "late"), "two")
+    late = _claude_log(root, "late")
+    _say(late, "two")
+    # Only a session that ends and then goes on could reopen the run.
+    upload(_event(late, "SessionEnd"))
+    with late.open("a") as stream:
+        stream.write(_line("user", "three"))
+    upload(_event(late, "UserPromptSubmit", prompt="three"))
 
-    assert not platform.batches[-1].get("reopen")
+    assert "three" in str(platform.batches[-1]["steps"])
+    assert not any(b.get("reopen") for b in platform.batches)
     assert platform.runs["builders", "team"]["ended"]
     status = CliRunner().invoke(app, ["workflow", "status"])
     assert "Run: team (ended;" in status.output
