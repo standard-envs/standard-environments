@@ -36,6 +36,7 @@ import type { ModuleCapabilities } from "@/modules/types";
 import { MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
 import { sectionVisibleTo } from "../settings/settings-sections";
 import { BenchmarksPane } from "./benchmarks-pane";
+import { EvalsList } from "./evals-list";
 import { SelectionRun } from "./selection-run";
 import { type ExtraTasksSection } from "./tasks-extensions";
 import { TasksPane } from "./tasks-pane";
@@ -62,7 +63,7 @@ verifyTasksSectionBodies(TASKS_SECTIONS, EXTRA_TASKS_SECTION_BODY);
 const SECTION_FOLLOW_TARGETS: Record<CoreTasksSection, string | undefined> = {
   benchmarks: "tasks-custom-benchmarks",
   tasks: "tasks-table",
-  evals: undefined,
+  evals: "tasks-evals",
   workflows: "tasks-agent-traces",
 };
 
@@ -359,7 +360,7 @@ function IdentityTasksSurface({
           />
         );
       case "evals":
-        return <section aria-label="Evals" className="min-h-0" />;
+        return <EvalsList userId={identity.userId} />;
       case "workflows":
         return (
           <section aria-label="Workflows" className="min-h-0">

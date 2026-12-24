@@ -508,6 +508,8 @@ export const refinementKeys = {
   credentials: (userId: string, workflowId: string) => ["refinement-credentials", userId, workflowId] as const,
   /** One round's plan and comments. */
   round: (userId: string, workflowId: string, roundId: string) => ["refinement-round", userId, workflowId, roundId] as const,
+  evals: (userId: string) => ["refinement-evals", userId] as const,
+  eval: (userId: string, evalId: string) => ["refinement-eval", userId, evalId] as const,
 };
 
 /** The first and last instants the events read takes: `services/workflow_events.py` refuses a time outside UTC's dates. */
@@ -673,5 +675,168 @@ export async function markRun(workflowId: string, run: PressedRun, refined: bool
 /** Start a round's approved build again, or for the first time. */
 export async function retryBuild(workflowId: string, roundId: string): Promise<void> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/build/retry`;
+  await datasetJson(path, undefined, false, "POST");
+}
+
+const evalStageSchema = z.object({
+  code: z.string(),
+  state: z.string(),
+  task: z.string().nullable(),
+  round: z.number().nullable(),
+  of: z.number().nullable(),
+});
+const evalSchema = z.object({
+  id: z.string(),
+  status: z.string(),
+  map_only: z.boolean(),
+  type: z.string().nullable(),
+  label: z.string(),
+  builder: z.object({ model: z.string(), effort: z.string() }),
+  created_at: z.string().nullable(),
+  cancel_requested_at: z.string().nullable().optional(),
+  stages: z.array(evalStageSchema).optional(),
+  retry_of: z.string().nullable(),
+  from_map: z.string().nullable(),
+  failure: noteSchema,
+  attempts: z.array(z.object({ task: z.string().nullable(), status: z.string(), reason: noteSchema })),
+  actions: z.array(actionSchema),
+});
+const evalTaskSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: z.string(),
+  reason: noteSchema,
+  setup: z.object({ missing: z.number() }).nullable(),
+});
+const gateSchema = z.object({
+  task: z.string().nullable(),
+  task_id: z.string().nullable(),
+  number: z.number().nullable(),
+  status: z.string(),
+  reason: noteSchema,
+});
+const oneEvalSchema = z.object({
+  evals: z.array(evalSchema).length(1),
+  tasks: z.array(evalTaskSchema),
+  gates: z.array(gateSchema),
+});
+const evalsSchema = z.object({ evals: z.array(evalSchema), next: z.string().nullable() });
+
+/** A step of an eval; `task`, `round` and `of`, the rounds allowed, are set where the step has them. */
+export type EvalStage = z.infer<typeof evalStageSchema>;
+
+/** An eval as its pages keep it. */
+export interface RefinementEval {
+  readonly id: string;
+  readonly status: string;
+  readonly mapOnly: boolean;
+  readonly type: string | null;
+  readonly label: string;
+  readonly model: string;
+  readonly effort: string;
+  readonly createdAt: string | null;
+  readonly cancelAsked: boolean;
+  readonly stages: readonly EvalStage[];
+  readonly retryOf: string | null;
+  readonly fromMap: string | null;
+  readonly failure: string | null;
+  /** The tasks tried and not kept. */
+  readonly attempts: readonly { readonly task: string | null; readonly status: string; readonly reason: string | null }[];
+  /** Cancel, where the record offers it. */
+  readonly cancel: RefinementAction | null;
+}
+
+/** A task of an eval, or a draft stopped for setup. */
+export interface EvalTask {
+  readonly id: string;
+  readonly name: string;
+  readonly status: string;
+  readonly reason: string | null;
+  /** How many things a draft's setup lacks. */
+  readonly missing: number | null;
+}
+
+/** One gate round of a task. */
+export interface EvalRound {
+  readonly task: string | null;
+  readonly taskId: string | null;
+  readonly number: number | null;
+  readonly status: string;
+  readonly reason: string | null;
+}
+
+/** One eval with its tasks and gate rounds. */
+export interface EvalDetail {
+  readonly eval: RefinementEval;
+  readonly tasks: readonly EvalTask[];
+  readonly rounds: readonly EvalRound[];
+}
+
+/** An eval's record as the pages keep it. */
+function evalOf(record: z.infer<typeof evalSchema>): RefinementEval {
+  return {
+    id: record.id,
+    status: record.status,
+    mapOnly: record.map_only,
+    type: record.type,
+    label: record.label,
+    model: record.builder.model,
+    effort: record.builder.effort,
+    createdAt: record.created_at,
+    cancelAsked: Boolean(record.cancel_requested_at),
+    stages: record.stages ?? [],
+    retryOf: record.retry_of,
+    fromMap: record.from_map,
+    failure: record.failure?.summary ?? null,
+    attempts: record.attempts.map((each) => ({ task: each.task, status: each.status, reason: each.reason?.summary ?? null })),
+    cancel: actionOf(record.actions, "cancel"),
+  };
+}
+
+/** One eval's document as its page keeps it. */
+function evalDetailOf(payload: unknown): EvalDetail {
+  const document = oneEvalSchema.parse(payload);
+  return {
+    eval: evalOf(document.evals[0]),
+    tasks: document.tasks.map((task) => ({
+      id: task.id,
+      name: task.name,
+      status: task.status,
+      reason: task.reason?.summary ?? null,
+      missing: task.setup?.missing ?? null,
+    })),
+    rounds: document.gates.map((gate) => ({
+      task: gate.task,
+      taskId: gate.task_id,
+      number: gate.number,
+      status: gate.status,
+      reason: gate.reason?.summary ?? null,
+    })),
+  };
+}
+
+/** A page of the caller's evals, newest first; `next` asks for the older ones. */
+export interface EvalPage {
+  readonly evals: readonly RefinementEval[];
+  readonly next: string | null;
+}
+
+/** A page of the caller's evals: those made before the eval *before*. */
+export async function fetchEvals(before?: string, signal?: AbortSignal): Promise<EvalPage> {
+  const path = "/refinement/evals";
+  const asked = before ? `${path}?before=${encodeURIComponent(before)}` : path;
+  const document = evalsSchema.parse(await datasetJson(asked, signal));
+  return { evals: document.evals.map(evalOf), next: document.next };
+}
+
+/** One of the caller's evals with its tasks and gate rounds. */
+export async function fetchEval(evalId: string, signal?: AbortSignal): Promise<EvalDetail> {
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}`;
+  return evalDetailOf(await datasetJson(path, signal));
+}
+
+/** Ask an eval to stop. The page reads it again however this is answered, so the answer is not kept. */
+export async function cancelEval(evalId: string): Promise<void> {
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/cancel`;
   await datasetJson(path, undefined, false, "POST");
 }

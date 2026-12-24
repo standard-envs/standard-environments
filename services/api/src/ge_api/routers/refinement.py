@@ -492,3 +492,94 @@ async def save_plan_comment(
         missing=NO_SUCH_PLAN,
     )
     return await _with_run_names(session, workflow_id, document)
+
+
+NO_SUCH_EVAL = "Eval not found"
+#: An eval route's 404, in place of the router's, which speaks of a workflow.
+_NO_EVAL: dict[int | str, dict[str, Any]] = {
+    404: {"description": "Eval not found, or refinement is not set up"}
+}
+
+
+def _eval_id(eval_id: str) -> str:
+    """An eval's id from a page's address, which the service shapes as a round's."""
+    if not re.fullmatch(ROUND_ID, eval_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+    return eval_id
+
+
+EvalId = Annotated[str, Depends(_eval_id)]
+
+
+def _own(user_id: str) -> OwnedWorkflows:
+    """The claim for *user_id*'s own evals: it names them as owner, and no workflow."""
+    return OwnedWorkflows(user_id, ())
+
+
+@router.get(
+    "/evals",
+    response_model=dict[str, Any],
+    summary="The caller's evals, newest first",
+    responses=_NO_EVAL,
+)
+async def list_refinement_evals(
+    principal: CurrentUser, refinement: Refinement, before: str = ""
+) -> dict[str, Any]:
+    """The service's page of the caller's evals: those made before the eval *before*."""
+    return await refinement.read(
+        principal.user_id,
+        _own(principal.user_id),
+        "/v1/evals",
+        {"before": before} if before else None,
+        missing=NO_SUCH_EVAL,
+    )
+
+
+@router.get(
+    "/evals/{eval_id}",
+    response_model=dict[str, Any],
+    summary="One of the caller's evals with its tasks and gate rounds",
+    responses=_NO_EVAL,
+)
+async def get_refinement_eval(
+    eval_id: EvalId, principal: CurrentUser, refinement: Refinement
+) -> dict[str, Any]:
+    """The service's document for one eval. Another's reads as one that isn't there."""
+    return await refinement.read(
+        principal.user_id,
+        _own(principal.user_id),
+        f"/v1/evals/{eval_id}",
+        missing=NO_SUCH_EVAL,
+    )
+
+
+@router.post(
+    "/evals/{eval_id}/cancel",
+    response_model=dict[str, Any],
+    summary="Cancel one of the caller's evals",
+    responses={**_REFUSED, **_NO_EVAL},
+)
+async def cancel_refinement_eval(
+    eval_id: EvalId,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """The eval's records once it is asked to stop, or the service's sentence."""
+
+    async def tell(_rounds: list[str]) -> None:
+        """Commit the notice for the caller's eval pages, which is when it goes out."""
+        await notify_refinement(session, evals_of=principal.user_id)
+        await session.commit()
+
+    document = await refinement.write(
+        principal.user_id,
+        _own(principal.user_id),
+        f"/v1/evals/{eval_id}/cancel",
+        None,
+        tell,
+        missing=NO_SUCH_EVAL,
+    )
+    # An eval has no workflow for the answer to name, so its pages are told here.
+    await tell([])
+    return document

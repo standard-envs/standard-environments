@@ -217,6 +217,9 @@ says what the builder's `task_times` reports and lists every run it leaves out o
 Its opening sentence (STA-89) says opening the chat starts the agent, and that the agent
 does not start when the builder is off, when its credential is no longer available, or
 when the conversation owner or credential owner is inactive, which the page shows.
+Its Evals section (`tasks-evals`, STA-1394) shows only where the refinement service is turned
+on. It covers what a row and each status say, what an eval's page shows while it runs, and who
+may cancel an eval and what Cancel does.
 Its Agent traces section (`tasks-agent-traces`) explains that every role can upload
 to its own folders and that admins and devs can read only their own folders.
 It says how to create a workflow and follow its Setup panel, and `tasks-agent-traces-connected-p`

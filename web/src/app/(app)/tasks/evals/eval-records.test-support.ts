@@ -1,0 +1,62 @@
+/** Made-up eval records in the refinement service's record format, for the eval pages' tests. */
+export const AT = "2026-12-23T10:00:00Z";
+export const EVAL = "eval-made-up-1";
+export const TASK = "close_duplicates";
+
+const CODES = ["evidence", "map", "plan", "create", "gates", "repair", "result"];
+
+/** Why something stands where it does, or nothing. */
+export function note(summary: string | null) {
+  return summary === null ? null : { code: "made_up", summary };
+}
+
+/** One stage of an eval. */
+export function stage(code: string, state = "pending", over: Record<string, unknown> = {}) {
+  return { code, state, task: null, round: null, of: null, started_at: null, ended_at: null, ...over };
+}
+
+/** Every stage an eval will have: those of *states* as given, the rest waiting. */
+export function stages(states: Record<string, string> = {}) {
+  return CODES.map((code) => stage(code, states[code]));
+}
+
+/** The Cancel button's record. */
+export function cancelAction(over: Record<string, unknown> = {}) {
+  return { id: "cancel", label: "Cancel", enabled: true, why_not: null, input: [], ...over };
+}
+
+/** One eval, a team's that is running unless said otherwise. */
+export function evalRecord(over: Record<string, unknown> = {}) {
+  return {
+    id: EVAL, status: "running", map_only: false, type: "mac", label: "Ticket triage",
+    builder: { cli: "claude", model: "model-a", effort: "high" },
+    created_at: AT, ended_at: null, cancel_requested_at: null,
+    stages: stages({ evidence: "done", map: "done", plan: "done", create: "running" }),
+    round: null, retry_of: null, from_map: null, failure: null, attempts: [], actions: [cancelAction()],
+    ...over,
+  };
+}
+
+/** One task of the eval. */
+export function taskRecord(over: Record<string, unknown> = {}) {
+  return {
+    id: "3f1c2a9e-0000-5000-8000-000000000001", eval: EVAL, name: TASK, org: null, previous: null,
+    push_blocked: null, status: "no_gate", reason: null, setup: null, decision: null, actions: [],
+    ...over,
+  };
+}
+
+/** One gate round of that task. */
+export function gateRecord(number: number, status: string, summary: string | null = null, over: Record<string, unknown> = {}) {
+  return {
+    eval: EVAL, task: TASK, task_id: taskRecord().id, number, status, reason: note(summary), trials: [],
+    checks: { lint: { status: "not_run", count: 0, rules: [] }, check: [], analyze: [], report: [] },
+    advisories: [], refinement: null,
+    ...over,
+  };
+}
+
+/** One eval's document: the record, its tasks and their gate rounds. */
+export function evalDocument(over: Record<string, unknown> = {}, tasks: unknown[] = [], gates: unknown[] = []) {
+  return { format: 1, evals: [evalRecord(over)], tasks, gates };
+}

@@ -29,12 +29,15 @@ stays true of the app. Everything else in both stands.
 This records the target design. `infra/refinement` declares the service's cloud resources
 ([control plane](../architectures/gcp-control-plane.md#refinement-service-2026-12-22)), and the
 app's side of decision 3 is built for reads, for run-ended events, for a lane's switch and
-settings, since STA-1440 for Refine, Mark and a build's retry and, since STA-1398, for a
-comment on a plan
+settings, since STA-1440 for Refine, Mark and a build's retry, since STA-1398 for a
+comment on a plan and, since STA-1394, for one person's evals and Cancel
 ([runbook](../runbooks/refinement-service.md)). Of decision 2's pages, one workflow's
 own (STA-1395) shows its runs and their rounds from those reads, and its loop settings page
 (STA-1396) shows and saves the workflow's and each lane's. The owner's buttons on the first are
 drawn from the records' actions, and so is the comment box of a round's plan page (STA-1398).
+STA-1394 adds the list of evals and one eval's page. An eval belongs to no workflow, so the
+claim for it names the person looking as the owner and no workflow. Both pages read again when
+the person's `refinement_evals` notice arrives.
 
 ## Context
 

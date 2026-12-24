@@ -1,0 +1,280 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import * as identityStore from "@/lib/identity-store";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+
+import {
+  cancelAction, EVAL, evalDocument, gateRecord, note, stage, stages, TASK, taskRecord,
+} from "../eval-records.test-support";
+import { EvalPageView } from "./eval-page";
+
+const USER = identityStore.PRESETS.contributor.userId;
+const NOTICE = `refinement_evals:${USER}`;
+const NO_ANSWER = "No answer came back, so this may already be under way. The page was read again.";
+
+type Answer = { status?: number; body: unknown };
+
+/** Stand in for the app's eval read and cancel route. */
+function app(first: Answer = { body: evalDocument() }) {
+  const made = {
+    read: first,
+    reads: 0,
+    presses: 0,
+    /** What a cancel answers; by default it is accepted and the next read says so. */
+    onCancel: (): Answer | Promise<Answer> => {
+      made.read = { body: evalDocument({ cancel_requested_at: "2026-12-23T10:05:00Z" }) };
+      return made.read;
+    },
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(String(input), "http://localhost");
+    const base = `/refinement/evals/${EVAL}`;
+    let answer: Answer;
+    if (pathname.endsWith(base) && (init?.method ?? "GET") === "GET") {
+      made.reads += 1;
+      answer = made.read;
+    } else if (pathname.endsWith(`${base}/cancel`) && init?.method === "POST") {
+      made.presses += 1;
+      answer = await made.onCancel();
+    } else {
+      throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${pathname}`);
+    }
+    return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
+  }));
+  return made;
+}
+
+/** Mount the page inside the tab's live stream. */
+function renderEval() {
+  const { Wrapper } = liveWrapper();
+  return render(<EvalPageView evalId={EVAL} />, { wrapper: Wrapper });
+}
+
+/** The page once its eval is read. */
+async function open(first?: Answer) {
+  const made = app(first);
+  const page = renderEval();
+  await screen.findByRole("heading", { name: "Ticket triage" });
+  return { made, page };
+}
+
+/** The text of each stage, in the order drawn. */
+function stageLine() {
+  return within(screen.getByRole("list", { name: "Stages" })).getAllByRole("listitem").map((item) => item.textContent);
+}
+
+/** The part of the page that shows the task *name*. */
+function task(name = TASK) {
+  return screen.getByRole("region", { name });
+}
+
+beforeEach(() => {
+  installFakeEventSource();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("reads a held team eval as held for the reader, never as done or passed", async () => {
+  await open({
+    body: evalDocument(
+      { status: "held", actions: [] },
+      [taskRecord({ status: "held" })],
+      [gateRecord(1, "held", "A person has to judge this round.")],
+    ),
+  });
+  expect(screen.getByText("Held for you")).toBeInTheDocument();
+  expect(screen.getByText("A team eval never passes by itself: it waits for your decision.")).toBeInTheDocument();
+  expect(within(task()).getByText("A person has to judge this round.")).toBeInTheDocument();
+  expect(screen.queryByText("Passed")).not.toBeInTheDocument();
+  expect(screen.queryByText("Done")).not.toBeInTheDocument();
+});
+
+it("does not say a team waits where the held eval is no team's", async () => {
+  await open({ body: evalDocument({ status: "held", type: "single", actions: [] }) });
+  expect(screen.getByText("Held for you")).toBeInTheDocument();
+  expect(screen.queryByText(/A team eval/)).not.toBeInTheDocument();
+});
+
+it("reads an eval that only mapped as mapped", async () => {
+  await open({ body: evalDocument({ status: "done", map_only: true, actions: [] }) });
+  expect(screen.getByText("Mapped")).toBeInTheDocument();
+  expect(screen.getByText("Workflow mapped. No tasks.")).toBeInTheDocument();
+});
+
+it.each(["queued", "running"])("says Starting for a %s eval until its first stage starts", async (status) => {
+  await open({ body: evalDocument({ status, stages: stages() }) });
+  expect(screen.getByText("Starting")).toBeInTheDocument();
+  expect(screen.getByText("No task written yet.")).toBeInTheDocument();
+});
+
+it("shows a change as it is told of it, without a reload", async () => {
+  const { made } = await open({ body: evalDocument({ stages: stages() }) });
+  await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
+  made.read = { body: evalDocument({ stages: stages({ evidence: "done", map: "running" }) }) };
+  act(() => emitChange([NOTICE]));
+  await waitFor(() => expect(screen.getByText("Running")).toBeInTheDocument());
+  expect(stageLine().slice(0, 2)).toEqual(["Evidence done", "Map running"]);
+});
+
+it("draws the record's stages in its order, an unknown one and an unknown state in plain words", async () => {
+  const listed = [stage("gates", "done"), stage("team_review", "sent_back"), stage("plan")];
+  await open({ body: evalDocument({ stages: listed }) });
+  expect(stageLine()).toEqual(["Gates done", "team review sent back", "Plan waiting"]);
+});
+
+it.each([
+  ["eval", evalDocument({ status: "waiting_for_parts" }), "waiting for parts"],
+  ["task", evalDocument({}, [taskRecord({ status: "sent_back" })]), "sent back"],
+  ["round", evalDocument({}, [taskRecord()], [gateRecord(1, "set_aside")]), "set aside"],
+])("draws an unknown %s status in plain words", async (_what, body, words) => {
+  await open({ body });
+  expect(screen.getByText(words)).toBeInTheDocument();
+});
+
+it("lists each task tried and not kept, an unknown status in plain words", async () => {
+  await open({
+    body: evalDocument({
+      status: "failed", actions: [], failure: note("No task was kept."),
+      attempts: [
+        { task: "merge_tickets", status: "set_aside", reason: note("It could not be checked.") },
+        { task: null, status: "skipped", reason: null },
+      ],
+    }),
+  });
+  const kept = within(screen.getByRole("list", { name: "Tasks not kept" })).getAllByRole("listitem");
+  expect(kept.map((item) => item.textContent)).toEqual([
+    "merge_tickets set aside It could not be checked.",
+    "A task skipped",
+  ]);
+  expect(screen.getByText("No task was kept.")).toBeInTheDocument();
+});
+
+it("shows markup in a record's text as the text it is", async () => {
+  const markup = '<a href="https://example.com">open</a> **now** [here](https://example.com)';
+  await open({
+    body: evalDocument({ status: "failed", actions: [], failure: note(markup) }, [taskRecord({ reason: note(markup) })]),
+  });
+  expect(screen.getAllByText(markup)).toHaveLength(2);
+  expect(screen.queryByRole("link", { name: /open|here/ })).not.toBeInTheDocument();
+});
+
+it("shows the round being run under its task, after the ones that ended", async () => {
+  const running = stages({ evidence: "done", map: "done", plan: "done", create: "done" });
+  running[4] = stage("gates", "running", { task: TASK, round: 2, of: 3 });
+  await open({ body: evalDocument({ stages: running }, [taskRecord()], [gateRecord(1, "rejected", "A check failed.")]) });
+  const rounds = within(task()).getAllByRole("listitem").map((item) => item.textContent);
+  expect(rounds).toEqual(["Round 1 of 3 rejected A check failed.", "Round 2 of 3 running"]);
+});
+
+it("shows a round's verdict once, when the stage still says it runs", async () => {
+  const running = [stage("gates", "running", { task: TASK, round: 1, of: 3 })];
+  await open({ body: evalDocument({ stages: running }, [taskRecord()], [gateRecord(1, "accepted")]) });
+  const rounds = within(task()).getAllByRole("listitem").map((item) => item.textContent);
+  expect(rounds).toEqual(["Round 1 of 3 accepted"]);
+});
+
+it("counts what a draft stopped for setup lacks", async () => {
+  await open({ body: evalDocument({}, [taskRecord({ status: "setup_draft", setup: { missing: 3, next: 1 } })]) });
+  expect(within(task()).getByText("Needs setup: 3 things missing")).toBeInTheDocument();
+});
+
+it("links an eval to the earlier one whose map or task it uses", async () => {
+  await open({ body: evalDocument({ from_map: "eval-made-up-0", retry_of: "eval-made-up-2" }) });
+  expect(screen.getByRole("link", { name: "From an earlier map" })).toHaveAttribute("href", "/tasks/evals/eval-made-up-0");
+  expect(screen.getByRole("link", { name: "Retry of an earlier eval" })).toHaveAttribute("href", "/tasks/evals/eval-made-up-2");
+});
+
+it("asks again before cancelling, sends one press and then reads Cancelling", async () => {
+  const user = userEvent.setup();
+  const { made } = await open();
+  await user.click(screen.getByRole("button", { name: "Cancel eval" }));
+  expect(screen.getByText("This stops the job.")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Keep running" }));
+  expect(made.presses).toBe(0);
+
+  await user.click(screen.getByRole("button", { name: "Cancel eval" }));
+  await user.click(screen.getByRole("button", { name: "Cancel eval" }));
+  expect(await screen.findByText("Cancelling")).toBeInTheDocument();
+  expect(screen.getByText("Stopping the job and its containers.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Cancel|Sending/ })).not.toBeInTheDocument();
+  expect(made.presses).toBe(1);
+});
+
+it("offers nothing to press while a press is out", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  let answer: (value: Answer) => void = () => {};
+  made.onCancel = () => new Promise<Answer>((resolve) => { answer = resolve; });
+  renderEval();
+  await user.click(await screen.findByRole("button", { name: "Cancel eval" }));
+  await user.click(screen.getByRole("button", { name: "Cancel eval" }));
+  expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Cancel eval" })).not.toBeInTheDocument();
+  await act(async () => answer({ body: evalDocument() }));
+});
+
+it("still reads Cancelling after a reload, with nothing to press", async () => {
+  await open({ body: evalDocument({ cancel_requested_at: "2026-12-23T10:05:00Z" }) });
+  expect(screen.getByText("Cancelling")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Cancel eval" })).not.toBeInTheDocument();
+});
+
+it("offers Cancel only where the record does", async () => {
+  await open({ body: evalDocument({ actions: [] }) });
+  expect(screen.queryByRole("button", { name: "Cancel eval" })).not.toBeInTheDocument();
+});
+
+it("keeps a Cancel the record turns off from being pressed, and says why", async () => {
+  await open({ body: evalDocument({ actions: [cancelAction({ enabled: false, why_not: "The job is ending." })] }) });
+  expect(screen.getByRole("button", { name: "Cancel eval" })).toBeDisabled();
+  expect(screen.getByText("The job is ending.")).toBeInTheDocument();
+});
+
+it.each<[string, Answer, string]>([
+  ["a refusal in the service's words", { status: 409, body: { detail: "this eval has ended" } }, "This eval has ended"],
+  ["no answer as perhaps under way", { status: 503, body: { detail: "Refinement is unavailable. Try again later." } }, NO_ANSWER],
+])("shows %s, and reads the eval again", async (_what, refused, said) => {
+  const user = userEvent.setup();
+  const { made } = await open();
+  made.onCancel = () => {
+    made.read = { body: evalDocument({ status: "cancelled", actions: [] }) };
+    return refused;
+  };
+  await user.click(screen.getByRole("button", { name: "Cancel eval" }));
+  await user.click(screen.getByRole("button", { name: "Cancel eval" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(said);
+  expect(await screen.findByText("Cancelled")).toBeInTheDocument();
+});
+
+it("says an eval that is not there, or not the reader's, is not found", async () => {
+  app({ status: 404, body: { detail: "Eval not found" } });
+  renderEval();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Eval not found.");
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+});
+
+it("says an outage is one, and reads again on Retry", async () => {
+  const user = userEvent.setup();
+  const made = app({ status: 503, body: { detail: "Refinement is unavailable. Try again later." } });
+  renderEval();
+  expect(await screen.findByText("Refinement is unavailable. Try again later.")).toBeInTheDocument();
+  made.read = { body: evalDocument() };
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("heading", { name: "Ticket triage" })).toBeInTheDocument();
+});
+
+it("keeps what it showed when a later read fails, and says so", async () => {
+  const { made } = await open();
+  await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
+  made.read = { status: 503, body: { detail: "Refinement is unavailable. Try again later." } };
+  act(() => emitChange([NOTICE]));
+  expect(await screen.findByText("Could not refresh this eval.", {}, { timeout: 5000 })).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Stages" })).toBeInTheDocument();
+});

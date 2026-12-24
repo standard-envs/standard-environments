@@ -8,10 +8,11 @@ import * as authoringApi from "@/data/authoring-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
-import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
+import { type CorpusTask, type CorpusTaskPage, DatasetRequestError } from "@/data/dataset-client";
 import * as organizationsApi from "@/data/organizations-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as personNamesApi from "@/data/person-names-client";
+import * as refinementApi from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 
@@ -96,4 +97,6 @@ export function mockPageDefaults() {
   vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({ orgs: [], githubOrganizations: [] });
   vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([]);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
+  // A copy with no refinement service: Evals has nothing to show.
+  vi.spyOn(refinementApi, "fetchEvals").mockRejectedValue(new DatasetRequestError("Not Found", 404));
 }
