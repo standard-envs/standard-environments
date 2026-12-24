@@ -3477,7 +3477,7 @@ async def _store_outside(
     the runs it names and its keys; a marked, replaced or deleted page is left alone."""
     if await marks_of(session, list(seen)):
         return RebuildPass()
-    rows = await session.scalars(
+    rows: Iterable[AnalyzeGroupStats | AnalyzeDatasetStats] = await session.scalars(
         sa.select(table)
         .options(*undeferred_page(table))
         .where(table.board_id == sa.any_(uuid_array(seen)), table.page_id.is_not(None))
