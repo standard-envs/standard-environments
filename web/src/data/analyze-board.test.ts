@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import stored from "@/components/analyze-board/fixtures/stored-board.json";
 import parts from "@/components/analyze-board/fixtures/stored-board-parts.json";
-import { assembleBoard, boardFromParts, BOARD_MARK, boardSchema, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, fetchBoardNewTrials, isMarked } from "./analyze-board";
+import openingParts from "@/components/analyze-board/fixtures/first-view-parts.json";
+import { assembleBoard, boardFromParts, BOARD_MARK, boardSchema, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, fetchBoardNewTrials, isMarked, judgeSchema, sameStatistics } from "./analyze-board";
 import { CustomBenchmarkRequestError } from "./custom-benchmarks-client";
 import { DatasetRequestError } from "./dataset-client";
 import { apiUrl } from "./test-support";
@@ -194,4 +195,20 @@ it("puts the viewer's invented-claim counts from the status into the replicated 
 it("draws no parts while the status says the board is building: they may be another partition's", () => {
   const status = { board_id: "b", judge_board_id: null, computed_at: "", scores_updating: true, scores_stale: false, regrades: { regraded: 0, graded: 0 }, replicated: true, building: true };
   expect(boardFromParts(status as never, [{ part: '["board"]', digest: "1", content: { cells: [] } }], null)).toBeUndefined();
+});
+
+it("tells a board's first view from the live copy as the same statistics REST answers whole, until a figure of either board moves", () => {
+  const status = { board_id: "b", judge_board_id: "j", computed_at: "", scores_updating: false, scores_stale: false, regrades: { regraded: 0, graded: 6 }, replicated: true, building: false };
+  const pair = { a: "recall", b: "review", configs: [], cases: [[0.8, 0.7]], config_level: null, case_level: null };
+  const opening = boardFromParts(status as never, openingParts.filter(({ part }) => ['["board"]', '["tasks"]'].includes(part)) as never,
+    [{ part: '["board"]', digest: "j", content: { pairs: [pair] } }])!;
+  /** REST's answer: every part but the first view's own figures, with *stats* over the stored ones, beside the judge pairing *pairs*. */
+  const rest = (stats: object = {}, pairs: object[] = [pair]) => {
+    const board = assembleBoard(openingParts);
+    return { ...opening, board: boardSchema.parse({ ...board, first_view: undefined, task_values: undefined, stats: { ...board.stats as object, ...stats } }), judge: judgeSchema.parse({ pairs }) };
+  };
+  expect([opening.board.cells.length, rest().board.cells.length > 0]).toEqual([0, true]);
+  expect(sameStatistics(opening, rest({ regrades: { regraded: 2, graded: 9 }, invented_claims: { configs: [], total: { invented: 1, assessed: 2, unknown: 0, rate: 0.5 } } })), "THE_VIEWERS_OWN_COUNTS").toBe(true);
+  expect(sameStatistics(opening, rest({ pairs: [] })), "THE_BOARDS_PAIRS").toBe(false);
+  expect(sameStatistics(opening, rest({}, [{ ...pair, cases: [[0.8, 0.6]] }])), "THE_JUDGE_PAIRING").toBe(false);
 });

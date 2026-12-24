@@ -3351,6 +3351,19 @@
             "title": "Benchmark Id",
             "type": "string"
           },
+          "board_computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the stored Analyze board beside these rows was calculated, a live read's included; absent when none is stored or the read does not say.",
+            "title": "Board Computed At"
+          },
           "building": {
             "default": false,
             "description": "No stored page yet and its build is asked for; the page arrives over Zero or on the `leaderboard:` live subject.",
@@ -17026,6 +17039,19 @@
             "format": "uuid",
             "title": "Benchmark Id",
             "type": "string"
+          },
+          "board_computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the stored Analyze board beside these rows was calculated, a live read's included; absent when none is stored or the read does not say.",
+            "title": "Board Computed At"
           },
           "building": {
             "default": false,

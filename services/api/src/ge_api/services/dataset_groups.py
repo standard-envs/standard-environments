@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    AnalyzeDatasetStats,
     CanonicalDatasetTask,
     CompletedRound,
     LeaderboardGroup,
@@ -624,7 +625,7 @@ async def dataset_group_page(
         limit=limit,
     ):
         return stored
-    return await score_saved_group(
+    page = await score_saved_group(
         session,
         dataset_id,
         row,
@@ -640,3 +641,12 @@ async def dataset_group_page(
             principal,
         ),
     )
+    board = AnalyzeDatasetStats
+    built = await session.scalar(
+        sa.select(board.computed_at).where(
+            board.dataset_id == dataset_id,
+            board.group_id == group_id,
+            board.partition_id == POOL_PARTITION[0],
+        )
+    )
+    return page.model_copy(update={"board_computed_at": built})

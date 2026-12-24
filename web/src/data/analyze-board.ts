@@ -1,3 +1,4 @@
+import { hashKey } from "@tanstack/react-query";
 import { z } from "zod";
 import { BOARD_PART, laterParts, type BoardPart } from "./board-parts";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
@@ -303,6 +304,14 @@ export const sharedStatus = (stored: unknown): BoardStatus | undefined => {
     read left out is left out here too, so it never blanks the board's own. */
 export const viewerStats = ({ regrades, judging, invented_claims }: BoardStatus) => ({
   regrades, ...(judging === undefined ? {} : { judging }), ...(invented_claims === undefined ? {} : { invented_claims }) });
+
+/** Whether two reads of a board hold the same statistics; the task values that load later and the viewer's own counts are left out. */
+export const sameStatistics = (a: BoardRead, b: BoardRead): boolean => {
+  const [first, second] = [a, b].map(/** One read's statistics as text, its keys in one order. */ ({ board, judge }) => hashKey([{ ...board,
+    first_view: undefined, cells: undefined, task_field: undefined, tool_names: undefined, task_values: undefined,
+    stats: { ...board.stats, regrades: undefined, judging: undefined, invented_claims: undefined } }, judge]));
+  return first === second;
+};
 
 /** A board and judge pairing assembled from their replicated parts, with the viewer's regrade
     counts from the status read, checked as the REST read is. */

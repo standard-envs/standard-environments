@@ -28,6 +28,8 @@ from ge_api.services import analyze_stats, leaderboard_model_groups, ordinary_re
 from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
 
 BUILT = datetime(2026, 12, 17, 6, 0, tzinfo=UTC)
+#: The owner's build `BUILT`'s page follows, always the earlier of the two.
+OWNER_BUILT = datetime(2026, 12, 17, 5, 59, tzinfo=UTC)
 READER = SimpleNamespace(user_id="reader-1", is_admin=False)
 #: What the admission read returns: granted, organization member, published and live.
 COVERED = (True, False, False)
@@ -60,6 +62,7 @@ async def stored(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         board_id=row.board_id,
         computed_at=BUILT,
         evidence_parts=row.evidence_parts,
+        owner_computed_at=OWNER_BUILT,
     )
 
 
@@ -269,12 +272,13 @@ async def test_the_page_is_cut_for_this_read_and_carries_its_flags(
     stored: SimpleNamespace,
 ) -> None:
     """The stored page is windowed by the read's offset and limit and takes the flags
-    read before it and the row's build time."""
+    read before it, the row's build time and the owner's build it follows."""
     page = await _read(_Reads(COVERED, row=stored), (True, True), limit=7)
     assert page is not None
     assert (page.limit, page.offset, page.total) == (7, 0, 1)
     assert (page.scores_updating, page.scores_stale) == (True, True)
     assert page.computed_at == BUILT
+    assert page.board_computed_at == OWNER_BUILT
     later = await _read(_Reads(COVERED, row=stored), offset=1)
     assert later is not None and later.items == [] and later.total == 1
 
@@ -349,6 +353,12 @@ def test_the_admission_read_leaves_the_stamp_to_the_page_read() -> None:
     text = str(statement.compile(dialect=postgresql.dialect()))
     assert "analyze_reader_model_stats" not in text
     assert "leaderboard_totals_audiences" not in text
+
+
+def test_the_page_read_selects_the_owners_build_it_names() -> None:
+    """The one page statement carries the owner's build, so naming it costs no read."""
+    statement = ordinary_reader.stored_page_statement(BENCHMARK_ID, SETTINGS_ID)
+    assert "owner_computed_at" in statement.selected_columns
 
 
 def test_the_miss_line_is_emitted_under_the_api_root_level() -> None:

@@ -1487,7 +1487,8 @@ async def _keep_page(
         row.named_run_group_ids = list(named)
         row.task_ids = tasks
         row.page_id = page_id_for(*key, covered, runs, named, tasks, audience)
-        row.page = json.loads(page.model_dump_json())
+        # Each read names its board's build; stored, that key would change every page.
+        row.page = json.loads(page.model_dump_json(exclude={"board_computed_at"}))
         row.page["evidence_board_id"] = str(row.board_id)
         row.page[SAVED_ORDER] = True
         # `task_keys` is never dumped (no response carries it); the row keeps it here.

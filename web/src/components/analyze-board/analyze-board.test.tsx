@@ -10,6 +10,7 @@ import { apiUrl } from "@/data/test-support";
 import { analyzeBoardKey, BOARD_MARK, boardSourceKey } from "@/data/analyze-board";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
+import { fallbacks, visitFresh } from "@/test/beacons";
 import { appears } from "@/test/events";
 import { AnalyzeBoard, useAnalyzeBoardStatus } from "./analyze-board";
 import { SECTORS } from "./board-cards";
@@ -1981,14 +1982,14 @@ it("asks once for a shared answer withdrawn by a rebuild, though the rows show t
   answer(fetchMock, { kind: "pending" });
   zero.shared = { grant: grant(), state: undefined };
   const client = freshClient();
-  const { rerender } = render(sharedBoard(client, SHARED, { at: "old build", updating: false }));
+  const { rerender } = render(sharedBoard(client, SHARED, { at: 1, named: true, updating: false }));
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
   zero.shared = { grant: { zeroReadRevokedAt: 1 }, state: undefined };
-  rerender(sharedBoard(client, SHARED, { at: "old build", updating: false }));
+  rerender(sharedBoard(client, SHARED, { at: 1, named: true, updating: false }));
   await screen.findByText(/Building this board/);
-  await act(async () => { rerender(sharedBoard(client, SHARED, { at: "new build", updating: false })); });
+  await act(async () => { rerender(sharedBoard(client, SHARED, { at: 2, named: true, updating: false })); });
   zero.shared = { grant: grant(), state: undefined };
-  rerender(sharedBoard(client, SHARED, { at: "new build", updating: false }));
+  rerender(sharedBoard(client, SHARED, { at: 2, named: true, updating: false }));
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
   expect(urls(fetchMock)).toEqual([SHARED_STATUS]);
 });
@@ -2351,7 +2352,7 @@ function holdStatus() {
 
 /** A board whose rows come from the build stored at *at*. */
 const rowsAt = (client: QueryClient, at: string, groupId: string = GROUP) => <QueryClientProvider client={client}>
-  <AnalyzeBoard source={{ ...SOURCE, groupId }} rows={{ at, updating: false }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>;
+  <AnalyzeBoard source={{ ...SOURCE, groupId }} rows={{ at: Date.parse(at), named: true, updating: false }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>;
 
 it("reads the status again when its rows show a new build while the first status read still runs", async () => {
   const held = holdStatus();
@@ -2385,6 +2386,166 @@ it("reads the status again when its parts show a new build while a new revision'
   await held[2].answer({ ...buildAt(NEW_BUILD), replicated: true });
   expect(await screen.findByText(calculatedLine(NEW_BUILD))).toBeTruthy();
   expect(held).toHaveLength(3);
+});
+
+it.each(["parts", "rows"] as const)("reads the status once for a build its %s show just before both do", async (first) => {
+  const held = holdStatus();
+  const client = freshClient();
+  /** Show the build stored at *at* in the board's parts, its rows or both. */
+  const show = (parts: string, rows: string) => { zero.parts = [{ part: '["board"]', digest: parts, content: stored }]; return rowsAt(client, rows); };
+  const { rerender } = render(show(OLD_BUILD, OLD_BUILD));
+  await held[0].answer({ ...buildAt(OLD_BUILD), replicated: true });
+  rerender(first === "parts" ? show(NEW_BUILD, OLD_BUILD) : show(OLD_BUILD, NEW_BUILD));
+  rerender(show(NEW_BUILD, NEW_BUILD));
+  expect(held, "ASK_LOST").toHaveLength(2);
+  await held[1].answer({ ...buildAt(NEW_BUILD), replicated: true });
+  expect(await screen.findByText(calculatedLine(NEW_BUILD))).toBeTruthy();
+  expect(held, "ASKED_TWICE_FOR_ONE_BUILD").toHaveLength(2);
+});
+
+const LATER_BUILD = "2026-10-23T16:00:00+00:00";
+const BUILDS = { oldboard: OLD_BUILD, newboard: NEW_BUILD, laterboard: LATER_BUILD };
+/** *stored* with every run group's model named after its *build*, so a test can tell whose figures are drawn. */
+const storedWith = (build: string) => ({ ...stored, configurations: stored.configurations.map((config) => ({ ...config, model: build })) });
+/** The build whose time the page shows, over the build whose figures it draws. */
+const drawnBoard = () => [Object.entries(BUILDS).find(([, at]) => screen.queryByText(calculatedLine(at)))?.[0],
+  Object.keys(BUILDS).find((build) => screen.queryAllByText(new RegExp(build, "i")).length > 0)].join(" over ");
+/** Hold every status and figures read until the test answers it, in order. */
+function holdReads() {
+  const status: Held[] = [], figures: Held[] = [];
+  serve().mockImplementation((input) => new Promise((resolve) => {
+    (String(input).includes("/status") ? status : figures).push({ answer: (body) => act(async () => {
+      resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+      await new Promise((done) => setTimeout(done));
+    }) });
+  }));
+  return { status, figures };
+}
+type Held = { answer: (body: object) => Promise<void> };
+/** A board's parts holding *build*'s document, marked as being recalculated or not. */
+const partsOf = (build: string, marked = false) => [{ part: '["board"]', digest: build, content: storedWith(build) }, ...(marked ? [{ part: '["stale"]', digest: "mark", content: { why: "dirty" } }] : [])];
+
+it("draws a new build's figures over REST under its time while the live copy keeps the parts from before it", async () => {
+  const { status, figures } = holdReads();
+  const client = freshClient();
+  visitFresh("/datasets/demo?tab=benchmark&view=analyze");
+  zero.parts = partsOf("oldboard", true);
+  const { rerender } = render(rowsAt(client, OLD_BUILD));
+  await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true });
+  expect(drawnBoard()).toBe("oldboard over oldboard");
+  expect(fallbacks()).toEqual([]);
+  // The live copy has stopped, so only the rows tell of the build.
+  rerender(rowsAt(client, NEW_BUILD));
+  await status[1].answer({ ...buildAt(NEW_BUILD), replicated: true });
+  expect(drawnBoard(), "NEW_TIME_OVER_OLD_FIGURES").toBe("oldboard over oldboard");
+  expect(figures).toHaveLength(1);
+  await figures[0].answer({ ...buildAt(NEW_BUILD), board: storedWith("newboard") });
+  expect(drawnBoard()).toBe("newboard over newboard");
+  expect(fallbacks()).toEqual(["analyzeBoards.view: mismatch"]);
+  expect(screen.queryByText(/Scores are being recalculated/), "THE_OLD_PARTS_MARK").toBeNull();
+  rerender(rowsAt(client, LATER_BUILD));
+  await status[2].answer({ ...buildAt(LATER_BUILD), replicated: true });
+  await figures[1].answer({ ...buildAt(LATER_BUILD), board: storedWith("laterboard") });
+  expect(drawnBoard(), "A_SECOND_BUILD_MEANWHILE").toBe("laterboard over laterboard");
+  // It runs again and catches up one build at a time; only the last one's parts are the board the status names.
+  zero.parts = partsOf("newboard");
+  rerender(rowsAt(client, LATER_BUILD));
+  expect(drawnBoard(), "NEW_TIME_OVER_AN_OLDER_BUILDS_PARTS").toBe("laterboard over laterboard");
+  zero.parts = partsOf("laterboard", true);
+  rerender(rowsAt(client, LATER_BUILD));
+  expect(drawnBoard()).toBe("laterboard over laterboard");
+  expect(await screen.findByText(/Scores are being recalculated/), "THE_LIVE_COPY_DRAWS_AGAIN").toBeTruthy();
+  expect(figures).toHaveLength(2);
+});
+
+it("goes back to the live copy after a rebuild that leaves every part as it was, and draws the next one from it", async () => {
+  const { status, figures } = holdReads();
+  const client = freshClient();
+  zero.parts = partsOf("newboard");
+  const { rerender } = render(rowsAt(client, OLD_BUILD));
+  await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true });
+  // Its time moves, its parts do not: the same as a live copy that starts with the parts of a build the rows have not named yet.
+  rerender(rowsAt(client, NEW_BUILD));
+  await status[1].answer({ ...buildAt(NEW_BUILD), replicated: true });
+  await figures[0].answer({ ...buildAt(NEW_BUILD), board: storedWith("newboard") });
+  expect(drawnBoard()).toBe("newboard over newboard");
+  zero.parts = partsOf("newboard", true);
+  rerender(rowsAt(client, NEW_BUILD));
+  expect(await screen.findByText(/Scores are being recalculated/), "THE_LIVE_COPYS_MARK").toBeTruthy();
+  await status[2].answer({ ...buildAt(NEW_BUILD), replicated: true, scores_updating: true });
+  zero.parts = partsOf("laterboard");
+  rerender(rowsAt(client, NEW_BUILD));
+  await status[3].answer({ ...buildAt(LATER_BUILD), replicated: true });
+  rerender(rowsAt(client, LATER_BUILD));
+  expect(drawnBoard()).toBe("laterboard over laterboard");
+  expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
+  expect([status.length, figures.length], "THE_NEXT_BUILD_READS_NO_FIGURES").toEqual([4, 1]);
+});
+
+it.each([["its parts, then its rows", ["parts", "status", "rows"]], ["its parts before the status its rows ask for", ["rows", "parts", "status"]], ["its parts just after that status", ["rows", "status", "parts"]]] as const)(
+  "draws a new build that shows in %s from the live copy", async (_, order) => {
+  const { status, figures } = holdReads();
+  const client = freshClient();
+  zero.parts = partsOf("oldboard");
+  let rows = OLD_BUILD;
+  const { rerender } = render(rowsAt(client, rows));
+  await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true });
+  for (const step of order) {
+    if (step === "status") await status[1].answer({ ...buildAt(NEW_BUILD), replicated: true });
+    if (step === "parts") zero.parts = partsOf("newboard");
+    if (step === "rows") rows = NEW_BUILD;
+    rerender(rowsAt(client, rows));
+    expect(drawnBoard(), "NEW_TIME_OVER_OLD_FIGURES").not.toBe("newboard over oldboard");
+  }
+  // Its figures were asked for before its parts came, and the parts are drawn once they are known to be the same.
+  if (order[2] === "parts") await figures[0].answer({ ...buildAt(NEW_BUILD), board: storedWith("newboard") });
+  expect(drawnBoard()).toBe("newboard over newboard");
+  expect([status.length, figures.length]).toEqual([2, order[2] === "parts" ? 1 : 0]);
+});
+
+it("reads the status once for each of many builds, and no more while it names an older one", async () => {
+  const held = holdStatus();
+  const client = freshClient();
+  const { rerender } = render(rowsAt(client, OLD_BUILD));
+  await held[0].answer(buildAt(OLD_BUILD));
+  for (let build = 1; build <= 5; build += 1) {
+    const at = `2026-10-23T15:0${build}:00+00:00`;
+    rerender(rowsAt(client, at));
+    expect(held, "ONE_READ_PER_BUILD").toHaveLength(build + 1);
+    await held[build].answer(buildAt(OLD_BUILD));
+    rerender(rowsAt(client, at));
+    expect(held, "ASKED_AGAIN_FOR_AN_OLDER_ANSWER").toHaveLength(build + 1);
+  }
+});
+
+it("reads no status for rows from an older build than the board drawn", async () => {
+  const held = holdStatus();
+  const client = freshClient();
+  const { rerender } = render(rowsAt(client, NEW_BUILD));
+  await held[0].answer(buildAt(NEW_BUILD));
+  rerender(rowsAt(client, OLD_BUILD));
+  expect(await screen.findByText(calculatedLine(NEW_BUILD))).toBeTruthy();
+  expect(held).toHaveLength(1);
+});
+
+it.each([["before", 2], ["after", 3]] as const)("reads a published board's status once more when a rebuild stored %s the read in between brings back the answer kept from before it", async (order, reads) => {
+  const held = holdStatus();
+  // The app's client keeps an answer fresh for 30 s, so the first one is drawn again with no read of its own.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  /** The board whose shared answer is refused, or whose refusal a rebuild has taken away, beside rows stored at *at*. */
+  const refused = (state: object | undefined, at: string) => { zero.shared = { grant: undefined, state }; return sharedBoard(client, SHARED, { at: Date.parse(at), named: true, updating: false }); };
+  const { rerender } = render(refused({ waiting: false }, OLD_BUILD));
+  await held[0].answer(buildAt(OLD_BUILD));
+  rerender(refused(undefined, OLD_BUILD));
+  await held[1].answer(buildAt(order === "before" ? NEW_BUILD : OLD_BUILD));
+  rerender(refused(undefined, NEW_BUILD));
+  expect(held, "ONE_READ_FOR_A_BUILD_NOT_DRAWN").toHaveLength(reads);
+  await held[2]?.answer(buildAt(NEW_BUILD));
+  rerender(refused({ waiting: false }, NEW_BUILD));
+  expect(held, "OLD_ANSWER_DRAWN_AGAIN").toHaveLength(reads + 1);
+  await held[reads].answer(buildAt(NEW_BUILD));
+  expect(await screen.findByText(calculatedLine(NEW_BUILD))).toBeTruthy();
+  expect(held).toHaveLength(reads + 1);
 });
 
 it("reads the status once after a running read, however many builds its rows showed meanwhile", async () => {

@@ -52,7 +52,12 @@ def stored_page_statement(benchmark_id: UUID, settings_id: UUID) -> sa.Select[An
         row.reader_generation, row.base_generation, row.owner_computed_at
     )
     return sa.select(
-        row.page, row.page_id, row.board_id, row.computed_at, row.evidence_parts
+        row.page,
+        row.page_id,
+        row.board_id,
+        row.computed_at,
+        row.evidence_parts,
+        row.owner_computed_at,
     ).where(
         row.settings_id == settings_id,
         row.page.is_not(None),
@@ -205,5 +210,7 @@ async def reader_stored_page(
             "scores_updating": updating,
             "scores_stale": stale,
             "computed_at": row.computed_at,
+            # This page is stored after the owner's board, which the status names.
+            "board_computed_at": row.owner_computed_at,
         }
     )

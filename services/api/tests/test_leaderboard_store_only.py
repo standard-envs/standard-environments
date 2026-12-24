@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,6 +16,7 @@ from ge_api.db.tables import AnalyzeGroupStats
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services import (
+    dataset_groups,
     leaderboard_model_groups,
     leaderboard_totals,
     stored_leaderboard,
@@ -25,6 +26,7 @@ from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_core.ports.identity import Principal, Role
 
 BENCHMARK, GROUP = uuid4(), uuid4()
+BUILT = datetime(2026, 12, 24, 9, 0, tzinfo=UTC)
 OWNER = ("benchmark", BENCHMARK)
 
 
@@ -143,6 +145,19 @@ async def test_the_store_logs_its_answer_once(
     assert caplog.messages == [
         f"leaderboard_store_read kind=benchmark owner={BENCHMARK} answer={answer}"
     ]
+
+
+async def test_a_stored_page_names_its_own_build_as_its_boards(unmarked, monkeypatch):
+    """The page and its Analyze board are one row, so they name one build."""
+    monkeypatch.setattr(
+        stored_leaderboard, "restore_evidence", AsyncMock(return_value=True)
+    )
+    empty = {"items": [], "incomplete": [], "revisions": [], "unresolved_group_ids": []}
+    window = {"total": 0, "revision": "", "limit": 50, "offset": 0}
+    session = _session(({**_identity(), **empty, **window}, BUILT, {}))
+    page = await _answer(session, _stored(_identity()))
+    assert page is not None
+    assert (page.computed_at, page.board_computed_at) == (BUILT, BUILT)
 
 
 def _revision_of(where, column: str = "revision") -> str | None:
@@ -615,7 +630,7 @@ async def test_a_marked_setup_without_a_page_is_building_not_live(monkeypatch):
     """A saved setup with no page whose build is asked answers Building, scoring
     nothing."""
     context, scored = _unbuilt_setup(monkeypatch, dirty=True)
-    session = SimpleNamespace(scalar=AsyncMock(return_value=False))
+    session = _session((False, datetime.now(UTC)))
     page = await leaderboard_model_groups.model_group_page(session, context)
     assert isinstance(page, LeaderboardModelPage) and page.building
     scored.assert_not_called()
@@ -638,7 +653,65 @@ async def test_a_built_setup_without_a_page_scores_the_folded_totals(
         raise Scored
 
     monkeypatch.setattr(leaderboard_model_groups, "selected_family_rows", scoring)
-    session = SimpleNamespace(scalar=AsyncMock(return_value=False))
+    session = _session((False, datetime.now(UTC)))
     with pytest.raises(Scored):
         await leaderboard_model_groups.model_group_page(session, context)
     folded.assert_awaited_once_with(session, ("benchmark", BENCHMARK, ""))
+
+
+@pytest.mark.parametrize("found", [(True, BUILT), (False, BUILT), None])
+async def test_model_rows_scored_live_name_the_stored_board(monkeypatch, found):
+    """Rows no stored page serves name the setup's board, from the one row their read
+    already looks up; a setup with no board names none."""
+    context, _ = _unbuilt_setup(monkeypatch, dirty=False)
+    monkeypatch.setattr(leaderboard_model_groups, "_definition", lambda c: {})
+    monkeypatch.setattr(leaderboard_model_groups, "_families", lambda c, d: {})
+    monkeypatch.setattr(leaderboard_model_groups, "_model_rows", Mock(return_value=[]))
+    monkeypatch.setattr(
+        leaderboard_model_groups, "order_page", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
+        leaderboard_model_groups, "scores_state", AsyncMock(return_value=(False, False))
+    )
+    context.groups[0].model_dump = lambda mode: {}
+    session = _session(found)
+
+    page = await leaderboard_model_groups.model_group_page(session, context)
+
+    assert not page.building and page.computed_at is None
+    assert page.board_computed_at == (found and BUILT)
+    session.execute.assert_awaited_once()
+
+
+@pytest.mark.parametrize("built", [BUILT, None])
+async def test_dataset_rows_scored_live_name_the_stored_board(monkeypatch, built):
+    """A dataset group's rows scored live name its board by one read of its whole
+    primary key; a group with no board names none."""
+    dataset = uuid4()
+    live = stored_leaderboard.building_page(
+        BenchmarkLeaderboardPage, OWNER, "", benchmark_id=dataset, limit=50, offset=0
+    ).model_copy(update={"building": False})
+    for name, answer in (
+        ("readable_group", SimpleNamespace(kind="public")),
+        ("stored_dataset_page", None),
+        ("dataset_read_evidence", None),
+        ("score_saved_group", live),
+    ):
+        monkeypatch.setattr(dataset_groups, name, AsyncMock(return_value=answer))
+    session = SimpleNamespace(scalar=AsyncMock(return_value=built))
+
+    page = await dataset_groups.dataset_group_page(
+        session,
+        dataset,
+        GROUP,
+        Principal(user_id="reader", role=Role.CONTRIBUTOR),
+        partition_id=None,
+        limit=50,
+        offset=0,
+    )
+
+    assert page.board_computed_at == built and page.computed_at is None
+    session.scalar.assert_awaited_once()
+    where = session.scalar.await_args.args[0].whereclause
+    keys = {clause.left.name: clause.right.value for clause in where.clauses}
+    assert keys == {"dataset_id": dataset, "group_id": GROUP, "partition_id": ""}

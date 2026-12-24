@@ -1,9 +1,9 @@
 "use client";
 
 import { hashKey, skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, hasTaskValues, isBuilt, isHeldForRun, isMarked, sharedStatus, viewerStats, withLater, type BoardRead, type BoardConfiguration, type BoardJudge, type BoardSource, type BoardStatus } from "@/data/analyze-board";
+import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, hasTaskValues, isBuilt, isHeldForRun, isMarked, sameStatistics, sharedStatus, viewerStats, withLater, type BoardRead, type BoardConfiguration, type BoardJudge, type BoardSource, type BoardStatus } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
@@ -20,6 +20,7 @@ import { afterCurrentQueryReads, liveSubject, useLiveSubjects } from "@/lib/live
 import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
 import { useZeroBoardParts, useZeroBoardView, useZeroLaterParts, useZeroPublicAnalyze, useZeroReadClient, type ZeroPublicAnswer } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { useReportFallback } from "@/lib/page-reads";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, scopeRefusal, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
 /** The current theme's chart colours, re-read when the app switches theme. */
@@ -331,6 +332,7 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
     error: rest ? read.error : null,
     isPending: answering === "zero" || (rest && !pending && read.isPending),
     isRefetchError: rest && read.isRefetchError,
+    isFetching: rest && read.isFetching,
     /** Read the status again, after any read begun before this ask: joining that one would lose the build the ask is for. */
     refetch: () => afterCurrentQueryReads(queryClient, shown, /** Asks that waited together share one read. */ () =>
       queryClient.refetchQueries(shown, { cancelRefetch: false })),
@@ -344,23 +346,24 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   };
 }
 
-/** When a rows page's build was stored, or when a page scored live for this reader was read, and whether its scores are updating. */
-type RowsBuild = { at: string | number; updating: boolean };
-/** The build a board's parts last showed: its address with its reader, its id and its parts' digest, never a figure. */
-export type SeenBuild = { key: string; boardId: string; digest: string };
-// Review finding (rows with no build time ask at every re-read) shown invalid (STA-1034): rows scored live for this
-// reader name no build, so nothing else tells them of one, and they are read again on an event, a reconnect or the window's focus,
-// never on a timer.
-/** The build *read*'s rows came from, once there are any. */
-export const rowsBuild = (read: { data?: { computed_at?: string | null; scores_updating?: boolean }; dataUpdatedAt: number }): RowsBuild | undefined =>
-  read.data && { at: read.data.computed_at ?? read.dataUpdatedAt, updating: !!read.data.scores_updating };
+/** When the stored board beside a rows page was calculated, in ms, and whether the rows' scores are updating. Rows that do not name
+    one (none is stored, or an older API) give when they were stored, or read if scored live. */
+type RowsBuild = { at: number; named: boolean; updating: boolean };
+// Review finding (rows with no build time ask at every re-read) shown invalid (STA-1034): nothing else tells such rows of a
+// build, and they are read again on an event, a reconnect or the window's focus, never on a timer.
+/** The build *read*'s rows name, once there are any. */
+export function rowsBuild(read: { data?: { computed_at?: string | null; board_computed_at?: string | null; scores_updating?: boolean }; dataUpdatedAt: number }): RowsBuild | undefined {
+  if (!read.data) return undefined;
+  const named = read.data.board_computed_at, at = named ?? read.data.computed_at;
+  return { at: at ? Date.parse(at) : read.dataUpdatedAt, named: !!named, updating: !!read.data.scores_updating };
+}
 
 /** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
 export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 
 /** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: its statistics are stored when scores change,
     or once at a run's end, so the page only sorts and draws its lineup, the `actions` controls and the shown page's `scores` flags. */
-export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId, selected, select, standing = () => selected, limit, rowIdOf = boardRowId, actions, attention, seenBuild }: {
+export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId, selected, select, standing = () => selected, limit, rowIdOf = boardRowId, actions, attention }: {
   source: BoardSource; revision?: number | string; scores?: { scores_updating?: boolean; scores_stale?: boolean }; splitPage?: boolean; userId: string;
   /** The build this board's own rows came from, where `revision` does not already move with it. */
   rows?: RowsBuild;
@@ -372,8 +375,6 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   actions?: (lineup: BoardConfiguration[], computedAt: string) => ReactNode;
   /** What the page shows over the lineup, drawn from the board this read holds. */
   attention?: (model: Model, computedAt: string) => ReactNode;
-  /** Where the page keeps the build last seen, so that a board started over knows a newer one from its first parts. */
-  seenBuild?: RefObject<SeenBuild | undefined>;
 }) {
   const queryClient = useQueryClient();
   const board = boardKey(userId, source);
@@ -386,15 +387,34 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const grant = status.grant;
   const ownParts = useZeroBoardView(ids?.board_id, !grant);
   const ownJudgeParts = useZeroBoardParts(ids?.judge_board_id ?? undefined, !grant);
-  const parts = grant ? grant.parts : ownParts;
+  const delivered = grant ? grant.parts : ownParts;
   const judgeParts = grant ? (ids?.judge_board_id ? grant.judgeParts : undefined) : ownJudgeParts;
   // Whether a rebuild shows without a reload: a shared answer read over REST is stored after its rebuild's event.
   // Review finding (false for a dataset whose rows are hidden) shown invalid: with no rows the page draws no dataset board.
   // Review finding (a board given neither `rows` nor a moving `revision` never refreshes) shown invalid: both mounts pass one.
   const refreshes = !source.shared || status.served || (!!replica && !!ids?.replicated);
-  const live = useMemo(() => (ids && Array.isArray(parts) && (!ids.judge_board_id || Array.isArray(judgeParts))
-    ? boardFromParts(ids, parts, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, parts, judgeParts]);
+  const assembled = useMemo(() => (ids && Array.isArray(delivered) && (!ids.judge_board_id || Array.isArray(judgeParts))
+    ? boardFromParts(ids, delivered, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, delivered, judgeParts]);
   const keptKey = JSON.stringify(boardKey(userId, source));
+  const digest = Array.isArray(delivered) ? documentParts(delivered).map((p) => `${p.part}=${p.digest}`).sort().join("|") : undefined;
+  // A rebuild that lands before the replica's first delivery moves no digest, yet the status is stale.
+  const landed = !!ids?.building && Array.isArray(delivered) && isBuilt(delivered);
+  // Parts name no build, and they stay when the live copy stops. `at` is the build they are taken to be from: the one the status
+  // named when they came or, where they moved first (`due`), the one it names next.
+  const [matched, setMatched] = useState<{ board: string; digest: string; at: string; due: boolean }>();
+  const partsBoard = `${keptKey}:${ids?.board_id}`;
+  let match = grant ? undefined : matched;
+  if (ids && !grant && digest !== undefined) {
+    if (match?.board !== partsBoard) match = { board: partsBoard, digest, at: ids.computed_at, due: landed };
+    else if (match.digest !== digest) match = { ...match, digest, due: match.at === ids.computed_at };
+    else if (match.due && match.at !== ids.computed_at) match = { ...match, at: ids.computed_at, due: false };
+  }
+  if (match !== matched) setMatched(match);
+  // Under a build they are not from, REST gives the figures until the parts hold the same ones, so no time stands over another build's.
+  const outrun = !!ids && digest !== undefined && !!match && match.at !== ids.computed_at;
+  useReportFallback("analyzeBoards.view", outrun ? "mismatch" : undefined);
+  const parts = outrun ? undefined : delivered;
+  const live = outrun ? undefined : assembled;
   // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
   // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
   const [kept, setKept] = useState<{ key: string; read: BoardRead; first: BoardRead }>();
@@ -414,40 +434,45 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   // carries its time, flags, regrades and judge pairing. The mark counts by its presence, not its time,
   // so a job end that only bumps it refetches nothing, and its clearing does.
   const boardId = ids?.board_id;
-  const marked = Array.isArray(parts) && isMarked(parts);
+  const deliveredMark = Array.isArray(delivered) && isMarked(delivered);
+  const marked = !outrun && deliveredMark;
   // Delivered parts are the live answer, mark or none: the run's end swaps the mark without a status
   // refetch, and the build clears it while the refetch it starts still holds the old status.
   const heldForRun = Array.isArray(parts) ? isHeldForRun(parts) : status.data?.run_in_progress === true;
-  const digest = Array.isArray(parts)
-    ? `${marked}:${documentParts(parts).map((p) => `${p.part}=${p.digest}`).sort().join("|")}` : undefined;
-  const ownSeen = useRef<SeenBuild>(undefined);
-  const seen = seenBuild ?? ownSeen;
   const refetchStatus = useEffectEvent(/** Ask for the status of the board shown now. */ () => { void status.refetch(); });
-  // A rebuild that lands before the replica's first delivery moves no digest, yet the status is stale.
-  const landed = !!ids?.building && Array.isArray(parts) && isBuilt(parts);
-  useEffect(() => {
-    if (!boardId || !digest) return;
-    const last = seen.current;
-    seen.current = { key: keptKey, boardId, digest };
-    // A grant's status moves with its parts, in the same row.
-    if (!grant && (landed || (last?.key === keptKey && last.boardId === boardId && last.digest !== digest))) refetchStatus();
-  }, [seen, keptKey, boardId, digest, landed, grant]);
-  // Over REST the rows, read again on every rebuild event, tell this board's rebuild: they name another build or stop
-  // saying scores are updating. A shared answer still being prepared is stored after that event, so it is not asked for again.
-  const { at: builtAt, updating = false } = rows ?? {};
+  // The rows, read again on every rebuild event, name the stored board they stand beside, and the status the one it describes: a
+  // later one is asked for. A shared answer still being prepared is stored after that event, so it is not asked for again.
+  const { at: builtAt, named = false, updating = false } = rows ?? {};
+  const behind = named && builtAt !== undefined && !!ids && !grant && !status.pending && builtAt > Date.parse(ids.computed_at);
+  // A read already running may bring that build, so the two are compared again once it ends.
+  const owed = behind && !status.isFetching ? JSON.stringify([statusKey, builtAt]) : undefined;
+  // Rows that name no board, or a board whose status was refused, tell of a rebuild over REST by naming another time than before.
+  const unnamed = !named || (!ids && !status.isPending);
   const overRest = !Array.isArray(parts) && !status.pending;
   const statusUpdating = !!ids && (ids.scores_updating || !!ids.run_in_progress);
-  const seenRows = useRef<{ key: string; builtAt: string | number; updating: boolean }>(undefined);
+  const seenParts = useRef<{ key: string; boardId: string; digest: string; mark: boolean }>(undefined);
+  const seenRows = useRef<{ key: string; builtAt: number; updating: boolean; owed?: string }>(undefined);
   // Review finding (no ask when the rows start updating, so no notice then) shown invalid (STA-1034): one read a rebuild.
   // A task that leaves the score queue with no figure moved sends no `leaderboard:` event, so a notice asked for then, or drawn
   // from `rows.updating`, would come on and stay on. The rows also do not tell a run in progress from a recalculation. A board
   // the replica delivers shows either notice from its own mark.
-  useEffect(/** Ask for the status again once the rows show this board's rebuild. */ () => {
-    if (builtAt === undefined) return;
-    const last = seenRows.current;
-    seenRows.current = { key: keptKey, builtAt, updating };
-    if (overRest && last?.key === keptKey && (last.builtAt !== builtAt || (last.updating && !updating && statusUpdating))) refetchStatus();
-  }, [keptKey, builtAt, updating, overRest, statusUpdating]);
+  useEffect(/** Ask for the status again, once, when the parts or the rows show a build or a mark it does not. */ () => {
+    let ask = false;
+    if (boardId && digest !== undefined) {
+      const last = seenParts.current;
+      const same = last?.key === keptKey && last.boardId === boardId;
+      // A grant's status moves with its parts, in the same row. Parts of a build the rows or the status named first ask nothing more.
+      ask = !grant && (landed || (same && (last.digest !== digest ? !behind && !outrun : last.mark !== deliveredMark)));
+      seenParts.current = { key: keptKey, boardId, digest, mark: deliveredMark };
+    }
+    if (builtAt !== undefined) {
+      const last = seenRows.current?.key === keptKey ? seenRows.current : undefined;
+      const newer = !!owed && last?.owed !== owed;
+      seenRows.current = { key: keptKey, builtAt, updating, owed: newer ? owed : last?.owed };
+      ask ||= newer || (overRest && !!last && ((unnamed && last.builtAt !== builtAt) || (last.updating && !updating && statusUpdating)));
+    }
+    if (ask) refetchStatus();
+  }, [keptKey, boardId, digest, deliveredMark, landed, grant, behind, outrun, builtAt, owed, unnamed, updating, overRest, statusUpdating]);
   /** A parts read yields to REST when unavailable, revoked or still pending at its three-second deadline. */
   const restAnswers = (read: typeof parts) => read === undefined || (typeof read === "object" && !Array.isArray(read));
   // Either the board or its judge pairing can trigger fallback. Late live parts still take precedence over REST data.
@@ -461,7 +486,8 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   // The board's one source: the viewer's own reads, REST for a grant whose parts are not drawn, or the grant; only
   // that source's data, error, refusal and refetch state count, and no REST answer carries over between the viewer and a grant.
   const answering = !grant ? "viewer" : viaRest ? "fallback" : "grant";
-  const restKey = [...board, revision ?? null, ids?.computed_at ?? null, ...(grant ? ["grant"] : source.shared ? [status.epoch] : [])] as const;
+  // Beside old parts a build is one read, however often its rows are read: a custom board's `revision` moves with each.
+  const restKey = [...board, outrun ? null : revision ?? null, ids?.computed_at ?? null, ...(grant ? ["grant"] : source.shared ? [status.epoch] : [])] as const;
   const rest = holdRefusal(queryClient, board, useQuery({
     queryKey: restKey,
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
@@ -471,6 +497,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
       && (!!grant || !source.shared || query.queryKey.at(-1) === status.epoch) ? sameBoard(previous, query) : undefined),
     retry: boardRetry,
   }), viaRest && answering === "viewer");
+  if (outrun && match && assembled && rest.data && !rest.isPlaceholderData && sameStatistics(assembled, rest.data)) setMatched({ ...match, at: ids.computed_at });
   const queryCache = queryClient.getQueryCache();
   const statusRefused = isQueryAccessRefused(queryCache.find({ queryKey: statusKey, exact: true }));
   const restRefused = isQueryAccessRefused(queryCache.find({ queryKey: restKey, exact: true }));

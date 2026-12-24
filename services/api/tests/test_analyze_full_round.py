@@ -2008,6 +2008,8 @@ async def test_keep_page_preserves_partial_progress_and_next_round_score_after_s
         [T1, T2, T3],
     )
     assert board_row.page is not None
+    # A new key would count as a change of every stored page, and move its build time.
+    assert "board_computed_at" not in board_row.page
     assert board_row.page["items"][0]["next_round_covered_tasks"] == 2
     assert board_row.page["items"][0]["next_round_score"] == 0.75
     assert len(stored_parts) == 1

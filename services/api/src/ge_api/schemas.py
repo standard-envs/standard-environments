@@ -5342,6 +5342,13 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
         default=None,
         description="When the stored page was calculated; absent for a live read.",
     )
+    board_computed_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When the stored Analyze board beside these rows was calculated, a live "
+            "read's included; absent when none is stored or the read does not say."
+        ),
+    )
     building: bool = Field(
         default=False,
         description=(

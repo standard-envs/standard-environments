@@ -372,7 +372,8 @@ it("shows the new time of a refresh that changes no part", async () => {
   await act(async () => { await client.refetchQueries({ type: "active" }); });
   await waitFor(() => expect(times()).toEqual(["15:00", "15:00", "15:00"]));
   expect(cards()).toEqual(drawn);
-  expect(paths).not.toContain("board");
+  // Stored parts carry no build time, so moving status verifies once over REST before drawing the new time.
+  expect(paths.filter((path) => path === "board")).toHaveLength(1);
 });
 
 it("shows the next build's first view and why its values are missing when REST fails after an older answer", async () => {

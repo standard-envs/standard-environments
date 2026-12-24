@@ -1,0 +1,117 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1544-build-names"
+  at: "2026-12-24T19:52:22.304554Z"
+  kind: reread
+  status: pass
+  method: "After the last edit, read the passage on what the rows tell of a build (about lines 2261-2304), the Served (STA-880, Model) bullet and the start-over paragraph, against rowsBuild and AnalyzeBoard's one asking effect in web/src/components/analyze-board/analyze-board.tsx, pageForRead, answer_from_store, reader_stored_page, model_group_page, dataset_group_page and _keep_page. The rest of the note was not re-read."
+  details: "Rows name the stored board they stand beside, and the page asks for the status once when that board is newer."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/sta-1544-build-names"
+  at: "2026-12-24T19:52:25.527579Z"
+  kind: reread
+  status: pass
+  method: "After the last edit, read decision 11 against stored_page_statement and reader_stored_page in ordinary_reader.py, each of its line references included. The other decisions were not re-read."
+  details: "The readers' page also names the owner's build it follows (board_computed_at); line references moved by five."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1544-build-names"
+  at: "2026-12-24T19:52:28.885988Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on Model groups for ordinary readers after its last edit, against ordinary_reader.py. The rest of the note was not re-read."
+  details: "Two line references into ordinary_reader.py moved by five."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1544-build-names"
+  at: "2026-12-24T19:52:31.779352Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for board_computed_at, computed_at, leaderboard/model-groups, leaderboard/groups, LeaderboardPage, scores_stale, analyze-board.md, analyze/status and openapi, and read the sentence that cites analyze-board.md (rounds converted from a stored page), which this change does not touch. The rest of the note was not read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1544-build-names"
+  at: "2026-12-24T19:52:34.734057Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained one optional response field, board_computed_at, on the leaderboard page answers. Searched the note for that name, computed_at, leaderboard/model-groups, leaderboard/groups, LeaderboardPage, scores_stale, analyze/status and openapi, and read the lines that matched, long ones only in part. Where one speaks of a leaderboard answer it names scores_updating and scores_stale and does not claim to list every field. The rest of the note was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1544-build-names"
+  at: "2026-12-24T19:52:34.734057Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained one optional response field, board_computed_at, on the leaderboard page answers. Searched the note for that name, computed_at, leaderboard/model-groups, leaderboard/groups, LeaderboardPage, scores_stale, analyze/status and openapi, and read the lines that matched, long ones only in part. Where one speaks of a leaderboard answer it names scores_updating and scores_stale and does not claim to list every field. The rest of the note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1544-build-names"
+  at: "2026-12-24T19:52:34.734057Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained one optional response field, board_computed_at, on the leaderboard page answers. Searched the note for that name, computed_at, leaderboard/model-groups, leaderboard/groups, LeaderboardPage, scores_stale, analyze/status and openapi, and read the lines that matched, long ones only in part. Where one speaks of a leaderboard answer it names scores_updating and scores_stale and does not claim to list every field. The rest of the note was not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1544-build-names"
+  at: "2026-12-24T19:52:34.734057Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained one optional response field, board_computed_at, on the leaderboard page answers. Searched the note for that name, computed_at, leaderboard/model-groups, leaderboard/groups, LeaderboardPage, scores_stale, analyze/status and openapi, and read the lines that matched, long ones only in part. Where one speaks of a leaderboard answer it names scores_updating and scores_stale and does not claim to list every field. The rest of the note was not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1544-build-names"
+  at: "2026-12-24T19:52:34.734057Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained one optional response field, board_computed_at, on the leaderboard page answers. Searched the note for that name, computed_at, leaderboard/model-groups, leaderboard/groups, LeaderboardPage, scores_stale, analyze/status and openapi, and read the lines that matched, long ones only in part. Where one speaks of a leaderboard answer it names scores_updating and scores_stale and does not claim to list every field. The rest of the note was not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1544-build-names"
+  at: "2026-12-24T19:52:34.734057Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained one optional response field, board_computed_at, on the leaderboard page answers. Searched the note for that name, computed_at, leaderboard/model-groups, leaderboard/groups, LeaderboardPage, scores_stale, analyze/status and openapi, and read the lines that matched, long ones only in part. Where one speaks of a leaderboard answer it names scores_updating and scores_stale and does not claim to list every field. The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T03:18:59.229609Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 1555-1605 and 2270-2425 against ordinary_reader.py:43-216, leaderboard_model_groups.py:600-645 and :770-933, dataset_groups.py:605-652, stored_leaderboard.py:495-535, analyze_stats.py:1480-1490, zero-leaderboard-page.ts:93-101, analyze-board.ts:305-315, and analyze-board.tsx:320-540 after rebasing onto origin/main. The rest of the note was not re-read."
+  details: "Verified rowsBuild, board_computed_at, outrun/mismatch fallback, sameStatistics recovery, custom Standard restKey without revision beside old parts, and ordinary_reader.py line references."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T03:19:00.463296Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 720-755 against analyze-board.tsx:414-416 (outrun and useReportFallback('analyzeBoards.view', 'mismatch')) after rebasing onto origin/main. The rest of the note was not re-read."
+  details: "Verified analyzeBoards.view mismatch fallback description for first parts from another build than the status names."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T03:19:01.687568Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 880-915 against analyze-board.tsx:403-416, :488-501 and analyze-board.ts:308-315 after editing line 896 to match match.at !== ids.computed_at. The rest of the note was not re-read."
+  details: "Aligned outrun table row wording to 'another build' matching match.at !== ids.computed_at and sameStatistics recovery."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T03:19:02.914846Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 80-115 against analyze-board.tsx:403-416, :488-501 and analyze-board.ts:308-315 after editing line 97 to match match.at !== ids.computed_at. The rest of the ADR was not re-read."
+  details: "Aligned decision 8 wording to 'another build' matching match.at !== ids.computed_at and sameStatistics recovery."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T03:19:04.127681Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 240-295 against ordinary_reader.py:43-216 after rebasing onto origin/main. The other decisions were not re-read."
+  details: "Verified decision 11 board_computed_at sentence and ordinary_reader.py line references."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T03:19:05.321685Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 2135-2180 against ordinary_reader.py:68-178 and leaderboard_model_groups.py:622-639 after rebasing onto origin/main. The rest of the note was not re-read."
+  details: "Verified ordinary_reader.py and leaderboard_model_groups.py line references."
+- note: "okf/architectures/capacity-model.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T03:19:06.550307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: gcp-control-plane.md added one clause about analyzeBoards.view mismatch fallback. Searched both notes for gcp-control-plane, mismatch, analyzeBoards, board_computed_at, read_fallback, and fallback (only frontmatter source/depends_on references and unrelated compute-usage/GPU fallback lines matched). Neither note was re-read in full."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T03:19:06.550307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: gcp-control-plane.md added one clause about analyzeBoards.view mismatch fallback. Searched both notes for gcp-control-plane, mismatch, analyzeBoards, board_computed_at, read_fallback, and fallback (only frontmatter source/depends_on references and unrelated compute-usage/GPU fallback lines matched). Neither note was re-read in full."

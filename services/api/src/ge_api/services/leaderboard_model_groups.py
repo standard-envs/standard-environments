@@ -779,6 +779,7 @@ async def model_group_page(
     groups = context.groups if body is None else body.groups
     families = _families(context, definition)
     task_keys = list(families.values())
+    board_computed_at = None
     if body is None and use_prepared:
         stored = await _stored_model_page(
             session, context, task_keys, limit=limit, offset=offset, sort=sort
@@ -792,11 +793,13 @@ async def model_group_page(
             # hold: only a save creates a setup, marking it in its commit, only a build
             # clears `dirty` and it sets `computed_at`, and the score worker's start-up
             # backfill marks one saved before setups were stored.
-            built = await session.scalar(
-                sa.select(table.page.is_not(None)).where(
-                    table.settings_id == context.row.id
+            built, board_computed_at = (
+                await session.execute(
+                    sa.select(table.page.is_not(None), table.computed_at).where(
+                        table.settings_id == context.row.id
+                    )
                 )
-            )
+            ).one_or_none() or (False, None)
             # Review finding (PR 1382, an owner made active again keeps reading live)
             # needs a hand edit: no app path sets `is_active` or lifts a tombstone, and
             # production has no inactive owner (2026-11-02). A later data or definition
@@ -926,6 +929,7 @@ async def model_group_page(
         ignore_task_versions=True,
         scores_updating=updating,
         scores_stale=stale,
+        board_computed_at=board_computed_at,
     ).with_scored(aggregated, task_keys)
 
 
