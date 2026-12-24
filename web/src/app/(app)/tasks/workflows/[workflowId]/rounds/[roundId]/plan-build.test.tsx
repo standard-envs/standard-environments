@@ -36,8 +36,8 @@ function roundDoc({ status = "pr_opened", steps = ["done", "done", "done"], fail
   return {
     format: 1,
     rounds: [{
-      id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-0412", status,
-      stages: ["plan", "build", "pull_request"].map((label, position) => (
+      id: ROUND, kind: "lane", group: null, sources: [], workflow: WF, lane: "web", run: "run-0412", status,
+      stages:["plan", "build", "pull_request"].map((label, position) => (
         { label, position, status: steps[position], started_at: steps[position] === "waiting" ? null : AT, ended_at: steps[position] === "done" ? AT : null }
       )),
       failure: failure ? { code: "made_up", summary: failure } : null,

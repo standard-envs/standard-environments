@@ -16,6 +16,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { tasksSectionHref } from "../../tasks-sections";
 import { workflowHref, workflowLogHref, workflowSettingsHref } from "../workflow-addresses";
 import { CustomRefinements } from "./custom-refinements";
+import { MasterPlan } from "./master-plan";
 import { WorkflowEvents } from "./workflow-events";
 import { WorkflowPageRun } from "./workflow-page-run";
 
@@ -160,6 +161,18 @@ function Lanes({
   return (
     <>
       {list.isError ? <Failure text="Could not refresh this workflow's runs." onRetry={retry} /> : null}
+      {records?.workflow?.group ? (
+        <MasterPlan
+          workflowId={workflowId}
+          userId={userId}
+          workflow={records.workflow}
+          group={records.workflow.group}
+          lanes={records.lanes}
+          rounds={records.rounds ?? []}
+          runs={ended}
+          linked={linked}
+        />
+      ) : null}
       {lanes.map(({ name, runs }) => {
         const record = records?.lanes.find((each) => each.name === name);
         return (

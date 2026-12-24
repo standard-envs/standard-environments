@@ -17,6 +17,7 @@ import { WorkflowFolder } from "../../workflow-page";
 import { PlanActions, ReasonLine } from "./plan-actions";
 import { PlanBuild } from "./plan-build";
 import type { CommentMode, CommentPlace } from "./plan-comment";
+import { PlanGroup, planTitle } from "./plan-group";
 import { PlanPoints } from "./plan-points";
 
 /** Where each version came from, in words. */
@@ -93,7 +94,7 @@ function RoundView({
           {workflowName}
         </Link>
         <h1 className="min-w-0 break-words text-[15px] font-medium">
-          {[data?.lane, data?.run].filter(Boolean).join(" · ") || "Plan"}
+          {planTitle(data)}
         </h1>
         {/* A revision that did not finish says so below; the round's own status would say otherwise. */}
         {data && data.problem === null ? <RoundChip status={data.status} /> : null}
@@ -101,6 +102,7 @@ function RoundView({
       <div className="space-y-3 p-4">
         {failed}
         {data && round.isError ? <Failure text="Could not refresh this plan." onRetry={retry} /> : null}
+        {data ? <PlanGroup workflowId={workflowId} round={data} /> : null}
         {body}
       </div>
     </div>

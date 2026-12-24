@@ -117,7 +117,7 @@ function app(form = formDoc(), settings: object[] = []) {
     if (made.down && pathname.endsWith(made.down)) answer = { status: 503, body: {} };
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/eval-form`)) answer = { body: form };
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}`)) {
-      answer = { body: { format: 1, rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-1", status: "done", stages: [], failure: null, actions: [] }], plans: [], plan_texts: [], comments: [], comment_texts: [], pull_requests: [] } };
+      answer = { body: { format: 1, rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-1", group: null, sources: [], status: "done", stages: [], failure: null, actions: [] }], plans: [], plan_texts: [], comments: [], comment_texts: [], pull_requests: [] } };
     } else if (pathname.endsWith(`${workflow}/settings`)) answer = { body: { settings: made.settings, setting_texts: [] } };
     else if (pathname.endsWith(`${workflow}/credentials`)) {
       await made.unanswered;

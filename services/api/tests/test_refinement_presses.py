@@ -53,6 +53,8 @@ REVISE = (f"{ONE}/rounds/{ROUND}/revise", None)
 EDIT = (f"{ONE}/rounds/{ROUND}/plan", {"plan": "# Plan", "version": 2})
 APPROVE = (f"{ONE}/rounds/{ROUND}/approve", {"version": 2})
 SEND = (f"{ONE}/rounds/{ROUND}/send", {})
+MASTER = (f"{ONE}/master", {"n": 3})
+REPLAN = (f"{ONE}/replan", {"n": 3, "rounds": [ROUND, "run-fedcba9876543210"]})
 PRESSES = {
     "switch": SWITCH,
     "setting": GROUP,
@@ -65,11 +67,25 @@ PRESSES = {
     "edit": EDIT,
     "approve": APPROVE,
     "send": SEND,
+    "master": MASTER,
+    "replan": REPLAN,
 }
 RUN = UUID(int=7)
 STARTED = datetime(2026, 12, 22, 10, tzinfo=UTC)
 ENDED = datetime(2026, 12, 22, 11, tzinfo=UTC)
 NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again."
+
+
+class Selected(list[Any]):
+    """Selected rows, read either by walking them or as a session's result."""
+
+    def one_or_none(self) -> Any:
+        """The one row, or None."""
+        return self[0] if self else None
+
+    def all(self) -> list[Any]:
+        """Every row."""
+        return self
 
 
 class Rows(Store):
@@ -91,7 +107,7 @@ class Rows(Store):
         """A notice is noted with the subjects it names; anything else is read."""
         compiled = statement.compile(dialect=postgresql.dialect())
         if "pg_notify" not in str(compiled):
-            return await super().execute(statement)
+            return Selected(await super().execute(statement))
         (subjects,) = [v for v in compiled.params.values() if isinstance(v, list)]
         self.log.append(f"notify {' '.join(subjects)}")
         return None
@@ -298,6 +314,8 @@ async def test_a_refusal_carries_the_services_sentence(
         "rounds/{round_id}/build/retry",
         "rounds/{round_id}/pull-request/retry",
         "rounds/{round_id}/comments",
+        "master",
+        "replan",
     ],
 )
 def test_a_press_does_not_document_every_422_as_a_list(action: str) -> None:
@@ -508,6 +526,9 @@ async def test_a_name_that_is_no_round_builds_no_address(
         (APPROVE, True),
         (SEND, True),
         (EDIT, False),
+        (MASTER, True),
+        (REPLAN, True),
+        ((f"{ONE}/settings/master_start", {"value": "complete"}), True),
     ],
     ids=[
         "refine",
@@ -522,6 +543,9 @@ async def test_a_name_that_is_no_round_builds_no_address(
         "approve",
         "send",
         "edit",
+        "master",
+        "replan",
+        "when the master starts",
     ],
 )
 async def test_only_a_press_that_can_start_work_is_waited_for(
@@ -565,6 +589,33 @@ async def test_a_press_on_a_plan_goes_to_its_rounds_own_address_as_sent(
     assert (body, answer.status_code) == (press[1], 200)
     claim = _claim(call)
     assert (claim["may_act"], claim["workflows"]) == (True, [str(WORKFLOW)])
+
+
+@pytest.mark.parametrize(
+    ("press", "action"), [(MASTER, "master"), (REPLAN, "replan")], ids=["now", "again"]
+)
+async def test_a_master_is_asked_for_at_the_workflows_own_address_as_sent(
+    world: Presses, press: tuple[str, Any], action: str
+) -> None:
+    """Break: a group number or a ticked round dropped or changed on the way."""
+    answer = await world.press(OWNER, *press)
+
+    (call,) = world.calls
+    assert str(call.url) == f"{SERVICE_URL}/v1/workflows/{WORKFLOW}/{action}"
+    assert (json.loads(call.content), answer.status_code) == (press[1], 200)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"rounds": [ROUND]}, {"n": "3", "rounds": [ROUND]}, {"n": 3, "rounds": ["../x"]}],
+    ids=["no number", "a number as text", "no round's id"],
+)
+async def test_a_replan_of_another_shape_is_not_sent_on(
+    world: Presses, body: dict[str, Any]
+) -> None:
+    """Break: a press without the group it was made on, or with text that is no id."""
+    answer = await world.press(OWNER, f"{ONE}/replan", body)
+    assert (answer.status_code, world.calls) == (422, [])
 
 
 async def test_a_comment_goes_to_its_rounds_own_address_as_typed(
@@ -639,7 +690,14 @@ async def test_a_round_names_its_run_as_the_app_does(world: Presses, how: str) -
         {"lane": "mac", "run": "f-nightly"},
         {"lane": "mac", "run": "f-theirs"},
         {"lane": "linux", "run": "f-nightly"},
-        {"lane": None, "run": None},
+        {
+            "lane": None,
+            "run": None,
+            "sources": [
+                {"lane": "mac", "run": "f-nightly", "round": "r1"},
+                {"lane": None, "run": None, "round": "m1"},
+            ],
+        },
     ]
     world.answer = lambda _r: httpx.Response(
         200,
@@ -650,5 +708,27 @@ async def test_a_round_names_its_run_as_the_app_does(world: Presses, how: str) -
         answer = await world.get(OWNER, f"{ONE}/rounds/{ROUND}")
     else:
         answer = await world.press(OWNER, *COMMENT)
-    named = [each.get("run_name") for each in answer.json()["rounds"]]
+    answered = answer.json()["rounds"]
+    named = [each.get("run_name") for each in answered]
     assert (answer.status_code, named) == (200, ["nightly", None, None, None])
+    # A master has no run of its own; the plans it drew from are named.
+    drew = [each.get("run_name") for each in answered[-1]["sources"]]
+    assert drew == ["nightly", None]
+
+
+async def test_a_masters_sources_are_named_by_one_read(world: Presses) -> None:
+    """Break: the run table read once for each plan a master drew from."""
+    reads = []
+    for folders in (["f-nightly"], ["f-nightly", "f-live", "f-theirs"]):
+        sources = [{"lane": "mac", "run": each, "round": each} for each in folders]
+        master = {"lane": None, "run": None, "sources": sources}
+        world.answer = lambda _r, sent=master: httpx.Response(
+            200, json={"rounds": [sent]}
+        )
+        world.store.log.clear()
+        answer = await world.get(OWNER, f"{ONE}/rounds/{ROUND}")
+        reads.append(world.store.log.count("read"))
+
+    drew = [each.get("run_name") for each in answer.json()["rounds"][0]["sources"]]
+    assert drew == ["nightly", "live", None]
+    assert reads[0] == reads[1]

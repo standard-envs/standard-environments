@@ -64,7 +64,7 @@ function roundDoc({ status = "plan_ready", texts = [planText()], points, withhel
   const note = (summary: string | null | undefined) => (summary ? { code: "made_up", summary } : null);
   return {
     format: 1,
-    rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-0412", status, stages: STAGES, failure: note(failure), actions: [] }],
+    rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-0412", status, stages: STAGES, failure: note(failure), actions: [], group: null, sources: [] }],
     plans: texts.length === 0 ? [] : [{
       round: ROUND,
       versions: texts.map((_, at) => ({ version: at + 1, source: at === 0 ? "draft" : "revised", at: AT, withheld: note(withheld[at + 1]) })),
@@ -602,4 +602,31 @@ it("heads the plan with the run's name, not the folder the service knows it by",
   renderPlan();
   await point("R1");
   expect(screen.getByRole("heading", { name: "web · nightly" })).toBeInTheDocument();
+});
+
+it("heads a master's plan with its group and links each plan it drew from", async () => {
+  folder();
+  const body = roundDoc();
+  Object.assign(body.rounds[0], {
+    kind: "master", lane: null, run: null, group: 2,
+    sources: [{ lane: "web", run: "f-web", run_name: "nightly", round: "web-1" }, { lane: null, run: null, round: "m1" }],
+  });
+  app({ body });
+  renderPlan();
+  expect(await screen.findByRole("heading", { name: "Master plan of group 2" })).toBeInTheDocument();
+  expect(screen.getByText(/Drawn from/)).toHaveTextContent("Drawn from web (nightly) · An earlier master plan");
+  expect(screen.getByRole("link", { name: "web (nightly)" })).toHaveAttribute("href", `/tasks/workflows/${WF}/rounds/web-1`);
+  expect(screen.getByRole("link", { name: "An earlier master plan" })).toHaveAttribute("href", `/tasks/workflows/${WF}/rounds/m1`);
+});
+
+it("links a lane's plan to the master plan once it went into one, and not before", async () => {
+  folder();
+  app({ body: roundDoc({ status: "plan_ready" }) });
+  renderPlan();
+  await point("R1");
+  expect(screen.queryByRole("link", { name: "See the master plan" })).toBeNull();
+  cleanup();
+  app({ body: roundDoc({ status: "plan_in_master" }) });
+  renderPlan();
+  expect(await screen.findByRole("link", { name: "See the master plan" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
 });

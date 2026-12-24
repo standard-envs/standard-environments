@@ -48,6 +48,12 @@ export function hideable(
   if (lane.runs.some((run) => run.ended_at === null)) return false;
   // An import runs before its round exists.
   if ((records.runs ?? []).some((run) => run.lane === lane.name && run.importingSince !== null)) return false;
+  // A plan the group holds, or one a master still at work drew from, is reviewed on that master.
+  if (records.workflow?.group?.done.some((member) => member.lane === lane.name)) return false;
+  const mastered = (records.rounds ?? []).some(
+    (round) => round.kind === "master" && !isOver(round.status) && round.sources.some((source) => source.lane === lane.name),
+  );
+  if (mastered) return false;
   return (records.rounds ?? []).every((round) => round.lane !== lane.name || isOver(round.status));
 }
 

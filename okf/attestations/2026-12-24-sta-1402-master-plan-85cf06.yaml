@@ -1,0 +1,28 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1402-master-plan"
+  at: "2026-12-24T15:34:05.884365Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences this change adds or edits (trace-data: the presses' time limit and the two group presses; ADR-0086: the owner check and the actions the card draws; rest-inventory: the STA-1402 line; docs-authoring: the master plan subsection) against routers/refinement.py, master-plan.tsx, plan-group.tsx, workflow-lane-controls.tsx and docs_seed/tasks.json. The rest of each note was not re-read."
+  details: "STA-1402: the Master plan card on a workflow's page, its two press routes and the plan page's group lines."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1402-master-plan"
+  at: "2026-12-24T15:34:05.884365Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences this change adds or edits (trace-data: the presses' time limit and the two group presses; ADR-0086: the owner check and the actions the card draws; rest-inventory: the STA-1402 line; docs-authoring: the master plan subsection) against routers/refinement.py, master-plan.tsx, plan-group.tsx, workflow-lane-controls.tsx and docs_seed/tasks.json. The rest of each note was not re-read."
+  details: "STA-1402: the Master plan card on a workflow's page, its two press routes and the plan page's group lines."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1402-master-plan"
+  at: "2026-12-24T15:34:05.884365Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences this change adds or edits (trace-data: the presses' time limit and the two group presses; ADR-0086: the owner check and the actions the card draws; rest-inventory: the STA-1402 line; docs-authoring: the master plan subsection) against routers/refinement.py, master-plan.tsx, plan-group.tsx, workflow-lane-controls.tsx and docs_seed/tasks.json. The rest of each note was not re-read."
+  details: "STA-1402: the Master plan card on a workflow's page, its two press routes and the plan page's group lines."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1402-master-plan"
+  at: "2026-12-24T15:34:05.884365Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences this change adds or edits (trace-data: the presses' time limit and the two group presses; ADR-0086: the owner check and the actions the card draws; rest-inventory: the STA-1402 line; docs-authoring: the master plan subsection) against routers/refinement.py, master-plan.tsx, plan-group.tsx, workflow-lane-controls.tsx and docs_seed/tasks.json. The rest of each note was not re-read."
+  details: "STA-1402: the Master plan card on a workflow's page, its two press routes and the plan page's group lines."

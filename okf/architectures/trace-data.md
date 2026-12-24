@@ -751,10 +751,19 @@ round the page showed for it or null; `.../mark` with the lane, folder and `refi
 `.../rounds/{round_id}/build/retry` with no body. Refine's run id and times come from the
 app's own row, so a run the service has no record of can be refined, and a folder the
 workflow has no run at answers 404 with no call. A press that can start work (Refine, a
-build's or a pull request's retry, a switch on and the grouping setting) has no limit of the
-app's on its call: the web proxy stops waiting for it after 240 seconds and answers 502, and
-Cloud Run's request timeout on the service, 300 seconds unless its release sets another,
-ends the call itself.
+build's or a pull request's retry, a switch on, the grouping and master-start settings, and a
+master now or again) has no limit of the app's on its call: the web proxy stops waiting for it
+after 240 seconds and answers 502, and Cloud Run's request timeout on the service, 300 seconds
+unless its release sets another, ends the call itself.
+
+Two press for a group of lanes (STA-1402): `POST /refinement/workflows/{id}/master` with the
+number `n` of the group the page showed, and `.../replan` with `n` and the ticked round ids.
+The workflow's page draws its **Master plan** card where the workflow's record has a `group`:
+the lanes by their state, the two buttons from the record's actions, and each master round with
+the rounds it was drawn from, which the card names by the runs the page has loaded and else by
+their folders. The plan page names them from the app's own rows, as it does its own run. The
+list of workflows, with lanes that are off hidden, keeps one listed while its plan is held by
+the group or a master still at work was drawn from it.
 
 A refinement that a person starts from one run (STA-1403) has two routes. `GET
 /refinement/workflows/{id}/refinements` passes on the service's list for whoever may read the

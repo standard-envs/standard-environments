@@ -10,7 +10,15 @@ from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    StringConstraints,
+)
 
 from ge_api.deps import (
     CoreServices,
@@ -133,13 +141,18 @@ async def _with_run_names(
 ) -> dict[str, Any]:
     """*document* with the app's name for each round's run, where it has one: the
     service knows a run by its folder alone (ADR-0093), a date and part of an id."""
-    # Review note: one query a round is kept. Both routes answer one round's document.
-    for each in document.get("rounds") or []:
-        if each.get("lane") and each.get("run"):
-            named = NamedRun(lane=each["lane"], folder=each["run"])
-            run = await named_run(session, workflow_id, named)
-            if run is not None:
-                each["run_name"] = run.name
+    # A master has no run of its own; the rounds it drew from, its sources, have theirs.
+    kept = [
+        at
+        for one in document.get("rounds") or []
+        for at in (one, *(one.get("sources") or []))
+        if at.get("lane") and at.get("run")
+    ]
+    if kept:
+        names = await run_names(session, workflow_id, [at["run"] for at in kept])
+        for at in kept:
+            if name := names.get((at["lane"], at["run"])):
+                at["run_name"] = name
     return document
 
 
@@ -367,6 +380,9 @@ def _starts_work(action: str, body: dict[str, Any] | None) -> bool:
         "build/retry",
         "pull-request/retry",
         "settings/group",
+        "settings/master_start",
+        "master",
+        "replan",
         "revise",
         "approve",
         "send",  # the service starts the master it made due before it answers
@@ -647,6 +663,44 @@ async def get_refinement_patch(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+class GroupPress(BaseModel):
+    """`n` is the group's number on the page, so a page left open starts no other."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    n: StrictInt
+
+
+class MasterAgain(GroupPress):
+    """The group's number and the ticked rounds, whose plans the master reads."""
+
+    rounds: list[Annotated[str, StringConstraints(pattern=f"^{ROUND_ID}$")]]
+
+
+@router.post(
+    "/workflows/{workflow_id}/master",
+    response_model=dict[str, Any],
+    summary="Plan a group's master from what is in it now",
+    responses=_REFUSED,
+)
+async def plan_refinement_master(sent: GroupPress, press: OwnerPress) -> dict[str, Any]:
+    """The workflow's records once the master is asked for."""
+    return await press("master", sent.model_dump())
+
+
+@router.post(
+    "/workflows/{workflow_id}/replan",
+    response_model=dict[str, Any],
+    summary="Plan a master again from the ticked rounds",
+    responses=_REFUSED,
+)
+async def replan_refinement_master(
+    sent: MasterAgain, press: OwnerPress
+) -> dict[str, Any]:
+    """The workflow's records once a master from those plans is asked for."""
+    return await press("replan", sent.model_dump())
 
 
 class PlanEdit(BaseModel):
