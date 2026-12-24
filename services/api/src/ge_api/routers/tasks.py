@@ -39,6 +39,7 @@ from ge_api.schemas import (
     Page,
     ShareCreate,
     ShareRead,
+    StartSheetRead,
     TaskDetail,
     TaskFacetField,
     TaskFacetRead,
@@ -80,6 +81,7 @@ from ge_api.services.local_transfer import (
 )
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.run_visibility import graded_counts
+from ge_api.services.start_sheet import stored_start_sheet
 from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.task_access import may_run_task, teammates_task
 from ge_api.services.task_archive import (
@@ -573,6 +575,31 @@ async def get_task_file(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     return TaskFileRead.model_validate(file)
+
+
+@router.get(
+    "/{task_id}/start-sheet",
+    response_model=StartSheetRead,
+    summary="What will start for one task, and what is missing",
+)
+async def get_task_start_sheet(
+    principal: CurrentUser, session: DbSession, storage: Storage, task_id: UUID
+) -> StartSheetRead:
+    """The start sheet of a task whose files the caller may read, with the state of
+    the caller's own saved keys."""
+    try:
+        digest = await read_visible_task_digest(session, principal, task_id)
+        await session.close()
+    except TaskTreeNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except TaskTreeUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    lines = await stored_start_sheet(session, principal.user_id, storage, digest)
+    return StartSheetRead(lines=lines)
 
 
 @router.get(

@@ -151,7 +151,7 @@ from ge_core.models.credential import (
     reject_wrong_muse_login,
 )
 from ge_core.models.saved_key_routes import saved_key_name
-from ge_core.models.task_secrets import provider_for_env
+from ge_core.models.task_secrets import TaskSecretProvider, provider_for_env
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -2877,6 +2877,36 @@ class TaskSecretMissing(Exception):
     """A task needs a saved secret the user has not saved, or cannot use."""
 
 
+def _task_secret_entry(name: str, row: TaskSecretProvider) -> str:
+    """What a user is told to save for the task-secret variable *name*."""
+    label = provider_display_name(row.credential_provider)
+    return f"{name} needs a {label} token; save one in Settings > Credentials"
+
+
+def task_secret_choice(
+    credentials: Sequence[UserCredential], name: str, row: TaskSecretProvider
+) -> UserCredential:
+    """The saved credential that fills *name* (default, else only live row), or
+    `TaskSecretMissing` naming what to save."""
+    candidates = [
+        c
+        for c in credentials
+        if c.provider is row.credential_provider
+        and c.kind in row.kinds
+        and credential_health(c) in RUNNABLE_HEALTH
+    ]
+    if not candidates:
+        raise TaskSecretMissing(_task_secret_entry(name, row))
+    chosen = preferred_credential(candidates)
+    if chosen is None:
+        label = provider_display_name(row.credential_provider)
+        raise TaskSecretMissing(
+            f"{name}: more than one {label} token is saved; set one as default "
+            "in Settings > Credentials"
+        )
+    return chosen
+
+
 async def resolve_task_secrets(
     session: AsyncSession,
     store: SecretStore,
@@ -2892,23 +2922,10 @@ async def resolve_task_secrets(
         row = provider_for_env(name)
         if row is None:
             continue
-        label = provider_display_name(row.credential_provider)
-        entry = f"{name} needs a {label} token; save one in Settings > Credentials"
-        candidates = [
-            c
-            for c in await list_credentials(session, user_id=user_id)
-            if c.provider is row.credential_provider
-            and c.kind in row.kinds
-            and credential_health(c) in RUNNABLE_HEALTH
-        ]
-        if not candidates:
-            raise TaskSecretMissing(entry)
-        chosen = preferred_credential(candidates)
-        if chosen is None:
-            raise TaskSecretMissing(
-                f"{name}: more than one {label} token is saved; set one as default "
-                "in Settings > Credentials"
-            )
+        entry = _task_secret_entry(name, row)
+        chosen = task_secret_choice(
+            await list_credentials(session, user_id=user_id), name, row
+        )
         try:
             row_used, secret, moment = await _runnable_secret(
                 session, store, credential_id=chosen.credential_id, user_id=user_id

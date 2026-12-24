@@ -22,6 +22,7 @@ import {
   TaskGateEvidence,
   TaskPageSection,
   TaskRunsSection,
+  TaskStartSheet,
 } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
@@ -568,6 +569,9 @@ export function Workbench({
                 />
               </TaskPageSection>
             ) : null}
+            <TaskPageSection id="start" label="Start sheet" root={definitionPane} lazy focused={openView === "start"}>
+              <TaskStartSheet task={task} devUserId={identity.userId} />
+            </TaskPageSection>
             <TaskPageSection id="environment" label="Environment" root={definitionPane} focused={openView === "environment"}>
               <TaskEnvironment task={task} />
             </TaskPageSection>

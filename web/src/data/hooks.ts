@@ -202,6 +202,8 @@ export const queryKeys = {
     ["task", taskId, devUserId, "manifest"] as const,
   taskFile: (taskId: string, path: string | null, devUserId: string) =>
     ["task", taskId, devUserId, "file", path] as const,
+  taskStartSheet: (taskId: string, devUserId: string) =>
+    ["task", taskId, devUserId, "start-sheet"] as const,
   taxonomyFacets: (field: datasetApi.TaxonomyField, devUserId: string) =>
     ["taxonomy-facets", field, devUserId] as const,
   benchmarkTaxonomyFacets: (
@@ -1105,6 +1107,15 @@ export function useTaskManifest(taskId: string, devUserId: string) {
     queryKey: queryKeys.taskManifest(taskId, devUserId),
     queryFn: async ({ signal }) =>
       (await datasetApi.fetchTaskManifest(taskId, signal)) ?? null,
+  });
+}
+
+export function useTaskStartSheet(taskId: string, devUserId: string) {
+  return useQuery({
+    queryKey: queryKeys.taskStartSheet(taskId, devUserId),
+    queryFn: ({ signal }) => datasetApi.fetchTaskStartSheet(taskId, signal),
+    // Its key lines follow the reader's Credentials, saved on another page.
+    refetchOnMount: "always",
   });
 }
 

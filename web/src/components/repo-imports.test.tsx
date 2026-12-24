@@ -3,6 +3,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as datasetApi from "@/data/dataset-client";
 import * as repoSources from "@/data/repo-sources-client";
 
 
@@ -97,6 +98,23 @@ afterEach(() => {
 });
 
 describe("RepoBenchmarkPanel", () => {
+  it("reads an imported task's start sheet only once its folder is opened", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue([finished(NEWER, "b")]);
+    const sheet = vi.spyOn(datasetApi, "fetchTaskStartSheet").mockResolvedValue([
+      { heading: "Keys", text: "Missing: TOKEN.", fix: "Add one." },
+    ]);
+    const user = userEvent.setup();
+    mount();
+
+    await user.click(await screen.findByText("Start sheet"));
+    expect(sheet).not.toHaveBeenCalled();
+    await user.click(screen.getByText("evals/tasks/vo-t01"));
+
+    expect(await screen.findByText("Missing: TOKEN.")).toBeInTheDocument();
+    expect(sheet).toHaveBeenCalledWith("00000000-0000-4000-8000-000000000000", expect.anything());
+  });
+
   it("backs the benchmark out to an earlier import and rereads its members", async () => {
     vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
     vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue([

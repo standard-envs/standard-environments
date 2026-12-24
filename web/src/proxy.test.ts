@@ -32,6 +32,7 @@ describe("proxy matcher", () => {
     ["/api/ge/mcp-catalog/servers/x", true],
     ["/api/ge/mcp-catalog", true],
     ["/api/ge/bundles", false],
+    ["/api/ge/bundles/start-sheet", false],
     ["/api/ge/skill-overlays", false],
     ["/api/ge/docs/images", false],
     ["/api/ge/docs/images/a123", true],

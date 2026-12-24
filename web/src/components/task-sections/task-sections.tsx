@@ -21,6 +21,7 @@ import { Fragment, type ReactNode, type RefObject, useEffect, useMemo, useRef, u
 
 import { AnalyzeControl } from "@/components/analyze-control";
 import { SourceBrowser } from "@/components/source-browser";
+import { StartSheet } from "@/components/start-sheet";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { Button } from "@/components/ui/button";
 import { UnavailablePanel } from "@/components/unavailable-panel";
@@ -188,6 +189,18 @@ export function TaskFiles({ task, devUserId, initialFile, marks = false }: { tas
             onCopy={copy}
           />
         ) : <UnavailablePanel endpoint={`GET /tasks/${task.id}/tree`}>The bundle manifest endpoint is unavailable.</UnavailablePanel>}
+      </div>
+    </div>
+  );
+}
+
+/** The task's start sheet under its section header. */
+export function TaskStartSheet({ task, devUserId }: { task: Task; devUserId: string }) {
+  return (
+    <div className={styles.root}>
+      <SectionHeader label="Start sheet" />
+      <div className="px-3 pb-3.5">
+        <StartSheet taskId={task.id} devUserId={devUserId} />
       </div>
     </div>
   );

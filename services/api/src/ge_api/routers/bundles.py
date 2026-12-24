@@ -18,6 +18,8 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated, Any
 
 import sqlalchemy as sa
@@ -26,7 +28,7 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 
 from ge_api.db.tables import Task, ValidityGateResult
 from ge_api.deps import Contributor, CoreServices, DbSession, Storage, UploadSlot
-from ge_api.schemas import BundleIngestResponse, ValidityGateRead
+from ge_api.schemas import BundleIngestResponse, StartSheetRead, ValidityGateRead
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.bundles import (
     BundleError,
@@ -38,11 +40,14 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.local_transfer import LocalTransfer, UploadBytes, record_upload
 from ge_api.services.private_versions import follow_pushed_version
+from ge_api.services.start_sheet import stored_start_sheet
 from ge_api.services.task_reads import task_read
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import visible_to
+from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import MAX_BUNDLE_BYTES, LegacyTarballBundle
 from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import TooLarge
 
 router = APIRouter(prefix="/bundles", tags=["bundles"])
@@ -65,22 +70,24 @@ STREAMED_BODY_SCHEMAS: dict[str, Any] = {
 }
 #: Room for the multipart envelope (boundaries, part headers) around the bundle.
 _MULTIPART_OVERHEAD_BYTES = 64 * 1024
+#: The streamed multipart body, as both upload routes publish it.
+_BUNDLE_BODY: dict[str, Any] = {
+    "requestBody": {
+        "content": {
+            "multipart/form-data": {
+                "schema": {"$ref": "#/components/schemas/Body_ingest"}
+            }
+        },
+        "required": True,
+    }
+}
 
 
 @router.post(
     "",
     response_model=BundleIngestResponse,
     status_code=status.HTTP_201_CREATED,
-    openapi_extra={
-        "requestBody": {
-            "content": {
-                "multipart/form-data": {
-                    "schema": {"$ref": "#/components/schemas/Body_ingest"}
-                }
-            },
-            "required": True,
-        }
-    },
+    openapi_extra=_BUNDLE_BODY,
     responses={
         409: {
             "description": "Task identity has an open new-task draft",
@@ -143,11 +150,14 @@ async def ingest(
     )
     if not result.created:
         response.status_code = status.HTTP_200_OK
-    return await ingest_response(session, result, principal)
+    return await ingest_response(session, result, principal, storage)
 
 
 async def ingest_response(
-    session: DbSession, result: IngestResult, principal: Principal
+    session: DbSession,
+    result: IngestResult,
+    principal: Principal,
+    storage: ObjectStorage,
 ) -> BundleIngestResponse:
     """What an ingest answers with, for an upload of either shape."""
     return BundleIngestResponse(
@@ -157,7 +167,35 @@ async def ingest_response(
         size_bytes=result.size_bytes,
         created=result.created,
         validity_gate=ValidityGateRead.model_validate(result.gate),
+        start_sheet=await stored_start_sheet(
+            session, principal.user_id, storage, result.archive_digest
+        ),
     )
+
+
+@router.post(
+    "/start-sheet",
+    response_model=StartSheetRead,
+    openapi_extra=_BUNDLE_BODY,
+    summary="The start sheet of task files that are not uploaded",
+)
+async def unsent_start_sheet(
+    principal: Contributor,
+    session: DbSession,
+    request: Request,
+    _slot: UploadSlot,
+) -> StartSheetRead:
+    """Read a `.tar.gz` under an upload's own limits and path checks, and keep none
+    of it: the files live in a temporary folder until the answer is built."""
+    with ingest_refusals(), TemporaryDirectory(prefix="ge-start-sheet-") as held:
+        storage = LocalFileStorage(Path(held))
+        streamed = await store_streamed_bundle(
+            storage, _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES)
+        )
+        lines = await stored_start_sheet(
+            session, principal.user_id, storage, streamed.manifest.digest
+        )
+    return StartSheetRead(lines=lines)
 
 
 @contextmanager

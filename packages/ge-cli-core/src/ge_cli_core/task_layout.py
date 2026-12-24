@@ -90,6 +90,14 @@ def step_verifier_separate(
     return False
 
 
+def feeds_verifier(config: Mapping[str, Any], step: Mapping[str, Any]) -> bool:
+    """True when the task or step declares `artifacts` or a verifier collect hook."""
+    return any(
+        table.get("artifacts") or table.get("verifier", {}).get("collect")
+        for table in (config, step)
+    )
+
+
 def step_files(task_toml: bytes, patterns: Iterable[str]) -> tuple[str, ...] | None:
     """Each declared step's paths: None for a malformed list, () for unreadable TOML."""
     try:

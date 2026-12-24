@@ -34,7 +34,7 @@ const TASK: Task = {
   gatePassed: false, gateEvidence: null, provenance: "benchmark_reference", canEdit: false,
   canRun: true, archiveDigest: `sha256:${"b".repeat(64)}`, taskToml: "[environment]\ncpus = 2\n",
 };
-const SECTIONS = ["Instruction", "Criteria", "Environment", "Files", "Runs", "Gate checks"];
+const SECTIONS = ["Instruction", "Criteria", "Start sheet", "Environment", "Files", "Runs", "Gate checks"];
 
 /** IntersectionObserver stand-in that reports a section near only when the test says so. */
 class FakeObserver {

@@ -30,6 +30,7 @@ from ge_cli_core.harbor.publishable_files import collect_publishable_files
 from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_bytes
 from ge_cli_core.job_history import history_member, job_trials
 from ge_cli_core.repo_manifest import (
+    LAUNCHER_LINE,
     MANIFEST_NAMES,
     MAX_MANIFEST_BYTES,
     ManifestInvalid,
@@ -538,6 +539,13 @@ def pack(task_dir: Path, *, package: bool = False) -> bytes:
         if package
         else publishable_files(root)
     )
+    return _archive(root, files)
+
+
+def _archive(
+    root: Path, files: list[Path], whole: Callable[[str], bool] = lambda _: True
+) -> bytes:
+    """*files* of *root* as a deterministic .tar.gz; a file not *whole* goes empty."""
     sink = _CappedSink()
     # mtime=0 on the gzip layer too, so the same tree packs to the same bytes.
     with (
@@ -552,9 +560,64 @@ def pack(task_dir: Path, *, package: bool = False) -> bytes:
             if unpacked > MAX_BUNDLE_DECOMPRESSED_BYTES:
                 raise PushRefused("the task unpacks past what the server accepts")
             info = _member(archive, path, path.relative_to(root).as_posix())
+            if not whole(info.name):
+                info.size = 0
+                archive.addfile(info)
+                continue
             with path.open("rb") as handle:
                 archive.addfile(info, handle)
     return sink.getvalue()
+
+
+#: What the start sheet reads of a task's files: task.toml, Dockerfiles, Compose files.
+_SHEET_FILE = re.compile(
+    r"^task\.toml$|(dockerfile|containerfile)[^/]*$|compose[^/]*\.ya?ml$", re.IGNORECASE
+)
+#: A recipe a Compose build names, which need not be called a Dockerfile.
+_COMPOSE_RECIPE = re.compile(r"\bdockerfile:\s*[\"']?([^\s\"'#,}]+)")
+
+
+def sheet_bundle(task_dir: Path) -> bytes:
+    """What `se push` would send, with contents only for the files the start sheet
+    reads; every other file goes empty, under its own name."""
+    root = task_dir.resolve()
+    files = publishable_files(root)
+    recipes = {
+        Path(name).name
+        for path in files
+        if "compose" in path.name.lower() and path.is_file()
+        for name in _COMPOSE_RECIPE.findall(path.read_text(errors="replace"))
+    }
+    return _archive(
+        root,
+        files,
+        lambda name: bool(_SHEET_FILE.search(name)) or Path(name).name in recipes,
+    )
+
+
+def unsent_start_sheet(
+    login: Login, client: httpx.Client, task_dir: Path
+) -> list[dict[str, Any]]:
+    """The server's start sheet of *task_dir*, which uploads and stores nothing."""
+    bundle = sheet_bundle(task_dir)
+    response = client.post(
+        f"{login.url}/bundles/start-sheet",
+        headers=login.headers,
+        files={"bundle": (f"{task_dir.name}.tar.gz", bundle, "application/gzip")},
+    )
+    if response.status_code != 200:
+        raise PushRefused(_detail(response))
+    return list(response.json()["lines"])
+
+
+def with_launcher(lines: list[dict[str, Any]], task_dir: Path) -> list[dict[str, Any]]:
+    """*lines*, plus the launcher's for a `start.sh` in or beside *task_dir*: a push
+    sends neither, so the server cannot say it."""
+    root = task_dir.resolve()
+    said = any(line["heading"] == LAUNCHER_LINE["heading"] for line in lines)
+    if said or not any((at / "start.sh").is_file() for at in (root, root.parent)):
+        return lines
+    return [*lines, dict(LAUNCHER_LINE)]
 
 
 def skill_folders(skills_dir: Path) -> list[Path]:

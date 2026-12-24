@@ -1692,6 +1692,19 @@ export function taskFileFromWire(file: z.infer<typeof taskFileWireSchema>): Task
   };
 }
 
+const startSheetSchema = z.object({
+  lines: z.array(z.object({ heading: z.string(), text: z.string(), fix: z.string().nullable() })),
+});
+
+/** One line of a task's start sheet; `fix` is set only where something is missing. */
+export type StartLine = z.infer<typeof startSheetSchema>["lines"][number];
+
+/** What will start on the site for a task and what is missing, for the signed-in reader. */
+export async function fetchTaskStartSheet(taskId: string, signal?: AbortSignal): Promise<readonly StartLine[]> {
+  const payload = await datasetJson(`/tasks/${encodeURIComponent(taskId)}/start-sheet`, signal);
+  return startSheetSchema.parse(payload).lines;
+}
+
 /** Build the authenticated download URL for a task version's archive. */
 export function taskArchiveUrl(taskId: string): string {
   return `${API_BASE_URL}/tasks/${encodeURIComponent(taskId)}/archive`;

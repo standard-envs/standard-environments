@@ -13,7 +13,7 @@ export const CORE_PROXY_EXCLUSIONS = [
   "api/internal/refinement/(?:jobs|notices|jobs/[0-9a-f-]{36}/(?:github-token|finish|notices|run|database|roles/[a-z0-9_-]+/(?:access|sign-in))|workflows/[0-9a-f-]{36}/github-token)$",
   "api/cli-proxy/[0-9a-f-]{36}/v1/[a-z_/]+$",
   "api/cli-proxy/[0-9a-f-]{36}/v1beta/models/[a-zA-Z0-9][a-zA-Z0-9._-]*:(?:generateContent|streamGenerateContent|countTokens)$",
-  "api/ge/(?:harnesses/versions|mcp-catalog/servers|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|workflows/[^/]+/batches|uploads/[^/]+/files/\\d+|sandbox-setups|sandbox-setups/[^/]+/revisions)$",
+  "api/ge/(?:harnesses/versions|mcp-catalog/servers|bundles|bundles/start-sheet|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|workflows/[^/]+/batches|uploads/[^/]+/files/\\d+|sandbox-setups|sandbox-setups/[^/]+/revisions)$",
 ] as const;
 
 /** Build the Next.js negative-lookahead proxy matcher string from core and extra exclusions. */

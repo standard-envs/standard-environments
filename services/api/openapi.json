@@ -4196,6 +4196,13 @@
             "title": "Size Bytes",
             "type": "integer"
           },
+          "start_sheet": {
+            "items": {
+              "$ref": "#/components/schemas/StartLine"
+            },
+            "title": "Start Sheet",
+            "type": "array"
+          },
           "task": {
             "$ref": "#/components/schemas/TaskRead"
           },
@@ -30406,6 +30413,53 @@
         "title": "SourceUnavailableView",
         "type": "object"
       },
+      "StartLine": {
+        "description": "One start sheet line; `fix` is set only where something is missing.",
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "heading": {
+            "title": "Heading",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "heading",
+          "text"
+        ],
+        "title": "StartLine",
+        "type": "object"
+      },
+      "StartSheetRead": {
+        "description": "What will start on the site for a task and what is missing.",
+        "properties": {
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/StartLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "title": "StartSheetRead",
+        "type": "object"
+      },
       "StudioLoadOptionsRead": {
         "description": "What the launcher prefills for this model; null off an Unsloth Studio.",
         "properties": {
@@ -41273,6 +41327,38 @@
           }
         },
         "summary": "Ingest a task bundle",
+        "tags": [
+          "bundles"
+        ]
+      }
+    },
+    "/bundles/start-sheet": {
+      "post": {
+        "description": "Read a `.tar.gz` under an upload's own limits and path checks, and keep none\nof it: the files live in a temporary folder until the answer is built.",
+        "operationId": "unsentStartSheet",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_ingest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartSheetRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The start sheet of task files that are not uploaded",
         "tags": [
           "bundles"
         ]
@@ -65756,6 +65842,50 @@
           }
         },
         "summary": "Revoke a share",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/start-sheet": {
+      "get": {
+        "description": "The start sheet of a task whose files the caller may read, with the state of\nthe caller's own saved keys.",
+        "operationId": "getTaskStartSheet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartSheetRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What will start for one task, and what is missing",
         "tags": [
           "tasks"
         ]
