@@ -487,6 +487,20 @@ async def test_a_drain_of_one_family_leaves_its_publications_to_the_recount(
     assert stages.args("lock_publications") == []
 
 
+async def test_a_drain_locks_what_its_caller_recounts_with_its_own_publications(
+    monkeypatch,
+) -> None:
+    """A version's delete recounts more families after its drain: were their locks
+    apart, a commit counted in both could hold one and wait for the other."""
+    info = {sp.PLAN_RECOUNTS: {B, C}}
+    stages = _Stages(monkeypatch, [_row(1, A, J1)], info=info)
+
+    assert await stages.drain() == 0
+
+    assert stages.args("lock_publications") == [({A, B, C},)]
+    assert stages.args("project") == [(A,)]
+
+
 async def test_a_failed_publication_lock_still_projects_every_family(
     monkeypatch, caplog
 ) -> None:
@@ -591,6 +605,16 @@ async def test_projecting_before_locks_sets_its_flags_only_for_the_pass(
     assert seen.session.info == {}
 
 
+async def test_projecting_before_locks_hands_the_drain_what_the_caller_recounts(
+    monkeypatch,
+) -> None:
+    """The families the caller recounts afterwards reach the drain, and only it."""
+    seen = await _before_locks(monkeypatch, recounts=[A, B])
+
+    assert seen.calls[0][1][sp.PLAN_RECOUNTS] == {A, B}
+    assert seen.session.info == {}
+
+
 async def test_projecting_before_locks_without_a_deferral_returns_nothing_to_follow(
     monkeypatch,
 ) -> None:
@@ -636,9 +660,9 @@ async def test_the_mark_comes_between_the_projection_and_the_campaign_follows(
     session, owners = _session(), [uuid4()]
     calls: list[tuple[Any, ...]] = []
 
-    async def project(session_: Any, owners_: Any, *, defer: bool) -> Any:
+    async def project(session_: Any, owners_: Any, *, defer: bool, recounts: Any):
         """Record the projection and hand back the jobs and families to follow."""
-        calls.append(("project", session_, owners_, defer))
+        calls.append(("project", session_, owners_, defer, recounts))
         return {J1}, {A}
 
     async def mark() -> None:
@@ -657,10 +681,10 @@ async def test_the_mark_comes_between_the_projection_and_the_campaign_follows(
     monkeypatch.setattr(campaign_cells, "follow_queued_jobs", jobs)
     monkeypatch.setattr(comparison_verdicts, "follow_comparisons", comparisons)
 
-    await sp.project_then_mark(session, mark, owners)
+    await sp.project_then_mark(session, mark, owners, {B})
 
     assert calls == [
-        ("project", session, owners, True),
+        ("project", session, owners, True, {B}),
         ("mark",),
         ("jobs", session, {J1}, {A}),
         ("comparisons", session, {J1}),

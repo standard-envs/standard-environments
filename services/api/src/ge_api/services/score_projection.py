@@ -119,6 +119,8 @@ TRANSIENT_ATTEMPTS = 3
 DRAINING_KEY = "score_draining"
 SETTLING_KEY = "score_settling"
 DEFER_KEY = "score_deferred"
+#: The families a path recounts after its drain, which locks their publications too.
+PLAN_RECOUNTS = "score_plan_recounts"
 #: The queue rows a drain failed in this transaction; its commit leaves them.
 FAILED_KEY = "score_failed"
 STARTUP_DEFER_KEY = "score_defer_startup"
@@ -1285,10 +1287,14 @@ async def project_pending(session: AsyncSession) -> None:
 
 
 async def project_before_locks(
-    session: AsyncSession, owners: Collection[UUID] = (), *, defer: bool = False
+    session: AsyncSession,
+    owners: Collection[UUID] = (),
+    *,
+    defer: bool = False,
+    recounts: Collection[tuple[str, str]] = (),
 ) -> tuple[set[UUID], set[tuple[str, str]]]:
     """Project queued families and settled asks before a path marks or locks campaigns;
-    *owners* join the owner lock, *defer* returns the jobs and families to follow."""
+    *owners* and *recounts* join its locks, *defer* returns what is left to follow."""
     # Imported here because the run-ends module reaches this one through the boards.
     from ge_api.services.run_ends import ask_settled_now
 
@@ -1297,13 +1303,15 @@ async def project_before_locks(
         return deferred
     session.info[SETTLING_KEY] = True
     session.info[PLAN_OWNERS] = set(owners)
+    if recounts:
+        session.info[PLAN_RECOUNTS] = set(recounts)
     if defer:
         session.info[DEFER_KEY] = deferred
     try:
         await project_pending(session)
         await ask_settled_now(session)
     finally:
-        for key in (SETTLING_KEY, PLAN_OWNERS, DEFER_KEY):
+        for key in (SETTLING_KEY, PLAN_OWNERS, PLAN_RECOUNTS, DEFER_KEY):
             session.info.pop(key, None)
     return deferred
 
@@ -1312,13 +1320,16 @@ async def project_then_mark(
     session: AsyncSession,
     mark: Callable[[], Awaitable[None]],
     owners: Collection[UUID] = (),
+    recounts: Collection[tuple[str, str]] = (),
 ) -> None:
     """`project_before_locks` with its campaign follow held, *mark*, then that follow;
     a queued job can be a campaign tile's run, and marks come before campaigns."""
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
 
-    projected, changed = await project_before_locks(session, owners, defer=True)
+    projected, changed = await project_before_locks(
+        session, owners, defer=True, recounts=recounts
+    )
     # The drain's timing log ends before this follow, so its campaign_ms omits it.
     await mark()
     await follow_queued_jobs(session, projected, families=changed)
@@ -1812,7 +1823,8 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     await lock_family_owners(session, boards)
     # The loop recounts task by task, so two commits could each hold a publication the
     # other needs; after a failure here each recount locks again and stamps its own.
-    if len(planned := {*plans, *skipped}) > 1:
+    recounted = session.info.get(PLAN_RECOUNTS, ())
+    if len(planned := {*plans, *skipped, *recounted}) > 1:
         early = partial(lock_publications, session, planned)
         if error := await _isolated(session, early):
             logger.warning(

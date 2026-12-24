@@ -251,9 +251,10 @@ async def _removal(monkeypatch, unhidden: set[tuple[str, str]]) -> list[object]:
             return SimpleNamespace(all=lambda: sorted(unhidden))
         return AsyncMock()
 
-    async def project(_session, mark, _owners):
-        """Run the removal's marks between its projection and its campaign follow."""
-        seen.append("projected")
+    async def project(_session, mark, _owners, *, recounts):
+        """Run the removal's marks between its projection, which locks for *recounts*
+        too, and its campaign follow."""
+        seen.append(("projected", set(recounts)))
         await mark()
         seen.append("campaigns followed")
 
@@ -295,7 +296,7 @@ async def test_a_removal_recounts_the_tasks_of_the_runs_it_unhides(monkeypatch) 
     assert await _removal(monkeypatch, beside) == [
         "runs read",
         "pin deleted",
-        "projected",
+        ("projected", beside),
         "board marked",
         ("published", beside),
         ("tasks", beside),
@@ -310,7 +311,7 @@ async def test_a_removal_that_unhides_no_run_recounts_no_other_task(
     assert await _removal(monkeypatch, set()) == [
         "runs read",
         "pin deleted",
-        "projected",
+        ("projected", set()),
         "board marked",
         "campaigns followed",
     ]

@@ -570,7 +570,9 @@ async def mark_removed(session: AsyncSession, removed: Sequence[Removed]) -> Non
             await refresh_publication_run_counts(session, families=unhidden)
             await refresh_canonical_task_counts(session, families=unhidden)
 
-    await project_then_mark(session, mark, sorted(held))
+    # The drain locks the publications of *unhidden* with its own, in one statement: a
+    # commit counted in both could otherwise hold one while this delete holds the other.
+    await project_then_mark(session, mark, sorted(held), recounts=unhidden)
 
 
 async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:

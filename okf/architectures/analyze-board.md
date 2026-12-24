@@ -2841,7 +2841,9 @@ run's turn and the board owners, and any two on a published benchmark at its
 publication row, which each locks to recount it and holds until it commits. A drain of
 several families locks all their publications in one id-ordered statement
 (`lock_publications`), after the owner locks and before its first recount: locked family
-by family, two commits could each hold a publication the other needed.
+by family, two commits could each hold a publication the other needed. The
+version delete below recounts more families after its drain, so it names them first
+(`recounts`) and that statement takes theirs too.
 One count does depend on another task: a run holding an unapproved generated task is
 hidden whole (`unapproved_group`). No application code approves one, but deleting the
 version (`remove_version`, a draft delete too) unhides its runs, except a run another
