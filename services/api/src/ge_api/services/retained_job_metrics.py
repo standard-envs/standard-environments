@@ -326,6 +326,8 @@ async def _project_team_run(
             Job.harbor_payload, {key: value for key, value in owned.items() if value}
         ),
     }
+    # Until here the row holds Harbor's sums, which may miss seats.
+    values |= dict.fromkeys(("n_input_tokens", "n_cache_tokens", "n_output_tokens"))
     if every_trial_read and all(isinstance(row[0], Mapping) for row in rows):
         for index, field in enumerate(
             ("n_input_tokens", "n_cache_tokens", "n_output_tokens"), start=1

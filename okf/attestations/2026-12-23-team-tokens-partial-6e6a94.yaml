@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-23T15:39:54.582384Z"
+  kind: reread
+  status: pass
+  method: "Read the team token paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades', the scored + no_answer row and the completed-grade sentence. Checked them against parse_team_evidence (team_evidence.py), _team_tokens, ingest_trial_result and ingest_job_result (results.py), project_retained_job_metrics (retained_job_metrics.py), backfill_cost_metrics (cost_metrics_backfill.py) and agent_worked with its SQL form (trial_policy.py). The rest of the note was not re-read."
+  details: "A team trial's tokens are a total only from a source that counted every seat, else a known amount; the no-answer output test also reads a team's known output (STA-1077)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-23T15:39:57.587828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for read-a-trial, token and partial. The note body was not re-read."
+  details: "The first paragraph of read-a-trial.json gains two sentences on when a team trial's token counts are totals; no block, target, slug or authoring rule changed (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-23T15:50:02.141990Z"
+  kind: reread
+  status: pass
+  method: "Read the team token, team cost and project_retained_job_metrics paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again. Checked the token paragraph and the changed cost sentences against every_seat in team_evidence.py, _team_tokens and the summary it keeps in results.py, and the retained_rows and gateway_cost conditions in retained_job_metrics.py. The rest of the note was not re-read."
+  details: "A hub count that names no seat is never whole, and a gateway total becomes the job's cost only when each trial has a usage summary (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-24T01:11:33.257180Z"
+  kind: reread
+  status: pass
+  method: "Read the team token paragraph and the _backfill_replayed_usage paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades' after the rebase onto f03c0b041. Checked them against every_seat and counts_tokens in team_evidence.py, _known_tokens, _team_tokens and the unread branch of _backfill_replayed_usage in results.py, and the token columns of _project_team_run in retained_job_metrics.py. The rest of the note was not re-read."
+  details: "A replay keeps the token amounts an earlier read stored, a team run has no token total unless every trial was read and has one, and files that come later leave an unknown cost unknown (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-24T01:17:35.847207Z"
+  kind: reread
+  status: pass
+  method: "Read the team token paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again after the review fixes. Checked it against counts_tokens in team_evidence.py, with_known_trial_tokens in trajectory_metrics.py, _complete in leaderboard_usage.py, _complete_tokens in public_run_labels.py, _known_tokens and _team_tokens in results.py, and the token columns of _project_team_run in retained_job_metrics.py. The rest of the note was not re-read."
+  details: "A token count with no total never covers every trace, and the hub's count is whole only when each seat has input and output (STA-1077)."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-24T01:31:51.453191Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because trial_policy.py and results.py changed. Read the ADR once and compared items 1 and 2 with this PR's diff of both files: authoritative_trial, counted_trial and the grade map are not in it, and a team trial's tokens still come from its own files, result and gateway usage. Items 3 and 4 and the rollout were not checked against the code; reasoning_effort_backfill.py, verifier_details.py and score_projection.py are not in the diff."
+  details: "The no-answer output test also reads a team's known output tokens; whose trial holds run facts and grade facts is unchanged (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-24T02:02:40.615335Z"
+  kind: reread
+  status: pass
+  method: "Read the team token paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again after the new sentence on zero counts. Checked that sentence against the filter over the recorded, read and hub counts in _team_tokens (results.py), with_known_trial_tokens (trajectory_metrics.py) and retainedTokenLabel (retained-metrics.ts). The rest of the note was not re-read."
+  details: "Hub or recorded counts with none above 0 add no known amount; a 0 beside a count of the same source is kept (STA-1077)."

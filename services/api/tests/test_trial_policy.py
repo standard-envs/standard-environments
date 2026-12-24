@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from ge_api.services.trial_policy import (
     agent_worked,
+    agent_worked_sql,
     no_answer_counts,
     timeout_grade_evidence,
 )
@@ -75,3 +77,30 @@ def test_a_cancelled_grade_is_not_evidence_and_any_other_label_is() -> None:
     assert timeout_grade_evidence("absent") is False
     assert timeout_grade_evidence(None) is True
     assert timeout_grade_evidence("attested") is True
+
+
+@pytest.mark.parametrize(
+    ("harness", "known", "worked"),
+    [("team-harness", 8, True), ("team-harness", 0, False), ("codex", 8, False)],
+)
+def test_a_teams_known_output_counts_as_work(
+    harness: str, known: int, worked: bool
+) -> None:
+    """A team with no output total still worked when some seat's count shows output; a
+    single agent is judged as before."""
+    payload = {
+        "agent_info": {"name": harness},
+        "_ge_retained_metrics": {"known_completion_tokens": known},
+    }
+    assert agent_worked(payload, None) is worked
+    assert no_answer_counts({**payload, SCORE_REASON_KEY: "no_answer"}, None) is worked
+
+
+def test_the_sql_form_reads_known_output_for_a_team_alone() -> None:
+    """The boards' SQL names the harness beside the known output, as Python does."""
+    params = agent_worked_sql().compile(dialect=postgresql.dialect()).params
+    [path] = [value for value in params.values() if "agent_result" in str(value)]
+    assert (
+        '(@.agent_info.name == "team-harness"'
+        " && @._ge_retained_metrics.known_completion_tokens > 0)"
+    ) in path

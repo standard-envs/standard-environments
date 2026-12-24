@@ -202,6 +202,8 @@ async def backfill_cost_metrics(
                 (atif_number(retained, "known_cost_usd"), None, False),
             )
             cost = cost if whole else None
+            # Ingest compares every source of a team's tokens, so those stay as stored.
+            metrics = {}
         if cost is None:
             report.skipped_no_cost += 1
             continue

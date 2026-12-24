@@ -800,3 +800,53 @@ def test_a_hub_total_that_names_no_seat_never_covers_a_trial(
     usage = parse_team_evidence(tmp_path, None).usage
     assert usage is not None
     assert usage.covers_trial is False
+
+
+@pytest.mark.parametrize(
+    ("agent1", "whole"),
+    [
+        ({"requests": 3, "unpriced": 3, "tokens": {"input": 9, "output": 2}}, True),
+        ({"requests": 3, "unpriced": 0, "tokens": {"input": 0, "output": 0}}, False),
+        ({"requests": 3, "unpriced": 0, "tokens": {"input": 0, "output": 2}}, False),
+        (None, False),
+    ],
+    ids=["unpriced-calls", "calls-without-tokens", "output-alone", "outside-the-hub"],
+)
+def test_the_hubs_tokens_are_whole_only_when_each_seat_that_worked_has_some(
+    tmp_path: Path, agent1: dict[str, Any] | None, whole: bool
+) -> None:
+    """The hub counts the tokens of calls it cannot price; a seat it saw none from, or
+    never saw, leaves its count short."""
+    hub = tmp_path / "agent" / "hub"
+    lead = {"requests": 2, "unpriced": 0, "tokens": {"input": 7, "output": 1}}
+    agents = {"orchestrator": lead} | ({"agent1": agent1} if agent1 else {})
+    tokens = {
+        key: sum(seat["tokens"][key] for seat in agents.values())
+        for key in ("input", "output")
+    } | {"cache_read": 0}
+    total = {"requests": 5, "usd": 0.1, "unpriced": 3, "tokens": tokens}
+    _write_json(hub / "usage.json", {"total": total, "agents": agents})
+    seat = {"cli": "claude", "launch_utc": _LAUNCH, "exit": 0}
+    _write_json(
+        hub / "lifecycle.json",
+        {"ended": "all finished", "seats": {"orchestrator": seat, "agent1": seat}},
+    )
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert (usage.counts_tokens, usage.covers_trial) == (whole, False)
+
+
+@pytest.mark.parametrize("caller", ["(unknown)", None], ids=["refused", "nobody"])
+def test_a_hub_count_that_names_no_seat_is_never_whole(
+    tmp_path: Path, caller: str | None
+) -> None:
+    """With no other record of a seat, nothing shows that $0 and 0 tokens are all."""
+    tokens = {"input": 0, "output": 0, "cache_read": 0}
+    counted = {"requests": 3, "usd": 0.0, "unpriced": 0, "tokens": tokens}
+    agents = {caller: counted} if caller else {}
+    _write_json(
+        tmp_path / "agent" / "hub" / "usage.json", {"total": counted, "agents": agents}
+    )
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert (usage.covers_trial, usage.counts_tokens) == (False, False)
