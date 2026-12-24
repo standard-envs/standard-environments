@@ -1847,6 +1847,16 @@ it("builds the first click on the drawn default lineup and the next on what it w
   expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([""]);
 });
 
+it("builds a first click on the stored selection while the address names none", async () => {
+  localStorage.setItem(`ge.analyze-selection:dev-contributor:custom:${FIRST}`, `compare=${XHIGH_ROW}&compare=${LOW_ROW}`);
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  const first = await chip("xhigh");
+  window.history.replaceState(null, "", "/?view=analyze");
+  clickBeforeRedraw(first);
+  expect(addressed("compare")).toEqual([LOW_ROW]);
+});
+
 it("keeps a saved run pick as its row when another group is clicked", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}/run:${FIRST}`);
   mount("custom");

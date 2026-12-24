@@ -147,6 +147,11 @@ function savedGroupRowId(id: string, rows: readonly Candidate[]) {
   return named.length === 1 ? named[0].id : id;
 }
 
+/** *named* as the baseline of the ticked *ids* when it is one of them, else *fallback*. */
+function baselineOf(named: string | null | undefined, ids: readonly string[], fallback: string | undefined) {
+  return named && ids.includes(named) ? named : fallback;
+}
+
 /** One candidate per model row of the selected leaderboard group (or per saved model group), each holding the runs it pools.
  *  Evidence the leaderboard marks `included: false` stays in on purpose: Analyze pools every graded
  *  attempt, not only complete rounds (the principal's call, okf/datasets/custom-benchmarks.md). */
@@ -784,26 +789,27 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Each grouping keeps its ticked rows in its own field; Task QA and launches default to the first row.
   const rowField = GROUPING_ROWS[modelRows ? "models" : "standard"].field;
   const savedRows = params.getAll(rowField).filter(Boolean);
-  /** *ids* from a lineup field as this page reads them: a Model groups lineup's old ids become their groups' ids. */
+  /** A Model groups lineup's old ids as their groups' ids. */
   const readRows = (ids: string[]) => modelRows && lineupRows ? ids.map((id) => savedGroupRowId(id, lineupRows)) : ids;
-  const askedRows = readRows(savedRows);
+  /** The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
+      and a longer restored or shared selection keeps its first twenty, as the board's lineup does. */
+  const rowsOf = (ids: string[]) => customBoard ? [...new Set(ids.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : ids;
+  /** The selection a lineup field's *ids* make, for the drawn page and a click alike. */
+  const rowsNamed = (ids: string[]) => rowsOf(readRows(ids));
   const splitRows = split && [...split.items, ...split.incomplete].map((row) => GROUPING_ROWS.standard.rowId(row.configuration_id));
   // A saved group not run yet has no attempts to hand over, so the default skips it.
   const candidates = modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data;
   let asked: string[];
-  if (params.has(rowField)) asked = askedRows;
+  if (params.has(rowField)) asked = savedRows;
   else if (splitRows) asked = splitRows.slice(0, 1);
   else if (modelSplit) asked = modelSplit.items.filter((row) => row.evidence_count ?? row.evidence.length).slice(0, 1).map((row) => GROUPING_ROWS.models.rowId(row.model_group_id));
   else if (datasetCandidatesPending) asked = [];
   else asked = (candidates ?? []).slice(0, 1).map((c) => c.id);
-  /** The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
-      and a longer restored or shared selection keeps its first twenty, as the board's lineup does. */
-  const rowsOf = (ids: string[]) => customBoard ? [...new Set(ids.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : ids;
-  const selected = rowsOf(asked);
+  const selected = rowsNamed(asked);
   /** Read *field* from the address now, which a click writes before the page redraws; *drawn* while it names none. */
   const standing = (field: string, drawn: string[]) => () => {
     const now = new URLSearchParams(window.location.search);
-    return now.has(field) ? rowsOf(readRows(now.getAll(field).filter(Boolean))) : drawn;
+    return now.has(field) ? rowsNamed(now.getAll(field).filter(Boolean)) : drawn;
   };
   // With nothing chosen the board opens on every row the group holds (STA-1233); `selected` stays for the rest.
   const boardLineup = params.has(rowField) ? selected : splitRows ?? (lineupRows ?? []).map((c) => c.id);
@@ -819,7 +825,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Excluded or unavailable runs cannot remain the comparison baseline.
   // Only a public dataset's Compare needs an anchor; each row of a private benchmark states its own score.
   const requestedBaseline = params.get("baseline") ?? selected[0];
-  const baseline = custom ? undefined : available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id;
+  const baseline = custom ? undefined : baselineOf(requestedBaseline, available.map((c) => c.id), available[0]?.id);
   const page = rowsPage;
   const allPagesLoaded = page && paged.key === pagesKey && Array.from({ length: Math.ceil(page.total / page.limit) }, (_, index) => index * page.limit).every((offset) => paged.pages.has(offset));
   const unresolvedSelection = custom && selected.some((id) => !available.some((candidate) => candidate.id === id)) && !allPagesLoaded;
@@ -860,7 +866,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     replaceUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
   }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard, modelRows, rowsBuilding, datasetCandidatesIncomplete]);
-  const savedLineup = savedRows.join("\n"), readLineup = askedRows.join("\n");
+  const savedLineup = savedRows.join("\n"), readLineup = readRows(savedRows).join("\n");
   useEffect(() => {
     // A lineup saved with board keys is rewritten once with the saved groups' ids, in the URL and the remembered selection.
     if (!modelRows || savedLineup === readLineup) return;
@@ -971,13 +977,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   /** Update shareable selection without remounting the benchmark's prompt editors. */
   function select(ids: string[], base?: string) {
     const url = new URL(window.location.href);
-    // The address's baseline may be ahead of the drawn one, but one outside *ids* is stale, so the drawn one stands.
-    const named = url.searchParams.get("baseline");
-    base ??= named && ids.includes(named) ? named : baseline;
+    // The address's baseline may be ahead of the drawn one.
+    base ??= baselineOf(url.searchParams.get("baseline"), ids, baseline);
     url.searchParams.delete("compare");
     ids.forEach((id) => url.searchParams.append("compare", id));
     if (!ids.length) url.searchParams.set("compare", "");
-    const nextBase = custom ? undefined : base && ids.includes(base) ? base : ids[0];
+    const nextBase = custom ? undefined : baselineOf(base, ids, ids[0]);
     if (nextBase) url.searchParams.set("baseline", nextBase);
     else url.searchParams.delete("baseline");
     replaceUrl(`${url.pathname}${url.search}`);
