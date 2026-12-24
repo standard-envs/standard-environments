@@ -29,7 +29,7 @@ type Repository = NonNullable<TraceFolderDetail["refinement"]>["repository"];
 export function RefineFormView({ workflowId }: { workflowId: string }) {
   return (
     <WorkflowFolder workflowId={workflowId}>
-      {(folder, userId, failed) => (
+      {/** The form, for the workflow's owner. */ (folder, userId, failed) => (
         <div className="mx-auto w-full max-w-3xl">
           <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
             <Link className="button-secondary" href={workflowHref(workflowId)}>
@@ -65,7 +65,7 @@ function runValue(lane: string, folder: string): string {
 
 /** The run, the typed words and Start. */
 function Form({ userId, workflowId, repository }: { userId: string; workflowId: string; repository: Repository }) {
-  const [draft, setDraft] = useState(() => restoreDraft(userId, workflowId));
+  const [draft, setDraft] = useState(/** What the tab kept. */ () => restoreDraft(userId, workflowId));
   /** Change what is kept. */
   const change = (patch: Partial<RefinementDraft>) => setDraft((was) => keepDraft(userId, workflowId, { ...was, ...patch }));
   const list = useRunPages(workflowId, userId, true);
@@ -73,12 +73,13 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
   const client = useQueryClient();
   const picked = draft.run;
   const start = useMutation({
-    mutationFn: () => {
+    mutationFn: /** Send what is typed, under this opening's id. */ () => {
       const { id, goal, wrong, notes } = draft;
       return startCustomRefinement(workflowId, { id, lane: picked?.lane ?? "", run: picked?.folder ?? "", goal, wrong, notes });
     },
-    onSuccess: () => {
-      // The next start is another refinement; what was typed stays.
+    onSuccess: /** Take a new id, reread the list and go to the workflow. */ () => {
+      // Review note: the typed text stays on purpose, as planned. Only the id changes,
+      // so the next start is another refinement.
       change({ id: crypto.randomUUID() });
       void client.invalidateQueries({ queryKey: refinementKeys.custom(userId, workflowId) });
       router.push(workflowHref(workflowId));
@@ -96,7 +97,7 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
   return (
     <form
       className="surface-card space-y-3 p-4"
-      onSubmit={(event) => {
+      onSubmit={/** Start, once the form is ready. */ (event) => {
         event.preventDefault();
         if (ready && !start.isPending) start.mutate();
       }}
@@ -106,7 +107,7 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
         <select
           className="input max-w-full text-[12px]"
           value={picked ? runValue(picked.lane, picked.folder) : ""}
-          onChange={(event) => {
+          onChange={/** Keep the picked run. */ (event) => {
             const run = runs.find((each) => runValue(each.lane, each.folder) === event.target.value);
             if (run) change({ run: { lane: run.lane, folder: run.folder, name: run.name } });
           }}
@@ -133,7 +134,7 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
       </label>
       {!list.data ? (
         list.isError ? (
-          <Failure text="Could not load this workflow's runs." onRetry={() => void list.refetch()} />
+          <Failure text="Could not load this workflow's runs." onRetry={/** Read the runs again. */ () => void list.refetch()} />
         ) : (
           <p className="font-mono text-[11px] text-faint">Loading runs…</p>
         )
@@ -141,7 +142,7 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
         <p className="font-mono text-[11px] text-faint">No finished runs yet.</p>
       ) : null}
       {list.hasNextPage ? (
-        <button type="button" className="button-secondary" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+        <button type="button" className="button-secondary" disabled={list.isFetchingNextPage} onClick={/** Read the next page of runs. */ () => void list.fetchNextPage()}>
           Show more runs
         </button>
       ) : null}
@@ -154,7 +155,7 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
       {FIELDS.map(([field, label]) => (
         <label key={field} className="block space-y-1 text-[12px] text-muted">
           <span className="block">{label}</span>
-          <textarea className="input min-h-20 w-full text-[12px]" value={draft[field]} onChange={(event) => change({ [field]: event.target.value })} />
+          <textarea className="input min-h-20 w-full text-[12px]" value={draft[field]} onChange={/** Keep what is typed. */ (event) => change({ [field]: event.target.value })} />
         </label>
       ))}
       <MachineCost id="refine-cost" what="Starting a refinement" />

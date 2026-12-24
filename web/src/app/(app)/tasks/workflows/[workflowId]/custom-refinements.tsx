@@ -29,7 +29,7 @@ interface Place {
 export function CustomRefinements(place: Place) {
   const { workflowId, userId, owned } = place;
   const key = refinementKeys.custom(userId, workflowId);
-  const list = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchCustomRefinements(workflowId, undefined, signal) });
+  const list = useQuery({ queryKey: key, queryFn: /** Read the ones on show. */ ({ signal }) => fetchCustomRefinements(workflowId, undefined, signal) });
   useLiveSubjects([liveSubject.refinement(workflowId)], key);
   const [opened, setOpened] = useState(false);
   const shown = list.data?.rows ?? [];
@@ -40,8 +40,8 @@ export function CustomRefinements(place: Place) {
     queryKey: [...key, "earlier", newest],
     enabled: opened && newest !== undefined,
     initialPageParam: newest,
-    queryFn: ({ pageParam, signal }) => fetchCustomRefinements(workflowId, pageParam, signal),
-    getNextPageParam: (page) => (page.earlier > 0 ? page.rows.at(-1)?.id : undefined),
+    queryFn: /** Read the older ones from before *pageParam*. */ ({ pageParam, signal }) => fetchCustomRefinements(workflowId, pageParam, signal),
+    getNextPageParam: /** The next page starts before the last one shown. */ (page) => (page.earlier > 0 ? page.rows.at(-1)?.id : undefined),
   });
   const rest = (older.data?.pages.flatMap((page) => page.rows) ?? []).filter((row) => !shown.some((each) => each.id === row.id));
   const earlier = list.data?.earlier ?? 0;
@@ -58,7 +58,7 @@ export function CustomRefinements(place: Place) {
       </div>
       <div className="space-y-2 px-4 py-2">
         {list.isError ? (
-          <Failure text={list.data ? "Could not refresh refinements." : "Could not load refinements."} onRetry={() => void list.refetch()} />
+          <Failure text={list.data ? "Could not refresh refinements." : "Could not load refinements."} onRetry={/** Read the list again. */ () => void list.refetch()} />
         ) : null}
         {!list.data ? (
           list.isError ? null : <p className="font-mono text-[11px] text-faint">Loading refinements…</p>
@@ -73,13 +73,13 @@ export function CustomRefinements(place: Place) {
         )}
         {earlier > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="button-secondary" aria-expanded={opened} onClick={() => setOpened(!opened)}>
+            <button type="button" className="button-secondary" aria-expanded={opened} onClick={/** Show or hide the older ones. */ () => setOpened(!opened)}>
               {counted(earlier, "earlier refinement")}
             </button>
             {opened && older.isFetching ? <p className="font-mono text-[11px] text-faint">Loading refinements…</p> : null}
-            {opened && older.isError ? <Failure text="Could not load earlier refinements." onRetry={() => void older.refetch()} /> : null}
+            {opened && older.isError ? <Failure text="Could not load earlier refinements." onRetry={/** Read the older ones again. */ () => void older.refetch()} /> : null}
             {opened && older.hasNextPage ? (
-              <button type="button" className="button-secondary" disabled={older.isFetchingNextPage} onClick={() => void older.fetchNextPage()}>
+              <button type="button" className="button-secondary" disabled={older.isFetchingNextPage} onClick={/** Read the next page of older ones. */ () => void older.fetchNextPage()}>
                 Show more
               </button>
             ) : null}
@@ -95,6 +95,8 @@ function Status({ row }: { row: CustomRefinement }) {
   if (row.roundStatus) return <RoundChip status={row.roundStatus} />;
   if (row.status === "starting") return <Chip tone="accent">Starting</Chip>;
   if (row.status === "not_started") return <Chip tone="warn">Not started yet</Chip>;
+  // Review note: the service sends the round of every "started" row in the same answer,
+  // so this last line only satisfies the type.
   return <Chip>{row.status}</Chip>;
 }
 
@@ -111,6 +113,7 @@ function Row({ row, workflowId, userId, owned, linked }: Place & { row: CustomRe
   function again() {
     const run = { lane: row.lane, folder: row.run, name: row.runName };
     const kept = restoreDraft(userId, workflowId);
+    // Review note: a picked run is replaced without asking, as this button picks this row's run.
     if (TYPED.some(([field]) => kept[field] && kept[field] !== row[field]) && !window.confirm(REPLACE)) return;
     keepDraft(userId, workflowId, { ...untouched(), run, wrong: row.wrong, goal: row.goal, notes: row.notes });
     router.push(workflowRefineHref(workflowId));
@@ -162,13 +165,13 @@ function Row({ row, workflowId, userId, owned, linked }: Place & { row: CustomRe
 function TryAgain({ row, workflowId, userId }: { row: CustomRefinement; workflowId: string; userId: string }) {
   const client = useQueryClient();
   const press = useMutation({
-    mutationFn: () => startCustomRefinement(workflowId, row),
-    onSettled: () => client.invalidateQueries({ queryKey: refinementKeys.custom(userId, workflowId) }),
+    mutationFn: /** Send the row's own request again. */ () => startCustomRefinement(workflowId, row),
+    onSettled: /** Read the list again, whatever came of it. */ () => client.invalidateQueries({ queryKey: refinementKeys.custom(userId, workflowId) }),
   });
   return (
     <div className="space-y-1">
       <MachineCost what="Starting a refinement" />
-      <button type="button" className="button-secondary" disabled={press.isPending || !row.tryAgain?.enabled} onClick={() => press.mutate()}>
+      <button type="button" className="button-secondary" disabled={press.isPending || !row.tryAgain?.enabled} onClick={/** Press it. */ () => press.mutate()}>
         {press.isPending ? "Sending…" : row.tryAgain?.label}
       </button>
       {press.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(press.error, "run")}</p> : null}

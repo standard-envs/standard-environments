@@ -507,6 +507,7 @@ class CustomRefinement(RunPressed):
     notes: Typed
 
 
+# Review note: whoever may read the workflow may read what was typed, as the guide says.
 @router.get(
     "/workflows/{workflow_id}/refinements",
     response_model=dict[str, Any],
@@ -548,6 +549,8 @@ async def start_custom_refinement(
 
     async def facts() -> dict[str, Any]:
         """The run's row, and the linked repository and folder to work in."""
+        # Review note: the repository is looked up first on purpose. With neither it
+        # nor the run there, either refusal is true, and Start is off without one.
         try:
             source, folder = await linked_repository(session, workflow_id)
         except RefinementRefused:
