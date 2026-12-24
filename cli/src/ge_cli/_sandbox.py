@@ -1395,18 +1395,16 @@ def _entry_to_delete(
     raise _push.PushRefused(f"{holder} no sandbox secret named {_cell(name)}")
 
 
-def _delete_secret(
-    entry: dict[str, Any],
-    org: str | None,
+def _delete(
+    path: str,
+    name: str,
+    listing: str,
     *,
     login: _push.Login,
     client: httpx.Client,
 ) -> None:
-    """Delete *entry*, never calling it deleted unless the server said so."""
-    name = _cell(entry["name"])
-    listing = f"{COMMAND} sandbox secret ls" + (f" --org {org}" if org else "")
+    """DELETE *path*, never calling *name* deleted unless the server said so."""
     check = f"{name} may be deleted, check `{listing}`"
-    path = f"/sandbox-secrets/{entry['secret_id']}"
     try:
         request("DELETE", path, login=login, client=client)
     except httpx.TransportError:
@@ -1421,6 +1419,20 @@ def _delete_secret(
         if exc.status == 404:
             raise _push.PushRefused(f"{name} was already gone") from None
         raise
+
+
+def _delete_secret(
+    entry: dict[str, Any],
+    org: str | None,
+    *,
+    login: _push.Login,
+    client: httpx.Client,
+) -> None:
+    """Delete *entry*, never calling it deleted unless the server said so."""
+    name = _cell(entry["name"])
+    listing = f"{COMMAND} sandbox secret ls" + (f" --org {org}" if org else "")
+    path = f"/sandbox-secrets/{entry['secret_id']}"
+    _delete(path, name, listing, login=login, client=client)
 
 
 def _save_secret(
