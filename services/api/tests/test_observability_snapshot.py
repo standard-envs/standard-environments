@@ -23,7 +23,9 @@ from ge_api.services.observability import (
     _project_trial,
     trial_set,
 )
+from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.trial_projection import trial_read
+from ge_api.services.visibility import trial_visible_to
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayUsage
@@ -397,28 +399,65 @@ def test_shared_job_exists_uses_exists_and_keeps_parents_unconstrained() -> None
     )
 
 
+def test_only_shared_job_limits_its_sets_to_the_candidates() -> None:
+    """`shared_job` builds the candidates' memberships only; an EXISTS caller, whose
+    direct set may hold a job outside its candidates, keeps the whole set."""
+    from ge_api.services.benchmark_access import shared_job, shared_job_exists
+
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    wanted = uuid4()
+
+    def sql(clause: sa.ColumnElement[bool]) -> str:
+        """The rule as literal SQL on one line."""
+        return " ".join(_literal_sql(sa.select(Trial.trial_id).where(clause)).split())
+
+    limited = sql(shared_job(viewer, Trial.job_id, candidate_job_ids=(wanted,)))
+    slot_version = "job_version.task_id = run_group_attempt_executions.task_id"
+    assert limited.count(slot_version) == 2
+    for table in ("run_group_jobs", "run_group_attempt_executions"):
+        only = f"{table}.job_id IN ('{wanted}')"
+        assert limited.count(only) == 1
+        assert only not in sql(shared_job_exists(viewer, Trial.job_id, (wanted,)))
+        assert f"{table}.job_id IN" not in sql(shared_job(viewer, Trial.job_id))
+
+
+def test_job_and_trial_rules_limit_the_organization_set_to_the_candidates() -> None:
+    """A keyed check builds only the candidates' organization runs; without candidates
+    the whole set stays."""
+    viewer, wanted = Principal(user_id="viewer", role=Role.CONTRIBUTOR), uuid4()
+    # Only the organization rule reads `job_submissions` unaliased by job id.
+    only = f"job_submissions.job_id IN ('{wanted}')"
+    for rule in (job_visible_to, trial_visible_to):
+        limited = _literal_sql(sa.select(rule(viewer, candidate_job_ids=(wanted,))))
+        assert limited.count(only) == 4
+        assert str(wanted) not in _literal_sql(sa.select(rule(viewer)))
+        assert "job_submissions.job_id IN ('" not in _literal_sql(
+            sa.select(rule(viewer))
+        )
+
+
 def test_trial_readable_builds_evidence_clause_once_per_call() -> None:
-    """Build trial evidence once and restrict only the recursive seed
-    for candidate-scoped reads."""
+    """Build trial evidence once; candidates limit the lineage seed, and for a
+    `shared_job` read its two shared and four organization reads, never the step."""
     from ge_api.services import visibility
 
     viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
     admin = Principal(user_id="admin", role=Role.ADMIN)
     cands = (uuid4(),)
 
-    # (call, must_have, must_not_have, expect_candidate_seed)
-    cases: list[tuple[Any, list[str], list[str], bool | None]] = [
+    # (call, must_have, must_not_have, reads the candidates limit)
+    cases: list[tuple[Any, list[str], list[str], int | None]] = [
         (
             lambda: visibility.trial_readable_to(viewer),
             ["trials.job_id IN (SELECT", "organization_members"],
             ["purged_at IS NOT NULL"],
-            False,
+            0,
         ),
         (
             lambda: visibility.trial_readable_to(viewer, candidate_job_ids=cands),
             ["trials.job_id IN (SELECT", "organization_members"],
             ["purged_at IS NOT NULL"],
-            True,
+            7,
         ),
         (
             lambda: visibility.trial_readable_to(admin),
@@ -436,7 +475,7 @@ def test_trial_readable_builds_evidence_clause_once_per_call() -> None:
             lambda: visibility.trial_readable_to(None, benchmark_id=uuid4()),
             ["trials.job_id IN (SELECT", "custom_benchmarks"],
             ["organization_members"],
-            False,
+            0,
         ),
         (
             lambda: visibility.trial_visible_to_candidates(viewer, cands),
@@ -446,7 +485,7 @@ def test_trial_readable_builds_evidence_clause_once_per_call() -> None:
                 "organization_members",
             ],
             [],
-            True,
+            1,
         ),
         (
             lambda: visibility.trial_visible_to_candidates(admin, cands),
@@ -476,17 +515,27 @@ def test_trial_readable_builds_evidence_clause_once_per_call() -> None:
             assert needle in sql
         for forbidden in must_not_have:
             assert forbidden not in sql
-        if expect_cand is True:
+        if expect_cand:
             cand_keys = [k for k, v in compiled.params.items() if v == cands[0]]
-            assert len(cand_keys) == 1
-            placeholder = f"%({cand_keys[0]})s"
+            assert len(cand_keys) == expect_cand
             before_step, after_step = sql.split("shared_source_trial", 1)
-            assert re.search(
-                rf"job_submissions_\d+\.job_id IN \({re.escape(placeholder)}::UUID\)",
-                before_step,
+            seeds = [
+                key
+                for key in cand_keys
+                if re.search(
+                    rf"job_submissions_\d+\.job_id IN \(%\({key}\)s::UUID\)",
+                    before_step,
+                )
+            ]
+            assert len(seeds) == 1
+            # The recursive step ends where the next shared-run read starts.
+            step = (
+                after_step.split("run_group_jobs", 1)[0]
+                if expect_cand > 1
+                else after_step
             )
-            assert placeholder not in after_step
-        elif expect_cand is False:
+            assert not [key for key in cand_keys if f"%({key})s" in step]
+        elif expect_cand == 0:
             assert cands[0] not in compiled.params.values()
             before_step, _ = sql.split("shared_source_trial", 1)
             assert not re.search(r"job_submissions_\d+\.job_id IN \(", before_step)

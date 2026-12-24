@@ -356,7 +356,7 @@ def organization_run(
     principal: QueryViewer,
     job_id: Any,
     *,
-    candidate_job_ids: Sequence[Any] | None = None,
+    candidate_job_ids: CandidateJobIds | None = None,
 ) -> sa.ColumnElement[bool]:
     """Whether a shared organization *principal* is in now opens the run to them; the
     caller withholds private evidence, and *candidate_job_ids* anchors a keyed check."""
@@ -484,8 +484,9 @@ _JOB_VERSION = sa.table(
 ).alias("job_version")
 
 
-def _shared_run_jobs(shared: Any) -> sa.CompoundSelect[Any]:
-    """The jobs a run in *shared* launched, directly or as a slot's own replacement."""
+def _shared_run_jobs(shared: Any, job_ids: Any = None) -> sa.CompoundSelect[Any]:
+    """The jobs a run in *shared* launched, directly or as a slot's own replacement,
+    among *job_ids* when given."""
     member = (
         sa.select(RunGroupJob.job_id)
         .select_from(RunGroupJob)
@@ -498,13 +499,18 @@ def _shared_run_jobs(shared: Any) -> sa.CompoundSelect[Any]:
         .join(_JOB_VERSION, _JOB_VERSION.c.job_id == RunGroupAttemptExecution.job_id)
         .where(_JOB_VERSION.c.task_id == RunGroupAttemptExecution.task_id)
     )
+    if job_ids is not None:
+        member = member.where(RunGroupJob.job_id.in_(job_ids))
+        execution = execution.where(RunGroupAttemptExecution.job_id.in_(job_ids))
     return sa.union(member, execution)
 
 
-def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
+def _in_shared_run(
+    shared: Any, job_id: Any, job_ids: Any = None
+) -> sa.ColumnElement[bool]:
     """Whether a run in `shared` launched this job or holds it as a replacement on
-    its slot's own version."""
-    jobs = _shared_run_jobs(shared).subquery()
+    its slot's own version; *job_ids* names every job the caller tests."""
+    jobs = _shared_run_jobs(shared, job_ids).subquery()
     return job_id.in_(sa.select(jobs.c.job_id))
 
 
@@ -518,9 +524,10 @@ def _shared_job_ids(
     benchmark_id: Any | None = None,
     families: Sequence[tuple[str, str]] | None = None,
     candidate_job_ids: CandidateJobIds | None = None,
+    only_candidates: bool = False,
 ) -> sa.CompoundSelect[Any]:
-    """The jobs sharing reaches, directly or through a lineage descent; *families*
-    limits the walk to those task families and their returned forks."""
+    """The jobs sharing reaches, directly or by lineage; *families* limits the walk to
+    those and their forks, *only_candidates* the whole set to *candidate_job_ids*."""
     # One uncorrelated set of shared job ids: the direct run plus every lineage
     # descent, so a bulk read walks the few lineage rows once (STA-408).
     orgs = text_array(org for org, _ in (families or ()))
@@ -609,14 +616,21 @@ def _shared_job_ids(
         .join(parent, lineage_parent(chain.c, parent, source_trial.c))
         .where(sa.or_(same_task_step(chain.c, parent, source_trial.c), readable_task))
     )
-    direct = _shared_run_jobs(shared).subquery()
+    # Opt-in: a `shared_job_exists` caller may read direct jobs its candidates leave out
+    # (`leaderboard_groups` anchors only the lineage walk), so it keeps the whole set.
+    limited = only_candidates and candidate_job_ids is not None
+    direct = _shared_run_jobs(shared, candidate_job_ids if limited else None).subquery()
     direct_jobs = sa.select(direct.c.job_id)
     if family_tasks is not None:
         direct_jobs = direct_jobs.join(
             JobSubmission, JobSubmission.job_id == direct.c.job_id
         ).where(JobSubmission.task_id.in_(sa.select(family_tasks.c.task_id)))
     reached = sa.select(chain.c.origin_job_id).where(
-        _in_shared_run(shared_all, chain.c.job_id)
+        _in_shared_run(
+            shared_all,
+            chain.c.job_id,
+            sa.select(chain.c.job_id) if limited else None,
+        )
     )
     # Via `job_submissions`, which seeds every origin, so the set is unchanged: sized
     # from the walk it was guessed at 2.35M jobs for 13,258, too big to hash (STA-946).
@@ -633,12 +647,13 @@ def shared_job(
     candidate_job_ids: CandidateJobIds | None = None,
 ) -> sa.ColumnElement[bool]:
     """Share pinned retries; a benchmark grant supplies read context. *families* narrows
-    the walk to those families and forks; *candidate_job_ids* anchors a keyed check."""
+    the walk to those and forks; *candidate_job_ids* must hold every *job_id* tested."""
     ids = _shared_job_ids(
         principal,
         benchmark_id=benchmark_id,
         families=families,
         candidate_job_ids=candidate_job_ids,
+        only_candidates=True,
     ).cte()
     return job_id.in_(sa.select(ids.c.job_id))
 

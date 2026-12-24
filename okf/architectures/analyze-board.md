@@ -1719,7 +1719,9 @@ The board build adds three sections to the document, and the status read adds on
   themselves come from the board's own earlier read. Since STA-895, non-admin calls share
   one `grade_roots` CTE between `trial_grades` and a same-statement `UNION` of candidate
   `grading_job_id` and non-null `Trial.job_id` values passed to `trial_visible_to` and
-  `job_visible_to` via `candidate_job_ids` (keeping `IN` and both STA-949 laterals), while
+  `job_visible_to` via `candidate_job_ids` (keeping `IN` and both STA-949 laterals); the
+  union is itself one CTE (`grade_candidates`), because each access rule limits its jobs
+  to it and would otherwise rebuild it (STA-1351), while
   admin calls keep the `grade_roots` subquery without building unused candidates. `regrades` and
   `board_judging` both use only the rows with status `scored` and a reward (`scored_grades`,
   STA-1230; comparable grades pass the same test), so on every lane an `errored` or `missing`

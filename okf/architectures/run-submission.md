@@ -2937,8 +2937,9 @@ read the runs of every `tasks` row sharing the asked task's `org/name`, so a re-
 version still shows the earlier versions' scores. All three also take the runs of forks
 returned to that task ("Returning a fork's runs" in `okf/datasets/custom-benchmarks.md`).
 Each run is still filtered by
-`job_visible_to` against its own version (forwarding an optional `candidate_job_ids`
-anchor to `shared_job` without changing `IN` or unscoped behavior since STA-895), so another user's private version contributes
+`job_visible_to` against its own version (an optional `candidate_job_ids`, which must name every job
+the caller tests, limits the shared and organization runs it builds to those jobs since STA-1351, and
+a call without it is unchanged), so another user's private version contributes
 nothing, and an asked id resolves to its family only when the caller can see that task
 (`visibility.visible_to`), so a hidden id reads nothing. The batch reads each family's
 runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it

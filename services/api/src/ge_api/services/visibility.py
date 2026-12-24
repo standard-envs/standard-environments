@@ -139,6 +139,8 @@ def _trial_readable_with(
     principal: QueryViewer | None,
     allowed: sa.ColumnElement[bool],
     shared: sa.ColumnElement[bool],
+    *,
+    candidate_job_ids: CandidateJobIds | None = None,
 ) -> sa.ColumnElement[bool]:
     """Combine trial evidence privacy with ownership, public, org and *shared*."""
     if principal is None:
@@ -148,7 +150,9 @@ def _trial_readable_with(
         sa.or_(
             *_own_or_public(principal),
             shared,
-            organization_run(principal, Trial.job_id),
+            organization_run(
+                principal, Trial.job_id, candidate_job_ids=candidate_job_ids
+            ),
             grades_own_run(principal),
         ),
     )
@@ -172,7 +176,9 @@ def trial_readable_to(
         benchmark_id=benchmark_id,
         candidate_job_ids=candidate_job_ids,
     )
-    return _trial_readable_with(principal, allowed, shared)
+    return _trial_readable_with(
+        principal, allowed, shared, candidate_job_ids=candidate_job_ids
+    )
 
 
 def grades_own_run(principal: QueryViewer) -> sa.Exists:

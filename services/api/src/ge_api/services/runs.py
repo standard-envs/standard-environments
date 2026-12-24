@@ -31,7 +31,8 @@ extraction is a pure function of a document we already load.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+import functools
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import datetime
@@ -106,6 +107,7 @@ from ge_api.services.reward_rules import (
     reward_rows,
     row_of,
 )
+from ge_api.services.run_group_visibility import BoundViewer
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     family_task_ids,
@@ -114,6 +116,7 @@ from ge_api.services.run_visibility import (
     run_family,
 )
 from ge_api.services.sandbox_stage import sandbox_stage
+from ge_api.services.task_access import QueryViewer
 from ge_api.services.trial_policy import (
     agent_worked_sql,
     authoritative_trial,
@@ -1342,7 +1345,7 @@ def _measured_trial_cost() -> sa.ColumnElement[float | None]:
     )
 
 
-def viewer_trial_clause(principal: Principal | None) -> sa.ColumnElement[bool]:
+def viewer_trial_clause(principal: QueryViewer | None) -> sa.ColumnElement[bool]:
     """The trials a run read shows *principal*; a visitor sees those of public tasks."""
     return trial_visible_to(principal) if principal else public_task_trial_clause()
 
@@ -1402,14 +1405,14 @@ def _trial_summary_read(row: Any) -> RunTrialSummaryRead:
 
 
 def _direct_trial_summary_grant(
-    principal: Principal, job: Any
+    viewer: QueryViewer, job: Any
 ) -> sa.ColumnElement[bool]:
     """Own, public-task, or direct shared-group grant needing no lineage walk."""
     public = public_task_trial_clause()
     plain = sa.and_(
-        sa.or_(Trial.submitted_by == principal.user_id, public),
+        sa.or_(Trial.submitted_by == viewer.user_id, public),
         sa.or_(
-            job.submitted_by == principal.user_id,
+            job.submitted_by == viewer.user_id,
             sa.and_(job.task_id == Trial.task_id, public),
         ),
     )
@@ -1417,11 +1420,103 @@ def _direct_trial_summary_grant(
         sa.select(1)
         .select_from(RunGroupJob)
         .join(RunGroup, RunGroupJob.group_id == RunGroup.group_id)
-        .where(RunGroupJob.job_id == Trial.job_id, shared_group(principal))
+        .where(RunGroupJob.job_id == Trial.job_id, shared_group(viewer))
         .correlate(Trial)
         .exists()
     )
     return sa.or_(plain, direct_group)
+
+
+def _visible_summaries_query(viewer: QueryViewer | None, ids: Any) -> sa.Select[Any]:
+    """The summaries of *ids* an admin or a visitor reads, which need no lineage."""
+    # An alias: the visibility rules below query `job_submissions` themselves.
+    job = sa.orm.aliased(JobSubmission)
+    return (
+        sa.select(*_trial_summary_columns(job))
+        .join(job, job.job_id == Trial.job_id)
+        .where(
+            Trial.trial_id == sa.any_(ids),
+            Trial.job_id.in_(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.kind == HARBOR_RUN_KIND,
+                    job_visible_to(viewer),
+                )
+            ),
+            authoritative_trial(Trial),
+            viewer_trial_clause(viewer),
+        )
+    )
+
+
+def _direct_summaries_query(viewer: QueryViewer, ids: Any) -> sa.Select[Any]:
+    """The summaries of *ids* a direct grant opens, with a NULL row for each trial only
+    the lineage and organization rules can settle."""
+    checked_job = sa.orm.aliased(JobSubmission)
+    checked = (
+        sa.select(
+            Trial.trial_id,
+            _direct_trial_summary_grant(viewer, checked_job).label("permitted"),
+        )
+        .join(checked_job, checked_job.job_id == Trial.job_id)
+        .where(
+            Trial.trial_id == sa.any_(ids),
+            checked_job.kind == HARBOR_RUN_KIND,
+            checked_job.purged_at.is_(None),
+            authoritative_trial(Trial),
+            trial_evidence_allowed(viewer),
+        )
+        .subquery()
+    )
+    job = sa.orm.aliased(JobSubmission)
+    return (
+        sa.select(*_trial_summary_columns(job))
+        .select_from(checked)
+        .outerjoin(
+            Trial,
+            sa.and_(Trial.trial_id == checked.c.trial_id, checked.c.permitted),
+        )
+        .outerjoin(job, job.job_id == Trial.job_id)
+    )
+
+
+def _scoped_summaries_query(viewer: QueryViewer, ids: Any) -> sa.Select[Any]:
+    """The summaries of *ids* every rule opens, lineage and organization included, each
+    set built for the requested trials' jobs alone."""
+    candidate_jobs = (
+        sa.select(Trial.job_id.label("job_id"))
+        .where(Trial.trial_id == sa.any_(ids), Trial.job_id.is_not(None))
+        .distinct()
+        .cte("candidate_summary_jobs")
+    )
+    candidates = sa.select(candidate_jobs.c.job_id)
+    job = sa.orm.aliased(JobSubmission)
+    return (
+        sa.select(*_trial_summary_columns(job))
+        .join(job, job.job_id == Trial.job_id)
+        .where(
+            Trial.trial_id == sa.any_(ids),
+            Trial.job_id.in_(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id.in_(candidates),
+                    JobSubmission.kind == HARBOR_RUN_KIND,
+                    job_visible_to(viewer, candidate_job_ids=candidates),
+                )
+            ),
+            authoritative_trial(Trial),
+            trial_visible_to(viewer, candidate_job_ids=candidates),
+        )
+    )
+
+
+@functools.cache
+def _summaries_statement(
+    build: Callable[[Any, Any], sa.Select[Any]], viewer: BoundViewer | None
+) -> sa.Select[Any]:
+    """*build*'s statement for one kind of viewer, built once: rebuilding it per read
+    left garbage whose collection stopped every request for seconds (STA-1351)."""
+    # Query text with parameters: no reader, id or row is held, so Code rule 13 does
+    # not bar it (as `_shared_grants_statement`).
+    return build(viewer, sa.bindparam("trial_ids", type_=sa.ARRAY(sa.Uuid)))
 
 
 async def read_trial_summaries(
@@ -1432,83 +1527,23 @@ async def read_trial_summaries(
     # run evidence without private cross-module dependencies or a broader refactor.
     if not trial_ids:
         return {}
-    ids = sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid))
-    if principal is None or principal.is_admin:
-        # An alias: the visibility rules below query `job_submissions` themselves.
-        job = sa.orm.aliased(JobSubmission)
-        rows = list(
-            await session.execute(
-                sa.select(*_trial_summary_columns(job))
-                .join(job, job.job_id == Trial.job_id)
-                .where(
-                    Trial.trial_id == sa.any_(ids),
-                    Trial.job_id.in_(
-                        sa.select(JobSubmission.job_id).where(
-                            JobSubmission.kind == HARBOR_RUN_KIND,
-                            job_visible_to(principal),
-                        )
-                    ),
-                    authoritative_trial(Trial),
-                    viewer_trial_clause(principal),
-                )
-            )
-        )
-        return {row.trial_id: _trial_summary_read(row) for row in rows}
-    checked_job = sa.orm.aliased(JobSubmission)
-    checked = (
-        sa.select(
-            Trial.trial_id,
-            _direct_trial_summary_grant(principal, checked_job).label("permitted"),
-        )
-        .join(checked_job, checked_job.job_id == Trial.job_id)
-        .where(
-            Trial.trial_id == sa.any_(ids),
-            checked_job.kind == HARBOR_RUN_KIND,
-            checked_job.purged_at.is_(None),
-            authoritative_trial(Trial),
-            trial_evidence_allowed(principal),
-        )
-        .subquery()
-    )
-    job = sa.orm.aliased(JobSubmission)
-    rows = list(
-        await session.execute(
-            sa.select(*_trial_summary_columns(job))
-            .select_from(checked)
-            .outerjoin(
-                Trial,
-                sa.and_(Trial.trial_id == checked.c.trial_id, checked.c.permitted),
-            )
-            .outerjoin(job, job.job_id == Trial.job_id)
-        )
-    )
-    if any(row.trial_id is None for row in rows):
-        candidate_jobs = (
-            sa.select(Trial.job_id.label("job_id"))
-            .where(Trial.trial_id == sa.any_(ids), Trial.job_id.is_not(None))
-            .distinct()
-            .cte("candidate_summary_jobs")
-        )
-        candidates = sa.select(candidate_jobs.c.job_id)
-        fallback_job = sa.orm.aliased(JobSubmission)
-        rows = list(
-            await session.execute(
-                sa.select(*_trial_summary_columns(fallback_job))
-                .join(fallback_job, fallback_job.job_id == Trial.job_id)
-                .where(
-                    Trial.trial_id == sa.any_(ids),
-                    Trial.job_id.in_(
-                        sa.select(JobSubmission.job_id).where(
-                            JobSubmission.job_id.in_(candidates),
-                            JobSubmission.kind == HARBOR_RUN_KIND,
-                            job_visible_to(principal, candidate_job_ids=candidates),
-                        )
-                    ),
-                    authoritative_trial(Trial),
-                    trial_visible_to(principal, candidate_job_ids=candidates),
-                )
-            )
-        )
+    viewer = None if principal is None else BoundViewer(is_admin=principal.is_admin)
+    values: dict[str, Any] = {"trial_ids": list(trial_ids)}
+    if principal is not None:
+        # Review finding (an admin's statement binds no `viewer_id`) shown invalid: an
+        # owner-only run opens to its submitter alone, so the admin statement binds it.
+        values["viewer_id"] = principal.user_id
+
+    async def read(build: Callable[[Any, Any], sa.Select[Any]]) -> list[Any]:
+        """Run one reused statement with this reader's id and trials."""
+        return list(await session.execute(_summaries_statement(build, viewer), values))
+
+    if viewer is None or viewer.is_admin:
+        rows = await read(_visible_summaries_query)
+    else:
+        rows = await read(_direct_summaries_query)
+        if any(row.trial_id is None for row in rows):
+            rows = await read(_scoped_summaries_query)
     return {row.trial_id: _trial_summary_read(row) for row in rows}
 
 

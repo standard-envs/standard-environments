@@ -1,0 +1,112 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:51:26.312331Z"
+  kind: reread
+  status: pass
+  method: "Read the POST /runs/trial-summaries paragraph against read_trial_summaries, _scoped_summaries_query, shared_job and organization_run; the rest of the note was not re-read."
+  details: "The usage read's fallback builds only the requested jobs' shared and organization runs, and each statement is built once per kind of reader (STA-1351)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:51:29.719375Z"
+  kind: reread
+  status: pass
+  method: "Read the graded-run count paragraph's candidate_job_ids sentence against job_visible_to and shared_job; the rest of the note was not re-read."
+  details: "candidate_job_ids now limits the shared and organization runs as well as the lineage start; calls without it are unchanged (STA-1351)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:52:42.705741Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for shared_job, _shared_job_ids, candidate_job_ids, organization_run, _shared_run_jobs, trial-summaries, read_trial_summaries, job_visible_to and trial_visible_to and found none. The note bodies were not re-read."
+  details: "A keyed access check now builds only the requested jobs' shared and organization runs; who may read a run is unchanged (STA-1351)."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:52:42.705741Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for shared_job, _shared_job_ids, candidate_job_ids, organization_run, _shared_run_jobs, trial-summaries, read_trial_summaries, job_visible_to and trial_visible_to and found none. The note bodies were not re-read."
+  details: "A keyed access check now builds only the requested jobs' shared and organization runs; who may read a run is unchanged (STA-1351)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:52:42.705741Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for shared_job, _shared_job_ids, candidate_job_ids, organization_run, _shared_run_jobs, trial-summaries, read_trial_summaries, job_visible_to and trial_visible_to and found none. The note bodies were not re-read."
+  details: "A keyed access check now builds only the requested jobs' shared and organization runs; who may read a run is unchanged (STA-1351)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:52:42.705741Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for shared_job, _shared_job_ids, candidate_job_ids, organization_run, _shared_run_jobs, trial-summaries, read_trial_summaries, job_visible_to and trial_visible_to and found none. The note bodies were not re-read."
+  details: "A keyed access check now builds only the requested jobs' shared and organization runs; who may read a run is unchanged (STA-1351)."
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:52:42.705741Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for shared_job, _shared_job_ids, candidate_job_ids, organization_run, _shared_run_jobs, trial-summaries, read_trial_summaries, job_visible_to and trial_visible_to and found none. The note bodies were not re-read."
+  details: "A keyed access check now builds only the requested jobs' shared and organization runs; who may read a run is unchanged (STA-1351)."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:52:42.705741Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for shared_job, _shared_job_ids, candidate_job_ids, organization_run, _shared_run_jobs, trial-summaries, read_trial_summaries, job_visible_to and trial_visible_to and found none. The note bodies were not re-read."
+  details: "A keyed access check now builds only the requested jobs' shared and organization runs; who may read a run is unchanged (STA-1351)."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:52:42.705741Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for shared_job, _shared_job_ids, candidate_job_ids, organization_run, _shared_run_jobs, trial-summaries, read_trial_summaries, job_visible_to and trial_visible_to and found none. The note bodies were not re-read."
+  details: "A keyed access check now builds only the requested jobs' shared and organization runs; who may read a run is unchanged (STA-1351)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:52:45.258872Z"
+  kind: reread
+  status: pass
+  method: "Read the paged execution read's visible_trials sentence against task_qa_choices.py, whose candidates are the page's own jobs; the rest of the note was not re-read."
+  details: "Its anchor now also limits the shared and organization runs to the page's jobs; the sentence still holds (STA-1351)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:52:57.360231Z"
+  kind: reread
+  status: pass
+  method: "Read the shared_job candidate_job_ids sentences of the sharing paragraph against _shared_job_ids, shared_job and shared_job_exists; the rest of the note was not re-read."
+  details: "The anchor now limits shared_job's direct shared runs and lineage check too; shared_job_exists is unchanged (STA-1351)."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:53:50.741586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for shared_job, _shared_job_ids, candidate_job_ids, organization_run, _shared_run_jobs, trial-summaries, read_trial_summaries, job_visible_to and trial_visible_to and found none. The note bodies were not re-read."
+  details: "A keyed access check now builds only the requested jobs' shared and organization runs; who may read a run is unchanged (STA-1351)."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T16:53:50.741586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for shared_job, _shared_job_ids, candidate_job_ids, organization_run, _shared_run_jobs, trial-summaries, read_trial_summaries, job_visible_to and trial_visible_to and found none. The note bodies were not re-read."
+  details: "A keyed access check now builds only the requested jobs' shared and organization runs; who may read a run is unchanged (STA-1351)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T17:52:52.560469Z"
+  kind: reread
+  status: pass
+  method: "Read the shared_job_exists sentence against visibility.trial_visible_to_candidates and _trial_readable_with; the rest of the note was not re-read."
+  details: "Names the organization set trial_visible_to_candidates still builds whole (STA-1351 local review)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-23T19:37:48.630951Z"
+  kind: reread
+  status: pass
+  method: "Read the regrades and judging paragraph on visible_grades and its STA-894/STA-949 timing history against analyze_judging.visible_grades; the rest of the note was not re-read."
+  details: "The candidate jobs are one CTE, grade_candidates, which every access rule reads (STA-1351)."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-24T00:29:28.056852Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR; compared its judge-metrics and delivery sections with visible_grades and board_judging in analyze_judging.py. Its agent-metric, hallucination and other source files were not compared with code."
+  details: "visible_grades names its candidate jobs as one CTE; it still requires both the grading job and the grade trial to be visible (STA-1351)."

@@ -420,11 +420,12 @@ async def visible_grades(
         roots: Any = roots_query.subquery("grade_roots")
         candidates: Any = None
     else:
-        # Anchor shared-job lineage to both grading and trial jobs over one roots CTE.
+        # Limit sharing to the grading and trial jobs, one CTE over the one roots CTE:
+        # each access rule reads it, and inlined it was rebuilt for each (STA-1351).
         roots = roots_query.cte("grade_roots")
         cand_grade = aliased(TrialGrade, name="candidate_grade")
         cand_trial = aliased(Trial, name="candidate_grade_trial")
-        candidates = sa.union(
+        candidate_jobs = sa.union(
             sa.select(cand_grade.grading_job_id.label("job_id"))
             .select_from(cand_grade)
             .join(roots, roots.c.root_trial_id == cand_grade.run_trial_id),
@@ -433,7 +434,8 @@ async def visible_grades(
             .join(roots, roots.c.root_trial_id == cand_grade.run_trial_id)
             .join(cand_trial, cand_trial.trial_id == cand_grade.grade_trial_id)
             .where(cand_trial.job_id.is_not(None)),
-        )
+        ).cte("grade_candidates")
+        candidates = sa.select(candidate_jobs.c.job_id)
     # Fence each visibility lookup by grade PK so PG probes only candidate grades,
     # staying immune to generic plans and avoiding full job/trial scans (STA-949).
     visible_trial = (

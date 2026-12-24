@@ -161,6 +161,8 @@ def _job_visible_with(
     principal: QueryViewer | None,
     evidence: sa.ColumnElement[bool],
     shared: sa.ColumnElement[bool],
+    *,
+    candidate_job_ids: CandidateJobIds | None = None,
 ) -> sa.ColumnElement[bool]:
     """Combine job evidence privacy with ownership, org, public tasks and *shared*."""
     if principal is None:
@@ -168,7 +170,9 @@ def _job_visible_with(
         # as `trial_readable_to` does for trials.
         return sa.and_(evidence, sa.or_(shared, _public_task_runs()))
     own = JobSubmission.submitted_by == principal.user_id
-    team = organization_run(principal, JobSubmission.job_id)
+    team = organization_run(
+        principal, JobSubmission.job_id, candidate_job_ids=candidate_job_ids
+    )
     return sa.and_(evidence, sa.or_(own, shared, team, _public_task_runs()))
 
 
@@ -191,7 +195,9 @@ def job_visible_to(
         benchmark_id=benchmark_id,
         candidate_job_ids=candidate_job_ids,
     )
-    return _job_visible_with(principal, evidence, shared)
+    return _job_visible_with(
+        principal, evidence, shared, candidate_job_ids=candidate_job_ids
+    )
 
 
 def run_audience() -> sa.ColumnElement[str]:

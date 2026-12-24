@@ -1803,8 +1803,13 @@ on `public_task_trial_clause()`, or direct `RunGroupJob` membership in a `shared
 If any eligible row yields a null `trial_id` sentinel (unresolved replacement slots, lineage retries,
 organization-only runs, or unauthorized private trials), `read_trial_summaries` discards Stage 1
 and runs one whole-batch fallback anchoring `job_visible_to` and `trial_visible_to` to a
-`candidate_summary_jobs` CTE alongside `authoritative_trial(Trial)` (leaving `organization_run`
-unscoped inside the shared helpers); admin, anonymous, and empty batches remain on the unchanged path.
+`candidate_summary_jobs` CTE alongside `authoritative_trial(Trial)`. Since STA-1351 that anchor limits
+every membership set the fallback builds to the requested trials' jobs: `shared_job`'s direct shared
+runs, the shared runs its lineage walk is checked against, and `organization_run`'s runs. Before, each
+request listed every run the reader could open. An admin or a visitor gets one statement with no lineage,
+and an empty batch sends none.
+Each statement is built once per kind of reader (`_summaries_statement`, `functools.cache`) and every
+call binds its own reader id and trial ids (`viewer_id`, `trial_ids`), so no request rebuilds the SQL.
 Each summary also carries `imported`, the facts its run row carries for an import; it is null
 for a hosted trial.
 Loaded details remain visible during later chunks or errors; collapsing cancels

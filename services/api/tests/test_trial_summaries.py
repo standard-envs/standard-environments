@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from ge_api.services import runs
@@ -22,10 +23,13 @@ ADMIN = Principal(user_id="admin-1", role=Role.ADMIN)
 NOW = datetime(2026, 12, 22, 12, 0, 0, tzinfo=UTC)
 
 
-def _sql(statement: Any) -> str:
-    """Compile *statement* to PostgreSQL SQL text with bound scalars inlined."""
+def _sql(call: Any) -> str:
+    """The PostgreSQL text one `execute` call sent, with its own parameters inlined."""
+    statement, values = call.args
+    known = statement.compile(dialect=postgresql.dialect()).params
+    bound = statement.params({k: v for k, v in values.items() if k in known})
     return str(
-        statement.compile(
+        bound.compile(
             dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
         )
     )
@@ -79,7 +83,7 @@ async def test_admin_and_anonymous_stay_on_original_single_statement(
 
     assert set(out) == {tid}
     assert session.execute.call_count == 1
-    sql = _sql(session.execute.call_args.args[0])
+    sql = _sql(session.execute.call_args)
     assert "LEFT OUTER JOIN trials" not in sql
     assert "candidate_summary_jobs" not in sql
     assert "run_group_jobs" not in sql
@@ -104,7 +108,7 @@ async def test_contributor_fast_path_sql_shape_aliases_and_guards(
 
     assert set(out) == {tid}
     assert session.execute.call_count == 1
-    sql = _sql(session.execute.call_args.args[0])
+    sql = _sql(session.execute.call_args)
     direct_join_pat = (
         r"LEFT OUTER JOIN trials ON trials\.trial_id = (\w+)\.trial_id "
         r"AND \1\.permitted"
@@ -132,7 +136,8 @@ async def test_contributor_fast_path_sql_shape_aliases_and_guards(
     # Real canonical privacy, purge, kind, authority, and task-mismatch guards.
     assert "kind = 'harbor_run'" in sql
     assert "purged_at IS NULL" in sql
-    assert "trials.owner_only IS false" in sql
+    # Twice in the public-task grant, once over every direct grant.
+    assert sql.count("trials.owner_only IS false") == 3
     assert "harbor_job_config ->> 'owner_only'" in sql
     assert "skill_overlay" in sql
     assert "grading_purpose" in sql
@@ -229,8 +234,8 @@ async def test_partial_with_null_discards_first_read_entirely_on_withdrawal() ->
     assert tid_withdrawn not in out
     assert out[tid_org].cost_usd == 1.25
 
-    stage1_sql = _sql(session.execute.call_args_list[0].args[0])
-    stage2_sql = _sql(session.execute.call_args_list[1].args[0])
+    stage1_sql = _sql(session.execute.call_args_list[0])
+    stage2_sql = _sql(session.execute.call_args_list[1])
     direct_join_pat = (
         r"LEFT OUTER JOIN trials ON trials\.trial_id = (\w+)\.trial_id "
         r"AND \1\.permitted"
@@ -242,7 +247,7 @@ async def test_partial_with_null_discards_first_read_entirely_on_withdrawal() ->
     assert "candidate_summary_jobs" in stage2_sql
     assert "WITH RECURSIVE" in stage2_sql
     assert "group_runs" in stage2_sql
-    assert "grading_purpose" in stage2_sql
+    assert "retry_of_trial_id = trials.trial_id" in stage2_sql
     assert "harbor_job_config ->> 'owner_only'" in stage2_sql
     # Both requested IDs stay in the whole-batch fallback (no partial fallback).
     assert str(tid_withdrawn) in stage2_sql or tid_withdrawn.hex in stage2_sql
@@ -262,6 +267,73 @@ async def test_all_unresolved_unauthorized_returns_empty_after_scoped_fallback()
 
     assert out == {}
     assert session.execute.call_count == 2
-    stage2_sql = _sql(session.execute.call_args_list[1].args[0])
+    stage2_sql = _sql(session.execute.call_args_list[1])
     assert "candidate_summary_jobs" in stage2_sql
     assert "grading_purpose" in stage2_sql
+
+
+async def _both_reads(principal: Principal | None, trial_id: UUID) -> list[Any]:
+    """The `execute` calls of one read whose first pass leaves its trial unresolved."""
+    session = AsyncMock()
+    session.execute.return_value = [_summary_row(None)]
+    if principal is None or principal.is_admin:
+        session.execute.return_value = [_summary_row(trial_id)]
+    else:
+        session.execute.side_effect = [[_summary_row(None)], []]
+    await runs.read_trial_summaries(session, [trial_id], principal)
+    return list(session.execute.call_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (CONTRIBUTOR, Principal(user_id="contrib-2", role=Role.LAB)),
+        (ADMIN, Principal(user_id="admin-2", role=Role.ADMIN)),
+        (None, None),
+    ],
+)
+async def test_readers_of_one_kind_send_one_statement_with_their_own_ids(
+    first: Principal | None, second: Principal | None
+) -> None:
+    """No read rebuilds a statement, and none carries another reader's id or trials."""
+    first_trial, second_trial = uuid4(), uuid4()
+    earlier = await _both_reads(first, first_trial)
+    later = await _both_reads(second, second_trial)
+
+    assert len(earlier) == len(later) > 0
+    for before, after in zip(earlier, later, strict=True):
+        assert before.args[0] is after.args[0]
+        sql = _sql(after)
+        assert str(second_trial) in sql
+        assert str(first_trial) not in sql
+        if first is not None and second is not None:
+            assert first.user_id not in sql
+            assert f"'{second.user_id}'" in sql
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", list(Role))
+async def test_reused_summary_statements_are_each_roles_own(role: Role) -> None:
+    """A reused statement is the one built for this reader alone, whatever the role."""
+    viewer, trial_id = Principal(user_id=f"{role}-viewer", role=role), uuid4()
+    ids = sa.literal([trial_id], sa.ARRAY(sa.Uuid))
+    queries: list[Any] = (
+        [runs._visible_summaries_query]
+        if viewer.is_admin
+        else [runs._direct_summaries_query, runs._scoped_summaries_query]
+    )
+    sent = await _both_reads(viewer, trial_id)
+    alone = [SimpleNamespace(args=(query(viewer, ids), {})) for query in queries]
+    assert [_sql(call) for call in sent] == [_sql(call) for call in alone]
+
+
+@pytest.mark.asyncio
+async def test_fallback_reads_only_the_requested_trials_memberships() -> None:
+    """The fallback's shared and organization sets hold the requested jobs alone."""
+    _, fallback = await _both_reads(CONTRIBUTOR, uuid4())
+    sql = " ".join(_sql(fallback).split())
+    limited = "IN (SELECT candidate_summary_jobs.job_id FROM candidate_summary_jobs)"
+    # Two rules (the job's, the trial's), each with a shared and an organization set.
+    assert sql.count(f"run_group_jobs.job_id {limited}") == 4
+    assert sql.count(f"run_group_attempt_executions.job_id {limited}") == 4
