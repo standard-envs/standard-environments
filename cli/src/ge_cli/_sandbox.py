@@ -698,6 +698,8 @@ def _save_secret(
             raise _push.PushRefused(f"{exc}; {_LOST_ANSWER}") from None
         except InvalidResponse as exc:
             raise _push.PushRefused(f"{_shown(exc, value)}; {_LOST_ANSWER}") from None
+        except CreditRefused as exc:
+            raise CreditRefused(_shown(exc, value), exc.status) from None
         except Refused as exc:
             detail = _shown(exc, value)
             if method == "POST" and exc.status == 409:

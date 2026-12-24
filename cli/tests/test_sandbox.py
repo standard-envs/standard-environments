@@ -1227,6 +1227,20 @@ def test_secret_hidden_prompt_and_closed_input(
     assert store.created[-1]["value"] == ""
 
 
+def test_secret_402_exits_3(sandbox_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 402 on the secret write exits 3, and its text never holds the value."""
+    store, _ = _secret(monkeypatch, _preview())
+    store.status["POST"] = (402, f"no credit for {SECRET_VALUE}")
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+        input=SECRET_VALUE + "\n",
+    )
+    assert res.exit_code == 3
+    assert res.stderr.strip().endswith("HTTP 402")
+    assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr
+
+
 def test_secret_server_without_sandboxes(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
