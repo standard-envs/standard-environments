@@ -185,6 +185,21 @@ def test_a_plugins_install_line_reaches_the_vendors_script(
     assert script.isdisjoint(alone["environment"]["extra_allowed_hosts"])
 
 
+def test_a_jobs_own_host_list_opens_no_model_host_in_setup(tmp_path: Path) -> None:
+    """Only a host that an agent's install needs stays open beside its model."""
+    spec = _spec(_roles(_seats()))
+    job = spec.harbor_job_config
+    job["environment"] = {
+        **(job.get("environment") or {}),
+        "extra_allowed_hosts": ["api.anthropic.com", "example.org"],
+    }
+    config = _runner(tmp_path)._render_config(spec)
+    assert "api.anthropic.com" in config["agents"][0]["extra_allowed_hosts"]
+    setup = set(config["environment"]["extra_allowed_hosts"])
+    assert {"example.org", "claude.ai", "chatgpt.com"} <= setup
+    assert "api.anthropic.com" not in setup
+
+
 def test_a_team_of_scripts_can_still_install_its_hub(tmp_path: Path) -> None:
     """The hub is installed in the task whichever agents the team has."""
     config = _runner(tmp_path)._render_config(_spec(_roles({})))
