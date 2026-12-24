@@ -14,7 +14,7 @@ import typer
 
 from ge_cli import COMMAND, _push
 from ge_cli import _workflow_state as state
-from ge_cli._workflow_cli import WORKFLOW_CLIS
+from ge_cli._workflow_cli import WORKFLOW_CLIS, run_end_instruction
 from ge_cli_core.harbor.safe_read import _open_dir_nofollow
 from ge_cli_core.scrubber import scrub
 from ge_cli_core.team import linked_path
@@ -294,6 +294,11 @@ def connect(
             )
             raise typer.Exit(1) from exc
         typer.echo(WORKFLOW_CLIS[name].approval)
+        if WORKFLOW_CLIS[name].format_session_start is None:
+            typer.echo(
+                f"Add this line to AGENTS.md so {name} knows when to end a run: "
+                f"{run_end_instruction(name)}"
+            )
 
 
 @app.command()
@@ -576,8 +581,13 @@ def hook(
         "--capture-pos",
         help="Measure the confined transcript byte position before detaching.",
     ),
+    session_start: bool = typer.Option(
+        False,
+        "--session-start",
+        help="Emit the CLI's run-end instruction JSON before detaching.",
+    ),
 ) -> None:
     """Pass an agent hook payload to the detached uploader."""
     from ge_cli._entry import launch_hook
 
-    launch_hook(cli, wait=wait, capture_pos=capture_pos)
+    launch_hook(cli, wait=wait, capture_pos=capture_pos, session_start=session_start)

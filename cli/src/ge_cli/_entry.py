@@ -269,9 +269,13 @@ def _in_own_terminal(server: str) -> bool:
 
 
 def launch_hook(
-    cli: str | None = None, *, wait: bool = False, capture_pos: bool = False
+    cli: str | None = None,
+    *,
+    wait: bool = False,
+    capture_pos: bool = False,
+    session_start: bool = False,
 ) -> None:
-    """Detach the uploader for *cli* with the original hook input and no output."""
+    """Detach the uploader for *cli*, printing session-start context only when asked."""
     with suppress(Exception):
         # The agent goes on once this hook returns, so only a time taken here is
         # before its next line. One word, as an older worker reads any other as a CLI.
@@ -281,7 +285,18 @@ def launch_hook(
             for name in list(os.environ):
                 if name.startswith("SE_WORKFLOW_"):
                     del os.environ[name]
-        raw = _read_stdin_bytes() if capture_pos and cli in POS_CAPTURE else None
+        reads = session_start or (capture_pos and cli in POS_CAPTURE)
+        raw = _read_stdin_bytes() if reads else None
+        if session_start and raw is not None:
+            uploads = True
+            with suppress(Exception):
+                from ge_cli._workflow_cli import session_start_output
+
+                line, uploads = session_start_output(cli, raw)
+                if line:
+                    print(line, flush=True)
+            if not uploads:
+                return
         pos, generation, reset = (
             _capture_hook(cli, raw)
             if raw is not None and cli is not None
@@ -319,12 +334,16 @@ def main() -> None:
     match sys.argv[1:]:
         case ["workflow", "hook"]:
             return launch_hook()
+        case ["workflow", "hook", "--session-start"]:
+            return launch_hook(session_start=True)
         case ["workflow", "hook", cli] if not cli.startswith("-"):
             return launch_hook(cli)
         case ["workflow", "hook", cli, "--wait"] if not cli.startswith("-"):
             return launch_hook(cli, wait=True)
         case ["workflow", "hook", cli, "--capture-pos"] if not cli.startswith("-"):
             return launch_hook(cli, capture_pos=True)
+        case ["workflow", "hook", cli, "--session-start"] if not cli.startswith("-"):
+            return launch_hook(cli, session_start=True)
     from ge_cli.main import app
 
     app()

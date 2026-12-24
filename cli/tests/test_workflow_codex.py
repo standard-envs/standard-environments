@@ -712,12 +712,17 @@ def test_connect_adds_hooks_after_the_ones_already_there(codex: Codex) -> None:
         "SubagentStart",
         "SubagentStop",
     }
-    command = f"PYTHONUSERBASE={site.USER_BASE} {sys.executable} {HOOK}"
-    assert {hook["command"] for hook in ours.values()} == {command}
+    from ge_cli._workflow_cli import hook_command
+
+    command = hook_command("codex")
+    assert {ev: hook["command"] for ev, hook in ours.items()} == {
+        ev: f"{command} --session-start" if ev == "SessionStart" else command
+        for ev in ours
+    }
     waits = {
         event: hook["timeout"] for event, hook in ours.items() if "timeout" in hook
     }
-    assert waits == {"Interrupt": 3, "SessionEnd": 3}
+    assert waits == {"SessionStart": 5, "Interrupt": 3, "SessionEnd": 3}
     assert path.stat().st_mode & 0o777 == 0o640
     assert not (codex.home / "config.toml").exists()
 

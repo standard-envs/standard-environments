@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "antigravity/sta-1141-run-rule"
+  at: "2026-12-22T17:34:24.181624Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, cli.json, workflow done, and session-start (plus read docs-authoring.md lines 212-228); rest of these three notes not re-read. Flagged only because llms.txt and cli.json gained --session-start sentences."
+- note: "okf/runbooks/main-vm.md"
+  by: "antigravity/sta-1141-run-rule"
+  at: "2026-12-22T17:34:24.181624Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, cli.json, workflow done, and session-start (plus read docs-authoring.md lines 212-228); rest of these three notes not re-read. Flagged only because llms.txt and cli.json gained --session-start sentences."

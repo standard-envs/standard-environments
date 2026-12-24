@@ -393,7 +393,14 @@ Other sessions can still upload and the run can end.
 A run is one piece of work. `se workflow done` ends the run. What the agent
 still writes in that turn is added to it, and subagents already running stay
 with the run that started them. Your next prompt starts a new run, with its own
-steps and token count. If nobody runs `done`, the lead session and its subagents
+steps and token count. In connected projects where sending is on (and not in a
+named run or a sub-agent), the Claude Code, Codex, Antigravity and Pi hooks
+quietly pass this instruction to the agent at session start, so you will not
+see it in the terminal: run `se workflow done --cli <cli>` when the work is
+finished or the user says to stop, not before and not after every answer, and
+do not end a shared `SE_WORKFLOW_RUN` unless asked. Grok ignores passive hook
+output, so `se workflow connect --cli grok` prints one line with the same words
+to add to `AGENTS.md`. If nobody runs `done`, the lead session and its subagents
 share one run that ends with the lead and reopens on resume; after `done`,
 resuming leaves the run closed until your next prompt. After `/clear`, a new
 session starts a new run. A fork (`--fork-session` or `/branch`) is a session of its
@@ -431,7 +438,8 @@ hooks to `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`). Your own hooks sta
 they are and ours go after them. Without `--cli`, `connect` leaves your Codex settings
 alone. If only the hooks cannot be written, `connect` says so and the project stays
 connected. Codex runs a new hook only after you approve it: open Codex in the project
-and, when it asks or under `/hooks`, trust the nine that end in `workflow hook codex`.
+and, when it asks or under `/hooks`, trust the nine that end in `workflow hook codex`
+or `workflow hook codex --session-start`.
 Approving during a session, or resuming an older one, sends earlier turns
 subject to the switches and file cutoff above.
 Codex ties approval to a hook's place in the list, so approve again if you add or remove
@@ -441,8 +449,10 @@ folder that `connect` ran with, and ignore other Python settings. If you move to
 you to approve them again. Anyone who can write to a project can still change a `se`
 installed inside it.
 
-The hooks run at session start, at each prompt, after each tool result and model reply,
-at each stop or interrupt, when a sub-agent starts or stops, and at session end.
+The hooks run at session start (with `--session-start` and a 5-second timeout,
+passing the run-end instruction to lead sessions), at each prompt, after each
+tool result and model reply, at each stop or interrupt, when a sub-agent starts
+or stops, and at session end.
 Finished replies reach the run page about a second later. A reply you stop part-way
 counts as zero tokens, as in Codex's own total. Sub-agents show under the agent that
 started them while they work. A long command shows once it finishes. Going back to an
@@ -468,7 +478,8 @@ under `sessions` in that Codex folder.
 
 #### Antigravity
 
-Run `se workflow connect <workflow-id> --cli antigravity` to add workflow hooks to
+Run `se workflow connect <workflow-id> --cli antigravity` to add workflow hooks
+(`SessionStart`, `PostInvocation`, `PostToolUse` and `Stop`) to
 `~/.gemini/config/hooks.json`, keeping your existing hooks. Trust the project in
 Antigravity, then work in `agy`. The worker reads only the named transcript in the
 Antigravity folder. Token totals include cached input when the log reports it.
@@ -506,8 +517,10 @@ ignores other Python settings. Run connect again after moving installations.
 Anyone who can write to a project can change a package installed inside it. The
 extension runs that hook command detached at session start, after each model or
 tool turn, and at shutdown, so finished replies reach the run page about a second
-later. A long command shows once it finishes. Quitting or `/new` sends the last
-steps and ends the run; resuming or `--continue` reopens it. A fork or clone does not
+later. Before the first prompt of a session (and again after compaction), it calls
+`workflow hook pi --session-start` with a 2-second limit to inject the run-end
+instruction as a hidden message. A long command shows once it finishes. Quitting
+or `/new` sends the last steps and ends the run; resuming or `--continue` reopens it. A fork or clone does not
 resend records copied from the parent before its new session header. If a turn
 crosses a tracing switch, replies and tool results after the switch are skipped
 until your next prompt. The four
@@ -539,7 +552,9 @@ The hooks run at session start, at each prompt, before and after each tool call 
 tool dispatch or MCP failures), at turn stop (including cancelled and failed turns), and
 at session end (in-turn hooks detach at once; `SessionEnd` uses `--wait` with a
 10-second timeout so the final end request finishes before Grok's daemon exits, and
-exit can wait up to 10 seconds when the server does not answer). Grok's transcript
+exit can wait up to 10 seconds when the server does not answer). Grok ignores
+session-start hook output, so `se workflow connect --cli grok` prints a line with the
+run-end instruction to place in `AGENTS.md`. Grok's transcript
 holds prompts, assistant text and tool calls, never tool results, and rewrites the
 active assistant record in place as calls are added. The worker therefore holds the
 trailing assistant record until `Stop` (`end_turn`) or until a later record follows it

@@ -330,26 +330,35 @@ def _payload(
     return event
 
 
-def test_extension_text_registers_three_handlers_and_skips_no_session(
+def test_extension_text_registers_five_handlers_and_skips_no_session(
     pi: Pi, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The installed extension only spawns the detached hook with its envelope."""
+    """The installed extension spawns hooks and asks for the start rule once."""
     from ge_cli._workflow_cli import WORKFLOW_CLIS
 
     row = WORKFLOW_CLIS["pi"]
     assert row.add_hooks is not None
     path, content = row.add_hooks()
     assert path == pi.home / "extensions" / "se-workflow.ts"
-    assert content.count("pi.on(") == 3
-    for event in ("session_start", "turn_end", "session_shutdown"):
+    assert content.count("pi.on(") == 5
+    for event in (
+        "session_start",
+        "session_compact",
+        "before_agent_start",
+        "turn_end",
+        "session_shutdown",
+    ):
         assert f'pi.on("{event}"' in content
     from ge_cli import _workflow_cli
 
     assert json.dumps(_workflow_cli.hook_command("pi")) in content
+    assert "--session-start" in content
+    assert "timeout: 2000" in content
+    assert 'spawn("se"' not in content
     assert "shell: true" in content
     assert "detached: true" in content
     assert "getSessionFile()" in content
-    assert "if (!file) return;" in content
+    assert "if (!file) return undefined;" in content
     assert "session_file: file" in content
     assert "session_id: ctx.sessionManager.getSessionId()" in content
     assert "reason?: string" in content

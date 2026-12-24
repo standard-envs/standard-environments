@@ -1,0 +1,35 @@
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1141-run-rule"
+  at: "2026-12-22T16:33:57.923320Z"
+  kind: reread
+  status: pass
+  method: "Re-read trace-data.md lines 795-820, adr-0079 lines 158-180, _entry.py lines 41-115, and _workflow_cli.py lines 120-185 in the same command; checked run_end_instruction, session_start_output, session_start_uploads=False for Pi, and Grok AGENTS.md note."
+  details: "Documented --session-start run-end instruction delivery across Claude Code (live-traces), Codex, Antigravity, Pi, and Grok."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1141-run-rule"
+  at: "2026-12-22T16:33:57.923320Z"
+  kind: reread
+  status: pass
+  method: "Re-read trace-data.md lines 795-820, adr-0079 lines 158-180, _entry.py lines 41-115, and _workflow_cli.py lines 120-185 in the same command; checked run_end_instruction, session_start_output, session_start_uploads=False for Pi, and Grok AGENTS.md note."
+  details: "Documented --session-start run-end instruction delivery across Claude Code (live-traces), Codex, Antigravity, Pi, and Grok."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1141-run-rule"
+  at: "2026-12-22T20:56:31.004675Z"
+  kind: reread
+  status: pass
+  method: "Read lines 132-145 against cli.json workflow paragraphs at lines 50-54, session_start_output and connect. Did not reread unrelated guide sections."
+  details: "The CLI guide describes the session-start instruction and Grok connect output for AGENTS.md."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1141-run-rule"
+  at: "2026-12-22T21:12:44.016322Z"
+  kind: reread
+  status: pass
+  method: "Read ADR lines 160-173 and trace-data lines 855-862 against run_end_instruction, session_start_output and connect. Did not reread other sections."
+  details: "The instruction now names the receiving CLI in se workflow done --cli, including the Grok AGENTS.md line."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1141-run-rule"
+  at: "2026-12-22T21:12:44.016322Z"
+  kind: reread
+  status: pass
+  method: "Read ADR lines 160-173 and trace-data lines 855-862 against run_end_instruction, session_start_output and connect. Did not reread other sections."
+  details: "The instruction now names the receiving CLI in se workflow done --cli, including the Grok AGENTS.md line."
