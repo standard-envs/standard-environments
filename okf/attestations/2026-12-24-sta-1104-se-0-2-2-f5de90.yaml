@@ -1,0 +1,70 @@
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-1104-se-0-2-2"
+  at: "2026-12-24T01:55:32.606895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.1 to 0.2.2. Not re-read. Searched the nine notes for standardenvs, 0.2.1 and 0.2.2: three hits, none states the source version of these two packages (harbor-fork-pin-history.md line 389 is Reward Kit 0.2.1; dependabot-2026-12-22.md line 162 is the published 0.4.7 to 0.4.8 manifest difference, history; local-workos-setup.md line 61 is the domain dev.standardenvs.com). Other lines not read."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/sta-1104-se-0-2-2"
+  at: "2026-12-24T01:55:32.606895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.1 to 0.2.2. Not re-read. Searched the nine notes for standardenvs, 0.2.1 and 0.2.2: three hits, none states the source version of these two packages (harbor-fork-pin-history.md line 389 is Reward Kit 0.2.1; dependabot-2026-12-22.md line 162 is the published 0.4.7 to 0.4.8 manifest difference, history; local-workos-setup.md line 61 is the domain dev.standardenvs.com). Other lines not read."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-1104-se-0-2-2"
+  at: "2026-12-24T01:55:32.606895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.1 to 0.2.2. Not re-read. Searched the nine notes for standardenvs, 0.2.1 and 0.2.2: three hits, none states the source version of these two packages (harbor-fork-pin-history.md line 389 is Reward Kit 0.2.1; dependabot-2026-12-22.md line 162 is the published 0.4.7 to 0.4.8 manifest difference, history; local-workos-setup.md line 61 is the domain dev.standardenvs.com). Other lines not read."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sta-1104-se-0-2-2"
+  at: "2026-12-24T01:55:32.606895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.1 to 0.2.2. Not re-read. Searched the nine notes for standardenvs, 0.2.1 and 0.2.2: three hits, none states the source version of these two packages (harbor-fork-pin-history.md line 389 is Reward Kit 0.2.1; dependabot-2026-12-22.md line 162 is the published 0.4.7 to 0.4.8 manifest difference, history; local-workos-setup.md line 61 is the domain dev.standardenvs.com). Other lines not read."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/sta-1104-se-0-2-2"
+  at: "2026-12-24T01:55:32.606895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.1 to 0.2.2. Not re-read. Searched the nine notes for standardenvs, 0.2.1 and 0.2.2: three hits, none states the source version of these two packages (harbor-fork-pin-history.md line 389 is Reward Kit 0.2.1; dependabot-2026-12-22.md line 162 is the published 0.4.7 to 0.4.8 manifest difference, history; local-workos-setup.md line 61 is the domain dev.standardenvs.com). Other lines not read."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/sta-1104-se-0-2-2"
+  at: "2026-12-24T01:55:32.606895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.1 to 0.2.2. Not re-read. Searched the nine notes for standardenvs, 0.2.1 and 0.2.2: three hits, none states the source version of these two packages (harbor-fork-pin-history.md line 389 is Reward Kit 0.2.1; dependabot-2026-12-22.md line 162 is the published 0.4.7 to 0.4.8 manifest difference, history; local-workos-setup.md line 61 is the domain dev.standardenvs.com). Other lines not read."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/sta-1104-se-0-2-2"
+  at: "2026-12-24T01:55:32.606895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.1 to 0.2.2. Not re-read. Searched the nine notes for standardenvs, 0.2.1 and 0.2.2: three hits, none states the source version of these two packages (harbor-fork-pin-history.md line 389 is Reward Kit 0.2.1; dependabot-2026-12-22.md line 162 is the published 0.4.7 to 0.4.8 manifest difference, history; local-workos-setup.md line 61 is the domain dev.standardenvs.com). Other lines not read."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-1104-se-0-2-2"
+  at: "2026-12-24T01:55:32.606895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.1 to 0.2.2. Not re-read. Searched the nine notes for standardenvs, 0.2.1 and 0.2.2: three hits, none states the source version of these two packages (harbor-fork-pin-history.md line 389 is Reward Kit 0.2.1; dependabot-2026-12-22.md line 162 is the published 0.4.7 to 0.4.8 manifest difference, history; local-workos-setup.md line 61 is the domain dev.standardenvs.com). Other lines not read."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-1104-se-0-2-2"
+  at: "2026-12-24T01:55:32.606895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.1 to 0.2.2. Not re-read. Searched the nine notes for standardenvs, 0.2.1 and 0.2.2: three hits, none states the source version of these two packages (harbor-fork-pin-history.md line 389 is Reward Kit 0.2.1; dependabot-2026-12-22.md line 162 is the published 0.4.7 to 0.4.8 manifest difference, history; local-workos-setup.md line 61 is the domain dev.standardenvs.com). Other lines not read."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1104-se-0-2-2"
+  at: "2026-12-24T01:57:00.174670Z"
+  kind: reread
+  status: pass
+  method: "Read lines 96-102 against the code at this head: cli/pyproject.toml lines 3 and 24, packages/ge-cli-core/pyproject.toml line 3, cli/src/ge_cli/__init__.py line 3 and the two uv.lock version lines read 0.2.2 (pin 0.2.2); README.md line 26, cli.astro lines 20 and 22 and docs_seed/cli.json lines 10 and 12 still name 0.2.1. The dates and smoke-check results in the 2026-12-22 and 0.2.1 sentences are history and were not re-checked. Lines 1-95 and 103 onward were not checked against code."
+  details: "Added one dated sentence: both distributions 0.2.2 in source, the CLI pins standardenvs-core==0.2.2, install commands stay on 0.2.1 until 0.2.2 is on PyPI and the smoke check passes."
