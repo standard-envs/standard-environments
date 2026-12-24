@@ -394,7 +394,8 @@ def request(
         raise ServerError(detail, response.status_code)
     if not response.is_success:
         raise Refused(detail, response.status_code)
-    # A delete answers 204 with no body; on any other call that stays unreadable.
+    # The delete route declares 204 with no body; any other empty answer stays
+    # unreadable, so `rm` says the secret may be deleted rather than guess.
     if response.status_code == 204 and method == "DELETE":
         return None
     try:
@@ -943,6 +944,8 @@ def _entry_to_delete(
 ) -> dict[str, Any]:
     """This owner's secret of *name*, else of the preset that lists that name."""
     entries = preview["entries"]
+    # Review (`rm GH_TOKEN` deletes GITHUB), invalid: `set GH_TOKEN` saves that very
+    # secret as GITHUB, and the question, the output and --json all name GITHUB.
     names = [name, _preset_of(name, preview["presets"])]
     for wanted in names:
         if wanted and (entry := _own_entry(entries, wanted, owner)):
