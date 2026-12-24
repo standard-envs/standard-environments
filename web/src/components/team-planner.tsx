@@ -9,6 +9,7 @@ import type { CredentialProvider, RunTargetSelection } from "@/contracts";
 import { useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
 import { seatEffortLabel } from "@/lib/effort-label";
+import { EFFORT_OPTION, unsetOptionWords } from "@/lib/launch-options";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick, type SeatKey } from "@/data/team-plans-client";
@@ -208,10 +209,11 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
                   const seatKey = pick?.credentialId
                     ? credentials?.find((item) => item.id === pick.credentialId)
                     : plan.seat_keys?.[member.name];
+                  const line = seatLine(refusals, pick, plan.seat_keys?.[member.name]?.refusal);
                   return <div key={member.name} className="contents">
                     <dt>{member.name}</dt><dd className="text-muted">
-                      {description(member, pick)}{seatKey?.label && ` · ${keyName(seatKey)}`}
-                      <SeatRefusal refusals={refusals} pick={pick} reason={plan.seat_keys?.[member.name]?.refusal} />
+                      {description(member, pick, line.asksLevel)}{seatKey?.label && ` · ${keyName(seatKey)}`}
+                      <SeatRefusal text={line.text} />
                     </dd>
                   </div>;
                 })}
@@ -238,12 +240,12 @@ function focusReview(node: HTMLElement | null) {
 }
 
 /** Display the actual selection or the member's task-defined command arguments. */
-function description(member: Seat, pick?: SeatPick) {
+function description(member: Seat, pick?: SeatPick, asksLevel?: boolean) {
   if (member.cli === "script") return "Fixed script";
   const [cli, model, effort] = pick && "harness" in pick
     ? [pick.harness, pick.providerModelId, pick.options?.reasoning_effort?.toString()]
     : [member.cli, member.model, member.reasoning];
-  return [cli, model, seatEffortLabel(member.cli, effort)].filter(Boolean).join(" · ");
+  return [cli, model, asksLevel ? null : seatEffortLabel(member.cli, effort)].filter(Boolean).join(" · ");
 }
 
 /** A saved key as a seat's line names it. */
@@ -283,9 +285,15 @@ function SeatRefusalRead({ user, picks, onRead }: {
   return null;
 }
 
-/** The launch's reason for refusing this seat, else Run setup's refusal of its pick. */
-function SeatRefusal({ refusals, pick, reason }: { refusals: Refusals; pick?: SeatPick; reason?: string | null }) {
-  const text = reason ?? (pick && refusals[JSON.stringify(pick)]);
+/** The seat's line is the launch's reason for refusing it, else Run setup's refusal of its pick.
+ *  A pick Run setup asks for a level has no default effort to name. */
+function seatLine(refusals: Refusals, pick?: SeatPick, reason?: string | null) {
+  const own = reason == null && pick ? refusals[JSON.stringify(pick)] : undefined;
+  return { text: reason ?? own, asksLevel: own?.includes(unsetOptionWords(EFFORT_OPTION)) ?? false };
+}
+
+/** A seat's line, or nothing when it has none. */
+function SeatRefusal({ text }: { text?: string | null }) {
   return text ? <span className="mt-1 block break-words text-warn">{text}</span> : null;
 }
 
@@ -324,6 +332,7 @@ function Editor({ user, members, value, change, refusals, keys }: {
           const refusalId = `${labelId}-refusal`;
           const unavailable = pick?.credentialId && !credential?.usable;
           const chosen = pick?.credentialId ? undefined : keys?.[member.name];
+          const line = seatLine(refusals, pick, chosen?.refusal);
           return <button type="button" key={member.name} disabled={fixed}
             className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-3 text-left enabled:cursor-pointer enabled:hover:bg-elev aria-pressed:bg-accent-dim"
             aria-label={fixed ? member.name : `Configure ${member.name}`}
@@ -333,8 +342,8 @@ function Editor({ user, members, value, change, refusals, keys }: {
             <span className="min-w-0 flex-1 break-words">
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
-              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick)}</span>
-              <span id={refusalId}><SeatRefusal refusals={refusals} pick={pick} reason={chosen?.refusal} /></span>
+              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick, line.asksLevel)}</span>
+              <span id={refusalId}><SeatRefusal text={line.text} /></span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
               <span className={caption}>Credential</span>

@@ -1,0 +1,21 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-effort-label-tiered"
+  at: "2026-12-24T06:16:44.211276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because one docs_seed guide sentence changed. Searched the note for team, effort, planner and lineup and read the matching lines' first 300 characters; none states the team editor's default effort text. The rest was not read."
+  details: "TEAM-EFFORT-LABEL-TIERED: custom-benchmarks-team-counts gains one clause on default effort; no section, loader or test the note describes changed"
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "claude/team-effort-label-tiered"
+  at: "2026-12-24T06:16:47.006084Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/lib/launch-options.ts changed. Read both notes whole and the file's diff. The other sources either note lists were not read."
+  details: "TEAM-EFFORT-LABEL-TIERED: the missing-option refusal's words moved into unsetOptionWords, same text and same conditions; neither note states them"
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/team-effort-label-tiered"
+  at: "2026-12-24T06:16:47.006084Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/lib/launch-options.ts changed. Read both notes whole and the file's diff. The other sources either note lists were not read."
+  details: "TEAM-EFFORT-LABEL-TIERED: the missing-option refusal's words moved into unsetOptionWords, same text and same conditions; neither note states them"

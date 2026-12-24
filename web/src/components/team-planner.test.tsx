@@ -62,6 +62,8 @@ vi.mock("./agent-selector", () => ({
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/other", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick listed</button>
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key }])}>Pick native</button>
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", options: { reasoning_effort: "medium" } }])}>Pick unkeyed</button>
+    <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm" }])}>Pick unlevelled</button>
+    <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model" }])}>Pick unlevelled unkeyed</button>
   </>,
 }));
 
@@ -499,6 +501,63 @@ it("says a member with no level runs at the default effort, in the editor and th
   expect(screen.getByLabelText("fixed")).not.toHaveTextContent("default effort");
   fireEvent.click(screen.getByText("Preview trials"));
   expect(await screen.findByRole("region", { name: "Trial preview" })).toHaveTextContent("cli-one · one · default effort");
+});
+
+const needsLevel = "vendor/model needs a reasoning effort; pick one of its tiers.";
+/** Seats whose task names no level, so each reads default effort until a line asks it for one. */
+const unlevelled = members.slice(0, 2).map((seat) => ({ ...seat, reasoning: null }));
+
+/** `keyed` with a model that lists levels, on a harness that must be told one. */
+function tiered(): AgentRosterEntry {
+  const row = keyed(["vendor/model"]);
+  const [route] = row.modelRoutes!;
+  const models = [{ ...model("vendor/model"), efforts: ["high", "low"] }];
+  return {
+    ...row,
+    launchOptions: [{ name: "reasoning_effort", kind: "enum", choices: ["high", "low"], source: "cli_flag", required: true, gatewayProviders: ["openrouter"] }],
+    modelCatalog: { ...row.modelCatalog, models },
+    modelRoutes: [{ ...route, catalog: { ...route.catalog, models } }],
+  };
+}
+
+it("names no default effort for a pick Run setup asks a level of, in the editor and the preview", async () => {
+  picker.rows = new Map([["other", tiered()]]);
+  setup([task], undefined, undefined, unlevelled);
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick unlevelled"));
+  const lead = screen.getByLabelText("Configure lead");
+  expect(lead).toHaveTextContent(needsLevel);
+  expect(lead).toHaveTextContent("other · vendor/model");
+  expect(lead).not.toHaveTextContent("default effort");
+  expect(screen.getByText(/^Task default · /)).toHaveTextContent("cli-one · one · default effort");
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent("cli-one · two · default effort");
+  fireEvent.click(screen.getByText("Preview trials"));
+  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  expect(within(preview).getByText(needsLevel).closest("dd")).not.toHaveTextContent("default effort");
+  expect(preview).toHaveTextContent("cli-one · two · default effort");
+});
+
+it("keeps default effort on a pick refused for another reason", async () => {
+  picker.rows = new Map([["other", keyed(["vendor/other"])]]);
+  setup([task], undefined, undefined, unlevelled);
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick unlevelled"));
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent(lacks);
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("other · vendor/model · default effort");
+});
+
+it("keeps default effort where the launch's reason takes the line from Run setup's", async () => {
+  picker.rows = new Map([["other", tiered()]]);
+  const refusal = "a model seat needs a saved credential, and none was picked or could be chosen for it";
+  setup([task], undefined, undefined, unlevelled, { lead: { refusal } });
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick unlevelled unkeyed"));
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent(needsLevel);
+  fireEvent.click(screen.getByText("Preview trials"));
+  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  expect(within(preview).getByText(refusal).closest("dd")).toHaveTextContent("other · vendor/model · default effort");
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("other · vendor/model · default effort");
+  expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent(needsLevel);
 });
 
 it("names the replacement credential when closed and removes it on reset", async () => {

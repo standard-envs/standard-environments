@@ -186,6 +186,11 @@ export function pickedCatalogModel(
   return own ?? find(agent.gatewayModels?.models);
 }
 
+/** A refusal's words for an unset required option; the team planner matches them to spot a missing level. */
+export function unsetOptionWords(name: string): string {
+  return `needs a ${name.replaceAll("_", " ")}`;
+}
+
 /** The launch-time refusal for a target's options, mirroring the server's rules;
  *  `alone` says the target is the whole order, since options fit one target only. */
 export function launchOptionRefusal(
@@ -209,7 +214,7 @@ export function launchOptionRefusal(
   );
   if (missing) {
     const id = gatewayRouted && target.credentialId ? target.providerModelId : model?.providerModelId;
-    const needs = `${id ?? target.providerModelId ?? agent.name} needs a ${missing.name.replaceAll("_", " ")}`;
+    const needs = `${id ?? target.providerModelId ?? agent.name} ${unsetOptionWords(missing.name)}`;
     // A direct OpenRouter target cannot carry a tier-bound level (`_direct_target_without_effort`).
     if (!gatewayRouted && missing.catalogField === "efforts" && agent.credentialProvider === "openrouter") {
       return `${needs}; a direct OpenRouter target cannot carry one, so launch it through the gateway${alone ? "" : ", one target per launch"}.`;
