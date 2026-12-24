@@ -1548,7 +1548,12 @@ async def _decide(
 ) -> None:
     """Read what a family's rows ask of runs and boards, writing nothing; a run the
     re-read just found stays going."""
-    from ge_api.services.run_ends import run_families, run_jobs, runs_ended
+    from ge_api.services.run_ends import (
+        run_families,
+        run_jobs,
+        runs_ended,
+        settled_runs,
+    )
 
     rows, (org, name) = plan.rows, (plan.rows[0].task_org, plan.rows[0].task_name)
     # A removal or any family-wide row marks the family's boards, an insert's too: it
@@ -1559,6 +1564,10 @@ async def _decide(
     # the run for the other families it touched.
     with _lap(laps, "run_lock"):
         plan.closed, plan.going = await runs_ended(session, plan.jobs, planned)
+        # A metric re-read changes no job's status, so it ends no run by itself.
+        acted = {row.job_id for row in rows if row.job_id and not row.drain_only}
+        if plan.closed and acted < plan.jobs:
+            plan.closed &= await settled_runs(session, acted)
     plan.holds = plan.marks_family or await _holds_a_trial(session, rows)
     # A run still going (a paused one is not, `_unsettled`) asks for nothing: its score
     # mark is held, and its end asks once.

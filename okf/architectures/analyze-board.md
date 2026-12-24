@@ -2364,6 +2364,9 @@ board's score mark and asks for nothing; the run's last job marks every board th
 that may count it (`run_jobs`, `run_families`) and asks those owners with `run_finished`, which
 ends the rebuild's gap, so a 258-job run asks once at the end. When one commit holds jobs of
 several runs, one run with nothing left is enough, and a run still going holds only itself. A
+metric re-read (`METRIC_REREAD`) changes no job's status, so only a run with a job whose row is not
+one can end (`_decide`, 2026-12-24). A re-read of a finished run marks its own family's boards and
+asks within the gap; before, it marked every board the run touched and skipped the gap. A
 run's last job may hold no trial (79 of 356 production runs on 2026-11-01); its end still marks
 the boards that count the run's other jobs. Two last jobs can commit
 together, and each would read the other as running, so `runs_ended` takes a transaction advisory lock

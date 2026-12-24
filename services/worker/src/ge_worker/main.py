@@ -1042,6 +1042,11 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                 start_pass(
                     "unsourced listing asks", _ask_unsourced_listings, sessionmaker
                 )
+                for name, callback in control.startup:
+                    start_pass(name, callback)
+            if "finish" in queues:
+                # Both parse whole traces and can fill a core for hours (2026-12-24), so
+                # they start where no workflow waits for the Python lock.
                 for label, refresh in (
                     ("trace metrics refresh", refresh_stale_metrics),
                     (
@@ -1057,8 +1062,6 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                         lane_output_storage=service._lane_output_storage,
                         original_storage=evidence,
                     )
-                for name, callback in control.startup:
-                    start_pass(name, callback)
 
             # Review finding shown invalid (2026-11-27): a sweep that takes a dataset's
             # mark before this pass commits leaves nothing stale. Each moved trial's

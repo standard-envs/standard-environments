@@ -3644,7 +3644,7 @@ extractor also opens the CLI's session files under each step's `agent/` for the 
 (`agent_files`, `session_ttft.py`), and stores only the percentiles and call counts. The worker
 populates them for each finished harbor-run trial at the end of `finish`, the job
 workflow's last step, reading the trial's trajectory from its shipped output as the API does
-(`save_trial_metrics`). At startup `refresh_stale_metrics` re-reads saved projections
+(`save_trial_metrics`). When the worker serving `finish` starts, `refresh_stale_metrics` re-reads saved projections
 whose source revision or `EXTRACTOR_VERSION` changed, or that lack `skill_reads` (STA-1515). `ge-ingest trace-metrics-backfill`
 can run the same refresh by hand. When an empty local read confirms the job's output
 path is absent and no stored tree is named, the shared metrics reader can mark a stale

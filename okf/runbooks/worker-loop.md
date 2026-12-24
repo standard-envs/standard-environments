@@ -464,7 +464,7 @@ It serves the task queues in `GE_WORKER_SERVES` (default all six: `ge-runs.<depl
 `ge-repo-imports.<deployment>`, `ge-scores.<deployment>`, `ge-finish.<deployment>`; the hosted VM's
 `worker` serves `["shared","control","imports"]`, so it makes no marker and no work dir, its
 `score-worker` serves `["scores"]` and builds no runner services, and its `finish-worker` serves
-`["finish"]`, which runs only `job_terminalize`). Each scope is its own Temporal worker with its own activity slots: repository imports run
+`["finish"]`, which runs only `job_terminalize`, and at its start the two re-read passes below). Each scope is its own Temporal worker with its own activity slots: repository imports run
 on the `imports` worker, capped at `GE_WORKER_MAX_CONCURRENT_IMPORTS` (default 100, raised as imports grow),
 so they never take the control worker's slots (TM-29). Settings refuse an import queue that equals the run, control, host or dataset queue, before and after the deployment suffix. The control worker still registers the import
 workflow, so an import started there before the split finishes. All of it runs on `GE_TEMPORAL__ENDPOINT` and
@@ -1916,7 +1916,8 @@ the oldest waiting row that is not a metric re-read, whenever it was queued, els
 the oldest re-read queued before the pass began. It takes all of that family's rows. A re-read
 (`METRIC_REREAD`) is a `drain_only` row that names a job: a trace re-read, which
 `project_pending` marks as its commit leaves it to the drain, or first-token times, which the
-gateway's call records and `queue_missing_ttft` queue. An access trigger's `drain_only` rows
+gateway's call records and `queue_missing_ttft` queue. Since 2026-12-24 a re-read ends no run by
+itself ([analyze-board](../architectures/analyze-board.md#run-ends)). An access trigger's `drain_only` rows
 name no job, so they count as people's changes. A row still queued after its family's turn
 (it failed, or a writer held it) is not taken again in that pass, and nothing of that outlives the
 pass. A pass cut off at its 30 minutes restarts with whoever has waited longest. Until 2026-12-24
@@ -2021,7 +2022,7 @@ ran re-queues its family. A trace counts only while its `source_revision` and
 record has no row, never a 0. `score-projection-check` compares these rows too, and
 prints `unknown_tool harness=… name=… trials=N` for every tool name in a stored trace that
 `TOOL_CLASSES` (`trace_tool_metrics.py`) has no row for. Such a tool counts as `other`;
-the listing is a data gap and does not change the exit code. The control worker also
+the listing is a data gap and does not change the exit code. The worker that serves `finish` also
 runs one `refresh_stale_metrics` pass (`trace_metrics_refresh.py`) per start, re-reading every saved trace that is
 stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace that never saved is
 left to cold reads and the backfill CLI) through the same saver `trace-metrics-backfill`
@@ -2042,7 +2043,7 @@ for the next start. This includes unreadable sources, partial traces (counted as
 `trace metrics refresh unsaved trial=… run=… tree=…` for each one, where `tree` is the tree
 it read: `stored` (a tree read from storage: the run's shipped phase tree, or a CLI import's
 snapshot in the default store), `local` (this host's tree, read when no stored tree was
-opened, whether or not the directory exists) or `none` (no tree was found). It also runs one
+opened, whether or not the directory exists) or `none` (no tree was found). The same worker also runs one
 `refresh_stale_records` pass per start, finishing trial record copies left unfinished and
 redoing those a regrade, a new `RECORD_VERSION` or `SCRUB_VERSION`, or a historical `refused`
 mark (STA-115, 2026-12-01) moved past (`stored_only`;
@@ -2051,7 +2052,10 @@ Since 2026-12-01 (STA-115), missing or revoked credentials no longer mark rows `
 only a genuine vault or database outage leaves a copy under `unavailable` for retry on the
 next start (`okf/architectures/run-submission.md`).
 A deploy that bumps either version re-copies every recorded trial on the next start, and
-readers use the files until each copy is done. It also runs one `ask_unsourced_listings`
+readers use the files until each copy is done. Until 2026-12-24 both passes ran in the control
+worker. They parse whole traces under the Python lock, so they start where no workflow waits for
+it. `job_terminalize` shares that process, so a job's end can take longer while a re-read runs.
+The control worker runs one `ask_unsourced_listings`
 pass per start, asking a pass of each public listing missing a part's digest or stored
 under an older shape (`okf/datasets/custom-benchmarks.md`); it runs here rather than in the
 score queue's `project_queued`, since a release stops the old control worker before
@@ -2144,8 +2148,8 @@ to drop. Each one's source is a data row, so the next harness is a row:
   Qwen's `thoughts_tokens` and mini-swe-agent's `prompt_tokens_details.cache_write_tokens`
   and `completion_tokens_details.reasoning_tokens`). Before `EXTRACTOR_VERSION` 8
   (2026-11-20) the extractor did not read that last path, so a mini-swe-agent trace without
-  its sealed total stored no reasoning count and no per-turn counts. The first control-worker
-  start after the deploy re-reads each stored trace once in its `refresh_stale_metrics` pass.
+  its sealed total stored no reasoning count and no per-turn counts. The first
+  `refresh_stale_metrics` pass after the deploy re-reads each stored trace once.
   Reading that path bumped the version, while the usage fold below kept 7, because the
   stored count was None, a wrong value, and the principal named missing thinking tokens as
   a defect. The bump
@@ -2286,6 +2290,8 @@ This note does not say the alert's lines are gone: the effect on production is j
 A library or settings module a workflow's package imports at module level, such as `ge_worker/__init__.py`'s chain, is added to that list.
 
 The `TMPRL1101` lines of 2026-11-07 to 2026-11-14 came from replays rather than imports: 414 in 7 days, every workflow type, and 412 of them with no workflow frame on the stack, meaning the run was not executing when its 2 s ran out. The worker process sat near one full core in those minutes. Each release restarts the worker and empties its workflow cache (189 starts in those 7 days), and the waiting jobs are woken within minutes of a start, so every queued `JobWorkflow` replayed its whole history at once on one interpreter: on a laptop, a cold replay of that 1,053-event production history took 0.26 s, and 50 of them took 10.5 s. Workflow tasks then outlived their 10 s timeout and were redone. `JobWorkflow` now continues as new when a wait ends ([temporal-orchestration](../architectures/temporal-orchestration.md)), so a replay covers one wait. `test_job_workflow_continue_decisions.py` checks wait patch decisions and the continued input with mocks, and replays `tests/data/job_workflow_continue_after_wait_history.json`. The removed regression suite also checked history length after wakes and an upgrade across an open run; those behaviors are not covered by the replacement. On 2026-11-20 the same logger failed on three runs at about 1,350 to 4,200 events, so the Analyze rebuild run now hands over past 1,000 events (`HISTORY_BOUND`) and the reconcile loop runs 40 iterations per run (about 560 events) instead of 180; the root cause is not proven, and the alert may still fire on a cold-worker replay.
+
+The `TMPRL1101` lines of 2026-12-24 came with the start-up trace re-read, which then ran in the main worker beside the workflows. The release live at 02:03 UTC stopped each save from projecting scores in its own commit, the wait that had held the pass back. The process's median CPU went from 51% of a core (22:00 to 02:00 UTC) to 106%; at 02:20 UTC it was 116% with no dataset rebuild running. By 07:35 UTC the logs held 263 such lines, none with a workflow frame, against at most 50 on any day from 15 to 23 December. The two re-read passes now start in the worker that serves `finish`, which runs no workflow. Whether the lines stop is read from production's logs after the release, not from the tests.
 
 The `child exception was never retrieved` ERROR line from `temporalio.worker._workflow_instance` (about 100 lines from 2026-11-08 to 2026-11-15) came from `ReconcileWorkflow` dropping each housekeeping child's handle, so a failed child's result was never read. Each handle now gets a done callback that reads its exception and logs a failure delivered while the parent run is open at WARNING, without another asyncio task. It ignores both asyncio task cancellation and Temporal child cancellation (`ChildWorkflowError` caused by `CancelledError`), so an expected cancellation logs no failure warning. An abandoned child that fails after the parent continues as new does not deliver that failure to the closed run or carry into the new one ([Temporal child workflows](https://docs.temporal.io/child-workflows)), so the old parent logs no warning for it. The local-server regression in `test_reconcile_workflow.py` checks that boundary and that fast rows continue; it characterizes existing Temporal behavior and passes without the callback too. This does not claim the alert's other lines are gone; their effect on production is judged from the alert and worker logs after the change ships.
 
