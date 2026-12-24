@@ -12,3 +12,10 @@
   status: pass
   method: "Read the added sentence against the new read-a-trial-traces-unread-p block in docs_seed/read-a-trial.json. The rest of the note was not read."
   details: "Records the trial guide's new paragraph about a file list that cannot be read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1557-traces-read"
+  at: "2026-12-24T17:08:47.917743Z"
+  kind: reread
+  status: pass
+  method: "After the guide sentence about a kept list was added, re-read lines 438-440 against the read-a-trial-traces-unread-p block in docs_seed/read-a-trial.json. The rest of the note was not read."
+  details: "The guide paragraph also says a list already shown stays when a later read fails."

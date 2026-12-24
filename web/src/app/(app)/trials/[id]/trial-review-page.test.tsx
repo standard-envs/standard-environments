@@ -491,8 +491,12 @@ it.each([["fail", 500], [403, 403]] as const)("shows the error and Retry, not an
   const failure = await screen.findByText(`Failed to load traces: Trial traces request failed with HTTP ${status}`);
   expect(screen.queryByText(NO_FILES)).toBeNull();
 
-  stubTraces(["agent/trajectory.json"]);
+  let answer: (response: Response) => void = () => {};
+  vi.mocked(fetch).mockImplementation(() => new Promise<Response>((resolve) => { answer = resolve; }));
   await userEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  // The retry shows itself: with nothing read, the section goes back to loading.
+  expect(screen.getByText("loading traces…")).toBeInTheDocument();
+  await act(async () => answer(Response.json([{ name: "agent/trajectory.json", kind: "agent-trajectory", media_type: "application/json", size_bytes: 4 }])));
   expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
 });
 

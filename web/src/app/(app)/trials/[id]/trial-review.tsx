@@ -602,6 +602,8 @@ export function Traces({
         <p className="px-3 pb-3 font-mono text-[11.5px] text-faint">loading traces…</p>
       ) : error ? (
         // A failed read says so: "no readable files" is left to a read that answered with none.
+        // Review finding (Retry shows nothing) shown invalid: with nothing read, a refetch goes
+        // back to pending, so "loading traces…" stands until it answers.
         <p role="alert" className="px-3 pb-3 text-xs text-err">
           Failed to load traces: {error.message}{" "}
           <button type="button" className="text-accent underline" onClick={onRetry}>Retry</button>
