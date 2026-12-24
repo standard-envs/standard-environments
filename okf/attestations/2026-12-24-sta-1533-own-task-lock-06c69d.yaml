@@ -38,3 +38,10 @@
   status: pass
   method: "Read the catalog query section's sentences on the two stored scored-run counts (locking, callers, start-up pass) against publication_ranking.py and its callers in score_projection, harbor_dataset_publish, cli_run_import and task_deletion. The rest of the note was not re-read."
   details: "Names the version delete as a caller and the drain's one sorted publication lock."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T11:24:16.363420Z"
+  kind: reread
+  status: pass
+  method: "After leaving out runs another unapproved version still hides: read the lock-order paragraph's sentences on the version delete against task_deletion._hidden_beside, remove_version, lock_versions and mark_removed. The rest of the note was not re-read."
+  details: "A delete recounts only the runs that no other unapproved version hides."

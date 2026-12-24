@@ -1608,7 +1608,9 @@ async def _project_and_mark(
     # queue without its datasets marked for the round registry's next sweep.
     await mark_round_registry(session, {(org, name)})
     # A run's end moves no count of its other tasks: each job counts on its own task,
-    # and every change to a job queues that task (`queue_score_refresh`).
+    # and every change to a job queues that task (`queue_score_refresh`). Review
+    # (STA-1533, recount an ended run's tasks) does not hold: readiness reads the
+    # version's own rows, and a full recount after whole-run ends changed nothing.
     await refresh_publication_run_counts(session, families={(org, name)})
     await refresh_canonical_task_counts(session, families={(org, name)})
     _note_projection(session.sync_session, tally.line)
@@ -1726,6 +1728,9 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         settled_runs,
     )
 
+    # Review (STA-1533, hold a settled ask's member rows with no row queued) does not
+    # hold: an ask writes board marks and asks only. A commit with an ask alone never
+    # comes here: `project_pending` returns, then `ask_settled_on_commit` asks.
     if queued:
         await lock_canonical_members(
             session,
@@ -1808,7 +1813,14 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     # The loop recounts task by task, so two commits could each hold a publication the
     # other needs; after a failure here each recount locks again and stamps its own.
     if len(planned := {*plans, *skipped}) > 1:
-        await _isolated(session, partial(lock_publications, session, planned))
+        early = partial(lock_publications, session, planned)
+        if error := await _isolated(session, early):
+            logger.warning(
+                "publication lock failed families=%d type=%s error=%s",
+                len(planned),
+                type(error).__name__,
+                error,
+            )
     unmarked = await _mark_skipped(session, skipped) if skipped else 0
     failed += unmarked
     projected = tally.projected

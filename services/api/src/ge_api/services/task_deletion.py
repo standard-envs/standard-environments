@@ -508,9 +508,20 @@ async def remove_version(
 async def _hidden_beside(
     session: AsyncSession, task_ids: list[UUID]
 ) -> set[tuple[str, str]]:
-    """The other tasks of the runs that the unapproved versions among *task_ids* hide
-    (`unapproved_group`), whose counts change once those versions leave the runs."""
+    """The other tasks of the runs that only the unapproved versions among *task_ids*
+    hide (`unapproved_group`), whose counts change once those versions go."""
     pinned, version = aliased(RunGroupTask), aliased(Task)
+    kept, hiding = aliased(RunGroupTask), aliased(Task)
+    still_hidden = (
+        sa.exists()
+        .where(
+            kept.group_id == pinned.group_id,
+            kept.task_id.not_in(task_ids),
+            hiding.task_id == kept.task_id,
+            hiding.generated_origin == GENERATED_ORIGIN_UNAPPROVED,
+        )
+        .correlate(pinned)
+    )
     rows = await session.execute(
         sa.select(Task.org, Task.name)
         .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
@@ -520,6 +531,7 @@ async def _hidden_beside(
             version.task_id.in_(task_ids),
             version.generated_origin == GENERATED_ORIGIN_UNAPPROVED,
             Task.task_id.not_in(task_ids),
+            ~still_hidden,
         )
         .distinct()
     )

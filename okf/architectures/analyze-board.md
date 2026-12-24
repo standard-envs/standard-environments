@@ -2844,12 +2844,13 @@ several families locks all their publications in one id-ordered statement
 by family, two commits could each hold a publication the other needed.
 One count does depend on another task: a run holding an unapproved generated task is
 hidden whole (`unapproved_group`). No application code approves one, but deleting the
-version (`remove_version`, a draft delete too) unhides its runs. That delete recounts
-the runs' other tasks itself, after its marks and before any campaign, and
-`lock_versions` locks their member rows with the version's own. Until STA-1533 it did
-not, so the people such a run is shared with saw no count for those tasks until
-the run ended, or until each task changed again if it had ended already. The entry
-point still follows runs, a superset of what its commit locks. Since 2026-12-06 (STA-485)
+version (`remove_version`, a draft delete too) unhides its runs, except a run another
+unapproved version still hides. That delete recounts the unhidden runs' other tasks
+itself, after its marks and before any campaign, and `lock_versions` locks their member
+rows with the version's own. Until STA-1533 it did not, so the people such a run is
+shared with saw no count for those tasks until the run ended, or until each task
+changed again if it had ended already. The entry point still follows runs, a superset
+of what its commit locks. Since 2026-12-06 (STA-485)
 the entry point repeats the queue scan, the run expansion and the hop until a pass adds
 no family, so a run queued on a family only a run or a hop added is held too. A job that
 pass finds runs only on families already held, so new jobs queued on held families do

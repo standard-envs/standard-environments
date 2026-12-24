@@ -488,14 +488,16 @@ async def test_a_drain_of_one_family_leaves_its_publications_to_the_recount(
 
 
 async def test_a_failed_publication_lock_still_projects_every_family(
-    monkeypatch,
+    monkeypatch, caplog
 ) -> None:
     """The early lock only sets the order: when it fails, each family still projects
-    and its own recount asks for its rows."""
+    and its own recount asks for its rows, and the log names the failure."""
     error = RuntimeError("lock timeout")
     stages = _Stages(monkeypatch, ROWS, publication_error=error)
 
     assert await stages.drain() == 0
+
+    assert "publication lock failed families=2 type=RuntimeError" in caplog.text
 
     assert stages.args("project") == [(A,), (B,)]
     assert sp.FAILED_KEY not in stages.session.info

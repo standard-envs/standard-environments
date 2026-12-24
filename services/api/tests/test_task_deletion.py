@@ -318,7 +318,7 @@ async def test_a_removal_that_unhides_no_run_recounts_no_other_task(
 
 async def test_only_an_unapproved_version_hides_the_tasks_beside_it() -> None:
     """The query pairs each pinned task with an unapproved version among those removed,
-    and names none of the removed versions themselves."""
+    and leaves out those versions and any run another unapproved one still hides."""
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -341,4 +341,8 @@ async def test_only_an_unapproved_version_hides_the_tasks_beside_it() -> None:
     assert "tasks_1.task_id = run_group_tasks_1.task_id" in sql
     assert "tasks_1.generated_origin = 'unapproved'" in sql
     assert f"tasks_1.task_id IN ('{gone}')" in sql
-    assert f"tasks.task_id NOT IN ('{gone}')" in sql
+    assert f"(tasks.task_id NOT IN ('{gone}'))" in sql
+    still = sql[sql.index("NOT (EXISTS") :]
+    assert "run_group_tasks_2.group_id = run_group_tasks_1.group_id" in still
+    assert f"(run_group_tasks_2.task_id NOT IN ('{gone}'))" in still
+    assert "tasks_2.generated_origin = 'unapproved'" in still
