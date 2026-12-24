@@ -89,15 +89,21 @@ def _private_write(path: Path, content: str) -> None:
         handle.write(content)
 
 
-def _workflow_endpoint(workflow_id: str) -> tuple[str, str]:
-    """Separate the private verification URL from the address shown to the user."""
+def _workflow_endpoint(workflow_id: str, *, key_stdin: bool) -> tuple[str, str, str]:
+    """Separate the private verification URL from the address shown to the user, and
+    return the environment's key when it is the one to connect with."""
+    key, address = state.environment_pair()
+    if key and not (key_stdin and address):
+        state.check_environment(address, workflow_id)
+        return state.workflow_url(address, workflow_id), address.rstrip("/"), key
     try:
         login = _push.load_login()
     except _push.PushRefused as exc:
         raise _push.PushRefused(
             f"Sign in first with `{COMMAND} auth --url https://<site>/api/ge`."
         ) from exc
-    return state.workflow_url(login.url, workflow_id), login.url.rstrip("/")
+    state.check_environment(login.url, workflow_id)
+    return state.workflow_url(login.url, workflow_id), login.url.rstrip("/"), ""
 
 
 def _display_name(name: str) -> str:
@@ -160,9 +166,9 @@ def _replace_settings(path: Path, content: str) -> None:
 
 
 def _save_project(
-    project: Path, path: Path, key_path: Path, key: str, workflow_id: str
+    project: Path, path: Path, key_path: Path, key: str | None, workflow_id: str
 ) -> None:
-    """Save a project connection and close its private interval."""
+    """Save a project connection, with any *key*, and close its private interval."""
     with state.tracing_switch(project, off=False):
         path.parent.mkdir(parents=True, exist_ok=True)
         dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
@@ -172,7 +178,8 @@ def _save_project(
         finally:
             os.close(dir_fd)
         with os.fdopen(fd, "w") as handle:
-            _private_write(key_path, key)
+            if key:
+                _private_write(key_path, key)
             handle.seek(0)
             handle.truncate()
             json.dump({"workflow_id": workflow_id}, handle)
@@ -230,12 +237,12 @@ def connect(
             f"--cli {unknown[0]}: choose from {', '.join(allowed)}"
         )
     try:
-        url, base_url = _workflow_endpoint(workflow_id)
+        url, base_url, given = _workflow_endpoint(workflow_id, key_stdin=key_stdin)
         address = state.display_address(base_url)
     except _push.PushRefused as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
-    key = (
+    key = given or (
         typer.get_text_stream("stdin").read().strip()
         if key_stdin
         else typer.prompt("Workflow API key", hide_input=True).strip()
@@ -263,7 +270,8 @@ def connect(
             # Recheck every file after verification before saving the key.
             for name in chosen:
                 _checked_settings(name, key, workflow_id, base_url)
-            _private_write(key_path, key)
+            if not given:
+                _private_write(key_path, key)
             # Review #4417 (5039259660), not built: every file is checked before the
             # first write; a write error exits 1 naming the failed path and rerunning
             # writes the same values, so no rollback is needed.
@@ -275,11 +283,16 @@ def connect(
                 if data != file.data or file.readable:
                     state.write_state(file.path, data)
         else:
-            _save_project(project, path, key_path, key, workflow_id)
+            _save_project(project, path, key_path, None if given else key, workflow_id)
     except (_push.PushRefused, OSError, ValueError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Connected workflow {workflow_name} ({workflow_id}) at {address}")
+    if given:
+        typer.echo(
+            f"The key was not saved: keep {state.KEY_VARIABLE} and "
+            f"{state.URL_VARIABLE} set where your agents run."
+        )
     # Hooks go last, so a connection that fails never leaves them behind. The file is
     # read again here, as the user can edit it while the server answers.
     for name in installers:
@@ -343,8 +356,10 @@ def _status(connection: state.Connection, *, cli: str | None = None) -> None:
     if file:
         typer.echo(f"CLI: {file.cli}")
     address = state.display_address(auth.address)
-    if not auth.signed_in and not auth.inline:
+    if not auth.signed_in and not auth.paired:
         address = "not signed in"
+    elif auth.address is None and auth.address_source == state.URL_VARIABLE:
+        address = "not set"
     seat = file.seat if file else os.environ.get("SE_WORKFLOW_SEAT")
     seat_source = "SE_WORKFLOW_SEAT" if os.environ.get("SE_WORKFLOW_SEAT") else filename
     periods = file.periods(project) if file else state.off_periods(project)
@@ -354,13 +369,8 @@ def _status(connection: state.Connection, *, cli: str | None = None) -> None:
     except _push.PushRefused as exc:
         sending = f"off ({exc})"
     typer.echo(auth.redact(f"Workflow: {workflow_id} ({source})"))
-    typer.echo(
-        auth.redact(f"Address: {address} ({filename if auth.inline else 'se auth'})")
-    )
-    key_source = (
-        filename if auth.inline else "saved by connect" if auth.key else "missing"
-    )
-    typer.echo(auth.redact(f"Key: {key_source}"))
+    typer.echo(auth.redact(f"Address: {address} ({auth.address_source})"))
+    typer.echo(auth.redact(f"Key: {auth.key_source}"))
     typer.echo(auth.redact(f"Seat: {seat} ({seat_source})" if seat else "Seat: unset"))
     if file:
         typer.echo(

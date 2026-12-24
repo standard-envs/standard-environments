@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1272-env-key"
+  at: "2026-12-24T01:59:07.130499Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for llms.txt, SE_WORKFLOW and se workflow; neither note was read in full"
+  details: "llms.txt gains one sentence naming the workflow connection variables; its policy and deploy are unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1272-env-key"
+  at: "2026-12-24T01:59:07.130499Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for llms.txt, SE_WORKFLOW and se workflow; neither note was read in full"
+  details: "llms.txt gains one sentence naming the workflow connection variables; its policy and deploy are unchanged."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1272-env-key"
+  at: "2026-12-24T01:59:09.116762Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0079 lines 112-136 and 166-186, trace-data lines 178-200 and 326-350 and docs-authoring lines 143-158 against Connection.credentials, endpoint, environment_pair, check_environment, _workflow_endpoint, connect and launch_hook. Other sections not reread."
+  details: "SE_WORKFLOW_KEY and SE_WORKFLOW_URL connect a machine with no login; a key goes only to the address it came with; a caller with no terminal keeps the ID, key and address when all three are set."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1272-env-key"
+  at: "2026-12-24T01:59:09.116762Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0079 lines 112-136 and 166-186, trace-data lines 178-200 and 326-350 and docs-authoring lines 143-158 against Connection.credentials, endpoint, environment_pair, check_environment, _workflow_endpoint, connect and launch_hook. Other sections not reread."
+  details: "SE_WORKFLOW_KEY and SE_WORKFLOW_URL connect a machine with no login; a key goes only to the address it came with; a caller with no terminal keeps the ID, key and address when all three are set."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1272-env-key"
+  at: "2026-12-24T01:59:09.116762Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0079 lines 112-136 and 166-186, trace-data lines 178-200 and 326-350 and docs-authoring lines 143-158 against Connection.credentials, endpoint, environment_pair, check_environment, _workflow_endpoint, connect and launch_hook. Other sections not reread."
+  details: "SE_WORKFLOW_KEY and SE_WORKFLOW_URL connect a machine with no login; a key goes only to the address it came with; a caller with no terminal keeps the ID, key and address when all three are set."

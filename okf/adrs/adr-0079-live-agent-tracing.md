@@ -109,7 +109,9 @@ and trace-to-skill without slowing the single-process API.
    transcripts. The CLI group is `se workflow` (`connect`, `hook`, `done`, `status`,
    `off`), leaving `se trace` for gateway call records. Before saving a connection,
    `se workflow connect` calls `GET /workflows/{workflow_id}` with the workflow key
-   at the address saved by `se auth`. A failed check preserves the previous connection.
+   at the address saved by `se auth`, or, when `SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL`
+   are set and `--key-stdin` is not given, with that key at that address, without a login
+   and without saving the key. A failed check preserves the previous connection.
    Success prints the workflow name, ID and address. `status` also shows that address.
    The project config file holds only the workflow ID. A nonempty `SE_WORKFLOW_ID`
    overrides it. Each CLI can also supply a default ID and seat from
@@ -117,6 +119,11 @@ and trace-to-skill without slowing the single-process API.
    its own API address for its own workflow. Saved keys still use the login
    address. If a file names a different address, the client withholds the saved key.
    A project cannot set either address or key.
+   `SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL` connect a machine that has no login or file
+   (STA-1272). The key is used before a file's or a saved key and goes only to that
+   address; without the address the client sends nothing. The address without the key
+   sends no other key there: it must equal the address of the key in use, or the client
+   sends nothing. There is no variable for `agent_id`, since `SE_WORKFLOW_SEAT` sets it.
    Hooks detach immediately, coalesce changes within a second, and run no
    background daemon or polling loop. A Claude Code reply with tool calls goes out once
    its `PostToolBatch` hook has listed those calls and the session file has their results;
@@ -165,10 +172,13 @@ and trace-to-skill without slowing the single-process API.
      project on that machine that first joins afterwards, and `status` tells the user to
      choose a new `SE_WORKFLOW_RUN` for new work. A Codex session joins only from its
      own process in a terminal, such as `codex --no-daemon`; its shared background
-     process gives hooks another terminal's variables, so there these and
-     `SE_WORKFLOW_ID` are ignored (STA-1146).
+     process gives hooks another terminal's variables, so there every
+     `SE_WORKFLOW_` variable is ignored (STA-1146).
      Antigravity hooks also keep them from their own terminal process and ignore them
-     for a shared server, a headless process or an unreadable caller.
+     for a shared server or an unreadable caller. For both CLIs a caller with no
+     terminal, such as `codex exec`, keeps the ID, key and address when all three are
+     set and drops the run, lane and seat: it sends where the machine is set up to, as a
+     run of its own, never as the seat that started it (STA-1272).
    - `se workflow done` ends `SE_WORKFLOW_RUN`, or the calling CLI session's current
      run (by its row's `session_env_vars`: `CLAUDE_CODE_SESSION_ID`,
      `CODEX_THREAD_ID`, `ANTIGRAVITY_ROOT_CONVERSATION_ID`/`ANTIGRAVITY_CONVERSATION_ID`,

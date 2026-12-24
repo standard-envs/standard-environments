@@ -12,6 +12,7 @@ from ge_cli import _entry
 from ge_cli._workflow_cli import WORKFLOW_CLIS
 
 NAMES = {f"SE_WORKFLOW_{name}" for name in ("ID", "RUN", "LANE", "SEAT")}
+PAIR = {f"SE_WORKFLOW_{name}" for name in ("ID", "KEY", "URL")}
 SEAT = "/opt/codex --dangerously-bypass-hook-trust -c a=b"
 SHARED = "/opt/codex app-server --listen unix:// --managed-daemon"
 
@@ -24,6 +25,7 @@ class Hook:
         self.callers: list[str | Exception] = []
         self.asked: list[tuple[list[str], dict[str, Any]]] = []
         self.kept: list[set[str]] = []
+        self.started: list[list[str]] = []
 
     def ps(self, args: list[str], **options: Any) -> Any:
         """Answer for the next caller up, or fail as `ps` does."""
@@ -35,6 +37,7 @@ class Hook:
 
     def uploader(self, args: list[str], **options: Any) -> None:
         """Record which variables the uploader would inherit."""
+        self.started.append(args)
         env = options.get("env") or os.environ
         self.kept.append({name for name in env if name.startswith("SE_WORKFLOW_")})
 
@@ -94,6 +97,37 @@ def test_any_other_caller_drops_them_and_the_uploader_still_starts(
     hook.callers = [caller]
     _entry.launch_hook("codex")
     assert hook.kept == [set()]
+
+
+@pytest.mark.parametrize(
+    ("caller", "blank", "expected"),
+    [
+        (f"12 ? {SEAT}\n", None, PAIR),
+        (f"12 ?? {SEAT}\n", None, PAIR),
+        (f"12 ? {SEAT}\n", "SE_WORKFLOW_ID", set()),
+        (f"12 ? {SEAT}\n", "SE_WORKFLOW_KEY", set()),
+        (f"12 ? {SEAT}\n", "SE_WORKFLOW_URL", set()),
+        (f"1 ? {SHARED}\n", None, set()),
+        (f"12 pts/5 {SHARED}\n", None, set()),
+        ("nonsense\n", None, set()),
+        (f"12 pts/5 {SEAT}\n", None, NAMES | PAIR),
+    ],
+    ids=str,
+)
+def test_a_headless_caller_keeps_only_a_whole_connection(
+    hook: Hook,
+    monkeypatch: pytest.MonkeyPatch,
+    caller: str,
+    blank: str | None,
+    expected: set[str],
+) -> None:
+    """It sends where the machine is set up to, never as the seat that started it."""
+    for name in PAIR:
+        monkeypatch.setenv(name, " " if name == blank else "made-up")
+    hook.callers = [caller]
+    _entry.launch_hook("codex")
+    assert hook.kept == [expected]
+    assert "made-up" not in " ".join(hook.started[0])
 
 
 @pytest.mark.parametrize("cli", [None, "claude-code"])

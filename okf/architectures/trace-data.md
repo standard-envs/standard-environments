@@ -173,6 +173,17 @@ an address it must match, ignoring trailing slashes. The client sends nothing
 on mismatch. Both routes use the selected pair.
 `SE_WORKFLOW_SEAT` overrides `agent_id` for new sessions.
 
+`SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL` (`environment_pair`, STA-1272) come before both
+keys, for every CLI. `Connection.credentials` takes the environment's key with the
+environment's address and no other. `check_environment` refuses that key when the address
+is missing or blank, and refuses `SE_WORKFLOW_URL` without `SE_WORKFLOW_KEY` when it
+differs from the address of the key in use, ignoring trailing slashes. The uploader records
+the refusal as its last error, and `done`, `pull` and `status` report it. `connect` makes the
+same check before prompting. With both set and no `--key-stdin` it needs no login, verifies
+the key at `SE_WORKFLOW_URL` and saves no key; with `--key-stdin` it uses the login address and
+saves the submitted key. The detached worker inherits the variables, so the key is in none of
+its arguments. `Settings.has_key` is the uploader's early check for any of the three keys.
+
 `enabled: false` pauses this CLI across projects, including environment
 overrides. Project off intervals still apply. Because both edits can happen
 between hooks, the uploader discards unsent history through the file's ctime
@@ -205,11 +216,12 @@ unless a resume supersedes it.
 Without another hook, the owner can end the run on the page.
 
 `status` reports the sources of the workflow ID, API address, seat, key and
-sending state without printing keys or contacting the server. It warns about
+sending state without printing keys or contacting the server; for the environment's key and
+address the source is the variable's name. It warns about
 group or other read permission on a file with a key. Use `--cli` on `status`
 to select one CLI or on `done` and `pull` to disambiguate connections.
 It shows sending off during an open interval or when the endpoint cannot be
-used (no key, signed out, invalid address or address mismatch). It reads the connected workflow and its saved session
+used (no key, signed out, `SE_WORKFLOW_KEY` without an address, invalid address or address mismatch). It reads the connected workflow and its saved session
 batch and error state, and notes when the active `SE_WORKFLOW_RUN` is ended.
 `done` selects the run by
 `SE_WORKFLOW_RUN`, the calling CLI session's env var (`WorkflowCli.session_env_vars`:
@@ -313,15 +325,18 @@ Plain `codex` runs every terminal's hooks in one shared process with the variabl
 terminal that started it. So before the uploader is detached, `_entry.py` asks `/bin/ps` about
 the first caller that is not a shell, for each CLI in its `SHARED_SERVERS` table (`codex`
 and `antigravity`).
-It drops every `SE_WORKFLOW_` variable if that caller has no terminal, is the shared server
-or cannot be read, and the session is then its own run in the project's workflow or the CLI default. A
+It drops every `SE_WORKFLOW_` variable if that caller is the shared server or cannot be read,
+and the session is then its own run in the project's workflow or the CLI default. A caller with no
+terminal keeps `SE_WORKFLOW_ID`, `SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL` when none of the three is
+blank (`_CONNECTION`), else drops them too; it never keeps the run, lane or seat. A
 seat in its own process (`codex --no-daemon`, or the team's flags) keeps them. If the caller
 cannot be read in the middle of a named session (`ps` fails or takes over half a second),
 the session so far is copied into a run of its own in the project file's workflow or the CLI default, which
 stays open until someone ends it. The next hook whose caller can be read sends the named run
 what it missed.
 `status` and `done` run in the user's own terminal: of these, `status` reads
-`SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`, and `done` reads the ID, run and lane.
+`SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`, and `done` reads the ID, run and lane. Both read the
+key and address.
 
 For Antigravity, `connect --cli antigravity` adds a named handler in
 `~/.gemini/config/hooks.json`. PostInvocation, PostToolUse and Stop name one
@@ -350,8 +365,7 @@ token totals include reported cached input. Stop flushes but
 does not end the run. A canceled reply appears after the next prompt finishes; closing
 Antigravity right after canceling leaves that reply unsent. Without a named run, a new
 lead conversation starts a new run.
-Antigravity hooks keep `SE_WORKFLOW_` variables from their own terminal process, and
-ignore them for a shared server, headless process or unreadable caller. `status` still
+Antigravity hooks keep `SE_WORKFLOW_` variables by the same caller check as Codex. `status` still
 reads `SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`. `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
 Installed hook commands keep the Python, `se` package and user package folder used
 by connect; `Stop` adds `--capture-pos` (leaving `PostInvocation` and `PostToolUse`

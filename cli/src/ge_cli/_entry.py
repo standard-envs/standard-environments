@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 #: Review #4352 (5018645374): its tools run there too, so a variable only another
 #: terminal has never reaches their output.
 SHARED_SERVERS = {"codex": "app-server", "antigravity": "server"}
+#: What a caller with no terminal keeps, if all are set: where to send, not who it is.
+_CONNECTION = ("SE_WORKFLOW_ID", "SE_WORKFLOW_KEY", "SE_WORKFLOW_URL")
 _SHELLS = frozenset({"bash", "dash", "fish", "ksh", "sh", "zsh"})
 
 #: Per-CLI data for measuring confined transcript byte size before detaching.
@@ -243,9 +245,9 @@ def _capture_hook(cli: str, raw: bytes) -> tuple[int | None, int | None, float |
     return pos, generation, reset
 
 
-def _in_own_terminal(server: str) -> bool:
-    """Whether the first caller that is not a shell has a terminal and is no *server*.
-    A caller that cannot be read is not: its variables may be another session's."""
+def _in_own_terminal(server: str) -> bool | None:
+    """Whether the first caller that is not a shell has a terminal, or None for the
+    *server* or an unreadable caller: its variables may be another session's."""
     pid, program = str(os.getppid()), "sh"
     try:
         while os.path.basename(program).lstrip("-") in _SHELLS:
@@ -261,11 +263,13 @@ def _in_own_terminal(server: str) -> bool:
             )
             pid, tty, program, *arguments = found.stdout.split()
     except (OSError, ValueError, subprocess.SubprocessError):
-        return False
+        return None
+    if arguments[:1] == [server]:
+        return None
     # Review, shown invalid: "a headless codex exec loses its named run". It is meant to
-    # (STA-1146): a helper started from a seat's shell must not show as that seat, and
-    # the guide says so. With no terminal, `ps` prints ? on Linux and ?? on macOS.
-    return not tty.startswith("?") and arguments[:1] != [server]
+    # (STA-1146): a helper started from a seat's shell must not show as that seat, so it
+    # keeps at most the connection. No terminal is ? in `ps` on Linux and ?? on macOS.
+    return not tty.startswith("?")
 
 
 def launch_hook(
@@ -281,9 +285,11 @@ def launch_hook(
         # before its next line. One word, as an older worker reads any other as a CLI.
         at = f"--at={time.time()}"
         server = SHARED_SERVERS.get(cli or "")
-        if server and not _in_own_terminal(server):
+        if server and not (terminal := _in_own_terminal(server)):
+            whole = all(os.environ.get(name, "").strip() for name in _CONNECTION)
+            kept = _CONNECTION if terminal is False and whole else ()
             for name in list(os.environ):
-                if name.startswith("SE_WORKFLOW_"):
+                if name.startswith("SE_WORKFLOW_") and name not in kept:
                     del os.environ[name]
         reads = session_start or (capture_pos and cli in POS_CAPTURE)
         raw = _read_stdin_bytes() if reads else None
