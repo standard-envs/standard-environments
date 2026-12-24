@@ -518,6 +518,22 @@ async def _nothing() -> None:
     """A session with nothing to release."""
 
 
+async def test_a_token_is_saved_only_for_a_table_launch_reads(
+    tmp_path, catalog
+) -> None:
+    """Launch never reads the grader environment's env, so no saved token fills it."""
+    toml = _plain(tmp_path) / "task.toml"
+    toml.write_text(
+        toml.read_text() + '[verifier.environment.env]\nHF_TOKEN = "${HF_TOKEN}"\n'
+    )
+    catalog.saved["author"] = [_token()]
+
+    (key,) = _under(await _sheet(tmp_path), "Keys")
+
+    assert key.text == "Missing: HF_TOKEN."
+    assert key.fix == "The site cannot fill this name; give it a default in task.toml."
+
+
 MARKER = "made-up-marker-7f3a"
 
 

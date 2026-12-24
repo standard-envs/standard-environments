@@ -31,7 +31,7 @@ machine can pull, or a key nobody saved showed up only at launch or in a failed 
 ## Decision
 
 One server function reads a task's files and returns lines, each a heading, a sentence and,
-where something is missing, a fix. The headings are Containers, Before the agents, Launcher,
+on some, a fix. The headings are Containers, Before the agents, Launcher,
 Agents, Images, Files for the grader and Keys.
 
 - **Computed on read, stored nowhere.** There is no migration and nothing to rebuild when a
@@ -39,8 +39,9 @@ Agents, Images, Files for the grader and Keys.
 - **It refuses nothing.** A file it cannot read is a line, and an upload answers as it did
   before, with the sheet beside it.
 - **Launch's checks are called, not copied.** The image reading and pull policy, the image
-  approvals, the published copy of a local image, the hosted team fields and the saved task
-  secret are the functions launch uses, for the GCP Batch lane.
+  approvals, the published copy of a local image, the hosted team fields, the names a saved
+  token fills and the choice of that token are the functions launch uses, for the GCP Batch
+  lane.
 - **Key state is the reader's own.** "Saved" and "missing" come from the Credentials of the
   person asking. The route for a stored task answers only for a task that person can see.
 

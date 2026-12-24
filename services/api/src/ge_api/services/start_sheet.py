@@ -45,7 +45,7 @@ from ge_core.harbor.image_sources import (
 )
 from ge_core.harbor.source_approval import pinned_image
 from ge_core.harbor.source_network import read_build_network_policy
-from ge_core.harbor.task_env import SERVICE_CHANNEL_NAMES
+from ge_core.harbor.task_env import SERVICE_CHANNEL_NAMES, required_host_vars
 from ge_core.harbor.team_contract import authored_workflow
 from ge_core.models.review import ReviewState
 from ge_core.models.task_secrets import TaskSecretProvider, provider_for_env
@@ -71,7 +71,7 @@ _COMPOSE_VAR = re.compile(r"\$\$|\$(?:\{([A-Za-z_]\w*)(:?[-+])?[^}]*|([A-Za-z_]\
 
 @dataclass(frozen=True)
 class _Named:
-    """A host variable a task's files name, and whether only a Compose service does."""
+    """One naming of a host variable, and whether a Compose service is where."""
 
     var: str
     default: str | None
@@ -87,6 +87,8 @@ class _Files:
     grader: list[StartLine]
     #: None when task.toml could not be read, so nothing is said about keys.
     named: list[_Named] | None
+    #: The names a saved token can fill, from launch's own `required_host_vars`.
+    fillable: set[str]
 
 
 async def stored_start_sheet(
@@ -124,7 +126,7 @@ async def start_sheet(
         ]
     keys: list[StartLine] = []
     if files.named is not None:
-        saved, problems = await _saved(session, user_id, files.named)
+        saved, problems = await _saved(session, user_id, files.fillable)
         keys = _keys(files.named, saved, problems)
     return [*files.lines, *published, *files.grader, *keys]
 
@@ -138,11 +140,12 @@ def _read(root: TaskPath) -> _Files:
     """Everything the task's files say; CPU-bound, so callers run it in a thread."""
     launcher = any((root / path).is_file() for path in _LAUNCHERS)
     try:
-        raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+        text = (root / "task.toml").read_text(encoding="utf-8")
+        raw = tomllib.loads(text)
         config = TaskConfig.model_validate(raw)
     except ValueError as exc:
         lines = [_line(CONTAINERS, "Harbor cannot read task.toml.", _where(exc))]
-        return _Files(lines + _launcher(launcher), [], [], None)
+        return _Files(lines + _launcher(launcher), [], [], None, set())
     services = _services(root)
     images, local_images = _images(root, config)
     return _Files(
@@ -156,6 +159,7 @@ def _read(root: TaskPath) -> _Files:
         local_images,
         _grader(raw, config),
         _named(config, services),
+        {item.var for item in required_host_vars(text)},
     )
 
 
@@ -463,13 +467,11 @@ def _named(config: TaskConfig, services: dict[str, dict[str, Any]]) -> list[_Nam
 
 
 async def _saved(
-    session: AsyncSession, user_id: str, named: list[_Named]
+    session: AsyncSession, user_id: str, fillable: set[str]
 ) -> tuple[set[str], dict[str, str]]:
     """The task-secret names the reader has saved, and why each other one is not."""
     wanted: dict[str, TaskSecretProvider] = {
-        n.var: row
-        for n in named
-        if not n.service and n.default is None and (row := provider_for_env(n.var))
+        var: row for var in fillable if (row := provider_for_env(var))
     }
     saved: set[str] = set()
     problems: dict[str, str] = {}
