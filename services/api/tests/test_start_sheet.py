@@ -542,7 +542,8 @@ def api():
         """Sign in as the header's user, or refuse when it is absent."""
         if not (user := request.headers.get("x-test-user")):
             raise HTTPException(401, "Not signed in")
-        return Principal(user_id=user, role=Role.CONTRIBUTOR)
+        role = request.headers.get("x-test-role", Role.CONTRIBUTOR)
+        return Principal(user_id=user, role=Role(role))
 
     app.dependency_overrides[deps.get_current_user] = principal
     app.dependency_overrides[deps.get_session] = object
@@ -551,12 +552,12 @@ def api():
     )
 
 
-async def _post(api, data: bytes, user: str | None = "author"):
+async def _post(api, data: bytes, user: str | None = "author", **headers: str):
     """POST *data* to the unsent-files route."""
     async with api:
         return await api.post(
             "/bundles/start-sheet",
-            headers={"x-test-user": user} if user else {},
+            headers={**({"x-test-user": user} if user else {}), **headers},
             files={"bundle": ("task.tar.gz", data, "application/gzip")},
         )
 
@@ -616,6 +617,15 @@ async def test_unsent_files_need_a_sign_in(api) -> None:
     response = await _post(api, _tar({"task.toml": ""}), user=None)
 
     assert response.status_code == 401
+
+
+async def test_unsent_files_need_the_role_an_upload_needs(api) -> None:
+    """A lab member cannot upload, so cannot send files here either."""
+    data = _tar({"task.toml": ""})
+
+    response = await _post(api, data, **{"x-test-role": "lab"})
+
+    assert response.status_code == 403
 
 
 async def test_the_upload_answer_carries_the_sheet_of_what_was_sent(
