@@ -7,14 +7,14 @@ import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
 import httpx
 import pytest
 from test_sandbox import FIRST, _sandbox_row, sandbox_env  # noqa: F401
 from typer.testing import CliRunner, Result
 
-from ge_cli import _push
+from ge_cli import _push, _sandbox_files
 from ge_cli.main import app
 
 OTHER = "22222222-2222-4222-8222-222222222222"
@@ -166,6 +166,9 @@ def test_list_shows_whole_names_and_sizes_and_json_is_the_answer(
     assert server.asked == []
     res = _files("my-team", "--json")
     assert json.loads(res.stdout) == server.listing(saved, 2)
+    # Those addresses are secrets, so the option's own help has to say they print.
+    as_json = get_type_hints(_sandbox_files.files, include_extras=True)["as_json"]
+    assert "download link" in as_json.__metadata__[0].help
 
 
 @pytest.mark.parametrize(

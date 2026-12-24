@@ -190,7 +190,11 @@ def files(
         ),
     ] = None,
     as_json: Annotated[
-        bool, typer.Option("--json", help="Emit JSON instead of text.")
+        bool,
+        typer.Option(
+            "--json",
+            help="Emit JSON; a listing's holds each file's short-lived download link.",
+        ),
     ] = False,
 ) -> None:
     """List what a sandbox saved, or download it with --download."""
@@ -212,6 +216,8 @@ def files(
                 )
     if download is None:
         if as_json:
+            # Review (signed links in `--json`), invalid: a script has no other way to
+            # fetch one file; each link expires, opens one file, and `--help` says so.
             typer.echo(json.dumps(answer, indent=2))
             return
         if listed:
