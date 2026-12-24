@@ -3108,8 +3108,8 @@ calculation times, the default selection and the ten status fields together.
 Only assessments the stand-in may read enter the counts.
 
 An unpublish, archive, deletion start, loss of access or document change
-withdraws the affected grant at commit. Since revision `5b0e71c4da92` a public regrade's
-own rows leave the grant in place, and a change only a rebuild made swaps it for a
+withdraws the affected grant at commit. Since revision `5b0e71c4da92` the rows
+of a public regrade or run-group re-run leave the grant in place, and a change only a rebuild made swaps it for a
 `waiting=true` row in that commit; every other change deletes the waiting row too
 ([ADR-0061](../adrs/adr-0061-public-analyze-boards.md) lists each). When a live public
 board gets no grant,

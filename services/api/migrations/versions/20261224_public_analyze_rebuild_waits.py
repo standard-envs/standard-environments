@@ -10,8 +10,8 @@ branch_labels = None
 depends_on = None
 
 #: Revision 1034ad5e001a's compared fields and emitted ids, frozen, for the sources
-#: whose rows can be a public regrade's.
-_REGRADES = {
+#: whose rows can be a public regrade's or run-group re-run's.
+_RERUNS = {
     "job_submissions": (
         "job_id, task_id, retry_of_trial_id, source_agent_job_id, retry_of_job_id, "
         "grading_purpose, purged_at, submitted_at, status, source_evidence_digest, "
@@ -51,8 +51,8 @@ _REBUILDS = {
         "board_id",
     ),
 }
-_SOURCES = {**_REGRADES, **_REBUILDS}
-#: The fields of a job that a regrade's status step leaves alone.
+_SOURCES = {**_RERUNS, **_REBUILDS}
+#: The fields of a job that its status steps leave alone.
 _JOB_ACCESS = (
     "job_id, task_id, retry_of_trial_id, source_agent_job_id, retry_of_job_id, "
     "grading_purpose, purged_at, harbor_job_config->'owner_only' AS private, "
@@ -61,13 +61,19 @@ _JOB_ACCESS = (
 
 
 def _hides(job: str) -> str:
-    """Whether a changed row withdraws: always, unless *job* is a public regrade."""
+    """Whether a changed row withdraws: always, unless *job* is a public regrade or a
+    public re-run of an attempt in a run group."""
     return f"""NOT EXISTS (
             SELECT 1 FROM job_submissions j WHERE j.job_id = {job}
-            AND j.retry_of_trial_id IS NOT NULL AND j.purged_at IS NULL
+            AND (j.retry_of_trial_id IS NOT NULL OR EXISTS (
+                SELECT 1 FROM run_group_attempt_executions e
+                WHERE e.job_id = j.job_id AND e.attempt_number > 0))
+            AND j.purged_at IS NULL
             AND NOT coalesce((j.harbor_job_config->>'owner_only')::boolean, false)
             AND NOT coalesce((j.harbor_job_config->'skill_overlay'
-                ->>'owner_only')::boolean, false))"""
+                ->>'owner_only')::boolean, false)
+            AND NOT EXISTS (
+                SELECT 1 FROM trials o WHERE o.job_id = j.job_id AND o.owner_only))"""
 
 
 def _queue(table: str, rows: str, withdraw: str | None) -> str:
@@ -110,22 +116,20 @@ BEGIN
 END $$"""
 
 
-def _regrade_capture(table: str) -> str:
-    """Keep the answer for a public regrade's own rows; withdraw it for the rest."""
+def _rerun_capture(table: str) -> str:
+    """Keep the answer for a public regrade's or re-run's rows, else withdraw it."""
     rows = _changed(_SOURCES[table][0])
     job = "delta.job_id"
     if table == "trial_rewards":
         job = "(SELECT t.job_id FROM trials t WHERE t.trial_id = delta.trial_id)"
-    regrade = _hides(job)
-    if table == "trials":
-        regrade = f"delta.owner_only OR {regrade}"
-    withdraw = {"INSERT": regrade, "DELETE": "true", "UPDATE": "true"}
+    hides = _hides(job)
+    withdraw = {"INSERT": hides, "DELETE": "true", "UPDATE": "true"}
     if table == "trial_rewards":
-        withdraw = dict.fromkeys(rows, regrade)
+        withdraw = dict.fromkeys(rows, hides)
     body = {event: _queue(table, rows[event], withdraw[event]) for event in rows}
     if table == "job_submissions":
         # A status step keeps the answer; a change to any other field withdraws it.
-        body["UPDATE"] = _queue(table, rows["UPDATE"], regrade) + _queue(
+        body["UPDATE"] = _queue(table, rows["UPDATE"], hides) + _queue(
             table, _changed(_JOB_ACCESS)["UPDATE"], "true"
         )
     return _function(table, body)
@@ -306,9 +310,9 @@ def upgrade() -> None:
     )
     # bounded: nine function bodies, no rows read and no existing table locked.
     op.execute(_AFTER)
-    for table in _REGRADES:
+    for table in _RERUNS:
         # bounded: one function body.
-        op.execute(_regrade_capture(table))
+        op.execute(_rerun_capture(table))
     for table in _REBUILDS:
         # bounded: one function body.
         op.execute(_rebuild_capture(table))

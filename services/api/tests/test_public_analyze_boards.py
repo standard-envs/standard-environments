@@ -821,10 +821,10 @@ def test_pass_five_drops_stale_states_and_asks_denied_boards_once(
     )
 
 
-#: What a change to each captured table does to a stored answer. A regrade's own rows
-#: and a rebuild keep the charts, and every table not sorted here must hide them.
+#: What a change to each captured table does to a stored answer. A public regrade's or
+#: re-run's rows and a rebuild keep the charts; a table not sorted here must hide them.
 _CAPTURED = {
-    "regrade": {
+    "rerun": {
         "job_submissions",
         "run_group_attempt_executions",
         "trial_rewards",
@@ -946,14 +946,14 @@ def test_every_captured_table_is_sorted_and_an_unlisted_one_hides(
     assert mark == [["false"]] * 3
 
 
-def test_only_a_public_regrades_own_rows_keep_the_answer(
+def test_only_a_public_regrade_or_re_run_keeps_the_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A regrade's rows, saved or stepping status, record no withdrawal; a private,
-    purged or other job's do, as does a change to any field but its progress."""
+    """A regrade's or run-group re-run's rows, saved or stepping status, record no
+    withdrawal. A first attempt's, or a private, owner-only or purged job's, do."""
     functions = _installed(monkeypatch)
     records = {
-        table: _records(functions[f"pa_{table}"]) for table in _CAPTURED["regrade"]
+        table: _records(functions[f"pa_{table}"]) for table in _CAPTURED["rerun"]
     }
     conditional = {
         (table, event)
@@ -972,10 +972,18 @@ def test_only_a_public_regrades_own_rows_keep_the_answer(
     }
     for table, event in conditional:
         bit = " ".join(records[table][event][0][0].split())
-        assert "NOT EXISTS ( SELECT 1 FROM job_submissions j" in bit
-        assert "j.retry_of_trial_id IS NOT NULL AND j.purged_at IS NULL" in bit
+        assert bit.startswith("NOT EXISTS ( SELECT 1 FROM job_submissions j")
+        assert (
+            "AND (j.retry_of_trial_id IS NOT NULL OR EXISTS ( "
+            "SELECT 1 FROM run_group_attempt_executions e "
+            "WHERE e.job_id = j.job_id AND e.attempt_number > 0)) "
+            "AND j.purged_at IS NULL AND NOT coalesce("
+        ) in bit
         assert bit.count("AND NOT coalesce((j.harbor_job_config->") == 2
-        assert bit.startswith("delta.owner_only OR ") is (table == "trials")
+        assert bit.endswith(
+            "AND NOT EXISTS ( SELECT 1 FROM trials o "
+            "WHERE o.job_id = j.job_id AND o.owner_only))"
+        )
     (_, every), (always, access) = records["job_submissions"]["UPDATE"]
     assert always == "true"
     fields = [

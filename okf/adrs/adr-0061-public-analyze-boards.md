@@ -93,14 +93,16 @@ looks like a loss of access:
 
 | Change | Grant | Outcome left in that commit |
 |---|---|---|
-| A public regrade's own rows: its job saved or moving status, its trial, its rewards, its run-group execution | stays | none |
+| The rows of a public regrade, or of a public re-run in a run group: its job saved or moving status, its trial, its rewards, its run-group execution | stays | none |
 | A rebuild: any write to the three `analyze_*_stats` tables or a stored part other than the mark | deleted | `waiting=true`, copied from the grant |
 | Any other captured change, with or without a rebuild in the same commit | deleted | none; a `waiting=true` row is deleted too |
 
-A regrade counts as public while its job names `retry_of_trial_id`, is not purged and is
-not owner-only. A status step may change only `status`, `submitted_at`,
+A regrade's job names `retry_of_trial_id`; a re-run's holds a run-group execution with
+`attempt_number > 0`. Either is public while its job is not purged or owner-only and none
+of its trials is owner-only. A private one withdraws at once, because one private job
+makes its whole run owner-only. A status step may change only `status`, `submitted_at`,
 `retained_output_ref` and `source_evidence_digest`; any other field withdraws. A new
-source withdraws unless it is written as a regrade or a rebuild, and
+source withdraws unless it is written as a regrade, a re-run or a rebuild, and
 `test_every_captured_table_is_sorted_and_an_unlisted_one_hides` fails until it is listed.
 Rebuild ids go to their own private table, `public_analyze_rebuilds`, because a new
 column on `public_analyze_pending` would have waited for every open writer. The grant
