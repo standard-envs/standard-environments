@@ -147,13 +147,14 @@ def _show_notice(cli: str, raw: bytes) -> None:
     if not session or other or kind.replace("_", "").lower() not in row["events"]:
         return
     marker = notice_marker(cli, session)
-    with open(f"{marker}.pending") as pending:
-        status = pending.read()
     shown = ""
     with suppress(FileNotFoundError), open(f"{marker}.shown") as last:
         shown = last.read()
     # Only one of two hooks can move it; os.write leaves nothing for exit to flush.
+    # A send may replace it before the move, so the status is read from what moved.
     os.replace(f"{marker}.pending", f"{marker}.shown")
+    with open(f"{marker}.shown") as moved:
+        status = moved.read()
     if status != shown:
         os.write(1, json.dumps({"systemMessage": NOTICES[int(status)]}).encode())
 
@@ -395,6 +396,8 @@ def launch_hook(
         reads = session_start or (capture_pos and cli in POS_CAPTURE)
         notify, shows = False, cli or DEFAULT_CLI
         if shows in NOTICE_ROWS:
+            # Review (PR 4660), not built: shown markers stay, as listing 10,000 of
+            # them took 2.9 ms (median of 20, 2026-12-24).
             with suppress(Exception), os.scandir(_notice_folder()) as files:
                 notify = any(file.name.endswith(".pending") for file in files)
         raw = _read_stdin_bytes() if reads or notify else None

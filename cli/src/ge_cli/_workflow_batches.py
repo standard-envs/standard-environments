@@ -77,9 +77,10 @@ class Destination:
 
 
 def _note_reply(marker: str, status: int) -> None:
-    """Save a refusal not yet told; a 200, the routes' only success reply, clears it."""
+    """Save a refusal not yet told. A 200 clears it, as does a batch's 409 (its
+    position), which the API sends only once it has taken the key."""
     pending, shown = Path(f"{marker}.pending"), Path(f"{marker}.shown")
-    if status == 200:
+    if status in (200, 409):
         pending.unlink(missing_ok=True)
         shown.unlink(missing_ok=True)
     elif status in NOTICES:

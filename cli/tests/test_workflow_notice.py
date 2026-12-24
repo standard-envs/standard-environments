@@ -15,7 +15,7 @@ import pytest
 import test_workflow_upload as uploads
 from test_workflow_upload import _event, _line, _receipt
 
-from ge_cli import _entry, _push
+from ge_cli import _entry, _push, _workflow_batches
 from ge_cli._workflow_upload import upload
 
 #: The upload tests' connected project with a Claude Code log.
@@ -186,6 +186,37 @@ def test_a_refusal_saved_again_while_it_is_shown_stays_silent(hook: Any) -> None
     assert hook(event)[0] == ""
 
 
+def test_the_notice_printed_is_the_one_marked_shown(
+    hook: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A send can save a new reason while a hook is taking the old one."""
+    marker = Path(f"{_entry.notice_marker('claude-code', 'lead')}")
+    marker.parent.mkdir(parents=True)
+    marker.with_suffix(".pending").write_text("401")
+    replace = os.replace
+
+    def late_reply(source: str, target: str) -> None:
+        """A 403 lands just before the hook moves the file."""
+        Path(source).write_text("403")
+        replace(source, target)
+
+    monkeypatch.setattr(_entry.os, "replace", late_reply)
+    assert hook({"hook_event_name": "Stop", "session_id": "lead"})[0] == _notice(403)
+    assert marker.with_suffix(".shown").read_text() == "403"
+
+
+@pytest.mark.parametrize("status", [200, 409])
+def test_a_reply_that_took_the_key_clears_the_markers(
+    tmp_path: Path, status: int
+) -> None:
+    """A batch's 409 is its position, sent once the key is taken."""
+    marker = tmp_path / "session"
+    marker.with_suffix(".pending").write_text("401")
+    marker.with_suffix(".shown").write_text("403")
+    _workflow_batches._note_reply(str(marker), status)
+    assert list(tmp_path.glob("session.*")) == []
+
+
 def test_only_the_sessions_own_prompt_or_turn_end_shows(
     transcript: Path, server: Server, hook: Any
 ) -> None:
@@ -256,8 +287,7 @@ def test_prompt_and_turn_end_print_only_the_notice_also_when_it_fails(
     assert hook("not json")[0] == ""
     assert hook("[]")[0] == ""
     marker = Path(f"{_entry.notice_marker('claude-code', transcript.stem)}")
-    marker.with_suffix(".pending").unlink()
-    marker.with_suffix(".pending").mkdir()
+    marker.with_suffix(".shown").mkdir()  # reading it fails, with the refusal waiting
     for event in events:
         printed, sender = hook(event)
         assert (printed, sender.data) == ("", json.dumps(event).encode())
@@ -266,8 +296,7 @@ def test_prompt_and_turn_end_print_only_the_notice_also_when_it_fails(
         """No sender can start."""
         raise OSError("unavailable")
 
-    marker.with_suffix(".pending").rmdir()
-    marker.with_suffix(".pending").write_text("401")
+    marker.with_suffix(".shown").rmdir()
     monkeypatch.setattr(_entry.subprocess, "Popen", fail)
     for event in events:
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))

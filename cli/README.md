@@ -506,9 +506,9 @@ Code, Codex and Grok show it at your next prompt or turn end; Claude Code needs
 `live-traces` 0.1.3 or later. Pi shows it at a turn's end, but not in print
 (`-p`) or JSON mode; run `se workflow connect` with `--cli pi` again to get
 that. Antigravity shows none, so check `se workflow status` there. A session
-says it once, and again if the reason changes, or if a send is refused after
-the server has accepted one. Other failures show no notice. The words go to
-you, not to the model.
+says it once, and again if the reason changes, or if the server refuses the key
+again after taking it. Other failures show no notice. The words go to you, not
+to the model.
 
 A run is one piece of work. `se workflow done` ends the run. What the agent
 still writes in that turn is added to it, and subagents already running stay
