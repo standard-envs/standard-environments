@@ -1110,6 +1110,7 @@ export function useTaskManifest(taskId: string, devUserId: string) {
   });
 }
 
+/** A task's start sheet as the signed-in reader sees it. */
 export function useTaskStartSheet(taskId: string, devUserId: string) {
   return useQuery({
     queryKey: queryKeys.taskStartSheet(taskId, devUserId),
