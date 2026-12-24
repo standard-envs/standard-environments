@@ -618,8 +618,12 @@ function useKeptRows(key: string, page: BenchmarkLeaderboardPage | undefined, st
     const filled = (row: BenchmarkLeaderboardRow) => row.evidence_digest && before.get(row.configuration_id)?.evidence_digest === row.evidence_digest ? { ...row, evidence: before.get(row.configuration_id)!.evidence } : row;
     const next = { ...stored, items: stored.items.map(filled), incomplete: stored.incomplete.map(filled) };
     const rows = [...next.items, ...next.incomplete], unread = new Set([...stored.items, ...stored.incomplete]);
-    return rowCandidates({ grouping: "standard", page: next }).map(/** A row still as stored has no trials to report on yet. */ (c, i): Candidate =>
-      unread.has(rows[i]) ? { ...c, target: undefined, trialIds: undefined, children: undefined, loading: true } : c);
+    const targets = new Map(rowCandidates({ grouping: "standard", page: last.page }).map((c) => [c.id, c.target]));
+    // While the page loads, a kept row's target may get narrower than on the last full page, never wider: rows with no trials yet may share its run.
+    return rowCandidates({ grouping: "standard", page: next }).map(/** A row still as stored has no trials to report on yet. */ (c, i): Candidate => {
+      if (unread.has(rows[i])) return { ...c, target: undefined, trialIds: undefined, children: undefined, loading: true };
+      return c.target?.kind === "run_group" ? { ...c, target: targets.get(c.id) } : c;
+    });
   }, [page, stored, last]);
 }
 

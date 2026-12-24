@@ -1598,6 +1598,31 @@ it("names an unchanged row's jobs, not its whole run, once the rebuilt group no 
   expect(target()).toEqual({kind: "jobs", jobIds: [...new Set(groupPage.items[1].evidence.map(item => item.job_id))], trialIds: groupPage.items[1].evidence.map(item => item.trial_id).sort()});
 });
 
+it("keeps naming an unchanged row's own jobs while a row of the same run is regraded", async () => {
+  // One launch of two models: its run holds both rows, so neither is the whole run.
+  const run = groupPage.items[1].evidence[0].group_id;
+  /** *rows* as attempts of that one run. */
+  const shared = (rows: Row[]) => rows.map(row => ({...row, evidence: row.evidence.map(item => ({...item, group_id: run}))}));
+  const {rebuild} = await openReport(LOW, false, undefined, {total: 2, items: digested(shared(groupPage.items))});
+  const target = () => JSON.parse(within(modelRows()[1]).getByText("Analyze control").getAttribute("data-target")!);
+  const before = target();
+  expect(before.kind).toBe("jobs");
+  await rebuild(shared(regradedRows()));
+  expect(within(modelRows()[0]).getByText("Loading…")).toBeInTheDocument();
+  expect(target()).toEqual(before);
+});
+
+it("keeps naming a row's own jobs while a group that shrinks from 51 rows to 50 loads", async () => {
+  // The first read listed two of 51 rows, so no row could claim a whole run; the 48 others may share this one's.
+  const {rebuild} = await openReport(LOW, false, undefined, {total: 51});
+  const target = () => JSON.parse(within(modelRows()[1]).getByText("Analyze control").getAttribute("data-target")!);
+  const before = target();
+  expect(before.kind).toBe("jobs");
+  await rebuild([...groupPage.items, ...Array.from({length: 48}, (_, i) => ({...groupPage.items[0], configuration_id: `next-page-${i}`}))]);
+  expect(modelRows()).toHaveLength(50);
+  expect(target()).toEqual(before);
+});
+
 it("keeps the first page's report open while the next page of a group scored live loads", async () => {
   const {heading, reads, user} = await openReport(LOW, false, null, {total: 51});
   await user.click(screen.getByRole("button", {name: "Next"}));

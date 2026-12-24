@@ -2138,10 +2138,11 @@ reports and the empty notice until a successful read.
 Under Standard on a custom benchmark, SE Analyze keeps its rows and the open report while a
 rebuild's new page loads over REST (2026-12-23). `useKeptRows` lists the rows of the new stored
 page, which Zero sends only to a reader holding its key. A row with the same `evidence_digest` as in
-the last full page keeps that page's trials, so its report and launch controls stay. Whether it
-names its whole run or only its jobs is worked out on the new page, except that a changed row's runs
-are not known until the full page answers. A changed or
-new row shows its name and new count, and Loading… in place of those controls; its open report
+the last full page keeps that page's trials, so its report and launch controls stay. While
+the page loads, a kept row's target may get narrower than on the last full page, never wider: it
+names its whole run only if it did there and the new page still holds every row, else its own jobs.
+Trials the rebuild added to that run from another row are not known until the full page answers. A
+changed or new row shows its name and new count, and Loading… in place of those controls; its open report
 closes until the full page answers. A run group or attempt the reader lost therefore leaves with the
 rebuild. Report histories are read again as each rebuilt page arrives, so an unshared or deleted
 report goes once that read answers. The last full page is forgotten on a withdrawal, on another
