@@ -25,9 +25,14 @@ export const DANGER = "button-secondary border-err/50 bg-err-dim hover:border-er
 
 const UNDER_WAY: Readonly<Record<string, string>> = { accept: "Opening the pull request…", take: "Pushing the branch…" };
 
+/** The task's pull request: the decision's own, else the newest one its pushes opened. */
+function pullRequestOf(decision: EvalDecision): string | null {
+  return safeHttpsUrl(decision.pull_request ?? decision.shared.findLast((push) => push.pull_request !== null)?.pull_request);
+}
+
 /** How far a decision got, in words and color, with the pull request the task has. */
 function Decided({ decision }: { decision: EvalDecision }) {
-  const link = safeHttpsUrl(decision.pull_request);
+  const link = pullRequestOf(decision);
   let words = plain(decision.state);
   let color = "text-muted";
   if (decision.state === "started") {
@@ -160,7 +165,7 @@ function Confirm({ userId, evalId, task, action, team, unfinished, onBack, onSen
     return (
       <div className="space-y-1 text-[12px]">
         <p className="text-muted">
-          Sets it aside. Nothing is pushed.{task.decision?.pull_request ? " The pull request stays open." : null}
+          Sets it aside. Nothing is pushed.{task.decision !== null && pullRequestOf(task.decision) !== null ? " The pull request stays open." : null}
         </p>
         <div className="flex flex-wrap gap-2">
           {back}

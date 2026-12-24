@@ -844,6 +844,8 @@ const decisionSchema = z.object({
   pull_request: z.string().nullable(),
   repository: z.string().nullable(),
   branch: z.string().nullable(),
+  /** Each push of the task, oldest first. */
+  shared: z.array(z.object({ pull_request: z.string().nullable() })),
 }).nullable();
 const evalTaskSchema = z.object({
   id: z.string(),

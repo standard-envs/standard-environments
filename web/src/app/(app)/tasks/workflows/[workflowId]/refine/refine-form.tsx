@@ -85,6 +85,8 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
       router.push(workflowHref(workflowId));
     },
   });
+  // An answered start holds the form until the next page replaces it.
+  const starting = start.isPending || start.isSuccess;
   const typed = FIELDS.some(([field]) => draft[field] !== "");
   useLeaveGuard(typed && !start.isSuccess, LEAVE);
 
@@ -99,7 +101,7 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
       className="surface-card space-y-3 p-4"
       onSubmit={/** Start, once the form is ready. */ (event) => {
         event.preventDefault();
-        if (ready && !start.isPending) start.mutate();
+        if (ready && !starting) start.mutate();
       }}
     >
       <label className="block space-y-1 text-[12px] text-muted">
@@ -161,8 +163,8 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
       <MachineCost id="refine-cost" what="Starting a refinement" />
       {start.isError ? <p role="alert" className="text-[12px] text-err">{failureOf(start.error)}</p> : null}
       <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" className="button-primary" disabled={!ready || start.isPending} aria-describedby="refine-cost">
-          {start.isPending ? "Starting…" : "Start"}
+        <button type="submit" className="button-primary" disabled={!ready || starting} aria-describedby="refine-cost">
+          {starting ? "Starting…" : "Start"}
         </button>
         {repository === null ? (
           <p className="text-[11.5px] text-warn">

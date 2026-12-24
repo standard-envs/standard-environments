@@ -122,6 +122,23 @@ it("shows why a decision failed beside the pull request it had before", async ()
   expect(within(task()).queryByText("Accepted")).not.toBeInTheDocument();
 });
 
+it("keeps a dropped task's newest pull request, though a branch was pushed since", async () => {
+  const pushed = (number: number | null) => ({
+    repository: "example-org/notes", branch: "eval", commit: "0123abc", unconfirmed: false,
+    pull_request: number === null ? null : `https://github.com/example-org/notes/pull/${number}`,
+  });
+  await open({
+    [BASE]: decidable({
+      action: "drop", at: AT, state: "made", error: null, pull_request: null, repository: null, branch: null,
+      shared: [pushed(7), pushed(8), pushed(null)],
+    }),
+  });
+  expect(within(task()).getByText("Dropped")).toBeInTheDocument();
+  expect(within(task()).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", "https://github.com/example-org/notes/pull/8");
+  await userEvent.click(within(task()).getByRole("button", { name: "Drop" }));
+  expect(within(task()).getByText(/The pull request stays open\./)).toBeInTheDocument();
+});
+
 const HOSTILE = '<img src=x onerror="alert(1)">';
 
 /** One file's answer: text, read whole unless said otherwise. */
