@@ -142,7 +142,9 @@ the header links to `/trials/<source_trial_id>` whether or not a verdict was rec
 Once the traces read succeeds, each roster seat with no `agent/<seat>/trajectory.json` in the
 list, for the trial or under any `steps/<step>/`, reads "trace missing". The API lists seat files for `team-harness` trials. A 404 on that
 read counts as an empty list, so every roster seat reads "trace missing"; any other failed read
-marks none, and an import with no roster adds no such rows. `imported` is null for a hosted
+marks none, and an import with no roster adds no such rows. On every lane, a failed first read shows
+"Failed to load traces", the error and Retry in place of the empty-list line; a failed re-read of a
+list already shown keeps it, except a 403, which drops the list and shows the error. `imported` is null for a hosted
 trial and for a viewer who fails `viewer_owns`, another admin included, because the importer
 stores every import `owner_only`.
 A `team-harness` trial also has a Team table above Traces (`TrialTeamMembers`), one row per

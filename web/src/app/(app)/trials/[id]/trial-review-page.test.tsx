@@ -58,7 +58,7 @@ afterEach(() => {
 });
 
 /** Render the whole trial page for *trialId* with no transcript yet and a finished run. */
-function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}, refusal: "off" | null = null, traces?: string[] | "fail", transcriptRead?: TranscriptReadState) {
+function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}, refusal: "off" | null = null, traces?: string[] | "fail" | 403, transcriptRead?: TranscriptReadState) {
   /** Keep the detail observer the real workspace mounts while stubbing panel data. */
   function useObservedWorkspace(_taskId: string | undefined, selectedTrialId: string | undefined, _intents: unknown, userId?: string) {
     useQuery({
@@ -91,10 +91,10 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
   });
   vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
   // The page's other reads (verifier, grading retry) are not this test's subject.
-  if (traces === "fail") {
+  if (traces === "fail" || traces === 403) {
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(
       String(url).endsWith("/artifacts")
-        ? new Response("{}", { status: 500 })
+        ? new Response("{}", { status: traces === 403 ? 403 : 500 })
         : new Response("{}", { status: 404 }),
     )));
   } else if (traces) stubTraces(traces);
@@ -481,6 +481,40 @@ it("names no missing trace when the traces read fails", async () => {
   expect(await screen.findByText("3 / 5")).toBeInTheDocument();
   await waitFor(() => expect(page.queries.getQueryState(["trial", TRIAL, "traces", "dev-contributor"])?.status).toBe("error"));
   expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
+});
+
+const NO_FILES = "This run left no readable files, or they have been cleaned up.";
+
+/** A list read that fails is a failed read, not a run that left no files. */
+it.each([["fail", 500], [403, 403]] as const)("shows the error and Retry, not an empty list, when the file list read is %s", async (read, status) => {
+  renderPage(TRIAL, undefined, {}, null, read);
+  const failure = await screen.findByText(`Failed to load traces: Trial traces request failed with HTTP ${status}`);
+  expect(screen.queryByText(NO_FILES)).toBeNull();
+
+  stubTraces(["agent/trajectory.json"]);
+  await userEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
+});
+
+it("says a run left no readable files when the list read answers empty", async () => {
+  renderPage(TRIAL, undefined, {}, null, []);
+  expect(await screen.findByText(NO_FILES)).toBeInTheDocument();
+  expect(screen.queryByText(/^Failed to load traces/)).toBeNull();
+});
+
+it("keeps the listed files when a later read of the list fails", async () => {
+  const page = renderPage(TRIAL, undefined, {}, null, ["agent/trajectory.json"]);
+  expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
+
+  vi.mocked(fetch).mockResolvedValue(new Response("{}", { status: 500 }));
+  await act(async () => {
+    await page.queries.refetchQueries({ queryKey: ["trial", TRIAL, "traces"] });
+    // One timer, queued after the observers' own notify timer, so the page has drawn the failed read.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(page.queries.getQueryState(["trial", TRIAL, "traces", "dev-contributor"])?.status).toBe("error");
+  expect(screen.getByText("agent/trajectory.json")).toBeInTheDocument();
+  expect(screen.queryByText(/^Failed to load traces/)).toBeNull();
 });
 
 /** Seat rows as the API sends them: the recorded Roll Call trial's (orchestrator made part priced), then three it did not hit. */

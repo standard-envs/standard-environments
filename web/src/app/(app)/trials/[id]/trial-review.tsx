@@ -359,6 +359,8 @@ export function TrialReview({ trialId }: { trialId: string }) {
                     )
                   : []}
                 isPending={traces.isPending}
+                error={traces.data ? null : traces.error}
+                onRetry={() => void traces.refetch()}
                 transcript={transcript}
                 capabilities={capabilities}
               />
@@ -545,6 +547,8 @@ export function Traces({
   rows,
   missingSeats = [],
   isPending,
+  error,
+  onRetry,
   transcript,
   capabilities,
 }: {
@@ -554,6 +558,9 @@ export function Traces({
   /** Seats the import recorded whose `agent/<seat>/trajectory.json` is absent. */
   missingSeats?: readonly string[];
   isPending: boolean;
+  /** Why the list could not be read, when no earlier read of it is shown. */
+  error?: Error | null;
+  onRetry?: () => void;
   transcript: Transcript | undefined;
   capabilities: ModuleCapabilities;
 }) {
@@ -593,6 +600,12 @@ export function Traces({
       <h3 className="section-label px-3 py-2.5">traces</h3>
       {isPending ? (
         <p className="px-3 pb-3 font-mono text-[11.5px] text-faint">loading traces…</p>
+      ) : error ? (
+        // A failed read says so: "no readable files" is left to a read that answered with none.
+        <p role="alert" className="px-3 pb-3 text-xs text-err">
+          Failed to load traces: {error.message}{" "}
+          <button type="button" className="text-accent underline" onClick={onRetry}>Retry</button>
+        </p>
       ) : (!rows || rows.length === 0) && missingSeats.length === 0 ? (
         <p className="px-3 pb-3 text-[12px] text-faint">
           This run left no readable files, or they have been cleaned up.
