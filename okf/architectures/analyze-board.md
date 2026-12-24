@@ -2195,8 +2195,11 @@ omits the viewed row or a saved setup with no groups dismisses the report. Task 
 names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
 a note saying why; Refresh under Model groups, on Metrics or SE Analyze, reads the summary,
-the model rows and the setup's board again, so a group saved or a board built since replaces the note. Under
-Standard, Refresh also reads the group list, once per click (STA-970). On a dataset, the summary
+the model rows and the setup's board again, so a group saved or a board built since replaces the note. Metrics
+also asks for a refused setup's board by itself, once each time a board of the benchmark or dataset is stored
+(`leaderboard:<id>`), so a trial made private shows Standard only until the setup's own board is stored again
+(STA-1543). A setup that stays refused keeps Standard and the note. A viewer who has picked Standard since stays
+there, and nothing is asked for the setup. Under Standard, Refresh also reads the group list, once per click (STA-970). On a dataset, the summary
 is read only after the saved opening view answers; until then Metrics shows "Loading stored
 statistics…" and draws no board. While Model groups is deciding or on screen, Analyze
 starts no Standard summary, definition subscription or page (`standardComparisonEnabled`).
