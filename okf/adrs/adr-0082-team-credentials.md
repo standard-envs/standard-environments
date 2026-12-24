@@ -361,9 +361,8 @@ the provider from the model's name.
   needed a migration, and no query filters by these facts. A binding stored before this
   has no such record, and its model stays its entry.
 - **Lanes.** A team holds one lane on a server for each of its agents there, at most all
-  the server has, for the whole run. Its agents start together and
-  may all call at once. A team that is short of lanes on one server waits and holds nothing on
-  the others. Newer jobs leave the free lanes of the full server to it, or a stream of
+  the server has, for the whole run. Its agents start together and may all call at once.
+  A team that is short of lanes on one server waits and holds nothing on the others. Newer jobs leave the free lanes of the full server to it, or a stream of
   one-lane jobs could keep it waiting. [Lane admission](../architectures/run-submission.md#studio-lane-admission-ticket-415-layer-3-of-3-2026-09-16)
   has the rule.
 - **Scoring.** Two builds of one model are two setups, as for an ordinary run

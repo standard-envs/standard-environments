@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: searched the body for owner_key_spend, spend, self-hosted and seat, and read the owner_key_spend.py diff; the one passage found (local OIDC users need the owner role) rests on may_spend_owner_keys, which is unchanged. The body was not otherwise read."
   details: "Named only because owner_key_spend.py and its test changed: spends_owner_keys now also takes a seat's stored model."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T05:03:16.146372Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against TeamSeatPicker, which hands the vault's endpoints to AgentSelector, and walked the seat picker on a worktree server: codex's route list named both connected stand-in servers, and named neither while they were disconnected. The rest of the note was not re-read."
+  details: "A team seat's picker offers each connected self-hosted server as a route (STA-1072)."
