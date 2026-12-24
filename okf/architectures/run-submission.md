@@ -5907,12 +5907,14 @@ listed model by its id or by its Harbor name (`by_id`). So does the check of a r
 bare id stays refused, because Harbor runs that name as sent.
 
 Before anything is stored, `_freeze_seats` writes each admitted seat's model and effort into the seat row and into
-the team the VM runs. A tier in the model's name (`gpt-x-high`) moves to the effort. The name is kept when the seat's
-own command has a `{model}` and no `{reasoning}`, as `agy` and `cursor-agent` commands do: there the name is the
-only place the effort is passed. The seat row says what the seat launched with, and pages show "default effort" when
-it has none. A level Harbor cannot take stays in the row when the seat's own command passes it and its CLI runs that
-command (`launched_reasoning`). Otherwise the row drops it, from the model's name too, so a retry of the row resolves
-as the launch did. The team can still name such a level, for the command that fills it in.
+the team the VM runs. The row holds the model that was admitted (`admitted_model`): a level written after it
+(`gpt-x-high`) is left out, and a name the list holds whole stays. So a retry of the row resolves as the launch did,
+also when the list has since dropped that level. The row's effort is what the seat launched with
+(`launched_reasoning`), and pages show "default effort" when it has none. A level Harbor cannot take counts when the
+seat's own command passes it and its CLI runs that command. In the team, a level in the name that runs moves to the
+effort, but the name is kept when the seat's own command has a `{model}` and no `{reasoning}`, as `agy` and
+`cursor-agent` commands do: there the name is the only place the effort is passed. The team can also still name a
+level Harbor cannot take, for the command that fills it in.
 
 A catalog seat that picks the gateway and names no saved key runs as an ordinary platform gateway run does
 ([ADR-0082](../adrs/adr-0082-team-credentials.md#seats-with-no-saved-credential)). `_owner_binding` calls the same

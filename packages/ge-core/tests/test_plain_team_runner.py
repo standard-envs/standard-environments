@@ -258,6 +258,7 @@ def test_a_level_harbor_cannot_pass_is_logged_once_for_its_agent(
     # Pi runs the task's own command, which fills the level in; codex never does.
     seats["filled"] = _entry("pi", OPENAI, PROXY, "sol")
     seats["unread"] = seats["refused"]
+    seats["only named"] = seats["refused"]
     seats["named"] = {
         **login,
         "run": support.team_seat_run(
@@ -267,12 +268,14 @@ def test_a_level_harbor_cannot_pass_is_logged_once_for_its_agent(
         ),
     }
     levels = {"refused": "ultra", "passed": "high", "silent": None}
-    members = [{"name": n, "cli": "codex", "reasoning": r} for n, r in levels.items()]
-    level = {"reasoning": "ultra", "command": "run {model} {reasoning}"}
+    sol = {"cli": "codex", "model": "sol"}
+    members = [{"name": n, **sol, "reasoning": r} for n, r in levels.items()]
+    level = {"model": "sol", "reasoning": "ultra", "command": "run {model} {reasoning}"}
     members += [
         {"name": "filled", "cli": "pi", **level},
         {"name": "unread", "cli": "codex", **level},
-        {"name": "named", "cli": "cursor-agent", "reasoning": "high"},
+        {"name": "only named", "cli": "codex", "model": "sol-ultra"},
+        {"name": "named", "cli": "cursor-agent", "model": "grok-4.7-high"},
     ]
     _written(_runner(tmp_path), _spec(_roles(seats, members=members)))
     assert [r.getMessage() for r in caplog.records if "effort" in r.getMessage()] == [
@@ -282,6 +285,8 @@ def test_a_level_harbor_cannot_pass_is_logged_once_for_its_agent(
         "own default unless the task's own command passes it",
         "unread: Harbor cannot pass effort 'ultra' to codex, so it runs at the CLI's "
         "own default",
+        "only named: Harbor cannot pass effort 'ultra' to codex, so it runs at the "
+        "CLI's own default",
     ]
 
 

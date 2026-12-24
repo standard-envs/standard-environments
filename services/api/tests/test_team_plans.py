@@ -2044,6 +2044,7 @@ async def test_preview_names_the_key_of_a_harness_pick_that_carries_none(
             "ultra",
             "ultra",
         ),
+        ('model="opus-ultra"\ncommand="x {model}"', None, "ultra"),
     ],
     ids=[
         "listed",
@@ -2052,6 +2053,7 @@ async def test_preview_names_the_key_of_a_harness_pick_that_carries_none(
         "named where the command has no place, and in the model",
         "one the harness cannot take",
         "one the harness cannot take and the command passes",
+        "one the harness cannot take, only in the name the command passes",
     ],
 )
 async def test_preview_says_what_effort_the_tasks_own_command_runs_at(
@@ -2065,7 +2067,7 @@ async def test_preview_says_what_effort_the_tasks_own_command_runs_at(
     [plan], _, _ = await _keyed_preview(
         monkeypatch,
         bundle_storage,
-        {HOME: {"opus": ("low", "high")}},
+        {HOME: {"opus": ("low", "high", "ultra")}},
         team=team.encode(),
         seats=seats,
     )

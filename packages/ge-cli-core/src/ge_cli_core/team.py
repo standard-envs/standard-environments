@@ -197,11 +197,25 @@ def used_reasoning(member: dict[str, Any]) -> str | None:
     return effort
 
 
-def launched_reasoning(member: dict[str, Any], passed: str | None) -> str | None:
-    """The effort a member's CLI starts with: the one Harbor's class *passed*, else the
-    one in its own command, for a CLI that runs it."""
-    own = member.get("command") and member["cli"] not in _HEADLESS
-    return passed or (used_reasoning(member) if own else None)
+def admitted_model(model: str, ran: str) -> tuple[str, str | None]:
+    """The model that *ran* as *model* writes it, provider prefix kept, and the level
+    written after it; a name listed whole has none."""
+    prefix, slash, name = model.rpartition("/")
+    ran = ran.rpartition("/")[2]
+    if not name.startswith(f"{ran}-"):
+        return model, None
+    return f"{prefix}{slash}{ran}", name.removeprefix(f"{ran}-")
+
+
+def launched_reasoning(
+    member: dict[str, Any], ran: str, passed: str | None
+) -> str | None:
+    """The effort a member's CLI starts with on the model that *ran*: the one Harbor's
+    class *passed*, else the one in its own command, for a CLI that runs it."""
+    if passed or not member.get("command") or member["cli"] in _HEADLESS:
+        return passed
+    level = member.get("reasoning") or admitted_model(member["model"], ran)[1]
+    return used_reasoning({**member, "reasoning": level})
 
 
 def _profile_key(runtime: dict[str, Any]) -> str:

@@ -181,7 +181,8 @@ starts. The model must still be on the credential's list.
 team-harness starts Claude, Codex, Antigravity and Gemini through Harbor's class even
 when the task gives them a command, so a command of theirs passes no level. Every other
 CLI runs its command. `launched_reasoning` holds this rule, and the seat row, the
-preview and the runner's log line all use it.
+preview and the runner's log line all use it. A level that is only in the model's name
+counts too, but not on a gateway key, where the command gets the served name without it.
 
 Cursor lists one name per level (`grok-4.7-high`). An effort such a name already ends in
 is not passed to Harbor again (`name_says_effort`).
@@ -224,12 +225,15 @@ credential and list the API reads itself. Agreed at the plan stop on
   that keeps its own command may freeze none. This does not prove what the
   image contains.
 - The launch freezes each seat's model and effort once, for the seat row and
-  the team the VM runs. A tier in a model's name moves to the effort, unless
-  the seat's own command takes a model and no effort. The seat row says what
-  the seat launched with, and a level that was dropped leaves its model's
-  name too. A retry has only that row, so it resolves as the launch did. The
-  team keeps a level that the seat's command fills in and Harbor cannot take,
-  because the command cannot be filled without one.
+  the team the VM runs. The row holds the model that was admitted, without a
+  level in its name (`admitted_model`), and the effort the seat launched with.
+  A retry has only that row, so it needs no level that the list may drop
+  later. A name the list holds whole (`grok-4.7-high`) stays whole. Rows from
+  before 2026-12-24 can still hold a level in the name. Such a row retries
+  when that level is its effort too, else while the list names the level.
+- The team keeps the name its author wrote where the seat's command needs the
+  level in it, and a level the command fills in that Harbor cannot take. Else
+  a level in the name that runs moves to the effort there too.
 - The result is frozen on `job_seat_credentials.binding`, beside the key.
   `job_team_seats.options` feeds the public evaluation digest, so a binding
   there would have cost every team trial its evaluation identity.

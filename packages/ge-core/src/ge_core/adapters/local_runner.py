@@ -71,7 +71,7 @@ from ge_cli_core.models.model_shapes import (
 from ge_cli_core.models.platform_gateway_providers import is_platform_gateway_model
 from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_cli_core.scrubber import SHAPES
-from ge_cli_core.team import launched_reasoning
+from ge_cli_core.team import admitted_model, launched_reasoning
 from ge_core.adapters.local_runner_waiters import (
     LocalSupervisorWaiters,
 )
@@ -1548,11 +1548,13 @@ class LocalHarborRunner:
         seats = {}
         for index, (name, seat) in enumerate(roles.seats.items()):
             assert seat.run is not None
-            written = members[name].get("reasoning")
+            member, ran = members[name], seat.run.model_name
+            tier = admitted_model(member.get("model") or "", ran)[1]
+            written = member.get("reasoning") or tier
             if (
                 written
                 and EFFORT_OPTION not in seat.run.kwargs
-                and not name_says_effort(seat.run.name, seat.run.model_name, written)
+                and not name_says_effort(seat.run.name, ran, written)
             ):
                 logger.warning(
                     "%s: Harbor cannot pass effort %r to %s, so it runs at the CLI's "
@@ -1561,7 +1563,7 @@ class LocalHarborRunner:
                     written,
                     seat.run.name,
                     " unless the task's own command passes it"
-                    if launched_reasoning(members[name], None)
+                    if launched_reasoning(member, ran, None)
                     else "",
                 )
             key, base_url = _seat_route(seat)

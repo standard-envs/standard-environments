@@ -96,6 +96,7 @@ from ge_cli_core.team import (
     LineupPlan,
     SeatCredential,
     SeatTarget,
+    admitted_model,
     command_inputs,
     launched_reasoning,
     used_reasoning,
@@ -762,13 +763,6 @@ class TeamLaunch:
         )
 
 
-def _bare_model(model: str, tier: str, ran: str) -> str:
-    """*model* without the *tier* its name ends in, when the rest is the model that
-    *ran*; a name listed whole stays."""
-    base = model.removesuffix(f"-{tier}")
-    return base if base.rpartition("/")[2] == ran.rpartition("/")[2] else model
-
-
 def _frozen_runtime(
     member: Mapping[str, Any], binding: Mapping[str, Any] | None
 ) -> dict[str, Any]:
@@ -785,22 +779,24 @@ def _frozen_runtime(
         named = member.get("reasoning") is not None
         return {"reasoning": used_reasoning(dict(member))} if named else {}
     if not member.get("command") or command_inputs(dict(member))[1]:
-        named = model.replace("{reasoning}", effort)
-        model = _bare_model(named, effort, binding["model"])
+        model = model.replace("{reasoning}", effort)
+        base, tier = admitted_model(model, binding["model"])
+        model = base if tier == effort else model
     return {"model": model, "reasoning": effort}
 
 
 def _frozen_seat(seat: TeamTargetSeat, member: dict[str, Any]) -> TeamTargetSeat:
-    """*seat* saying what its frozen *member* launched with, so a retry, which has only
-    the seat, resolves as the launch did."""
+    """*seat* saying the model admitted for its frozen *member* and the effort it
+    launched with, so a retry, which has only the seat, needs no level in a name."""
     if seat.binding is None:
         return seat
-    effort = launched_reasoning(member, seat.binding["effort"])
-    level = member.get("reasoning") or "{reasoning}"
-    model = member["model"].replace("{reasoning}", level)
-    if effort is None:
-        model = _bare_model(model, level, seat.binding["model"])
-    return replace(seat, model=model, reasoning=effort)
+    ran = seat.binding["model"]
+    named = member["model"].replace("{reasoning}", member.get("reasoning") or "")
+    if seat.binding["route"] == "byok":
+        # The worker gives the task's command this name, which holds no level.
+        member = {**member, "model": ran}
+    effort = launched_reasoning(member, ran, seat.binding["effort"])
+    return replace(seat, model=admitted_model(named, ran)[0], reasoning=effort)
 
 
 def _freeze_seats(

@@ -1027,6 +1027,58 @@ def test_a_seat_keeps_its_tier_where_its_command_can_pass_it(
     assert (frozen["model"], frozen["reasoning"]) == runs
 
 
+@pytest.mark.parametrize(
+    "route, command, written, level",
+    [
+        ("native", "pi {model}", {"model": "sol-ultra"}, "ultra"),
+        ("byok", "pi {model}", {"model": "sol-ultra"}, None),
+        ("byok", "pi {model}", {"model": "sol-ultra", "reasoning": "ultra"}, None),
+        ("byok", "pi {reasoning}", {"model": "sol", "reasoning": "ultra"}, "ultra"),
+    ],
+    ids=["its own key", "a gateway key", "written twice", "a place for the level"],
+)
+def test_a_gateway_seat_claims_no_level_that_only_its_models_name_holds(
+    route: str, command: str, written: dict[str, str], level: str | None
+) -> None:
+    """There the worker gives the task's command the served name, which has no level."""
+    binding = {"route": route, "kind": "api_key", "model": "openai/sol", "effort": None}
+    seat = team_submission.TeamTargetSeat(
+        "a", None, "pi", written["model"], None, True, False, False, False
+    )
+    member = {"name": "a", "cli": "pi", "command": command, **written}
+    row = team_submission._frozen_seat(replace(seat, binding=binding), member)
+    assert (row.model, row.reasoning) == ("sol", level)
+
+
+def _worker(
+    monkeypatch: pytest.MonkeyPatch, cli: str, key: UserCredential, wrote: str
+) -> None:
+    """Give `TEAM`'s first worker this CLI, saved *key* and these task.toml lines."""
+    head, _, tail = TEAM.decode().partition(
+        'model = "sol"\ncommand = "codex -m {model}"'
+    )
+    above, _, below = head.rpartition('cli = "codex"')
+    toml = f'{above}cli = "{cli}"{below}{wrote}{tail}'
+    monkeypatch.setitem(SAVED, WORKER_KEY, key)
+    monkeypatch.setattr(
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(return_value={"task.toml": toml.encode()}),
+    )
+
+
+def _ran(session: Any) -> tuple[Any, ...]:
+    """What the first worker's roster entry, seat row and grant say."""
+    [lineup] = session.of(JobTeamLineup)
+    [entry] = [m for m in lineup.effective_team["members"] if m["name"] == "worker-1"]
+    [row] = [s for s in session.of(JobTeamSeat) if s.seat_name == "worker-1"]
+    return (
+        (entry["model"], entry.get("reasoning")),
+        (row.model, row.reasoning),
+        _bindings(session)["worker-1"]["effort"],
+    )
+
+
 PASSES = "codex -m {model} -c effort={reasoning}"
 PI = "pi --model {model} --thinking {reasoning}"
 
@@ -1036,10 +1088,18 @@ PI = "pi --model {model} --thinking {reasoning}"
     [
         (PASSES, "sol", "xhigh", ("sol", "xhigh"), ("sol", "xhigh"), "xhigh"),
         (PASSES, "sol", "ultra", ("sol", "ultra"), ("sol", None), None),
-        (PASSES, "sol-low", "high", ("sol-low", "high"), ("sol-low", "high"), "high"),
+        (PASSES, "sol-low", "high", ("sol-low", "high"), ("sol", "high"), "high"),
+        (None, "sol-low", "high", ("sol-low", "high"), ("sol", "high"), "high"),
         ("codex -m {model}", "sol", "high", ("sol", None), ("sol", None), None),
-        ("x {model}", "sol-low", "high", ("sol-low", "low"), ("sol-low", "low"), "low"),
-        ("x {model}", "sol-high", "high", *[("sol-high", "high")] * 2, "high"),
+        ("x {model}", "sol-low", "high", ("sol-low", "low"), ("sol", "low"), "low"),
+        (
+            "x {model}",
+            "sol-high",
+            "high",
+            ("sol-high", "high"),
+            ("sol", "high"),
+            "high",
+        ),
         (
             "x {model}",
             "sol-{reasoning}",
@@ -1051,21 +1111,41 @@ PI = "pi --model {model} --thinking {reasoning}"
         (PASSES, "sol-bogus", "bogus", ("sol-bogus", "bogus"), ("sol", None), None),
         (None, "sol-bogus", "bogus", ("sol-bogus", "bogus"), ("sol", None), None),
         (PI, "sol", "bogus", *[("sol", "bogus")] * 2, None),
-        (PI, "sol-bogus", "bogus", *[("sol-bogus", "bogus")] * 2, None),
-        ("pi {model}", "sol-bogus", "bogus", *[("sol-bogus", "bogus")] * 2, None),
+        (PI, "sol-bogus", "bogus", ("sol-bogus", "bogus"), ("sol", "bogus"), None),
+        (
+            "pi {model}",
+            "sol-bogus",
+            "bogus",
+            ("sol-bogus", "bogus"),
+            ("sol", "bogus"),
+            None,
+        ),
         (
             "pi {model}",
             "sol-{reasoning}",
             "bogus",
             ("sol-{reasoning}", "bogus"),
-            ("sol-bogus", "bogus"),
+            ("sol", "bogus"),
             None,
         ),
+        (
+            "x {model}",
+            "sol-{reasoning}",
+            "xhigh",
+            ("sol-{reasoning}", "xhigh"),
+            ("sol-xhigh", "xhigh"),
+            "xhigh",
+        ),
+        (PASSES, "sol-ultra", None, ("sol-ultra", None), ("sol", None), None),
+        (None, "sol-ultra", None, ("sol-ultra", None), ("sol", None), None),
+        (PI, "sol-ultra", None, ("sol-ultra", None), ("sol", "ultra"), None),
+        ("pi {model}", "sol-ultra", None, ("sol-ultra", None), ("sol", "ultra"), None),
     ],
     ids=[
         "unlisted",
         "not taken by Harbor",
         "in the name and the command",
+        "one in the name and another written, with no command",
         "no place in the command",
         "no place, one in the name",
         "no place, the same one in the name and unlisted",
@@ -1076,6 +1156,11 @@ PI = "pi --model {model} --thinking {reasoning}"
         "not taken, in the name and passed by its command",
         "not taken, in the name its command passes",
         "not taken, filled into the name its command passes",
+        "filled into a name the list holds whole",
+        "not taken, only in the name, on a CLI whose command never runs",
+        "not taken, only in the name, with no command",
+        "not taken, only in the name, by a command with a place for both",
+        "not taken, only in the name its command passes",
     ],
 )
 async def test_an_untouched_seat_launches_and_retries_with_the_effort_it_can_run(
@@ -1085,57 +1170,70 @@ async def test_an_untouched_seat_launches_and_retries_with_the_effort_it_can_run
     relist: Callable[[str], None],
     command: str | None,
     model: str,
-    reasoning: str,
+    reasoning: str | None,
     member: tuple[str, str | None],
     seat: tuple[str, str | None],
     granted: str | None,
 ) -> None:
     """The seat says what it launched with, also a level only its own command passes,
-    and a retry of it gives the same grant."""
-    listed["openai"]["sol"] = ("low", "ultra")
-    head, _, tail = TEAM.decode().partition(
-        'model = "sol"\ncommand = "codex -m {model}"'
-    )
-    wrote = f'model = "{model}"\nreasoning = "{reasoning}"\n'
+    and a retry of it gives the same grant, also when its list has no level left."""
+    listed["openai"] |= {"sol": ("low", "ultra"), "sol-xhigh": ()}
+    wrote = f'model = "{model}"\n'
+    if reasoning is not None:
+        wrote += f'reasoning = "{reasoning}"\n'
     if command is not None:
         wrote += f'command = "{command}"'
-        if command.startswith("pi "):
-            above, _, below = head.rpartition('cli = "codex"')
-            head = f'{above}cli = "pi"{below}'
-            monkeypatch.setitem(
-                SAVED, WORKER_KEY, saved(WORKER_KEY, "openai", CredentialKind.API_PROXY)
-            )
-            names = {"sol": ("low", "ultra")}
-            monkeypatch.setattr(
-                team_submission,
-                "credential_models_catalog",
-                AsyncMock(side_effect=lambda _s, _c, key: listing(key, names)),
-            )
+    cli, kind = "codex", CredentialKind.OAUTH_SUBSCRIPTION
+    if command and command.startswith("pi "):
+        cli, kind = "pi", CredentialKind.API_PROXY
+        monkeypatch.setattr(
+            team_submission,
+            "credential_models_catalog",
+            AsyncMock(side_effect=lambda _s, _c, key: listing(key, listed["openai"])),
+        )
+    _worker(monkeypatch, cli, saved(WORKER_KEY, "openai", kind), wrote)
+    source = await launch.submit(_body())
+    assert _ran(launch.session) == (member, seat, granted)
+    launch.services.model_gateway = None
+    for levels in (("low", "ultra"), ()):
+        listed["openai"]["sol"] = levels
+        session = _retried(monkeypatch, launch, source)
+        await _retry(launch, session, source)
+        assert _ran(session) == (member, seat, granted)
+
+
+async def test_a_row_that_kept_its_level_in_the_name_still_retries(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    listed: Any,
+    relist: Callable[[str], None],
+) -> None:
+    """Rows from before 2026-12-24 say `gemini-helium-high`, and a retry copies them."""
+    others = team_submission.user_listed_catalog
+
+    async def read(session: Any, row: Any, key: UserCredential, **kw: Any) -> Any:
+        """Antigravity's list names a release, as codex's does."""
+        if key.credential_id != WORKER_KEY:
+            return await others(session, row, key, **kw)
+        return listing(key, {"gemini-helium": ("high",)}, "1.2.0")
+
+    monkeypatch.setattr(team_submission, "user_listed_catalog", read)
+    codex = b'cli = "codex"\nmodel = "sol"\ncommand = "codex -m {model}"'
+    agy = b'cli = "agy"\nmodel = "gemini-helium-high"\ncommand = "agy --model {model}"'
+    monkeypatch.setitem(SAVED, WORKER_KEY, saved(WORKER_KEY, "antigravity"))
+    files = {"task.toml": TEAM.replace(codex, agy)}
     monkeypatch.setattr(
-        team_submission,
-        "read_bundle_files",
-        AsyncMock(return_value={"task.toml": (head + wrote + tail).encode()}),
+        team_submission, "read_bundle_files", AsyncMock(return_value=files)
     )
     source = await launch.submit(_body())
-
-    def stored(session: Any) -> tuple[Any, ...]:
-        """What the first worker's roster entry, seat row and grant say."""
-        [lineup] = session.of(JobTeamLineup)
-        [entry] = [
-            m for m in lineup.effective_team["members"] if m["name"] == "worker-1"
-        ]
-        [row] = [s for s in session.of(JobTeamSeat) if s.seat_name == "worker-1"]
-        return (
-            (entry["model"], entry.get("reasoning")),
-            (row.model, row.reasoning),
-            _bindings(session)["worker-1"]["effort"],
-        )
-
-    assert stored(launch.session) == (member, seat, granted)
+    named, granted = ("gemini-helium-high", "high"), "high"
+    assert _ran(launch.session) == (named, ("gemini-helium", "high"), granted)
+    [row] = [s for s in launch.session.of(JobTeamSeat) if s.seat_name == "worker-1"]
+    row.model = "gemini-helium-high"
     launch.services.model_gateway = None
     session = _retried(monkeypatch, launch, source)
     await _retry(launch, session, source)
-    assert stored(session) == (member, seat, granted)
+    assert _ran(session) == (named, named, granted)
 
 
 async def test_a_retry_runs_what_ran_after_its_model_gains_a_level(
