@@ -61,9 +61,21 @@ def folder() -> Path:
     return _push.config_path().parent.absolute() / "ssh"
 
 
-def _literal(path: object) -> str:
-    """*path* as `ssh` reads it back: a `%` there would otherwise start a token."""
-    return str(path).replace("%", "%%")
+def _quoted(path: object) -> str:
+    """*path* as `ssh` reads it between double quotes, where a `%` starts a token."""
+    return str(path).replace("%", "%%").replace("\\", r"\\").replace('"', r"\"")
+
+
+def _pattern(path: object) -> str:
+    """*path* for an Include, which takes a file pattern: `?` is any one character, as
+    older OpenSSH reads `%%` and a doubled backslash differently here."""
+    return re.sub(r"[\\%\[]", "?", str(path)).replace('"', r"\"")
+
+
+def _word(path: object) -> str:
+    """*path* as one word of our `ProxyCommand`. `ssh` counts the quotes on that line
+    before a shell does, and skips one after a backslash, so that stands outside."""
+    return shlex.quote(str(path)).replace("\\", r"'\\'").replace("%", "%%")
 
 
 def _token_hash(host: str, port: int, user: str) -> str:
@@ -121,7 +133,7 @@ def _ensure_private_dir(path: Path, *, strict: bool) -> None:
 
 def write_config() -> Path:
     """Write our config, readable by the owner only, and return it. Not handled in its
-    path: a `"` can stop every `ssh`, and `${` every `ssh` to a sandbox."""
+    path: a `${` or a line break, which can stop every `ssh`."""
     program = shutil.which(sys.argv[0]) or shutil.which(COMMAND)
     if program is None:
         raise _push.PushRefused(f"cannot find the `{COMMAND}` program on PATH")
@@ -130,23 +142,23 @@ def write_config() -> Path:
     path = ssh_dir / "config"
     # The full path, as a desktop app starts with a short PATH; links are kept.
     parts = [
-        _literal(shlex.quote(str(Path(program).absolute()))),
+        _word(Path(program).absolute()),
         "sandbox",
         "ssh-connect",
         "--dir",
-        _literal(shlex.quote(str(ssh_dir))),
+        _word(ssh_dir),
     ]
     if sock_dir != ssh_dir:
-        parts.extend(["--socket-dir", _literal(shlex.quote(str(sock_dir)))])
+        parts.extend(["--socket-dir", _word(sock_dir)])
     if cfg_home := _active_config_home():
-        parts.extend(["--config-home", _literal(shlex.quote(str(cfg_home)))])
+        parts.extend(["--config-home", _word(cfg_home)])
     # Someone else's git link can choose the host and login name, and `ssh` runs this in
     # a shell: so no login name here, and the `Match` skips a host with a quote in it.
     parts.extend(["--port", "%p", "--", "'%h'"])
     text = _CONFIG.format(
         command=" ".join(parts),
-        folder=_literal(ssh_dir),
-        socket_folder=_literal(sock_dir),
+        folder=_quoted(ssh_dir),
+        socket_folder=_quoted(sock_dir),
     )
     _workflow_state.replace_file(path, text.encode())
     return path
@@ -167,7 +179,7 @@ def include(config: Path) -> tuple[Path, bool]:
         # The first line decides, so once ours is on top the answer stays the same.
         end = b"\r\n" if before.split(b"\n", 1)[0].endswith(b"\r") else b"\n"
         block = end.join(
-            [_MARK.encode(), f'Include "{_literal(config)}"'.encode(), b""]
+            [_MARK.encode(), f'Include "{_pattern(config)}"'.encode(), b""]
         )
         if before.startswith(block):
             return path, False

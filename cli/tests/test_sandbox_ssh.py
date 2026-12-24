@@ -216,15 +216,37 @@ def test_socket_folder_uses_ssh_dir_when_short_and_falls_back_when_long(
 def test_a_percent_in_the_folder_is_not_read_as_a_token(
     tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`ssh` expands `%` in the Include too, where a bad token stops every host."""
+    """An Include reads `%%` as two characters up to OpenSSH 9.2, so it gets a `?`."""
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "100%"))
     assert CliRunner().invoke(app, ["sandbox", "setup", "ssh"]).exit_code == 0
     written = f"{tmp_path}/100%%/ssh"
-    assert f'Include "{written}/config"' in (home / ".ssh" / "config").read_text()
+    include = f'Include "{tmp_path}/100?/ssh/config"'
+    assert include in (home / ".ssh" / "config").read_text()
     ours = (tmp_path / "100%" / "ssh" / "config").read_text()
     assert f'    UserKnownHostsFile "{written}/%C.known_hosts"' in ours
     assert f"--dir {written}" in ours
     assert f"--config-home {tmp_path}/100%%" in ours
+
+
+@pytest.mark.parametrize(
+    "name",
+    ['q"x', 'two"q"x', "b\\x", 'b\\"x', "b\\'x", "end\\", "a[b]c", "100%", "it's"],
+)
+def test_ssh_reads_back_every_path_of_a_folder_with_an_odd_name(
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The system `ssh` finds our block, reads each path whole, and other hosts work."""
+    place = tmp_path / name
+    monkeypatch.setenv("SE_CONFIG_HOME", str(place))
+    assert CliRunner().invoke(app, ["sandbox", "setup", "ssh"]).exit_code == 0
+    argv = ["ssh", "-G", "-F", str(home / ".ssh" / "config")]
+    subprocess.run([*argv, "github.com"], capture_output=True, check=True)
+    found = subprocess.run([*argv, "box.sandbox"], capture_output=True, text=True)
+    assert f"\nuserknownhostsfile {place}/ssh/" in found.stdout
+    lines = found.stdout.replace("%%", "%").splitlines()
+    words = shlex.split(next(x for x in lines if x.startswith("proxycommand ")))
+    assert words[words.index("--dir") + 1] == str(place / "ssh")
+    assert words[words.index("--config-home") + 1] == str(place)
 
 
 def _server(
