@@ -157,8 +157,8 @@ whose saved tasks are unavailable, keeps no row. The score worker's start runs
 (`computed_at` null, as the migration leaves every setup) and with no row; a setup whose
 build stored nothing is left for a change to mark. No read marks such a setup since
 2026-11-16, so a backfill that fails tries again on a failure-only doubling wait
-(`retry_beside`) until it commits. A start-up step before it that fails (`project_queued`) arms
-the same retry of the whole start-up projection, so the backfill still runs.
+(`retry_beside`) until it commits. A repair before it that fails (`project_queued`) arms
+the same retry of the pass's repairs, so the backfill still runs.
 
 A REST read serves the stored page when the reader may read everything it covers
 (`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule
@@ -375,7 +375,7 @@ the commit (see "Marks and the rebuild"). The writers:
   family does when every row the commit queued is `drain_only` (STA-316's access triggers,
   below); until
   2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
-  start-up pass, which marks every dataset with tasks once for the round registry after its families)
+  start-up pass, which marks every dataset with tasks once for the round registry before its families)
   project queued families and mark the same way. Both first drop, in one
   pass over the whole queue, the rows of every family with only family-wide rows and no
   trial, Harbor job or stored trial or job outcome.
@@ -1008,7 +1008,7 @@ one more entry in that tuple. All three run through one marking helper (`_mark_p
 reads every stored page: Standard boards (`analyze_group_stats`) and each model setup's stored
 row (every `SETUP_KINDS` table), whose setup it also dirties for its owner's rebuild. The first
 two checks inspect inline evidence; newly split pages were built after those rules and carry
-their samples in parts instead. Before the pages, `project_queued` also runs
+their samples in parts instead. After the pages, `project_queued` also runs
 `score_projection.queue_unstarted_receipts`, queueing once each
 family whose stored usage still lists a receipt from an execution that never started its agent.
 Since 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
@@ -1359,8 +1359,9 @@ benchmark's owner lock and removes them again: a drain that held that lock acros
 committed rows the delete could not see, and a drain after it finds no run groups to read.
 Zero does not publish the table.
 
-Each process's start pass (`score_projection._project_queued`, after its other backfills)
-runs `leaderboard_totals.backfill_task_totals`: every owner holding a row in any of its kind's
+Each process's start pass (`score_projection._repair_stored`, after its other backfills
+and before the queue) runs
+`leaderboard_totals.backfill_task_totals`: every owner holding a row in any of its kind's
 board tables that is unstored (`stored_owners`) is stored whole, and each creator on those
 datasets missing from `stored_creators` has their creator rows replaced from their private
 families and recorded in `leaderboard_totals_creators` (`_store_gap` ->
@@ -1373,7 +1374,7 @@ leaves the rest for the next start. Every published dataset has a rounds header 
 stored whole once a drain's `mark_family_boards` returns it (a setup or a `/rounds` change).
 A failure is logged per owner and the pass goes on; it logs
 `leaderboard totals backfill owners= stored= ms=`, then raises the first failure, so
-`project_queued` arms its one retry, which stores only the owners still unstored. The
+`project_queued` arms one retry of its repairs, which stores only the owners still unstored. The
 migration to these columns empties the table, which nothing read, so the first start pass
 after it refills every owner. STA-254's migration (`20261202_leaderboard_totals_sparse_creators`)
 deletes every creator row, so the next start pass stores only their private families. Its

@@ -258,7 +258,7 @@ async def test_startup_reconciliation_runs_refresh_all_canonical_task_counts(
         """Yield a stub async session with a no-op AsyncMock commit."""
         yield SimpleNamespace(commit=AsyncMock())
 
-    await score_projection._project_queued(sessions)  # type: ignore[arg-type]
+    await score_projection.project_queued(sessions)  # type: ignore[arg-type]
 
     called.assert_awaited_once_with(sessions)
 

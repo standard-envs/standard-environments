@@ -1,6 +1,7 @@
 """The score drain keeps leaderboard totals per owner, pool, configuration and task
 (STA-125), and they read back as the evidence they were stored from (STA-136)."""
 
+import asyncio
 import contextlib
 import logging
 import re
@@ -1184,13 +1185,83 @@ async def test_one_call_reads_the_fork_pairs_once_for_every_owner(monkeypatch):
     )
 
 
-async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
-    """A process's start pass stores whole every owner a drain has not, with the pass's
-    own sessions, after its other backfills."""
+#: The start pass's two halves, each in the order it runs them.
+REPAIRS = (
+    "backfill_stored_inputs",
+    "mark_every_round_registry",
+    "refresh_all_publication_run_counts",
+    "refresh_all_canonical_task_counts",
+    "reconcile_publication_current_flags",
+    "backfill_dataset_headers",
+    "backfill_stored_pages",
+    "mark_untimed_pages",
+    "mark_roundless_pages",
+    "backfill_model_setups",
+    "mark_pages_missing_row_fields",
+    "backfill_board_sections",
+    "backfill_task_totals",
+    "backfill_reader_totals",
+)
+QUEUE_STEPS = (
+    "queue_stale_sentinels",
+    "queue_unstarted_receipts",
+    "queue_refusal_labels",
+    "queue_failure_classes",
+    "queue_lineage_retained",
+    "queue_missing_ttft",
+    "queue_published_nonpublic_benchmarks",
+    "_project_families",
+)
+
+
+def _stub_start_pass(monkeypatch, **effects: Any) -> tuple[list[str], Any]:
+    """Replace every start-pass step with one that notes its call, then runs its entry
+    in *effects*; returns the calls and a stub session maker."""
     from ge_api.services import (
         benchmark_reader_totals,
         canonical_task_counts,
         leaderboard_model_refresh,
+        publication_ranking,
+    )
+
+    order: list[str] = []
+    for name in (*REPAIRS, *QUEUE_STEPS):
+
+        async def record(*args, name=name, **kwargs):
+            """Note the step's call, then do what the test asked of it."""
+            order.append(name)
+            return await effects[name]() if name in effects else 0
+
+        # The module the pass takes the step from: its own, else the one defining it.
+        module = next(
+            module
+            for module in (
+                score_projection,
+                completed_rounds,
+                publication_ranking,
+                canonical_task_counts,
+                analyze_stats,
+                leaderboard_model_refresh,
+                leaderboard_totals,
+                benchmark_reader_totals,
+            )
+            if hasattr(module, name)
+        )
+        monkeypatch.setattr(module, name, AsyncMock(side_effect=record))
+
+    @asynccontextmanager
+    async def sessions():
+        """One stub session."""
+        yield SimpleNamespace(commit=AsyncMock())
+
+    return order, sessions
+
+
+async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
+    """A process's start pass stores whole every owner a drain has not, with the pass's
+    own sessions, after its other repairs and before the queue."""
+    from ge_api.services import (
+        benchmark_reader_totals,
         pass_timing,
         publication_ranking,
     )
@@ -1199,67 +1270,18 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
     monkeypatch.setattr(
         pass_timing, "time", SimpleNamespace(monotonic=lambda: next(clock))
     )
-    steps = {
-        score_projection: (
-            "backfill_stored_inputs",
-            "queue_stale_sentinels",
-            "queue_unstarted_receipts",
-            "queue_refusal_labels",
-            "queue_failure_classes",
-            "queue_lineage_retained",
-            "queue_missing_ttft",
-            "queue_published_nonpublic_benchmarks",
-            "_project_families",
-        ),
-        completed_rounds: ("mark_every_round_registry",),
-        publication_ranking: (
-            "refresh_all_publication_run_counts",
-            "reconcile_publication_current_flags",
-        ),
-        canonical_task_counts: ("refresh_all_canonical_task_counts",),
-        analyze_stats: (
-            "backfill_dataset_headers",
-            "backfill_stored_pages",
-            "mark_untimed_pages",
-            "mark_roundless_pages",
-            "mark_pages_missing_row_fields",
-            "backfill_board_sections",
-        ),
-        leaderboard_model_refresh: ("backfill_model_setups",),
-        leaderboard_totals: ("backfill_task_totals",),
-        benchmark_reader_totals: ("backfill_reader_totals",),
-    }
-    order: list[str] = []
-    for module, names in steps.items():
-        for name in names:
-
-            def record(*args, name=name, **kwargs):
-                """Note the step's call."""
-                order.append(name)
-                return 0
-
-            monkeypatch.setattr(module, name, AsyncMock(side_effect=record))
-
-    @asynccontextmanager
-    async def sessions():
-        """One stub session."""
-        yield SimpleNamespace(commit=AsyncMock())
-
-    await score_projection._project_queued(sessions)
+    order, sessions = _stub_start_pass(
+        monkeypatch, _project_families=AsyncMock(return_value=3)
+    )
+    assert await score_projection.project_queued(sessions) == 3
     publication_ranking.refresh_all_publication_run_counts.assert_awaited_once_with(
         sessions
     )
     leaderboard_totals.backfill_task_totals.assert_awaited_once_with(sessions)
     benchmark_reader_totals.backfill_reader_totals.assert_awaited_once_with(sessions)
-    others = {name for names in steps.values() for name in names} - {
-        "backfill_task_totals",
-        "backfill_reader_totals",
-    }
-    assert order.index("queue_missing_ttft") < order.index("_project_families")
-    assert order.index("queue_failure_classes") < order.index("_project_families")
-    assert order.index("backfill_task_totals") > max(map(order.index, others))
-    # A benchmark's readers are compared with its owner's rows, so they come after.
-    assert order[-2:] == ["backfill_task_totals", "backfill_reader_totals"]
+    # A rebuild reads the stored inputs, so they are first; a benchmark's readers are
+    # compared with its owner's rows, so they come after; the queue's drain is last.
+    assert order == [*REPAIRS, *QUEUE_STEPS]
     lines = [
         record.getMessage()
         for record in caplog.records
@@ -1275,3 +1297,56 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
         for name in order
         if name not in reconciles
     ]
+
+
+@pytest.mark.parametrize("step", ["queue_failure_classes", "_project_families"])
+async def test_a_queue_step_that_never_ends_leaves_no_repair_undone(monkeypatch, step):
+    """A release every hour stops a pass that outlasts it, so the repairs come first."""
+    reached = asyncio.Event()
+
+    async def hang():
+        """Say the step began, then never end."""
+        reached.set()
+        await asyncio.Event().wait()
+
+    order, sessions = _stub_start_pass(monkeypatch, **{step: hang})
+    running = asyncio.create_task(score_projection.project_queued(sessions))
+    await asyncio.wait_for(reached.wait(), 1)
+    running.cancel()
+    await asyncio.gather(running, return_exceptions=True)
+    assert order == [*REPAIRS, *QUEUE_STEPS[: QUEUE_STEPS.index(step) + 1]]
+
+
+@pytest.mark.parametrize(
+    ("failing", "retried"),
+    [
+        (["mark_untimed_pages"], [REPAIRS]),
+        (["queue_failure_classes"], [QUEUE_STEPS]),
+        (["mark_untimed_pages", "queue_failure_classes"], [REPAIRS, QUEUE_STEPS]),
+    ],
+    ids=["repair", "queue", "both"],
+)
+async def test_a_failed_half_retries_alone_and_never_stops_the_other(
+    monkeypatch, failing, retried
+):
+    """A failure stops its own half only: the other runs whole, the first failure is
+    raised after both, and each failed half's retry repeats no step of the other."""
+    effects = {name: AsyncMock(side_effect=[OSError(name), 0]) for name in failing}
+    order, sessions = _stub_start_pass(monkeypatch, **effects)
+    armed: list[tuple[Any, str, str]] = []
+    monkeypatch.setattr(score_projection, "retry_beside", lambda *a: armed.append(a))
+    with pytest.raises(OSError, match=failing[0]):
+        await score_projection.project_queued(sessions)
+
+    def ran(half: tuple[str, ...]) -> list[str]:
+        """The steps of *half* up to its failing one, or all of them."""
+        stop = next((i for i, name in enumerate(half, 1) if name in failing), None)
+        return list(half[:stop])
+
+    assert order == [*ran(REPAIRS), *ran(QUEUE_STEPS)]
+    # One key would have the second failure dropped as the first one's retry.
+    assert len({key for _, _, key in armed}) == len(armed) == len(retried)
+    for (attempt, _, _), half in zip(armed, retried, strict=True):
+        order.clear()
+        await attempt()
+        assert order == list(half)

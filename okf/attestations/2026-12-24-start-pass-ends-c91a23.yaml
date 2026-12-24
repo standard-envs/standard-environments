@@ -1,0 +1,40 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:44:37.621885Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass passage (every queue row is projected once per start, through the release that changes Zero) against project_queued, _repair_stored and _project_queued, and its 2026-12-24 times and starts against the live step lines. The rest of the note was not re-read."
+  details: "The start pass repairs stored boards, counts and totals first and projects the queue second; each half retries alone."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:44:39.862925Z"
+  kind: reread
+  status: pass
+  method: "Read the five passages that name the start pass (setups backfill, round registry marks, page checks, board sections, totals backfill) against _repair_stored, _project_queued, _mark_pages, backfill_board_sections and backfill_task_totals. The rest of the note was not re-read."
+  details: "The repairs run before the queue is projected, and a failed repair retries the repairs, not the whole pass."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:44:43.018371Z"
+  kind: reread
+  status: pass
+  method: "Read the sentinel paragraph against _project_queued and queue_stale_sentinels. The rest of the note was not re-read."
+  details: "queue_stale_sentinels is still the first queue step, now after the repairs."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:44:45.967831Z"
+  kind: reread
+  status: pass
+  method: "Read the startup timing paragraph (STA-462) against project_queued, startup_pass and run_startup_reconcile_pass. The rest of the note was not re-read."
+  details: "The step lines are the same; the repairs' lines now come before the queue steps'."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:44:49.353474Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md and zero-display-sync.md changed. Searched both notes for project_queued, start-up pass, start pass, startup pass, _project_families, backfill_ and score worker: no match. The notes were not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:44:49.353474Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md and zero-display-sync.md changed. Searched both notes for project_queued, start-up pass, start pass, startup pass, _project_families, backfill_ and score worker: no match. The notes were not re-read."

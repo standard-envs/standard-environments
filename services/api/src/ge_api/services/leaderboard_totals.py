@@ -873,7 +873,7 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
     families, each in its own commit under the drain's owner lock."""
     started = time.monotonic()
     # Review finding (#3118, catch a failed owner read) does not hold: `project_queued`
-    # retries the whole start pass when a step raises, as for `backfill_stored_pages`'
+    # retries the pass's repairs when one raises, as for `backfill_stored_pages`'
     # unguarded owner read, and a caught failure would retry nothing.
     async with sessions() as session:
         held: set[tuple[str, UUID]] = set()

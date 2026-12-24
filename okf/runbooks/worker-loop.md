@@ -2010,9 +2010,19 @@ changes its key columns.
 
 Every queue row, failed ones too, is projected once each time the process serving
 `scores` starts (`project_queued`, one family per commit; it logs how many families it projected and
-how many still fail, and how many stored leaderboard pages it backfilled: the pass then
+how many still fail, and how many stored leaderboard pages it backfilled: the pass
 marks each benchmark holding a board stored before pages, `backfill_stored_pages`).
-Its three repairs (`queue_stale_sentinels`, `queue_unstarted_receipts`,
+Since 2026-12-24 the pass runs in two halves. `_repair_stored` goes first: it stores missing
+board inputs, marks every dataset for the round registry, corrects publication and member
+counts, marks each board stored in an older form and stores missing totals. That took 53
+seconds on 2026-12-24. `_project_queued` then queues the families its checks find stale and
+projects the queue, which took two hours that day, longer than the time between releases.
+While the queue went first, each of the 12 starts from 02:03 to 14:10 UTC was stopped before
+any of those repairs but the stored inputs ran. A half that fails retries alone
+(`retry_beside`) and does not stop the other. A repair that reads a family still waiting in
+the queue stores the figures a live read gives at that moment; the family's own projection
+then rewrites its totals and marks its boards and datasets again.
+Three of its queue steps (`queue_stale_sentinels`, `queue_unstarted_receipts`,
 `queue_lineage_retained`) queue each family in its own transaction, as `--requeue` does,
 whose commit projects it; on 2026-11-03 one transaction holding 70 families ran 7 minutes.
 Two more start-up passes, `queue_missing_ttft` and `queue_published_nonpublic_benchmarks`, queue

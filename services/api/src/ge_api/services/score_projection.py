@@ -109,7 +109,8 @@ logger = logging.getLogger(__name__)
 #: `drain`'s timing line, which production reads in every process.
 _drain_line = info_line(f"{__name__}.drain")
 
-#: The retry key and name of the start-up projection (`project_queued`).
+#: The retry keys and names of the start pass's two halves (`project_queued`).
+REPAIR_STORED = "repair of stored boards and totals"
 PROJECT_QUEUED = "score projection of queued changes"
 #: Immediate retries of a projection that hit a lock timeout, deadlock or
 #: serialization failure; any other error is a bug, recorded on the queue row.
@@ -2345,22 +2346,27 @@ async def queue_published_nonpublic_benchmarks(
 
 
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """`_project_queued`, raising a failure after arming one retry of it: no read marks
-    what its later backfills mark, so a step failing before them must not skip them."""
+    """Repair what is stored, then project the queue, whose hours outlast a release;
+    a failed half retries alone and is raised once both ran."""
+    done = 0
+    failure: Exception | None = None
     try:
-        return await _project_queued(sessions)
-    except Exception:
+        await _repair_stored(sessions)
+    except Exception as exc:
+        retry_beside(partial(_repair_stored, sessions), REPAIR_STORED, REPAIR_STORED)
+        failure = exc
+    try:
+        done = await _project_queued(sessions)
+    except Exception as exc:
         retry_beside(partial(_project_queued, sessions), PROJECT_QUEUED, PROJECT_QUEUED)
-        raise
+        failure = failure or exc
+    if failure is not None:
+        raise failure
+    return done
 
 
 async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Queue start-up backfills, project the queue and rebuild pages missing fields."""
-    # The stored inputs outcomes projected before them lack come from the stored rows,
-    # a few hundred at a time, without a re-projection. First: each step below commits
-    # queue rows its commit projects, which may start a rebuild or follow reading them.
-    with startup_pass(_drain_line, "backfill_stored_inputs"):
-        await backfill_stored_inputs(sessions)
+    """Queue the families start-up checks find stale, then project the queue."""
     with startup_pass(_drain_line, "queue_stale_sentinels"):
         sentinels = await queue_stale_sentinels(sessions)
     logger.info("queued stale sentinel families families=%d", sentinels)
@@ -2381,7 +2387,17 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     with startup_pass(_drain_line, "queue_published_nonpublic_benchmarks"):
         await queue_published_nonpublic_benchmarks(sessions)
     with startup_pass(_drain_line, "_project_families"):
-        done = await _project_families(sessions, retry_failed=True)
+        return await _project_families(sessions, retry_failed=True)
+
+
+async def _repair_stored(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """Store or mark once what older code left out of boards, counts and totals; the
+    queue's drain corrects what these read of a family still waiting in it."""
+    # The stored inputs outcomes projected before them lack come from the stored rows,
+    # a few hundred at a time, without a re-projection. First: a rebuild a later step
+    # or the queue asks for reads them.
+    with startup_pass(_drain_line, "backfill_stored_inputs"):
+        await backfill_stored_inputs(sessions)
     # Every dataset with tasks is marked once for the round registry: a change an older
     # process wrote queued its family but marked no dataset, and this pass recovers it.
     # Review: "each restart re-registers every dataset" was shown invalid: marks of
@@ -2451,10 +2467,9 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     from ge_api.services.benchmark_reader_totals import backfill_reader_totals
 
     # Review finding (local review, start-pass tests reach this unpatched) does not
-    # hold: both tests that run `_project_queued` patch `backfill_reader_totals`.
+    # hold: every test that runs `project_queued` patches `backfill_reader_totals`.
     with startup_pass(_drain_line, "backfill_reader_totals"):
         await backfill_reader_totals(sessions)
-    return done
 
 
 async def drain_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
