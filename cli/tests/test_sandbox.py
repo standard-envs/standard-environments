@@ -1061,9 +1061,13 @@ def test_secret_set_names_the_registry_for_an_unknown_name(
     """A name outside the presets exits 2 and lists the names `set` knows."""
     _, seen = _secret(monkeypatch, _preview())
     read: list[bytes] = []
-    monkeypatch.setattr(
-        "ge_cli._sandbox._read_value", lambda name: read.append(name.encode()) or ""
-    )
+
+    def _record(name: str) -> str:
+        """Note that a value was asked for, and give an empty one."""
+        read.append(name.encode())
+        return ""
+
+    monkeypatch.setattr("ge_cli._sandbox._read_value", _record)
     res = CliRunner().invoke(app, ["sandbox", "secret", "set", "NOPE"])
     assert res.exit_code == 2
     assert read == []
