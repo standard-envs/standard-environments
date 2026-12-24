@@ -337,9 +337,9 @@ another: every job's machine runs as the same Google account.
 
     The eval form picks one eval's choices. Its start takes each role's `credential_id` out of
     the request, refuses one that the owner can't spend on that CLI, keeps the rest under the
-    eval's id before the service is asked, and sends the service no credential. A refused start
-    drops them. Once a press got no answer they stay, even if a later one is refused, since the
-    eval may have been made.
+    eval's id before the service is asked, and sends the service no credential. They stay
+    whatever it answers, since an eval of that id may already be there. A refused form's picks
+    are read by nobody: only that eval's job asks for them.
 
     A choice is for one CLI, so a lane that is switched to another CLI does not use it. If the
     chosen credential was removed, the job is refused (`choice_removed`), and so it is when it

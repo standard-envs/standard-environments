@@ -55315,7 +55315,7 @@
     },
     "/refinement/workflows/{workflow_id}/rounds/{round_id}/evals": {
       "post": {
-        "description": "The eval's records once the service takes the form. The picks are stored before\nit is asked, because the eval's job may ask for access before the answer is back.",
+        "description": "The eval's records once the service takes the form. The picks are stored before\nit is asked, because the eval's job may ask for access before the answer is back.\nThey stay whatever it answers: an eval of this id may already be there.",
         "operationId": "startRefinementEval",
         "parameters": [
           {

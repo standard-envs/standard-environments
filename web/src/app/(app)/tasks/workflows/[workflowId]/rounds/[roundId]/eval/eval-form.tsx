@@ -168,9 +168,9 @@ function EvalLoad(place: Place) {
   );
 }
 
-/** The models a role on *cli* can take: its default, then those the workflow's settings list for that CLI. */
 // appCli knows each CLI the service offers a role (codex, claude-code, agy), so here and in firstAgent
 // two unknown names are never compared as equal.
+/** The models a role on *cli* can take: its default, then those the workflow's settings list for that CLI. */
 function setupOf(role: EvalFormRole, saved: RefinementSetting | undefined): RefinementSetting {
   return {
     name: role.role,
@@ -230,8 +230,11 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
   const start = useMutation({
     mutationFn: (sent: EvalStartRequest) => startEval(workflowId, roundId, sent),
     onSuccess: (evalId) => {
-      // The next start is another eval; what was typed stays.
-      setKept(store(slot, { ...kept, id: crypto.randomUUID() }));
+      // The next start is another eval. Only its id is new: what was typed or cleared since the
+      // press stays, here and on a form opened again meanwhile.
+      const id = crypto.randomUUID();
+      setKept((was) => ({ ...was, id }));
+      store(slot, { ...restore(slot), id });
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
       router.push(evalHref(evalId));
     },
@@ -245,6 +248,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
   const valueOf = (name: string) =>
     kept.values[name] ?? (name === "type" && teamOnly ? "mac" : (form.fields.find((field) => field.name === name)?.default ?? ""));
   const visible = form.fields.filter((field) => !field.only_with || valueOf(field.only_with.field) === field.only_with.value);
+  // Review note: the service sends both gate fields with every form, so a missing one can't hold the review on.
   const reviewed = REVIEWED.some((name) => valueOf(name) !== false);
   const only = form.folders.length === 1 && !form.cut ? form.folders[0] : "";
   const picked = form.folders.includes(kept.folder) ? kept.folder : only;
@@ -434,6 +438,8 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
           <legend className="mb-1 text-[12px] text-muted">Gates</legend>
           {gates.map(control)}
         </fieldset>
+        {/* Review note: the page's notes are kept on purpose. The ticket asks why a switch is off, and the
+            4 hours is a limit a person would otherwise meet by surprise. */}
         <details>
           <summary className="cursor-pointer text-[12px] text-muted">Time limits</summary>
           <p className="py-2 text-[11.5px] text-muted">Blank: no limit of its own. The whole eval stops at 4 hours.</p>

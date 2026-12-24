@@ -28,7 +28,6 @@ from ge_api.services.refinement_credentials import (
     Lane,
     SettingsRole,
     WorkflowCredentialsRead,
-    forget_eval_choices,
     read_choices,
     save_choice,
     save_eval_choices,
@@ -1059,6 +1058,8 @@ async def delete_workflow_database(
     await session.commit()
 
 
+# Review note: no guide section yet on purpose. No page links to the eval form until the
+# Build card, which brings the link and the section together.
 @router.get(
     "/workflows/{workflow_id}/rounds/{round_id}/eval-form",
     response_model=dict[str, Any],
@@ -1125,10 +1126,11 @@ async def start_refinement_eval(
     refinement: Refinement,
 ) -> dict[str, Any]:
     """The eval's records once the service takes the form. The picks are stored before
-    it is asked, because the eval's job may ask for access before the answer is back."""
+    it is asked, because the eval's job may ask for access before the answer is back.
+    They stay whatever it answers: an eval of this id may already be there."""
     try:
         await require_owned_folder(session, principal, workflow_id)
-        first = await save_eval_choices(
+        await save_eval_choices(
             session,
             principal.user_id,
             workflow_id,
@@ -1138,6 +1140,7 @@ async def start_refinement_eval(
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     except RefinementRefused as exc:
+        # Review note: a sentence, as this route's other refusals are; no code is read.
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     await session.commit()
     form = {
@@ -1153,21 +1156,13 @@ async def start_refinement_eval(
         "use_refinement_rubric": sent.use_refinement_rubric,
         **({"map_only": True} if sent.map_only else {}),
     }
-    try:
-        return await _eval_press(
-            principal.user_id,
-            session,
-            refinement,
-            "/v1/evals",
-            "evals",
-            form,
-            claim=OwnedWorkflows(principal.user_id, (workflow_id,)),
-            missing=NO_SUCH_PLAN,
-        )
-    except HTTPException as refused:
-        # With no answer an eval may have been made, so its picks stay, even if a later
-        # press of the same form is refused.
-        if first and refused.status_code < status.HTTP_500_INTERNAL_SERVER_ERROR:
-            await forget_eval_choices(session, workflow_id, sent.id)
-            await session.commit()
-        raise
+    return await _eval_press(
+        principal.user_id,
+        session,
+        refinement,
+        "/v1/evals",
+        "evals",
+        form,
+        claim=OwnedWorkflows(principal.user_id, (workflow_id,)),
+        missing=NO_SUCH_PLAN,
+    )

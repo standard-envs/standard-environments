@@ -483,19 +483,37 @@ async def test_a_team_s_start_asks_to_map_it_with_the_builder_alone(
     )
 
 
-@pytest.mark.parametrize(
-    ("status", "answered", "kept"), [(409, 409, 0), (422, 422, 0), (500, 503, 1)]
-)
-async def test_a_refused_start_keeps_no_pick_and_a_lost_one_keeps_them(
-    form: Presses, status: int, answered: int, kept: int
+@pytest.mark.parametrize(("status", "answered"), [(409, 409), (422, 422), (500, 503)])
+async def test_a_start_keeps_its_pick_whatever_the_service_answers(
+    form: Presses, status: int, answered: int
 ) -> None:
-    """Break: choices left for an eval that never was, or taken from one that may be."""
+    """Break: a pick taken back after the answer, when an eval may be there."""
     form.answer = lambda _request: httpx.Response(
         status, json={"error": "commit_changed", "summary": "The commit changed."}
     )
     builds = _save(form)
     answer = await form.press(OWNER, START, _sent(builder=_role("codex", builds)))
-    assert (answer.status_code, len(_kept(form))) == (answered, kept), answer.text
+    assert (answer.status_code, len(_kept(form))) == (answered, 1), answer.text
+
+
+async def test_a_refused_start_takes_back_no_pick_of_a_later_one(
+    form: Presses,
+) -> None:
+    """Break: a start refused after a later one of the same form was taken drops that
+    one's pick, so its job runs on another sign-in."""
+    builds = _save(form)
+    sent = _sent(builder=_role("codex", builds))
+
+    async def refused_after_another(_request: httpx.Request) -> httpx.Response:
+        form.answer = lambda _later: httpx.Response(200, json=DOCUMENT)
+        later = await form.press(OWNER, START, sent)
+        assert later.status_code == 200, later.text
+        return httpx.Response(422, json={"summary": "No."})
+
+    form.answer = refused_after_another
+    answer = await form.press(OWNER, START, sent)
+
+    assert (answer.status_code, len(_kept(form))) == (422, 1), answer.text
 
 
 async def test_a_refusal_after_a_lost_answer_keeps_the_picks(form: Presses) -> None:

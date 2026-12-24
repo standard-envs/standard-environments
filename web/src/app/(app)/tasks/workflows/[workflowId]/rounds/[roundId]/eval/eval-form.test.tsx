@@ -104,6 +104,8 @@ function app(form = formDoc(), settings: object[] = []) {
     keys: KEYS as object,
     /** A read that answers 503, by the end of its path. */
     down: "",
+    /** What a start waits for before it is answered. */
+    hold: undefined as Promise<void> | undefined,
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), "http://localhost");
@@ -117,6 +119,7 @@ function app(form = formDoc(), settings: object[] = []) {
     else if (pathname.endsWith(`${workflow}/credentials`)) answer = { body: made.keys };
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/evals`) && init?.method === "POST") {
       made.sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      await made.hold;
       answer = made.answers.length > 1 ? made.answers.shift()! : made.answers[0];
     } else throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${pathname}`);
     return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
@@ -301,6 +304,52 @@ it("makes a new id once a start is accepted, and keeps what was typed until Star
   expect(made.sent[1].values).toEqual({ scenarios: "a rollback" });
   await userEvent.click(screen.getByRole("button", { name: "Start over" }));
   expect(screen.getByLabelText("Scenarios")).toHaveValue("");
+});
+
+/** Hold the next start's answer until what comes back is called. */
+function held(made: ReturnType<typeof app>) {
+  let release = () => {};
+  made.hold = new Promise<void>((done) => { release = done; });
+  return () => release();
+}
+
+it("leaves what was typed or cleared while a start was being answered", async () => {
+  const made = app();
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  let release = held(made);
+  await userEvent.click(await startButton());
+  await userEvent.type(screen.getByLabelText("Scenarios"), "a rollback");
+  release();
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+  expect(screen.getByLabelText("Scenarios")).toHaveValue("a rollback");
+
+  release = held(made);
+  await userEvent.click(await startButton());
+  await userEvent.click(screen.getByRole("button", { name: "Start over" }));
+  release();
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(2));
+  expect(screen.getByLabelText("Scenarios")).toHaveValue("");
+});
+
+it("keeps what a form opened again was given while the first start was being answered", async () => {
+  const made = app();
+  const first = renderForm();
+  await startButton();
+  await chooseJudge();
+  const release = held(made);
+  await userEvent.click(await startButton());
+  first.unmount();
+  const again = renderForm();
+  await startButton();
+  await userEvent.type(screen.getByLabelText("Scenarios"), "a rollback");
+  release();
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+  again.unmount();
+  renderForm();
+  await startButton();
+  expect(screen.getByLabelText("Scenarios")).toHaveValue("a rollback");
 });
 
 it("asks before a link takes a person away from typed text", async () => {

@@ -341,9 +341,10 @@ async def save_eval_choices(
     workflow_id: UUID,
     eval_id: UUID,
     picks: Mapping[str, tuple[str, UUID | None]],
-) -> bool:
+) -> None:
     """Keep *owner*'s picks for one eval; a role with none uses the workflow's again.
-    True when the eval had no pick kept before."""
+    A press refused later keeps them, even over those of the eval already made: they
+    are the same owner's."""
     checked: list[tuple[dict[str, object], UUID | None]] = []
     for role, (named, credential_id) in picks.items():
         cli = _app_cli(named, role)
@@ -353,11 +354,6 @@ async def save_eval_choices(
                 raise RefinementRefused("choice_not_offered", f"{role}: {_NOT_OFFERED}")
         scope = {"workflow_id": workflow_id, "role": role, "cli": cli, "lane": ""}
         checked.append((scope, credential_id))
-    held = await session.scalar(
-        sa.select(RefinementCredentialChoice.credential_id)
-        .filter_by(workflow_id=workflow_id, eval_id=eval_id)
-        .limit(1)
-    )
     # Written only once every pick has passed, so a refusal stores none.
     for scope, credential_id in checked:
         if credential_id is not None:
@@ -368,18 +364,6 @@ async def save_eval_choices(
             .filter_by(**scope, eval_id=eval_id)
             .execution_options(synchronize_session=False)
         )
-    return held is None
-
-
-async def forget_eval_choices(
-    session: AsyncSession, workflow_id: UUID, eval_id: UUID
-) -> None:
-    """Drop every choice kept for an eval that was refused."""
-    await session.execute(
-        sa.delete(RefinementCredentialChoice)
-        .filter_by(workflow_id=workflow_id, eval_id=eval_id)
-        .execution_options(synchronize_session=False)
-    )
 
 
 __all__ = [
@@ -388,7 +372,6 @@ __all__ = [
     "SettingsRole",
     "WorkflowCredentialsRead",
     "choose_credentials",
-    "forget_eval_choices",
     "read_choices",
     "save_choice",
     "save_eval_choices",
