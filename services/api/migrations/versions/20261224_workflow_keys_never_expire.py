@@ -13,6 +13,7 @@ depends_on = None
 
 def upgrade() -> None:
     """Clear `expires_at` on live workflow keys that were made for 90 days."""
+    # bounded: 1 key on production (2026-12-24 22:07Z)
     op.execute(
         """UPDATE api_keys SET expires_at = NULL
         WHERE workflow_id IS NOT NULL AND revoked_at IS NULL AND expires_at > now()

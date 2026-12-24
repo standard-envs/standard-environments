@@ -159,6 +159,8 @@ async def test_create_and_read_api_key_with_workflow_id(
         "locked_principal",
         AsyncMock(return_value=OWNER),
     )
+    grant = AsyncMock(return_value=False)
+    monkeypatch.setattr(settings_router, "grant_se_key", grant)
     session, added, executed_sql = _mock_session_for_issue(folder_found=True)
     app = _app(OWNER, session)
 
@@ -183,6 +185,7 @@ async def test_create_and_read_api_key_with_workflow_id(
     # It lasts until revoked, also when an older page still sends a number of days.
     assert payload["api_key"]["expires_at"] is None
     assert keys[0].expires_at is None
+    assert grant.await_args.kwargs["expires_in_days"] is None
     assert len(events) == 1
     folder_checks = [sql for sql in executed_sql if "FROM trace_folders" in sql]
     assert len(folder_checks) == 1
