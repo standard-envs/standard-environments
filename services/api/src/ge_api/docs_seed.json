@@ -9,6 +9,7 @@
   "docs_seed/import-from-github.json",
   "docs_seed/validate-and-push.json",
   "docs_seed/workflow-setup.json",
+  "docs_seed/upload-requirements.json",
   "docs_seed/harnesses.json",
   "docs_seed/mcp-catalog.json",
   "docs_seed/benchmarks.json",

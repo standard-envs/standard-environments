@@ -25,8 +25,15 @@ from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL, plugin_launch
 from ge_api.services.run_group_lanes import EXECUTION_LANES
 from ge_api.services.run_visibility import AUDIENCES
 from ge_cli._entry import main as se_entry
+from ge_cli._push import publishable_files
 from ge_cli.main import app as se_app
 from ge_cli_core.sandbox_manifest import read_sandbox
+from ge_cli_core.secret_scan import ARCHIVE_SUFFIXES, MAX_TASK_TOML_BYTES
+from ge_cli_core.task_layout import (
+    MAX_BUNDLE_BYTES,
+    MAX_BUNDLE_DECOMPRESSED_BYTES,
+    MAX_BUNDLE_ENTRIES,
+)
 from ge_core.config import RunnerEnvironment
 from ge_core.credentials.oauth_refresh import SUBSCRIPTION_REFRESH
 from ge_core.gcp_batch.gpus import (
@@ -39,6 +46,7 @@ from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.launch_options import user_facing_launch_options
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.harbor.reviewed_hosts import REVIEWED_HOSTS
+from ge_core.harbor.team_contract import FrozenSeat
 from ge_core.lanes import LANES
 from ge_core.metering.payer import (
     OUTCOME_PAYERS,
@@ -47,6 +55,7 @@ from ge_core.metering.payer import (
     Payer,
 )
 from ge_core.models.credential import PROVIDER_DISPLAY_NAMES
+from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.ports.identity import ADMIN_ROLES, Role
 from ge_core.run_plugins import load_plugins, plugins_root
 
@@ -1424,3 +1433,42 @@ def test_api_keys_guide_names_live_session_runs_and_unavailable_usage():
         _block("settings-api-keys", "settings-api-keys-call-records-reading")
     )
     assert "run_summary_id" in reading
+
+
+def _detail(row: str) -> tuple[str, set[str]]:
+    """The Upload requirements bullet that explains *row*: its text and code words."""
+    spans = _block("upload-requirements", f"upload-requirements-{row}")["content"]
+    return _inline(spans), {s["text"] for s in spans if s.get("styles", {}).get("code")}
+
+
+def test_upload_requirements_names_the_files_a_push_packs(tmp_path):
+    """The page names every file and folder a push packs, and a push packs no other."""
+    _, named = _detail("every-task-files")
+    # The command that checks it, and the package exception, packed whole.
+    named -= {"se task pull org/name", "start.sh", "task/"}
+    for name in (*named, "runner/"):
+        path = tmp_path / name / "file" if name.endswith("/") else tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("")
+    packed = {p.relative_to(tmp_path) for p in publishable_files(tmp_path)}
+    assert {f"{p.parts[0]}/" if len(p.parts) > 1 else p.name for p in packed} == named
+
+
+def test_upload_requirements_states_the_limits_and_fields_the_checks_read():
+    """The page's sizes, keys, archive kinds and member fields are the code's own."""
+    limits, _ = _detail("every-task-limits")
+    assert f"{MAX_BUNDLE_BYTES >> 20} MiB packed" in limits
+    assert f"{MAX_BUNDLE_DECOMPRESSED_BYTES >> 30} GiB unpacked" in limits
+    assert f"{MAX_BUNDLE_ENTRIES:,} files" in limits
+    settings, _ = _detail("every-task-name")
+    assert f"{MAX_TASK_TOML_BYTES >> 10} KiB" in settings
+    _, keys = _detail("every-task-keys")
+    assert {key for key in keys if re.fullmatch("[A-Z_]+", key)} == set(
+        TASK_SECRET_ENV_NAMES
+    )
+    _, words = _detail("every-task-allow")
+    assert {w for w in words if w.startswith(".")} == set(ARCHIVE_SUFFIXES)
+    _, fields = _detail("team-members")
+    assert fields - {"[[metadata.team.members]]", "name"} == set(
+        FrozenSeat.model_fields
+    )
