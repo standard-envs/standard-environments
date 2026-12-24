@@ -10,6 +10,8 @@ import { devUserFor, loopbackCaller } from "@/lib/dev-bridge";
  */
 async function handle(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   // The proxy refuses the other paths first; an upload skips it, so this route refuses too.
+  // A CLI's API key is refused with the rest: the production build's own route forwards keys
+  // and sessions, with the helpers it shares from `api-transport.ts`.
   if (workosEnabled()) return Response.json({ detail: SIGN_IN_UNAVAILABLE }, {
     status: 503, headers: { "Cache-Control": "no-store" },
   });

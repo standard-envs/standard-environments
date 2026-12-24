@@ -61,13 +61,6 @@
   status: pass
   method: "Read the opening paragraphs and the AuthKit transport regression paragraph against web/src/proxy.ts and the web tests left. The setup helper was not run. The rest of the note was not re-read."
   details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
-- note: "okf/runbooks/workos-auth-foundation.md"
-  by: "claude/sta-1061-neutral-web-sign-in"
-  at: "2026-12-24T01:46:54.842144Z"
-  kind: reread
-  status: pass
-  method: "Read the opening paragraphs, the frontend test commands, the draft posts paragraph and the four webhook route paragraphs against web/src/proxy.ts, lib/proxy-matcher.ts, the API bridge, blog/draft-access and the tests named. The rest of the note was not re-read."
-  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
 - note: "okf/runbooks/workos-identity-lifecycle.md"
   by: "claude/sta-1061-neutral-web-sign-in"
   at: "2026-12-24T01:46:56.945958Z"
@@ -110,3 +103,10 @@
   status: unknown
   method: "Dependency-only: Read the image and video upload paragraphs, the only ones that describe the API bridge, against the bridge route and the upload limits in web/src/lib/api-transport.ts, which this change leaves alone: images keep their request limit and videos have none. The live-events.md passages that changed are about sign-in. The rest was not read."
   details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The API and worker do not change."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1061-neutral-web-sign-in"
+  at: "2026-12-24T01:58:49.262621Z"
+  kind: reread
+  status: pass
+  method: "Read the opening paragraphs, the frontend test commands, the draft posts paragraph and the four webhook route paragraphs against web/src/proxy.ts and its matcher, lib/proxy-matcher.ts, the API bridge, blog/draft-access, a search of every web/src/app route file for the identity checks, and the tests named. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, web step: the sign-in pages and the WorkOS webhook relay leave this repository, whose web serves only the local development identity and answers 503 under OIDC. The opening section names which paths the proxy and the bridge refuse and which relays still answer. The API and worker do not change."

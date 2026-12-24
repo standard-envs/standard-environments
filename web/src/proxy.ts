@@ -5,6 +5,8 @@ import { SIGN_IN_UNAVAILABLE, workosEnabled } from "@/lib/auth-config";
 /** Let the local development identity through; with OIDC configured, refuse, as this build signs nobody in. */
 export function proxy() {
   if (!workosEnabled()) return NextResponse.next();
+  // `/health` is refused too: a build that can serve nobody must not report healthy.
+  // The production build has its own proxy, which lets the release's health probe through.
   return new NextResponse(SIGN_IN_UNAVAILABLE, {
     status: 503, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" },
   });

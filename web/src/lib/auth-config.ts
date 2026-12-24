@@ -48,6 +48,8 @@ export function safeReturnPath(value: string | null): string {
     ? `${parsed.pathname}${parsed.search}` : DEFAULT_APP_PATH;
 }
 
+// These links open pages only a build that signs people in has. It imports them from here, as does
+// `reauth.ts`, whose redirect the local development identity never triggers.
 export function signInHref(returnTo: string): string {
   return `/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`;
 }

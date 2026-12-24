@@ -122,8 +122,12 @@ Since STA-1061 slice 1.13 this repository's own web signs nobody in. It has no
 the local development identity. With `GE_IDENTITY__BACKEND=oidc` its proxy, API bridge
 and `/blog/draft-access` answer 503, the app layout fails, and the message says to set
 `GE_IDENTITY__BACKEND=dev_header` (`SIGN_IN_UNAVAILABLE` in `web/src/lib/auth-config.ts`);
-none of them falls back to the development user. A build that signs people in, such as
-the production build, supplies those pages and the relay and replaces `web/src/proxy.ts`,
+none of them falls back to the development user. The proxy's refusal covers every page and
+`/health`. The bridge's covers the upload routes, which skip the proxy, and it forwards no CLI
+key. The relays that skip the proxy because they bring their own token or signature (blog,
+Slack, GitHub, gateway, refinement and CLI proxy) still answer.
+A build that signs people in, such as the production build, supplies those pages and the
+WorkOS webhook relay and replaces `web/src/proxy.ts`,
 `lib/auth-session.ts`, `lib/usage-viewer.ts`, the sign-out action, the bridge and the
 draft route. Everything below about the web in OIDC mode describes that build. The API and
 worker in this repository still verify WorkOS tokens as described.
