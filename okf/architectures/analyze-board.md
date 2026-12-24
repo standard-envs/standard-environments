@@ -2199,7 +2199,8 @@ the model rows and the setup's board again, so a group saved or a board built si
 also asks for a refused setup's board by itself, once each time a board of the benchmark or dataset is stored
 (`leaderboard:<id>`), so a trial made private shows Standard only until the setup's own board is stored again
 (STA-1543). A setup that stays refused keeps Standard and the note. A viewer who has picked Standard since stays
-there, and nothing is asked for the setup. Under Standard, Refresh also reads the group list, once per click (STA-970). On a dataset, the summary
+there, and nothing is asked for the setup.
+Under Standard, Refresh also reads the group list, once per click (STA-970). On a dataset, the summary
 is read only after the saved opening view answers; until then Metrics shows "Loading stored
 statistics…" and draws no board. While Model groups is deciding or on screen, Analyze
 starts no Standard summary, definition subscription or page (`standardComparisonEnabled`).

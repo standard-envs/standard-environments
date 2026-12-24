@@ -1,20 +1,20 @@
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-1543-model-page"
-  at: "2026-12-24T17:04:46.634662Z"
+  at: "2026-12-24T18:45:25.150643Z"
   kind: reread
   status: pass
-  method: "Read the 'setup with no saved group' passage (about lines 2174-2200) after editing it, and the include_refusal and held-refusal passages (about 2212-2224, 2296-2312), against modelFallbackReason, modelStatus and the new useLiveSubjects call in web/src/components/benchmark-analyze.tsx. The rest of the note was not re-read."
+  method: "Read the 'setup with no saved group' passage (about lines 2194-2216) after its last edit, and before it the include_refusal and held-refusal passages, against modelFallbackReason, modelStatus and the new useLiveSubjects call in web/src/components/benchmark-analyze.tsx. The rest of the note was not re-read."
   details: "Metrics asks for a refused model setup's board again at each stored board of the benchmark or dataset."
 - note: "okf/architectures/docs-authoring.md"
   by: "claude/sta-1543-model-page"
-  at: "2026-12-24T17:04:49.461090Z"
+  at: "2026-12-24T18:45:27.954097Z"
   kind: reread
   status: pass
-  method: "Read lines 90-108, the Analyze guide's entries, after adding one line, against the analyze-metrics-p paragraph in docs_seed/analyze.json. The rest of the note was not re-read."
+  method: "Read lines 90-108, the Analyze guide's entries, and lines 100-103 again after the last edit, against the analyze-metrics-p paragraph in docs_seed/analyze.json. The rest of the note was not re-read."
   details: "Names the guide's new sentence on the return to Model groups."
 - note: "okf/architectures/campaigns.md"
   by: "claude/sta-1543-model-page"
-  at: "2026-12-24T17:04:52.419775Z"
+  at: "2026-12-24T18:45:30.372694Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the note for analyze-board, model group, Standard, refus, fall back, leaderboard:, modelFallback and include_refusal, and read the line that cites analyze-board.md (round completion on a Standard saved group, not edited). The rest of the note was not read."
