@@ -430,14 +430,14 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   }, [seen, keptKey, boardId, digest, landed, refetchStatus, grant]);
   // Over REST the rows, read again on every rebuild event, tell this board's rebuild: they name another build or stop
   // saying scores are updating. A shared answer still being prepared is stored after that event, so it is not asked for again.
-  // Review finding (no ask when the rows start updating, so no notice then) shown invalid (STA-1034): one read a rebuild.
-  // A task that leaves the score queue with no figure moved sends no `leaderboard:` event, so a notice asked for then, or drawn
-  // from `rows.updating`, would come on and stay on. The rows also do not tell a run in progress from a recalculation. A board
-  // the replica delivers shows either notice from its own mark.
   const { at: builtAt, updating = false } = rows ?? {};
   const overRest = !Array.isArray(parts) && !status.pending;
   const statusUpdating = !!ids && (ids.scores_updating || !!ids.run_in_progress);
   const seenRows = useRef<{ key: string; builtAt: string | number; updating: boolean }>(undefined);
+  // Review finding (no ask when the rows start updating, so no notice then) shown invalid (STA-1034): one read a rebuild.
+  // A task that leaves the score queue with no figure moved sends no `leaderboard:` event, so a notice asked for then, or drawn
+  // from `rows.updating`, would come on and stay on. The rows also do not tell a run in progress from a recalculation. A board
+  // the replica delivers shows either notice from its own mark.
   useEffect(/** Ask for the status again once the rows show this board's rebuild. */ () => {
     if (builtAt === undefined) return;
     const last = seenRows.current;

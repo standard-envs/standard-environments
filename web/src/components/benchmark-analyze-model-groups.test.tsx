@@ -1713,8 +1713,8 @@ it.each(boards)("clears a %s %s board's recalculating notice when its rebuild ch
 /** The board's figures as the live copy delivers them, unchanged by the rows' new build. */
 const DELIVERED = [{ part: '["board"]', digest: "g1", content: BOARD_READ.board }];
 it.each([
-  ["the shared answer", () => { synced.shared = { status: { ...BOARD_STATUS, computed_at: BUILT, run_in_progress: false, building: false, judging: null, invented_claims: null }, parts: DELIVERED, judgeParts: [] }; }, true],
-  ["the live copy", () => { synced.zero = pageReplica(() => undefined); synced.boards.set(BOARD_STATUS.board_id, DELIVERED); }, false],
+  ["the shared answer", /** Serve the published answer's own row and parts. */ () => { synced.shared = { status: { ...BOARD_STATUS, computed_at: BUILT, run_in_progress: false, building: false, judging: null, invented_claims: null }, parts: DELIVERED, judgeParts: [] }; }, true],
+  ["the live copy", /** Serve the board's parts, its rows still over REST. */ () => { synced.zero = pageReplica(() => undefined); synced.boards.set(BOARD_STATUS.board_id, DELIVERED); }, false],
 ] as const)("asks no status for a setup board %s draws when its rows show a new build", async (_, deliver, shared) => {
   deliver();
   const server = await leaveOpen("custom", "models", { replicated: true }, {}, shared);
@@ -1727,6 +1727,7 @@ it.each([
 it.each(["custom", "dataset"] as const)("never draws the old figures again for a %s reader who lost the setup when its rebuild lands", async (kind) => {
   const server = await leaveOpen(kind, "models");
   let refuse!: () => void;
+  /** Hold the next status reads until `refuse` answers the last one. */
   const held = () => vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(() => new Promise((_, reject) => { refuse = () => reject(new CustomBenchmarkRequestError("Trials unavailable", 404)); }));
   held();
   const [first, ...others] = modelPage().items;

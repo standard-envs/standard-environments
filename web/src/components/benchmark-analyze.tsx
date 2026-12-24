@@ -678,10 +678,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // owner keeps one per audience, edited in place.
   // Review finding (removing a group from the setup starts the board over) shown invalid: Standard boards do the same, as the
   // rows do not tell an edit from a lost right.
-  // Review finding (a cache read does not subscribe) shown invalid: `modelPage` below observes this key, so each write renders again.
   const modelScope = hashKey(modelPageKey);
   // The replica's page, listed while it stands in for the first REST answer: a loss between the two counts too.
   const [standIn, setStandIn] = useState<{ scope: string; page: ModelGroupPage }>();
+  // Review finding (a cache read does not subscribe) shown invalid: `modelPage` below observes this key, so each write renders again.
   const modelLosses = useRowLosses(modelScope, client.getQueryData<ModelGroupPage>(modelPageKey) ?? (standIn?.scope === modelScope ? standIn.page : undefined));
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", modelLosses || undefined, undefined, modelMetrics && !!settingsId);
   const modelFallback = !modelView || modelSummary.isPending ? null : modelFallbackReason(modelSummary, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
