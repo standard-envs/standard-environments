@@ -42,7 +42,7 @@ setup_app = typer.Typer(
     help="Set up this computer for sandboxes.", no_args_is_help=True
 )
 app.add_typer(setup_app, name="setup")
-secret_app = typer.Typer(help="Save sandbox secrets.", no_args_is_help=True)
+secret_app = typer.Typer(help="Manage sandbox secrets.", no_args_is_help=True)
 app.add_typer(secret_app, name="secret")
 
 _COLLECTION_PATHS = frozenset({"/sandboxes", "/sandbox-setups", "/sandbox-sizes"})
@@ -805,6 +805,10 @@ def request(
         raise ServerError(detail, response.status_code)
     if not response.is_success:
         raise Refused(detail, response.status_code)
+    # The delete route declares 204 with no body; any other empty answer stays
+    # unreadable, so `rm` says the secret may be deleted rather than guess.
+    if response.status_code == 204 and method == "DELETE":
+        return None
     try:
         return response.json()
     except ValueError as exc:
@@ -1249,13 +1253,20 @@ def _organization(name: str | None) -> str | None:
     return name
 
 
-def _secret_name(name: str, presets: dict[str, Any]) -> str:
-    """The preset a name sets, or a refusal listing the names `set` knows."""
+def _preset_of(name: str, presets: dict[str, Any]) -> str | None:
+    """The preset a name stands for: itself, or the one listing it as a variable."""
     if name in presets:
         return name
     for preset, body in presets.items():
         if name in body.get("variables", []):
             return str(preset)
+    return None
+
+
+def _secret_name(name: str, presets: dict[str, Any]) -> str:
+    """The preset a name sets, or a refusal listing the names `set` knows."""
+    if preset := _preset_of(name, presets):
+        return preset
     known = " ".join(_cell(preset) for preset in sorted(presets))
     raise _push.PushRefused(
         f"{_cell(name)} is not a sandbox secret; use `{COMMAND} sandbox secret "
@@ -1329,6 +1340,89 @@ def _write_refusal(exc: Refused, method: str, name: str) -> str:
     return detail
 
 
+def _preview(
+    org: str | None, *, login: _push.Login, client: httpx.Client
+) -> dict[str, Any]:
+    """The secrets this workspace could use, and the names `set` knows."""
+    params = {"organization_id": org} if org else None
+    try:
+        # The route is served by the hosted service, like the other sandbox calls.
+        return request(
+            "GET", "/sandbox-secrets", login=login, client=client, params=params
+        )
+    except Refused as exc:
+        if exc.status == 404 and org is None:
+            raise Refused("This server does not run sandboxes.", 404) from None
+        raise
+
+
+def _secret_cells(entry: dict[str, Any]) -> tuple[str, str, str, str, str]:
+    """One `secret ls` row: name, owner, what the agent gets, hosts and a note."""
+    notes = []
+    if entry["source"] != "sandbox":
+        label = f" ({entry['label']})" if entry["label"] else ""
+        notes.append(f"from Settings > Credentials{label}")
+    if not entry["available"]:
+        notes.append("not available to a sandbox")
+    return (
+        _cell(entry["name"]),
+        "you" if entry["owner_key"].startswith("user:") else "organization",
+        "a made-up value" if entry["kind"] == "stand_in" else "the value itself",
+        _cell(",".join(entry["hosts"]) or "-"),
+        _cell("; ".join(notes)),
+    )
+
+
+def _entry_to_delete(
+    preview: dict[str, Any], name: str, owner: str, org: str | None
+) -> dict[str, Any]:
+    """This owner's secret of *name*, else of the preset that lists that name."""
+    entries = preview["entries"]
+    # Review (`rm GH_TOKEN` deletes GITHUB), invalid: `set GH_TOKEN` saves that very
+    # secret as GITHUB, and the question, the output and --json all name GITHUB.
+    names = [name, _preset_of(name, preview["presets"])]
+    for wanted in names:
+        if wanted and (entry := _own_entry(entries, wanted, owner)):
+            return entry
+    # Provider and proxy entries are only ever your own.
+    if org is None and any(
+        e["name"] in names and e["source"] != "sandbox" for e in entries
+    ):
+        raise _push.PushRefused(
+            f"{_cell(name)} is managed in Settings > Credentials; nothing was deleted"
+        )
+    holder = "the organization has" if org else "you have"
+    raise _push.PushRefused(f"{holder} no sandbox secret named {_cell(name)}")
+
+
+def _delete_secret(
+    entry: dict[str, Any],
+    org: str | None,
+    *,
+    login: _push.Login,
+    client: httpx.Client,
+) -> None:
+    """Delete *entry*, never calling it deleted unless the server said so."""
+    name = _cell(entry["name"])
+    listing = f"{COMMAND} sandbox secret ls" + (f" --org {org}" if org else "")
+    check = f"{name} may be deleted, check `{listing}`"
+    path = f"/sandbox-secrets/{entry['secret_id']}"
+    try:
+        request("DELETE", path, login=login, client=client)
+    except httpx.TransportError:
+        raise _push.PushRefused(f"The connection was lost; {check}") from None
+    except ServerError as exc:
+        raise _push.PushRefused(f"HTTP {exc.status}; {check}") from None
+    except InvalidResponse:
+        raise _push.PushRefused(
+            f"The server's answer could not be read; {check}"
+        ) from None
+    except Refused as exc:
+        if exc.status == 404:
+            raise _push.PushRefused(f"{name} was already gone") from None
+        raise
+
+
 def _save_secret(
     name: str,
     *,
@@ -1342,16 +1436,7 @@ def _save_secret(
     login = _push.load_login()
     with _push.client() as http:
         org = _organization(org_name)
-        params = {"organization_id": org} if org else None
-        try:
-            # The route is served by the hosted service, like the other sandbox calls.
-            preview = request(
-                "GET", "/sandbox-secrets", login=login, client=http, params=params
-            )
-        except Refused as exc:
-            if exc.status == 404 and org is None:
-                raise Refused("This server does not run sandboxes.", 404) from None
-            raise
+        preview = _preview(org, login=login, client=http)
         me = _push.whoami(login, http)
         owner = f"org_member:{org}" if org else f"user:{me}"
         if hosts is None:
@@ -1472,6 +1557,75 @@ def secret_set_custom(
             fmt=fmt,
             as_json=as_json,
         )
+
+
+@secret_app.command("ls")
+def secret_ls(
+    org: Annotated[
+        str | None,
+        typer.Option("--org", help="Organization id; lists its secrets with yours."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """List sandbox secrets by name; no value is ever shown."""
+    with _errors():
+        organization = _organization(org)
+        login = _push.load_login()
+        with _push.client() as http:
+            entries = _preview(organization, login=login, client=http)["entries"]
+    if as_json:
+        typer.echo(json.dumps(entries, indent=2))
+    elif not entries:
+        typer.echo("No secrets.")
+    else:
+        _print_table(
+            ("NAME", "OWNER", "AGENT GETS", "HOSTS", "NOTE"),
+            sorted(_secret_cells(entry) for entry in entries),
+        )
+
+
+@secret_app.command("rm")
+def secret_rm(
+    name: Annotated[str, typer.Argument(help="Secret name, as `secret ls` shows.")],
+    org: Annotated[
+        str | None,
+        typer.Option("--org", help="Organization id; yours without it."),
+    ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", "-f", help="Delete without asking.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """Delete a secret; sandboxes that use it, running ones too, lose it."""
+    with _errors():
+        if not force and not _is_tty():
+            raise _push.PushRefused(
+                "cannot confirm without a terminal; pass --force to delete "
+                "(running sandboxes that use the secret lose it)"
+            )
+        organization = _organization(org)
+        login = _push.load_login()
+        with _push.client() as http:
+            preview = _preview(organization, login=login, client=http)
+            owner = (
+                f"org_member:{organization}"
+                if organization
+                else f"user:{_push.whoami(login, http)}"
+            )
+            entry = _entry_to_delete(preview, name, owner, organization)
+            whose = "the organization's" if organization else "your"
+            question = (
+                f"Delete {whose} secret {_cell(entry['name'])}? "
+                "Sandboxes that use it, running ones too, lose it."
+            )
+            if not force and not _confirm(question):
+                raise typer.Exit(1)
+            _delete_secret(entry, organization, login=login, client=http)
+    if as_json:
+        done = {"name": entry["name"], "action": "deleted"}
+        typer.echo(json.dumps({**done, "organization_id": organization}))
+    else:
+        typer.echo(f"deleted {_cell(entry['name'])}")
 
 
 @setup_app.command("ssh")
