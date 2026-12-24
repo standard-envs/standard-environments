@@ -9,17 +9,19 @@ import { type EvalMap, fetchEvalMap, refinementKeys } from "@/data/refinement-cl
 
 import { plain } from "../../evals-list";
 
-/** The sections in the local page's words, drawn in this order; an unknown one follows, as it is. */
-const SECTION_WORDS: Readonly<Record<string, string>> = {
-  lifecycle: "Workflow steps", seats: "Participants", messaging: "Communication", processes: "Background processes",
-  hooks: "Hooks", installs: "Installs", access: "Access", applications: "Applications", state: "State",
-  files: "Files", observation: "Observation", failure_modes: "Failure modes", brief_fit: "Brief fit",
-};
-const SUPPORT_WORDS: Readonly<Record<string, string>> = {
-  adapter_required: "Needs adapter", infrastructure_required: "Needs infrastructure", unknown: "Unknown",
-  workflow: "Workflow", harness: "Harness",
-};
-const BASIS_WORDS: Readonly<Record<string, string>> = { observed: "Observed", configured: "Configured", inferred: "Inferred" };
+/** The sections in the local page's words, drawn in this order; an unknown one follows, as it is.
+ *  Maps, so a code such as `toString` is unknown here too. */
+const SECTION_WORDS = new Map([
+  ["lifecycle", "Workflow steps"], ["seats", "Participants"], ["messaging", "Communication"],
+  ["processes", "Background processes"], ["hooks", "Hooks"], ["installs", "Installs"], ["access", "Access"],
+  ["applications", "Applications"], ["state", "State"], ["files", "Files"], ["observation", "Observation"],
+  ["failure_modes", "Failure modes"], ["brief_fit", "Brief fit"],
+]);
+const SUPPORT_WORDS = new Map([
+  ["adapter_required", "Needs adapter"], ["infrastructure_required", "Needs infrastructure"],
+  ["unknown", "Unknown"], ["workflow", "Workflow"], ["harness", "Harness"],
+]);
+const BASIS_WORDS = new Map([["observed", "Observed"], ["configured", "Configured"], ["inferred", "Inferred"]]);
 
 /** A fact needs work when the workflow or the harness does not already give it. */
 const needsWork = (fact: EvalMap["facts"][number]) => fact.support !== "workflow" && fact.support !== "harness";
@@ -43,8 +45,8 @@ export function WorkflowMap({ userId, evalId }: { userId: string; evalId: string
 function MapView({ map }: { map: EvalMap }) {
   const { files, members, facts, open_questions: questions } = map;
   const needs = facts.filter(needsWork);
-  const unknown = facts.map((fact) => fact.section).filter((section) => !(section in SECTION_WORDS));
-  const sections = [...Object.keys(SECTION_WORDS), ...new Set(unknown)];
+  const unknown = facts.map((fact) => fact.section).filter((section) => !SECTION_WORDS.has(section));
+  const sections = [...SECTION_WORDS.keys(), ...new Set(unknown)];
   return (
     <section aria-label="Workflow map" className="surface-card space-y-2 px-4 py-3 text-[12px]">
       <p className="flex flex-wrap items-center gap-2">
@@ -71,7 +73,7 @@ function MapView({ map }: { map: EvalMap }) {
       {sections.map((section) => {
         const rows = facts.filter((fact) => fact.section === section);
         return rows.length > 0 ? (
-          <Fold key={section} title={`${SECTION_WORDS[section] ?? section} (${rows.length})`}>
+          <Fold key={section} title={`${SECTION_WORDS.get(section) ?? section} (${rows.length})`}>
             <Facts facts={rows} />
           </Fold>
         ) : null;
@@ -157,10 +159,10 @@ function Facts({ facts }: { facts: EvalMap["facts"] }) {
         <li key={`${at} ${fact.subject}`} className="space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="min-w-0 font-medium break-words">{fact.subject}</span>
-            <Chip tone={needsWork(fact) ? "warn" : "neutral"}>{SUPPORT_WORDS[fact.support] ?? fact.support}</Chip>
+            <Chip tone={needsWork(fact) ? "warn" : "neutral"}>{SUPPORT_WORDS.get(fact.support) ?? fact.support}</Chip>
           </div>
           <p className="whitespace-pre-wrap break-words text-muted">{fact.detail}</p>
-          <Found basis={BASIS_WORDS[fact.basis] ?? fact.basis} places={fact.found_in} />
+          <Found basis={BASIS_WORDS.get(fact.basis) ?? fact.basis} places={fact.found_in} />
         </li>
       ))}
     </ul>

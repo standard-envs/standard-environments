@@ -123,13 +123,17 @@ it("shows a mapped eval's map, what needs work open, and an agent's words as pla
   made.map = mapDocument([
     { section: "processes", subject: "export-worker", detail: said, basis: "observed", support: "adapter_required", found_in: ["event:s1/42"] },
     { section: "lifecycle", subject: "Lead plans", detail: "The lead writes a plan.", basis: "configured", support: "harness", found_in: [] },
+    // Codes the page has no words for, spelled like members every plain object has.
+    { section: "constructor", subject: "Nightly job", detail: "A job runs at night.", basis: "observed", support: "toString", found_in: [] },
   ]);
   act(() => emitChange([NOTICE]));
-  const needs = (await screen.findByText("Needs work (1)")).closest("details") as HTMLElement;
+  const needs = (await screen.findByText("Needs work (2)")).closest("details") as HTMLElement;
   expect(needs).toHaveAttribute("open");
   expect(within(needs).getByText("Needs adapter")).toBeInTheDocument();
   expect(within(needs).getByText(said)).toBeInTheDocument();
   expect(screen.getByText("Workflow steps (1)").closest("details")).not.toHaveAttribute("open");
+  expect(within(needs).getByText("toString")).toBeInTheDocument();
+  expect(screen.getByText("constructor (1)")).toBeInTheDocument();
   expect(page.container.querySelector("img")).toBeNull();
   expect(screen.queryByRole("link", { name: /docs/ })).not.toBeInTheDocument();
 });
