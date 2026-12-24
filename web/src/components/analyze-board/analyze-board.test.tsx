@@ -1933,6 +1933,49 @@ it("hides a withdrawn grant at once, asks once per withdrawal, and draws a resto
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
+const RECALCULATING = "Scores are being recalculated; this board refreshes when the new statistics are stored.";
+
+it("keeps the charts and says they are being recalculated while a rebuild withdraws a grant and leaves it waiting, until the next grant", async () => {
+  const fetchMock = serve();
+  zero.shared = { grant: grant(), state: undefined };
+  const client = freshClient();
+  const { rerender } = render(sharedBoard(client));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(screen.queryByText(RECALCULATING)).toBeNull();
+  zero.shared = { grant: { zeroReadRevokedAt: 1 }, state: { waiting: true } };
+  rerender(sharedBoard(client));
+  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(screen.getByText(RECALCULATING)).toBeTruthy();
+  expect(screen.getByText(`Calculated ${new Date(GRANT_STATUS.computed_at).toLocaleString()}`)).toBeTruthy();
+  const rebuilt = "2026-09-09T09:09:09Z";
+  zero.shared = { grant: grant({ ...GRANT_STATUS, computed_at: rebuilt }), state: undefined };
+  rerender(sharedBoard(client));
+  expect(screen.getByText(`Calculated ${new Date(rebuilt).toLocaleString()}`)).toBeTruthy();
+  expect(screen.queryByText(RECALCULATING)).toBeNull();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("hides the kept charts at once when access ends while a rebuild waits, and a later wait does not bring them back", async () => {
+  const fetchMock = serve({}, 404);
+  zero.shared = { grant: grant(), state: undefined };
+  const client = freshClient();
+  const { rerender } = render(sharedBoard(client));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  zero.shared = { grant: { zeroReadRevokedAt: 1 }, state: { waiting: true } };
+  rerender(sharedBoard(client));
+  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  zero.shared = { grant: { zeroReadRevokedAt: 1 }, state: { zeroReadRevokedAt: 2 } };
+  rerender(sharedBoard(client));
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+  expect(screen.queryByText(RECALCULATING)).toBeNull();
+  expect((await screen.findByRole("alert")).textContent).toBe("no statistics stored for this group yet");
+  zero.shared = { grant: { zeroReadRevokedAt: 1 }, state: { waiting: true } };
+  rerender(sharedBoard(client));
+  expect((await screen.findByRole("status")).textContent).toBe("Building this board…");
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+  expect(urls(fetchMock)).toEqual([SHARED_STATUS]);
+});
+
 it("asks once for a shared answer withdrawn by a rebuild, though the rows show the new build while it is prepared", async () => {
   const fetchMock = serve();
   answer(fetchMock, { kind: "pending" });
@@ -2066,7 +2109,7 @@ it("reads a grant's board over REST afresh when its parts are not drawn, past th
   expect(urls(fetchMock)).toEqual([SHARED_STATUS, boardUrl, boardUrl]);
 });
 
-it("shows no kept body after a withdrawal while the answer waits, its status read waits or is refused, and redraws the restored grant", async () => {
+it("shows no kept body once a withdrawn answer stops waiting, while its status read waits or is refused, and redraws the restored grant", async () => {
   const fetchMock = serve();
   const boardUrl = apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`);
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -2084,10 +2127,10 @@ it("shows no kept body after a withdrawal while the answer waits, its status rea
   withdrawn = true;
   zero.shared = { grant: { zeroReadRevokedAt: 1 }, state: { waiting: true } };
   rerender(sharedBoard(client));
-  expect((await screen.findByRole("status")).textContent).toBe("Building this board…");
-  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
   zero.shared = { grant: { zeroReadRevokedAt: 1 }, state: undefined };
   rerender(sharedBoard(client));
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
   await waitFor(() => expect(urls(fetchMock)).toEqual([SHARED_STATUS, boardUrl, SHARED_STATUS]));
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
   await act(async () => { late(json({ detail: "no statistics stored for this group yet" }, 404)); });

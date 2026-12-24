@@ -664,7 +664,9 @@ first with the main board's first-view parts and the judge's document parts, the
 main board's later parts. `analyzeBoards.publicState` returns the same selection's
 non-grant row. A withdrawal deletes the grant row at commit, which takes it and its
 parts off an open view; the page then masks what it drew from the grant, and its next
-status or board read answers under the viewer's own access. How the page reads both is in
+status or board read answers under the viewer's own access. Since revision `5b0e71c4da92`
+a rebuild's withdrawal inserts a `waiting=true` row in the same commit, and an open page
+keeps its charts while that row stays. How the page reads both is in
 `okf/architectures/analyze-board.md`, Stored public benchmark status. A board's own
 parts query still uses the keys below.
 

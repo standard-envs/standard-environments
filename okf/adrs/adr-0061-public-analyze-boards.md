@@ -167,14 +167,16 @@ source's answer:
 - a grant whose status parses draws its own parts with no status or board GET, and
   reads its board over REST only when its main or named judge parts hold no built
   document, or its later parts have not matched the board within 3 seconds;
-- a `waiting` outcome asks nothing and shows the building view, unless the page keeps
-  the board it drew for the same viewer and selection;
+- a `waiting` outcome asks nothing. A page that drew the board for the same viewer and
+  selection, from a grant or not, keeps it and says scores are being recalculated; any
+  other page shows the building view;
 - before either query's deadline the page shows Loading;
 - otherwise one status GET with `include_pending=true` answers. Its key holds both
   queries' answers, so each new answer asks once and no timer asks again.
 
-A withdrawn grant hides the kept board and its held controls until a status GET
-answers after the withdrawal; with no grant, that GET and any board read answer under
+A withdrawn grant with no `waiting` outcome hides the kept board and its held controls
+until a status GET answers after the withdrawal, and so does losing that outcome while the
+board waits; with no grant, that GET and any board read answer under
 the viewer's own access. Each time the replica starts answering a selection, the
 page's API reads of that board take a new key, so no answer cached before is drawn
 again, and the first status GET after the replica stops answering (a dropped
