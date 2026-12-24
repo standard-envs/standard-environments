@@ -258,7 +258,7 @@ export const CARDS: Card[] = [
     upright: (v, c, fit) => ranked(v, scopeIds(v, c.scope).flatMap((id) => tenthRow(v, id)), "cost_per_tenth", { upright: fit, unit: "usd", dir: "lower", label: "Cost per 0.1 reward" }) },
 
   { sector: "time", id: "t-rank", wide: true, ...sectorRanking(PACE), title: "Ranked",
-    detail: (v, k) => `${typical(v, k)}${isMedian(v, k) ? " Under All, hover a bar for the quartiles and the highest and lowest tasks." : ""}` },
+    detail: (v, k) => `${typical(v, k)}${isMedian(v, k) ? " Hover a bar for the quartiles and the highest and lowest tasks, unless a sector is picked." : ""}` },
   { sector: "time", id: "t-frontier", scope: true, info: "time_frontier", title: "Reward against waiting time",
     build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median task wall time (log)" }) },
   { sector: "time", id: "t-split", scope: true, info: "time_split", title: "Where the time goes, mean per trial",

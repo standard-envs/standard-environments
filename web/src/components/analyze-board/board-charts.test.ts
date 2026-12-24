@@ -995,6 +995,7 @@ it("says which average a card draws: the time split in its title, a ranking in i
     expect([key, card(id).detail!(v, key, "0.5")]).toEqual([key, expect.stringContaining(`Each bar is the ${average} of the task means.`)]);
     expect(tooltipHtml(card(id).upright!(v, { scope: "all", metric: key, tau: "0.5" }, wide).opt)).toContain(`${name}, ${average}`);
   }
+  expect(card("t-rank").detail!(v, "wall_seconds", "0.5")).toBe("Each bar is the median of the task means. Hover a bar for the quartiles and the highest and lowest tasks, unless a sector is picked.");
 });
 
 it("says in the Sector card's (i) that a measure's bars are medians, once its stored cells hold them", () => {
