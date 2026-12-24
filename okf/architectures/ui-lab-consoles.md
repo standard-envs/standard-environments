@@ -163,7 +163,8 @@ Since STA-1568 (2026-12-24) `TrialTeam` wraps that table. Under a seat's State i
 `agent/<seat>/` or `steps/<step>/agent/<seat>/`, except `trajectory.json`. Its Messages list reads each
 `agent/hub/messages.json` once, a message once by its number; when the content route truncates one, the
 files themselves are shown instead. Files and messages come from one listing of every run-folder file, of
-the agent-phase folder when `agentPhaseFolder` is set, read only where `shouldOfferRunFolder` holds. The
+the agent-phase folder when `agentPhaseFolder` is set, read only where `shouldOfferRunFolder` holds; a listing
+the server cut adds Not every file in the run folder is listed. The
 transcript's `run ended` line shows `team.ended`, the trial's `exception_type` and
 `exception_info.exception_message`; the two payload fields and the seat errors arrive only for a viewer who
 passes `viewer_owns`, the exception type for every reader. A `team-harness` run with no recorded model names
