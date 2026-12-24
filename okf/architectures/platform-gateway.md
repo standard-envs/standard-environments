@@ -196,7 +196,8 @@ before the API contacts the peer. The API reads one top-level `model` field thro
 Duplicate or mixed-case spellings are ambiguous across peers. After the
 upload it reloads the credential and key, then checks the grant, launch and
 requested model again before connecting. It replays the original bytes in
-chunks as plain JSON and streams the response. The peer receives no caller
+chunks as plain JSON and streams the response. The one change it makes is to
+[a model name sent without its level](../adrs/adr-0040-cli-api-proxy.md#a-model-name-sent-without-its-level-2026-12-24-sta-1563). The peer receives no caller
 content encoding or charset that could change which model it reads.
 The request closes the file as soon as it sends the last chunk, or on interruption.
 The API asks for an uncompressed reply and streams raw bytes. If the peer

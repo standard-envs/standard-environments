@@ -4,7 +4,7 @@ title: "ADR-0040: Run CLIs through a user’s API proxy"
 description: "Each provider login binds its proxy URL and client key. The selected CLI uses that connection directly."
 resource: "services/api/src/ge_api/services/api_proxy.py"
 tags: [adr, credentials, gateway, plugins]
-timestamp: "2026-12-23"
+timestamp: "2026-12-24"
 status: stable
 sources:
   - "services/api/src/ge_api/services/api_proxy.py"
@@ -22,6 +22,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-852"
   - "https://linear.app/standard-environments/issue/STA-1431"
+  - "https://linear.app/standard-environments/issue/STA-1563"
 ---
 
 # ADR-0040: Run CLIs through a user’s API proxy
@@ -143,3 +144,20 @@ verifies the HTTP path matches the signed protocol: `/v1/messages` and
 authenticating upstream with `x-goog-api-key` and allowing only the `alt` query
 parameter). Ordinary single-agent, chat, analysis, and review callers keep
 their existing proxy scope and direct-public behavior.
+
+## A model name sent without its level (2026-12-24, STA-1563)
+
+Behind a gateway address, Antigravity's CLI takes the level off a model's name (agy 1.6.3
+and 1.6.4). For `gemini-4-neon-high` it sends `gemini-4-neon` and `reasoning_effort: high`.
+For an `-xhigh` name it sends no effort. A grant holds full names, so these calls got a 403.
+
+`/cli-proxy` now puts the issued name back into a `/v1` body and sends the rest as it came.
+It does so for a provider whose CLI row has an `effort_suffix_pattern`, today Antigravity's.
+An exact issued name is matched first. Otherwise the sent name must be an issued name
+without its last `-part`. When several match, `reasoning_effort` picks the one that ends in
+it. With none sent, it is the one whose level the pattern does not know. A call that does
+not come down to one model is refused. A public proxy key of an ordinary run skips this route.
+
+Each 403 of `/cli-proxy` itself is logged at INFO as `cli proxy refused: check=...`, with what
+is known by then of the credential, operation, launch, seat and issued models. A key is never
+in it, nor the model name the caller sent, as a key can stand in its place.

@@ -1819,3 +1819,249 @@ async def test_json_body_scanner_rejects_trailing_non_whitespace_bytes(
             )
     assert exc.value.status_code == 403
     peer.assert_not_called()
+
+
+def _antigravity_seat(model: str, *, provider=CredentialProvider.ANTIGRAVITY):
+    """One proxy key and a running seat whose login was issued for *model*."""
+    cred = _credential(
+        provider=provider,
+        tailnet_id=uuid4(),
+        proxy_url=TAILNET_URL,
+        proxy_models=[model],
+    )
+    job = _job()
+    antigravity = provider is CredentialProvider.ANTIGRAVITY
+    binding = _binding(
+        provider=provider.value,
+        protocol="openai" if antigravity else "responses",
+        harness="antigravity-cli" if antigravity else "codex",
+        model=model,
+    )
+    seat = SimpleNamespace(
+        job_id=job.job_id,
+        seat_name="agy",
+        credential_id=cred.credential_id,
+        binding=binding,
+    )
+    use = api_proxy.ProxyUse.team_seat(job, "agy", binding)
+    session = _session_for(
+        credential=cred, job=job, seat_credentials={(job.job_id, "agy"): seat}
+    )
+    return cred, job, session, api_proxy.proxy_key(cred, "client-secret", use)
+
+
+async def _relay_body(monkeypatch, cred, session, token, parts, operation):
+    """Send *parts* through the relay and return the bytes the proxy received."""
+    received: list[httpx.Request] = []
+
+    async def upstream(req: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request, read to its end."""
+        await req.aread()
+        received.append(req)
+        return httpx.Response(200, stream=httpx.ByteStream(b"{}"))
+
+    @asynccontextmanager
+    async def peer(*_args):
+        """Stand in for the private network."""
+        yield httpx.MockTransport(upstream)
+
+    monkeypatch.setattr(cli_proxy, "peer_transport", peer)
+    services = MagicMock()
+    services.secrets.get = AsyncMock(
+        side_effect=lambda ref: "client-secret" if ref == cred.secret_ref else "ts"
+    )
+    receive = AsyncMock(
+        side_effect=[
+            {"type": "http.request", "body": part, "more_body": i + 1 < len(parts)}
+            for i, part in enumerate(parts)
+        ]
+    )
+    length = str(sum(map(len, parts))).encode()
+    headers = [(b"authorization", f"Bearer {token}".encode())]
+    response = await cli_proxy.cli_tailnet(
+        _request(headers=[*headers, (b"content-length", length)], receive=receive),
+        session,
+        services,
+        cred.credential_id,
+        operation,
+    )
+    await _collect_response(response)
+    (request,) = received
+    return request
+
+
+@pytest.mark.parametrize(
+    "issued,parts,forwarded",
+    [
+        # What agy 1.6.3 and 1.6.4 send for the two seats of the 24 Dec run.
+        (
+            "gemini-4-neon-high",
+            [b'{"model":"gemini-4-neon","reasoning_effort":"high","messages":[]}'],
+            b'{"model":"gemini-4-neon-high","reasoning_effort":"high","messages":[]}',
+        ),
+        (
+            "gemini-helium-high",
+            [b'{"model":"gemini-helium","reasoning_effort":"high"}'],
+            b'{"model":"gemini-helium-high","reasoning_effort":"high"}',
+        ),
+        # agy sends no effort for a level it does not know.
+        (
+            "gemini-4-neon-xhigh",
+            [b'{"model":"gemini-4-neon","stream":true}'],
+            b'{"model":"gemini-4-neon-xhigh","stream":true}',
+        ),
+        # The login has one model, so the level sent beside it chooses no other.
+        (
+            "gemini-4-neon-high",
+            [b'{"model":"gemini-4-neon","reasoning_effort":"low"}'],
+            b'{"model":"gemini-4-neon-high","reasoning_effort":"low"}',
+        ),
+        # An issued name goes out byte for byte, also one spelled with an escape.
+        (
+            "gemini-4-neon-high",
+            [rb'{"model": "gemini-4-neon\u002dhigh", "n": 1}'],
+            rb'{"model": "gemini-4-neon\u002dhigh", "n": 1}',
+        ),
+        # An escaped short name, split over two network chunks.
+        (
+            "gemini-4-neon-high",
+            [rb'{"a":{"model":"x"},"model":"gemini-4-n\u00', b'65on" ,"b":[1]}'],
+            b'{"a":{"model":"x"},"model":"gemini-4-neon-high" ,"b":[1]}',
+        ),
+        # The model after a prompt larger than one replayed chunk.
+        (
+            "gemini-4-neon-high",
+            [b'{"messages":"', b"p" * 3_000_000, b'","model":"gemini-4-neon"}'],
+            b'{"messages":"' + b"p" * 3_000_000 + b'","model":"gemini-4-neon-high"}',
+        ),
+    ],
+    ids=["neon", "helium", "xhigh", "other-level", "exact", "escaped", "after-prompt"],
+)
+async def test_a_seat_reaches_its_model_by_the_name_antigravity_sends(
+    monkeypatch, issued, parts, forwarded
+):
+    """agy takes the level off the name; the proxy gets the name that was issued."""
+    cred, _, session, token = _antigravity_seat(issued)
+    request = await _relay_body(
+        monkeypatch, cred, session, token, parts, "chat/completions"
+    )
+    assert request.content == forwarded
+    # The body's length can change, so the caller's own must not be passed on.
+    assert request.headers.get("content-length") in (None, str(len(forwarded)))
+
+
+@pytest.mark.parametrize(
+    "provider,issued,sent",
+    [
+        (CredentialProvider.ANTIGRAVITY, "gemini-4-neon-high", "gemini-4-neon-low"),
+        (CredentialProvider.ANTIGRAVITY, "gemini-4-neon-high", "gemini-helium"),
+        (CredentialProvider.ANTIGRAVITY, "gemini-4-neon-high", "gemini-4"),
+        (CredentialProvider.ANTIGRAVITY, "gemini-4-neon-high", "gemini-4-neon-"),
+        (CredentialProvider.ANTIGRAVITY, "gemini-4-neon", "gemini-4-neon-high"),
+        # Only Antigravity's row lists one name per level; any other key stays exact.
+        (CredentialProvider.OPENAI, "gemini-4-neon-high", "gemini-4-neon"),
+        (CredentialProvider.OPENAI, "gpt-6-high", "gpt-6"),
+    ],
+)
+async def test_a_short_name_opens_no_other_model(monkeypatch, provider, issued, sent):
+    """Only the issued name without its level stands for it, and only on Antigravity."""
+    cred, _, session, token = _antigravity_seat(issued, provider=provider)
+    operation = (
+        "responses" if provider is CredentialProvider.OPENAI else "chat/completions"
+    )
+    body = json.dumps({"model": sent, "reasoning_effort": "high"}).encode()
+    with pytest.raises(HTTPException) as exc:
+        await _relay_body(monkeypatch, cred, session, token, [body], operation)
+    assert (exc.value.status_code, exc.value.detail) == (403, "Forbidden")
+
+
+@pytest.mark.parametrize(
+    "body,model",
+    [
+        (b'{"model":"gemini-4-neon","reasoning_effort":"low"}', "gemini-4-neon-low"),
+        (b'{"reasoning_effort":"high","model":"gemini-4-neon"}', "gemini-4-neon-high"),
+        (b'{"model":"gemini-4-neon-low"}', "gemini-4-neon-low"),
+        (b'{"model":"gemini-3.8-flash","reasoning_effort":"low"}', "gemini-3.8-flash"),
+        (b'{"model":"gemini-4-neon"}', None),
+        (b'{"model":"gemini-4-neon","reasoning_effort":"medium"}', None),
+        (b'{"model":"gemini-4-neon","reasoning_effort":null}', None),
+        (b'{"model":"gemini-helium","reasoning_effort":"high"}', "gemini-helium-high"),
+        (b'{"model":"gemini-helium"}', "gemini-helium-xhigh"),
+    ],
+)
+async def test_the_level_picks_among_an_ordinary_runs_models(body, model):
+    """An ordinary run on a private key may hold several levels; the call picks one."""
+    models = (
+        "antigravity/gemini-4-neon-low",
+        "antigravity/gemini-4-neon-high",
+        "antigravity/gemini-3.8-flash",
+        "antigravity/gemini-3.8-flash-low",
+        "antigravity/gemini-helium-high",
+        "antigravity/gemini-helium-xhigh",
+    )
+    cred = _credential(provider=CredentialProvider.ANTIGRAVITY, tailnet_id=uuid4())
+    use = api_proxy.ProxyUse("review", "code-review", models)
+    token = api_proxy.proxy_key(cred, "client-secret", use)
+
+    async def named() -> str:
+        """The model the relay goes on with: it is checked again and sent."""
+        async with cli_proxy._request_content(
+            _request(headers=[], body=body), AsyncMock(), cred, "client-secret", token
+        ) as (found, content):
+            sent = json.loads(b"".join([chunk async for chunk in content]))
+            assert sent["model"] == found
+            return found
+
+    if model is None:
+        with pytest.raises(HTTPException) as exc:
+            await named()
+        assert exc.value.status_code == 403
+    else:
+        assert await named() == model
+
+
+@pytest.mark.parametrize(
+    "sent,change,check,reason",
+    [
+        # A key can stand where the model goes, so no sent name is shown, real or not.
+        ("gemini-4-neon-low", None, "model in the body", "reason=other model"),
+        ("claude-opus-4-6", None, "model in the body", "reason=other model"),
+        ("sk-live-0123456789", None, "model in the body", "reason=other model"),
+        ("gemini-sk-live-0123456789", None, "model in the body", "reason=other model"),
+        ("gemini-4-neon-high", "stopped", "running job", None),
+        ("gemini-4-neon-high", "token", "grant", "reason=InvalidSignatureError"),
+    ],
+    ids=[
+        "sibling-model",
+        "other-family",
+        "key-as-model",
+        "key-with-a-model-prefix",
+        "stopped-job",
+        "bad-token",
+    ],
+)
+async def test_a_refusal_logs_its_check_and_no_key(
+    monkeypatch, caplog, sent, change, check, reason
+):
+    """The caller gets the same plain 403; our log says which check gave it."""
+    cred, job, session, token = _antigravity_seat("gemini-4-neon-high")
+    if change == "stopped":
+        job.status = RunStatus.SUCCEEDED
+    if change == "token":
+        token = token.rpartition(".")[0] + "." + "A" * 43
+    # No level is set here, as the API's root logger drops what is under WARNING.
+    body = json.dumps({"model": sent}).encode()
+    with pytest.raises(HTTPException) as exc:
+        await _relay_body(monkeypatch, cred, session, token, [body], "chat/completions")
+    assert (exc.value.status_code, exc.value.detail) == (403, "Forbidden")
+    (record,) = [r for r in caplog.records if r.name == cli_proxy.__name__]
+    assert record.levelname == "INFO"
+    line = record.getMessage()
+    assert f"check={check} credential={cred.credential_id}" in line
+    assert "operation=chat/completions" in line
+    if change != "token":  # An unverified token's own claims are not repeated.
+        assert f"subject={job.job_id} seat=agy issued=gemini-4-neon-high" in line
+    assert reason is None or reason in line
+    secrets = (*token.split("."), "client-secret", "sk-live")
+    assert not any(part in line for part in secrets)
+    assert sent == "gemini-4-neon-high" or sent not in line

@@ -9,7 +9,8 @@ import os
 import re
 from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
@@ -44,7 +45,11 @@ from ge_api.services.api_proxy import (
 )
 from ge_api.services.tailnets import peer_transport, tailnet_key
 from ge_cli_core.models.job_env import judge_provider_for_selector
-from ge_cli_core.models.model_providers import ModelSurface
+from ge_cli_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    PROXY_PROVIDERS,
+    ModelSurface,
+)
 from ge_core.models.credential import (
     CredentialKind,
     CredentialRole,
@@ -53,8 +58,10 @@ from ge_core.models.credential import (
 from ge_core.models.self_hosted import validate_public_base_url
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound
+from ge_core.process_logging import info_line
 from ge_core.storage_stream import STREAM_CHUNK_BYTES
 
+logger = info_line(__name__)
 router = APIRouter(prefix="/cli-proxy", include_in_schema=False)
 
 _V1_OPERATIONS = frozenset(
@@ -102,6 +109,37 @@ class _AuthorizedGrant:
     models: frozenset[str]
     team: bool
     protocol: str | None
+    use: ProxyUse
+
+
+def _reason(exc: Exception) -> str:
+    """Our own fixed text, or only the type of an error that may quote its input."""
+    fixed = type(exc) in (ValueError, CredentialShapeRejected)
+    return str(exc) if fixed else type(exc).__name__
+
+
+def _refused(
+    check: str,
+    *,
+    credential: UUID | None = None,
+    use: ProxyUse | None = None,
+    operation: str | None = None,
+    reason: Exception | None = None,
+) -> HTTPException:
+    """Log the check that refused a relay call, never its key, and answer a plain 403.
+    INFO, as 1,369 refusals in one hour (2026-12-19) would set off the warning alert."""
+    facts = {
+        "credential": credential,
+        "operation": operation,
+        "kind": use and use.kind,
+        "subject": use and use.subject,
+        "seat": use and use.seat,
+        "issued": use and ",".join(use.models),
+        "reason": reason and _reason(reason),
+    }
+    shown = " ".join(f"{name}={value}" for name, value in facts.items() if value)
+    logger.info("cli proxy refused: check=%s %s", check, shown)
+    return HTTPException(403)
 
 
 def _extract_token(request: Request, *, accept_goog: bool = False) -> str:
@@ -171,9 +209,9 @@ def _check_query_params(query_keys: Iterable[str], *, surface: str, team: bool) 
     """Enforce allowed query parameters before and after upload spooling."""
     if surface == "gemini":
         if any(name.lower() not in _GEMINI_ALLOWED_QUERY_KEYS for name in query_keys):
-            raise HTTPException(403)
+            raise _refused(f"query parameter on {surface}")
     elif team and any(name.lower() in _CREDENTIAL_QUERY_KEYS for name in query_keys):
-        raise HTTPException(403)
+        raise _refused(f"query parameter on {surface}")
 
 
 @router.post("/{credential_id}/v1/{operation:path}")
@@ -251,17 +289,30 @@ async def _active(session: DbSession, use: ProxyUse) -> bool:
 _TOKEN = re.compile(rb'"[^"\\]*+(?:\\.[^"\\]*+)*+"|[{}\[\],:]')
 
 
+@dataclass(frozen=True)
+class _SentModel:
+    """The top-level model of one body, its place there and the effort beside it."""
+
+    name: str
+    start: int
+    end: int
+    effort: str | None = None
+
+
 def _scan_top_level_model(
-    fd: int, models: set[str] | frozenset[str], *, required: bool
-) -> str | None:
+    fd: int, models: Iterable[str], *, required: bool
+) -> _SentModel | None:
     """Validate one plain JSON object and its optional or required top-level model."""
+    models = frozenset(models)
     depth = 0
-    found: str | None = None
+    found: _SentModel | None = None
+    effort: str | None = None
     field = False
+    beside = False
     previous = b""
     root_end = -1
     # One Unicode scalar occupies at most two JSON \u escapes plus quotes.
-    longest = 12 * max(map(len, set(models) | {"model"})) + 2
+    longest = 12 * max(map(len, models | {"reasoning_effort"})) + 2
     with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as data:
         if not re.match(rb"[ \t\r\n]*+\{", data):
             raise ValueError("expected JSON object")
@@ -273,13 +324,17 @@ def _scan_top_level_model(
             if depth == 1 and token == b'"':
                 value = json.loads(data[start:end]) if end - start <= longest else None
                 if previous in (b"{", b","):
+                    beside = value == "reasoning_effort"
                     field = value is not None and value.casefold() == "model"
                     if field and (value != "model" or found is not None):
                         raise ValueError("ambiguous model field")
                 elif previous == b":" and field:
                     if value not in models:
+                        # Never the sent name: a key can stand where the model goes.
                         raise ValueError("other model")
-                    found = value
+                    found = _SentModel(value, start, end)
+                elif previous == b":" and beside:
+                    effort = value
             if token in (b"{", b"["):
                 if not depth and previous:
                     raise ValueError("multiple objects")
@@ -297,14 +352,33 @@ def _scan_top_level_model(
             raise ValueError("trailing data after JSON object")
     if required and found is None:
         raise ValueError("missing model")
-    return found
+    return replace(found, effort=effort) if found else None
 
 
-def _check_model(fd: int, models: set[str] | frozenset[str]) -> str:
-    """Inspect one top-level model in the original bytes, including escaped names."""
-    found = _scan_top_level_model(fd, models, required=True)
-    assert found is not None
-    return found
+def _check_model(
+    fd: int, models: frozenset[str], levels: str | None
+) -> tuple[str, _SentModel]:
+    """The issued model a body asks for, and its name as sent. A CLI whose names end in
+    a level (*levels*) leaves it off: agy asks for `gemini-4-neon` at `high`."""
+    stands_for = {model: [model] for model in models}
+    # Review finding shown invalid (STA-1563): any last part counts, not only a level
+    # the pattern knows, as agy leaves off `-xhigh` too. Nothing else opens by it: the
+    # name that goes out is always an issued one.
+    for model in models if levels else ():
+        short = model.rpartition("-")[0]
+        if short and short not in models:
+            stands_for.setdefault(short, []).append(model)
+    sent = _scan_top_level_model(fd, stands_for, required=True)
+    assert sent is not None
+    issued = stands_for[sent.name]
+    if len(issued) > 1 and sent.effort:
+        issued = [model for model in issued if model == f"{sent.name}-{sent.effort}"]
+    elif len(issued) > 1:
+        # agy drops a level it cannot send (`-xhigh`), which the pattern does not know.
+        issued = [model for model in issued if not re.search(levels or "", model)]
+    if len(issued) != 1:
+        raise ValueError("the level does not settle which model")
+    return issued[0], sent
 
 
 def _check_gemini_body(fd: int, model: str) -> str:
@@ -327,22 +401,25 @@ async def _authorize_team(
     job_id, generation, exact_model, role, seat, channel, protocol = (
         validate_team_proxy_use(use, provider=row.provider)
     )
+    refused = partial(
+        _refused, credential=row.credential_id, use=use, operation=operation
+    )
     _check_query_params(query_keys, surface=surface, team=True)
     if not row.tailnet_id:
         validate_public_base_url(row.proxy_url or "")
     if operation is not None:
         if surface == "v1":
             if operation not in _TEAM_V1_PROTOCOL_OPERATIONS.get(protocol, ()):
-                raise HTTPException(403)
+                raise refused("operation of the protocol")
         elif surface == "gemini":
             if (
                 protocol != "gemini"
                 or operation not in _GEMINI_NATIVE_ACTIONS
                 or url_model != exact_model
             ):
-                raise HTTPException(403)
+                raise refused("model or action in the URL")
         else:
-            raise HTTPException(403)
+            raise refused("surface")
     job = await session.get(
         JobSubmission, job_id, populate_existing=True, options=[raiseload("*")]
     )
@@ -353,7 +430,7 @@ async def _authorize_team(
         or job.workflow_run_id != generation
         or job.submitted_by != row.user_id
     ):
-        raise HTTPException(403)
+        raise refused("running job")
     if role == CredentialRole.AGENT.value:
         assert seat is not None
         seat_row = await session.get(
@@ -364,7 +441,7 @@ async def _authorize_team(
             or seat_row.credential_id != row.credential_id
             or not isinstance(seat_row.binding, Mapping)
         ):
-            raise HTTPException(403)
+            raise refused("seat credential")
         bound_provider, bound_harness, bound_model, bound_protocol = (
             validate_team_proxy_binding(seat_row.binding, provider=row.provider)
         )
@@ -376,13 +453,13 @@ async def _authorize_team(
             protocol,
             channel,
         ):
-            raise HTTPException(403)
+            raise refused("seat binding")
     else:
         judge_row = await session.get(
             JobCredential, (job_id, CredentialRole.JUDGE), populate_existing=True
         )
         if not judge_row or judge_row.credential_id != row.credential_id:
-            raise HTTPException(403)
+            raise refused("judge credential")
         env_rows = await session.scalars(
             sa.select(JobEnv)
             .execution_options(populate_existing=True)
@@ -400,7 +477,7 @@ async def _authorize_team(
             or not judge_provider.serves(ModelSurface.JUDGE)
             or judge_provider.credential_provider is not row.provider
         ):
-            raise HTTPException(403)
+            raise refused("judge selector")
         expected_channel, _ = team_proxy_channel_for(
             judge_provider.harness, protocol, provider=row.provider
         )
@@ -410,9 +487,9 @@ async def _authorize_team(
             else {exact_model, f"{row.provider.value}/{exact_model}"}
         )
         if expected_channel != channel or requested not in allowed_requested:
-            raise HTTPException(403)
+            raise refused("judge model or channel")
     return _AuthorizedGrant(
-        models=frozenset({exact_model}), team=True, protocol=protocol
+        models=frozenset({exact_model}), team=True, protocol=protocol, use=use
     )
 
 
@@ -428,6 +505,8 @@ async def _authorize_grant(
     query_keys: Iterable[str] = (),
 ) -> _AuthorizedGrant:
     """Verify the signed grant against the current credential and active launch."""
+    use: ProxyUse | None = None
+    refused = partial(_refused, credential=row.credential_id, operation=operation)
     try:
         claims = signed_tokens.verified(
             token, proxy_signing_key(row, key), "cli-proxy", ["sub", "jti"]
@@ -447,23 +526,25 @@ async def _authorize_grant(
                 query_keys=query_keys,
             )
         if surface != "v1" or not row.tailnet_id:
-            raise HTTPException(403)
+            raise refused("private /v1 call", use=use)
         if not await _active(session, use):
-            raise HTTPException(403)
+            raise refused("active launch", use=use)
         # A refresh changes future choices. A CLI agent or judge left to its
         # default uses the saved list. Explicit selections stay pinned to the grant.
         allowed = {name.rsplit("/", 1)[-1] for name in use.models} or set(
             row.proxy_models or ()
         )
-        return _AuthorizedGrant(models=frozenset(allowed), team=False, protocol=None)
+        return _AuthorizedGrant(
+            models=frozenset(allowed), team=False, protocol=None, use=use
+        )
     except (
         jwt.PyJWTError,
         CredentialShapeRejected,
         ValueError,
         TypeError,
         RecursionError,
-    ):
-        raise HTTPException(403) from None
+    ) as exc:
+        raise refused("grant", use=use, reason=exc) from None
 
 
 async def _authorize(
@@ -506,6 +587,8 @@ async def _request_content(
         async for chunk in request.stream():
             await body.write(chunk)
         await body.seek(0)
+        sent: _SentModel | None = None
+        cli = PROXY_PROVIDERS.get(row.provider)
         try:
             if surface == "gemini":
                 assert url_model is not None
@@ -513,14 +596,30 @@ async def _request_content(
                     _check_gemini_body, body.wrapped.fileno(), url_model
                 )
             else:
-                model = await anyio.to_thread.run_sync(
-                    _check_model, body.wrapped.fileno(), grant.models
+                model, sent = await anyio.to_thread.run_sync(
+                    _check_model,
+                    body.wrapped.fileno(),
+                    grant.models,
+                    cli and MODEL_PROVIDERS[cli[0]].effort_suffix_pattern,
                 )
-        except (ValueError, TypeError):
-            raise HTTPException(403) from None
+        except (ValueError, TypeError) as exc:
+            raise _refused(
+                "model in the body",
+                credential=row.credential_id,
+                use=grant.use,
+                operation=operation,
+                reason=exc,
+            ) from None
 
         async def chunks() -> AsyncIterator[bytes]:
-            """Replay the original request in bounded reads."""
+            """Replay the body in bounded reads, with the issued model's name."""
+            if sent is not None and sent.name != model:
+                left = sent.start
+                while chunk := await body.read(min(STREAM_CHUNK_BYTES, left)):
+                    left -= len(chunk)
+                    yield chunk
+                yield json.dumps(model).encode()
+                await body.seek(sent.end)
             while chunk := await body.read(STREAM_CHUNK_BYTES):
                 yield chunk
             await body.aclose()
@@ -593,11 +692,12 @@ async def _relay_request(
             UserCredential.revoked_at.is_(None),
         )
     )
+    refused = partial(_refused, credential=credential_id, operation=operation)
     row = await session.scalar(credential)
     if not row or not row.proxy_url:
-        raise HTTPException(403)
+        raise refused("saved proxy key")
     if not row.tailnet_id and not _token_claims_team(signature):
-        raise HTTPException(403)
+        raise refused("team grant on a public proxy")
     stack = AsyncExitStack()
     try:
         key = await services.secrets.get(row.secret_ref)
@@ -616,7 +716,7 @@ async def _relay_request(
         # A slow upload can outlive the launch, credential or signed review order.
         current = await session.scalar(credential)
         if current is None or not current.proxy_url:
-            raise HTTPException(403)
+            raise refused("saved proxy key after the upload")
         key = await services.secrets.get(current.secret_ref)
         grant = await _authorize_grant(
             session,
@@ -629,15 +729,15 @@ async def _relay_request(
             query_keys=_request_query_keys(request),
         )
         if model not in grant.models:
-            raise HTTPException(403)
+            raise refused("model after the upload", use=grant.use)
         url, network, owner = current.proxy_url, current.tailnet_id, current.user_id
         auth = None
         if network is not None:
             auth = await tailnet_key(session, services.secrets, owner, network)
             if not auth:
-                raise HTTPException(403)
+                raise refused("private network key", use=grant.use)
         elif not grant.team:
-            raise HTTPException(403)
+            raise refused("team grant on a public proxy", use=grant.use)
         await session.commit()
     except BaseException as exc:
         await stack.aclose()
@@ -646,7 +746,7 @@ async def _relay_request(
                 507, "Private CLI proxy upload storage is full."
             ) from None
         if isinstance(exc, (CredentialShapeRejected, SecretNotFound)):
-            raise HTTPException(403) from None
+            raise refused("stored key or network", reason=exc) from None
         raise
     headers = {
         k: v for k, v in request.headers.items() if k.lower() in _FORWARDED_HEADERS
