@@ -29,6 +29,7 @@ from ge_api.services.worker_wakes import (
     worker_wakes,
 )
 from ge_api.settings import ApiSettings
+from ge_worker.settings import sends_to_refinement
 
 logger = logging.getLogger(__name__)
 
@@ -339,9 +340,9 @@ class RunEndEvents:
 def build_run_end_events(
     api: ApiSettings, core_settings: Any, sessions: async_sessionmaker[AsyncSession]
 ) -> RunEndEvents | None:
-    """The sender for the refinement service *api* names; None where it names none, so
-    events are kept and wait for an address."""
-    if not api.refinement_service_url:
+    """The sender for the refinement service *api* names. None where it names none, so
+    events wait for an address, and on another stack's database, whose worker sends."""
+    if not sends_to_refinement(core_settings, api):
         return None
     audience = api.refinement_service_audience
     token = worker_identity(core_settings, audience) if audience else None

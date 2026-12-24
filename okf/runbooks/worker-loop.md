@@ -1785,7 +1785,9 @@ Where `GE_API_REFINEMENT_SERVICE_URL` is set, the control worker sends each work
 (`ge_worker/run_end_events.py`). It wakes on `queue:run-end-events`, at start and at the next
 event's own time. The reconcile's `run_end_events` step sends that wake again when an event is
 due. Calls still open when the worker stops are dropped, and the next worker sends the same
-events. [The service's runbook](refinement-service.md#when-a-run-ended-event-doesnt-arrive)
+events. A local worker (`GE_ENVIRONMENT_NAME=local`) sends and wakes only on a database that
+`mise run dev:db` made; on any other it leaves the events to that database's own worker.
+[The service's runbook](refinement-service.md#when-a-run-ended-event-doesnt-arrive)
 says what each `last_error` means.
 
 ## Prepared display queue (2026-10-18)
