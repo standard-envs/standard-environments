@@ -170,8 +170,9 @@ settings before anything is sent. The file's scan for keys refuses no option,
 is not held to the file's disk, which neither command sends. Both name the
 sandbox's secrets before the build. The file's secrets are not asked about in
 your own workspace: most keys go in as a made-up value, a plain one as itself.
-`run NAME` of a sandbox still starting, with no folder of that name, exits 2, and
-of a running one with a start error it prints the error and opens the shell.
+`run NAME` of a live sandbox that is not ready exits 2 and launches nothing, even
+with a folder of that name, which `./NAME` starts from. A running sandbox with a
+start error is the exception: `run NAME` prints the error and opens the shell.
 
 Set `name` and `size`. The disk default and minimum are 50 GB for `micro`,
 `small` and `medium`, or 100 GB for `large` and `xl`. The default Dockerfile

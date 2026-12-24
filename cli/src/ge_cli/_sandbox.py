@@ -659,11 +659,14 @@ def _named_running(target: str) -> dict[str, Any] | None:
     ]
     if running:
         return find(target, rows=running)
-    if named and not Path(target).is_dir():
+    if named:
         state = named[0]["state"]
         # Running with neither is still starting.
         said = "starting" if state == "running" else state
-        raise _push.PushRefused(f"{_cell(target)} is {_cell(said)}")
+        hint = ""
+        if Path(target).is_dir():
+            hint = f"; to start another from the folder, write ./{_cell(target)}"
+        raise _push.PushRefused(f"{_cell(target)} is {_cell(said)}{hint}")
     return None
 
 

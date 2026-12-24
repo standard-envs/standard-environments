@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -2537,7 +2538,32 @@ def test_run_running_name_that_is_not_ready(
     res = CliRunner().invoke(app, ["sandbox", "run", "my-team"])
     assert res.exit_code == code, res.output
     assert said in res.stderr
+    assert "./my-team" not in res.stderr
     assert opened == shells and server.launch_calls == []
+
+
+@pytest.mark.parametrize(
+    ("state", "said"),
+    [("starting", "starting"), ("running", "starting"), ("saving", "saving")],
+)
+def test_run_name_of_a_live_sandbox_leaves_its_folder_alone(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    said: str,
+) -> None:
+    """A folder named like a live sandbox needs `./NAME`: nothing is launched."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    shutil.copytree(folder, tmp_path / "my-team")
+    server.rows = [server.row(state)]
+    _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "run", "my-team"])
+    assert res.exit_code == 2, res.output
+    hint = "to start another from the folder, write ./my-team"
+    assert f"my-team is {said}; {hint}" in res.stderr
+    assert server.paths == ["GET /sandboxes"]
 
 
 def test_run_path_creates_then_opens_the_shell_unless_detached(

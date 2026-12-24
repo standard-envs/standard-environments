@@ -47,3 +47,10 @@
   status: pass
   method: "read the sandbox paragraph against cli/src/ge_cli/_sandbox.py and the launch route's rules, then ran the CLI tests"
   details: "options are checked by the file's rules except --name, the key scan and the file's disk; secrets named before the build; run NAME while starting or with a start error"
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T14:05:03.655893Z"
+  kind: reread
+  status: pass
+  method: "read the run NAME sentences against _named_running and the list route, which returns only rows with no end time"
+  details: "a live sandbox of the name now wins over a folder of that name"
