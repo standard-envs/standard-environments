@@ -424,7 +424,9 @@ needs `compute.regions.get/list`, `compute.machineTypes.get/list`, `compute.acce
 `compute.projects.get` (committed in `infra/gcpbatch/main.tf`). A 403 on
 that read is now a `PlacementConfigError`: the job fails as
 `environment_configuration` instead of queueing unbound. Apply the role
-change live only when it matches the committed Terraform.
+change live only when it matches the committed Terraform. Without
+`compute.zoneOperations.list` in the same role, runs work and are metered from
+when Batch reports them RUNNING, and the worker logs `machine start unreadable`.
 
 **Home-region-only placement.** With `GE_GCPBATCH__PLACEMENTS` unset the only
 candidate is the home region. A zone pool exhaustion then has nowhere to

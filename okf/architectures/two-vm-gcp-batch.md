@@ -1343,6 +1343,10 @@ cancelled, failed or out of hold time) still wakes it at once (`_wake_next_held`
 row's group is read from its execution, so a retry that has already taken its slot does not
 stop the wake.
 `PhaseRecord.events_seen` counts the status events `_merge_view` has read.
+`PhaseRecord.machine_started_at` is when Google began billing the phase's VM. A look reads it once
+the phase has run (`_looked`), usage is metered from it
+([metering](compute-usage-metering.md#when-a-batch-machines-time-starts)), and placement still goes
+by `running_at`. The handle leaves it out until it is known, and an older worker ignores it.
 `batch_views(external_refs)` reads the job each running handle names, by name and
 concurrently. `batch_look(external_ref, views)` then reports a job whose view shows events
 or a state its handle has not seen, or no job at all. The remote-lane reconcile wakes that

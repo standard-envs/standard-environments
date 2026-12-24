@@ -14,7 +14,7 @@ import logging
 import lzma
 import re
 import zlib
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -150,6 +150,20 @@ def event_times(view: BatchJobView) -> tuple[datetime | None, datetime | None]:
     return running_at, ended_at
 
 
+async def billed_start(
+    view: BatchJobView, read: Callable[[str], Awaitable[datetime | None]]
+) -> datetime | None:
+    """When Google began billing the machine of *view*, a job that ran, by *read*
+    (`BatchClient.machine_started`); None when that is not known."""
+    if view.task_group is None:
+        return None
+    try:
+        return await read(view.task_group)
+    except Exception as exc:  # noqa: BLE001 -- the caller keeps the time Batch gave
+        logger.warning("machine start unreadable for %s: %s", view.name, exc)
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class BatchMachine:
     """What Google says a job's machine is, as far as its price goes."""
@@ -237,6 +251,8 @@ class BatchJobRequest:
 
 #: Batch's task exit code when the Spot VM was preempted.
 PREEMPTION_EXIT_CODE = 50001
+#: How a task's status event names the machine the task was given.
+_TASK_MACHINE = re.compile(r"\bzones/([a-z0-9-]+)/instances/(\d+)")
 SPOT_PREEMPTION_RETRIES = 2
 
 
@@ -258,6 +274,11 @@ class BatchClient(Protocol):
 
     async def spot_preempted(self, name: str) -> bool:
         """Read the one failed Spot task for its structured exit code."""
+        ...
+
+    async def machine_started(self, name: str) -> datetime | None:
+        """When Google began billing the machine of task group *name*; None if it
+        does not say."""
         ...
 
     async def cancel_job(self, name: str) -> None: ...
@@ -419,6 +440,7 @@ class GoogleBatchClient:
         # `region` is only the default for callers that name none (KTD2).
         self._project = project
         self._default_region = region
+        self._credentials = credentials
         self._client = batch_v1.BatchServiceClient(credentials=credentials)
 
     async def close(self) -> None:
@@ -615,6 +637,45 @@ class GoogleBatchClient:
             event.task_execution.exit_code == PREEMPTION_EXIT_CODE
             for event in task.status.status_events
         )
+
+    async def machine_started(self, name: str) -> datetime | None:
+        """The end of the machine's create, about a minute before the job is RUNNING.
+        Compute keeps that operation for days after the machine is deleted."""
+
+        def _run() -> datetime | None:
+            """Read the task for its first machine, then that machine's create."""
+            try:
+                task = self._client.get_task(name=f"{name}/tasks/0")
+            except NotFound:
+                return None
+            events = task.status.status_events
+            # Review finding shown invalid: a preempted task reruns on another machine,
+            # but `event_times` takes the first RUNNING, and the first machine is its.
+            named = (_TASK_MACHINE.search(event.description or "") for event in events)
+            machine = next((found for found in named if found is not None), None)
+            if machine is None:
+                return None
+            zone, instance = machine.groups()
+            from google.cloud import compute_v1
+
+            transport = partial(compute_rest_transport, compute_v1.ZoneOperationsClient)
+            with compute_v1.ZoneOperationsClient(
+                credentials=self._credentials, transport=transport
+            ) as operations:
+                created = operations.list(
+                    compute_v1.ListZoneOperationsRequest(
+                        project=self._project,
+                        zone=zone,
+                        filter=f'(targetId = {instance}) (operationType = "insert")',
+                    ),
+                    # The client's own is 600 s of retries, and a run's look waits here.
+                    retry=None,
+                    timeout=60.0,
+                )
+                ends = (_parse_gce_timestamp(create.end_time) for create in created)
+                return next((end for end in ends if end is not None), None)
+
+        return await asyncio.to_thread(_run)
 
     async def cancel_job(self, name: str) -> None:
         def _run() -> None:

@@ -424,6 +424,8 @@ resource "google_project_iam_custom_role" "reserver" {
     "compute.reservations.get",
     "compute.reservations.list",
     "compute.zoneOperations.get",
+    # When Google began billing a job's machine: the end of its create (STA-1559).
+    "compute.zoneOperations.list",
     # Eligibility reads for multi-region placement (KTD9).
     "compute.regions.get",
     "compute.regions.list",

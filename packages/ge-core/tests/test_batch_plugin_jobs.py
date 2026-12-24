@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,8 @@ SHAPE = BatchPluginShape(
     boot_disk_gb=50,
     events_topic="projects/proj/topics/ge-plugin-batch-events",
 )
+
+RAN = datetime(2026, 12, 22, 20, 40, 56, tzinfo=UTC)
 
 
 class _Images:
@@ -430,3 +433,40 @@ async def test_run_uses_another_projects_batch_inputs() -> None:
     assert jobs.owns(
         "projects/other-proj-123/locations/us-central1/jobs/" + request.job_id
     )
+
+
+@pytest.mark.parametrize("state", ["RUNNING", "SUCCEEDED"])
+async def test_a_job_that_ran_started_when_its_machine_did(state: str) -> None:
+    """The boot is billed too, and is still known once the machine is gone."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    name = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    batch.set_state(name, "RUNNING", at=RAN)
+    batch.set_state(name, state, at=RAN + timedelta(minutes=5))
+    view = await jobs.get(name)
+    assert view is not None and view.start_time == RAN  # Google does not say
+    batch.machine_starts[name] = RAN - timedelta(seconds=88)
+    view = await jobs.get(name)
+    assert view is not None and view.start_time == RAN - timedelta(seconds=88)
+
+
+async def test_the_recurring_look_asks_for_no_machine() -> None:
+    """It repeats for as long as a job runs, and a machine's start never changes."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    name = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    batch.set_state(name, "RUNNING", at=RAN)
+    found = await jobs.executions([name])
+    assert found[name].start_time == RAN
+    assert batch.machine_reads == []
+
+
+async def test_a_job_that_never_ran_has_no_start() -> None:
+    """Its machine is not asked for, so the run closes as never started."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    name = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    batch.set_state(name, "FAILED", at=RAN)
+    view = await jobs.get(name)
+    assert view is not None and view.start_time is None
+    assert batch.machine_reads == []

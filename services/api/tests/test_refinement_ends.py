@@ -129,7 +129,12 @@ class World:
         self.asked: list[str] = []
         self.acked: list[str] = []
         self.nacked: list[str] = []
-        self.ends = RefinementEnds(self.store.session, self._get_job, PROJECT, PASS)
+        #: When Google began billing the machine of each task group.
+        self.machines: dict[str, datetime] = {}
+        self.machines_asked: list[str] = []
+        self.ends = RefinementEnds(
+            self.store.session, self._get_job, self._machine_started, PROJECT, PASS
+        )
 
     async def _get_job(self, name: str) -> BatchJobView:
         """The job as Batch has it, or its refusal."""
@@ -138,6 +143,11 @@ class World:
         if isinstance(found, Exception):
             raise found
         return found
+
+    async def _machine_started(self, group: str) -> datetime | None:
+        """When the machine of *group* started, or None when Google does not say."""
+        self.machines_asked.append(group)
+        return self.machines.get(group)
 
     async def ack(self, ids: list[str]) -> None:
         """The messages that will not come again."""
@@ -332,6 +342,27 @@ async def test_a_start_missing_from_the_final_history_is_the_one_written(
     unstarted = (AttemptOutcome.NEVER_STARTED, Payer.PLATFORM, None, ENDED)
     assert world.booked() == [("job-1", *(PAID if seen else unstarted))]
     assert world.charges() == seen
+
+
+@pytest.mark.parametrize("seen", [True, False])
+async def test_a_job_is_booked_from_when_its_machine_started(
+    world: World, seen: bool
+) -> None:
+    """Google bills the boot too, whether or not the worker saw the job run. It is asked
+    once, at the end: the check repeats for as long as the job runs."""
+    booted = world.machines["group0"] = STARTED - timedelta(seconds=59)
+    if seen:
+        await world.admit(view=replace(RUNNING, task_group="group0"))
+        await world.check()
+        assert [s.running_at for s in world.store.of(ComputeUsageStart)] == [STARTED]
+        assert world.machines_asked == []
+        world.batch["job-1"] = replace(SUCCEEDED, task_group="group0")
+    else:
+        await world.admit(view=replace(SUCCEEDED, task_group="group0"))
+    await world.check()
+    assert world.booked() == [
+        ("job-1", AttemptOutcome.COMPLETED, Payer.USER, booted, ENDED)
+    ]
 
 
 async def test_an_end_batch_gives_no_time_for_is_now(world: World) -> None:

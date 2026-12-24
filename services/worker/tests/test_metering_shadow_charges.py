@@ -332,6 +332,37 @@ async def test_close_sweep_queries_closed_months_once() -> None:
     assert months_given() == [frozenset({"2026-10"})] * 2
 
 
+@pytest.mark.parametrize("known", [True, False])
+async def test_a_reported_phase_closes_from_when_its_machine_started(
+    known: bool,
+) -> None:
+    """The report gives both times; without the machine's, the job's own counts."""
+    ran = LAUNCH_AT + timedelta(seconds=90)
+    booted, end = ran - timedelta(seconds=59), ran + timedelta(minutes=30)
+    job = JobSubmission(job_id=uuid4(), status=RunStatus.CANCELLED, finished_at=end)
+    attempt = _attempt_orm(subject_id=str(job.job_id))
+    session = _FakeSession(
+        attempts={attempt.attempt_key: attempt},
+        open_attempts_by_job={str(job.job_id): [attempt]},
+    )
+    phase = {
+        "job_name": f"projects/p/locations/us-east1/jobs/{attempt.attempt_key}",
+        "state": "CANCELLED",
+        "running_at": ran.isoformat(),
+        "machine_started_at": booted.isoformat() if known else None,
+        "ended_at": end.isoformat(),
+    }
+    await close_job_attempts(
+        session,  # type: ignore[arg-type]
+        job,
+        RunStatus.CANCELLED,
+        AsyncMock(return_value={"phases": {"agent": phase}}),
+        end,
+    )
+    [closed] = [row for table, _, row in session.inserts if "closes" in table]
+    assert (closed["running_at"], closed["ended_at"]) == (booted if known else ran, end)
+
+
 async def test_usage_close_retries_a_failed_job_without_losing_its_mark(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

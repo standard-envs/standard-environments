@@ -109,7 +109,8 @@ Autogenerate leaves a table with no class here alone
   `trg_compute_usage_attempts_append_only` inside the same transaction.
 - `compute_usage_starts` (since 2026-12-13, STA-931, [ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), written once (`ON CONFLICT DO NOTHING`) when an open attempt enters its billable running state (`running_at`). Batch trial phases emit starts from `GcpBatchRunner._write_handle` (`_phase_starts` -> `LaunchMeter.started` -> `JobUsageMeter.started` / `record_start`); Cloud Run jobs and Batch plugin runs (`BatchPluginJobs`) call `record_cloud_run_start` from their `poll` activities (`plugin_runs.poll`, `task_qa.poll`, `trace_conversions.poll`) once `ExecutionState.RUNNING` carries `view.start_time`. To heal Cloud Run cold starts (initial `poll` before `start_time`), transient DB errors, and pre-migration running jobs without new timers or provider API calls, both `mark_cloud_run_looks` and `mark_batch_looks` in `reconcile_remote_lanes` pass still-running views to batched fail-open `record_missing_starts()` (joining `compute_usage_active WHERE running_at IS NULL`).
 - `compute_usage_closes`, written once when the attempt stops, carrying the outcome,
-  the payer and the payer rule's version.
+  the payer and the payer rule's version. Its time runs from `running_at` to `ended_at`; see
+  [When a Batch machine's time starts](#when-a-batch-machines-time-starts).
 - `compute_usage_measurements` (since 2026-11-01), written with the close of an attempt
   its lane measured: the largest trial's peak memory and cores, the VM's peak memory,
   out-of-memory kills and whether they were watched, verifier timeouts, the disk's highest
@@ -321,6 +322,33 @@ A build that shows usage registers the consumer that answers them
 (`WorkerRegistration.compute_usage_stored`), which the control worker runs beside its own. This
 repository registers none, so here the asks stay unread. It also has no compute usage route or
 page, closes no month and publishes none of these tables to Zero.
+
+## When a Batch machine's time starts
+
+Since 2026-12-24 (STA-1559) the `running_at` of a Batch attempt is when Google began billing its
+machine, so the boot is metered. Batch reports a job RUNNING only once the machine has booted,
+about a minute after Google starts billing it, and before this change the time ran from RUNNING.
+
+`GoogleBatchClient.machine_started` reads the job's task, whose status events name the first
+machine it was given, then that machine's `insert` operation in Compute Engine. The operation's
+end is the start of billing. Compute keeps the operation after the machine is deleted: on
+2026-12-24 a lookup found it for a machine created a week earlier, and not for one created 25
+days earlier. The worker's `geBatchReserver` role carries `compute.zoneOperations.list` for it.
+
+| Attempt | Where the start is read | Live start | Close |
+| -- | -- | -- | -- |
+| Trial phase | `GcpBatchRunner._looked`, kept as `PhaseRecord.machine_started_at` | the machine's | the machine's |
+| Batch plugin run | `BatchPluginJobs.get` | the machine's | the machine's |
+| Refinement job | `RefinementEnds._read`, once the job has ended | RUNNING | the machine's |
+
+- When Google does not give the start, or the read fails, the attempt keeps the RUNNING time.
+  The run itself is never affected.
+- The worker's recurring reconcile asks for no machine, so a live start it fills in
+  (`record_missing_starts`) is the RUNNING time. The close still uses the machine's.
+- A job whose machine booted and never reached RUNNING is closed as never started.
+- The time between a job's end and Google deleting its machine is not metered.
+- Cloud Run attempts keep the start Cloud Run reports.
+- An attempt closed before this change keeps the time it was closed with.
 
 ## What accounts are charged (STA-65)
 

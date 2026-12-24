@@ -7,7 +7,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol, cast
 from uuid import uuid4
 
@@ -23,6 +23,7 @@ from ge_core.gcp_batch.client import (
     BatchJobMissing,
     BatchJobRequest,
     BatchJobView,
+    billed_start,
     event_times,
 )
 from ge_core.gcp_batch.shape import sized_for
@@ -163,24 +164,38 @@ class BatchPluginJobs:
         return name
 
     async def get(self, name: str) -> ExecutionView | None:
-        """Job *name* as it stands; None when Batch no longer has it."""
+        """Job *name* as it stands, started when Google began billing its machine; None
+        when Batch no longer has it."""
+        job = await self._read(name)
+        if job is None:
+            return None
+        view = _view(job)
+        if view.start_time is None:
+            return view
+        # Review finding shown invalid: no timer calls this; a run's workflow looks once
+        # per wake (`PluginRunWorkflow`), and the recurring look is `executions`.
+        started = await billed_start(job, self._batch.machine_started)
+        return replace(view, start_time=started or view.start_time)
+
+    async def _read(self, name: str) -> BatchJobView | None:
+        """Batch's own answer for job *name*, or None when it no longer has it."""
         try:
-            return _view(await self._batch.get_job(self._job(name)))
+            return await self._batch.get_job(self._job(name))
         except BatchJobMissing:
             return None
 
     async def executions(self, wanted: Collection[str]) -> dict[str, ExecutionView]:
-        """The *wanted* jobs, each read by name, concurrently. A job Batch no longer
-        has is absent, and any other failed read raises."""
+        """The *wanted* jobs, each read by name, concurrently, started when Batch says
+        they ran. A job Batch no longer has is absent; any other failed read raises."""
         names = list(dict.fromkeys(wanted))
         # Review note: LaneJobs, the only caller, sends only names `owns` accepts, so
         # `_job` refuses none. A failed read fails the look, as a failed list did, since
         # the poll counts an absent execution as ended and wakes its run.
-        views = await asyncio.gather(*(self.get(name) for name in names))
+        jobs = await asyncio.gather(*(self._read(name) for name in names))
         return {
-            name: view
-            for name, view in zip(names, views, strict=True)
-            if view is not None
+            name: _view(job)
+            for name, job in zip(names, jobs, strict=True)
+            if job is not None
         }
 
     async def cancel(self, name: str) -> None:
@@ -197,7 +212,7 @@ class BatchPluginJobs:
         # every poll accept only this deployment's region (`owns`), so a job found in
         # another region could not be stopped either.
         name = self._prefix + attempt_key.removeprefix(JOB_PREFIX)
-        return name if self.owns(name) and await self.get(name) is not None else None
+        return name if self.owns(name) and await self._read(name) is not None else None
 
 
 def _view(job: BatchJobView) -> ExecutionView:
