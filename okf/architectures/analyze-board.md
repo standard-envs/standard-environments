@@ -2283,7 +2283,8 @@ since STA-1034 (2026-12-23) a model setup's board, whose saved groups are compar
 in for the first of those rows is compared with them too, for a loss and for another build. No answer read before a loss is drawn after it, though the query cache
 still holds it: the count of losses is part of the board's read keys (`revision`), and each loss removes the
 benchmark's board reads that nothing shows, so leaving Analyze and opening it again asks anew. A list that
-only shrank while Analyze was closed is not compared. A custom benchmark asks anew there too, as its read keys
+only shrank while Analyze was closed is compared at its next REST read if the query cache still holds the earlier
+one, and not otherwise. A custom benchmark asks anew there too, as its read keys
 hold the page's stamp, but a dataset group or a model setup shows its cached board until the next status answer.
 
 Since 2026-12-15 (STA-977) each card's display choices outlive a board that leaves and comes back. A

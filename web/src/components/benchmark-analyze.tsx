@@ -726,6 +726,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelBoard = modelBoardShown && (modelPage.isSuccess || !!modelSplit);
   const namedPage = modelPage.data ?? modelSplit;
   // The replica and REST spell one build's time differently, and only another build asks for the status again.
+  // Review finding (an unreadable time throws here) shown invalid: the API types it `datetime | None`, and the replica's is written by `toISOString`.
   const modelBuild = rowsBuild({ data: namedPage && { ...namedPage, computed_at: namedPage.computed_at && new Date(namedPage.computed_at).toISOString() }, dataUpdatedAt: modelPage.dataUpdatedAt });
   const groupIds = useMemo(() => new Map((namedPage?.items ?? []).map((row) => [row.model_group_name, row.model_group_id])), [namedPage]);
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.group_id ?? (c.name ? groupIds.get(c.name) : undefined); return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);

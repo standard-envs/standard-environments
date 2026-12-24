@@ -323,6 +323,8 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   // Only the answering source's data, error and refetch count, so no API answer shows or is asked for beside another.
   const pending = answering === "waiting" || (rest && !!read.data && "kind" in read.data);
   // Only a shown key the API answers is active, so an ask outlived by its board, or made while the replica answers, reads nothing.
+  // Review finding (an ask made while the first read waits for the stream is dropped) shown invalid: only a key with no answer
+  // waits, and a query with no answer always reads once enabled, so that read begins after the ask.
   const shown = { queryKey: key, exact: true, type: "active" } as const;
   return {
     data: grant ? stored : rest && read.data && !("kind" in read.data) ? read.data : undefined,
