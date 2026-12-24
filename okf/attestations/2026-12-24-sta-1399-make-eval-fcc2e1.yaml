@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1399-make-eval"
+  at: "2026-12-24T05:01:01.881415Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sections after editing (trace-data: the eval form's paragraph; docs-authoring: the plan page's subsection) against plan-build.tsx, make-eval-link.tsx, eval-form.tsx and the new guide block in docs_seed/tasks.json. The rest of each note was not re-read."
+  details: "STA-1399: the Build card links to a round's eval form while the service offers a start; the guide has a paragraph on the form and its button."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1399-make-eval"
+  at: "2026-12-24T05:01:01.881415Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sections after editing (trace-data: the eval form's paragraph; docs-authoring: the plan page's subsection) against plan-build.tsx, make-eval-link.tsx, eval-form.tsx and the new guide block in docs_seed/tasks.json. The rest of each note was not re-read."
+  details: "STA-1399: the Build card links to a round's eval form while the service offers a start; the guide has a paragraph on the form and its button."

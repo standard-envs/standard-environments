@@ -292,7 +292,9 @@ text, Approve and build and Send to the master, what each charges for, and what 
 or an unanswered press shows.
 Its build paragraph (`tasks-agent-traces-plan-page-build-p`, STA-1401) covers
 the steps and pull request above an approved plan, when GitHub is asked about it, the owner's
-retry buttons, what Not published means and the change's download.
+retry buttons, what Not published means and the change's download. Its eval paragraph
+(`tasks-agent-traces-plan-page-eval-p`, STA-1399) covers the card's Make an eval, what the eval form
+asks, when Start eval stays off and what an eval costs.
 Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396) covers opening a
 workflow's or a lane's settings, who sees controls, the Harness box before an agent's model,
 how each kind of value saves and is refused, and what a lane or workflow shows for a value it

@@ -57,9 +57,29 @@ function offer(id: string, label: string, more: object = {}) {
   return { id, label, enabled: true, why_not: null, input: [], ...more };
 }
 
-/** Stand in for the app's round, pull request, patch and retry routes. */
+/** The service's eval form for the round; the card reads only whether it offers a start. */
+function evalForm(offered: boolean) {
+  return {
+    form: {
+      source: { repository: "made-up/shop", commit: "a".repeat(40) },
+      folders: ["skills/checkout"],
+      cut: false,
+      rubric: { available: false, default: false },
+      counts: { findings: 0, causes: 0, worked: 0, sessions: 1 },
+      fields: [],
+      roles: [],
+      runs: [{ needs_time_limit: false }],
+      running: [],
+      newer_round: null,
+      refused: offered ? null : { summary: "The refinement is being revised." },
+      actions: offered ? [{ id: "start" }] : [],
+    },
+  };
+}
+
+/** Stand in for the app's round, pull request, patch, retry and eval form routes. */
 function app(first: Shape = {}) {
-  const made = { doc: roundDoc(first), reads: 0, asked: 0, standing: { status: 200, state: "open" }, pressed: [] as string[] };
+  const made = { doc: roundDoc(first), reads: 0, asked: 0, standing: { status: 200, state: "open" }, pressed: [] as string[], offered: false, offers: 0 };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), "http://localhost");
     const [, tail] = pathname.split(`/refinement/workflows/${WF}/rounds/${ROUND}`);
@@ -73,6 +93,10 @@ function app(first: Shape = {}) {
       return new Response(JSON.stringify({ state: made.standing.state }), { status: made.standing.status });
     }
     if (asked === "GET /patch") return new Response(PATCH);
+    if (asked === "GET /eval-form") {
+      made.offers += 1;
+      return new Response(JSON.stringify(evalForm(made.offered)));
+    }
     if (asked === "POST /build/retry" || asked === "POST /pull-request/retry") {
       made.pressed.push(tail);
       return new Response(JSON.stringify(made.doc));
@@ -224,12 +248,25 @@ it("says why a build was not published, and offers its patch only where one is k
   await expect(saved.text()).resolves.toBe(PATCH);
 });
 
+// Break: no way from a build to its eval form, or a link that stays once the service stops offering an eval.
+it("gives the owner Make an eval for as long as the service offers one", async () => {
+  const made = app();
+  made.offered = true;
+  const build = await card();
+  expect(await within(build).findByRole("link", { name: "Make an eval" })).toHaveAttribute("href", `/tasks/workflows/${WF}/rounds/${ROUND}/eval`);
+
+  made.offered = false;
+  await notice(made);
+  await waitFor(() => expect(within(build).queryByRole("link", { name: "Make an eval" })).toBeNull());
+});
+
 // Break: an owner's button or the patch shown to someone who only reads.
 it("gives someone who only reads the card and no button", async () => {
   vi.restoreAllMocks();
   folder("someone-else");
-  app({ status: "pr_failed", steps: ["done", "done", "failed"], pull: { state: "failed", url: null }, kept: { branch: true, patch: true }, actions: [offer("retry_pull_request", "Retry the pull request")] });
+  const made = app({ status: "pr_failed", steps: ["done", "done", "failed"], pull: { state: "failed", url: null }, kept: { branch: true, patch: true }, actions: [offer("retry_pull_request", "Retry the pull request")] });
   const build = await card();
   expect(within(build).getByText("The build's branch and patch are kept.")).toBeInTheDocument();
   expect(within(build).queryByRole("button")).toBeNull();
+  expect(made.offers).toBe(0);
 });

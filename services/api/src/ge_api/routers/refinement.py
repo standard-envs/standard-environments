@@ -1109,8 +1109,6 @@ async def delete_workflow_database(
     await session.commit()
 
 
-# Review note: no guide section yet on purpose. No page links to the eval form until the
-# Build card, which brings the link and the section together.
 @router.get(
     "/workflows/{workflow_id}/rounds/{round_id}/eval-form",
     response_model=dict[str, Any],

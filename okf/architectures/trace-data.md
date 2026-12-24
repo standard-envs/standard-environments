@@ -849,8 +849,10 @@ the rules of the build's retry. `GET .../rounds/{round_id}/patch`, offered where
 answers 404 for anyone else or where there is none, and 503 when the service gives no
 usable answer.
 
-A round's eval form is at `/tasks/workflows/{id}/rounds/{round}/eval` (STA-1399); no page links
-to it yet. For the workflow's owner alone it reads
+A round's eval form is at `/tasks/workflows/{id}/rounds/{round}/eval` (STA-1399). The Build card
+of the round's plan links to it as Make an eval, for the owner, while the form's read below offers
+`start`; the card asks when it is shown and on the round's notices, and draws no link when that read
+fails. For the workflow's owner alone the form reads
 `GET /refinement/workflows/{id}/rounds/{round}/eval-form`, the service's record of what an eval
 of the round can test and with what, and starts one with `POST .../rounds/{round}/evals`
 `{id, commit, folder, roles, use_refinement_rubric, values}`, under the buttons' rule of who
