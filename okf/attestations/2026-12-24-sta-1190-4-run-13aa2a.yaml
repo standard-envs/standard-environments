@@ -1,0 +1,56 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T12:53:58.587416Z"
+  kind: reread
+  status: pass
+  method: "Read lines 136-183 of okf/architectures/repo-sources.md (manifest discovery and the sandbox passages) against this PR's diff of cli/src/ge_cli/_sandbox.py and cli/tests/test_sandbox.py. The rest of the note was not read."
+  details: "Added that build, create and run read [sandbox], what create and run send, the own-keys confirmation and that run --json needs --detach."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T12:54:00.162554Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md for sandbox (0 hits) and read its Live subjects section (lines 68-80); the rest of the note was not read."
+  details: "Named only because live-events.md changed: the sandboxes subject row now also names create and run."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T13:13:38.995383Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 136-192 of okf/architectures/repo-sources.md against cli/src/ge_cli/_sandbox.py after the rebase onto 54ed82bdd4. The rest of the note was not read."
+  details: "The build/create/run paragraph now also says the setup is saved in the workspace GET /sandbox-workspace names."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T13:18:05.955552Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 156-165 of okf/architectures/repo-sources.md against _named_running, _note_running and run_sandbox in cli/src/ge_cli/_sandbox.py. The rest of the note was not read."
+  details: "Added that run NAME of a running sandbox launches nothing and says when options or a same-named folder are not used."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T13:35:48.540743Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 156-167 of okf/architectures/repo-sources.md against _emit_row, _report_start and _create in cli/src/ge_cli/_sandbox.py. The rest of the note was not read."
+  details: "Added that the ssh and rm commands create and run print carry the sandbox id, not its name."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T13:45:35.058637Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 156-176 of okf/architectures/repo-sources.md against _check_options, _create, _named_running and run_sandbox in cli/src/ge_cli/_sandbox.py, and against the secret kinds in the hosted service's model. The rest of the note was not read."
+  details: "Added the option checks, the secrets line, the unasked file secrets and the run NAME states."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T13:50:25.808610Z"
+  kind: reread
+  status: pass
+  method: "read the sandbox paragraph against cli/src/ge_cli/_sandbox.py and the launch route's rules, then ran the CLI tests"
+  details: "options are checked by the file's rules except --name, the key scan and the file's disk; secrets named before the build; run NAME while starting or with a start error"
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T14:05:03.655893Z"
+  kind: reread
+  status: pass
+  method: "read the run NAME sentences against _named_running and the list route, which returns only rows with no end time"
+  details: "a live sandbox of the name now wins over a folder of that name"

@@ -153,6 +153,27 @@ the older `ge.toml` and the Dockerfile locally. A missing file, missing table
 or invalid configuration exits with code 2. A valid check prints the settings
 for `linux/amd64`. Rebuild ARM-only images for that platform.
 
+`se sandbox build`, `create` and `run` read the same table and save the setup in
+the workspace that `GET /sandbox-workspace` names. `create` and `run` send the
+launch only the options given on the command line, so the uploaded file decides
+the rest, and `--secret` or `--static-mcp` replaces the file's list. In a shared
+organization, the caller's own keys that the file names are confirmed once before
+anything is built; with no terminal the command exits 2 and prints every
+`--secret` to add. `run NAME` of a ready sandbox opens its shell and launches
+nothing, and says so when that leaves options or a folder of that name unused.
+`run --json` is refused without `--detach`. The `ssh` and `rm` commands they
+print for a new sandbox carry its id, never its name: your own and your
+organization's sandbox can share a name, and `ssh` and `rm` refuse such a name.
+`create` and `run` check the options they are given by the file's rules for those
+settings before anything is sent. The file's scan for keys refuses no option,
+`--name` is left to the server, which makes a name out of any text, and `--type`
+is not held to the file's disk, which neither command sends. Both name the
+sandbox's secrets before the build. The file's secrets are not asked about in
+your own workspace: most keys go in as a made-up value, a plain one as itself.
+`run NAME` of a live sandbox that is not ready exits 2 and launches nothing, even
+with a folder of that name, which `./NAME` starts from. A running sandbox with a
+start error is the exception: `run NAME` prints the error and opens the shell.
+
 Set `name` and `size`. The disk default and minimum are 50 GB for `micro`,
 `small` and `medium`, or 100 GB for `large` and `xl`. The default Dockerfile
 is `Dockerfile`, `stop_after` defaults to `1h` and `privileged` defaults to

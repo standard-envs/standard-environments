@@ -12,11 +12,12 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, get_args
 from uuid import UUID
 
 import httpx
 import typer
+from pydantic import ValidationError
 
 from ge_cli import COMMAND, _gateway_trace, _push, _sandbox_ssh
 from ge_cli_core.harness_package import local_files, pack
@@ -26,10 +27,12 @@ from ge_cli_core.repo_manifest import (
     manifest_candidates,
 )
 from ge_cli_core.sandbox_manifest import (
+    SandboxAccess,
     SandboxInvalid,
     SandboxSection,
     duration,
     read_sandbox,
+    validate_sandbox,
 )
 
 app = typer.Typer(
@@ -44,6 +47,7 @@ app.add_typer(secret_app, name="secret")
 
 _COLLECTION_PATHS = frozenset({"/sandboxes", "/sandbox-setups", "/sandbox-sizes"})
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_SIZES = get_args(SandboxSection.model_fields["size"].annotation)
 
 
 class Refused(_push.PushRefused):
@@ -151,7 +155,7 @@ class InvalidResponse(Refused):
     """Server answered with non-JSON bytes."""
 
 
-def _load(folder: Path) -> SandboxSection:
+def _load(folder: Path) -> tuple[SandboxSection, str]:
     """Read the newest manifest name present and check its build file."""
     for name in manifest_candidates(DEFAULT_MANIFEST_PATH):
         try:
@@ -173,8 +177,123 @@ def _load(folder: Path) -> SandboxSection:
             exists = False
         if not exists:
             raise SandboxInvalid("sandbox.dockerfile must name an existing file")
-        return section
+        return section, name
     raise SandboxInvalid(f"missing {DEFAULT_MANIFEST_PATH}")
+
+
+def _upload_and_build(
+    section: SandboxSection,
+    archive: bytes,
+    file_count: int,
+    *,
+    login: _push.Login,
+    client: httpx.Client,
+    user_id: str,
+    organization_id: UUID | None,
+    as_json: bool,
+) -> tuple[str, str, dict[str, Any]]:
+    """Save the folder as a setup, build its image and follow it to ready or failed."""
+    saved = request(
+        "POST",
+        "/sandbox-setups",
+        login=login,
+        client=client,
+        headers={"Content-Type": "application/gzip"},
+        params={"organization_id": str(organization_id)} if organization_id else None,
+        content=archive,
+    )
+    setup_id = str(_field(saved, "setup_id"))
+    revision_id = str(_field(saved, "revision_id"))
+    number = _field(saved, "number")
+    typer.echo(
+        f"Setup    {_cell(section.name)}, revision {number} ({file_count} files)",
+        err=as_json,
+    )
+    if not section.start.command:
+        typer.echo(
+            "A blank start.command opens an idle shell and skips the image's CMD.",
+            err=as_json,
+        )
+    image_id: str | None = None
+    log_after: str | None = None
+
+    def _read_build() -> dict[str, Any] | None:
+        """Re-read this image build and drain unseen log lines."""
+        nonlocal log_after
+        assert image_id is not None
+        while True:
+            params = {"image_id": image_id}
+            if log_after is not None:
+                params["log_after"] = log_after
+            detail = request(
+                "GET",
+                f"/sandbox-setups/{setup_id}",
+                login=login,
+                client=client,
+                params=params,
+            )
+            image = _field(detail, "latest_image")
+            state = _field(image, "state")
+            _field(image, "id")
+            lines = image.get("lines") or []
+            if not isinstance(lines, list):
+                raise InvalidResponse("server response has invalid 'lines'", 200)
+            last_id = log_after
+            for entry in lines:
+                line_id = str(_field(entry, "entry_id"))
+                typer.echo(_cell(str(entry.get("line", ""))), err=as_json)
+                last_id = line_id
+            advanced = last_id != log_after
+            log_after = last_id
+            if state not in ("ready", "failed"):
+                return None
+            if not lines or not advanced:
+                return image
+
+    def _running_note(started_id: str | None) -> str:
+        """Return the billed-build notice for an interrupted or aborted wait."""
+        if started_id is not None:
+            return (
+                f"Build {_cell(started_id)} keeps running on the server and "
+                "is billed for builder time."
+            )
+        return (
+            "Build interrupted while starting; if accepted, it keeps running "
+            "on the server and is billed for builder time."
+        )
+
+    try:
+        try:
+            started = request(
+                "POST",
+                f"/sandbox-setups/{setup_id}/images",
+                login=login,
+                client=client,
+                json={"revision_id": revision_id},
+            )
+            image_id = str(_field(started, "id"))
+        except (httpx.TransportError, ServerError, InvalidResponse) as exc:
+            detail = str(exc) or type(exc).__name__
+            raise _push.PushRefused(
+                f"{detail}; the build may be running on the server and is "
+                "billed for builder time, run the same command again to "
+                "follow it"
+            ) from exc
+        typer.echo(f"Image    building ({_cell(image_id)})", err=as_json)
+        try:
+            image = _wait_live(
+                f"sandboxes:{user_id}",
+                _read_build,
+                login=login,
+                client=client,
+            )
+        except _push.PushRefused:
+            typer.echo(_running_note(image_id), err=True)
+            raise
+    except KeyboardInterrupt:
+        typer.echo(_running_note(image_id), err=True)
+        raise typer.Exit(130) from None
+    return setup_id, revision_id, image
 
 
 @app.command()
@@ -186,7 +305,7 @@ def build(
 ) -> None:
     """Save a sandbox setup folder and build its image."""
     with _errors():
-        section = _load(path)
+        section, _ = _load(path)
         files = local_files(path)
         # Only [sandbox] text fields are scanned (_load); the owner's setup
         # archive is not published to others, and local_files skips .git,
@@ -197,113 +316,16 @@ def build(
         with _push.client() as http:
             org_id, _org_name = _workspace(login, http)
             user_id = _push.whoami(login, http)
-            setup_params = (
-                {"organization_id": str(org_id)} if org_id is not None else None
-            )
-            saved = request(
-                "POST",
-                "/sandbox-setups",
+            setup_id, revision_id, image = _upload_and_build(
+                section,
+                archive,
+                len(files),
                 login=login,
                 client=http,
-                params=setup_params,
-                headers={"Content-Type": "application/gzip"},
-                content=archive,
+                user_id=user_id,
+                organization_id=org_id,
+                as_json=as_json,
             )
-            setup_id = str(_field(saved, "setup_id"))
-            revision_id = str(_field(saved, "revision_id"))
-            number = _field(saved, "number")
-            typer.echo(
-                f"Setup    {_cell(section.name)}, revision {number} "
-                f"({len(files)} files)",
-                err=as_json,
-            )
-            if not section.start.command:
-                typer.echo(
-                    "A blank start.command opens an idle shell and skips the image's "
-                    "CMD.",
-                    err=as_json,
-                )
-            image_id: str | None = None
-            log_after: str | None = None
-
-            def _read_build() -> dict[str, Any] | None:
-                """Re-read this image build and drain unseen log lines."""
-                nonlocal log_after
-                assert image_id is not None
-                while True:
-                    params = {"image_id": image_id}
-                    if log_after is not None:
-                        params["log_after"] = log_after
-                    detail = request(
-                        "GET",
-                        f"/sandbox-setups/{setup_id}",
-                        login=login,
-                        client=http,
-                        params=params,
-                    )
-                    image = _field(detail, "latest_image")
-                    state = _field(image, "state")
-                    _field(image, "id")
-                    lines = image.get("lines") or []
-                    if not isinstance(lines, list):
-                        raise InvalidResponse(
-                            "server response has invalid 'lines'", 200
-                        )
-                    last_id = log_after
-                    for entry in lines:
-                        line_id = str(_field(entry, "entry_id"))
-                        typer.echo(_cell(str(entry.get("line", ""))), err=as_json)
-                        last_id = line_id
-                    advanced = last_id != log_after
-                    log_after = last_id
-                    if state not in ("ready", "failed"):
-                        return None
-                    if not lines or not advanced:
-                        return image
-
-            def _running_note(started_id: str | None) -> str:
-                """Return the billed-build notice for an interrupted or aborted wait."""
-                if started_id is not None:
-                    return (
-                        f"Build {_cell(started_id)} keeps running on the server and "
-                        "is billed for builder time."
-                    )
-                return (
-                    "Build interrupted while starting; if accepted, it keeps running "
-                    "on the server and is billed for builder time."
-                )
-
-            try:
-                try:
-                    started = request(
-                        "POST",
-                        f"/sandbox-setups/{setup_id}/images",
-                        login=login,
-                        client=http,
-                        json={"revision_id": revision_id},
-                    )
-                    image_id = str(_field(started, "id"))
-                except (httpx.TransportError, ServerError, InvalidResponse) as exc:
-                    detail = str(exc) or type(exc).__name__
-                    raise _push.PushRefused(
-                        f"{detail}; the build may be running on the server and is "
-                        "billed for builder time, run the same command again to "
-                        "follow it"
-                    ) from exc
-                typer.echo(f"Image    building ({_cell(image_id)})", err=as_json)
-                try:
-                    image = _wait_live(
-                        f"sandboxes:{user_id}",
-                        _read_build,
-                        login=login,
-                        client=http,
-                    )
-                except _push.PushRefused:
-                    typer.echo(_running_note(image_id), err=True)
-                    raise
-            except KeyboardInterrupt:
-                typer.echo(_running_note(image_id), err=True)
-                raise typer.Exit(130) from None
     if as_json:
         typer.echo(
             json.dumps(
@@ -318,14 +340,398 @@ def build(
             )
         )
     if image["state"] == "failed":
-        typer.secho(
-            f"error: {_cell(image.get('error') or 'image build failed')}",
-            fg=typer.colors.RED,
-            err=True,
-        )
+        _print_error(_cell(image.get("error") or "image build failed"))
         raise typer.Exit(1)
     if not as_json:
         typer.echo(f"Image    ready ({_cell(image['id'])})")
+
+
+def _member_key(organization_id: UUID) -> str:
+    """The `owner_key` the server gives what a shared organization owns."""
+    return f"org_member:{organization_id}"
+
+
+def _confirm_own_keys(
+    names: list[str],
+    organization_id: UUID,
+    organization: str | None,
+    *,
+    login: _push.Login,
+    client: httpx.Client,
+) -> None:
+    """Ask once before the caller's own keys go where an organization can use them."""
+    # Review (consent for a file's keys in one's own workspace), invalid: running a
+    # folder runs its file, as it runs its Dockerfile, and `create` names the keys.
+    # Most keys go in as a made-up value, a plain one as itself.
+    preview = request(
+        "GET",
+        "/sandbox-secrets",
+        login=login,
+        client=client,
+        params={"organization_id": str(organization_id)},
+    )
+    # Review (`KeyError`, `of None`), invalid: the server's entries always carry these
+    # keys, and an organization's name is a non-null column that cannot be empty.
+    shared = _member_key(organization_id)
+    own = [
+        name
+        for name in names
+        if any(
+            entry["name"] == name and entry["selected"] and entry["owner_key"] != shared
+            for entry in _field(preview, "entries")
+        )
+    ]
+    if not own:
+        return
+    for name in own:
+        typer.echo(
+            f"{name}: Members of {_cell(organization)} can use this while the "
+            "sandbox runs.",
+            err=True,
+        )
+    if not _is_tty():
+        flags = " ".join(f"--secret {name}" for name in names)
+        raise _push.PushRefused(
+            f"cannot ask without a terminal, so nothing was built; add: {flags}"
+        )
+    if not _confirm("Use your own keys?"):
+        raise _push.PushRefused("nothing was built")
+
+
+def _launch_fields(**given: Any) -> dict[str, Any]:
+    """The options given, under the launch body's keys."""
+    return {key: value for key, value in given.items() if value not in (None, [])}
+
+
+def _check_options(section: SandboxSection, fields: dict[str, Any]) -> None:
+    """Refuse, in the file's words, an option value the launch would refuse."""
+    table = section.model_dump()
+    # No disk is sent, and the launch holds only a sent one to the size.
+    del table["disk_gb"]
+    for key, value in fields.items():
+        if key in SandboxAccess.model_fields:
+            table["access"][key] = value
+        # The server makes a name out of any text, so `--name` is not checked.
+        elif key != "name" and key in SandboxSection.model_fields:
+            table[key] = value
+    try:
+        SandboxSection.model_validate(table)
+    except ValidationError:
+        # Only for the words: its scan for keys is no rule of the launch.
+        validate_sandbox(table)
+
+
+def _print_summary(row: dict[str, Any], *, err: bool) -> None:
+    """Print what was launched and what it costs, before the wait."""
+    price = _price_text(row)
+    asked = _parse_utc(row["expires_at"]) - _parse_utc(row["created_at"])
+    if (micros := row.get("hourly_price_micros")) is not None:
+        total = int(micros * asked.total_seconds() / 3600)
+        price += (
+            f"; estimated compute until expiry about ${_format_price(total)} "
+            "(at least 60 seconds; saving is charged too; the build and outbound "
+            "traffic are extra)"
+        )
+    left = _format_remaining(row["expires_at"], now=_parse_utc(row["created_at"]))
+    for label, value in (
+        ("Repo", _repo_text(row)),
+        ("Sandbox", f"{_cell(row['name'])}  {_size_text(row, 'linux/amd64')}"),
+        ("Price", price),
+        ("Expires", f"{_format_timestamp(row['expires_at'])} (in {left})"),
+    ):
+        typer.echo(f"{label.ljust(9)}{value}", err=err)
+
+
+def _follow_start(
+    row: dict[str, Any], *, user_id: str, login: _push.Login, client: httpx.Client
+) -> None:
+    """Re-read the sandbox into *row* on each notice until it has started or ended."""
+
+    def _read() -> bool | None:
+        """One read; `True` once there is nothing more to wait for."""
+        path = f"/sandboxes/{row['sandbox_id']}"
+        row.update(request("GET", path, login=login, client=client))
+        settled = row["state"] in ("saving", "ended", "failed", "stopped") or (
+            row["state"] == "running" and bool(row.get("ready_at") or row.get("error"))
+        )
+        return True if settled else None
+
+    _wait_live(f"sandboxes:{user_id}", _read, login=login, client=client)
+
+
+def _emit_row(row: dict[str, Any]) -> None:
+    """Print the sandbox as JSON, with its SSH name only when it can be reached."""
+    # By id: your own and an organization's sandbox can share a name.
+    extra = {"ssh": f"{row['sandbox_id']}.sandbox"} if _connectable(row) else {}
+    typer.echo(json.dumps({**row, **extra}, indent=2))
+
+
+def _report_start(row: dict[str, Any], *, as_json: bool) -> int:
+    """Print how the start ended and return the exit code."""
+    name, state = _cell(row["name"]), row["state"]
+    sandbox_id = _cell(row["sandbox_id"])
+    code = 0
+    if _connectable(row):
+        typer.echo("Starting ... ready", err=as_json)
+    elif state == "running":
+        _print_error(_cell(row["error"]))
+        typer.echo(
+            f"{name} still runs and costs money. Delete it with "
+            f"`{COMMAND} sandbox rm {sandbox_id}`.",
+            err=True,
+        )
+        code = 1
+    elif state == "stopped":
+        typer.echo(f"{name} is stopped.", err=as_json)
+    else:
+        ended_by = (row.get("end_reason") or "").replace("_", " ")
+        reason = _cell(row.get("error") or ended_by or "it is saving its files")
+        if state == "failed" or not row.get("ready_at"):
+            _print_error(f"{name} did not start: {reason}")
+            code = 1
+        else:
+            typer.echo(f"{name} ended: {reason}", err=as_json)
+    if as_json:
+        _emit_row(row)
+    elif _connectable(row):
+        typer.echo(f"ssh {sandbox_id}.sandbox")
+    return code
+
+
+def _create(
+    folder: Path, fields: dict[str, Any], *, as_json: bool
+) -> tuple[dict[str, Any], int]:
+    """Build the folder's image, launch it once and follow it to a start or an end."""
+    section, manifest = _load(folder)
+    _check_options(section, fields)
+    files = local_files(folder)
+    archive = pack(files)
+    login = _push.load_login()
+    row: dict[str, Any] = {}
+    # What Ctrl-C says, moved along as the money starts.
+    note = "Nothing was started."
+    try:
+        with _push.client() as http:
+            user_id = _push.whoami(login, http)
+            organization_id, organization = _workspace(login, http)
+            if organization_id and "secrets" not in fields and section.access.secrets:
+                _confirm_own_keys(
+                    section.access.secrets,
+                    organization_id,
+                    organization,
+                    login=login,
+                    client=http,
+                )
+            if keys := fields.get("secrets", section.access.secrets):
+                source = "" if "secrets" in fields else f" (from {manifest})"
+                typer.echo(f"Secrets  {_cell(', '.join(keys))}{source}", err=as_json)
+            setup_id, revision_id, image = _upload_and_build(
+                section,
+                archive,
+                len(files),
+                login=login,
+                client=http,
+                user_id=user_id,
+                organization_id=organization_id,
+                as_json=as_json,
+            )
+            if image["state"] == "failed":
+                _print_error(_cell(image.get("error") or "image build failed"))
+                raise typer.Exit(1)
+            typer.echo(f"Image    ready ({_cell(image['id'])})", err=as_json)
+            look = f"check `{COMMAND} sandbox ls`"
+            note = f"The sandbox may be running; {look}."
+            body = {"setup_id": setup_id, "revision_id": revision_id, **fields}
+            try:
+                # Sent once: every launch that lands is another paid sandbox.
+                row = request("POST", "/sandboxes", login=login, client=http, json=body)
+                # Review (`KeyError` after launch), invalid: every key read later is a
+                # required field of the server's row, so a 201 cannot lack one.
+                sandbox_id = _cell(_field(row, "sandbox_id"))
+                name = _cell(_field(row, "name"))
+            except (httpx.TransportError, ServerError, InvalidResponse) as exc:
+                raise _push.PushRefused(
+                    f"{exc}; the sandbox may be running, {look}"
+                ) from exc
+            remove = f"`{COMMAND} sandbox rm {sandbox_id}`"
+            note = f"{name} keeps running and costs money; delete it with {remove}."
+            _print_summary(row, err=as_json)
+            try:
+                _follow_start(row, user_id=user_id, login=login, client=http)
+            except _push.PushRefused as exc:
+                if as_json:
+                    _emit_row(row)
+                raise _push.PushRefused(
+                    f"{exc}; {name} may still be running, delete it with {remove}"
+                ) from exc
+    except KeyboardInterrupt:
+        typer.echo(note, err=True)
+        if as_json and row:
+            _emit_row(row)
+        raise typer.Exit(130) from None
+    return row, _report_start(row, as_json=as_json)
+
+
+_NameOption = Annotated[
+    str | None, typer.Option("--name", help="Sandbox name; the file's without it.")
+]
+_TypeOption = Annotated[
+    str | None, typer.Option("--type", help=f"Size: {', '.join(_SIZES)}.")
+]
+_TtlOption = Annotated[
+    str | None, typer.Option("--ttl", help="How long it runs, such as 90m or 24h.")
+]
+_PromptOption = Annotated[
+    str | None, typer.Option("--prompt", help="Text for the start command.")
+]
+_RepoOption = Annotated[
+    str | None, typer.Option("--repo", help="Repository to clone, as owner/name.")
+]
+_BranchOption = Annotated[str | None, typer.Option("--branch", help="Branch to clone.")]
+_SecretOption = Annotated[
+    list[str] | None,
+    typer.Option("--secret", help="Secret to give it. Repeat; replaces the file's."),
+]
+_McpOption = Annotated[
+    list[str] | None,
+    typer.Option("--static-mcp", help="MCP server. Repeat; replaces the file's."),
+]
+_NetworkOption = Annotated[
+    str | None, typer.Option("--network", help="Network setting.")
+]
+_PrivilegedOption = Annotated[
+    bool | None,
+    typer.Option(
+        "--privileged/--no-privileged",
+        help="Run the container privileged or not; the file decides without either.",
+    ),
+]
+
+
+@app.command()
+def create(
+    path: Annotated[Path, typer.Argument(help="Repository root.")] = Path("."),
+    name: _NameOption = None,
+    size: _TypeOption = None,
+    ttl: _TtlOption = None,
+    prompt: _PromptOption = None,
+    repo: _RepoOption = None,
+    branch: _BranchOption = None,
+    secret: _SecretOption = None,
+    static_mcp: _McpOption = None,
+    network: _NetworkOption = None,
+    privileged: _PrivilegedOption = None,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit JSON instead of text.")
+    ] = False,
+) -> None:
+    """Build a sandbox from a folder, start it and print how to reach it."""
+    with _errors():
+        fields = _launch_fields(
+            name=name,
+            size=size,
+            stop_after=ttl,
+            prompt=prompt,
+            repo=repo,
+            branch=branch,
+            secrets=secret,
+            mcp=static_mcp,
+            network=network,
+            privileged=privileged,
+        )
+        _, code = _create(path, fields, as_json=as_json)
+    raise typer.Exit(code)
+
+
+def _named_running(target: str) -> dict[str, Any] | None:
+    """The sandbox *target* names that a shell opens on, or None to create one."""
+    if Path(target).name != target or target == "..":
+        return None
+    # Review (a failed list stops `run NAME`), invalid: taking that for "not running"
+    # would start a second paid sandbox, and `./NAME` asks for no list.
+    rows = request("GET", "/sandboxes")
+    named = _matches(target, rows)
+    # The server lets the owner in once it is ready, or to look at its error.
+    running = [
+        row
+        for row in named
+        if row["state"] == "running" and (row.get("ready_at") or row.get("error"))
+    ]
+    if running:
+        return find(target, rows=running)
+    if named:
+        state = named[0]["state"]
+        # Running with neither is still starting.
+        said = "starting" if state == "running" else state
+        hint = ""
+        if Path(target).is_dir():
+            hint = f"; to start another from the folder, write ./{_cell(target)}"
+        raise _push.PushRefused(f"{_cell(target)} is {_cell(said)}{hint}")
+    return None
+
+
+def _note_running(target: str, fields: dict[str, Any]) -> None:
+    """Say so when `run NAME` leaves options, or a folder of that name, unused."""
+    unused = ["the options are not used"] if fields else []
+    if Path(target).is_dir():
+        unused.append(f"to start from the folder, write ./{_cell(target)}")
+    if unused:
+        said = f"{_cell(target)} is running: opening its shell"
+        typer.echo("; ".join([said, *unused]), err=True)
+
+
+@app.command("run")
+def run_sandbox(
+    target: Annotated[
+        str,
+        typer.Argument(help="Repository root, or a running sandbox's name or id."),
+    ] = ".",
+    detach: Annotated[
+        bool,
+        typer.Option("--detach", "-d", help="Start it without opening a shell."),
+    ] = False,
+    name: _NameOption = None,
+    size: _TypeOption = None,
+    ttl: _TtlOption = None,
+    prompt: _PromptOption = None,
+    repo: _RepoOption = None,
+    branch: _BranchOption = None,
+    secret: _SecretOption = None,
+    static_mcp: _McpOption = None,
+    network: _NetworkOption = None,
+    privileged: _PrivilegedOption = None,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit JSON (with --detach).")
+    ] = False,
+) -> None:
+    """Start a sandbox and open its shell, or open the shell of a running one."""
+    with _errors():
+        fields = _launch_fields(
+            name=name,
+            size=size,
+            stop_after=ttl,
+            prompt=prompt,
+            repo=repo,
+            branch=branch,
+            secrets=secret,
+            mcp=static_mcp,
+            network=network,
+            privileged=privileged,
+        )
+        if as_json and not detach:
+            raise _push.PushRefused(
+                "--json needs --detach (-d): without it `run` opens a shell"
+            )
+        if not detach and (running := _named_running(target)):
+            _note_running(target, fields)
+            if running.get("error"):
+                _print_error(_cell(running["error"]))
+            code = _sandbox_ssh.run(running["sandbox_id"], [])
+        else:
+            row, code = _create(Path(target), fields, as_json=as_json)
+            if not detach and _connectable(row):
+                code = _sandbox_ssh.run(row["sandbox_id"], [])
+    raise typer.Exit(code)
 
 
 @app.command()
@@ -334,7 +740,7 @@ def check(
 ) -> None:
     """Check the sandbox in se.toml locally and show the effective settings."""
     try:
-        section = _load(path)
+        section, _ = _load(path)
     except SandboxInvalid as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(2) from None
@@ -352,20 +758,21 @@ def _errors() -> Iterator[None]:
     try:
         yield
     except CreditRefused as exc:
-        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        _print_error(str(exc))
         raise typer.Exit(3) from exc
     except ImportError as exc:
         if "socks" not in str(exc).lower():
             raise
-        typer.secho(
-            "error: SOCKS proxies are not supported for sandbox SSH.",
-            fg=typer.colors.RED,
-            err=True,
-        )
+        _print_error("SOCKS proxies are not supported for sandbox SSH.")
         raise typer.Exit(2) from exc
     except (ValueError, OSError, httpx.HTTPError) as exc:
-        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        _print_error(str(exc))
         raise typer.Exit(2) from exc
+
+
+def _print_error(message: str) -> None:
+    """Print `error: ...` in red on stderr."""
+    typer.secho(f"error: {message}", fg=typer.colors.RED, err=True)
 
 
 def request(
@@ -385,9 +792,13 @@ def request(
         response = http.request(
             method, f"{active.url}{path}", headers=headers, **kwargs
         )
-    if response.status_code == 404 and path in _COLLECTION_PATHS:
-        raise Refused("This server does not run sandboxes.", 404)
     detail = _push._detail(response)
+    if (
+        response.status_code == 404
+        and path in _COLLECTION_PATHS
+        and detail in ("Not Found", "HTTP 404")
+    ):
+        raise Refused("This server does not run sandboxes.", 404)
     if response.status_code == 402:
         raise CreditRefused(detail, 402)
     if response.status_code >= 500:
@@ -416,10 +827,7 @@ def find(
         if rows is None
         else rows
     )
-    if _uuid_str(wanted) is not None:
-        matches = [row for row in items if row["sandbox_id"] == wanted]
-    else:
-        matches = [row for row in items if row["name"].lower() == wanted]
+    matches = _matches(name, items)
     if not matches:
         raise _push.PushRefused(f"no sandbox named {wanted}")
     if len(matches) > 1:
@@ -428,6 +836,48 @@ def find(
             f"several sandboxes are named {wanted}; use an id: {ids}"
         )
     return matches[0]
+
+
+def _matches(name: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows with this id, else this name, ignoring case and `.sandbox`."""
+    wanted = name.lower().removesuffix(".sandbox")
+    key = "sandbox_id" if _uuid_str(wanted) is not None else "name"
+    return [row for row in rows if row[key].lower() == wanted]
+
+
+def _connectable(row: dict[str, Any]) -> bool:
+    """True when the sandbox is running, ready and without a setup error."""
+    return (
+        row["state"] == "running"
+        and row.get("ready_at") is not None
+        and not row.get("error")
+    )
+
+
+def _repo_text(row: dict[str, Any]) -> str:
+    """The sandbox's repository and branch, or `none`."""
+    if not row.get("repo"):
+        return "none"
+    if not row.get("branch"):
+        return _cell(row["repo"])
+    return f"{_cell(row['repo'])}, branch {_cell(row['branch'])}"
+
+
+def _size_text(row: dict[str, Any], *extra: str) -> str:
+    """The size and its machine, with anything *extra* inside the brackets."""
+    parts = [
+        f"{row['vcpus']} vCPU",
+        f"{row['memory_gib']} GB memory",
+        f"{row['disk_gib']} GB disk",
+        *extra,
+    ]
+    return f"{_cell(row['size'])} ({', '.join(parts)})"
+
+
+def _price_text(row: dict[str, Any]) -> str:
+    """The hourly price as a person reads it, or `-` when none is charged."""
+    micros = row.get("hourly_price_micros")
+    return "-" if micros is None else f"${_format_price(micros)} per hour"
 
 
 def _cell(value: object) -> str:
@@ -570,35 +1020,19 @@ def inspect(
     if as_json:
         typer.echo(json.dumps(detail, indent=2))
         return
-    repo = _cell(detail["repo"]) if detail.get("repo") else "none"
-    if detail.get("repo") and detail.get("branch"):
-        repo = f"{repo}, branch {_cell(detail['branch'])}"
-    price = (
-        f"${_format_price(detail.get('hourly_price_micros'))} per hour"
-        if detail.get("hourly_price_micros") is not None
-        else "-"
-    )
     fields = [
         ("ID", _cell(detail["sandbox_id"])),
         ("Name", _cell(detail["name"])),
         ("State", _cell(detail["state"])),
-        ("Repo", repo),
-        (
-            "Size",
-            f"{_cell(detail['size'])} ({detail['vcpus']} vCPU, "
-            f"{detail['memory_gib']} GB memory, {detail['disk_gib']} GB disk)",
-        ),
+        ("Repo", _repo_text(detail)),
+        ("Size", _size_text(detail)),
         ("Platform", "linux/amd64"),
         ("Privileged", "yes" if detail["privileged"] else "no"),
-        ("Price", price),
+        ("Price", _price_text(detail)),
         ("Expires", _format_timestamp(detail["expires_at"])),
         ("Latest expiry", _format_timestamp(detail.get("latest_expires_at"))),
     ]
-    if (
-        detail["state"] == "running"
-        and detail.get("ready_at") is not None
-        and not detail.get("error")
-    ):
+    if _connectable(detail):
         fields.append(("SSH", f"ssh {_cell(target)}.sandbox"))
     if detail.get("end_reason"):
         fields.append(("End reason", _cell(detail["end_reason"])))
@@ -683,11 +1117,12 @@ def _prompt_value(name: str) -> str:
 
 def _confirm_delete(name: str) -> bool:
     """Prompt on stderr for deletion without touching stdout, defaulting to No."""
-    typer.echo(
-        f"Delete {_cell(name)}? Files in it are not saved. [y/N]: ",
-        nl=False,
-        err=True,
-    )
+    return _confirm(f"Delete {_cell(name)}? Files in it are not saved.")
+
+
+def _confirm(question: str) -> bool:
+    """Ask a yes-or-no *question* on stderr; anything but yes is no."""
+    typer.echo(f"{question} [y/N]: ", nl=False, err=True)
     return sys.stdin.readline().strip().lower() in {"y", "yes"}
 
 
