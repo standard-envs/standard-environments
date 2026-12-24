@@ -379,7 +379,7 @@ describe("BenchmarkRunLauncher", () => {
     );
     // A gateway-only row (no BYO credential path) now uses the same
     // live-searchable combobox junie's credential path does (193).
-    await user.click(screen.getByRole("combobox", { name: "grok-build model" }));
+    await user.click(await screen.findByRole("combobox", { name: "grok-build model" }));
     await user.click(
       await screen.findByRole("option", {
         name: /inclusionai\/ling-3\.0-flash-fin:free/,
@@ -2332,7 +2332,7 @@ describe("BenchmarkRunLauncher", () => {
       screen.getByRole("combobox", { name: "Harness" }),
       "grok-build",
     );
-    await user.click(screen.getByRole("combobox", { name: "grok-build model" }));
+    await user.click(await screen.findByRole("combobox", { name: "grok-build model" }));
     await user.click(
       await screen.findByRole("option", {
         name: /inclusionai\/ling-3\.0-flash-fin:free/,
