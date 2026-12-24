@@ -362,6 +362,7 @@ the provider from the model's name.
   has no such record, and its model stays its entry.
 - **Lanes.** A team holds one lane for each of its agents on a model, at most all that
   model has, for the whole run. Its agents start together and may all call at once.
+  Its agents on one server are counted together, even when they use two of its models.
   A team that is short of lanes on one server waits and holds nothing on the others. Newer jobs leave the free lanes of the full server to it, or a stream of
   one-lane jobs could keep it waiting. [Lane admission](../architectures/run-submission.md#studio-lane-admission-ticket-415-layer-3-of-3-2026-09-16)
   has the rule.

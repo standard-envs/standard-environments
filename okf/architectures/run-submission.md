@@ -3176,12 +3176,14 @@ lower concurrency. Submission never refuses for capacity; it refuses only
 when a lane-bearing endpoint has nothing loaded yet.
 
 A hosted team is charged by its agents, because its `n_concurrent_trials`
-counts trials and is 1: for each model, one lane for each agent on it, at most the
-model's `parallel_slots`, while the job is RUNNING (`_team_lanes`). Two models on one
-server are judged as an ordinary job's agent and judge are: each needs its own lanes
-free, and the server is charged for both. A team
+counts trials and is 1. `_team_lanes` gives the lanes it holds on each server while the
+job is RUNNING: for each of its models there, one lane for each agent on it, at most the
+model's `parallel_slots`, added up. To start, a team needs that many lanes free on each
+of those models, or all the lanes of a model that has fewer. An ordinary job's agent and
+judge on two models of one server are each judged alone, and the server is charged for
+both. A team
 short of lanes on one server stays PENDING and reserves nothing on its other
-servers. The free lanes of the server it is short on go to no newer job. Jobs
+servers. On the server it is short on, its models' free lanes go to no newer job. Jobs
 on servers no team waits for are admitted as before. A team that waits for a
 model to load reserves nothing. A team that needs two models on one Unsloth
 Studio server fails, as any job does. The wait reason goes to the worker's log,

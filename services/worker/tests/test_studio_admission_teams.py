@@ -31,8 +31,9 @@ class Server(NamedTuple):
 
 A = Server(UUID(int=10), "A", 4)
 B = Server(UUID(int=11), "B", 2)
-#: Two more models on A: one the server gives two lanes, one it gives eight.
+#: More models on A: one the server gives two lanes, one four and one eight.
 A_SMALL = A._replace(alias="sh-0a1b2c3d-small", slots=2)
+A_SAME = A._replace(alias="sh-0a1b2c3d-same")
 A_WIDE = A._replace(alias="sh-0a1b2c3d-wide", slots=8)
 
 
@@ -153,15 +154,38 @@ async def test_newer_jobs_do_not_pass_a_team_on_the_server_it_waits_for(
     assert result.wait_reasons[OLD] == "waiting for 3 lanes on A"
 
 
-async def test_each_model_of_a_server_is_asked_for_its_own_agents(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("small_first", [False, True])
+async def test_each_model_of_a_server_is_asked_for_all_the_teams_agents_there(
+    monkeypatch: pytest.MonkeyPatch, small_first: bool
 ) -> None:
-    """As with an agent and a judge on two models, each is judged on its own lanes: the
-    small model has one of its two free, and one agent needs it."""
+    """A server's lanes are counted together, so both agents need a free lane on each
+    model: the small one has only one of its two free."""
     busy = [Job(OTHER, models=(A,), config={"n_concurrent_trials": 1})]
-    team = Job(OLD, seats=(A, A_SMALL))
-    result = await _tick(monkeypatch, running=busy, waiting=[team])
-    assert result.reservations == {OLD: 1}
+    seats = (A_SMALL, A) if small_first else (A, A_SMALL)
+    result = await _tick(monkeypatch, running=busy, waiting=[Job(OLD, seats=seats)])
+    assert result.reservations == {}
+    assert result.wait_reasons == {OLD: "waiting for 2 lanes on A"}
+
+
+@pytest.mark.parametrize("same_first", [False, True])
+@pytest.mark.parametrize("busy", [0, 1])
+async def test_a_team_on_two_models_larger_than_the_server_needs_all_its_lanes(
+    monkeypatch: pytest.MonkeyPatch, busy: int, same_first: bool
+) -> None:
+    """Three agents on each of two models want six of four lanes: the team starts on an
+    empty server, waits beside one busy lane, and newer jobs get no lane either way."""
+    seats = (A,) * 3 + (A_SAME,) * 3
+    team = Job(OLD, seats=seats[::-1] if same_first else seats)
+    other = Job(OTHER, models=(A,), config={"n_concurrent_trials": busy})
+    result = await _tick(
+        monkeypatch,
+        running=[other] if busy else [],
+        waiting=[team, Job(NEW, models=(A,))],
+    )
+    assert result.reservations == ({} if busy else {OLD: 1})
+    if busy:
+        assert result.wait_reasons[OLD] == "waiting for 4 lanes on A"
+    assert NEW in result.blocked_job_ids
 
 
 @pytest.mark.parametrize("small_first", [False, True])
@@ -190,13 +214,28 @@ async def test_a_team_short_on_one_of_two_models_keeps_the_servers_free_lanes(
     assert result.blocked_job_ids == [OLD, NEW]
 
 
+@pytest.mark.parametrize("wide_first", [False, True])
+async def test_a_waiting_team_keeps_the_free_lanes_of_its_other_model_too(
+    monkeypatch: pytest.MonkeyPatch, wide_first: bool
+) -> None:
+    """The team is short on A's first model only; a newer job on the wide one would hold
+    the server's lanes, and so keep the team waiting."""
+    seats = (A, A, A, A_WIDE)
+    busy = [Job(OTHER, models=(A,), config={"n_concurrent_trials": 3})]
+    team = Job(OLD, seats=seats[::-1] if wide_first else seats)
+    result = await _tick(
+        monkeypatch, running=busy, waiting=[team, Job(NEW, models=(A_WIDE,))]
+    )
+    assert result.blocked_job_ids == [OLD, NEW]
+
+
 @pytest.mark.parametrize("started", [False, True])
 async def test_a_team_is_charged_the_same_before_and_after_it_starts(
     monkeypatch: pytest.MonkeyPatch, started: bool
 ) -> None:
     """Three agents on each of two models hold six lanes, so a third model with eight
     has two left."""
-    team = Job(OLD, seats=(A,) * 3 + (A._replace(alias="sh-0a1b2c3d-other"),) * 3)
+    team = Job(OLD, seats=(A,) * 3 + (A_SAME,) * 3)
     newer = Job(NEW, models=(A_WIDE,), config={"n_attempts": 9})
     result = await _tick(
         monkeypatch,

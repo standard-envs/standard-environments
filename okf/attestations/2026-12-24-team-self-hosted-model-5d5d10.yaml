@@ -138,3 +138,24 @@
   status: pass
   method: "Read the changed sentences against _hold_sampling and its two callers, every caller of lock_credential_admission_scope, hold_seat_keys and _retry_run_group_failures. Two transactions on a scratch Postgres took two endpoints, then two keys, in opposite order through these functions: one was aborted on the old code, both committed on the new. The rest of each note was not re-read."
   details: "Launches and retries take a model's sampling lock and a saved key's admission lock shared; a change takes them alone (STA-1072)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T17:18:32.897593Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against _team_lanes, _used_lanes_by_endpoint and the lane check, the hold for a waiting team and the charge in studio_admission_for_tick; a scratch run through POST /jobs gave the same starts, waits and charges. The rest of each note was not re-read."
+  details: "A team's lanes on one server are counted once, over all its models there, for the check and the charge (STA-1072)."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T17:18:32.897593Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against _team_lanes, _used_lanes_by_endpoint and the lane check, the hold for a waiting team and the charge in studio_admission_for_tick; a scratch run through POST /jobs gave the same starts, waits and charges. The rest of each note was not re-read."
+  details: "A team's lanes on one server are counted once, over all its models there, for the check and the charge (STA-1072)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T17:18:35.983068Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on custom-benchmarks-team-launch against the paragraph, whose rule on when a team starts changed; the sentence names what the paragraph covers and still holds. The rest of the note was not re-read."
+  details: "The guide says a team needs a lane free for each of its agents on a server, whichever of its models they use (STA-1072)."
