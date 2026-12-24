@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0013: Self-Service CLI Keys Expire, Need OIDC and a Push-Capable Role"
-description: "Users make their own `ge` CLI keys in Settings: browser session only, OIDC deployments only, push-capable roles only, every key expiring within a year (90 days unless chosen); the API caps each user at two uploads at once on routes that take deps.upload_slot (not a harness or MCP push, nor a live workflow batch), per process, which is the whole service while it runs as one process."
+description: "Users make their own `ge` CLI keys in Settings: browser session only, OIDC deployments only, push-capable roles only, every key expiring within a year (90 days unless chosen) except a workflow's, which lasts until revoked; the API caps each user at two uploads at once on routes that take deps.upload_slot (not a harness or MCP push, nor a live workflow batch), per process, which is the whole service while it runs as one process."
 resource: "services/api/src/ge_api/services/api_keys.py"
 tags:
   - adr
@@ -91,9 +91,13 @@ available for CLI identity lookup. This applies to existing keys as well as new 
 
 1. **Browser session only.** The Settings key routes refuse any request whose bearer carries
    the key prefix (403, `deps.require_session`), so a leaked key cannot make or revoke keys.
-2. **Every key expires.** A Settings key lasts 90 days unless the user picks 1 to 365;
+2. **Every key expires, except a workflow's.** A Settings key lasts 90 days unless the user picks 1 to 365;
    "never", 0 and anything past a year are refused (422). The operator CLI keeps its own
-   optional expiry, and keys already issued keep theirs.
+   optional expiry, and keys already issued keep theirs. A key made for a workflow (decision 8)
+   has no expiry and lasts until it is revoked, so a workflow's live traces never stop on a
+   date (2026-12-24); the create route ignores a number of days sent with a `workflow_id`.
+   Migration `c3d58f1a7e40` cleared the date on the live workflow keys made for 90 days. Their
+   model access through the gateway still ends on the old date, as LiteLLM keeps its own.
 3. **OIDC deployments only.** On a `dev_header` deployment the create route refuses with 409,
    because that backend would never accept the key. The operator CLI already refused there.
 4. **Push-capable roles only.** Creating a key needs the role `ge push` needs (contributor, or an
@@ -144,7 +148,7 @@ available for CLI identity lookup. This applies to existing keys as well as new 
   create only within minutes of it). This is the real answer to a replayed session minting a
   key. Deferred: the token has no `auth_time`, so the bridge would first have to record when
   each user last signed in. Decision 2 bounds the damage meanwhile: a replayed session can
-  mint at most a key that dies within a year.
+  mint at most a key that dies within a year, or a workflow key, which only a revoke ends.
 - **Accept stored keys on `dev_header`** by wrapping that backend in `ApiKeyIdentity`. Refused:
   its guessable `<prefix><user>` keys share the prefix and would be routed to the stored-key
   table, where they fail.
@@ -155,6 +159,8 @@ available for CLI identity lookup. This applies to existing keys as well as new 
 ## Consequences
 
 - A key on a laptop stops working within a year at most, and users make a new one in Settings.
+- A leaked workflow key works until its owner revokes it in Settings, also after its workflow is
+  deleted, when it is an ordinary key with no expiry.
 - Local `dev_header` stacks cannot make Settings keys; the dev backend's own keys serve there.
 - A second API process or replica, by workers or by scaling, must first move upload slots to
   shared state, or each process grants its own two slots per user.

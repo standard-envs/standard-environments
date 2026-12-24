@@ -80,7 +80,7 @@ export function useCreateApiKey(userId: string, current?: readonly ApiKey[]) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: /** Create through REST; the row follows from its commit. */ (
-      { label, expiresInDays, workflowId }: { label: string; expiresInDays: number; workflowId?: string | null },
+      { label, expiresInDays, workflowId }: { label: string; expiresInDays: number | null; workflowId?: string | null },
     ) => createApiKey(label, expiresInDays, workflowId),
     onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
     // The new row joins the cache at once; the refresh is not awaited, so the one-time

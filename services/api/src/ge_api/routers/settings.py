@@ -1198,13 +1198,15 @@ async def create_api_key(
                 "dev_header, which never reads stored keys"
             ),
         )
+    # A workflow's key lasts until revoked, so its traces never stop on a date.
+    expires_in_days = None if body.workflow_id is not None else body.expires_in_days
     try:
         row, key = await issue_own_key(
             session,
             principal.user_id,
             key_prefix=services.settings.identity.api_key_prefix,
             label=body.label,
-            expires_in_days=body.expires_in_days,
+            expires_in_days=expires_in_days,
             workflow_id=body.workflow_id,
         )
     except ApiKeyWorkflowNotFound as exc:
@@ -1229,7 +1231,7 @@ async def create_api_key(
         prefix=prefix,
         user_id=principal.user_id,
         key=key,
-        expires_in_days=body.expires_in_days,
+        expires_in_days=expires_in_days,
         byok_enabled=services.settings.cheaperinference_byok_enabled,
     )
     return ApiKeyCreated(

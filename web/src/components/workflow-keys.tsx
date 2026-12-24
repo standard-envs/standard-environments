@@ -10,9 +10,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { formatViewerDate } from "@/lib/utils";
 
 const COPIED_MS = 1500;
-// Review note (#4291): not new caps. The API already refuses a label over 100 characters or an
-// expiry outside 1 to 365 days (schemas.py, ApiKeyCreate), and 90 days is ADR-0013's default.
-export const DEFAULT_KEY_DAYS = 90;
+// Review note (#4291): not a new cap. The API already refuses a label over 100 characters (schemas.py, ApiKeyCreate).
 export const MAX_KEY_LABEL_LENGTH = 100;
 /** Pinned `standardenvs` version for `se workflow`; updated per `okf/runbooks/cli-pypi-release.md`. */
 export const WORKFLOW_CLI_VERSION = "0.2.3";
@@ -218,17 +216,13 @@ export function WorkflowSetupPanel({
   readonly keyPending: boolean;
   readonly keyError: string | null;
   /** Resolves true once the key exists. */
-  readonly onCreateKey: (label: string, expiresInDays: number) => Promise<boolean>;
+  readonly onCreateKey: (label: string) => Promise<boolean>;
   readonly onClose?: () => void;
 }) {
   const labelId = useId();
-  const daysId = useId();
   const laneId = useId();
   const [lane, setLane] = useState("");
   const [label, setLabel] = useState("");
-  const [days, setDays] = useState(String(DEFAULT_KEY_DAYS));
-  const parsedDays = Number(days);
-  const validDays = days.trim() !== "" && Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365;
 
   const liveKeys = (apiKeys.data ?? []).filter(
     (key) =>
@@ -241,9 +235,8 @@ export function WorkflowSetupPanel({
 
   /** Ask AgentTraces for the key, and clear the form once it exists. */
   async function handleCreateKey() {
-    if (!(await onCreateKey(label.trim(), parsedDays))) return;
+    if (!(await onCreateKey(label.trim()))) return;
     setLabel("");
-    setDays(String(DEFAULT_KEY_DAYS));
   }
 
   return (
@@ -356,22 +349,10 @@ export function WorkflowSetupPanel({
                 onChange={(event) => setLabel(event.target.value)}
               />
             </label>
-            <label htmlFor={daysId} className="grid gap-1 font-mono text-[10.5px] text-faint">
-              Expires after (days)
-              <input
-                id={daysId}
-                type="number"
-                min="1"
-                max="365"
-                className="input h-7 w-28"
-                value={days}
-                onChange={(event) => setDays(event.target.value)}
-              />
-            </label>
             <Button
               type="button"
               size="sm"
-              disabled={!label.trim() || !validDays || keyBusy}
+              disabled={!label.trim() || keyBusy}
               onClick={() => void handleCreateKey()}
             >
               {keyPending ? "Creating…" : "Create key"}
