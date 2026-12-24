@@ -189,12 +189,16 @@ def test_an_empty_list_never_hides_a_failed_save(
     row: dict[str, Any],
     said: str,
 ) -> None:
-    """By id too, listing or downloading, the row's own sentence is what is said."""
+    """By id too, the row's own sentence is what is said; a download that got
+    nothing because of that error exits 1, and a listing of it does not."""
     _Server(monkeypatch, rows=[row])
-    assert _files(FIRST).stdout == f"{said}\n"
-    res = _files(FIRST, "--download", str(tmp_path / "out"))
+    res = _files(FIRST)
     assert (res.exit_code, res.stdout) == (0, f"{said}\n")
+    code = int(bool(row["error"]))
+    res = _files(FIRST, "--download", str(tmp_path / "out"))
+    assert (res.exit_code, res.stdout) == (code, f"{said}\n")
     res = _files(FIRST, "--download", str(tmp_path / "out"), "--json")
+    assert res.exit_code == code
     assert json.loads(res.stdout)["downloaded"] == []
     assert (said in res.stderr) == bool(row["error"])
 

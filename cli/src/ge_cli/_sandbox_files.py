@@ -55,8 +55,8 @@ def _saved(
 def _check_name(name: str) -> None:
     """Refuse a name that would leave DIR. Not the task archive's rule: that one
     also refuses `.git`, so one saved file inside it would block the download."""
-    # Review (a NUL byte in a name), invalid: the server refuses every control
-    # character in a saved name when it stores it, so it never lists one.
+    # Review (a NUL byte or lone surrogate in a name), invalid: the server refuses
+    # both when it stores a saved name, so it never lists one.
     if (
         PurePosixPath(name).is_absolute()
         or ".." in name.split("/")
@@ -117,6 +117,8 @@ def _download(
                 if status not in _REFUSED_LINK or not again:
                     break
                 # A link lasts 15 minutes, so a long download outlives the first ones.
+                # Review (sizes from the new list), invalid: only a verified save is
+                # listed, and it is not written again, so a listed file keeps its size.
                 fresh = _saved(row, name, login=login, client=client)["files"]
                 links = {other["name"]: other["url"] for other in fresh}
             if status != 200:
@@ -189,6 +191,7 @@ def files(
             row = _row(name, login=login, client=client)
             answer = _saved(row, name, login=login, client=client)
             listed, missing = answer["files"], answer["missing"]
+            lost = not listed and bool(row.get("error"))
             if download is not None:
                 for item in listed:
                     _check_name(item["name"])
@@ -212,7 +215,7 @@ def files(
     if as_json:
         report = {"dir": str(download), "downloaded": done, "failed": failed}
         typer.echo(json.dumps({**report, "missing": missing}, indent=2))
-        if not listed and row.get("error"):
+        if lost:
             typer.echo(_nothing(row), err=True)
     else:
         if listed:
@@ -222,5 +225,5 @@ def files(
         else:
             typer.echo(_nothing(row))
         _print_missing(missing)
-    if failed:
+    if failed or lost:
         raise typer.Exit(1)
