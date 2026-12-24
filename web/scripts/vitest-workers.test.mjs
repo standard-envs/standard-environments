@@ -34,6 +34,8 @@ it.each([
   [18, true, undefined, undefined, 9],
   [32, false, undefined, undefined, 16],
   [32, true, undefined, undefined, 16],
+  // vitest itself reads VITEST_MAX_WORKERS (resolveTestConfig) and it wins over maxWorkers,
+  // so vitest.config.mts need not read it for this row or the last one.
   [4, false, "2", undefined, 2],
   [32, false, undefined, "2", 2],
   [8, false, undefined, "2", 2],
