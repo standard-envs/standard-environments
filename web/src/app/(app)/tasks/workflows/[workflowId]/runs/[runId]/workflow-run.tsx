@@ -216,6 +216,8 @@ function WorkflowRunBody({
 
   const missing = runMissing || stream.notFound;
   // The lane's content is its first steps; a state frame alone draws "No steps yet." while they are on the way.
+  // Review finding (a zero-count lane marks before its stream) shown invalid: it draws "No steps yet.", not a wait,
+  // and a step landing later is a live update.
   useMarkContent(
     !missing && run.data !== undefined && !stream.error &&
     (!selectedSession?.step_count || stream.stepCount > 0),
