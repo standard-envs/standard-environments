@@ -11,6 +11,7 @@ import pytest
 
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.manifest import (
+    GRADED_IN_PLACE,
     TASK_PATH_SCHEME,
     BatchPhase,
     CasLocation,
@@ -18,9 +19,10 @@ from ge_core.gcp_batch.manifest import (
     PhaseManifest,
     manifest_object,
 )
-from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectMissing
 from ge_core.gcp_batch.runner import PhaseSetupError, run_phase
-from ge_core.gcp_batch.start_sh import adopt_job_folder
+from ge_core.gcp_batch.start_sh import adopt_job_folder, start_sh_args
+from ge_core.gcp_batch.testing import Harness
 from ge_core.ports.runner import RunStatus
 
 CONTAINER = "a" * 64
@@ -205,6 +207,24 @@ async def test_nothing_starts_without_a_launcher_or_in_a_grading_phase(
         await _phase(tmp_path, args=[], launcher=launcher, phase=phase)
     calls = (state / "calls").read_text().split() if (state / "calls").exists() else []
     assert not {"create", "start"} & set(calls)
+
+
+async def test_the_key_and_the_named_machine_reach_the_one_batch_job(
+    tmp_path: Path,
+) -> None:
+    """The VM learns of the launch from its manifest; no grader VM follows."""
+    h = Harness(tmp_path)
+    spec = h.spec(**{GRADED_IN_PLACE: True, "machine_type": "e2-custom-8-16384"})
+    spec.harbor_job_config["start_sh"] = {"args": ["--x"]}
+    await h.launch(spec)
+    manifest = PhaseManifest.model_validate_json(
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
+    )
+    assert start_sh_args(manifest.harbor_job_config) == ["--x"]
+    [request] = h.batch.requests
+    assert request.machine_type == "e2-custom-8-16384"
+    with pytest.raises(NamedObjectMissing):
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
 
 
 def test_two_job_folders_are_left_as_they_are(tmp_path: Path) -> None:

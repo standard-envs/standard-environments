@@ -15,6 +15,7 @@ from test_gcpbatch_graded_in_place import TASK_TOML as SEPARATE_TOML
 from ge_api.routers import jobs as jobs_router
 from ge_api.schemas import JobSubmitRequest, SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.runs import runs_team
 from ge_api.services.sandbox import resolve_sandbox
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings
@@ -138,13 +139,14 @@ async def test_only_the_person_who_added_the_version_may_launch_it(
         {"agents": ["oracle"]},
         {"n_attempts": 2},
         {"models": ["m"]},
+        {"judge_credential_id": str(uuid4())},
         {"start_sh": {"args": [], "shell": "x"}},
     ],
 )
 def test_the_request_refuses_what_a_launcher_would_ignore(
     changes: dict[str, object],
 ) -> None:
-    """A model, a second round or another agent would be dropped without a word."""
+    """A model, a key or a second round would be dropped without a word."""
     with pytest.raises(ValidationError):
         _body(**changes)
 
@@ -181,3 +183,10 @@ async def test_the_job_keeps_the_arguments_only_when_asked(
     )
     assert job.harbor_job_config.get("start_sh") == start_sh
     assert job.harbor_job_config["agents"] == [{"name": "team-harness"}]
+
+
+def test_only_a_lineup_of_ours_makes_a_team_run() -> None:
+    """Both jobs name `team-harness`; the launcher's has no lineup row to look for."""
+    ours = {"agents": [{"name": "team-harness"}]}
+    assert runs_team(ours)
+    assert not runs_team(ours | {"start_sh": {"args": []}})

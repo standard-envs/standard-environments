@@ -6027,6 +6027,19 @@ seat. Deleting a saved key only revokes it, so `job_seat_credentials` still name
 no saved key retries the same way, for a caller who may spend the owner's keys.
 A seat whose binding says a saved key paid never does: without that key the retry is refused.
 
+### A launch from the package's own start.sh (2026-12-24)
+
+`POST /jobs` with `start_sh: {"args": [...]}` runs the version's own launcher
+([ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md)). The request must name
+a stored task and `agents: ["team-harness"]`, and may add only `sandbox` and
+`estimated_usd`, since the launcher sees no other choice (422 otherwise). Submit answers 409 when the caller is not the version's
+`contributor_id`, admins included (`owner_trust.start_sh_refusal`), when the sandbox is
+not `gcpbatch`, and when the stored files hold no `team/launcher/start.sh`.
+`resolve_sandbox` then skips the Compose policy and the image checks and marks the job
+`graded_in_place`. The worker's own Compose check (`_require_job_compose`) skips it too. A regrade drops the key, so it never starts the launcher. Such a
+job has no lineup row, so `runs_team` does not count it as a team run; its trials name
+`team-harness` and read as a team's. No page offers this launch yet.
+
 ## Multi-agent team submission (2026-12-08, STA-571)
 
 `POST /jobs` (`JobSubmitRequest`, `services/api/src/ge_api/schemas.py`, `services/api/src/ge_api/services/jobs.py`) admits `agents=["team-agent"]` on `gateway="litellm"` (`POST /run-groups` support for `team-agent` is deferred to the run-group/UI phase):

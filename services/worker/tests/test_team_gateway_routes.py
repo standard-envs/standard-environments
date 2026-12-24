@@ -1672,6 +1672,25 @@ command = "true"
     assert team["members"][0]["model"] == "swapped"
 
 
+async def test_a_launch_from_start_sh_reaches_the_runner_without_a_lineup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its team lives in the package, so the worker looks for no seat and no key."""
+    attempt = Launch(monkeypatch)
+    attempt.grants.clear()
+    attempt.routes.clear()
+    attempt.seats.clear()
+    attempt.lineup.job_id = uuid4()
+    attempt.job.harbor_job_config["start_sh"] = {"args": ["--preflight"]}
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch(approved=False)
+    attempt.service._nack.assert_not_awaited()
+    spec = attempt.runner.submit.await_args.args[0]
+    assert spec.harbor_job_config["start_sh"] == {"args": ["--preflight"]}
+    assert spec.plain_team is spec.team_roles is spec.team_execution is None
+    assert spec.credential is spec.judge_credential is None
+
+
 async def test_a_team_of_scripts_launches_with_no_grants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

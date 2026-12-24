@@ -981,18 +981,19 @@ class JobSubmitRequest(BaseModel):
             raise ValueError(
                 "provide task_id or draft_id with expected_revision_id, but not both"
             )
-        if self.start_sh is not None and (
-            self.task_id is None
-            or self.agents != [TEAM_HARNESS]
-            or self.n_attempts != 1
-            or self.models
-            or self.targets
-            or self.team_lineup
-        ):
-            raise ValueError(
-                f"start_sh runs one round of a stored task, agents=['{TEAM_HARNESS}'] "
-                "and no models"
-            )
+        if self.start_sh is not None:
+            if self.task_id is None or self.agents != [TEAM_HARNESS]:
+                raise ValueError(
+                    f"start_sh runs a stored task with agents=['{TEAM_HARNESS}']"
+                )
+            beside = {"task_id", "agents", "sandbox", "estimated_usd", "start_sh"}
+            if ignored := sorted(
+                name
+                for name, field in type(self).model_fields.items()
+                if name not in beside
+                and getattr(self, name) != field.get_default(call_default_factory=True)
+            ):
+                raise ValueError(f"start.sh never sees {', '.join(ignored)}")
         if names_a_team(self):
             if self.n_attempts != 1:
                 raise ValueError(

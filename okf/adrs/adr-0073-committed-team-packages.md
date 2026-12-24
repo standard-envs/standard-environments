@@ -37,6 +37,8 @@ on pull. Include launcher content in the version fingerprint.
 
 ## Consequences
 
-Imports use committed files and never run setup. The launcher stays local.
+Imports use committed files and never run setup. The launcher stays local
+unless the person who added the version launches it on the run's machine
+([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)).
 Hosted execution still requires a usable Harbor environment. Ordinary team
 collections keep their existing discovery and packaging rules.

@@ -156,3 +156,7 @@ def adopt_job_folder(jobs: Path, job_id: UUID) -> None:
     found = [path for path in jobs.iterdir() if path.is_dir()] if jobs.is_dir() else []
     if len(found) == 1 and found[0] != expected:
         found[0].rename(expected)
+    elif found and expected not in found:
+        logger.warning(
+            "start.sh left %d job folders, none named %s", len(found), job_id
+        )

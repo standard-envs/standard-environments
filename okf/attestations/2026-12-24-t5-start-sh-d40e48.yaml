@@ -1,0 +1,77 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:13:26.254065Z"
+  kind: reread
+  status: pass
+  method: "Read the new start.sh section against gcp_batch/start_sh.py, operator_exec.recover_operator, runner.run_phase and local_runner.recover's 60 s grace; the six tests in test_gcp_batch_start_sh.py pass. The rest of the note was not re-read."
+  details: "A launch from the package's own start.sh (STA-1565): where it runs, what ships, what is skipped and refused."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:13:28.099196Z"
+  kind: reread
+  status: pass
+  method: "Read the new subsection against JobSubmitRequest's validator, routers/jobs.create_job, owner_trust.start_sh_refusal, sandbox._resolve_sandbox and jobs.retry_grading_job; test_start_sh_launch.py passes. The rest of the note was not re-read."
+  details: "A launch from the package's own start.sh (STA-1565): the request, its refusals and what submit skips."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:13:29.762230Z"
+  kind: reread
+  status: pass
+  method: "Read the added TM-27 sentence against start_sh._create's mounts and owner_trust.start_sh_refusal. The rest of the note was not re-read."
+  details: "TM-27 names the launcher that holds the VM's Docker socket and who may start it (STA-1565)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:13:31.422466Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for start_sh, start.sh, POST /jobs, resolve_sandbox, submit_task_job, retry_grading_job and run_phase. No body passage describes a launch request or a package launcher. None was re-read."
+  details: "Named because run-submission.md gained a subsection on a launch from a package's start.sh; nothing these notes describe changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:13:31.422466Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for start_sh, start.sh, POST /jobs, resolve_sandbox, submit_task_job, retry_grading_job and run_phase. No body passage describes a launch request or a package launcher. None was re-read."
+  details: "Named because run-submission.md gained a subsection on a launch from a package's start.sh; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:13:31.422466Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for start_sh, start.sh, POST /jobs, resolve_sandbox, submit_task_job, retry_grading_job and run_phase. No body passage describes a launch request or a package launcher. None was re-read."
+  details: "Named because run-submission.md gained a subsection on a launch from a package's start.sh; nothing these notes describe changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:13:31.422466Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for start_sh, start.sh, POST /jobs, resolve_sandbox, submit_task_job, retry_grading_job and run_phase. No body passage describes a launch request or a package launcher. None was re-read."
+  details: "Named because run-submission.md gained a subsection on a launch from a package's start.sh; nothing these notes describe changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:13:31.422466Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for start_sh, start.sh, POST /jobs, resolve_sandbox, submit_task_job, retry_grading_job and run_phase. No body passage describes a launch request or a package launcher. None was re-read."
+  details: "Named because run-submission.md gained a subsection on a launch from a package's start.sh; nothing these notes describe changed."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:14:42.546237Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0098 whole and the changed sentence of ADR-0073 against start_sh.py, runner.run_phase, owner_trust.start_sh_refusal, sandbox._resolve_sandbox, jobs.retry_agent_job and jobs.retry_grading_job. One launcher preflight without a model passed through run_phase on a shared test machine; no cloud run was made."
+  details: "New record of the launch from a package's own start.sh, and ADR-0073's sentence that names it (STA-1565)."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:14:42.546237Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0098 whole and the changed sentence of ADR-0073 against start_sh.py, runner.run_phase, owner_trust.start_sh_refusal, sandbox._resolve_sandbox, jobs.retry_agent_job and jobs.retry_grading_job. One launcher preflight without a model passed through run_phase on a shared test machine; no cloud run was made."
+  details: "New record of the launch from a package's own start.sh, and ADR-0073's sentence that names it (STA-1565)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:21:46.060021Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start.sh subsection after the review fixes against JobSubmitRequest's validator, runs.runs_team, service._require_job_compose and results.py's use of the trial's own agent name. The rest of the note was not re-read."
+  details: "A launch from the package's own start.sh (STA-1565): only sandbox and estimated_usd go beside it, the worker skips the Compose policy, and runs_team does not count it."
