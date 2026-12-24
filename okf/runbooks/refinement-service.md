@@ -128,7 +128,7 @@ owner's id and the reason. It never logs the address, a claim or the service's o
 | `status 401 claim_expired` | the VM's clock or the service's |
 | `status 401` or `status 403` alone | Google refused the call: the invoker role or the audience |
 | `status 404` | the service and the app disagree on a path or the record format |
-| `the call: TimeoutError` | the service took over 10 seconds |
+| `the call: TimeoutError` | the service took over 10 seconds. A press that can start work is not cut off there |
 | `the call: ...`, or any other status | the service is down or can't be reached |
 
 ## When a run-ended event doesn't arrive

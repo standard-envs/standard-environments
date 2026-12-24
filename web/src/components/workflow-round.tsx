@@ -1,5 +1,7 @@
+import type { ReactNode } from "react";
+
 import { Chip } from "@/components/ui/chip";
-import { isOver, isWorking, type RefinementRound, type RefinementStage } from "@/data/refinement-client";
+import { isOver, isWorking, type Reason, type RefinementRound, type RefinementStage } from "@/data/refinement-client";
 import { formatRelative } from "@/lib/utils";
 
 /** Each round status in the words its chip says. */
@@ -40,8 +42,19 @@ function stageWords({ label, status, startedAt, endedAt }: RefinementStage): str
   return endedAt ? `${words} ${formatRelative(endedAt)}` : words;
 }
 
-/** One round: its agent and age, its three steps and why it failed. */
-export function WorkflowRound({ round, withStatus = false }: { round: RefinementRound; withStatus?: boolean }) {
+/** A reason's sentence. The service has one code for a repository it can't use, and none linked is one. */
+export function reasonText(reason: Reason, linked: boolean): string {
+  return reason.code === "repository" && !linked ? "No repository is linked." : reason.summary;
+}
+
+/** One round: its agent and age, its three steps, why it failed and *children*, its button. */
+export function WorkflowRound({ round, linked, withStatus = false, children }: {
+  round: RefinementRound;
+  /** Whether the workflow has a linked repository. */
+  linked: boolean;
+  withStatus?: boolean;
+  children?: ReactNode;
+}) {
   const { cli, model, effort } = round.agent;
   return (
     <div className="space-y-0.5">
@@ -60,7 +73,8 @@ export function WorkflowRound({ round, withStatus = false }: { round: Refinement
           </li>
         ))}
       </ol>
-      {round.failure ? <p className="text-[11.5px] text-err">{round.failure}</p> : null}
+      {round.failure ? <p className="text-[11.5px] text-err">{reasonText(round.failure, linked)}</p> : null}
+      {children}
     </div>
   );
 }

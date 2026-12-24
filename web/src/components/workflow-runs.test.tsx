@@ -36,7 +36,7 @@ function run(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
 /** Mount the list inside the live stream, as the workflow row does. */
 function renderList(owned: boolean) {
   const { Wrapper } = liveWrapper();
-  return render(<WorkflowRuns workflowId={WORKFLOW} userId={OWNER} owned={owned} />, { wrapper: Wrapper });
+  return render(<WorkflowRuns workflowId={WORKFLOW} userId={OWNER} owned={owned} linked={false} />, { wrapper: Wrapper });
 }
 
 beforeEach(() => {

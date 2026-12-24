@@ -81,7 +81,12 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
             {log ? (
               <WorkflowEvents workflowId={workflowId} userId={userId} />
             ) : (
-              <WorkflowLanes workflowId={workflowId} userId={userId} owned={folder.owner_id === userId} />
+              <WorkflowLanes
+                workflowId={workflowId}
+                userId={userId}
+                owned={folder.owner_id === userId}
+                linked={Boolean(folder.refinement?.repository)}
+              />
             )}
           </div>
         </div>
@@ -91,7 +96,12 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
 }
 
 /** The service's line about the workflow, then its lanes, each read on its own so one failing hides neither. */
-function WorkflowLanes({ workflowId, userId, owned }: { workflowId: string; userId: string; owned: boolean }) {
+function WorkflowLanes({ workflowId, userId, owned, linked }: {
+  workflowId: string;
+  userId: string;
+  owned: boolean;
+  linked: boolean;
+}) {
   const records = useWorkflowRecords(workflowId, userId);
   const held = records.data;
   const retry = () => void records.refetch();
@@ -103,7 +113,13 @@ function WorkflowLanes({ workflowId, userId, owned }: { workflowId: string; user
         <Failure text={UNAVAILABLE} onRetry={retry} />
       ) : null}
       {/* Records the list card cached hold no runs or rounds, so no run's status is read from them. */}
-      <Lanes workflowId={workflowId} userId={userId} owned={owned} records={held?.runs && held.rounds ? held : null} />
+      <Lanes
+        workflowId={workflowId}
+        userId={userId}
+        owned={owned}
+        linked={linked}
+        records={held?.runs && held.rounds ? held : null}
+      />
     </>
   );
 }
@@ -113,11 +129,13 @@ function Lanes({
   workflowId,
   userId,
   owned,
+  linked,
   records,
 }: {
   workflowId: string;
   userId: string;
   owned: boolean;
+  linked: boolean;
   records: WorkflowRecords | null;
 }) {
   const list = useRunPages(workflowId, userId, owned);
@@ -159,7 +177,9 @@ function Lanes({
             </div>
             {runs.length > 0 ? (
               <ul className="divide-y divide-border-soft px-4">
-                {runs.map((run) => <WorkflowPageRun key={run.run_id} run={run} records={records} />)}
+                {runs.map((run) => (
+                  <WorkflowPageRun key={run.run_id} run={run} records={records} owned={owned} userId={userId} linked={linked} />
+                ))}
               </ul>
             ) : null}
           </section>

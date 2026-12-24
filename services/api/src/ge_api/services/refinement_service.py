@@ -20,8 +20,10 @@ from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 logger = logging.getLogger(__name__)
 
 UNAVAILABLE = "Refinement is unavailable. Try again later."
-#: For Google's token, then for the call, as `LiteLlmProxyClient` gives each of its two
-#: to the app's other private service.
+#: For a press no claim could be made for. The page shows it word for word.
+NOT_SENT = "Refinement is unavailable, so nothing was sent. Try again later."
+#: For Google's token, then the call, as `LiteLlmProxyClient` gives each of its two.
+#: A press that can start work has none: it is answered once a machine is asked for.
 STEP_SECONDS = 10.0
 #: For a refusal that gives no sentence a page can show.
 NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again."
@@ -77,17 +79,21 @@ class RefinementService:
         viewer_id: str,
         workflows: OwnedWorkflows,
         path: str,
-        body: dict[str, Any],
+        body: dict[str, Any] | None,
         changed: Callable[[list[str]], Awaitable[None]],
+        *,
+        unhurried: bool = False,
     ) -> dict[str, Any]:
         """The service's records after a press, its sentence as a 409 or 422, or 503.
         *changed* hears which rounds' pages to tell, unless nothing was done."""
         try:
             headers = await self._headers(viewer_id, workflows)
         except _NoAnswer as exc:
-            raise _unavailable(workflows, exc) from None
+            raise _unavailable(workflows, exc, NOT_SENT) from None
         try:
-            reply = await self._call("POST", path, headers, json=body)
+            reply = await self._call(
+                "POST", path, headers, unhurried=unhurried, json=body
+            )
         except _NoAnswer as exc:
             # It may have been done. If this notice fails too, the 503 turns 500, which
             # the pages say the same of.
@@ -100,6 +106,8 @@ class RefinementService:
             await changed([name.strip() for name in named.split(",")[1:]])
         elif reply.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
             await changed([])
+        # Review note: a 404 is not passed on. The service gives it for an address it
+        # does not have too, so "not found" could be said of a run that is there.
         if reply.status_code in (
             httpx.codes.CONFLICT,
             httpx.codes.UNPROCESSABLE_ENTITY,
@@ -142,13 +150,22 @@ class RefinementService:
         return headers
 
     async def _call(
-        self, method: str, path: str, headers: dict[str, str], **sent: Any
+        self,
+        method: str,
+        path: str,
+        headers: dict[str, str],
+        *,
+        unhurried: bool = False,
+        **sent: Any,
     ) -> httpx.Response:
-        """One call to the service, and whatever it answers."""
+        """One call to the service, and whatever it answers. An *unhurried* one is
+        ended by what stands around it, not by a limit of this app's."""
+        # Review note: an unhurried call has no deadline of its own on purpose. The
+        # service's Cloud Run request timeout ends it; a new limit needs an incident.
         try:
             # One limit for the whole call: httpx's own starts again at every read.
             async with (
-                asyncio.timeout(STEP_SECONDS),
+                asyncio.timeout(None if unhurried else STEP_SECONDS),
                 httpx.AsyncClient(transport=self._transport, timeout=None) as client,
             ):
                 # Read whole and with no limit on its size (Code rule 12): it comes from
@@ -160,12 +177,14 @@ class RefinementService:
             raise _NoAnswer(f"the call: {type(exc).__name__}") from None
 
 
-def _unavailable(workflows: OwnedWorkflows, reason: Exception) -> HTTPException:
+def _unavailable(
+    workflows: OwnedWorkflows, reason: Exception, told: str = UNAVAILABLE
+) -> HTTPException:
     """Log why a call gave nothing, with no address, claim or text of the service."""
     logger.error(
         "refinement service gave no answer owner=%s: %s", workflows.owner_id, reason
     )
-    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, told)
 
 
 def _records(reply: httpx.Response) -> dict[str, Any]:

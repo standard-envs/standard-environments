@@ -40,7 +40,7 @@ function workflow(over: Record<string, unknown> = {}) {
 function record(name: string, over: Record<string, unknown> = {}) {
   return {
     workflow: FIRST, lane: "mac", name: `f-${name}`, importing_since: null, waiting: null, round: null, rounds: [], finished: true,
-    trace_files: 0, refined_by: null, refined_at: null, outcomes: null, board: null, ...over,
+    trace_files: 0, refined: false, refined_by: null, refined_at: null, outcomes: null, board: null, actions: [], ...over,
   };
 }
 
@@ -48,7 +48,7 @@ function record(name: string, over: Record<string, unknown> = {}) {
 function round(id: string, over: Record<string, unknown> = {}) {
   return {
     id, workflow: FIRST, lane: "mac", status: "planning", created_at: "2026-12-22T00:00:00Z", retry_of: null,
-    agent: { cli: "claude", model: "made-up-model", effort: "high" }, stages: [], failure: null, ...over,
+    agent: { cli: "claude", model: "made-up-model", effort: "high" }, stages: [], failure: null, actions: [], ...over,
   };
 }
 
@@ -119,13 +119,13 @@ function pressed(before: Parameters<typeof answering>[0], after: object): Servic
 }
 
 /** One folder per id, each with refinement set up unless told otherwise, and its runs. */
-function folders(ids: string[] = [FIRST], { owner = USER, runs = [] as WorkflowRun[], setUp = true } = {}) {
+function folders(ids: string[] = [FIRST], { owner = USER, runs = [] as WorkflowRun[], setUp = true, repository = null as { full_name: string; folder: string; linked_at: string; source_id: string | null } | null } = {}) {
   const made = ids.map((folder_id, index) => ({
     folder_id, owner_id: owner, name: index === 0 ? "Refactors" : "Tests", created_at: "2026-12-04T10:00:00Z",
   }));
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue(made);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async (id) => ({
-    ...made.find((each) => each.folder_id === id)!, groups: [], refinement: setUp ? { repository: null } : null,
+    ...made.find((each) => each.folder_id === id)!, groups: [], refinement: setUp ? { repository } : null,
   }));
   vi.spyOn(runsApi, "fetchWorkflowRuns").mockImplementation(async (id) => (id === FIRST ? runs : []));
 }
@@ -433,6 +433,24 @@ it.each([
   expect(await within(mac).findByText(line)).toBeInTheDocument();
 });
 
+it.each([
+  ["none is linked", null, "No repository is linked."],
+  ["one is linked", { full_name: "acme/app", folder: "", linked_at: "2026-12-04T10:00:00Z", source_id: null }, "The linked repository can't be reached."],
+])("says why a lane waits on its repository when %s", async (_case, repository, line) => {
+  folders([FIRST], { runs: [run("mac", "nightly")], repository });
+  const waiting = { code: "repository", summary: "The linked repository can't be reached." };
+  pressed({ lanes: [lane("mac")] }, {
+    format: 1, workflows: [workflow()], lanes: [lane("mac", { on: true, status: "waiting", next_run: "f-nightly" })], rounds: [],
+    runs: [record("nightly", { waiting })],
+  });
+
+  renderSection();
+  const mac = await laneSection("mac");
+  await userEvent.click(await within(mac).findByRole("checkbox", { name: "On" }));
+
+  expect(await within(mac).findByText(line)).toBeInTheDocument();
+});
+
 it("says what an off lane was already working on before the press, not that the press started it", async () => {
   folders([FIRST], { runs: [run("mac", "nightly")] });
   const under = { runs: [record("nightly", { round: "run-1" })], rounds: [round("run-1")] };
@@ -581,6 +599,6 @@ it.each([
   ),
 ])("an off lane with a round that is %s is left out by Hide: %s", (status, left) => {
   const agent = { cli: "claude", model: "made-up-model", effort: "high" };
-  const rounds = [{ id: "run-1", lane: "mac", status, createdAt: null, retryOf: null, agent, stages: [], failure: null }];
+  const rounds = [{ id: "run-1", lane: "mac", status, createdAt: null, retryOf: null, agent, stages: [], failure: null, retryBuild: null }];
   expect(hideable({ name: "mac", runs: [] }, { workflow: null, lanes: [], runs: [], rounds })).toBe(left);
 });

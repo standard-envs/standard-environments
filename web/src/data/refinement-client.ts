@@ -9,9 +9,11 @@ import { DatasetRequestError, datasetJson } from "./dataset-client";
 // Review note: a field is required here only where the service's record format requires it, and takes null where
 // it does; version 1 has required them from the start, so a document missing one is broken and reads as unavailable.
 
-const noteSchema = z.object({ summary: z.string() }).nullable();
+const noteSchema = z.object({ summary: z.string(), code: z.string().optional() }).nullable();
 const actionSchema = z.object({
   id: z.string(),
+  label: z.string(),
+  note: noteSchema.optional(),
   enabled: z.boolean(),
   why_not: z.string().nullable(),
   input: z.array(z.object({ choices: z.array(z.string()).nullable() })),
@@ -56,6 +58,8 @@ const runSchema = z.object({
   rounds: z.array(z.string()),
   finished: z.boolean(),
   trace_files: z.number(),
+  refined: z.boolean(),
+  actions: z.array(actionSchema),
   refined_by: z.string().nullable(),
   refined_at: z.string().nullable(),
   outcomes: z.object({ counts: tallySchema, seats: z.array(seatSchema) }).nullable(),
@@ -77,6 +81,7 @@ const roundSchema = z.object({
   agent: z.object({ cli: z.string(), model: z.string(), effort: z.string() }),
   stages: z.array(stageSchema),
   failure: noteSchema,
+  actions: z.array(actionSchema),
 });
 /** One document of the service. The list of workflows answers no runs and no rounds. */
 const documentSchema = z.object({
@@ -182,6 +187,9 @@ export interface AgentPick {
 
 /** A button of a record, as the service offers it. */
 export interface RefinementAction {
+  readonly label: string;
+  /** What it does that its label does not say; null where there is nothing to add. */
+  readonly note: string | null;
   readonly enabled: boolean;
   readonly whyNot: string | null;
   readonly choices: readonly string[];
@@ -210,17 +218,27 @@ export interface RefinementLane {
 
 export type RefinementOutcomes = NonNullable<z.infer<typeof runSchema>["outcomes"]>;
 
+/** Why something did not happen, in the service's words and its own code for it. */
+export interface Reason {
+  readonly summary: string;
+  readonly code: string | undefined;
+}
+
 export interface RefinementRun {
   readonly lane: string;
   /** The run's folder, which is what the service knows it by; the app's run has a name of its own. */
   readonly folder: string;
   /** Since when its traces are being imported for a round; null otherwise. */
   readonly importingSince: string | null;
-  readonly waiting: string | null;
+  readonly waiting: Reason | null;
   /** The newest round's id, and every round's. */
   readonly round: string | null;
   readonly rounds: readonly string[];
   readonly finished: boolean;
+  readonly refined: boolean;
+  /** Null where the service offers none. */
+  readonly refine: RefinementAction | null;
+  readonly mark: RefinementAction | null;
   readonly refinedBy: string | null;
   readonly refinedAt: string | null;
   readonly traceFiles: number;
@@ -244,7 +262,9 @@ export interface RefinementRound {
   readonly retryOf: string | null;
   readonly agent: { readonly cli: string; readonly model: string; readonly effort: string };
   readonly stages: readonly RefinementStage[];
-  readonly failure: string | null;
+  readonly failure: Reason | null;
+  /** Starts a build that has no machine, or builds again after it failed. */
+  readonly retryBuild: RefinementAction | null;
 }
 
 /** What the service holds of one workflow. */
@@ -281,7 +301,18 @@ export function isWorking(status: string): boolean {
 function actionOf(actions: z.infer<typeof actionSchema>[], id: string): RefinementAction | null {
   const found = actions.find((action) => action.id === id);
   if (!found) return null;
-  return { enabled: found.enabled, whyNot: found.why_not, choices: found.input[0]?.choices ?? [] };
+  return {
+    label: found.label,
+    note: found.note?.summary ?? null,
+    enabled: found.enabled,
+    whyNot: found.why_not,
+    choices: found.input[0]?.choices ?? [],
+  };
+}
+
+/** A note as the page keeps it. */
+function reasonOf(note: z.infer<typeof noteSchema>): Reason | null {
+  return note && { summary: note.summary, code: note.code };
 }
 
 /** The records of *workflowId* among *documents*, one for each owner and each 200 workflows. */
@@ -315,10 +346,13 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
           lane: run.lane,
           folder: run.name,
           importingSince: run.importing_since,
-          waiting: run.waiting?.summary ?? null,
+          waiting: reasonOf(run.waiting),
           round: run.round,
           rounds: run.rounds,
           finished: run.finished,
+          refined: run.refined,
+          refine: actionOf(run.actions, "refine"),
+          mark: actionOf(run.actions, "mark_refined"),
           refinedBy: run.refined_by,
           refinedAt: run.refined_at,
           traceFiles: run.trace_files,
@@ -341,7 +375,8 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
             startedAt: stage.started_at,
             endedAt: stage.ended_at,
           })),
-          failure: round.failure?.summary ?? null,
+          failure: reasonOf(round.failure),
+          retryBuild: actionOf(round.actions, "retry_build"),
         }))
       : null,
   };
@@ -496,4 +531,30 @@ export async function switchLane(workflowId: string, lane: string, on: boolean):
 export async function saveRefinementSetting(workflowId: string, name: string, value: string | AgentPick, lane?: string): Promise<void> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/settings/${encodeURIComponent(name)}`;
   await datasetJson(path, undefined, false, "POST", lane === undefined ? { value } : { value, lane });
+}
+
+/** A run as a button names it: the lane and folder the service knows it by. */
+export interface PressedRun {
+  readonly lane: string;
+  readonly run: string;
+}
+
+// Review note: these three paths sit where each is used once, as for every call in this file.
+/** Start a round from a run; *seen* is the newest round the page shows for it. */
+export async function refineRun(workflowId: string, run: PressedRun, seen: string | null): Promise<void> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/refine`;
+  // What the press changed is read afterwards, so its answer is not kept; the same for the two below.
+  await datasetJson(path, undefined, false, "POST", { ...run, seen });
+}
+
+/** Take a run out of line, or put it back. */
+export async function markRun(workflowId: string, run: PressedRun, refined: boolean): Promise<void> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/mark`;
+  await datasetJson(path, undefined, false, "POST", { ...run, refined });
+}
+
+/** Start a round's approved build again, or for the first time. */
+export async function retryBuild(workflowId: string, roundId: string): Promise<void> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/build/retry`;
+  await datasetJson(path, undefined, false, "POST");
 }
