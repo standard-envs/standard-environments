@@ -31,6 +31,8 @@ _MAX_CURSOR_BYTES = 8 * 1024
 # (2026-10-14, 20 KB steps). No step is cut; the view pauses when the file is full.
 _MAX_TRAJECTORY_BYTES = 64 * 1024 * 1024
 MAX_LIVE_STREAM_BYTES = _MAX_TRAJECTORY_BYTES
+#: Read first for a stream's last batch; the whole file follows when none is in it.
+_STREAM_END_BYTES = 1024 * 1024
 _MAX_LIVE_OUTPUT_ENTRIES = 4096
 _MAX_LIVE_STREAMS = 256
 
@@ -308,15 +310,19 @@ def read_step_records(trial_dir: Path, *, after_offset: int) -> tuple[list[bytes
 
 def read_latest_step_batch(trial_dir: Path) -> LiveStepBatch | None:
     """Return the last complete valid batch; an incomplete crash tail is ignored."""
-    latest = None
-    for record in _read_live_records(trial_dir):
-        try:
-            if not isinstance(record, dict) or "cursor" not in record:
-                continue
-            latest = LiveStepBatch.model_validate(record)
-        except ValueError:
-            continue
-    return latest
+    # Each live update asks several times, so the end is read first (STA-1581). A record
+    # cut by that read does not parse, and nothing is ever appended after a bad one.
+    for last in (_STREAM_END_BYTES, None):
+        payload = _stream_payload(trial_dir, last=last)
+        end = payload.rfind(b"\n")
+        while end >= 0:
+            start = payload.rfind(b"\n", 0, end) + 1
+            with suppress(ValueError):
+                record = json.loads(payload[start:end])
+                if isinstance(record, dict) and "cursor" in record:
+                    return LiveStepBatch.model_validate(record)
+            end = start - 1
+    return None
 
 
 def safe_trial_directory(output_dir: Path, trial_name: str) -> Path:
@@ -678,8 +684,14 @@ def _verify_live_directory_identity(trial_dir: Path, expected_fd: int) -> None:
 
 
 def _read_control(
-    trial_dir: Path, name: str, maximum: int, *, shared_lock: bool = False
+    trial_dir: Path,
+    name: str,
+    maximum: int,
+    *,
+    shared_lock: bool = False,
+    last: int | None = None,
 ) -> bytes:
+    """A control file's bytes, or its *last* ones, checked for changes while read."""
     directory_fd = _open_live_directory(trial_dir, create=False)
     try:
         flags = os.O_RDWR if shared_lock else os.O_RDONLY
@@ -690,17 +702,19 @@ def _read_control(
             file_stat = os.fstat(descriptor)
             if file_stat.st_size > maximum:
                 raise ValueError("live trajectory control file exceeds size limit")
+            size = file_stat.st_size
+            if last is not None and last < size:
+                os.lseek(descriptor, size - last, os.SEEK_SET)
+                size = last
             payload = bytearray()
-            while len(payload) < file_stat.st_size:
-                chunk = os.read(
-                    descriptor, min(1024 * 1024, file_stat.st_size - len(payload))
-                )
+            while len(payload) < size:
+                chunk = os.read(descriptor, min(1024 * 1024, size - len(payload)))
                 if not chunk:
                     break
                 payload.extend(chunk)
             verified = os.fstat(descriptor)
             if (
-                len(payload) != file_stat.st_size
+                len(payload) != size
                 or not stat.S_ISREG(verified.st_mode)
                 or verified.st_uid != os.geteuid()
                 or verified.st_nlink != 1
@@ -731,15 +745,23 @@ def _read_control(
         os.close(directory_fd)
 
 
-def _read_live_records(trial_dir: Path) -> list[dict[str, Any]]:
-    """The records of a trial's `steps.jsonl`, read under its cap."""
+def _stream_payload(trial_dir: Path, *, last: int | None = None) -> bytes:
+    """A trial's `steps.jsonl`, or its *last* bytes; empty when it cannot be read."""
     try:
-        payload = _read_control(
-            trial_dir, "steps.jsonl", _MAX_TRAJECTORY_BYTES, shared_lock=True
+        return _read_control(
+            trial_dir,
+            "steps.jsonl",
+            _MAX_TRAJECTORY_BYTES,
+            shared_lock=True,
+            last=last,
         )
     except (FileNotFoundError, OSError, ValueError):
-        return []
-    return parse_step_records(payload)
+        return b""
+
+
+def _read_live_records(trial_dir: Path) -> list[dict[str, Any]]:
+    """The records of a trial's `steps.jsonl`, read under its cap."""
+    return parse_step_records(_stream_payload(trial_dir))
 
 
 def parse_step_records(payload: bytes) -> list[dict[str, Any]]:

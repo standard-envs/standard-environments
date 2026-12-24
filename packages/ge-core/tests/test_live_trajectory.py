@@ -348,6 +348,85 @@ def test_latest_batch_skips_complete_unrecognized_records(tmp_path: Path) -> Non
     assert read_latest_step_batch(trial) == _batch(3)
 
 
+@pytest.mark.parametrize(
+    "tail",
+    [
+        b"",
+        b'{"step_id": 9, "message": "a plain step"}\n',
+        b'{"step_id": 9, "cursor": "not-a-batch"}\n',
+        b"not json\n",
+        b"[]\n",
+        b"\xff\n",
+        b"\n",
+        b'{"cursor": {"partial": true}',
+        _batch(3).model_dump_json().encode(),
+    ],
+)
+def test_latest_batch_is_the_last_valid_one_whatever_follows_it(
+    tmp_path: Path, tail: bytes
+) -> None:
+    """A record that is no batch, or a line that was never finished, is passed over."""
+    trial = _trial(tmp_path)
+    append_step_batch(trial, _batch(1))
+    append_step_batch(trial, _batch(2))
+    with (trial / ".ge-live" / "steps.jsonl").open("ab") as handle:
+        handle.write(tail)
+
+    assert read_latest_step_batch(trial) == _batch(2)
+
+
+def test_latest_batch_is_found_wherever_the_first_read_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The end of the stream is read first; a batch it cuts is read with the whole."""
+    trial = _trial(tmp_path)
+    for step_id in (1, 2, 3):
+        append_step_batch(trial, _batch(step_id))
+    payload = (trial / ".ge-live" / "steps.jsonl").read_bytes()
+    record = len(payload.splitlines(keepends=True)[-1])
+
+    for last in (1, record - 1, record, record + 1, len(payload), len(payload) + 1):
+        monkeypatch.setattr(live_module, "_STREAM_END_BYTES", last)
+        assert read_latest_step_batch(trial) == _batch(3), last
+
+
+def test_latest_batch_costs_the_same_however_long_the_stream_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """STA-1581: every live update asks for it several times, so its work must not
+    grow with the batches already there."""
+    trial = _trial(tmp_path)
+    monkeypatch.setattr(live_module, "_STREAM_END_BYTES", 600)
+    parsed: list[object] = []
+    read: list[int] = []
+    loads, os_read = json.loads, os.read
+
+    def counted_loads(value: str | bytes) -> object:
+        """Note each record that is parsed."""
+        parsed.append(value)
+        return loads(value)
+
+    def counted_read(descriptor: int, length: int) -> bytes:
+        """Note how much is read."""
+        chunk = os_read(descriptor, length)
+        read.append(len(chunk))
+        return chunk
+
+    work = []
+    for step_id in range(1, 21):
+        append_step_batch(trial, _batch(step_id))
+        if step_id in (3, 20):
+            with monkeypatch.context() as patched:
+                patched.setattr(live_module.json, "loads", counted_loads)
+                patched.setattr(live_module.os, "read", counted_read)
+                assert read_latest_step_batch(trial) == _batch(step_id)
+            work.append((len(parsed), sum(read)))
+            parsed.clear()
+            read.clear()
+
+    assert work == [(1, 600), (1, 600)]
+
+
 def test_cursor_only_batch_cannot_regress_the_native_checkpoint(tmp_path: Path) -> None:
     trial = _trial(tmp_path)
     append_step_batch(trial, _batch(1))
