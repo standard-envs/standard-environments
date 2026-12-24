@@ -20,7 +20,7 @@ import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSou
 import { buildExport } from "@/data/analysis-export";
 import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
 import { zipStore } from "@/data/zip";
-import { fetchTrialSetObservability } from "@/data/run-observability";
+import { boundedMap, fetchTrialSetObservability } from "@/data/run-observability";
 import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { PickYourOwnLink } from "@/components/pick-your-own-link";
@@ -529,13 +529,16 @@ function ExportControl({ lineup, userId, computedAt }: { lineup: BoardConfigurat
     mutationFn: async () => {
       // The manifest and row order name the runs; a public board lists none, so it names trials only.
       const ids = [...new Set(exported.flatMap((c) => Object.values(c.trial_runs ?? {}).map(([run]) => run)))];
-      const reports = await Promise.all(exported.map(async (c) => {
+      // Four requests open in all: on 2026-12-24 an export's 17 lists and 60 trace reads at once took every API connection.
+      const lists = await boundedMap(exported, async (c) => {
         const query = boardTrials(userId, c, computedAt);
         const report = await client.fetchQuery(query);
         // The revision the dashboard keys this live report by, so both read one trace load.
-        const revision = client.getQueryState(query.queryKey)?.dataUpdatedAt;
-        return client.fetchQuery(runTracesQuery(userId, boardRowId(c), revision, report));
-      }));
+        return { id: boardRowId(c), report, revision: client.getQueryState(query.queryKey)?.dataUpdatedAt };
+      });
+      const reports: MetricsReport[] = [];
+      // One run group at a time, since each reads its traces four at a time.
+      for (const { id, report, revision } of lists) reports.push(await client.fetchQuery(runTracesQuery(userId, id, revision, report)));
       const now = new Date();
       const bytes = zipStore(buildExport(reports, { exportedAt: now.toISOString(), runIds: ids, filter: "", includeCriterionText: includeText, passLine: parsePassLine(passLine) }), now);
       const link = document.createElement("a");

@@ -467,6 +467,38 @@ it("reads each exported row's traces itself, since the stored board loads none",
   click.mockRestore();
 });
 
+it("never has more than four requests open in an export, its lists and trace reads together", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  holdRevoke();
+  const names = ["a", "b", "c", "d", "e", "f"], [stored] = BOARD_READ.board.configurations;
+  const trialsOf = (name: string) => [1, 2, 3, 4, 5].map((n) => `${name}-${n}`);
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...BOARD_READ, board: { ...BOARD_READ.board, configurations: names.map((name) => (
+    { ...stored, key: `key-${name}`, id: `${stored.id}-${name}`, model: `model-${name}`, identity: `model-${name}`, trial_ids: trialsOf(name), trial_runs: {} })) } } as never);
+  let open = 0, most = 0;
+  /** Answer after a turn of the event loop, counting the request as open until then. */
+  const answered = async <T,>(answer: T): Promise<T> => { most = Math.max(most, ++open); await new Promise((done) => setTimeout(done, 0)); open--; return answer; };
+  const list = vi.mocked(fetchTrialSetObservability).getMockImplementation()!, traces = vi.mocked(loadRunTraces).getMockImplementation()!;
+  const { loadRunTraces: readTraces } = await vi.importActual<typeof import("@/data/run-observability")>("@/data/run-observability");
+  vi.mocked(loadRunTraces).mockImplementation(readTraces);
+  vi.mocked(fetchTrialSetObservability).mockImplementation(async (id, trialIds, signal) => {
+    const report = await list(id, trialIds, signal);
+    return answered({ ...report, executions: report.executions.map((e) => ({ ...e, trace_status: "unavailable" as const })) });
+  });
+  const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async () => answered(new Response(JSON.stringify({ state: "unavailable" }))));
+  onTestFinished(() => { fetched.mockRestore(); vi.mocked(fetchTrialSetObservability).mockImplementation(list); vi.mocked(loadRunTraces).mockImplementation(traces); });
+  window.history.replaceState(null, "", `/?view=analyze${names.map((name) => `&lineup=${encodeURIComponent(`row:${stored.id}-${name}`)}`).join("")}`);
+  mount("dataset");
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Export CSV (6)" }));
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+
+  expect(most).toBe(4);
+  const read = fetched.mock.calls.map(([url]) => String(url)).filter((url) => url.endsWith("/trace-metrics"));
+  expect(read.map((url) => url.split("/").at(-2)).sort()).toEqual(names.flatMap(trialsOf));
+  // Every group is in the file once, in the lineup's order.
+  expect(vi.mocked(buildExport).mock.lastCall![0].map((report) => report.executions.map((e) => e.trial_id))).toEqual(names.map(trialsOf));
+});
+
 it("says why an export failed and lets the user try again", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});

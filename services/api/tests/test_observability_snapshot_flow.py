@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -27,7 +28,6 @@ from ge_api.db.tables.gateway_routes import JobGatewayRoute
 from ge_api.schemas import JudgeSelectorsRead, RunGroupAttemptExecutionRead
 from ge_api.services import observability
 from ge_api.services.evaluation_config import UnrecordedReason
-from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.run_groups import RunGroupNotFound
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
 from ge_core.models.market import CredentialSource
@@ -339,43 +339,96 @@ async def test_an_unreadable_run_group_is_unavailable(
     )
 
 
-async def test_each_regrade_job_maps_to_the_root_trial_it_rejudged(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Only a regrade whose source walks to a root outside itself is mapped."""
-    ids = {name: uuid4() for name in ("cycle", "gone", "own", "good")}
-    root_id = uuid4()
-    jobs = {
-        name: _job(retry_of_trial_id=None if name == "plain" else ids.get(name))
-        for name in ("plain", "cycle", "gone", "own", "good")
+def _ids(sql: str) -> list[str]:
+    """Every UUID a statement names."""
+    return re.findall(r"'([0-9a-f-]{36})'", sql)
+
+
+def _lineage(trials: list[Trial], jobs: list[JobSubmission]) -> tuple[AsyncMock, list]:
+    """A session holding *trials* and *jobs*, and the table and SQL of each read."""
+    seen: list[tuple[str, str]] = []
+    stored: dict[str, dict[UUID, Any]] = {
+        "trials": {t.trial_id: t for t in trials},
+        "job_submissions": {j.job_id: j for j in jobs},
     }
-    sources = {
-        ids[n]: Trial(trial_id=ids[n], job_id=uuid4()) for n in ("cycle", "own", "good")
-    }
+
+    async def answer(statement: Any) -> list[Any]:
+        """The stored rows of the table read whose id the statement names."""
+        table, sql = statement.get_final_froms()[0].name, _sql(statement)
+        seen.append((table, sql))
+        return [row for key, row in stored[table].items() if f"'{key}'" in sql]
+
+    async def get(_model: Any, key: UUID) -> Trial | None:
+        """One trial by its id, recorded like any other read of the table."""
+        seen.append(("trials", f"'{key}'"))
+        return stored["trials"].get(key)
+
     session = _session()
-
-    async def get(model: Any, key: UUID) -> Trial | None:
-        """The stored source trial, absent for the one that was deleted."""
-        return sources.get(key)
-
-    async def walk(_: Any, source: Trial) -> Trial:
-        """A root for each source: refused, the job's own row, or another job's."""
-        if source.trial_id == ids["cycle"]:
-            raise JobSubmissionRefused("cycle")
-        if source.trial_id == ids["own"]:
-            return Trial(trial_id=uuid4(), job_id=jobs["own"].job_id)
-        return Trial(trial_id=root_id, job_id=uuid4())
-
+    session.scalars.side_effect = answer
     session.get.side_effect = get
-    monkeypatch.setattr(observability, "regrade_root_trial", walk)
+    return session, seen
 
-    got = await observability._regraded_trials(
-        session, {job.job_id: job for job in jobs.values()}
+
+async def test_each_regrade_job_maps_to_the_root_trial_it_rejudged() -> None:
+    """Only a regrade whose source walks to a root outside itself is mapped."""
+    root = _trial()
+    middle_job = _job(retry_of_trial_id=root.trial_id)
+    middle = _trial(job_id=middle_job.job_id)
+    loop_ids = uuid4(), uuid4()
+    loop_jobs = [_job(retry_of_trial_id=other) for other in reversed(loop_ids)]
+    loop = [
+        _trial(trial_id=i, job_id=j.job_id)
+        for i, j in zip(loop_ids, loop_jobs, strict=True)
+    ]
+    rewritten_id = uuid4()
+    asked = {
+        "plain": _job(),
+        "cycle": _job(retry_of_trial_id=loop_ids[0]),
+        "gone": _job(retry_of_trial_id=uuid4()),
+        "own": _job(retry_of_trial_id=rewritten_id, source_agent_job_id=uuid4()),
+        "good": _job(retry_of_trial_id=middle.trial_id),
+        "again": _job(retry_of_trial_id=middle.trial_id),
+    }
+    rewritten = _trial(trial_id=rewritten_id, job_id=asked["own"].job_id)
+    session, seen = _lineage(
+        [root, middle, *loop, rewritten], [*asked.values(), middle_job, *loop_jobs]
     )
 
-    assert got == {jobs["good"].job_id: root_id}
-    looked_up = [call.args[1] for call in session.get.await_args_list]
-    assert sorted(looked_up) == sorted(ids.values())
+    got = await observability._regraded_trials(
+        session, {job.job_id: job for job in asked.values()}
+    )
+
+    assert got == {
+        asked["good"].job_id: root.trial_id,
+        asked["again"].job_id: root.trial_id,
+    }
+    read = {i for table, sql in seen if table == "trials" for i in _ids(sql)}
+    sources = {j.retry_of_trial_id for j in asked.values() if j.retry_of_trial_id}
+    assert read == {str(i) for i in (*sources, *loop_ids, root.trial_id)}
+
+
+async def test_more_regrades_cost_no_more_reads() -> None:
+    """Ten regrades walk in the reads one takes: an export sent 645 on 2026-12-24."""
+
+    async def reads(count: int) -> int:
+        """How many statements naming the roots of *count* regrades sends."""
+        roots = [_trial() for _ in range(count)]
+        jobs = [_job(retry_of_trial_id=root.trial_id) for root in roots]
+        session, seen = _lineage(roots, jobs)
+        got = await observability._regraded_trials(session, {j.job_id: j for j in jobs})
+        assert got == {j.job_id: r.trial_id for j, r in zip(jobs, roots, strict=True)}
+        return len(seen)
+
+    assert await reads(10) == await reads(1)
+
+
+async def test_no_regrade_costs_no_read() -> None:
+    """A set of first gradings asks the database for no lineage."""
+    session, seen = _lineage([], [])
+    job = _job()
+
+    assert await observability._regraded_trials(session, {job.job_id: job}) == {}
+    assert seen == []
 
 
 def _route(**fields: Any) -> JobGatewayRoute:
@@ -669,6 +722,44 @@ async def test_a_snapshot_carries_its_six_parts_for_the_resolved_trials(
     )
 
 
+async def test_a_regraded_run_the_reader_may_not_open_gives_its_id_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The regrade names the run it re-judged; nothing else of that run is sent."""
+    walk = observability._regraded_trials
+    hidden = _trial(
+        submitted_by=STRANGER.user_id,
+        owner_only=True,
+        trial_name="secret__run",
+        model_name="secret-model",
+    )
+    session, world = await _snapshot_world(
+        monkeypatch, [], job_fields={"retry_of_trial_id": hidden.trial_id}
+    )
+    monkeypatch.setattr(observability, "_regraded_trials", walk)
+    scripted = session.scalars.side_effect
+
+    async def answer(statement: Any) -> list[Any]:
+        """The hidden run to the read that names it, the scripted rows to the rest."""
+        if statement.get_final_froms()[0].name == "trials":
+            return [hidden] if f"'{hidden.trial_id}'" in _sql(statement) else []
+        return await scripted(statement)
+
+    session.scalars.side_effect = answer
+    session.get.side_effect = lambda _model, key: {hidden.trial_id: hidden}.get(key)
+
+    snapshot = await observability.indexed_snapshot(
+        session, OWNER, "run_group", uuid4()
+    )
+
+    job = snapshot["jobs"][str(world["job"].job_id)]
+    assert job["graded_trial_of"] == str(hidden.trial_id)
+    assert set(snapshot["trials"]) == {str(world["trial"].trial_id)}
+    sent = json.dumps(snapshot, default=str)
+    for secret in ("secret", STRANGER.user_id, str(hidden.job_id)):
+        assert secret not in sent
+
+
 @pytest.mark.parametrize(("job_trials", "kept"), [(1, True), (2, False), (None, False)])
 async def test_a_jobs_copied_gateway_usage_stays_only_on_its_sole_trial(
     monkeypatch: pytest.MonkeyPatch, job_trials: int | None, kept: bool
@@ -799,7 +890,9 @@ async def test_a_payload_past_the_byte_limit_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The finished JSON is measured; one byte over the limit is a 413."""
-    session, _ = await _snapshot_world(monkeypatch, [])
+    session, _ = await _snapshot_world(
+        monkeypatch, [], trial_fields={"task_name": "tâche"}
+    )
     snapshot = await observability.indexed_snapshot(
         session, OWNER, "run_group", uuid4()
     )
@@ -813,3 +906,15 @@ async def test_a_payload_past_the_byte_limit_is_refused(
         await observability.indexed_snapshot(session, OWNER, "run_group", uuid4())
 
     assert (refused.value.status_code, refused.value.detail) == (413, TOO_BIG)
+
+
+async def test_a_snapshots_size_is_measured_in_one_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The piece-by-piece encoder held the event loop for seconds on 2026-12-24."""
+    session, _ = await _snapshot_world(monkeypatch, [])
+    monkeypatch.setattr(
+        json.encoder, "_make_iterencode", Mock(side_effect=AssertionError)
+    )
+
+    assert await observability.indexed_snapshot(session, OWNER, "run_group", uuid4())

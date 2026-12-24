@@ -149,14 +149,13 @@ def check_projection_limits(document: dict[str, Any]) -> None:
                 raise TraceProjectionLimitExceeded("projection_limit")
             for key in values:
                 bounded_key(str(key))
-    size = 0
     try:
-        for chunk in json.JSONEncoder(ensure_ascii=False).iterencode(document):
-            size += len(chunk.encode("utf-8"))
-            if size > MAX_TRACE_PROJECTION_BYTES:
-                raise TraceProjectionLimitExceeded("projection_limit")
+        # In one step: the piece-by-piece encoder held the event loop (2026-12-24).
+        size = len(json.dumps(document, ensure_ascii=False).encode())
     except UnicodeEncodeError as error:
         raise TraceProjectionLimitExceeded("projection_limit") from error
+    if size > MAX_TRACE_PROJECTION_BYTES:
+        raise TraceProjectionLimitExceeded("projection_limit")
 
 
 def source_revision(trial: Trial, job: JobSubmission) -> str:
