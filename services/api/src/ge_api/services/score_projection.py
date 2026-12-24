@@ -1042,8 +1042,8 @@ async def _holds_a_trial(session: AsyncSession, rows: Sequence[Any]) -> bool:
     """Whether a queued job holds a trial, all a board reads; a launch, or a retry or
     cancel before any trial landed, holds none."""
     # Review finding (PR 1306, a job that lost its last trial marks nothing) does not
-    # hold: no code deletes a trial. Owned-run deletion and purge keep the row and set
-    # `purged_at`, which `_removes` reads, and a trial outlives its job (SET NULL).
+    # hold: `_removes` finds it by the count its stored row keeps. Owned-run deletion
+    # and purge set `purged_at`, which it reads too. A trial outlives its job (NULL).
     ids = uuid_array({row.job_id for row in rows})
     return bool(
         await session.scalar(sa.select(sa.exists().where(Trial.job_id == sa.any_(ids))))
@@ -1259,7 +1259,7 @@ async def project_pending(session: AsyncSession) -> None:
         return
     later = _is_bulk(queued) or all(row.drain_only for row in own)
     starter = can_drain()
-    # Before `_removes`, which counts any update to a private job as a removal.
+    # Before `_removes`, which counts a private job's re-read trial as a removal.
     if starter and left_to_drain:
         request_score_drain(session)
         return
