@@ -540,7 +540,7 @@ Its sign-in table names that file for Codex and a separate grok login for Grok, 
 load is shown after its reservation expires and that the owner or a queued run can start a new load.
 The CLI guide gives separate `uv tool install` and `pip install` commands for the
 `standardenvs` 0.2.3 release (STA-1104). Its live workflow tracing section says it needs 0.2.3 or later.
-On 2026-12-24 0.2.2 was on TestPyPI only, and 0.2.3 was chosen as the release after 0.2.1.
+0.2.3 has been on PyPI since 2026-12-24; 0.2.2 reached TestPyPI only.
 Set up also covers the Python floor in `cli/pyproject.toml` and
 the checkout option for the pinned Harbor fork (STA-790).
 It links to the public CLI reference at `https://standardenvs.com/docs/cli` (STA-855).

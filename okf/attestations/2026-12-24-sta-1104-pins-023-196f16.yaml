@@ -37,3 +37,17 @@
   status: pass
   method: "Re-read lines 96-107 after the local review: the last sentence now states the PyPI and smoke-check condition. Checked against cli/pyproject.toml lines 3 and 25, tag cli-v0.2.2 (6bfcf6859) and one read of the PyPI and TestPyPI JSON on 2026-12-24 (PyPI latest 0.2.1). Lines 96-105 are dated history and were not re-checked; the rest of the note was not read."
   details: "The dated sentence says the install commands move to 0.2.3 once PyPI has it and the smoke check passes. No smoke-check result yet."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T15:13:34.691413Z"
+  kind: reread
+  status: pass
+  method: "Read lines 92-107 against cli/pyproject.toml, the PyPI JSON for both 0.2.3 distributions and the artifact of run 51559372775 (all four sha256 sums equal), and README.md, cli.astro, cli.json and workflow-keys.tsx, which name 0.2.3. Smoke check: se --help, se workflow --help, connect --help and status --help exit 0 from those wheels. Lines 96-105 are dated history and were not re-checked; the rest of the note was not read."
+  details: "The dated sentence now says 0.2.3 is on PyPI and checked, in place of the condition it waited on."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T15:13:36.360445Z"
+  kind: reread
+  status: pass
+  method: "Read lines 533-541 against cli.json's install and workflow blocks, test_docs_seed_content.py and the PyPI JSON. The rest of the note was not read against code."
+  details: "The dated sentence says 0.2.3 is on PyPI."
