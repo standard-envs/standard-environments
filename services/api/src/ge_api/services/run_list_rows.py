@@ -31,6 +31,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialGrade,
+    TrialKey,
     TrialOutcome,
 )
 from ge_api.schemas import RunRead
@@ -1378,6 +1379,33 @@ async def _answer_batch(
             except Exception:  # noqa: BLE001 -- the runs after it are still answered
                 logger.exception("run list row not withheld job=%s", job_id)
     return failed
+
+
+async def answer_unkeyed_runs(
+    factory: async_sessionmaker[AsyncSession], trial_ids: Collection[UUID]
+) -> None:
+    """Answer, as the pass does, the open asks of the runs whose trials in *trial_ids*
+    hold no stored key: a page covering those trials is stored after their keys."""
+    if not trial_ids:
+        return
+    # From the asks, usually none, and matched here: 1.4 ms with 51 asks and 5,000
+    # covered trials, where sending those ids took 14 ms (2026-12-24, scratch database).
+    unkeyed = (
+        sa.select(RunListAsk.ask_id, RunListAsk.job_id, Trial.trial_id)
+        .join(Trial, Trial.job_id == RunListAsk.job_id)
+        .where(~sa.exists().where(TrialKey.trial_id == Trial.trial_id))
+        .order_by(RunListAsk.ask_id)
+    )
+    covered = set(trial_ids)
+    asked: dict[UUID, set[tuple[int, UUID]]] = {}
+    async with factory() as session:
+        for ask, job_id, trial_id in await session.execute(unkeyed):
+            if trial_id in covered:
+                asked.setdefault(job_id, set()).add((ask, job_id))
+    jobs = list(asked)
+    for at in range(0, len(jobs), RUN_BATCH):
+        batch = {job_id: sorted(asked[job_id]) for job_id in jobs[at : at + RUN_BATCH]}
+        await _answer_batch(factory, batch)
 
 
 async def drain_run_asks(

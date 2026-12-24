@@ -4266,7 +4266,9 @@ the trials whose keys changed, and the same commit asks the board rule again for
 stored Analyze board covering one, or covering a trial of an asked run that was purged
 (`_purged_trials`: a purge moves no trial key, yet takes the page from every reader
 but operators) (`store_covering_board_keys`;
-[analyze board](analyze-board.md), Delivery through Zero). A stored run's share keys (`SHARE_KEYS` in
+[analyze board](analyze-board.md), Delivery through Zero). An Analyze rebuild answers the asked
+runs whose trials its page covers and hold no key the same way, before it stores the page
+(`answer_unkeyed_runs`, through `_answer_batch`; 2026-12-24, STA-1536). A stored run's share keys (`SHARE_KEYS` in
 `run_visibility.py`, the prefixes the `share_part` part also takes) are read back from
 the `run_list_keys` rows that commit wrote, and calculated only for asked runs with no
 stored row. `_withhold` drops a run's trial keys with its stored row and asks the board

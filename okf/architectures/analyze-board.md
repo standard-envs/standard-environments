@@ -3186,7 +3186,10 @@ re-check. The keys are written in the commit that stores the board (`_store_boar
 as `keys_ms`). The run pass asks the rule again for each stored board covering a trial
 whose keys it changed (`_answer`, from the trials `store_trial_keys` returns) or whose run
 it withheld (`_withhold`), listing the boards from every table of `BOARD_OWNERS`, a
-dataset's rounds header too, which the rule gives no key. A benchmark's boards lose their keys in the commit that starts
+dataset's rounds header too, which the rule gives no key. Since 2026-12-24 (STA-1536) a
+rebuild answers the asked runs whose trials its page covers and hold no key itself, before
+it stores the page (`answer_unkeyed_runs`; `okf/architectures/zero-display-sync.md`,
+Stored page keys). A benchmark's boards lose their keys in the commit that starts
 its deletion (`drop_benchmark_board_keys`), and the rule is asked for
 every stored board at worker start (`ask_for_stale_rows`), which fills the table the
 migration creates empty and applies a changed rule. A role change asks the rule again,
@@ -3218,7 +3221,9 @@ boards' page keys in the marking commit and the clear that removes it writes the
 (`mark_boards`, `clear_mark`). The drop takes no lock and stores an ask for each board,
 which the worker answers under the lock (`drain_page_key_asks`), so a key a write in flight
 lands after the mark is taken back. A build takes the
-lock at the end of each board's store and a run pass in its last statements. The deletion's drop
+lock at the end of each board's store and a run pass in its last statements. A rebuild that
+answers runs first does so in an earlier commit, so no build asks for the run pass's lock
+while it holds this one. The deletion's drop
 takes no lock: its commit goes on to lock runs that a run pass key-shares while it waits
 for the lock. It stores one ask naming the benchmark, so the worker's pass also keys a page a
 build stores after the drop read the benchmark's pages. The delete instead asks the rule again under the lock once its purge

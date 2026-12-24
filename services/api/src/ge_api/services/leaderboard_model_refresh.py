@@ -22,6 +22,7 @@ from ge_api.db.tables import (
 )
 from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
 from ge_api.services.analyze_parts import (
+    COVERED,
     DATA,
     HELD,
     SCORE,
@@ -404,6 +405,9 @@ async def rebuild_model_group_settings(
 ) -> RebuildPass:
     """Store an owner's marked setups, each in its own commit, saying whether a mark
     arrived during it and whether a setup's build failed."""
+    # Imported here, as it imports this module through `board_keys`.
+    from ge_api.services.run_list_rows import answer_unkeyed_runs
+
     column, table = SETUP_KINDS[kind].settings_column, SETUP_KINDS[kind].table
     # Review finding (each creator's personal setup rebuilds per change) holds no load
     # today: personal setups are built as their creator by design, and production held
@@ -445,12 +449,16 @@ async def rebuild_model_group_settings(
                 token = SCORED.set(await scored_changes(read, boards))
                 kept: set[UUID] = set()
                 holding = HELD.set(kept)
+                covered: set[UUID] = set()
+                covering = COVERED.set(covered)
                 try:
                     store = await build_model_group_settings(read, settings)
                 finally:
+                    COVERED.reset(covering)
                     HELD.reset(holding)
                     SCORED.reset(token)
                 stamp = settings.updated_at
+            await answer_unkeyed_runs(sessions, covered)
             async with sessions() as session, session.begin():
                 if await store(session) is False:
                     discarded.add(settings_id)
