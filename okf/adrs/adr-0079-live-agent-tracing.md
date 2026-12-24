@@ -176,8 +176,8 @@ and trace-to-skill without slowing the single-process API.
      `SE_WORKFLOW_` variable is ignored (STA-1146).
      Antigravity hooks also keep them from their own terminal process and ignore them
      for a shared server or an unreadable caller. For both CLIs a caller with no
-     terminal, such as `codex exec`, keeps the ID, key and address when all three are
-     set and drops the run, lane and seat: it sends where the machine is set up to, as a
+     terminal, such as `codex exec`, keeps the key and address when both are set,
+     and the ID with them, and drops the run, lane and seat: it sends where the machine is set up to, as a
      run of its own, never as the seat that started it (STA-1272).
    - `se workflow done` ends `SE_WORKFLOW_RUN`, or the calling CLI session's current
      run (by its row's `session_env_vars`: `CLAUDE_CODE_SESSION_ID`,

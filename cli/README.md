@@ -321,8 +321,8 @@ export SE_WORKFLOW_KEY=<workflow-key>
 `SE_WORKFLOW_KEY` is used before a key in `standardenvs.json` or one saved by
 `connect`, and goes to `SE_WORKFLOW_URL` only. With the key set and no address,
 sending stops. `SE_WORKFLOW_URL` without `SE_WORKFLOW_KEY` sends no other key there:
-it must match the address the key in use already has, or sending stops. Blank values
-count as unset. `se workflow status` names the variables it used and never prints the
+it must match the address the key in use already has, or sending stops. A blank key or
+address counts as unset. `se workflow status` names the variables it used and never prints the
 key.
 
 Claude Code then needs only its plugin. For Codex, Antigravity, Pi and Grok, run
@@ -494,9 +494,9 @@ every `SE_WORKFLOW_` variable: the
 workflow comes from `.se/workflow.json` or the Codex default. Each lead session
 is its own run. To join a
 named run, set them and start `codex --no-daemon`. A named Codex run needs a terminal,
-so `codex exec` in a script or CI is its own run: it keeps `SE_WORKFLOW_ID`,
-`SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL` if all three are set and ignores the other
-variables. `se workflow status` does read `SE_WORKFLOW_ID`, and `se workflow done` reads
+so `codex exec` in a script or CI is its own run: it keeps `SE_WORKFLOW_KEY`
+and `SE_WORKFLOW_URL` if both are set, and `SE_WORKFLOW_ID` with them, and ignores the
+other variables. `se workflow status` does read `SE_WORKFLOW_ID`, and `se workflow done` reads
 the ID, run and lane. Both read the key and address. Unset those
 before you check or end a run that ignored them. In the background process, exact
 masking covers only what it started with: its provider keys, and the values of
@@ -527,8 +527,8 @@ in the same second as `connect` or `off` are not sent.
 Antigravity hooks use the `SE_WORKFLOW_` variables from their own terminal process.
 Hooks from a shared server or an unreadable caller ignore them, so each lead session
 uses the project file or the Antigravity default and starts its own run. Hooks from a
-headless process keep `SE_WORKFLOW_ID`, `SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL` if all
-three are set, ignore the other variables and start their own run.
+headless process keep `SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL` if both are set, and
+`SE_WORKFLOW_ID` with them, ignore the other variables and start their own run.
 `se workflow status` still reads `SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`.
 `se workflow done` reads the ID, run and lane. Both read the key and address. Unset those overrides before checking
 or ending a run that ignored them. The installed hooks keep the Python, the `se`

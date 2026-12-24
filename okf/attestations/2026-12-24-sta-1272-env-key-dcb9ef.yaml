@@ -33,3 +33,17 @@
   status: pass
   method: "Read ADR-0079 lines 112-136 and 166-186, trace-data lines 178-200 and 326-350 and docs-authoring lines 143-158 against Connection.credentials, endpoint, environment_pair, check_environment, _workflow_endpoint, connect and launch_hook. Other sections not reread."
   details: "SE_WORKFLOW_KEY and SE_WORKFLOW_URL connect a machine with no login; a key goes only to the address it came with; a caller with no terminal keeps the ID, key and address when all three are set."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1272-env-key"
+  at: "2026-12-24T02:07:56.835908Z"
+  kind: reread
+  status: pass
+  method: "Read the caller paragraph of each note (the no-terminal and no-ps sentences) against _caller, _in_own_terminal and launch_hook in cli/src/ge_cli/_entry.py. Other sections not reread."
+  details: "A caller with no terminal keeps the key and address when both are set, and the ID with them. Where /bin/ps does not exist the caller is read from /proc."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1272-env-key"
+  at: "2026-12-24T02:07:56.835908Z"
+  kind: reread
+  status: pass
+  method: "Read the caller paragraph of each note (the no-terminal and no-ps sentences) against _caller, _in_own_terminal and launch_hook in cli/src/ge_cli/_entry.py. Other sections not reread."
+  details: "A caller with no terminal keeps the key and address when both are set, and the ID with them. Where /bin/ps does not exist the caller is read from /proc."

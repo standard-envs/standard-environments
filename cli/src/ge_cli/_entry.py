@@ -17,8 +17,10 @@ if TYPE_CHECKING:
 #: Review #4352 (5018645374): its tools run there too, so a variable only another
 #: terminal has never reaches their output.
 SHARED_SERVERS = {"codex": "app-server", "antigravity": "server"}
-#: What a caller with no terminal keeps, if all are set: where to send, not who it is.
-_CONNECTION = ("SE_WORKFLOW_ID", "SE_WORKFLOW_KEY", "SE_WORKFLOW_URL")
+#: What a caller with no terminal keeps if the pair is set: where to send, not who.
+_PAIR = ("SE_WORKFLOW_KEY", "SE_WORKFLOW_URL")
+_CONNECTION = ("SE_WORKFLOW_ID", *_PAIR)
+_PS, _PROC = "/bin/ps", "/proc"
 _SHELLS = frozenset({"bash", "dash", "fish", "ksh", "sh", "zsh"})
 
 #: Per-CLI data for measuring confined transcript byte size before detaching.
@@ -245,23 +247,35 @@ def _capture_hook(cli: str, raw: bytes) -> tuple[int | None, int | None, float |
     return pos, generation, reset
 
 
+def _caller(pid: str) -> list[str]:
+    """The parent, terminal and command of *pid*, from `/proc` if there is no `ps`."""
+    try:
+        # By full path, as PATH can put a project's folder first. The wait is short
+        # because Codex waits for this hook, at its exit for three seconds at most.
+        return subprocess.run(
+            [_PS, "-ww", "-o", "ppid=,tty=,args=", "-p", pid],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=0.5,
+            check=True,
+        ).stdout.split()
+    except FileNotFoundError:
+        with open(f"{_PROC}/{pid}/stat", "rb") as stat:
+            # The name before the last `)` can hold spaces. Terminal 0 is none.
+            _, parent, _, _, tty, *_ = stat.read().rpartition(b")")[2].decode().split()
+        with open(f"{_PROC}/{pid}/cmdline", "rb") as cmdline:
+            command = cmdline.read().split(b"\0")[:-1]
+        return [parent, "?" if tty == "0" else tty, *map(os.fsdecode, command)]
+
+
 def _in_own_terminal(server: str) -> bool | None:
     """Whether the first caller that is not a shell has a terminal, or None for the
     *server* or an unreadable caller: its variables may be another session's."""
     pid, program = str(os.getppid()), "sh"
     try:
         while os.path.basename(program).lstrip("-") in _SHELLS:
-            # By full path, as PATH can put a project's folder first. The wait is short
-            # because Codex waits for this hook, at its exit for three seconds at most.
-            found = subprocess.run(
-                ["/bin/ps", "-ww", "-o", "ppid=,tty=,args=", "-p", pid],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=0.5,
-                check=True,
-            )
-            pid, tty, program, *arguments = found.stdout.split()
+            pid, tty, program, *arguments = _caller(pid)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     if arguments[:1] == [server]:
@@ -286,8 +300,8 @@ def launch_hook(
         at = f"--at={time.time()}"
         server = SHARED_SERVERS.get(cli or "")
         if server and not (terminal := _in_own_terminal(server)):
-            whole = all(os.environ.get(name, "").strip() for name in _CONNECTION)
-            kept = _CONNECTION if terminal is False and whole else ()
+            paired = all(os.environ.get(name, "").strip() for name in _PAIR)
+            kept = _CONNECTION if terminal is False and paired else ()
             for name in list(os.environ):
                 if name.startswith("SE_WORKFLOW_") and name not in kept:
                     del os.environ[name]

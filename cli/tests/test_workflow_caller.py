@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -43,9 +45,10 @@ class Hook:
 
 
 @pytest.fixture
-def hook(monkeypatch: pytest.MonkeyPatch) -> Hook:
-    """Set all four variables and stand in for `ps` and the uploader."""
+def hook(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Hook:
+    """Set all four variables and stand in for `ps`, `/proc` and the uploader."""
     call = Hook()
+    monkeypatch.setattr(_entry, "_PROC", str(tmp_path / "proc"))
     for name in NAMES:
         monkeypatch.setenv(name, "made-up")
     monkeypatch.setattr(subprocess, "run", call.ps)
@@ -100,11 +103,11 @@ def test_any_other_caller_drops_them_and_the_uploader_still_starts(
 
 
 @pytest.mark.parametrize(
-    ("caller", "blank", "expected"),
+    ("caller", "missing", "expected"),
     [
         (f"12 ? {SEAT}\n", None, PAIR),
         (f"12 ?? {SEAT}\n", None, PAIR),
-        (f"12 ? {SEAT}\n", "SE_WORKFLOW_ID", set()),
+        (f"12 ? {SEAT}\n", "SE_WORKFLOW_ID", PAIR - {"SE_WORKFLOW_ID"}),
         (f"12 ? {SEAT}\n", "SE_WORKFLOW_KEY", set()),
         (f"12 ? {SEAT}\n", "SE_WORKFLOW_URL", set()),
         (f"1 ? {SHARED}\n", None, set()),
@@ -114,20 +117,87 @@ def test_any_other_caller_drops_them_and_the_uploader_still_starts(
     ],
     ids=str,
 )
-def test_a_headless_caller_keeps_only_a_whole_connection(
+def test_a_headless_caller_keeps_only_a_key_with_its_address(
     hook: Hook,
     monkeypatch: pytest.MonkeyPatch,
     caller: str,
-    blank: str | None,
+    missing: str | None,
     expected: set[str],
 ) -> None:
     """It sends where the machine is set up to, never as the seat that started it."""
     for name in PAIR:
-        monkeypatch.setenv(name, " " if name == blank else "made-up")
+        monkeypatch.setenv(name, "made-up")
+    if missing == "SE_WORKFLOW_ID":
+        monkeypatch.delenv(missing)
+    elif missing:
+        monkeypatch.setenv(missing, " ")
     hook.callers = [caller]
     _entry.launch_hook("codex")
     assert hook.kept == [expected]
     assert "made-up" not in " ".join(hook.started[0])
+
+
+def _process(pid: int, parent: int, name: str, terminal: int, *command: str) -> None:
+    """Write what Linux keeps in `/proc` for one process."""
+    folder = Path(_entry._PROC) / str(pid)
+    folder.mkdir(parents=True)
+    rest = f"S {parent} {pid} {pid} {terminal} -1 4194304 0"
+    (folder / "stat").write_text(f"{pid} ({name}) {rest}\n")
+    (folder / "cmdline").write_text("".join(f"{word}\0" for word in command))
+
+
+NO_PS = FileNotFoundError("/bin/ps")
+
+
+@pytest.mark.parametrize(
+    ("failure", "name", "terminal", "command", "expected"),
+    [
+        (NO_PS, "codex", 0, ["/opt/codex", "exec", "hi"], PAIR),
+        (NO_PS, "codex", 34817, ["/opt/codex", "--no-daemon"], NAMES | PAIR),
+        (NO_PS, "co dex) S 1 (x", 0, ["/opt/my codex", "exec"], PAIR),
+        (NO_PS, "co dex) S 1 (x", 34817, ["/opt/my codex"], NAMES | PAIR),
+        (NO_PS, "codex", 34817, ["/opt/codex", "app-server"], set()),
+        (NO_PS, "codex", 34817, [], set()),
+        (subprocess.CalledProcessError(1, "ps"), "codex", 0, ["/opt/codex"], set()),
+        (subprocess.TimeoutExpired("ps", 0.5), "codex", 0, ["/opt/codex"], set()),
+        (PermissionError("ps"), "codex", 0, ["/opt/codex"], set()),
+    ],
+    ids=str,
+)
+def test_proc_answers_only_where_there_is_no_ps(
+    hook: Hook,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    name: str,
+    terminal: int,
+    command: list[str],
+    expected: set[str],
+) -> None:
+    """Small Linux images have no `ps`; one that fails still means unreadable."""
+    for variable in PAIR:
+        monkeypatch.setenv(variable, "made-up")
+    _process(os.getppid(), 91, "sh", terminal, "/bin/sh", "-c", "se workflow hook")
+    _process(91, 12, name, terminal, *command)
+    hook.callers = [failure, failure]
+    _entry.launch_hook("codex")
+    assert hook.kept == [expected]
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="Linux only")
+def test_real_proc_answers_the_question_asked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This machine's own `/proc` gives a real process's parent, terminal and words."""
+    monkeypatch.setattr(_entry, "_PS", str(tmp_path / "no-ps"))
+    command = [sys.executable, "-c", "input()", "two words"]
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    ) as child:
+        assert _entry._caller(str(child.pid)) == [str(os.getpid()), "?", *command]
+        child.kill()
 
 
 @pytest.mark.parametrize("cli", [None, "claude-code"])

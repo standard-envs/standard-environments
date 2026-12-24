@@ -327,8 +327,10 @@ the first caller that is not a shell, for each CLI in its `SHARED_SERVERS` table
 and `antigravity`).
 It drops every `SE_WORKFLOW_` variable if that caller is the shared server or cannot be read,
 and the session is then its own run in the project's workflow or the CLI default. A caller with no
-terminal keeps `SE_WORKFLOW_ID`, `SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL` when none of the three is
-blank (`_CONNECTION`), else drops them too; it never keeps the run, lane or seat. A
+terminal keeps `SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL` when neither is blank, and `SE_WORKFLOW_ID`
+with them (`_CONNECTION`), else drops them too; it never keeps the run, lane or seat. Where
+`/bin/ps` does not exist, as on small Linux images, `_caller` reads the same facts from `/proc`, so a
+named run in a terminal works there too; a `ps` that fails still counts as unreadable. A
 seat in its own process (`codex --no-daemon`, or the team's flags) keeps them. If the caller
 cannot be read in the middle of a named session (`ps` fails or takes over half a second),
 the session so far is copied into a run of its own in the project file's workflow or the CLI default, which
