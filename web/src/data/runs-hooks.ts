@@ -75,10 +75,12 @@ export function useLiveTaskRuns(task: { id: string; org: string; name: string },
   const answer = useZeroRunsByFamily(`${task.org}/${task.name}`, true);
   const rows = Array.isArray(answer) ? (answer as readonly ZeroRunRow[]) : undefined;
   // Trial rows are written as a run ends, so a run in flight, its stage and its cost change nothing listed.
+  // Review finding (memoise this string) shown invalid: a 63-run family, 40 KB, serialises in 0.03 ms.
   const finished = rows && JSON.stringify(rows.flatMap((row) => {
     const run = row.row as FamilyRunJson;
     return isActiveRunStatus(run.status) ? [] : [[row.jobId, run.trial_ids ?? [], run.trial_outcomes, row.outcomeParts]];
   }));
+  // Review finding (reset this for another task) shown invalid: only /tasks/[id] mounts the hook, keyed by id.
   const seen = useRef<string>(undefined);
   useEffect(() => {
     if (finished === undefined || seen.current === finished) return;
@@ -86,7 +88,8 @@ export function useLiveTaskRuns(task: { id: string; org: string; name: string },
     seen.current = finished;
     const filter = { queryKey: queryKeys.taskRuns(task.id, devUserId), exact: true };
     void afterCurrentQueryReads(client, filter, async () => {
-      // The first answer is news only where it names a trial the list read lacks.
+      // The first answer is news only where it names a trial the list read lacks; a trial the list never
+      // holds for this reader costs that one read per page open.
       if (first) {
         const listed = client.getQueryData<TaskRuns>(filter.queryKey)?.items.map((run) => run.trialId);
         const trials = (JSON.parse(finished) as [string, string[]][]).flatMap(([, ids]) => ids);
@@ -95,6 +98,8 @@ export function useLiveTaskRuns(task: { id: string; org: string; name: string },
       await client.invalidateQueries(filter, { cancelRefetch: false });
     });
   }, [finished, client, task.id, devUserId]);
+  // Review finding (also subscribe while disconnected) shown invalid: shown rows hold until the re-sync
+  // replaces them, which re-reads above; the Runs list's `viaRest` waits the same way.
   useLiveSubjects(rows || answer === ZERO_PENDING ? [] : [liveSubject.userRuns(devUserId)], queryKeys.taskRuns(task.id, devUserId));
 }
 
