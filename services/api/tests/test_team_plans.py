@@ -26,11 +26,16 @@ def _services(**fields) -> Mock:
     return Mock(spec_set=list(fields), **fields)
 
 
-async def stored(storage, declaration):
-    """Store a manifest whose task declares the given workflow."""
-    task = await storage.put_bytes(b'[task]\nname="a/b"\n' + declaration)
-    entry = LayerEntry(path="task.toml", digest=task.digest, size=task.size_bytes)
-    return (await storage.put_bytes(encode_layer_manifest((entry,)))).digest
+async def stored(storage, declaration, compose=None):
+    """Store a manifest whose task declares the given workflow and Compose file."""
+    files = {"task.toml": b'[task]\nname="a/b"\n' + declaration}
+    if compose is not None:
+        files["environment/docker-compose.yaml"] = compose
+    entries = []
+    for path, data in sorted(files.items()):
+        blob = await storage.put_bytes(data)
+        entries.append(LayerEntry(path=path, digest=blob.digest, size=blob.size_bytes))
+    return (await storage.put_bytes(encode_layer_manifest(tuple(entries)))).digest
 
 
 async def plan_tasks_without_prices(body, principal, session, storage):
@@ -314,11 +319,18 @@ async def test_preview_large_rosters_continue_in_request_order(
     assert result.next_offset == 1 and result.trials == "2"
 
 
-async def test_preview_pages_by_total_task_bytes(monkeypatch, bundle_storage):
-    """Even small seat counts can carry large model strings."""
+@pytest.mark.parametrize(
+    ("compose", "limit"),
+    [(None, len(TEAM) + 40), (b"#" * 1000, 2 * len(TEAM) + 1500)],
+    ids=["task.toml", "compose"],
+)
+async def test_preview_pages_by_total_task_bytes(
+    monkeypatch, bundle_storage, compose, limit
+):
+    """Even small seat counts can carry large model strings or Compose files."""
     ids = [uuid4() for _ in range(2)]
-    digest = await stored(bundle_storage, TEAM)
-    monkeypatch.setattr(team_plans, "MAX_FILE_BYTES", len(TEAM) + 40)
+    digest = await stored(bundle_storage, TEAM, compose)
+    monkeypatch.setattr(team_plans, "MAX_FILE_BYTES", limit)
     monkeypatch.setattr(
         team_plans,
         "read_visible_task_digests",
@@ -496,16 +508,9 @@ async def test_a_compose_file_too_large_to_read_leaves_the_tasks_own_size(
     monkeypatch, bundle_storage
 ):
     """The preview neither reads such a file nor refuses the task over it."""
-    entries = []
-    for path, data in (
-        ("environment/docker-compose.yaml", SIDECAR.ljust(MAX_FILE_BYTES + 1, b"#")),
-        ("task.toml", b'[task]\nname="a/b"\n' + SIZED + TEAM),
-    ):
-        blob = await bundle_storage.put_bytes(data)
-        entries.append(LayerEntry(path=path, digest=blob.digest, size=blob.size_bytes))
-    manifest = await bundle_storage.put_bytes(encode_layer_manifest(tuple(entries)))
-    task = uuid4()
-    access = AsyncMock(return_value={task: manifest.digest})
+    compose = SIDECAR.ljust(MAX_FILE_BYTES + 1, b"#")
+    task, digest = uuid4(), await stored(bundle_storage, SIZED + TEAM, compose)
+    access = AsyncMock(return_value={task: digest})
     monkeypatch.setattr(team_plans, "read_visible_task_digests", access)
     body = team_plans.TeamPlanRequest(tasks={task: team_plans.SeatChoices()})
     plan = await plan_tasks_without_prices(body, object(), AsyncMock(), bundle_storage)

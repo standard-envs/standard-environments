@@ -5703,7 +5703,7 @@ the page past 500 seats or 2 MiB of task files. A larger roster gets a page
 of its own. On a short page, `next_offset` counts the versions returned.
 The web client continues with the remaining versions and adds totals as integers.
 The API authorizes all requested versions in a page and releases the
-database connection before reading their manifests and task.toml files.
+database connection before reading their manifests, task.toml and Compose files.
 Hidden tasks return 404, unavailable files 409, and invalid choices 422.
 Each team returns the public roster, the CLI experiment and decimal strings for
 lineups and trials. Ordinary versions return null and add no trials.

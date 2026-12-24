@@ -599,14 +599,14 @@ async def plan_tasks(
                     raw = await budget.read_file(
                         storage, entry, max_bytes=MAX_FILE_BYTES
                     )
-                    used_bytes += len(raw)
-                    if output and used_bytes > MAX_FILE_BYTES:
-                        return await finish(len(output))
                     compose = None
                     if found := composes.get(task_id):
                         compose = await budget.read_file(
                             storage, found, max_bytes=MAX_FILE_BYTES
                         )
+                    used_bytes += len(raw) + len(compose or b"")
+                    if output and used_bytes > MAX_FILE_BYTES:
+                        return await finish(len(output))
                     try:
                         task = await asyncio.to_thread(
                             plan_version,

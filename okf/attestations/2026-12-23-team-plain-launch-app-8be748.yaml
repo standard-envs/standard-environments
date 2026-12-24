@@ -112,3 +112,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each body for 'team' and 'operator': no passage says how a hosted team is launched or sized. The notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-24T00:15:05.107599Z"
+  kind: reread
+  status: pass
+  method: "Read the preview's paging paragraph against team_plans.plan_tasks: a page's 2 MiB counts task.toml and the Compose files read. The rest was not re-read."
+  details: "Local review finding: Compose bytes now count toward a preview page."
