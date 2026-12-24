@@ -364,6 +364,8 @@ def _confirm_own_keys(
         client=client,
         params={"organization_id": str(organization_id)},
     )
+    # Review (`KeyError`, `of None`), invalid: the server's entries always carry these
+    # keys, and an organization's name is a non-null column that cannot be empty.
     shared = _member_key(organization_id)
     own = [
         name
@@ -517,6 +519,8 @@ def _create(
             try:
                 # Sent once: every launch that lands is another paid sandbox.
                 row = request("POST", "/sandboxes", login=login, client=http, json=body)
+                # Review (`KeyError` after launch), invalid: every key read later is a
+                # required field of the server's row, so a 201 cannot lack one.
                 _field(row, "sandbox_id")
                 name = _cell(_field(row, "name"))
             except (httpx.TransportError, ServerError, InvalidResponse) as exc:
@@ -617,6 +621,8 @@ def _named_running(target: str) -> str | None:
     """The id of the running sandbox *target* names, or None to create from a folder."""
     if Path(target).name != target or target == "..":
         return None
+    # Review (a failed list stops `run NAME`), invalid: taking that for "not running"
+    # would start a second paid sandbox, and `./NAME` asks for no list.
     rows = request("GET", "/sandboxes")
     named = _matches(target, rows)
     running = [row for row in named if row["state"] == "running"]
@@ -625,6 +631,16 @@ def _named_running(target: str) -> str | None:
     if named and not Path(target).is_dir():
         raise _push.PushRefused(f"{_cell(target)} is {_cell(named[0]['state'])}")
     return None
+
+
+def _note_running(target: str, fields: dict[str, Any]) -> None:
+    """Say so when `run NAME` leaves options, or a folder of that name, unused."""
+    unused = ["the options are not used"] if fields else []
+    if Path(target).is_dir():
+        unused.append(f"to start from the folder, write ./{_cell(target)}")
+    if unused:
+        said = f"{_cell(target)} is running: opening its shell"
+        typer.echo("; ".join([said, *unused]), err=True)
 
 
 @app.command("run")
@@ -670,6 +686,7 @@ def run_sandbox(
                 "--json needs --detach (-d): without it `run` opens a shell"
             )
         if not detach and (running := _named_running(target)):
+            _note_running(target, fields)
             code = _sandbox_ssh.run(running, [])
         else:
             row, code = _create(Path(target), fields, as_json=as_json)

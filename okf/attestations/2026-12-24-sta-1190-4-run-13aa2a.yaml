@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read lines 136-192 of okf/architectures/repo-sources.md against cli/src/ge_cli/_sandbox.py after the rebase onto 54ed82bdd4. The rest of the note was not read."
   details: "The build/create/run paragraph now also says the setup is saved in the workspace GET /sandbox-workspace names."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T13:18:05.955552Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 156-165 of okf/architectures/repo-sources.md against _named_running, _note_running and run_sandbox in cli/src/ge_cli/_sandbox.py. The rest of the note was not read."
+  details: "Added that run NAME of a running sandbox launches nothing and says when options or a same-named folder are not used."

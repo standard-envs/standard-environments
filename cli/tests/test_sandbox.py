@@ -2410,8 +2410,19 @@ def test_run_running_name_opens_its_shell_and_launches_nothing(
     assert res.exit_code == 7, res.output
     assert opened == [SANDBOX]
     assert server.paths == ["GET /sandboxes"]
+    assert res.stderr == ""
+
+    (tmp_path / "my-team").mkdir()
+    res = CliRunner().invoke(app, ["sandbox", "run", "my-team", "--ttl", "2h"])
+    assert res.exit_code == 7, res.output
+    assert opened == [SANDBOX, SANDBOX]
+    assert "my-team is running: opening its shell" in res.stderr
+    assert "the options are not used" in res.stderr
+    assert "to start from the folder, write ./my-team" in res.stderr
+    assert server.launch_calls == []
 
     server.rows = [server.row()]
+    (tmp_path / "my-team").rmdir()
     res = CliRunner().invoke(app, ["sandbox", "run", "my-team"])
     assert res.exit_code == 2, res.output
     assert "my-team is starting" in res.stderr
