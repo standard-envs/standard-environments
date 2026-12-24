@@ -220,6 +220,8 @@ def release_runs_teams() -> bool:
     an image whose wheels cannot be read runs nothing."""
     if get_settings().runner.code_wheels_dir is None:
         return False
+    # Review finding shown invalid (PR 4594: no shipped image has the wheel): by design.
+    # Team runs stay off until a release is built with it (ADR-0095).
     try:
         return _names_package(process_wheels(), TEAM_WHEEL)
     except CodeBundleUnavailable:

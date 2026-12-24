@@ -594,22 +594,22 @@ async def plan_tasks(
                         ):
                             composes[task_id] = other
                 await budget.read_files(
-                    storage,
-                    [*entries.values(), *composes.values()],
-                    max_bytes=MAX_FILE_BYTES,
+                    storage, list(entries.values()), max_bytes=MAX_FILE_BYTES
                 )
                 for task_id, entry in entries.items():
                     raw = await budget.read_file(
                         storage, entry, max_bytes=MAX_FILE_BYTES
                     )
+                    found = composes.get(task_id)
+                    used_bytes += len(raw) + ((found.size or 0) if found else 0)
+                    if output and used_bytes > MAX_FILE_BYTES:
+                        return await finish(len(output))
+                    # Read once its task is on the page, so a batch holds no others.
                     compose = None
-                    if found := composes.get(task_id):
+                    if found:
                         compose = await budget.read_file(
                             storage, found, max_bytes=MAX_FILE_BYTES
                         )
-                    used_bytes += len(raw) + len(compose or b"")
-                    if output and used_bytes > MAX_FILE_BYTES:
-                        return await finish(len(output))
                     try:
                         task = await asyncio.to_thread(
                             plan_version,

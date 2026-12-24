@@ -5711,8 +5711,9 @@ A worker thread parses one lineup per version. The preview shows the agents' mac
 that an ordinary launch of the task takes when it names none: `shape.agent_phase_need`
 with the task's Compose services counted, or the first GPU shape for a GPU task
 ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)). A separate
-grading machine is not shown. A Compose file above the preview's file limit
-(`MAX_FILE_BYTES`) is not read, so only `task.toml` counts. Each task reports the machine
+grading machine is not shown. A Compose file is read once its task is on the page, by the
+size its manifest records; one above the preview's file limit (`MAX_FILE_BYTES`) is not
+read, so only `task.toml` counts. Each task reports the machine
 and the peak for the lesser of its trials and concurrency. Invalid sizes or kernel
 metadata, or no fitting machine, leave the estimate unavailable. The preview prices explicit LiteLLM seat selections
 and a selected judge when their authorized route and stored catalog rate are known.

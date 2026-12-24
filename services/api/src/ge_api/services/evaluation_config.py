@@ -973,6 +973,8 @@ def _without_team_launch(config: Mapping[str, Any]) -> Mapping[str, Any]:
     # them, over whatever the job named.
     hosts = agent.get("extra_allowed_hosts", [])
     setup = environment.get("extra_allowed_hosts", [])
+    # Review finding shown invalid (PR 4594: compare with this lineup's hosts): the rule
+    # is `_without_runner_hosts`'s for one agent, and no launch lets a user name a host.
     if (
         not isinstance(seats_file, str)
         or not _is_job_secret(seats_file, TEAM_SEATS_FILE)

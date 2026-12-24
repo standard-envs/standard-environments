@@ -8,6 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from ge_api.routers import team_plans
+from ge_api.services import task_tree
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.jobs import DraftRunSubject
 from ge_api.services.task_tree import TaskTreeNotFound
@@ -348,6 +349,32 @@ async def test_preview_pages_by_total_task_bytes(
     )
     assert list(result.tasks) == ids[:1]
     assert result.next_offset == 1 and result.trials == "1"
+
+
+async def test_a_compose_file_is_read_only_for_a_task_on_the_page(
+    monkeypatch, bundle_storage
+):
+    """A page holds the Compose files it counts, not every task's in the batch."""
+    composes = [b"#" * 1000, b"-" * 1000]
+    digests = {uuid4(): await stored(bundle_storage, TEAM, c) for c in composes}
+    read, original = [], task_tree.read_entry
+
+    async def record(storage, entry, *, cap):
+        """Note the Compose files that are fetched."""
+        raw = await original(storage, entry, cap=cap)
+        read.extend([raw] if raw in composes else [])
+        return raw
+
+    monkeypatch.setattr(task_tree, "read_entry", record)
+    monkeypatch.setattr(team_plans, "MAX_FILE_BYTES", 2 * len(TEAM) + 1500)
+    access = AsyncMock(return_value=digests)
+    monkeypatch.setattr(team_plans, "read_visible_task_digests", access)
+    body = team_plans.TeamPlanRequest(
+        tasks={task: team_plans.SeatChoices() for task in digests}
+    )
+    page = await plan_tasks_without_prices(body, object(), AsyncMock(), bundle_storage)
+    assert page.next_offset == 1
+    assert read == composes[:1]
 
 
 @pytest.mark.parametrize("declared", [None, "1"])

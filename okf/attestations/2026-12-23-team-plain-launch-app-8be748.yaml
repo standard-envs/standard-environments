@@ -126,3 +126,10 @@
   status: pass
   method: "Read the added sentence against evaluation_config's _safe_options, _safe_environment and ROUND_EXCLUDED_PATHS. The rest was not re-read."
   details: "A plain team's record says whether the task's image was built."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-24T03:18:10.382108Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Team workflow preview' section against team_plans.plan_tasks: a Compose file counts toward the page by its recorded size and is read after its task is admitted. The rest was not re-read."
+  details: "Review finding on PR 4594: Compose files of a whole batch were fetched before the page's 2 MiB count."
