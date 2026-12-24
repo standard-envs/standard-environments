@@ -380,6 +380,58 @@ async def test_a_run_hidden_after_the_count_is_still_named(owner):
     assert database.keyed == [(row.page_id, [RUN_A, RUN_B])]
 
 
+async def test_the_page_id_covers_the_runs_a_rebuild_would_name(owner):
+    """A run the page counts that its owner no longer sees stays named but out of the
+    id, as a build leaves it, so the next rebuild keeps the id."""
+    database, _ = owner(exclusions={FAMILY: 1, EMPTY: 0}, counts=[(RUN_C, *OUTSIDE, 2)])
+
+    await analyze_stats.rebuild_benchmark(database, OWNER_ID)
+
+    [row] = database.rows
+    assert row.named_run_group_ids == [RUN_A, RUN_C]
+    assert row.page_id == page_id_for(
+        OWNER_ID, GROUP_ID, "p1", [TRIAL], [RUN_A], [RUN_C], [TASK]
+    )
+
+
+async def test_a_group_that_cannot_be_written_leaves_the_others_their_counts(
+    owner, monkeypatch
+):
+    """One group's failed write fails the pass, and the group after it is written."""
+    database, _ = owner(exclusions={FAMILY: 20})
+    [first] = database.rows
+    second, _ = _stored(AnalyzeGroupStats, "benchmark_id", {FAMILY: 20}, [RUN_A])
+    second.group_id, second.board_id = UUID(int=4), UUID(int=5)
+    database.rows.append(second)
+    written = []
+
+    async def store(_session: Any, _table: Any, _owner: Any, seen: Any, _now: Any):
+        """Refuse the first group's page and keep the other's."""
+        if first.board_id in seen:
+            raise RuntimeError("refused")
+        written.extend(seen)
+        return RebuildPass()
+
+    monkeypatch.setattr(analyze_stats, "_store_outside", store)
+    groups = {row.group_id: row for row in database.rows}
+    now = analyze_stats.Outside({FAMILY: 19}, [RUN_A])
+    recount = analyze_stats.Recount(
+        AnalyzeGroupStats,
+        AsyncMock(return_value=dict.fromkeys(groups, now)),
+        AsyncMock(),
+    )
+
+    done = await analyze_stats._recount_groups(
+        database,
+        ("benchmark", OWNER_ID),
+        recount,
+        groups,
+        [row.board_id for row in database.rows],
+    )
+
+    assert done.failed and written == [second.board_id]
+
+
 async def test_a_page_with_a_lost_evidence_part_is_marked_for_a_rebuild(
     owner, monkeypatch
 ):

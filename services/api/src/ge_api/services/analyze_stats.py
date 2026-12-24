@@ -3372,6 +3372,9 @@ async def _benchmark_outside(
     members = await benchmark_member_families(session, benchmark)
     outside = {}
     for group in groups:
+        # Review finding shown invalid (a task hidden from the owner must not count as
+        # selected): `group_page` filters no family by visibility either, it refuses
+        # the whole group (`group_unavailable`).
         chosen = selected_families(definitions, group, group_rows(group, by_task))
         kept = without_removed_members(group, chosen, members).task_ids
         families = {chosen[task] for task in kept if task in chosen}
@@ -3454,22 +3457,31 @@ async def _recount_groups(
             ):
                 seen = moved.setdefault(row.group_id, {})
                 seen[row.board_id] = (row.page_id, row.exclusions)
-        for group_id, seen in moved.items():
+    except Exception as exc:
+        return _recount_failed(owner, "recount", exc)
+    for group_id, seen in moved.items():
+        # Each group on its own, so one that cannot be written stops no other.
+        try:
             async with sessions() as session, session.begin():
                 await recount.lock(session, group_id)
                 done |= await _store_outside(
                     session, table, owner[1], seen, found[group_id]
                 )
-    except Exception as exc:
-        logger.warning(
-            "analyze board rebuild failed kind=%s owner=%s step=%s type=%s error=%s",
-            *owner,
-            "recount",
-            type(exc).__name__,
-            exc,
-        )
-        return RebuildPass(failed=True)
+        except Exception as exc:
+            done |= _recount_failed(owner, group_id, exc)
     return done
+
+
+def _recount_failed(owner: tuple[str, UUID], step: Any, exc: Exception) -> RebuildPass:
+    """Log a recount's failed *step* as a rebuild's is logged, and fail the pass."""
+    logger.warning(
+        "analyze board rebuild failed kind=%s owner=%s step=%s type=%s error=%s",
+        *owner,
+        step,
+        type(exc).__name__,
+        exc,
+    )
+    return RebuildPass(failed=True)
 
 
 async def _store_outside(
@@ -3500,7 +3512,8 @@ async def _store_outside(
         if named == list(row.named_run_group_ids or ()):
             row.page = page
             continue
-        # The page's id covers the runs it names, and its evidence is named by that id.
+        # Evidence is named by the page's id, which covers the runs the owner sees now,
+        # as `_keep_page` derives it: only an all-runs group's names can move.
         if not await restore_evidence(session, row.board_id, page, row.page_id):
             await mark_boards(session, [row.board_id])
             again = True
@@ -3513,7 +3526,7 @@ async def _store_outside(
             row.partition_id,
             covered,
             row.run_group_ids,
-            named,
+            now.runs or (),
             row.task_ids or (),
         )
         parts = split_evidence(page, row.page_id)
@@ -3570,6 +3583,8 @@ async def _rebuild_marked(
                 sessions, owner, group.group_id, refresh, ids, marks, now
             )
             done |= await step
+    # Review finding shown invalid (readers' own pages keep old counts): a run change
+    # moves the generation those are built at, and the pass then builds them whole.
     if unmarked:
         outside = [board for group in unmarked for board in held[group]]
         with pass_lap("recount"):
