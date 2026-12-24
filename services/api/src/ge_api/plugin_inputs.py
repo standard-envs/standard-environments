@@ -156,7 +156,15 @@ class _Recorder:
         refinement also *redact*s the job to its status fields, a row scope does not."""
         p, s = self.principal, self.session
         job = await self.read(
-            f"/jobs/{job_id}", get_job(p, s, self.reads.live_relays, UUID(job_id))
+            f"/jobs/{job_id}",
+            get_job(
+                p,
+                s,
+                self.reads.live_relays,
+                self.reads.artifact_storage,
+                self.reads.lane_outputs,
+                UUID(job_id),
+            ),
         )
         if job is None:
             return None

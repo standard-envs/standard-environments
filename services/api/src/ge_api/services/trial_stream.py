@@ -712,16 +712,16 @@ async def resolve_trial_stream(
             relay=relay,
             trial_name=trial_name,
         )
-    nothing_live = job.status in _TERMINAL_STATE and (
-        (live_relay_store is not None and job.environment in REMOTE_PHASE_LANES)
-        or (job.environment in LOCAL_SHIP_LANES and not _local_output_present(job))
+    over = job.status in _TERMINAL_STATE
+    remote = live_relay_store is not None and job.environment in REMOTE_PHASE_LANES
+    shipped = (
+        over and job.environment in LOCAL_SHIP_LANES and not _local_output_present(job)
     )
-    if nothing_live and trial is None:
+    if (shipped or (over and remote)) and trial is None:
         trial = await _trial_named(session, job_id, trial_name)
-    if nothing_live and trial is not None:
-        # 445/457: nothing live left to read -- a batch bucket with nothing pushed
-        # under this name, or a local lane whose folder is already shipped and
-        # gone. The database is the state.
+    if over and remote and trial is not None:
+        # 445: a batch bucket with nothing pushed under this name has nothing live
+        # left to read. The database is the state.
         return _finished_from_database(
             job, trial, principal, draft_id, task_id, requested_trial_id
         )
@@ -739,9 +739,14 @@ async def resolve_trial_stream(
         # Live files are only ever watched where their writer runs; a stored
         # tree's finished stream is replayed from the tree once.
         trial = trial or await _trial_named(session, job_id, trial_name)
-        replayed = await _stored_stream(
-            session, located, job_id, trial_name, trial, requested_trial_id
-        )
+        try:
+            replayed = await _stored_stream(
+                session, located, job_id, trial_name, trial, requested_trial_id
+            )
+        except LaneOutputUnavailable:
+            if trial is None or not shipped:
+                raise
+            replayed = None  # 457: a shipped run still ends from its row
         if replayed is not None:
             return ResolvedTrialStream(
                 trial_dir=None,
@@ -756,6 +761,11 @@ async def resolve_trial_stream(
             )
         if trial is None:
             return None
+        return _finished_from_database(
+            job, trial, principal, draft_id, task_id, requested_trial_id
+        )
+    if shipped and trial is not None:
+        # 457: the folder went and no stored copy is left. The database is the state.
         return _finished_from_database(
             job, trial, principal, draft_id, task_id, requested_trial_id
         )

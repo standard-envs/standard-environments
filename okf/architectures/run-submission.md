@@ -3492,6 +3492,10 @@ build on each merge. See [worker image preparation](../runbooks/worker-loop.md#a
 `GET /jobs/{job_id}` returns `stage`, computed by the same `sandbox_stage` call the
 runs list uses, so the exact-run page reports placement, capacity and boot the way
 the bulk screens do (2026-09-28).
+It also names the job's live streams in `live_trial_ids` while no trial is stored. On the
+docker lane a finished job whose folder is gone from this host has them read from its
+shipped folder (`_stored_trial_refs`, STA-1581), so a run cancelled before a trial was
+stored still opens what it had streamed ([dataset loading](dataset-loading-pipeline.md)).
 
 ## Task references and runner state are rows (SN-U9, SN-U10)
 

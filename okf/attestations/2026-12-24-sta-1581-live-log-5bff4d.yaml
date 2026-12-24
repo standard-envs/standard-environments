@@ -1,0 +1,44 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:01:26.424531Z"
+  kind: reread
+  status: pass
+  method: "Read the live-preview paragraph (from 'A running batch job's live preview' to 'rather than ending the stream failed') against live_trial_refs, _stored_trial_refs, resolve_trial_stream, _stored_stream, relay_stream_meta and _shipped_closing_events. The rest of the note was not re-read."
+  details: "STA-1581: an ended docker-lane run whose folder is gone replays its streamed steps from the stored tree, with or without a trial row, and the job read names that stream when no trial is stored."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:01:28.749835Z"
+  kind: reread
+  status: pass
+  method: "Read the GET /jobs/{job_id} stage paragraph against get_job, _read and live_trial_refs, and searched the note for get_job, live_trial, routers/jobs and GET /jobs. The rest of the note was not re-read."
+  details: "STA-1581: the paragraph now says where live_trial_ids comes from for a finished docker-lane job."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:01:30.689464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because dataset-loading-pipeline.md changed. Searched for dataset-loading-pipeline, live_trial, get_job and live preview: only the sources entry and the dataset-activity heartbeat reference matched. The note was not re-read."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:01:32.683200Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because plugin_inputs.py changed. Searched for plugin_inputs, get_job and live_trial: run-analysis-plugin's Stage step says _Recorder.job calls get_job with board=True, which still holds; task-qa names the file only in its sources. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:01:32.683200Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because plugin_inputs.py changed. Searched for plugin_inputs, get_job and live_trial: run-analysis-plugin's Stage step says _Recorder.job calls get_job with board=True, which still holds; task-qa names the file only in its sources. The notes were not re-read."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:01:34.839917Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because routers/jobs.py changed. Searched for get_job, live_trial and routers/jobs: only the sources entries matched. The notes were not re-read."
+- note: "okf/runbooks/incident-response.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:01:34.839917Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because routers/jobs.py changed. Searched for get_job, live_trial and routers/jobs: only the sources entries matched. The notes were not re-read."
