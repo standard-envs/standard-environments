@@ -22,7 +22,7 @@ REBUILD_LINE = re.compile(
     r" listing_hold_analysis=\d+ listing_hold_measures=\d+"
     r" reader_query_count=\d+ reader_query_rows=\d+ reader_whole=\d+"
     r" reader_families=\d+ reader_committed=\d+"
-    r" groups_ms=\d+ judge_ms=\d+"
+    r" groups_ms=\d+ recount_ms=\d+ judge_ms=\d+"
     r" setups_ms=\d+ listing_ms=\d+ rounds_ms=\d+ totals_ms=\d+ readers_ms=\d+"
     r" reader_pages_ms=\d+ other_ms=\d+"
     r" total_ms=\d+"

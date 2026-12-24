@@ -173,7 +173,7 @@ async def _compute(
                 Partition(group.group_id, position, 1, False, None, [], [], [], [])
             )
             continue
-        named = await boards._named_runs(session, benchmark, None, group, pages)
+        named = await boards._named_runs(session, benchmark, None)
         for page in pages:
             trials, runs = boards._carried((), [*page.items, *page.incomplete])
             tasks = set(map(UUID, page.task_keys)) | await boards._trial_tasks(

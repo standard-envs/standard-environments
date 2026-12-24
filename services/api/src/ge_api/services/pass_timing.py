@@ -44,6 +44,7 @@ MARK_COUNTS: dict[str, Count] = {
 #: The phases of a pass, in order, which with `other` sum to its total.
 Phase = Literal[
     "groups",
+    "recount",
     "judge",
     "setups",
     "listing",
