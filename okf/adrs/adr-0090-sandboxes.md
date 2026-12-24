@@ -111,6 +111,40 @@ left or adds time without shortening it. Stop and resume come with STA-1186, and
 after it. Commands that need a server print "This server does not
 run sandboxes." when the server has no `/sandboxes` route.
 
+### SSH
+
+`se sandbox setup ssh` writes `ssh/config` in the `se` configuration folder and puts one
+`Include` of it at the top of `~/.ssh/config`, so `ssh` and SSH apps reach
+`NAME.sandbox`. `scp`, `sftp` and `rsync` do not work yet: they need a later change to
+the server. The `Include` goes at the top because `ssh` takes the first value it reads.
+The rest of the person's file, its permissions and a symlink to it are kept. That
+configuration checks the host key strictly, turns agent and X11 forwarding off, and
+connects through `se sandbox ssh-connect`. `se sandbox ssh NAME [-- command]` runs the
+system `ssh` with that configuration alone, so it works before setup. When several
+sandboxes carry the name, it prints their ids and connects to none. Connections were
+tested from OpenSSH 8.4 on; 8.1 is too old.
+
+A git link in someone else's repository can choose the host and the login name, and `ssh`
+runs our command in the person's shell. So the configuration applies only to the login
+name `sandbox`, the only one a sandbox accepts, and to hosts without a single quote, and
+the command holds no login name. One case stays open: in tcsh, with an OpenSSH before 9.6
+that lacks the backported check, a line break in the host can still run a command.
+
+Each SSH connection uses a short-lived certificate signed through Cloud KMS for one
+sandbox and a one-use ticket for the gateway. The gateway redeems the ticket before
+opening the connection. The service checks the person's current access both when it
+issues the ticket and when the gateway redeems it. A certificate alone cannot open a new
+connection through the gateway.
+
+On the person's computer, `se sandbox ssh-connect` keeps one background `ssh-agent` per
+sandbox host name and loads each ephemeral key for four minutes (`-t 240`). It stops the
+agent at the next connection to the same server after its sandbox is no longer listed.
+When the socket path in the configuration folder exceeds the OS Unix socket limit, the
+socket lives in a per-user `se-ssh-*` folder under `XDG_RUNTIME_DIR` or `/tmp`. An agent
+whose process number was never recorded may stay running without keys rather than being
+searched for by process list. If two logins share one `ssh` folder at the same moment,
+one setup may fail and the next try succeeds.
+
 ### Sidebar
 
 A server may add sections below the four Evaluations sections in

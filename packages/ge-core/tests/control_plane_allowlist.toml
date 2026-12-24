@@ -612,6 +612,12 @@ uses = 1
 reason = "the ge CLI on a task author's machine: one gate rung's Harbor jobs folder, in the caller's TMPDIR, removed when the rung returns"
 
 [[outside]]
+path = "cli/src/ge_cli/_sandbox_ssh.py"
+names = ["/tmp"]
+uses = 1
+reason = "the se CLI on a person's computer: a socket path on macOS holds at most 104 bytes, so a long config folder needs a short one; owner and mode are checked"
+
+[[outside]]
 path = "cli/src/ge_cli/main.py"
 names = ["tempfile"]
 uses = 1

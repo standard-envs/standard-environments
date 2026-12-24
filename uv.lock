@@ -4976,6 +4976,7 @@ dependencies = [
     { name = "httpx" },
     { name = "standardenvs-core" },
     { name = "typer" },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -4988,6 +4989,7 @@ requires-dist = [
     { name = "httpx", specifier = "==0.28.1" },
     { name = "standardenvs-core", editable = "packages/ge-cli-core" },
     { name = "typer", specifier = "==0.27.1" },
+    { name = "websockets", specifier = "==15.0.1" },
 ]
 
 [package.metadata.requires-dev]

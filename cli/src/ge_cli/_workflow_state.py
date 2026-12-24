@@ -850,13 +850,17 @@ def write_state(path: Path, state: dict[str, Any]) -> None:
     replace_file(path, json.dumps(state))
 
 
-def replace_file(path: Path, content: str, *, mode: int = 0o600) -> None:
-    """Replace a file whole, through a temporary name nothing else can have."""
+def replace_file(path: Path, content: str | bytes, *, mode: int = 0o600) -> None:
+    """Replace a file whole, through a temporary name nothing else can have.
+    Bytes are written as given and synced to disk first."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".state-")
     try:
-        with os.fdopen(fd, "w") as handle:
+        with os.fdopen(fd, "wb" if isinstance(content, bytes) else "w") as handle:
             handle.write(content)
+            if isinstance(content, bytes):
+                handle.flush()
+                os.fsync(handle.fileno())
         os.chmod(temporary, mode)
         os.replace(temporary, path)
     finally:

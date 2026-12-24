@@ -20,6 +20,7 @@ keywords = ["harbor", "evaluation", "tasks", "cli"]
 dependencies = [
     "typer==0.27.1",
     "httpx==0.28.1",
+    "websockets==15.0.1",
     # Shared CLI and platform contracts keep local and hosted validation aligned.
     "standardenvs-core==0.2.2",
 ]

@@ -1,0 +1,84 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1176a-sandbox-ssh"
+  at: "2026-12-23T20:39:42.814099Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for replace_file, write_state, _workflow_state, atomic and state file; read the passages on the URL and header helpers and on tracing histories being replaced atomically. Nothing else was read."
+  details: "replace_file also takes bytes, synced to disk, for se sandbox setup ssh; text callers write as before."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1176a-sandbox-ssh"
+  at: "2026-12-23T20:39:45.158171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for replace_file, write_state, _workflow_state, atomic and state file: no hit. The body was not read."
+  details: "replace_file also takes bytes, synced to disk; text callers write as before."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1176a-sandbox-ssh"
+  at: "2026-12-23T20:39:47.332377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for _sandbox.py and se sandbox; read the se sandbox check paragraph. The rest was not read."
+  details: "_sandbox.py gains se sandbox ssh and setup ssh; se sandbox check is unchanged."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "agent9/sta-1176a-sandbox-ssh"
+  at: "2026-12-24T02:37:03.013322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for websockets, standardenvs, and ssh-connect; zero websockets or ssh-connect hits, and uv.lock only adds existing websockets==15.0.1 to standardenvs without changing any package version. Bodies were not read in full."
+  details: "uv.lock adds already-locked websockets==15.0.1 to standardenvs for se sandbox ssh-connect."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "agent9/sta-1176a-sandbox-ssh"
+  at: "2026-12-24T02:37:03.013322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for websockets, standardenvs, and ssh-connect; zero websockets or ssh-connect hits, and uv.lock only adds existing websockets==15.0.1 to standardenvs without changing any package version. Bodies were not read in full."
+  details: "uv.lock adds already-locked websockets==15.0.1 to standardenvs for se sandbox ssh-connect."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "agent9/sta-1176a-sandbox-ssh"
+  at: "2026-12-24T02:37:03.013322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for websockets, standardenvs, and ssh-connect; zero websockets or ssh-connect hits, and uv.lock only adds existing websockets==15.0.1 to standardenvs without changing any package version. Bodies were not read in full."
+  details: "uv.lock adds already-locked websockets==15.0.1 to standardenvs for se sandbox ssh-connect."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "agent9/sta-1176a-sandbox-ssh"
+  at: "2026-12-24T02:37:03.013322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for websockets, standardenvs, and ssh-connect; zero websockets or ssh-connect hits, and uv.lock only adds existing websockets==15.0.1 to standardenvs without changing any package version. Bodies were not read in full."
+  details: "uv.lock adds already-locked websockets==15.0.1 to standardenvs for se sandbox ssh-connect."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "agent9/sta-1176a-sandbox-ssh"
+  at: "2026-12-24T02:37:03.013322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for websockets, standardenvs, and ssh-connect; zero websockets or ssh-connect hits, and uv.lock only adds existing websockets==15.0.1 to standardenvs without changing any package version. Bodies were not read in full."
+  details: "uv.lock adds already-locked websockets==15.0.1 to standardenvs for se sandbox ssh-connect."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "agent9/sta-1176a-sandbox-ssh"
+  at: "2026-12-24T02:37:03.013322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for websockets, standardenvs, and ssh-connect; zero websockets or ssh-connect hits, and uv.lock only adds existing websockets==15.0.1 to standardenvs without changing any package version. Bodies were not read in full."
+  details: "uv.lock adds already-locked websockets==15.0.1 to standardenvs for se sandbox ssh-connect."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "agent9/sta-1176a-sandbox-ssh"
+  at: "2026-12-24T02:37:03.013322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for websockets, standardenvs, and ssh-connect; zero websockets or ssh-connect hits, and uv.lock only adds existing websockets==15.0.1 to standardenvs without changing any package version. Bodies were not read in full."
+  details: "uv.lock adds already-locked websockets==15.0.1 to standardenvs for se sandbox ssh-connect."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "agent9/sta-1176a-sandbox-ssh"
+  at: "2026-12-24T02:37:03.013322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for websockets, standardenvs, and ssh-connect; zero websockets or ssh-connect hits, and uv.lock only adds existing websockets==15.0.1 to standardenvs without changing any package version. Bodies were not read in full."
+  details: "uv.lock adds already-locked websockets==15.0.1 to standardenvs for se sandbox ssh-connect."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "agent9/sta-1176a-sandbox-ssh"
+  at: "2026-12-24T02:37:03.013322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for websockets, standardenvs, and ssh-connect; zero websockets or ssh-connect hits, and uv.lock only adds existing websockets==15.0.1 to standardenvs without changing any package version. Bodies were not read in full."
+  details: "uv.lock adds already-locked websockets==15.0.1 to standardenvs for se sandbox ssh-connect."
