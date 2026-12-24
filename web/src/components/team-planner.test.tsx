@@ -534,8 +534,8 @@ it("says a member with no level runs at the default effort, in the editor and th
 });
 
 const needsLevel = "vendor/model needs a reasoning effort; pick one of its tiers.";
-/** Seats whose task names no level, so each reads default effort until a line asks it for one. */
-const unlevelled = members.slice(0, 2).map((seat) => ({ ...seat, reasoning: null }));
+/** Seats whose task names no level where its command takes one, so each reads default effort until a line asks it for one. */
+const unlevelled = members.slice(0, 2).map((seat) => ({ ...seat, reasoning: null, reasoning_in_command: true }));
 
 /** `keyed` with a model that lists levels, on a harness that must be told one. */
 function tiered(): AgentRosterEntry {
