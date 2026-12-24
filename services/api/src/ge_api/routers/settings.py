@@ -1197,8 +1197,8 @@ async def create_api_key(
                 "dev_header, which never reads stored keys"
             ),
         )
-    # A workflow's key lasts until revoked, so its traces never stop on a date. Review
-    # (end it when its workflow goes) does not hold: ADR-0079 keeps such a key working.
+    # A workflow's key lasts until it is revoked, by its owner or with its workflow, so
+    # its traces never stop on a date (ADR-0079).
     expires_in_days = None if body.workflow_id is not None else body.expires_in_days
     try:
         row, key = await issue_own_key(

@@ -1159,7 +1159,7 @@ Share workflow dialog, which says what the person will be able to read, reads
 `GET /trace-folders/{id}/shares`, shares by exact email and removes a recipient.
 Download saves the workflow's zip ([below](#downloading-a-workflow-sta-1417)).
 Delete… asks in the row, naming the workflow and saying its runs and saved traces
-will be deleted, stored files are removed later by cleanup and its keys stay active;
+will be deleted, stored files are removed later by cleanup and its keys stop at once;
 the server removes the rows and queues the file sweep, so the wording does not
 promise copies are gone at once. Starting a delete puts away every panel of that
 workflow, its rename form and the setup panel shown after a create included; the

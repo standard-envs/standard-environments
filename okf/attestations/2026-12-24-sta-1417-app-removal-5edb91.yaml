@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T10:53:27.971116Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed sentences on a deleted workflow's keys against revoke_workflow_keys and delete_trace_folder. The rest was not re-read."
+  details: "Deleting a workflow revokes the keys made for it."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T10:53:27.971116Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed sentences on a deleted workflow's keys against revoke_workflow_keys and delete_trace_folder. The rest was not re-read."
+  details: "Deleting a workflow revokes the keys made for it."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T10:53:27.971116Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed sentences on a deleted workflow's keys against revoke_workflow_keys and delete_trace_folder. The rest was not re-read."
+  details: "Deleting a workflow revokes the keys made for it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T10:53:29.577031Z"
+  kind: reread
+  status: pass
+  method: "Searched for every line with delete, deletion or keys and read those lines against the four changed sentences of the two guides. The rest was not re-read."
+  details: "No sentence changes: what the note says of the folder instructions and of the delete confirmation still holds."

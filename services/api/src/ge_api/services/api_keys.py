@@ -342,3 +342,18 @@ async def revoke_own_key(session: AsyncSession, user_id: str, prefix: str) -> bo
     session.add(_event(prefix, user_id, "revoked", "owner"))
     await session.flush()
     return True
+
+
+async def revoke_workflow_keys(session: AsyncSession, workflow_id: UUID) -> None:
+    """Revoke every key made for *workflow_id*; the caller holds the workflow's row, so
+    no new key slips in (`_require_owned_workflow`)."""
+    revoked = await session.execute(
+        sa.update(ApiKey)
+        .where(ApiKey.workflow_id == workflow_id, ApiKey.revoked_at.is_(None))
+        .values(revoked_at=sa.func.now())
+        .returning(ApiKey.prefix, ApiKey.user_id)
+        .execution_options(synchronize_session=False)
+    )
+    session.add_all(
+        [_event(prefix, user_id, "revoked", "owner") for prefix, user_id in revoked]
+    )

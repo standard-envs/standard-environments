@@ -1024,7 +1024,7 @@ def test_tasks_guide_describes_workflow_owner_actions_and_share_api():
         "settings and refinement results if it has them. They cannot change anything.",
         "your own email and an admin's or dev's email are refused",
         "Stored files are removed later by cleanup.",
-        "keys stay active until you revoke them",
+        "keys stop working at once",
         "Shared workflows show no Actions menu",
     ):
         assert words in text, words

@@ -378,7 +378,9 @@ async def test_delete_records_cas_roots_before_the_database_cascade(
         await trace_service.delete_trace_group(session, OWNER, GROUP_ID)
         table, key, row_id = "trace_groups", "group_id", GROUP_ID
 
-    (record, delete) = _writes(session)
+    (record, delete) = [
+        sql for sql in _writes(session) if not sql.startswith("UPDATE api_keys ")
+    ]
     assert record.startswith("INSERT INTO deleted_analysis_trees ")
     for digest in (MANIFEST_DIGEST, NATIVE_DIGEST, ATIF_DIGEST):
         assert record.count(f"'{digest}'") == 1
@@ -391,6 +393,34 @@ async def test_delete_records_cas_roots_before_the_database_cascade(
     )
     assert "FOR UPDATE" in lanes
     session.commit.assert_not_awaited()
+
+
+async def test_deleting_a_workflow_stops_its_keys_first() -> None:
+    """Each live key of the workflow is revoked, with its owner's event, while its row
+    still names the workflow: afterwards it would be a key like any other."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _folder()
+    session.scalars.side_effect = [[], []]
+    session.execute.side_effect = lambda statement: (
+        [("abc123", OWNER.user_id), ("def456", OWNER.user_id)]
+        if statement.is_update
+        else None
+    )
+
+    await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
+
+    (stop, delete) = _writes(session)
+    assert stop == (
+        "UPDATE api_keys SET revoked_at=now() "
+        f"WHERE api_keys.workflow_id = '{FOLDER_ID}' AND api_keys.revoked_at IS NULL "
+        "RETURNING api_keys.prefix, api_keys.user_id"
+    )
+    assert delete.startswith("DELETE FROM trace_folders ")
+    (events,) = session.add_all.call_args.args
+    assert [(e.prefix, e.user_id, e.action, e.actor) for e in events] == [
+        ("abc123", OWNER.user_id, "revoked", "owner"),
+        ("def456", OWNER.user_id, "revoked", "owner"),
+    ]
 
 
 async def test_a_deleted_workflows_database_passwords_leave_the_vault() -> None:

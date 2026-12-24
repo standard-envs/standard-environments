@@ -130,8 +130,9 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    accepts an optional `workflow_id` referencing a `trace_folders.folder_id` owned by the
    caller (verified under `FOR KEY SHARE`; unowned or missing ids return 404). A key maps
    to at most one workflow, set only at creation, while a workflow may have multiple keys.
-   Deleting the workflow clears `api_keys.workflow_id` via `ON DELETE SET NULL` and leaves
-   the key active as an ordinary SE key. Of the live
+   Deleting the workflow revokes its keys in the same transaction, each with its "revoked"
+   event (2026-12-24, STA-1417); until then the key stayed active as an ordinary SE key. Of
+   the live
    write routes (STA-1139), `POST /workflows/{workflow_id}/batches` accepts only a key
    mapped to that workflow (`key_opens_workflow`), and `POST /workflows/{workflow_id}/end`
    also accepts the owner's browser session.
@@ -159,8 +160,8 @@ available for CLI identity lookup. This applies to existing keys as well as new 
 ## Consequences
 
 - A key on a laptop stops working within a year at most, and users make a new one in Settings.
-- A leaked workflow key works until its owner revokes it in Settings, also after its workflow is
-  deleted, when it is an ordinary key with no expiry.
+- A leaked workflow key works until its owner revokes it in Settings or deletes its workflow,
+  which revokes it (decision 8).
 - Local `dev_header` stacks cannot make Settings keys; the dev backend's own keys serve there.
 - A second API process or replica, by workers or by scaling, must first move upload slots to
   shared state, or each process grants its own two slots per user.

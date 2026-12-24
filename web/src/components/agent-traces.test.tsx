@@ -1401,7 +1401,7 @@ it("hides an owned workflow's body, stops its reads and removes its row at once 
   fireEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
   expect(within(row).getByText(/Delete "Refactors"\?/)).toHaveTextContent(
-    'Its runs and saved traces will be deleted. Stored files are removed later by cleanup. Its keys stay active until you revoke them.',
+    'Its runs and saved traces will be deleted. Stored files are removed later by cleanup. Its keys stop working at once.',
   );
   fireEvent.click(within(row).getByRole("button", { name: "Keep" }));
   expect(remove).not.toHaveBeenCalled();

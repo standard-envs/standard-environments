@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     User,
     WorkflowDatabase,
 )
+from ge_api.services.api_keys import revoke_workflow_keys
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.gateway_cleanup import discard_secret
 from ge_api.services.live_changes import notify_trace_folder
@@ -335,6 +336,8 @@ async def delete_trace_folder(
 ) -> None:
     """Retain roots and cascade a locked owner's folder in the caller's transaction."""
     await _owned_folder(session, principal, folder_id)
+    # While the keys' rows still name the workflow, which the cascade empties.
+    await revoke_workflow_keys(session, folder_id)
     groups = list(
         await session.scalars(
             sa.select(TraceGroup)
