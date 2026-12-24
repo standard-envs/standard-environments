@@ -870,7 +870,8 @@ or broad drift: more rows dropped than five or a tenth of the eligible rows,
 whichever is larger, fails closed so the last good catalog keeps serving stale
 instead of a tiny fresh one replacing it. A dropped row is absent from the snapshot,
 so `prepare_run` refuses it as unavailable, and an unpriced route never
-reaches the spend check. `pricing.overrides` is still not read.
+reaches the spend check. `pricing.overrides` is still not read. CheaperInference's list
+drops a bad row alone too, with no share limit (`okf/architectures/platform-gateway.md`).
 
 **The roster response bounds what it embeds per row, independently of the
 adapter (PR 236 review).** `list_agent_roster` (`services/api/src/ge_api/services/agents.py`)

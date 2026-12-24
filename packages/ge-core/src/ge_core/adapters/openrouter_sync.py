@@ -10,6 +10,7 @@ from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVI
 from ge_core.adapters.cheaperinference_sync import (
     SyncResult,
     apply_platform_registrations,
+    retained_aliases,
 )
 from ge_core.adapters.direct_openrouter_gateway import openrouter_catalog_read
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -29,21 +30,6 @@ def _pricing_version(price: ModelPrice) -> str:
     )
     text = "|".join("" if part is None else format(part, "f") for part in parts)
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def _retained_aliases(dropped: tuple[str, ...]) -> set[str]:
-    """Gateway names of dropped ids that still match the reviewed shape."""
-    kept: set[str] = set()
-    for model_id in dropped:
-        try:
-            kept.add(_PROVIDER.model_name(model_id))
-        except ValueError:
-            # Invalid review: "<no id>" fails model_name, so it names no prior
-            # exact row. A model that still arrives with an id stays in the
-            # live set and is upserted. Only an id absent from both the live
-            # set and these named drops is retired.
-            continue
-    return kept
 
 
 def _registration(model: CatalogModel) -> dict[str, object]:
@@ -123,7 +109,7 @@ async def sync_openrouter_catalog(
             proxy,
             _PROVIDER,
             registrations,
-            retain=_retained_aliases(dropped),
+            retain=retained_aliases(_PROVIDER, dropped),
         )
     finally:
         if owned:

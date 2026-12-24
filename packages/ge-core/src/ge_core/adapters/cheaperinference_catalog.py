@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -11,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ge_cli_core.models.model_shapes import is_cheaperinference_model_id
 from ge_core.ports.model_gateway import CatalogModel, ModelPrice, bound_price
+
+logger = logging.getLogger(__name__)
 
 PRICE_MAX_AGE = timedelta(hours=24)
 PRICE_MAX_FUTURE_SKEW = timedelta(minutes=5)
@@ -46,11 +49,13 @@ class _Model(_Tolerant):
 
 
 class _Catalog(_Tolerant):
+    """The envelope only: each row is validated alone, so one bad row costs itself."""
+
     pricing_version: Annotated[str, Field(min_length=1, max_length=200)]
     pricing_checked_at: Annotated[str, Field(min_length=1, max_length=100)]
     # No row ceiling without a measured problem (owner rule, PR 1357): 640 rows and
     # 332 usable when measured.
-    data: list[_Model]
+    data: list[dict[str, object]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +63,8 @@ class CheaperInferenceCatalog:
     pricing_version: str
     pricing_checked_at: str
     models: tuple[CatalogModel, ...]
+    #: Ids of the text rows left out because their schema or price failed.
+    dropped: tuple[str, ...] = ()
 
 
 def cheaperinference_price_is_fresh(
@@ -112,10 +119,54 @@ def _per_token(value: str | None) -> Decimal | None:
         raise ValueError("CheaperInference catalog price is invalid") from None
 
 
+def _catalog_model(
+    row: dict[str, object], observed_at: datetime, *, allow_unpriced: bool
+) -> CatalogModel | None:
+    """One row as a catalog model, or None for one that is not streamed USD chat;
+    raises `ValueError` when its schema or price is unusable."""
+    item = _Model.model_validate(row)
+    if (
+        item.type != "text"
+        or item.endpoint != "/v1/chat/completions"
+        or not item.capabilities.streaming
+        or (item.pricing is not None and item.pricing.currency != "USD")
+    ):
+        return None
+    if item.pricing is None and not allow_unpriced:
+        raise ValueError("CheaperInference catalog price is missing")
+    return CatalogModel(
+        provider_model_id=item.id,
+        harbor_model_name=f"cheaperinference/{item.id}",
+        provider="cheaperinference",
+        display_name=item.id,
+        context_length=item.context_length,
+        input_modalities=("text",),
+        output_modalities=("text",),
+        # No per-request rate is published, so request_usd stays unset.
+        price=ModelPrice(
+            input_usd_per_token=_per_token(item.pricing.input_per_million)
+            or Decimal(0),
+            output_usd_per_token=_per_token(item.pricing.output_per_million)
+            or Decimal(0),
+            input_cache_read_usd_per_token=_per_token(
+                item.pricing.cache_read_input_per_million
+            ),
+            input_cache_write_usd_per_token=_per_token(
+                item.pricing.cache_write_input_per_million
+            ),
+            observed_at=observed_at,
+        )
+        if item.pricing
+        else None,
+        vendor=item.provider,
+    )
+
+
 def normalize_cheaperinference_catalog(
     payload: object, *, secret: str, allow_unpriced: bool = False
 ) -> CheaperInferenceCatalog:
-    """Turn a catalog body into models and keep each row's vendor."""
+    """Turn a catalog body into models and keep each row's vendor. A text row whose
+    schema or price fails is dropped alone, as OpenRouter's is."""
     if contains_secret(payload, secret):
         raise ValueError("CheaperInference catalog reflected a credential")
     try:
@@ -128,53 +179,40 @@ def normalize_cheaperinference_catalog(
     except (ValueError, TypeError):
         raise ValueError("CheaperInference catalog is invalid") from None
     seen: set[str] = set()
+    dropped: list[str] = []
     models: list[CatalogModel] = []
-    for item in document.data:
-        if item.id in seen:
-            raise ValueError("CheaperInference catalog contains duplicate models")
-        seen.add(item.id)
-        if (
-            item.type != "text"
-            or item.endpoint != "/v1/chat/completions"
-            or not item.capabilities.streaming
-            or (item.pricing is not None and item.pricing.currency != "USD")
-            or not is_cheaperinference_model_id(item.id)
-        ):
+    for row in document.data:
+        if row.get("type", "text") != "text":
             continue
-        if item.pricing is None and not allow_unpriced:
-            raise ValueError("CheaperInference catalog is invalid")
-        models.append(
-            CatalogModel(
-                provider_model_id=item.id,
-                harbor_model_name=f"cheaperinference/{item.id}",
-                provider="cheaperinference",
-                display_name=item.id,
-                context_length=item.context_length,
-                input_modalities=("text",),
-                output_modalities=("text",),
-                # No per-request rate is published, so request_usd stays unset.
-                price=ModelPrice(
-                    input_usd_per_token=_per_token(item.pricing.input_per_million)
-                    or Decimal(0),
-                    output_usd_per_token=_per_token(item.pricing.output_per_million)
-                    or Decimal(0),
-                    input_cache_read_usd_per_token=_per_token(
-                        item.pricing.cache_read_input_per_million
-                    ),
-                    input_cache_write_usd_per_token=_per_token(
-                        item.pricing.cache_write_input_per_million
-                    ),
-                    observed_at=observed_at,
-                )
-                if item.pricing
-                else None,
-                vendor=item.provider,
-            )
-        )
+        model_id = row.get("id")
+        if not isinstance(model_id, str):
+            dropped.append("<no id>")
+            continue
+        if not is_cheaperinference_model_id(model_id):
+            continue
+        if model_id in seen:
+            raise ValueError("CheaperInference catalog contains duplicate models")
+        seen.add(model_id)
+        try:
+            model = _catalog_model(row, observed_at, allow_unpriced=allow_unpriced)
+        except ValueError:
+            dropped.append(model_id)
+            continue
+        if model is not None:
+            models.append(model)
     if not models:
         raise ValueError("CheaperInference catalog has no usable models")
+    if dropped:
+        logger.warning(
+            "CheaperInference catalog dropped %d of %d text rows it could not read "
+            "or price: %s",
+            len(dropped),
+            len(seen) + dropped.count("<no id>"),
+            ", ".join(sorted(dropped)[:10]),
+        )
     return CheaperInferenceCatalog(
         pricing_version=document.pricing_version,
         pricing_checked_at=document.pricing_checked_at,
         models=tuple(models),
+        dropped=tuple(dropped),
     )

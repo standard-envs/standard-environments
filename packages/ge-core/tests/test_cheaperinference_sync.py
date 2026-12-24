@@ -370,6 +370,132 @@ async def test_sync_registers_every_usable_model_of_a_live_sized_catalog() -> No
     assert [request.url.path for request in writes] == ["/model/new"] * 332
 
 
+def _bad_row(**fields: object) -> dict:
+    """The page's row `bad`, with these fields in place of the good ones."""
+    return {**_catalog_page(["bad"])["data"][0], **fields}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _bad_row(context_length=200_000.0),
+        _bad_row(capabilities=None),
+        _bad_row(pricing=None),
+        _bad_row(pricing={"currency": "USD", "input_per_million": "0.1"}),
+        _bad_row(
+            pricing={
+                "currency": "USD",
+                "input_per_million": 0.1,
+                "output_per_million": "0.4",
+            }
+        ),
+        _bad_row(
+            pricing={
+                "currency": "USD",
+                "input_per_million": "0.1",
+                "output_per_million": "-1",
+            }
+        ),
+    ],
+    ids=["context", "capabilities", "unpriced", "half a price", "number", "negative"],
+)
+def test_a_row_the_reader_refuses_costs_only_itself(
+    bad: dict, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Its neighbours are listed, and one warning names it."""
+    page = _catalog_page(["first", "last"])
+    page["data"].insert(1, bad)
+
+    catalog = normalize_cheaperinference_catalog(page, secret="ci-secret")
+
+    assert [model.provider_model_id for model in catalog.models] == ["first", "last"]
+    assert catalog.dropped == ("bad",)
+    assert [record.message for record in caplog.records] == [
+        "CheaperInference catalog dropped 1 of 3 text rows it could not read or "
+        "price: bad"
+    ]
+
+
+def test_another_kind_of_row_is_never_read() -> None:
+    """An image row with no text fields, or with a text model's id, costs nothing."""
+    page = _catalog_page(["shared"])
+    page["data"] += [
+        {"id": "picture", "type": "image"},
+        {"id": "shared", "type": "image"},
+    ]
+
+    catalog = normalize_cheaperinference_catalog(page, secret="ci-secret")
+
+    assert [model.provider_model_id for model in catalog.models] == ["shared"]
+    assert catalog.dropped == ()
+
+
+@pytest.mark.parametrize(
+    "rows, message",
+    [
+        (
+            [*_catalog_page(["twice", "other"])["data"], _bad_row(id="twice")],
+            "contains duplicate models",
+        ),
+        ([_bad_row(pricing=None)], "has no usable models"),
+        (["not a row"], "catalog is invalid"),
+    ],
+    ids=["duplicate", "nothing left", "not an object"],
+)
+def test_a_body_that_cannot_be_trusted_is_still_refused(
+    rows: list[object], message: str
+) -> None:
+    """Dropping rows does not soften what refuses the whole list."""
+    page = {**_catalog_page([]), "data": rows}
+    with pytest.raises(ValueError, match=message):
+        normalize_cheaperinference_catalog(page, secret="ci-secret")
+
+
+async def test_the_sync_keeps_the_row_of_a_model_it_could_not_read() -> None:
+    """A model still in the list is not deleted for one bad row; one that left is."""
+    page = _catalog_page(["good"])
+    page["data"] += [_bad_row(pricing=None), {"type": "text"}]
+    writes: list[tuple[str, str]] = []
+
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        """Hold a row for the unreadable model and one that left; note each write."""
+        if request.url.path == "/model/info":
+            names = ["cheaperinference/bad", "cheaperinference/left"]
+            rows = [
+                {
+                    "model_name": name,
+                    "model_info": {
+                        "id": name,
+                        "ge_platform_provider": "cheaperinference",
+                    },
+                }
+                for name in names
+            ]
+            return httpx.Response(200, json={"data": rows})
+        body = json.loads(request.read())
+        writes.append((request.url.path, body.get("model_name") or body.get("id")))
+        return httpx.Response(200, json={"ok": True})
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=page))
+        ) as provider,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
+        )
+        result = await sync_cheaperinference_catalog(
+            proxy=proxy, api_key="ci-secret", http=provider
+        )
+
+    assert writes == [
+        ("/model/new", "cheaperinference/good"),
+        ("/model/delete", "cheaperinference/left"),
+    ]
+    assert (result.upserted, result.retired) == (1, 1)
+
+
 async def test_sync_rejects_an_empty_usable_catalog_before_gateway_writes() -> None:
     requests: list[httpx.Request] = []
 

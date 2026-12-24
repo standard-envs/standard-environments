@@ -19,3 +19,31 @@
   status: unknown
   method: "Dependency-only: Read lines 98-120 and 262-270 and searched the body for the gateway job, SERVICES and catalog sync; it says when the job runs, not which services or jobs it updates. The rest was not read."
   details: "deploy.yml's gateway job also updates the two catalog sync jobs; no text change."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T07:27:10.279475Z"
+  kind: reread
+  status: pass
+  method: "Read the CheaperInference sync paragraph against cheaperinference_catalog.py, cheaperinference_sync.py, openrouter_sync.py and litellm_proxy.platform_models at this branch's head. The rest of the note was not re-read."
+  details: "Since 2026-12-24 a CheaperInference text row whose schema or price fails is dropped alone, in the sync and in a saved key's list; the sync keeps its gateway row."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T07:27:13.002199Z"
+  kind: reread
+  status: pass
+  method: "Read the bad-row paragraph against _normalize in direct_openrouter_gateway.py and normalize_cheaperinference_catalog. The rest of the note was not re-read."
+  details: "One sentence: CheaperInference's list drops a bad row alone too, with no share limit."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T07:27:15.674215Z"
+  kind: reread
+  status: pass
+  method: "Read the body (lines 39-109) against cheaperinference_catalog.py: its prices still pass bound_price, and nothing in the body says how a list treats an unreadable row."
+  details: "CheaperInference's list drops an unreadable row alone; no text change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T07:27:18.376412Z"
+  kind: reread
+  status: pass
+  method: "Read the Credentials guide sentences against settings-credentials.json, and the skipped entries in every listing of provider_http_catalogs.py, _normalize in direct_openrouter_gateway.py and cheaperinference_catalog.py. The rest of the note was not re-read."
+  details: "The model-lists paragraph says a model whose entry cannot be read is left out while the rest still show."

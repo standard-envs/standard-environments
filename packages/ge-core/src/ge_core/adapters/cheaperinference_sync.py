@@ -83,6 +83,23 @@ def _registration(model, catalog: CheaperInferenceCatalog) -> dict[str, object]:
     }
 
 
+def retained_aliases(
+    provider: PlatformGatewayProvider, dropped: tuple[str, ...]
+) -> set[str]:
+    """Gateway names of dropped ids that still match the reviewed shape."""
+    kept: set[str] = set()
+    for model_id in dropped:
+        try:
+            kept.add(provider.model_name(model_id))
+        except ValueError:
+            # Invalid review: "<no id>" fails model_name, so it names no prior
+            # exact row. A model that still arrives with an id stays in the
+            # live set and is upserted. Only an id absent from both the live
+            # set and these named drops is retired.
+            continue
+    return kept
+
+
 async def apply_platform_registrations(
     proxy: LiteLlmProxyClient,
     provider: PlatformGatewayProvider,
@@ -120,7 +137,8 @@ async def sync_cheaperinference_catalog(
     api_key: str,
     http: httpx.AsyncClient | None = None,
 ) -> SyncResult:
-    """Upsert the current catalog and remove only this provider's stale rows."""
+    """Upsert the current catalog and remove only this provider's stale rows.
+    A dropped id is kept, so an unreadable row does not delete its model."""
     owned = http is None
     client = http or httpx.AsyncClient(timeout=10.0)
     try:
@@ -140,7 +158,12 @@ async def sync_cheaperinference_catalog(
         except RecursionError:
             raise ValueError("CheaperInference catalog is invalid") from None
         registrations = [_registration(model, catalog) for model in catalog.models]
-        return await apply_platform_registrations(proxy, _PROVIDER, registrations)
+        return await apply_platform_registrations(
+            proxy,
+            _PROVIDER,
+            registrations,
+            retain=retained_aliases(_PROVIDER, catalog.dropped),
+        )
     except httpx.HTTPError:
         raise ValueError("CheaperInference catalog is unavailable") from None
     finally:
