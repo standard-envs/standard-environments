@@ -1,5 +1,5 @@
 """Admit a gateway plan Deploy may apply: new versions of the files the services mount,
-state-only changes to any secret version, and in-place updates of the services."""
+state-only changes to secret versions, and in-place updates of the services and jobs."""
 
 from __future__ import annotations
 
@@ -139,13 +139,13 @@ def main(argv: list[str] | None = None) -> int:
     """Read `terraform show -json <plan>` on stdin and print apply=true|false."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--service", action="append", required=True, help="a service's address"
+        "--service", action="append", required=True, help="a service or job's address"
     )
     args = parser.parse_args(argv)
     changing, refused = judge(json.load(sys.stdin), args.service)
     if refused:
         print(
-            "gateway: the plan changes more than the services' files and revisions; "
+            "gateway: the plan changes more than the services, jobs and mounted files; "
             "apply it by hand (okf/runbooks/platform-gateway-cloud-run.md section 1): "
             + ", ".join(refused),
             file=sys.stderr,

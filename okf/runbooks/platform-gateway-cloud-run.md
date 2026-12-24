@@ -96,9 +96,10 @@ beast's own gcloud login and reads both provider keys from the state's secret
 versions (`scripts/gateway_provider_keys.sh`), masked in the run's log. The keys still
 reach beast: they sit in the plan and drift steps' environment, and Terraform writes them
 in cleartext into the saved plan file under `$RUNNER_TEMP`, which the job deletes when it
-ends. It plans only the two services in the job's `SERVICES`,
-`google_cloud_run_v2_service.gateway` and `google_cloud_run_v2_service.runtime_proxy`
-(the runtime facade, since 2026-12-01), and what they depend on. It runs
+ends. It plans only the services and jobs in the job's `SERVICES`,
+`google_cloud_run_v2_service.gateway`, `google_cloud_run_v2_service.runtime_proxy`
+(the runtime facade, since 2026-12-01) and the jobs `google_cloud_run_v2_job.catalog_sync` and
+`google_cloud_run_v2_job.openrouter_catalog_sync` (since STA-1500), and what they depend on. It runs
 `last-release.sh`, `deploy_decide.py`, `terraform_roots.py` and the guard from the
 workflow's own revision, as the `apply` job does, and plans the merge's own `infra/litellm/`
 files and, when the merge holds it, the worker's `call_record_retention.json`, which
@@ -112,7 +113,7 @@ version whose state holds a policy other than `ABANDON`, or leaves one on such a
 version of a secret either service mounts, a change to any secret version that only
 Terraform's state holds (its `deletion_policy`, with nothing else changed or unknown;
 the env-var secrets' versions are in the plan through the service's `depends_on`),
-or an in-place update of either service. It also admits the direct database URL secret,
+or an in-place update of a service or job in `SERVICES`. It also admits the direct database URL secret,
 its enabled versions, and a secretAccessor grant to the gateway service account. It checks
 their project, secret and account before admitting them. Any
 other change (a provider key, the database, a bucket, a replaced service) fails the
@@ -129,7 +130,7 @@ waiting in `gateway-apply`, nothing retries it: a new release of the newer commi
 (ADR-0028, `okf/runbooks/main-vm.md`). The job holds only
 `contents: read` and `deployments: write` (no OIDC grant, since beast's own gcloud login
 applies), and only its three Deployment steps get the GitHub token. It does not run on a rollback
-dispatch, while `DEPLOY_PAUSED` is set, or when Deploy's `build` job failed (ADR-0028). The catalog-sync jobs, the call-records bucket,
+dispatch, while `DEPLOY_PAUSED` is set, or when Deploy's `build` job failed (ADR-0028). The call-records bucket,
 Pub/Sub and IAM are outside the target. After the targeted apply, and also when the guard
 found nothing to apply, the job plans the whole root again with
 `scripts/terraform_apply_root.sh --check`, as the `terraform` job checks its roots: a
@@ -138,7 +139,7 @@ error, and you apply what it names by hand with the commands above. Until 2026-1
 plan only warned, and `runtime_proxy`'s image pinned by #2479 went unapplied for ten days.
 The check runs only on a run that plans, so a hand-made change to the root that no merge
 under `infra/litellm/` follows is not caught until the next one.
-An in-place service update is admitted whole: an image, env or scaling change merged to
+An in-place service or job update is admitted whole: an image, env or scaling change merged to
 `main.tf` rolls out like an image release, its PR being the review.
 
 The callbacks secret holds
@@ -210,7 +211,9 @@ gcloud scheduler jobs describe "$JOB" --location us-east1 \
 
 Successful execution logs contain a JSON result with the current provider model
 count, never either credential. Re-running is idempotent. The sync retires only
-stale rows carrying the CheaperInference provider tag; it does not touch
+stale rows carrying the CheaperInference provider tag, and keeps the row of a
+model whose entry it could not read; while the list holds an entry with no id it
+retires nothing, and its log names the rows that stay. It does not touch
 OpenRouter or self-hosted registrations. An empty usable provider catalog fails
 before any gateway writes, preserving the last known roster. Alerting on repeated scheduler or job
 failures remains an operational follow-up; use the execution list during the
@@ -225,17 +228,17 @@ The OpenRouter exact-row job uses the same image and service account. Its
 command is `python -m ge_core.adapters.provider_sync_cli` with
 `GE_PROVIDER_SYNC_ID=openrouter`, because the image entrypoint is the
 CheaperInference CLI and does not read that variable. It has no scheduler:
-the CheaperInference job above is the one reconcile, and changing that job's
-command now would stop the live sync until `catalog_sync_image` moves. The
+the CheaperInference job above is the one reconcile. The
 OpenRouter task timeout is 1800 seconds, one unmeasured pass for sequential
 model writes. The container has the master key and not the OpenRouter key:
 the catalog is public, and the CLI skips the key when the provider row is
 `catalog_public`. An empty or invalid catalog fails before any gateway write.
 A few dropped rows are kept and not retired; a row that left the catalog is
-retired. The sync touches only rows tagged `ge_platform_provider=openrouter`
-and leaves the static wildcard rows in `config.yaml`. A code change reaches
-the job only when `catalog_sync_image` moves. Trigger it with the
-`openrouter_catalog_sync_job` output the same way as `catalog_sync_job`.
+retired, unless the catalog holds an entry with no id. The sync touches only
+rows tagged `ge_platform_provider=openrouter` and leaves the static wildcard
+rows in `config.yaml`. A code change reaches the job only when
+`catalog_sync_image` moves. Trigger it with the `openrouter_catalog_sync_job`
+output the same way as `catalog_sync_job`.
 
 A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three apply
 failures met on the first deploy, one met on a version bump, and one recurring

@@ -496,7 +496,8 @@ own (Everyone until saved). Run setup and Plugins say harness availability updat
 and its model-list section explains that a key awaiting its first check stays pending
 if a different key was refused. It distinguishes shared CLI-kind lists from each
 Anthropic, CheaperInference, DeepSeek, Google, Gradiated, OpenAI and OpenRouter API key's stored
-provider list, which page reads do not fetch live. It explains that OpenRouter's
+provider list, which page reads do not fetch live. Since STA-1500 (2026-12-24) it says a model whose
+entry in the provider's list cannot be read is left out while the rest still show. It explains that OpenRouter's
 account list is separate from the public list, refreshes on service startup,
 and launch checks the actual current price. Its catalog refresh description says the public list serves all pickers,
 while each gateway list serves pickers using that gateway. Its `settings-credentials-expiry-stops-conversations` paragraph says a

@@ -333,6 +333,51 @@ def test_the_runtime_proxys_new_image_is_applied_with_the_gateway(
     assert code == 1 and f"{PROXY} is not in the plan" in err
 
 
+def test_deploy_updates_every_cloud_run_resource_of_the_gateway_root() -> None:
+    """STA-1500: a new image merged for a job Deploy does not name never reaches it, and
+    the drift check then fails the release."""
+    root = ROOT / "infra" / "litellm" / "gcp"
+    declared = {
+        ".".join(found)
+        for path in root.glob("*.tf")
+        for found in re.findall(
+            r'^resource "(google_cloud_run_v2_(?:service|job))" "(\w+)"',
+            path.read_text(),
+            re.M,
+        )
+    }
+    workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
+    )
+    assert {SERVICE, PROXY} < declared
+    assert set(workflow["jobs"]["gateway"]["env"]["SERVICES"].split()) == declared
+
+
+def test_a_sync_jobs_new_image_is_applied_with_the_gateway(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A job's in-place update is admitted; replacing the job is refused."""
+    address = "google_cloud_run_v2_job.catalog_sync"
+
+    def job(actions: list[str]) -> dict[str, Any]:
+        """The job's change, its containers one template deeper than a service's."""
+        containers = [{"image": "catalog-sync@sha256:44f271fb"}]
+        after = {"template": [{"template": [{"containers": containers}]}]}
+        kind = "google_cloud_run_v2_job"
+        change = {"actions": actions, "after": after}
+        return {"address": address, "type": kind, "change": change}
+
+    named = ("--service", address)
+    assert _run([_service(["no-op"]), job(["update"])], capsys, *named)[:2] == (
+        0,
+        "apply=true",
+    )
+    code, _, err = _run(
+        [_service(["no-op"]), job(["delete", "create"])], capsys, *named
+    )
+    assert code == 1 and address in err
+
+
 def test_deploy_reads_from_state_exactly_the_variables_with_no_value() -> None:
     """The plan needs every variable with no default or tfvars value; Deploy supplies
     them via the gateway job's TF_VAR_* env and the state provider-key script."""

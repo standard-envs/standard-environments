@@ -498,6 +498,11 @@ def _wrong_typed_context_length(payload: dict) -> None:
     payload["data"][0]["context_length"] = "1048576"
 
 
+def _null_row(payload: dict) -> None:
+    """Send null where the first row stood."""
+    payload["data"][0] = None
+
+
 @pytest.mark.parametrize("mutate", [_data_not_a_list, _duplicate_ids])
 async def test_genuinely_malformed_payloads_still_fail_closed(mutate) -> None:
     """A defect of the body itself, not of one row, still refuses the catalog."""
@@ -511,7 +516,8 @@ async def test_genuinely_malformed_payloads_still_fail_closed(mutate) -> None:
 
 
 @pytest.mark.parametrize(
-    "mutate", [_drop_prompt, _non_numeric_price, _wrong_typed_context_length]
+    "mutate",
+    [_drop_prompt, _non_numeric_price, _wrong_typed_context_length, _null_row],
 )
 async def test_a_malformed_row_is_dropped_alone(mutate) -> None:
     """KTD2: a row that fails its own schema costs that row, never the catalog."""

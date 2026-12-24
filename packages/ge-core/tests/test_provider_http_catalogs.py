@@ -1271,6 +1271,27 @@ def test_cheaperinference_prices_padded_past_the_column_scale_are_bounded() -> N
     )
 
 
+async def test_one_unreadable_cheaperinference_row_leaves_the_key_its_list() -> None:
+    """A saved key keeps its other models, one with no price included, where one bad
+    row used to end the whole list as `invalid_response`."""
+    document = json.loads(_cheaperinference_body(["good", "unpriced", "bad"]))
+    document["data"][1]["pricing"] = None
+    document["data"][2]["context_length"] = 200_000.0
+
+    catalog = CheaperInferenceModelsCatalog(
+        MODEL_PROVIDERS["cheaperinference"],
+        _SecretStore(),
+        transport=_client(lambda _: httpx.Response(200, json=document)),
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.CHEAPERINFERENCE),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert result.reason is None
+    assert [model.provider_model_id for model in result.models] == ["good", "unpriced"]
+
+
 async def test_cheaperinference_catalog_rejects_secret_reflection() -> None:
     secret = "ci-private-reflected-key"
 

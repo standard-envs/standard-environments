@@ -18,7 +18,7 @@ job = "terraform"
 path = "infra/refinement"
 job = "terraform"
 
-# The gateway job's one root: a targeted apply of the services and the files they mount,
+# The gateway job's one root: a targeted apply of its services, jobs and the files they mount,
 # run only once terraform_roots.py check-plan and gateway_plan_guard.py pass its plan.
 [[roots]]
 path = "infra/litellm/gcp"

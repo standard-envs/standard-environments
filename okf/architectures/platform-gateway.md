@@ -406,14 +406,34 @@ a quote too wide for the decimal context is refused as invalid.
 `sync_cheaperinference_catalog` (`ge_core/adapters/cheaperinference_sync.py`, run
 through the `infra/litellm/sync_cheaperinference.py` shim) validates the provider
 catalog, upserts text chat models, and retires only stale rows tagged
-`ge_platform_provider=cheaperinference`. CheaperInference's sync and listing no
+`ge_platform_provider=cheaperinference`. Since 2026-12-24 a row is skipped only when its id is one no
+gateway row can hold, or when it says it is another kind of model: another `type`, another
+`endpoint` or `streaming: false`. A missing, blank or mistyped field says nothing. Any other row
+whose schema or price fails, a currency other than USD included, is dropped alone, in the sync and
+in a saved key's list, and one warning names it; before, one such row refused the whole list. The
+sync keeps a dropped model's gateway row, whose price then expires 24 hours after its last check.
+A row that names no model (it is not an object, or its `id` is missing, blank or not text) could
+stand for any of them, so while a list holds one the sync still adds and updates rows but retires
+none, and a warning names the rows it would have retired. That rule is in
+`apply_platform_registrations`, so the OpenRouter and static-priced (DeepSeek) syncs follow it too.
+A model whose id the gateway cannot name, such as one with capitals, is listed for a saved key and
+left out of the sync; before, it failed the whole pass. A row with no price is dropped in the sync
+and listed without one for a saved key. Two readable rows with one id, a bad pricing stamp or a list
+with no usable model still refuse the whole body. CheaperInference's sync and listing no
 longer refuse a catalog for its size: the 2 MiB, 200-model and 8192-row limits went
 on 2026-10-31. No provider catalog list has a model-count or page-count bound. The job has no success after 2026-09-22. Its logs, kept 30 days, show
 the pinned image failing on prices past 18 fractional digits until 2026-10-24, because
 that image predates `bound_price` (0977a72d8), then on the 2 MiB cap. A parser fix
 reaches this job only when `catalog_sync_image` moves. Both sync CLIs allow each gateway call
 120 seconds (`SYNC_GATEWAY_TIMEOUT_SECONDS`), since a pass on 2026-11-23 failed on an unreachable
-gateway while an instance was starting. The API reads those tagged rows for
+gateway while an instance was starting. LiteLLM 1.109.0 (live since 2026-12-01) drops token prices written
+to `model_info` and serves and bills from `litellm_params`, so `upsert_platform_model`, which every
+platform sync shares, writes the four token prices (input, output, cache read, cache write) to both and
+checks them in the reply's `litellm_params`; the pricing stamps and the per-request fee stay in
+`model_info`, where the reply is checked for them (STA-1500). Before that, a synced row lost its price and
+was recreated on every pass: a model LiteLLM's own list prices showed that list's price, and any other was
+refused as `invalid_response`. When the catalog quotes no cache read price for a model on LiteLLM's own list,
+the row still serves that list's cache price, and cached tokens are billed at it. The API reads those tagged rows for
 the gateway-proven roster; a provider-qualified model remains unambiguous at
 job admission and is forwarded through the same per-job virtual key. A catalog
 with no usable models fails before gateway writes so a transient empty response
@@ -1045,7 +1065,8 @@ Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a 
 into the deployment's `litellm_params`. LiteLLM treats them as defaults: a value
 is sent when the request carries none, and a value in the request wins. `top_k`
 passes `drop_params` on the OpenAI route and is lost on the Anthropic route.
-`/model/update` replaces `litellm_params`, so a removed value is cleared. The
+`/model/update` replaces `litellm_params`, so a removed value is cleared, except in a field
+LiteLLM 1.109.0 declares, such as a token price, which keeps its stored value. The
 measurements and the rules built on them are in
 [Sampling per model](self-hosted-model-relay.md#sampling-per-model-2026-10-04).
 
@@ -1313,11 +1334,11 @@ system-only points for `google/*`. A model with no write price and no
 exact row per priced public-catalog model and retires only rows tagged
 `openrouter` that left the catalog. A parse that drops a few rows still
 upserts the priced ones and keeps those ids, so a variable-priced row such
-as `typesafe/jev-router` is not retired and does not block the refresh. A
-bad body, a duplicate id, or a drop past the existing floor still refuses
-the run before any write. An update that still carries a cache rate the
-payload dropped is not applied, so the row rotates. That check is shared
-with CheaperInference. The roster does not probe that provider, and
+as `typesafe/jev-router` is not retired and does not block the refresh. While
+one of those rows names no model, nothing is retired. A bad body, a duplicate
+id, or a drop past the existing floor still refuses the run before any write.
+An update that still carries a cache rate the payload dropped is not applied,
+so the row rotates. Every platform sync shares that check. The roster does not probe that provider, and
 OpenRouter is not a platform-billed judge, so those rows do not change the
 agent or judge pickers. The OpenRouter Cloud Run job has no scheduler. The
 only scheduled reconcile stays the CheaperInference job, because the pinned
@@ -1878,8 +1899,8 @@ secret that the service mounts at `/callbacks`, and the service template names e
 Terraform apply of `infra/litellm/gcp` moves the gateway to a newer file. Until 2026-11-30 no workflow
 applied that root. The callbacks secret kept its 2026-11-11 versions while #2396 added the SE-key,
 trace, timing, cache and error-code metadata, so 22,115 rows (2026-11-11 to 2026-11-28) were indexed
-with those columns empty. Deploy's `gateway` job now plans the gateway and the runtime facade
-(`runtime_proxy`, since 2026-12-01) with the versions they mount whenever a merge changes
+with those columns empty. Deploy's `gateway` job now plans the gateway, the runtime facade
+(`runtime_proxy`, since 2026-12-01) and the two catalog sync jobs (since STA-1500) with the versions they mount whenever a merge changes
 `infra/litellm/`, and applies the plan only when `scripts/terraform_roots.py check-plan` finds no
 secret version it destroys or leaves on a policy other than `ABANDON`, and `scripts/gateway_plan_guard.py` finds nothing
 else in it ([the gateway runbook](../runbooks/platform-gateway-cloud-run.md) section 1). A fresh plan of

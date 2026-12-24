@@ -13,6 +13,7 @@ from ge_cli_core.models.platform_gateway_providers import (
     PLATFORM_GATEWAY_PROVIDERS,
     PlatformGatewayProvider,
 )
+from ge_core.adapters.cheaperinference_catalog import UNNAMED_ROW, row_model_id
 from ge_core.adapters.cheaperinference_sync import (
     SyncResult,
     apply_platform_registrations,
@@ -76,7 +77,8 @@ def _static_registration(
 
 async def _fetch_openai_shaped_catalog(
     *, gateway: PlatformGatewayProvider, api_key: str, http: httpx.AsyncClient
-) -> list[str]:
+) -> tuple[list[str], tuple[str, ...]]:
+    """The listed ids, and `UNNAMED_ROW` for each row that gives none."""
     # No byte cap without a measured problem (owner rule, PR 1357): `gateway` is a
     # registry row, so this reads a vendor host no user can point elsewhere.
     response = await http.get(
@@ -89,9 +91,12 @@ async def _fetch_openai_shaped_catalog(
     except (ValueError, UnicodeDecodeError, RecursionError):
         raise ValueError(f"{gateway.id} catalog is invalid") from None
     try:
-        return openai_shaped_model_ids(payload)
+        model_ids = openai_shaped_model_ids(payload)
     except Exception:
         raise ValueError(f"{gateway.id} catalog is invalid") from None
+    assert isinstance(payload, dict)
+    unnamed = [UNNAMED_ROW for row in payload["data"] if row_model_id(row) is None]
+    return model_ids, tuple(unnamed)
 
 
 async def _sync_static_priced_catalog(
@@ -109,7 +114,7 @@ async def _sync_static_priced_catalog(
     client = http or httpx.AsyncClient(timeout=10.0)
     try:
         try:
-            model_ids = await _fetch_openai_shaped_catalog(
+            model_ids, unnamed = await _fetch_openai_shaped_catalog(
                 gateway=gateway, api_key=api_key, http=client
             )
         except httpx.HTTPError:
@@ -125,7 +130,9 @@ async def _sync_static_priced_catalog(
             # Fail closed like the CheaperInference sync: a transient empty or
             # unpriced listing must not retire the working roster.
             raise ValueError(f"{provider.label} catalog lists no priced model")
-        return await apply_platform_registrations(proxy, gateway, registrations)
+        return await apply_platform_registrations(
+            proxy, gateway, registrations, dropped=unnamed
+        )
     finally:
         if owned:
             await client.aclose()

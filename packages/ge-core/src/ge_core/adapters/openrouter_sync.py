@@ -31,21 +31,6 @@ def _pricing_version(price: ModelPrice) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _retained_aliases(dropped: tuple[str, ...]) -> set[str]:
-    """Gateway names of dropped ids that still match the reviewed shape."""
-    kept: set[str] = set()
-    for model_id in dropped:
-        try:
-            kept.add(_PROVIDER.model_name(model_id))
-        except ValueError:
-            # Invalid review: "<no id>" fails model_name, so it names no prior
-            # exact row. A model that still arrives with an id stays in the
-            # live set and is upserted. Only an id absent from both the live
-            # set and these named drops is retired.
-            continue
-    return kept
-
-
 def _registration(model: CatalogModel) -> dict[str, object]:
     """One exact OpenRouter row, marked only where the shared rule says."""
     assert model.price is not None
@@ -61,10 +46,8 @@ def _registration(model: CatalogModel) -> dict[str, object]:
         "pricing_checked_at": price.observed_at.isoformat(),
         "input_cost_per_token": float(price.input_usd_per_token),
         "output_cost_per_token": float(price.output_usd_per_token),
-        # Invalid review: LiteLLM 1.100.4 keeps these cache rates. ModelInfo
-        # includes them, and Router._deployment_model_cost_payload copies that
-        # model_info into the cost map. A deployment built from this row still
-        # carries both cache rates; litellm_params is not required for them.
+        # Review finding answered (LiteLLM 1.109.0 drops these cache rates here):
+        # `upsert_platform_model` also writes every token price to litellm_params.
         "cache_read_input_token_cost": (
             float(price.input_cache_read_usd_per_token)
             if price.input_cache_read_usd_per_token is not None
@@ -105,7 +88,7 @@ async def sync_openrouter_catalog(
     http: httpx.AsyncClient | None = None,
 ) -> SyncResult:
     """Register one exact row per priced model and retire rows that left.
-    A dropped id is kept, so a short parse does not delete that row."""
+    A row it could not read, with an id or without, deletes no model."""
     owned = http is None
     client = http or httpx.AsyncClient(timeout=10.0)
     try:
@@ -122,10 +105,7 @@ async def sync_openrouter_catalog(
             raise ValueError("OpenRouter catalog lists no priced model")
         registrations = [_registration(model) for model in models]
         return await apply_platform_registrations(
-            proxy,
-            _PROVIDER,
-            registrations,
-            retain=_retained_aliases(dropped),
+            proxy, _PROVIDER, registrations, dropped=dropped
         )
     finally:
         if owned:

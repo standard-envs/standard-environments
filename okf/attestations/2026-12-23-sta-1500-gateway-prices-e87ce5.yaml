@@ -1,0 +1,91 @@
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-23T19:17:17.831581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the gateway job, SERVICES, runtime_proxy, catalog sync, gateway_plan_guard and infra/litellm; neither names what Deploy's gateway job updates. The rest of each body was not read."
+  details: "deploy.yml's gateway job also updates the two catalog sync jobs; no text change."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-23T19:17:17.831581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the gateway job, SERVICES, runtime_proxy, catalog sync, gateway_plan_guard and infra/litellm; neither names what Deploy's gateway job updates. The rest of each body was not read."
+  details: "deploy.yml's gateway job also updates the two catalog sync jobs; no text change."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-23T19:17:21.047628Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 98-120 and 262-270 and searched the body for the gateway job, SERVICES and catalog sync; it says when the job runs, not which services or jobs it updates. The rest was not read."
+  details: "deploy.yml's gateway job also updates the two catalog sync jobs; no text change."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T07:27:10.279475Z"
+  kind: reread
+  status: pass
+  method: "Read the CheaperInference sync paragraph against cheaperinference_catalog.py, cheaperinference_sync.py, openrouter_sync.py and litellm_proxy.platform_models at this branch's head. The rest of the note was not re-read."
+  details: "Since 2026-12-24 a CheaperInference text row whose schema or price fails is dropped alone, in the sync and in a saved key's list; the sync keeps its gateway row."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T07:27:13.002199Z"
+  kind: reread
+  status: pass
+  method: "Read the bad-row paragraph against _normalize in direct_openrouter_gateway.py and normalize_cheaperinference_catalog. The rest of the note was not re-read."
+  details: "One sentence: CheaperInference's list drops a bad row alone too, with no share limit."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T07:27:15.674215Z"
+  kind: reread
+  status: pass
+  method: "Read the body (lines 39-109) against cheaperinference_catalog.py: its prices still pass bound_price, and nothing in the body says how a list treats an unreadable row."
+  details: "CheaperInference's list drops an unreadable row alone; no text change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T07:27:18.376412Z"
+  kind: reread
+  status: pass
+  method: "Read the Credentials guide sentences against settings-credentials.json, and the skipped entries in every listing of provider_http_catalogs.py, _normalize in direct_openrouter_gateway.py and cheaperinference_catalog.py. The rest of the note was not re-read."
+  details: "The model-lists paragraph says a model whose entry cannot be read is left out while the rest still show."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T07:41:05.963641Z"
+  kind: reread
+  status: pass
+  method: "Read lines 197-242 (the two catalog sync jobs) against cheaperinference_sync.py, openrouter_sync.py and catalog_sync_image in variables.tf at this branch's head. The rest of the note was not re-read."
+  details: "The sync keeps the row of a model whose entry it could not read; the line about waiting for the image to move is gone, since this change moves it."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T08:38:59.174579Z"
+  kind: reread
+  status: pass
+  method: "Read the CheaperInference sync paragraph against _is_another_kind, _Model and normalize_cheaperinference_catalog in cheaperinference_catalog.py, retained_aliases and apply_platform_registrations in cheaperinference_sync.py, and the 24-hour check in litellm_proxy.platform_models, in this branch's worktree. The rest of the note was not re-read."
+  details: "A CheaperInference row is skipped only when it says it is another kind of model or the gateway could not name its id; a missing, blank or mistyped type, endpoint or streaming field, or another currency, drops the row and keeps its model."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T08:39:01.996878Z"
+  kind: reread
+  status: pass
+  method: "Read the bad-row paragraph against _normalize in direct_openrouter_gateway.py and normalize_cheaperinference_catalog in this branch's worktree. The rest of the note was not re-read."
+  details: "Still true after the CheaperInference reader's rule for skipping a row changed; no text change."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T09:58:18.698086Z"
+  kind: reread
+  status: pass
+  method: "Read the CheaperInference sync paragraph and the OpenRouter sync sentences against row_model_id, ProviderRow and normalize_cheaperinference_catalog in cheaperinference_catalog.py, apply_platform_registrations and sync_cheaperinference_catalog in cheaperinference_sync.py, _normalize in direct_openrouter_gateway.py, openrouter_sync.py and provider_sync.py, in this branch's worktree. The rest of the note was not re-read."
+  details: "While a provider's list holds a row that names no model, no sync retires a gateway row; a row that is not an object no longer refuses the CheaperInference list; a model whose id the gateway cannot name is left out of the sync."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T09:58:21.385583Z"
+  kind: reread
+  status: pass
+  method: "Read the bad-row paragraph against _ProviderResponse and _normalize in direct_openrouter_gateway.py and ProviderRow in cheaperinference_catalog.py, in this branch's worktree. The rest of the note was not re-read."
+  details: "A row that is not an object is dropped alone in OpenRouter's list; only a data field that is not a list refuses the body."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T09:58:24.086197Z"
+  kind: reread
+  status: pass
+  method: "Read the two catalog sync jobs' paragraphs against apply_platform_registrations and sync_cheaperinference_catalog in cheaperinference_sync.py, and openrouter_sync.py, in this branch's worktree. The rest of the note was not re-read."
+  details: "Neither sync retires a row while the provider's list holds an entry with no id, and the log names the rows that stay."

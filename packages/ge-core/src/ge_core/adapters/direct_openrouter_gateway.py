@@ -22,6 +22,11 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_core.adapters.cheaperinference_catalog import (
+    UNNAMED_ROW,
+    ProviderRow,
+    row_model_id,
+)
 from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
     load_custom_agent_class,
@@ -219,7 +224,7 @@ class _ProviderModel(_Tolerant):
 class _ProviderResponse(_Tolerant):
     """The envelope only: each row is validated alone, so one bad row costs itself."""
 
-    data: list[dict[str, object]]
+    data: list[ProviderRow]
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -324,9 +329,9 @@ def _normalize(
     dropped: list[str] = []
     models: list[CatalogModel] = []
     for row in response.data:
-        model_id = row.get("id")
-        if not isinstance(model_id, str):
-            dropped.append("<no id>")
+        model_id = row_model_id(row)
+        if model_id is None:
+            dropped.append(UNNAMED_ROW)
             continue
         if not _catalog_eligible(model_id):
             continue
@@ -347,7 +352,7 @@ def _normalize(
             "OpenRouter catalog dropped %d of %d eligible rows it could not "
             "parse or price: %s",
             len(dropped),
-            len(eligible) + dropped.count("<no id>"),
+            len(eligible) + dropped.count(UNNAMED_ROW),
             ", ".join(sorted(dropped)[:10]),
         )
     models.sort(key=lambda model: model.provider_model_id)
@@ -369,7 +374,8 @@ def _normalize(
 def openrouter_catalog_read(
     body: bytes, *, observed_at: datetime | None = None
 ) -> tuple[tuple[CatalogModel, ...], tuple[str, ...]]:
-    """Priced models and the ids a tolerated parse dropped."""
+    """Priced models and the ids a tolerated parse dropped, `UNNAMED_ROW` for a row
+    that gave none."""
     when = observed_at if observed_at is not None else datetime.now(UTC)
     try:
         catalog, dropped = _normalize(

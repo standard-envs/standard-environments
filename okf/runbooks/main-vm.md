@@ -458,7 +458,7 @@ then `infra/gcpbatch`, then `infra/sandboxes` (the sandbox network, in a Google 
 own; its [README](../../infra/sandboxes/README.md) lists the project and the GitHub secret
 it needs before its first apply), then `infra/refinement`. Its `gateway` job applies `infra/litellm/gcp`, the one root the
 merge's own registry gives it (`terraform_roots.py deploy --job gateway --one` turns red unless
-there is exactly one). That job applies the gateway and runtime facade services and the files
+there is exactly one). That job applies the gateway and runtime facade services, the two catalog sync jobs and the files
 they mount, then fails red with `Terraform drift` on whatever a fresh plan of that root still
 shows, through the same `terraform_apply_root.sh --check` ([the gateway
 runbook](platform-gateway-cloud-run.md) section 1). `infra/gcpbatch/bootstrap` is exempt, as
