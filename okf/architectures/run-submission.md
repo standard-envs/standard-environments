@@ -5806,7 +5806,8 @@ or word a refusal differently. A page makes one choice for each distinct CLI, mo
 pick and set of fields its command takes (`command_inputs`; a seat with no command is its own case),
 and reads a key's list once per catalog and release. The planner reads the preview again
 on a `credentials:` or `listings:` live event. The judge key is checked first: when it is missing,
-not the caller's or unusable, no seat is named. A gateway pick without a key names none. Each choice
+not the caller's or unusable, no seat is named. A gateway pick without a key names none;
+for a self-hosted model the page shows its server there, from the viewer's vault. Each choice
 runs in a savepoint: an unexpected error in one is logged and leaves out only the seats that share
 it. One outside the choices is logged, rolls the session back and keeps the names already read;
 lineups, trials, compute and rates stay as they were. The launch's checks on the run as a whole,

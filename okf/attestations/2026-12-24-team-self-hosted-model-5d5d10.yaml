@@ -75,3 +75,24 @@
   status: pass
   method: "Read the added sentence against studio_admission_for_tick's two_models refusal; a scratch run with two models on one stand-in Studio server failed the team before it started. The rest of the note was not re-read."
   details: "A team that needs two models on one Unsloth Studio server fails, as any job does (STA-1072)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T06:07:30.401072Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against team-planner.tsx (description, serverName), lib/self-hosted.ts and team_plans._seat_key, which names no key for a gateway pick without one. The rest of each note was not re-read."
+  details: "A self-hosted seat's row and preview line show the model's own name and its server (STA-1072)."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T06:07:30.401072Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against team-planner.tsx (description, serverName), lib/self-hosted.ts and team_plans._seat_key, which names no key for a gateway pick without one. The rest of each note was not re-read."
+  details: "A self-hosted seat's row and preview line show the model's own name and its server (STA-1072)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T06:08:12.693416Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against the custom-benchmarks-team-modes paragraph. The rest of the note was not re-read."
+  details: "Names the guide paragraph that says what a self-hosted seat shows (STA-1072)."

@@ -77,8 +77,9 @@ execution machine. Since 2026-12-23 the hub and all members share the task's own
 container there ([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)).
 Harbor owns execution and grading. Verifier credentials stay separate from the
 agents'. A seat's picker offers no compaction checkbox, since a team launch sets none (ADR-0070). It offers
-each connected self-hosted server as a route, as Run setup does. Restore the same version and lineup on
-retry with fresh external state.
+each connected self-hosted server as a route, as Run setup does, and the seat's row and the
+trial preview then show the model's own name and the server where another seat shows a key.
+Restore the same version and lineup on retry with fresh external state.
 
 ## Implementation boundary
 
