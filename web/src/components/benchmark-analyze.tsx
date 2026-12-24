@@ -321,7 +321,7 @@ function ModelRowSelector({ rows, groups = false, filter, launchable, viewing, o
       <thead className="sticky top-0 z-10 bg-bg"><tr><th className="pr-3">Model</th><th className="pr-3">Harness / version</th><th className="pr-3">Reasoning</th><th className="pr-3">Graded</th><th>Analysis</th></tr></thead>
       <tbody>{matching.map((row) => <tr key={row.id} aria-current={row.id === viewing ? "true" : undefined} className={`border-t border-border-soft align-top ${row.id === viewing ? "bg-elev" : ""}`}>
         {settings(row)}
-        <td className="py-2">{row.loading ? <span className="text-muted">Loading…</span> : row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} onLaunched={onLaunched} picked={picks[row.id]} onPick={(analysisId) => onPick?.(row.id, analysisId)} /> : null}</td>
+        <td className="py-2">{row.loading ? <span className="text-muted">Loading…</span> : null}{row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} onLaunched={onLaunched} picked={picks[row.id]} onPick={(analysisId) => onPick?.(row.id, analysisId)} /> : null}</td>
       </tr>)}</tbody>
     </table></FourRowScroll></div>
   </div>;
