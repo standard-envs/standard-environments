@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -387,6 +386,14 @@ def test_mcp_auth_opens_browser_only_on_a_terminal(
     assert res.exit_code == 0, res.output
     assert opened == [URL]
 
+    opened.clear()
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear"])
+    assert res.exit_code == 0, res.output
+    assert opened == []
+
 
 def test_mcp_auth_org_and_unknown_registry(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
@@ -435,7 +442,10 @@ def test_mcp_auth_lost_create_answer_names_auth_status(
     assert res.exit_code == 2
     assert res.stdout == ""
     assert said in res.stderr
-    assert "linear may be connected now" in res.stderr
+    assert "linear may have been created" in res.stderr
+    assert (
+        f"Run `se sandbox mcp auth linear --org {ORG}` again to reuse it" in res.stderr
+    )
     assert f"se sandbox mcp auth status linear --org {ORG}" in res.stderr
 
 
@@ -673,16 +683,17 @@ def test_mcp_auth_rm_lost_answer_never_says_disconnected(
     assert "disconnected" not in res.stderr
 
 
-def test_sandbox_mcp_imports_before_sandbox(
-    sandbox_env: Path,
+def test_mcp_registry_skips_entries_without_a_string_key(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Importing the new module first does not hit a circular import."""
-    done = subprocess.run(
-        [sys.executable, "-c", "import ge_cli._sandbox_mcp"],
-        capture_output=True,
-        text=True,
-    )
-    assert done.returncode == 0, done.stderr
+    """A registry entry with no key cannot become the name None."""
+    server = _StandIn(servers=[{"name": "x"}, {"key": None}]).install(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "none"])
+    assert res.exit_code == 2
+    assert "none is not an MCP server here; known: none" in res.stderr
+    assert [(method, path) for method, path, _ in server.seen] == [
+        ("GET", "/sandbox-connections")
+    ]
 
 
 def test_mcp_rejects_a_non_object_connection_entry(

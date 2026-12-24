@@ -3,20 +3,21 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import sys
 import webbrowser
 from typing import Annotated, Any
 
 import httpx
 import typer
 
-from ge_cli import COMMAND, _push
+from ge_cli import COMMAND, _push, _sandbox
 
 mcp_app: typer.Typer = typer.Typer(
     help="Manage sandbox MCP connections.", no_args_is_help=True
 )
 
-from ge_cli import _sandbox  # noqa: E402
 
 _STATES = {
     "connecting": "Connecting",
@@ -24,6 +25,16 @@ _STATES = {
     "needs_sign_in": "Sign in again",
 }
 _BAD_URL = re.compile(r"[\x00-\x20\x7f-\x9f]")
+
+
+def _open_browser(url: str) -> None:
+    """Open *url* only where a terminal has a graphical browser available."""
+    if (
+        sys.platform in ("darwin", "win32")
+        or os.environ.get("DISPLAY")
+        or os.environ.get("WAYLAND_DISPLAY")
+    ):
+        webbrowser.open(url)
 
 
 def _connections(login: _push.Login, client: httpx.Client) -> dict[str, Any]:
@@ -54,7 +65,11 @@ def _connections(login: _push.Login, client: httpx.Client) -> dict[str, Any]:
 
 def _server_key(name: str, servers: list[Any]) -> str:
     """The registry key matching *name*, or a refusal naming the registry."""
-    keys = sorted(str(spec.get("key")) for spec in servers if isinstance(spec, dict))
+    keys = sorted(
+        spec["key"]
+        for spec in servers
+        if isinstance(spec, dict) and isinstance(spec.get("key"), str) and spec["key"]
+    )
     for key in keys:
         if key.lower() == name.lower():
             return key
@@ -258,6 +273,15 @@ def mcp_ls(
         )
 
 
+def _create_lost(message: str, server: str, organization: str | None) -> str:
+    """Say a create may have made a row and how to reuse or check it."""
+    return (
+        f"{message}; {_sandbox._cell(server)} may have been created. Run "
+        f"`{_auth_command(server, organization)}` again to reuse it, or check "
+        f"`{_status_command(server, organization)}`"
+    )
+
+
 def _create_connection(
     server: str,
     organization: str | None,
@@ -267,25 +291,21 @@ def _create_connection(
 ) -> dict[str, Any]:
     """Create this owner's connecting row, or reuse one made meanwhile."""
     body: dict[str, Any] = {"server": server, "organization_id": organization}
-    status = _status_command(server, organization)
     try:
         row = _sandbox.request(
             "POST", "/sandbox-connections", login=login, client=client, json=body
         )
     except httpx.TransportError:
         raise _push.PushRefused(
-            f"The connection was lost; {_sandbox._cell(server)} may be connected now, "
-            f"check `{status}`"
+            _create_lost("The connection was lost", server, organization)
         ) from None
     except _sandbox.ServerError as exc:
         raise _push.PushRefused(
-            f"HTTP {exc.status}; {_sandbox._cell(server)} may be connected now, "
-            f"check `{status}`"
+            _create_lost(f"HTTP {exc.status}", server, organization)
         ) from None
     except _sandbox.InvalidResponse:
         raise _push.PushRefused(
-            f"The server's answer could not be read; {_sandbox._cell(server)} may be "
-            f"connected now, check `{status}`"
+            _create_lost("The server's answer could not be read", server, organization)
         ) from None
     except _sandbox.Refused as exc:
         if exc.status == 409:
@@ -405,11 +425,11 @@ def _run_auth(server: str, org: str | None, as_json: bool) -> None:
             err=True,
         )
     else:
-        typer.echo(f"Open this address to sign in to {key}:")
+        typer.echo(f"Open this address to sign in to {_sandbox._cell(key)}:")
         typer.echo(url)
         typer.echo(f"Finish there, then run: {_status_command(key, organization)}")
     if _sandbox._is_tty():
-        webbrowser.open(url)
+        _open_browser(url)
 
 
 def _run_status(server: str | None, org: str | None, as_json: bool) -> None:
@@ -438,7 +458,7 @@ def _run_status(server: str | None, org: str | None, as_json: bool) -> None:
     if missing is not None:
         _sandbox._print_table(
             ("SERVER", "STATE", "ACCOUNT", "APPROVED_BY"),
-            [(missing, "Not connected", "-", "-")],
+            [(_sandbox._cell(missing), "Not connected", "-", "-")],
         )
         return
     if not rows:
@@ -522,7 +542,10 @@ def _run_rm(server: str, org: str | None, force: bool, as_json: bool) -> None:
     "auth", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
 )
 def mcp_auth(ctx: typer.Context) -> None:
-    """Authorize MCP servers: `SERVER`, `status [SERVER]` or `rm SERVER`."""
+    """Authorize MCP servers: `SERVER`, `status [SERVER]` or `rm SERVER`.
+
+    Options: `--org ID`, `--json`, and `-f/--force` for `rm`.
+    """
     with _sandbox._errors():
         args = list(ctx.args)
         if not args:
