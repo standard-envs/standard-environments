@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1394-evals-page"
+  at: "2026-12-24T01:02:42.652390Z"
+  kind: reread
+  status: pass
+  method: "Read whole after the last edit. The added Status sentences were checked against routers/refinement.py and the two eval pages. Decisions 1 to 7 were not checked against the code again."
+  details: "STA-1394 adds the eval routes and pages: an eval's claim names the caller as owner and no workflow."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-1394-evals-page"
+  at: "2026-12-24T01:02:44.874760Z"
+  kind: reread
+  status: pass
+  method: "The body from Context to Alternatives was read after the last edit; the Evals line was checked against tasks-surface.tsx, evals-list.tsx and docs-targets.ts. The other lines were not checked against the code again; the frontmatter was read before the edit."
+  details: "STA-1394: Evals lists the caller's evals instead of staying blank."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1394-evals-page"
+  at: "2026-12-24T01:02:47.003526Z"
+  kind: reread
+  status: pass
+  method: "Lines 36 to 60 (settings and the first connection) and 115 to 158 (failures) were read; the added sentence was checked against the eval routes' missing= answer and the list's handling of 404. A service without eval routes was not run. The rest was not read."
+  details: "STA-1394: what Evals shows with a service older than the eval routes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1394-evals-page"
+  at: "2026-12-24T01:02:49.241372Z"
+  kind: reread
+  status: pass
+  method: "The refinement_evals row and the rows around it were read after the last edit and checked against the cancel route and the two pages' subscriptions. The rest was not read."
+  details: "STA-1394: the app's cancel route sends the notice and both eval pages read on it."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1394-evals-page"
+  at: "2026-12-24T01:02:51.532930Z"
+  kind: reread
+  status: pass
+  method: "The added paragraph was read after the last edit and checked against web/rest-inventory.json's three rows. The rest was not read."
+  details: "STA-1394 adds three operations."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1394-evals-page"
+  at: "2026-12-24T01:02:53.798867Z"
+  kind: reread
+  status: pass
+  method: "The added sentences were read after the last edit and checked against the tasks-evals blocks in docs_seed/tasks.json. The rest was not read."
+  details: "STA-1394 adds the Evals section of the Evaluations guide."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1394-evals-page"
+  at: "2026-12-24T01:02:55.935255Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for live event/subject/notice/change, eval, evals, docs-targets, DOCS_TARGETS, tasks-evals, /refinement and routers/refinement. The matching lines were read: none says anything this change makes untrue. The rest was not read."
+  details: "STA-1394 adds three eval routes, one docs target and the Evals list."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/sta-1394-evals-page"
+  at: "2026-12-24T01:02:58.079784Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for live event/subject/notice/change, eval, evals, docs-targets, DOCS_TARGETS, tasks-evals, /refinement and routers/refinement. The matching lines were read: none says anything this change makes untrue. The rest was not read."
+  details: "STA-1394 adds three eval routes, one docs target and the Evals list."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1394-evals-page"
+  at: "2026-12-24T01:03:02.515476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for live event/subject/notice/change, eval, evals, docs-targets, DOCS_TARGETS, tasks-evals, /refinement and routers/refinement. The matching lines were read: none says anything this change makes untrue. The rest was not read."
+  details: "STA-1394 adds three eval routes, one docs target and the Evals list."

@@ -53268,6 +53268,156 @@
         ]
       }
     },
+    "/refinement/evals": {
+      "get": {
+        "description": "The service's page of the caller's evals: those made before the eval *before*.",
+        "operationId": "listRefinementEvals",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Before",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Listrefinementevals",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "The caller's evals, newest first",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}": {
+      "get": {
+        "description": "The service's document for one eval. Another's reads as one that isn't there.",
+        "operationId": "getRefinementEval",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getrefinementeval",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "One of the caller's evals with its tasks and gate rounds",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}/cancel": {
+      "post": {
+        "description": "The eval's records once it is asked to stop, or the service's sentence.",
+        "operationId": "cancelRefinementEval",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancelrefinementeval",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Cancel one of the caller's evals",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/workflows": {
       "get": {
         "description": "The service's documents, one for each owner and each 200 of their workflows. One\nthat fails fails them all: a missing one would show its workflows as not refined.",

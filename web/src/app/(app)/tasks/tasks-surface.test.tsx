@@ -10,6 +10,7 @@ import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import * as organizationsApi from "@/data/organizations-client";
+import * as refinementApi from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 
@@ -412,7 +413,7 @@ describe("TasksSurface sidebar and category views", () => {
     expect(screen.queryByRole("button", { name: "New task" })).not.toBeInTheDocument();
   });
 
-  it("renders Evals blank without drafts, org, or trace fetches and keeps header creation forms usable", async () => {
+  it("renders Evals blank where refinement is off, without drafts, org, or trace fetches, and keeps the header forms", async () => {
     const draftsSpy = vi.spyOn(authoringApi, "fetchDraftList");
     const orgsSpy = vi.spyOn(organizationsApi, "fetchBillingOrganizations");
     const tracesSpy = vi.spyOn(tracesApi, "fetchTraceFolders");
@@ -424,6 +425,8 @@ describe("TasksSurface sidebar and category views", () => {
     const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
     expect(within(nav).getByRole("link", { name: "Evals" })).toHaveAttribute("aria-current", "page");
     const evalsSection = screen.getByRole("region", { name: "Evals" });
+    await waitFor(() => expect(refinementApi.fetchEvals).toHaveBeenCalled());
+    await act(() => Promise.resolve());
     expect(evalsSection).toBeEmptyDOMElement();
     expect(draftsSpy).not.toHaveBeenCalled();
     expect(orgsSpy).not.toHaveBeenCalled();
@@ -513,7 +516,9 @@ describe("TasksSurface sidebar and category views", () => {
           <MockedTasksSurface section="evals" />
         </QueryClientProvider>,
       );
-      expect(screen.getByRole("region", { name: "Evals" })).toBeEmptyDOMElement();
+      const evalsSection = screen.getByRole("region", { name: "Evals" });
+      await act(() => Promise.resolve());
+      expect(evalsSection).toBeEmptyDOMElement();
     } finally {
       vi.doUnmock("./tasks-extensions");
       vi.doUnmock("./tasks-surface-extensions");

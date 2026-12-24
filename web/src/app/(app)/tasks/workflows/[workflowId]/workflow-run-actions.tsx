@@ -12,7 +12,7 @@ const NO_ANSWER = "No answer came back, so this may already be under way. The pa
 const NOT_SENT = "Refinement is unavailable, so nothing was sent. Try again later.";
 
 /** The line for a press that got no yes: a refusal, what it was pressed on not found, or no answer. */
-function pressFailure(error: unknown, on: "run" | "round"): string {
+export function pressFailure(error: unknown, on: "run" | "round" | "eval"): string {
   if (error instanceof DatasetRequestError && error.message === NOT_SENT) return NOT_SENT;
   // From 500 up, the web's own 502 included, or a dropped connection: it may have been done.
   if (!(error instanceof DatasetRequestError) || error.status >= 500) return NO_ANSWER;
