@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1533-score-locks"
+  at: "2026-12-24T03:56:50.116844Z"
+  kind: reread
+  status: pass
+  method: "Reread two passages against _removes, _withdrawable, _withdraws, _holds_a_trial and _decide in score_projection.py: the list of what marks a board (from 'A board reads only trials' to 'on a stale board') and the ADR-0053 paragraph (from 'marked_owners(owed=True)' to 'took over 60 s'). The 18 to 22 December counts come from the saved ge-worker drain lines. The rest of the note was not reread."
+  details: "STA-1533: a job that never showed a trial, such as a launch, is no longer a removal, so it marks no board."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1533-score-locks"
+  at: "2026-12-24T03:56:51.956736Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph on which commits project in place (from 'A transaction whose rows span more than one family' to 'names a starter') against project_pending and _removes in score_projection.py. The rest of the note was not reread."
+  details: "STA-1533: the paragraph now lists every change _removes counts and says a launch removes nothing."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "claude/sta-1533-score-locks"
+  at: "2026-12-24T03:56:54.340354Z"
+  kind: reread
+  status: pass
+  method: "Reread decision 3's last sentences against _removes, _withdrawable and _withdraws in score_projection.py. The rest of the ADR was not reread."
+  details: "STA-1533: a job without a trial is a removal only when its last trial went. The ADR's triggers are unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1533-score-locks"
+  at: "2026-12-24T03:57:12.220262Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for _removes, removal, score drain, score_projection, trial-less, holds no trial and board marks. Read the sentences on two last tiles landing at once and checked them against follow_queued_jobs in campaign_cells.py: the recount still takes its own campaign lock, so a launch that no longer takes the owner lock leaves them true. The rest of the note was not reread."
+  details: "Nothing in the note changed. It was named because analyze-board.md, which it depends on, changed."

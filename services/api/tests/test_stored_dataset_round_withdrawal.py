@@ -13,7 +13,10 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import visitors
+from sqlalchemy.sql.elements import BinaryExpression
 
+from ge_api.db.tables import JobOutcome
 from ge_api.services import (
     analyze_parts,
     analyze_stats,
@@ -100,40 +103,129 @@ def test_withdrawal_sql_invariants() -> None:
     assert "ORDER BY s.dataset_id FOR UPDATE" in SETTLE_FN
 
 
-async def test_score_projection_removes_covers_privacy_draft_and_trial_delete() -> None:
-    """`_removes` returns True for non-insert private, owner-only, draft, or empty jobs,
-    and False for normal public jobs or `queued_by_insert` rows."""
-    job_id = uuid4()
-    update_row = SimpleNamespace(job_id=job_id, queued_by_insert=False)
-    insert_row = SimpleNamespace(job_id=job_id, queued_by_insert=True)
+async def _commit_a_job_change(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    purged: bool = False,
+    by_insert: bool = False,
+    **facts: bool,
+) -> SimpleNamespace:
+    """Commit a change of one job on two tasks, *facts* over a job with one public
+    trial; the drain it asked for, its own projection and the session."""
+    job = uuid4()
+    stored = {
+        "job_id": job,
+        "holds_trial": True,
+        "counted_trial": True,
+        "private": False,
+        "owner_only": False,
+        "draft": False,
+        **facts,
+    }
+    rows = [
+        SimpleNamespace(
+            queue_id=order,
+            task_org="acme",
+            task_name=name,
+            job_id=job,
+            queued_by_insert=by_insert,
+            drain_only=False,
+            in_commit=True,
+        )
+        for order, name in enumerate(("a", "b"))
+    ]
 
-    async def _run_removes(
-        rows: list[Any], alive_jobs: list[UUID], *, hidden_or_empty: bool
-    ) -> tuple[bool, Any]:
-        """Run `_removes` with scripted alive jobs and hidden/empty verdict."""
-        session = MagicMock()
-        session.scalars = AsyncMock(return_value=alive_jobs)
-        session.scalar = AsyncMock(return_value=hidden_or_empty)
-        return await score_projection._removes(session, rows), session
+    async def run(statement: Any) -> Any:
+        """The queue's rows, else the job's facts by the names the read gives."""
+        names = statement.selected_columns.keys()
+        if "queue_id" in names:
+            return MagicMock(all=lambda: rows)
+        return [SimpleNamespace(**{name: stored[name] for name in names})]
 
-    # Alive public job with non-private trial and no draft -> False.
-    res, _ = await _run_removes([update_row], [job_id], hidden_or_empty=False)
-    assert res is False
-    # Non-insert job that is private, owner-only, draft, or empty -> True.
-    res, sess = await _run_removes([update_row], [job_id], hidden_or_empty=True)
-    assert res is True
-    compiled = str(sess.scalar.call_args.args[0].compile(dialect=postgresql.dialect()))
+    session = MagicMock(info={}, flush=AsyncMock())
+    session.execute = AsyncMock(side_effect=run)
+    session.scalars = AsyncMock(return_value=[] if purged else [job])
+    asked, projected = MagicMock(), AsyncMock()
+    monkeypatch.setattr(score_projection, "can_drain", lambda: True)
+    monkeypatch.setattr(score_projection, "request_score_drain", asked)
+    monkeypatch.setattr(score_projection, "drain", projected)
+    await score_projection.project_pending(session)
+    return SimpleNamespace(asked=asked, projected=projected, session=session)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"private": True}, id="private"),
+        pytest.param({"owner_only": True}, id="owner-only-trial"),
+        pytest.param({"draft": True}, id="draft"),
+        pytest.param({"holds_trial": False}, id="last-trial-gone"),
+        pytest.param({"purged": True}, id="purged"),
+        pytest.param({"purged": True, "by_insert": True}, id="purged-insert"),
+    ],
+)
+async def test_a_job_change_that_withdraws_a_score_projects_in_its_commit(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, bool]
+) -> None:
+    """Each change that can take a shown score away is projected by its own commit,
+    never left for the drain."""
+    commit = await _commit_a_job_change(monkeypatch, **change)
+
+    commit.projected.assert_awaited_once()
+    commit.asked.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({}, id="public-trial"),
+        pytest.param({"holds_trial": False, "counted_trial": False}, id="launch"),
+        pytest.param(
+            {"holds_trial": False, "counted_trial": False, "private": True},
+            id="private-launch",
+        ),
+        pytest.param(
+            {"holds_trial": False, "counted_trial": False, "draft": True},
+            id="draft-launch",
+        ),
+        pytest.param({"private": True, "by_insert": True}, id="insert"),
+    ],
+)
+async def test_a_job_change_that_withdraws_nothing_waits_for_the_drain(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, bool]
+) -> None:
+    """A launch holds no trial and no stored row counts one, so it withdraws nothing,
+    a private or draft one's too; nor does a public job's change or an insert."""
+    commit = await _commit_a_job_change(monkeypatch, **change)
+
+    commit.asked.assert_called_once_with(commit.session)
+    commit.projected.assert_not_awaited()
+
+
+def test_the_withdrawal_read_asks_for_privacy_draft_and_a_counted_trial() -> None:
+    """The facts come from the job's config, its trials, its draft link and the trial
+    count its stored row still holds."""
+    compiled = str(
+        score_projection._withdrawable([uuid4()]).compile(dialect=postgresql.dialect())
+    )
     assert "harbor_job_config" in compiled
     assert "trials.owner_only" in compiled
     assert "draft_revision_runs" in compiled
-    assert "NOT (EXISTS" in compiled
-    # Fresh insert row (`queued_by_insert=True`) -> False without extra query.
-    res, insert_sess = await _run_removes([insert_row], [job_id], hidden_or_empty=True)
-    assert res is False
-    assert insert_sess.scalar.call_count == 0
-    # Purged job -> True even when `queued_by_insert=True`.
-    res, _ = await _run_removes([insert_row], [], hidden_or_empty=False)
-    assert res is True
+    assert "job_outcomes.trial_count >" in compiled
+
+
+def test_a_stored_row_that_counts_no_trial_is_no_lost_trial() -> None:
+    """A launch whose stored row says 0 trials lost none, so the read's own comparison
+    is false for 0 and true for any trial counted."""
+    trial_count = JobOutcome.__table__.c.trial_count
+    [counts] = [
+        clause
+        for clause in visitors.iterate(score_projection._withdrawable([uuid4()]))
+        if isinstance(clause, BinaryExpression) and clause.left.compare(trial_count)
+    ]
+    decide: Any = counts.operator
+    decided = [decide(stored, counts.right.value) for stored in (0, 1, 5)]
+    assert decided == [False, True, True]
 
 
 async def test_rebuild_rounds_header_fences_withdrawal_seq(

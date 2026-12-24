@@ -198,13 +198,19 @@ def _ends(monkeypatch, *, closed=(), going=False, finished=(), ended=()) -> Any:
     return ends
 
 
-async def _decided(rows, *, alive=(), holds=False, hidden=False, planned=()) -> Any:
-    """Decide *rows* as one family with scripted *alive*, *holds*, and *hidden*
-    verdicts; returns the session and the plan."""
-    session = _session(scalars={"job_submissions.job_id": alive})
-    session.scalar = AsyncMock(
-        side_effect=lambda stmt: hidden if "harbor_job_config" in str(stmt) else holds
+async def _decided(rows, *, alive=(), holds=False, planned=()) -> Any:
+    """Decide *rows* as one family with *alive* the jobs still stored and unpurged and
+    *holds* whether they hold a public trial; returns the session and the plan."""
+    hides = dict.fromkeys(("counted_trial", "private", "owner_only", "draft"), False)
+    session = _session(
+        scalars={"job_submissions.job_id": alive},
+        executes={
+            "job_submissions.job_id": [
+                SimpleNamespace(job_id=job, holds_trial=holds, **hides) for job in alive
+            ]
+        },
     )
+    session.scalar = AsyncMock(return_value=holds)
     plan = sp._Plan(rows, {row.job_id for row in rows if row.job_id})
     await sp._decide(session, plan, {}, planned)
     return session, plan

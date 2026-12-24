@@ -730,8 +730,13 @@ scoring and skips storing (returning `again=True`) if it advances before the sto
 `_replace_rows` writes `scores_updating = updating or bool(marks)` and relies on commit-time
 mark-delete settlement so marks converted to `SCORE` by `clear_mark` stay `scores_updating=true`.
 `marked_owners(owed=True)`, `_rebuild_rounds_header`, and `_backfill_dataset_headers` also
-recover unmarked `published = false` headers, and `score_projection._removes()` also treats
-non-insert private jobs, owner-only trials, draft-linked jobs, and trial-less jobs as removals.
+recover unmarked `published = false` headers, and `score_projection._removes()` also treats a
+changed job that holds a trial as a removal when the job is private, the trial is owner-only or
+the job is linked to a draft, and a job whose last trial went, which its stored `job_outcomes`
+row still counts. A job that never showed a trial removes nothing (`_withdraws`). From 2026-12-16
+to STA-1533 every job without a trial counted as a removal, so each launch marked its family's
+boards and held their owner locks: 306 of 306 one-job, one-task commits of `ge-worker` from 18 to
+22 December 2026 marked a board, and 158 of them took over 60 s.
 REST `stored_dataset_leaderboard` answers `building: true` (`reason=revoked`) immediately when
 `published` is false and logs `stored_dataset_rounds published_parity_mismatch` at `WARNING`
 if `_dependencies_revoked_expr()` (now requiring `Trial.job_id IS NOT NULL`) ever disagrees.

@@ -982,9 +982,35 @@ async def project_changes(
     return digests
 
 
+def _withdrawable(jobs: Collection[UUID]) -> sa.Select[Any]:
+    """For each stored job of *jobs*, whether it holds a trial, whether its stored row
+    still counts one, and each thing that hides its trials."""
+    holds = sa.exists().where(Trial.job_id == JobSubmission.job_id)
+    counted = sa.exists().where(
+        JobOutcome.job_id == JobSubmission.job_id, JobOutcome.trial_count > 0
+    )
+    draft = sa.exists().where(DraftRevisionRun.job_id == JobSubmission.job_id)
+    return sa.select(
+        JobSubmission.job_id,
+        holds.label("holds_trial"),
+        counted.label("counted_trial"),
+        (~job_evidence_allowed(None)).label("private"),
+        holds.where(Trial.owner_only.is_(True)).label("owner_only"),
+        draft.label("draft"),
+    ).where(JobSubmission.job_id == sa.any_(uuid_array(jobs)))
+
+
+def _withdraws(job: Any) -> bool:
+    """Whether a changed job may take a shown score away: a private, owner-only or draft
+    one, or one whose last trial went. A launch has shown none, so it takes none."""
+    if not job.holds_trial:
+        return bool(job.counted_trial)
+    return bool(job.private or job.owner_only or job.draft)
+
+
 async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
     """Whether queue rows may remove or hide data: a family-wide row a task's change
-    or delete queued, or a non-insert job gone, purged, private, draft, or empty."""
+    or delete queued, a job gone or purged, or a non-insert job that `_withdraws`."""
     if any(row.job_id is None and not row.queued_by_insert for row in rows):
         return True
     jobs = {row.job_id for row in rows if row.job_id is not None}
@@ -1008,29 +1034,16 @@ async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
     }
     if not non_insert_jobs:
         return False
-    non_insert_ids = uuid_array(non_insert_jobs)
-    hidden_or_empty = sa.select(
-        sa.exists().where(
-            JobSubmission.job_id == sa.any_(non_insert_ids),
-            sa.or_(
-                ~job_evidence_allowed(None),
-                sa.exists().where(
-                    Trial.job_id == JobSubmission.job_id, Trial.owner_only.is_(True)
-                ),
-                sa.exists().where(DraftRevisionRun.job_id == JobSubmission.job_id),
-                ~sa.exists().where(Trial.job_id == JobSubmission.job_id),
-            ),
-        )
-    )
-    return bool(await session.scalar(hidden_or_empty))
+    found = await session.execute(_withdrawable(non_insert_jobs))
+    return any(_withdraws(job) for job in found)
 
 
 async def _holds_a_trial(session: AsyncSession, rows: Sequence[Any]) -> bool:
     """Whether a queued job holds a trial, all a board reads; a launch, or a retry or
     cancel before any trial landed, holds none."""
     # Review finding (PR 1306, a job that lost its last trial marks nothing) does not
-    # hold: no code deletes a trial. Owned-run deletion and purge keep the row and set
-    # `purged_at`, which `_removes` reads, and a trial outlives its job (SET NULL).
+    # hold: `_removes` finds it by the count its stored row keeps. Owned-run deletion
+    # and purge set `purged_at`, which it reads too. A trial outlives its job (NULL).
     ids = uuid_array({row.job_id for row in rows})
     return bool(
         await session.scalar(sa.select(sa.exists().where(Trial.job_id == sa.any_(ids))))
@@ -1246,7 +1259,7 @@ async def project_pending(session: AsyncSession) -> None:
         return
     later = _is_bulk(queued) or all(row.drain_only for row in own)
     starter = can_drain()
-    # Before `_removes`, which counts any update to a private job as a removal.
+    # Before `_removes`, which counts a private job's re-read trial as a removal.
     if starter and left_to_drain:
         if reread := [row.queue_id for row in own if row.job_id]:
             await session.execute(

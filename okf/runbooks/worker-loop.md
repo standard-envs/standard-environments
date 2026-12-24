@@ -1897,7 +1897,8 @@ commit. Three cases still project in the commit: one family, unless every row th
 queued is `drain_only` (a reader-access trigger's, STA-316: share, member, publish, role and
 hard delete; an older row of that family waiting from another commit does not count) or the
 commit re-read a trace (`leave_to_drain`, below), a change that removes or hides data (`_removes`: a family-wide row a task's
-change or delete queued, or a gone or purged job), and a process with no starter, such
+change or delete queued, a gone or purged job, a private or draft job or an owner-only trial's,
+or a job whose last trial went; a launch, which holds no trial, removes nothing), and a process with no starter, such
 as a migration or a script. `ge users set-role` instead sets a starter that starts nothing,
 so its rows wait through the commit, and runs `drain_queued` after it. A row an
 insert queued (`queued_by_insert`, also set by a trigger's optional third argument, as a

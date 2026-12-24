@@ -113,8 +113,9 @@ revocation—including a trial's first inclusion.
    (or `hold_mark` holds it), `scores_updating` stays `true`. `marked_owners(owed=True)`,
    `_rebuild_rounds_header`, and `_backfill_dataset_headers` also recover any `published = false`
    header even when no `analyze_board_parts` mark exists. `score_projection._removes()` also
-   treats non-insert private jobs, owner-only trials, draft-linked jobs, and trial-less jobs as
-   removals.
+   treats a changed job as a removal when it holds a trial and is private, owner-only or linked
+   to a draft, or when its last trial went. Changed 2026-12-24 (STA-1533): a job that never
+   showed a trial, such as a launch, is no longer one, since it has nothing to withdraw.
 4. **Live wake, backfill parity, and REST defense-in-depth.** `AFTER UPDATE OF published ON
    stored_dataset_rounds` fires `pg_notify('ge_live_changes', 'leaderboard:' || NEW.dataset_id)`
    when `OLD.published IS DISTINCT FROM NEW.published`. The migration backfill sets `published =
