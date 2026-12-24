@@ -60,6 +60,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission, Trial
 from ge_api.services.display_limits import bounded_json_size
@@ -714,7 +715,10 @@ async def locate_trial_artifacts(
     agent-tree folder its grader regraded; the caller checks access."""
     if trial.job_id is None:
         return None
-    job = await session.get(JobSubmission, trial.job_id)
+    # Finding files reads no side table of the job, and each one costs a query.
+    # Review (2026-12-24, the slim job stays for later loads), shown invalid: a session
+    # holds rows weakly and this one is not returned, so a later `get` loads it whole.
+    job = await session.get(JobSubmission, trial.job_id, options=[raiseload("*")])
     if job is None or job.output_dir is None:
         return None
     # Read now: the locate below closes the session before any object I/O.
