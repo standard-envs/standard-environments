@@ -10,6 +10,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services.score_drain import leave_to_drain
 from ge_api.services.trace_metrics import (
     refresh_stale,
     save_trial_metrics,
@@ -49,6 +50,9 @@ async def refresh_stale_metrics(
                 tree,
             )
 
+        # 2026-12-23: projecting in each save's commit took 85% of the pass's time, 64 s
+        # at the median; the drain projects a family once for all its saved trials.
+        leave_to_drain(session)
         return await save_trial_metrics(session, trial_id, unsaved=unsaved, **stores)
 
     return await refresh_stale(

@@ -1893,7 +1893,8 @@ arrived during a pass runs one more. Pages read the waiting rows as updating
 its commit by the length of the drain. The result is the one `project_family` writes in a
 commit. Three cases still project in the commit: one family, unless every row the commit
 queued is `drain_only` (a reader-access trigger's, STA-316: share, member, publish, role and
-hard delete; an older row of that family waiting from another commit does not count), a change that removes or hides data (`_removes`: a family-wide row a task's
+hard delete; an older row of that family waiting from another commit does not count) or the
+commit re-read a trace (`leave_to_drain`, below), a change that removes or hides data (`_removes`: a family-wide row a task's
 change or delete queued, or a gone or purged job), and a process with no starter, such
 as a migration or a script. `ge users set-role` instead sets a starter that starts nothing,
 so its rows wait through the commit, and runs `drain_queued` after it. A row an
@@ -1998,7 +1999,11 @@ the listing is a data gap and does not change the exit code. The control worker 
 runs one `refresh_stale_metrics` pass (`trace_metrics_refresh.py`) per start, re-reading every saved trace that is
 stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace that never saved is
 left to cold reads and the backfill CLI) through the same saver `trace-metrics-backfill`
-uses (8 at a time). An empty local read of a finished trial with a stale projection
+uses (8 at a time). Each save, and a page's own read of a trace (`read_metrics`), leaves its score
+rows for the score drain (`leave_to_drain`), which projects a family once for all its trials saved by
+then. Until 2026-12-24 each save projected in its own commit: 148 saves in 48 minutes spent 85% of
+the time the 8 had there, 64 s at the median and 406 s at most. The save at a run's finish still
+projects in its commit, as does the backfill CLI, which names no starter. An empty local read of a finished trial with a stale projection
 marks it `files_not_on_host` when its output path is absent and it names no stored tree
 (`trace_metrics_missing_output.py` holds the marker, its checks and the filter that skips it).
 The mark makes later starts and the backfill skip that row until the revision or
@@ -2115,8 +2120,11 @@ to drop. Each one's source is a data row, so the next harness is a row:
   Antigravity) and stores `ttft_p50_ms` and `ttft_p90_ms` with the calls timed and made. The pass
   that follows the deploy therefore reads more: about 56 GB of sessions beside about 33 GB of traces
   for the 14,975 projections stored on 2026-12-23, scaled up from the file sizes of 96 trials. Its
-  length is not measured. A trial's trace measures are missing from its boards until the pass reaches
-  it. A store outage while a session is read fails that trial's read, so the next start tries again;
+  length is not measured. A board keeps a trial's older trace values until something projects the
+  trial's job again: on 2026-12-24 one board rebuilt after the deploy still showed turns for 164 of
+  its 166 tasks with none of its 184 trials re-read. A projection drops the trace values of each trial
+  it covers that is not yet re-read: a saved trace's covers its job's lineage, a task change's the
+  whole family. A store outage while a session is read fails that trial's read, so the next start tries again;
   a corrupt or missing file, or one over 64 MB, stores the projection without the two measures.
   The trial page's transcript code (`web/src/lib/atif.ts`) reads the same step paths and sealed keys. A
   native transcript GE folds into steps (`universal_projection._metrics`) records a usage
