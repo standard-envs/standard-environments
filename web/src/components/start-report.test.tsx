@@ -37,6 +37,13 @@ describe("StartReport", () => {
     expect(part("Files for the grader").getByText("cp: denied")).toBeTruthy();
   });
 
+  it("calls a one-shot container that exited cleanly finished, whatever health it kept", () => {
+    const done = { ...WIRE.containers[0], service: "seed", state: "exited", health: "healthy" };
+    render(<StartReport start={startWireSchema.parse({ ...WIRE, containers: [done] })} />);
+
+    expect(part("Containers").getByText("finished")).toBeTruthy();
+  });
+
   it("shows no output under a part that worked and says when nothing was recorded", () => {
     const worked = {
       ...WIRE,

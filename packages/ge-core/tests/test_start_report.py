@@ -309,6 +309,26 @@ def test_harbors_own_folder_is_listed_only_when_copying_it_failed(
     assert read["missing_files"] == missing
 
 
+def test_a_copy_is_missing_only_when_its_latest_row_says_so(tmp_path):
+    """Harbor appends a row per attempt, and judges each destination by its last."""
+    (tmp_path / "artifacts").mkdir()
+    (tmp_path / f".ge-start-{tmp_path.name}__env.json").write_text("{}")
+    rows = [
+        {"source": "/app/retried", "destination": "a", "status": "failed"},
+        {"source": "/app/retried", "destination": "a", "status": "ok"},
+        {"source": "/app/lost", "destination": "b", "status": "ok"},
+        {"source": "/app/lost", "destination": "b", "status": "failed"},
+        {"source": "/app/half", "destination": "c", "status": "failed"},
+        {"source": "/app/half", "destination": "d", "status": "ok"},
+    ]
+    (tmp_path / "artifacts" / "manifest.json").write_text(json.dumps(rows))
+
+    read = read_start_report(tmp_path, tmp_path)
+
+    assert read is not None
+    assert read["missing_files"] == ["/app/lost", "/app/half"]
+
+
 def test_a_report_file_of_the_wrong_shapes_is_read_without_raising(tmp_path):
     """An uploaded run's folder goes through the same reader, so its file can hold
     anything."""

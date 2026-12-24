@@ -102,38 +102,65 @@ def reads_start(principal: Principal, contributor_id: str) -> bool:
 
 
 async def read_gate_start(
-    session: AsyncSession, subject: sa.ColumnElement[bool]
+    session: AsyncSession,
+    subject: sa.ColumnElement[bool],
+    principal: Principal,
+    contributor_id: str,
 ) -> GateStartRead | None:
     """What *subject*'s newest nop or Harbor checks run recorded of its start; None
     while that run has no record, never an earlier run's."""
-    job_id = await session.scalar(
-        sa.select(ValidityGateRun.job_id)
-        .where(
-            subject,
-            sa.or_(
-                ValidityGateRun.rung == GateRung.NOP, ValidityGateRun.rung.is_(None)
-            ),
-        )
-        .order_by(ValidityGateRun.requested_at.desc(), ValidityGateRun.job_id.desc())
-        .limit(1)
-    )
-    if job_id is None:
+    if not reads_start(principal, contributor_id):
         return None
+    run = (
+        await session.execute(
+            sa.select(ValidityGateRun.job_id, JobSubmission.submitted_by)
+            .join(JobSubmission, JobSubmission.job_id == ValidityGateRun.job_id)
+            .where(
+                subject,
+                sa.or_(
+                    ValidityGateRun.rung == GateRung.NOP, ValidityGateRun.rung.is_(None)
+                ),
+            )
+            .order_by(
+                ValidityGateRun.requested_at.desc(), ValidityGateRun.job_id.desc()
+            )
+            .limit(1)
+        )
+    ).first()
+    if run is None:
+        return None
+    job_id, runner = run
     report = await session.scalar(
         sa.select(Trial.harbor_payload[START_REPORT_KEY])
-        .where(Trial.job_id == job_id, Trial.harbor_payload.has_key(START_REPORT_KEY))
-        # A Harbor checks job holds several trials; the nop's record is the one shown.
-        .order_by(Trial.agent_name != "nop", Trial.trial_id)
+        .where(
+            Trial.job_id == job_id,
+            # A Harbor checks job holds the oracle's trial too, another start.
+            Trial.agent_name == "nop",
+            Trial.harbor_payload.has_key(START_REPORT_KEY),
+        )
+        .order_by(Trial.trial_id)
         .limit(1)
     )
     # Review finding shown invalid: gate runs come only from the platform (gate.py,
     # harbor_checks.py), never an upload, and task Compose cannot mount the trial
     # folder (compose_networks.py), so this report is our environment's own.
-    return None if report is None else GateStartRead.model_validate(report)
+    if report is None:
+        return None
+    start = GateStartRead.model_validate(report)
+    if runner not in (principal.user_id, contributor_id):
+        # A task's containers can print the key that paid the run: facts only here.
+        for row in (*start.containers, *start.collectors, start.startup):
+            if row is not None:
+                row.log = []
+    return start
 
 
 async def read_task_validity_gate(
-    session: AsyncSession, task_id: UUID, *, with_start: bool = False
+    session: AsyncSession,
+    task_id: UUID,
+    *,
+    principal: Principal | None = None,
+    contributor_id: str = "",
 ) -> ValidityGateRead | None:
     """Return the task gate through the one public read interface.
 
@@ -145,8 +172,10 @@ async def read_task_validity_gate(
     if gate is None:
         return None
     read = ValidityGateRead.model_validate(gate)
-    if with_start:
-        read.start = await read_gate_start(session, ValidityGateRun.task_id == task_id)
+    if principal is not None:
+        read.start = await read_gate_start(
+            session, ValidityGateRun.task_id == task_id, principal, contributor_id
+        )
 
     rung_rows = (
         await session.execute(

@@ -74,7 +74,7 @@ from ge_api.services.gate import (
     enqueue_gate_run,
     quality_check_credential_id,
 )
-from ge_api.services.gate_read import read_task_validity_gate, reads_start
+from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.local_transfer import (
     PAYMENT_REQUIRED,
     LocalTransfer,
@@ -450,7 +450,7 @@ async def get_task(
     await attach_fork_origin(session, principal, [detail])
     detail.author_run_status = await authored_task_run_status(session, task)
     detail.validity_gate = await read_task_validity_gate(
-        session, task_id, with_start=reads_start(principal, task.contributor_id)
+        session, task_id, principal=principal, contributor_id=task.contributor_id
     )
     detail.credential_provenance = await read_credential_provenance(
         session,

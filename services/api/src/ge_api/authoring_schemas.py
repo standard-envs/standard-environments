@@ -22,6 +22,7 @@ from ge_api.gate_diagnostics import (
 from ge_api.schemas import (
     AuthoringRevisionRead,
     GateRunRequest,
+    GateStartRead,
     JobEnvSelectors,
     TaskRead,
     ValidityGateRead,
@@ -414,6 +415,7 @@ class DraftValidityGateRead(BaseModel):
     checked_at: datetime | None
     passed: bool
     outcome: GateOutcome
+    start: GateStartRead | None = None
 
     @field_validator("schema_diagnostics", mode="before")
     @classmethod

@@ -10630,6 +10630,16 @@
           "schema_valid": {
             "title": "Schema Valid",
             "type": "boolean"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateStartRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

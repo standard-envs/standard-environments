@@ -12,7 +12,11 @@ from harbor.constants import MAIN_SERVICE_NAME
 from harbor.models.task.config import TaskConfig
 
 from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_bytes
-from ge_core.harbor.regrade_policy import CONVENTION_ROWS, artifact_manifests
+from ge_core.harbor.regrade_policy import (
+    CONVENTION_ROWS,
+    artifact_manifests,
+    copy_key,
+)
 from ge_core.task_tree import TaskPath
 
 #: The lines shown per container, start-up step and collector: STA-1574's "last log
@@ -111,9 +115,17 @@ def _missing_files(trial_dir: TaskPath) -> list[str]:
     """The artifacts Harbor recorded as not collected."""
     missing: list[str] = []
     for manifest in artifact_manifests(trial_dir).values():
+        latest = {
+            copy_key(
+                str(row.get("service") or ""),
+                str(row.get("source")),
+                str(row.get("destination")),
+            ): row
+            for row in _objects(_json(manifest, trial_dir))
+        }
         missing.extend(
             str(row.get("source"))
-            for row in _objects(_json(manifest, trial_dir))
+            for row in latest.values()
             if row.get("status") in ("absent", "failed") and not _never_made(row)
         )
     return list(dict.fromkeys(missing))

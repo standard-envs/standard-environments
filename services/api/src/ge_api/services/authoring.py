@@ -49,7 +49,7 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.fork_admission import admit_fork
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
-from ge_api.services.gate_read import read_gate_start, reads_start
+from ge_api.services.gate_read import read_gate_start
 from ge_api.services.orgs import fork_org, org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.upload_secrets import check_written_files
@@ -1158,11 +1158,12 @@ async def read_draft_revision_gate(
     active_job = await _active_draft_gate_job(
         session, revision.revision_id, live_relay_store
     )
-    start = None
-    if reads_start(principal, draft.contributor_id):
-        start = await read_gate_start(
-            session, ValidityGateRun.draft_revision_id == revision.revision_id
-        )
+    start = await read_gate_start(
+        session,
+        ValidityGateRun.draft_revision_id == revision.revision_id,
+        principal,
+        draft.contributor_id,
+    )
     return DraftRevisionGate(
         draft_id=draft.draft_id,
         revision=revision,

@@ -242,6 +242,13 @@ CONVENTION_ROWS = frozenset(
 )
 
 
+def copy_key(
+    service: str | None, source: str, destination: str
+) -> tuple[str, str, str]:
+    """One declared copy in a manifest, whose latest row is the one that counts."""
+    return (service or MAIN_SERVICE_NAME, source.rstrip("/"), destination)
+
+
 def collection_failed(trial_dir: TaskPath) -> bool:
     """True when Harbor's regrade would refuse a unit's artifacts: its manifest is
     missing or unreadable, has no convention-dir row, or a copy's latest row failed."""
@@ -276,11 +283,7 @@ def collection_failed(trial_dir: TaskPath) -> bool:
         # `_artifact_coverage_problems`), so a later `ok` at one destination never
         # clears a `failed` one at another destination the task also declares.
         latest = {
-            (
-                entry.service or MAIN_SERVICE_NAME,
-                entry.source.rstrip("/"),
-                entry.destination,
-            ): entry.status
+            copy_key(entry.service, entry.source, entry.destination): entry.status
             for entry in entries
         }
         if "failed" in latest.values():

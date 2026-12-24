@@ -49,7 +49,9 @@ export function StartReport({ start }: { start: GateStart }) {
 
 /** A container's state in words. */
 function containerStatus(row: GateStart["containers"][number]) {
-  if (row.up) return row.health === "healthy" ? "healthy" : row.state === "exited" ? "finished" : "started";
+  // A one-shot keeps its last health after it exits, so its state is read first.
+  if (row.up && row.state === "exited") return "finished";
+  if (row.up) return row.health === "healthy" ? "healthy" : "started";
   const exit = row.state === "exited" ? `exit ${row.exitCode}` : "";
   return [row.state, row.health, exit].filter(Boolean).join(", ");
 }

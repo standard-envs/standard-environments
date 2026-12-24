@@ -3319,8 +3319,9 @@ its whole output in `trial.log`.
 Ingest (`services/api/src/ge_api/services/results.py`) reads the files from the trial folder, on GCP
 Batch from both the agent's and the grader's, and keeps the result as `harbor_payload["_ge_start"]`,
 masked by the run's credential scrubber. A NUL, an unpaired surrogate or a NaN in it is replaced, so
-Postgres never refuses the trial's row (`trial_records.storable`). It adds each artifact whose manifest row says `absent` or
-`failed`, except the row every manifest has for Harbor's own `/logs/artifacts` when it is `absent`.
+Postgres never refuses the trial's row (`trial_records.storable`). It adds each artifact whose latest
+manifest row for that service, source and destination says `absent` or `failed`, except the row every
+manifest has for Harbor's own `/logs/artifacts` when it is `absent`.
 A part or row that is not an object, as an uploaded run's file can hold, is skipped.
 
 A multi-step task's step healthcheck writes the same start-up entry. A failed one ends the trial, so
@@ -3329,7 +3330,11 @@ a later step never replaces it.
 A container can print what a task keeps private, so only the task's author and admins get it:
 
 - `GET /tasks/{id}` and `/tasks/{id}/workspace` set `validity_gate.start` from the newest nop or
-  Harbor checks run; while that run has no record there is none, never an earlier run's.
+  Harbor checks run; while that run has no record there is none, never an earlier run's. They read
+  the run's `nop` trial alone, never the oracle's.
+- On those answers and the draft's, a run submitted by neither the viewer nor the task's or draft's
+  author keeps every part and loses its log lines, because a task's containers can print the key that
+  paid the run (`gate_read.read_gate_start`). A Harbor checks run is submitted as its key's owner.
 - A draft's gate sets it for the draft's author or an admin, not for someone who may only edit its
   base task.
 - `GET /trials/{id}`, whose `harbor_payload` already goes only to the trial's owner
