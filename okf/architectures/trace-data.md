@@ -1493,6 +1493,17 @@ or lists the choices if several are open. A lane override narrows the search.
 A run name joins the run that already has it, even one that has ended, and that run stays ended
 until a batch with `reopen: true` arrives, so a new run needs a new name.
 
+`se workflow hook <cli> --session-start` drops `SE_WORKFLOW_*` where any hook of a
+shared-server CLI does, reads the full stdin payload, finds the project with `hook_cwd()`, and
+prints the CLI's context JSON for `run_end_instruction(cli)`. It prints nothing for Grok,
+sub-agents, named runs, projects that are off or unconnected, or a workflow without a key
+(`Settings.has_key()`, the uploader's own check). It pipes the original bytes to the detached
+uploader when `session_start_uploads` is true. That is `False` for Pi, whose `session_start`
+event already wakes it: there `before_agent_start` runs `--session-start` with a 2-second
+limit, asks once more at the next prompt if the call failed, and asks again after
+`session_compact`.
+`se workflow connect --cli grok` prints the same words for `AGENTS.md`.
+
 `notify_trace_folder(session, folder_id)` queues `trace_folder:<id>` and one
 `trace_folders:<user>` for the owner and each sharee. Its SQL reads those
 readers when the statement runs, and the notices go out at commit. The order

@@ -330,26 +330,35 @@ def _payload(
     return event
 
 
-def test_extension_text_registers_three_handlers_and_skips_no_session(
+def test_extension_text_registers_five_handlers_and_skips_no_session(
     pi: Pi, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The installed extension only spawns the detached hook with its envelope."""
+    """The installed extension spawns hooks and asks for the start rule once."""
     from ge_cli._workflow_cli import WORKFLOW_CLIS
 
     row = WORKFLOW_CLIS["pi"]
     assert row.add_hooks is not None
     path, content = row.add_hooks()
     assert path == pi.home / "extensions" / "se-workflow.ts"
-    assert content.count("pi.on(") == 3
-    for event in ("session_start", "turn_end", "session_shutdown"):
+    assert content.count("pi.on(") == 5
+    for event in (
+        "session_start",
+        "session_compact",
+        "before_agent_start",
+        "turn_end",
+        "session_shutdown",
+    ):
         assert f'pi.on("{event}"' in content
     from ge_cli import _workflow_cli
 
     assert json.dumps(_workflow_cli.hook_command("pi")) in content
+    assert "--session-start" in content
+    assert "timeout: 2000" in content
+    assert 'spawn("se"' not in content
     assert "shell: true" in content
     assert "detached: true" in content
     assert "getSessionFile()" in content
-    assert "if (!file) return;" in content
+    assert "if (!file) return undefined;" in content
     assert "session_file: file" in content
     assert "session_id: ctx.sessionManager.getSessionId()" in content
     assert "reason?: string" in content
@@ -911,3 +920,67 @@ def test_extension_spawns_hook_in_ctx_cwd_and_skips_missing_cwd(
         "turn_end",
     ]
     assert [row["cwd"] for row in rows] == [str(project_b)] * 3
+
+
+@pytest.mark.parametrize(
+    ("answers", "steps", "told", "calls"),
+    [
+        (["fail", "rule"], "ppp", [False, True, False], 2),
+        (["fail", "fail", "rule"], "pppp", [False] * 4, 2),
+        (["empty", "rule"], "ppp", [False] * 3, 1),
+        (["rule", "rule"], "ppcp", [True, False, True], 2),
+    ],
+    ids=["retry-once", "stop-after-two", "nothing-to-say", "again-after-compaction"],
+)
+def test_extension_asks_for_the_start_rule_until_the_hook_answers(
+    answers: list[str],
+    steps: str,
+    told: list[bool],
+    calls: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed first call is asked once more; an answer, even empty, is final."""
+    from ge_cli import _workflow_cli
+
+    project = tmp_path / "project"
+    project.mkdir()
+    rule = {"message": {"customType": "se-workflow", "content": "x", "display": False}}
+    bodies = {"fail": "exit 1", "empty": "exit 0", "rule": f"echo '{json.dumps(rule)}'"}
+    log = tmp_path / "calls"
+    log.write_text("")
+    stub = tmp_path / "stub.sh"
+    stub.write_text(
+        # Read stdin as the real hook does, or Node can report a broken pipe.
+        f"cat > /dev/null; pwd >> {shlex.quote(str(log))}\n"
+        f"case $(wc -l < {shlex.quote(str(log))} | tr -d ' ') in\n"
+        + "".join(f"{n}) {bodies[a]};;\n" for n, a in enumerate(answers, 1))
+        + "esac\n"
+    )
+    command = f"sh {shlex.quote(str(stub))}"
+    monkeypatch.setattr(_workflow_cli, "hook_command", lambda cli: command)
+    row = _workflow_cli.WORKFLOW_CLIS["pi"]
+    assert row.add_hooks is not None
+    ext = tmp_path / "se-workflow.ts"
+    ext.write_text(row.add_hooks()[1])
+    ctx = {"cwd": str(project), "file": str(project / "s.jsonl"), "id": SESSION}
+    driver = tmp_path / "driver.mjs"
+    driver.write_text(
+        f"import ext from {json.dumps(ext.as_uri())};\n"
+        f"const c = {json.dumps(ctx)};\n"
+        "const ctx = { cwd: c.cwd, sessionManager: {\n"
+        "  getSessionFile: () => c.file, getSessionId: () => c.id } };\n"
+        "const on = {};\n"
+        "ext({ on(name, fn) { on[name] = fn; } });\n"
+        "const told = [];\n"
+        f"for (const step of {json.dumps(steps)}) {{\n"
+        "  if (step === 'c') on.session_compact({}, ctx);\n"
+        "  else told.push(on.before_agent_start({}, ctx) ?? null);\n"
+        "}\n"
+        "console.log(JSON.stringify(told));\n"
+    )
+    run = subprocess.run(
+        ["node", str(driver)], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    assert json.loads(run.stdout) == [rule if yes else None for yes in told]
+    assert log.read_text().splitlines() == [str(project)] * calls

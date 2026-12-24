@@ -169,6 +169,11 @@ def test_connect_preserves_other_hooks_and_is_idempotent(
     saved = json.loads(path.read_text())
     assert saved["my-hooks"] == theirs
     assert len(saved) == 2
+    from ge_cli._workflow_cli import hook_command
+
+    assert saved["standardenvs-workflow"]["SessionStart"] == [
+        {"command": f"{hook_command('antigravity')} --session-start"}
+    ]
     before = path.read_bytes()
     again = CliRunner().invoke(
         app,

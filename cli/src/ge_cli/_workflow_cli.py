@@ -24,6 +24,7 @@ from ge_cli._entry import (
     cli_settings_home,
     cli_transcript_rel,
     confined_file_size,
+    hook_cwd,
 )
 from ge_cli_core.antigravity_session import (
     project_antigravity_session,
@@ -144,6 +145,67 @@ class WorkflowCli:
         ]
         | None
     ) = None
+    #: Format the run-end instruction as this CLI's hook JSON, or None if unsupported.
+    format_session_start: Callable[[str], str] | None = None
+    #: False when the CLI's session_start event already wakes the detached uploader.
+    session_start_uploads: bool = True
+
+
+def run_end_instruction(cli: str) -> str:
+    """Return the single shared instruction telling an agent when to end a run."""
+    return (
+        "A workflow run is one piece of work. When it is finished, or the user says "
+        f"to stop, run `se workflow done --cli {cli}`. Do not run it before the work "
+        "is done, and do not run it after every answer. If SE_WORKFLOW_RUN is set in "
+        "your shell, others share the run: do not end it unless you are asked to."
+    )
+
+
+def _additional_context_json(text: str) -> str:
+    """Format SessionStart context for Claude Code and Codex."""
+    return json.dumps(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": text,
+            }
+        }
+    )
+
+
+def _inject_steps_json(text: str) -> str:
+    """Format SessionStart context for Antigravity."""
+    return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text}}]})
+
+
+def _pi_message_json(text: str) -> str:
+    """Format a hidden injected message for Pi's before_agent_start handler."""
+    return json.dumps(
+        {"message": {"customType": "se-workflow", "content": text, "display": False}}
+    )
+
+
+def session_start_output(cli: str | None, raw: bytes) -> str | None:
+    """Return the run-end instruction as this CLI's hook JSON, or None for silence."""
+    from ge_cli import _workflow_state as state
+
+    adapter = WORKFLOW_CLIS.get(DEFAULT_CLI if cli is None else cli)
+    if adapter is None or adapter.format_session_start is None or state.run_name():
+        return None
+    event = json.loads(raw)
+    accepted = adapter.accept_hook(event)
+    project_cwd = hook_cwd(event, adapter.cwd_key)
+    if accepted is None or project_cwd is None:
+        return None
+    if accepted.wake.get("agent") not in (None, "", accepted.session_id):
+        return None
+    settings = state.Settings.read(adapter)
+    connection = state.connection(project_cwd, settings)
+    if not settings.has_key(connection.workflow):
+        return None
+    if settings.periods(connection.project).off:
+        return None
+    return adapter.format_session_start(run_end_instruction(adapter.name))
 
 
 #: Our own package, without Python settings (`-E`) or the folder a hook runs in (`-P`):
@@ -492,13 +554,14 @@ CLAUDE_CODE = WorkflowCli(
     peek_wake=_claude_note_wake,
     session_env_vars=("CLAUDE_CODE_SESSION_ID",),
     prompt_time=_claude_prompt_time,
+    format_session_start=_additional_context_json,
 )
 
 
-#: Seconds Codex waits for each hook. The two with a number get one unless told, and
+#: Seconds Codex waits for each hook. Interrupt and SessionEnd get one unless told, and
 #: at most three.
 _CODEX_HOOKS: dict[str, int | None] = {
-    "SessionStart": None,
+    "SessionStart": 5,
     "UserPromptSubmit": None,
     "PostToolUse": None,
     "PostModelRequest": None,
@@ -666,7 +729,7 @@ def _merge_command_hooks(
         ]
         if ours:
             ours[0][1]["command"] = event_command
-            if flag == "--wait" and timeout is not None:
+            if flag and timeout is not None:
                 ours[0][1].setdefault("timeout", timeout)
             for hooks_of_group, extra in ours[1:]:
                 hooks_of_group.remove(extra)
@@ -682,7 +745,11 @@ def _codex_add_hooks() -> tuple[Path, str]:
     """Add our handler after the user's own, or update ours in its place: Codex ties
     approval to list position."""
     return _merge_command_hooks(
-        _codex_home() / "hooks.json", "codex", _CODEX_HOOKS, "Codex"
+        _codex_home() / "hooks.json",
+        "codex",
+        _CODEX_HOOKS,
+        "Codex",
+        event_flags={"SessionStart": "--session-start"},
     )
 
 
@@ -696,10 +763,11 @@ CODEX = WorkflowCli(
     approval=(
         "Codex sends nothing until you approve the hooks: open Codex in this project "
         "and, when it asks or under /hooks, trust each one that ends "
-        "in `workflow hook codex`."
+        "in `workflow hook codex` or `workflow hook codex --session-start`."
     ),
     session_env_vars=("CODEX_THREAD_ID",),
     prompt_time=_codex_prompt_time,
+    format_session_start=_additional_context_json,
 )
 
 
@@ -794,11 +862,12 @@ def _antigravity_add_hooks() -> tuple[Path, str]:
     if not isinstance(hook, dict):
         raise ValueError(f"{path} does not hold our Antigravity hook")
     command = hook_command("antigravity")
-    for event in ("PostInvocation", "PostToolUse", "Stop"):
+    flags = {"SessionStart": "--session-start", "Stop": "--capture-pos"}
+    for event in ("SessionStart", "PostInvocation", "PostToolUse", "Stop"):
         entries = hook.setdefault(event, [])
         if not isinstance(entries, list):
             raise ValueError(f"{path} does not hold a list for {event}")
-        flag = "--capture-pos" if event == "Stop" else None
+        flag = flags.get(event)
         event_command = f"{command} {flag}" if flag else command
         if event == "PostToolUse":
             ours = [
@@ -922,10 +991,11 @@ ANTIGRAVITY = WorkflowCli(
     new_work_events=frozenset(),
     child_env="ANTIGRAVITY_CONVERSATION_ID",
     prompt_time=_antigravity_prompt_time,
+    format_session_start=_inject_steps_json,
 )
 
 _PI_EXTENSION_MARKER = "// Managed by se workflow connect --cli pi."
-_PI_EXTENSION = """import { spawn } from "node:child_process";
+_PI_EXTENSION = """import { spawn, spawnSync } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type SessionContext = {
@@ -936,10 +1006,14 @@ type SessionContext = {
   };
 };
 
-function send(event: string, reason: string | undefined, ctx: SessionContext): void {
+function payloadFor(
+  event: string,
+  reason: string | undefined,
+  ctx: SessionContext,
+): string | undefined {
   const file = ctx.sessionManager.getSessionFile();
-  if (!file) return;
-  if (typeof ctx.cwd !== "string" || !ctx.cwd) return;
+  if (!file) return undefined;
+  if (typeof ctx.cwd !== "string" || !ctx.cwd) return undefined;
   const payload: {
     event: string;
     session_id: string;
@@ -951,6 +1025,12 @@ function send(event: string, reason: string | undefined, ctx: SessionContext): v
     session_file: file,
   };
   if (typeof reason === "string") payload.reason = reason;
+  return JSON.stringify(payload);
+}
+
+function send(event: string, reason: string | undefined, ctx: SessionContext): void {
+  const body = payloadFor(event, reason, ctx);
+  if (!body) return;
   try {
     const child = spawn(__PI_COMMAND__, {
       cwd: ctx.cwd,
@@ -961,7 +1041,7 @@ function send(event: string, reason: string | undefined, ctx: SessionContext): v
     child.on("error", () => {});
     if (child.stdin) {
       child.stdin.on("error", () => {});
-      child.stdin.end(JSON.stringify(payload));
+      child.stdin.end(body);
     }
     child.unref();
   } catch {
@@ -969,8 +1049,42 @@ function send(event: string, reason: string | undefined, ctx: SessionContext): v
   }
 }
 
+// Undefined when the hook failed, null when it had nothing to say.
+function startRule(ctx: SessionContext): Record<string, unknown> | null | undefined {
+  const body = payloadFor("session_start", "startup", ctx);
+  if (!body) return undefined;
+  try {
+    const out = spawnSync(`${__PI_COMMAND__} --session-start`, {
+      cwd: ctx.cwd,
+      shell: true,
+      input: body,
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    if (out.error || out.status !== 0) return undefined;
+    return out.stdout.trim() ? JSON.parse(out.stdout) : null;
+  } catch {
+    return undefined;
+  }
+}
+
 export default function seWorkflow(pi: ExtensionAPI): void {
+  let handled: string | undefined;
+  let failed: string | undefined;
   pi.on("session_start", (event, ctx) => send("session_start", event.reason, ctx));
+  pi.on("session_compact", () => {
+    handled = failed = undefined;
+  });
+  pi.on("before_agent_start", (_event, ctx) => {
+    const id = ctx.sessionManager.getSessionId();
+    if (handled === id) return undefined;
+    const rule = startRule(ctx);
+    // Ask only once more after a failure: each one can delay a prompt by 2 seconds.
+    if (rule !== undefined || failed === id) handled = id;
+    failed = id;
+    return rule ?? undefined;
+  });
   pi.on("turn_end", (_event, ctx) => send("turn_end", undefined, ctx));
   pi.on("session_shutdown", (event, ctx) =>
     send("session_shutdown", event.reason, ctx),
@@ -1137,6 +1251,9 @@ PI = WorkflowCli(
     session_env_vars=("PI_SESSION_ID",),
     new_work_events=frozenset(),
     prompt_time=_pi_prompt_time,
+    format_session_start=_pi_message_json,
+    # Pi's session_start event already wakes the detached uploader.
+    session_start_uploads=False,
 )
 
 _GROK_HOOKS: dict[str, int | None] = {

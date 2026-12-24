@@ -976,7 +976,12 @@ def test_connect_writes_standardenvs_hooks_preserving_other_files_and_entries(
 
     res = _connect("--cli", "grok")
     assert res.exit_code == 0, res.output
+    from ge_cli._workflow_cli import run_end_instruction
+
     assert "/hooks-trust" in res.output and "--trust" in res.output
+    assert "AGENTS.md" in res.output
+    assert "`se workflow done --cli grok`" in res.output
+    assert run_end_instruction("grok") in res.output
     assert other_file.read_text() == '{"hooks":{"PreToolUse":[]}}\n'
     assert target.is_symlink()
     assert real.stat().st_mode & 0o777 == 0o640

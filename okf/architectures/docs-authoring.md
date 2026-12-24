@@ -150,6 +150,7 @@ work through the latest change to `standardenvs.json`.
 It explains how `se workflow done` handles an upgrade and a shared run across CLIs,
 how a lead or subagent upload triggers a saved end, and where the closing
 turn and next prompt go.
+It describes the session-start instruction and the line Grok users can add to `AGENTS.md`.
 It lists the credentials the uploader masks, the symlink rules and how
 to sign back in. It covers resumed sessions, forks that send only their own turns, retries and which session pauses
 when a batch is malformed or a step is too large.
