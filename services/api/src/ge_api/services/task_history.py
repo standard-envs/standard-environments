@@ -331,6 +331,8 @@ async def read_attempt(
         reward_errors=errors,
     )
     # A regrade keeps no seat rows: it omits its execution's copied usage (ADR-0076).
+    # Review finding shown invalid: no seat limit here. Only the task's owner imports,
+    # files are byte-bounded, and a cap needs a measured incident (Code rules 12, 14).
     if not parent and _is_team_payload(payload):
         team = await _team_evidence(storage, trial, result)
         evidence = replace(
@@ -391,7 +393,7 @@ async def _project(
         if revision and not saved.get("revision"):
             old.imported_history = {**saved, "revision": revision}
         # Importing the same files again is how an older import gains its seats.
-        if old.purged_at is None and attempt.evidence.team_evidence_authoritative:
+        if old.purged_at is None and attempt.evidence.team_members:
             await _fill_team_seats(session, trial_id, attempt.evidence.team_members)
         return "reused"
     parent = _identity(owner, task, meta["parent"]) if meta["parent"] else None

@@ -666,7 +666,7 @@ async def test_a_seat_file_that_cannot_be_read_is_not_taken_as_absent(error, rai
         await read_attempt(storage, entries, "j", "t", ("t",))
 
 
-def _reimport(purged_at, *, authoritative=True):
+def _reimport(purged_at):
     """A second import of one stored run: its session, attempt and stored seat."""
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
@@ -689,7 +689,6 @@ def _reimport(purged_at, *, authoritative=True):
     session.scalars.return_value = [stored]
     evidence = history.replace(
         history._TrialEvidence(),
-        team_evidence_authoritative=authoritative,
         team_members=(
             TeamMemberEvidence(
                 "agent1",
@@ -760,20 +759,68 @@ async def test_a_repeated_import_stays_reused_when_seat_names_cannot_be_stored()
 
 
 @pytest.mark.parametrize(
-    "purged, authoritative",
-    [(True, True), (False, False)],
-    ids=["deleted-run", "no-team-evidence"],
+    "purged, seats", [(True, True), (False, False)], ids=["deleted-run", "no-seats"]
 )
-async def test_a_repeated_import_writes_nothing(purged, authoritative):
-    """A deleted run is left alone, as is one whose files hold no team evidence."""
+async def test_a_repeated_import_writes_nothing(purged, seats):
+    """A deleted run is left alone, as is an attempt that read no seat."""
     from datetime import UTC, datetime
 
-    session, attempt, _ = _reimport(
-        datetime.now(UTC) if purged else None, authoritative=authoritative
-    )
+    from ge_api.services import task_history as history
+
+    session, attempt, _ = _reimport(datetime.now(UTC) if purged else None)
+    if not seats:
+        attempt.evidence = history.replace(attempt.evidence, team_members=())
     assert await _import_again(session, attempt) == "reused"
     session.scalars.assert_not_awaited()
     session.add.assert_not_called()
+
+
+async def _first_import(monkeypatch, attempt):
+    """Ingest one read attempt as a new trial: the mock session and the trial's id."""
+    from unittest.mock import AsyncMock
+    from uuid import UUID, uuid4
+
+    from test_team_ingest_and_rubrics import _direct_ingest_kwargs, _MockIngestSession
+
+    from ge_api.services import results
+
+    for name in ("_intern_agent", "_intern_model"):
+        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+    attempt.payload.update(id=str(uuid4()), task_name="team/task")
+    session = _MockIngestSession()
+    await results.ingest_trial_result(
+        session,
+        attempt.payload,
+        job_id=uuid4(),
+        _evidence=attempt.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    return session, UUID(attempt.payload["id"])
+
+
+async def test_a_repeated_import_gains_the_seats_only_its_result_names(monkeypatch):
+    """A first import stores these seats, so one made before it did gains the same."""
+    from ge_api.services.task_history import read_attempt
+
+    storage, entries = _stored({"result.json": _team_result()})
+    attempt = await read_attempt(storage, entries, "j", "t", ("t",))
+    first, trial_id = await _first_import(monkeypatch, attempt)
+    session, _, _ = _reimport(None)
+    session.get.return_value.imported_history = dict(
+        fingerprint=attempt.provenance["fingerprint"]
+    )
+    session.scalars.return_value = []
+    assert await _import_again(session, attempt) == "reused"
+    added = [c.args[0] for c in session.add.call_args_list]
+    columns = [c for c in first.team_members[trial_id][0] if c != "trial_id"]
+    assert [s.seat_name for s in added] == ["agent1", "orchestrator"]
+    assert [{c: getattr(s, c) for c in columns} for s in added] == [
+        {c: row[c] for c in columns} for row in first.team_members[trial_id]
+    ]
 
 
 @pytest.mark.parametrize(
@@ -785,21 +832,9 @@ async def test_an_imported_team_cost_is_whole_only_when_every_call_is_priced(
     monkeypatch, unpriced, total
 ):
     """Harbor's sum misses seats, so the hub's amount counts, whole or as known."""
-    from unittest.mock import AsyncMock
-    from uuid import UUID, uuid4
-
-    from test_team_ingest_and_rubrics import _direct_ingest_kwargs, _MockIngestSession
-
-    from ge_api.services import results
     from ge_api.services.task_history import read_attempt
     from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 
-    for name in ("_intern_agent", "_intern_model"):
-        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
-    monkeypatch.setattr(
-        results, "record_default_efforts", AsyncMock(return_value=False)
-    )
-    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
     result = _team_result()
     result["agent_result"]["cost_usd"] = 0.33
     seats = {
@@ -815,16 +850,8 @@ async def test_an_imported_team_cost_is_whole_only_when_every_call_is_priced(
         }
     )
     attempt = await read_attempt(storage, entries, "j", "t", ("t",))
-    attempt.payload.update(id=str(uuid4()), task_name="team/task")
-    session = _MockIngestSession()
-    await results.ingest_trial_result(
-        session,
-        attempt.payload,
-        job_id=uuid4(),
-        _evidence=attempt.evidence,
-        **_direct_ingest_kwargs(),
-    )
-    row = session.trials[UUID(attempt.payload["id"])]
+    session, trial_id = await _first_import(monkeypatch, attempt)
+    row = session.trials[trial_id]
     assert row["cost_usd"] == total
     if total is None:
         assert row["harbor_payload"][RETAINED_METRICS_KEY]["known_cost_usd"] == 0.5
