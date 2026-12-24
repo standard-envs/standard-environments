@@ -126,7 +126,7 @@ def role_refusals(role: str) -> Iterator[None]:
         code = exc.code
     except ModelListUnread as exc:
         # Only a refused credential is a verdict. Review, shown invalid: "ask again only
-        # if `retryable`": a list still being made (`LISTING`) is not `retryable`.
+        # if `retryable`": one that timed out is not, and says nothing of the model.
         if exc.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE:
             code = "credential_unusable"
         elif exc.reason is CatalogUnavailableReason.LISTING:
