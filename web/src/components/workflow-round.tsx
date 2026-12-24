@@ -76,8 +76,7 @@ export function WorkflowRound({ round, linked, withStatus = false, children }: {
       <p className="flex flex-wrap items-center gap-2 text-[10.5px] text-faint">
         {withStatus ? <RoundChip status={round.status} /> : null}
         <span className="min-w-0 break-words font-mono">
-          Round · {cli} · {model} · {effort}
-          {round.createdAt ? ` · ${formatRelative(round.createdAt)}` : ""}
+          {["Round", cli, model, effort, round.createdAt && formatRelative(round.createdAt)].filter(Boolean).join(" · ")}
         </span>
         {round.retryOf ? <span className="font-mono">tried again after a failed round</span> : null}
       </p>

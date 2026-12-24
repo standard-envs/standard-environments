@@ -623,7 +623,7 @@ it("switches a button off with why where the record says no, and says one reason
   expect(within(saving).getByText("This run is still being saved")).toBeInTheDocument();
 });
 
-const NO_ANSWER = "No answer came back, so this may already be under way. The page was read again.";
+const NO_ANSWER = "No answer came back, so this may already be under way.";
 
 it.each([
   [409, "a round is starting from this run", "A round is starting from this run"],
@@ -642,7 +642,7 @@ it.each([
   const nightly = await refinedRow("nightly");
   const reads = made.calls.length;
   await userEvent.click(within(nightly).getByRole("button", { name: "Refine this run" }));
-  expect(await within(nightly).findByRole("alert")).toHaveTextContent(said);
+  expect((await within(nightly).findByRole("alert")).textContent).toBe(said);
   await waitFor(() => expect(made.calls).toHaveLength(reads + 1));
   expect(made.sent).toHaveLength(1);
   expect(within(nightly).getByRole("button", { name: "Refine this run" })).toBeEnabled();

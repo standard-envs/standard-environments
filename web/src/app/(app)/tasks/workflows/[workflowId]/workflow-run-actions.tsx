@@ -17,7 +17,7 @@ import {
 } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 
-const NO_ANSWER = "No answer came back, so this may already be under way. The page was read again.";
+const NO_ANSWER = "No answer came back, so this may already be under way.";
 /** The app's 503 for a press that never left it, word for word. */
 const NOT_SENT = "Refinement is unavailable, so nothing was sent. Try again later.";
 
