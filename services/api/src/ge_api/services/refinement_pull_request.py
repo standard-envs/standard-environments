@@ -78,6 +78,8 @@ async def pull_request_state(
     await session.commit()
     if renamed or source is None:
         return "unknown"
+    # Review, not built: "limit the asks per caller". No incident has called for a limit
+    # (CLAUDE.md, Code rules 12 and 14), so none is added.
     app = OneCallApp(github, f"the pull request state of workflow {workflow_id}")
     try:
         _, repository = await authorize_source_access(source, app)
