@@ -368,7 +368,7 @@ for live owner balance reads since `STA-951`:
   `personal` organization, with `charges_from` going from NULL to a time, posts one
   `starter_grant` entry of that amount from `platform:grants`, unless it had one before.
   Shared organizations get none; joining, leaving and moving a boundary post nothing.
-- **Pilots** get a `credit_grant` entry posted on purpose, as SQL ([ADR-0043](../adrs/adr-0043-organization-balance-and-grants.md) decision 4).
+- **Pilots** get a `credit_grant` entry posted on purpose, as SQL ([ADR-0043](../adrs/adr-0043-organization-balance-and-grants.md)).
 - **Reversals.** `uq_ledger_entries_reverses_entry_id` lets an entry be reversed once, and
   `trg_ledger_entries_reversal` refuses one that is not its mirror (same kind and amount,
   accounts swapped) or that reverses a reversal.
