@@ -309,9 +309,19 @@ def test_wheels_added_to_an_image_are_listed_and_turn_team_runs_on(
         runner_code.process_wheels.cache_clear()
         listed = {w.filename: w.digest for w in runner_code.process_wheels()}
         assert runner_code.release_runs_teams()
+        # A wheel of the same name takes the listed one's place.
+        (team / "team_harness-1.0.0-py3-none-any.whl").write_bytes(b"newer")
+        runner_code.add_wheels(team, wheels)
+        relisted = [
+            (w.filename, w.path.read_bytes()) for w in runner_code.read_manifest(wheels)
+        ]
     finally:
         runner_code.process_wheels.cache_clear()
 
+    assert relisted == [
+        (WHEEL, b"core"),
+        ("team_harness-1.0.0-py3-none-any.whl", b"newer"),
+    ]
     assert listed == {
         WHEEL: "sha256:" + hashlib.sha256(b"core").hexdigest(),
         "team_harness-1.0.0-py3-none-any.whl": "sha256:"
@@ -347,6 +357,8 @@ def test_a_prebuilt_wheel_whose_bytes_changed_is_refused(
     try:
         with pytest.raises(runner_code.CodeBundleUnavailable, match=WHEEL):
             runner_code.process_wheels()
+        with pytest.raises(runner_code.CodeBundleUnavailable, match=WHEEL):
+            runner_code.add_wheels(tmp_path / "no-team", wheels)
     finally:
         runner_code.process_wheels.cache_clear()
 

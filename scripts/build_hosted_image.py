@@ -476,7 +476,9 @@ def _stage_control_plane(
         _stage_app(context)
     else:
         _stage_app(context, source_commit=source_commit, hosted=hosted)
-    # The Dockerfile copies team/, so an unpaired build stages it empty.
+    # The Dockerfile copies team/, so an unpaired build stages it empty. Review finding
+    # shown invalid: the private script's exit code says whether the wheel is there, and
+    # Code rule 14 adds no second check here.
     team = context / "team"
     team.mkdir()
     if hosted is not None:

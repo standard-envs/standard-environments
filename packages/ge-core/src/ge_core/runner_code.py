@@ -193,11 +193,10 @@ def read_manifest(directory: Path) -> tuple[CodeWheel, ...]:
 def add_wheels(source: Path, directory: Path) -> None:
     """Copy *source*'s wheels into a prebuilt *directory* and list them in its
     manifest, so every VM installs them; the image build runs it."""
-    added = _wheels_in(source)
-    listed = read_manifest(directory)
-    for wheel in added:
-        shutil.copy(wheel.path, directory / wheel.filename)
-    write_manifest([*listed, *added], directory)
+    read_manifest(directory)  # Refuses a changed wheel before the list is rewritten.
+    for wheel in _wheels_in(source):
+        shutil.copy(wheel.path, directory)
+    write_manifest(_wheels_in(directory), directory)
 
 
 @lru_cache(maxsize=1)

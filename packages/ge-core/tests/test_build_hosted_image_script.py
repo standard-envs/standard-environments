@@ -639,12 +639,14 @@ def test_the_control_plane_image_installs_and_lists_a_staged_team_wheel(
         SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
     ).read_text()
     step = dockerfile.split("COPY team /team\nRUN ", 1)[1].split("\n\n", 1)[0]
-    team, listed = tmp_path / "team", tmp_path / "runner-code"
+    # A temp folder may itself sit under a /team path, so each path is swapped once.
+    team, listed = tmp_path / "team" / "team", tmp_path / "team" / "runner-code"
     for folder in (team, listed, tmp_path / "bin"):
-        folder.mkdir()
+        folder.mkdir(parents=True)
     runner_code.write_manifest([], listed)
     if wheel is not None:
         (team / wheel).write_bytes(b"team")
+    paths = {"/opt/ge/runner-code": str(listed), "/team": str(team)}
     pip = tmp_path / "bin" / "pip"
     pip.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/pip.log\n')
     pip.chmod(0o755)
@@ -653,9 +655,7 @@ def test_the_control_plane_image_installs_and_lists_a_staged_team_wheel(
         [
             "/bin/sh",
             "-c",
-            step.replace("/opt/ge/runner-code", str(listed)).replace(
-                "/team", str(team)
-            ),
+            re.sub("/opt/ge/runner-code|/team", lambda m: paths[m[0]], step),
         ],
         check=True,
         env={"PATH": f"{pip.parent}:{Path(sys.executable).parent}:/usr/bin:/bin"},
