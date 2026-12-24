@@ -1273,7 +1273,14 @@ async def _answer(
     commits during the pass stays for the next one."""
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
-        jobs = {job_id for _ask, job_id in asked}
+        # The pass and a rebuild (`answer_unkeyed_runs`) can read one ask: an ask gone
+        # now was answered while this waited, and its run is not worked out again.
+        asks = sa.literal([ask for ask, _job in asked], sa.ARRAY(sa.BigInteger))
+        still_open = RunListAsk.ask_id == sa.any_(asks)
+        read = sa.select(RunListAsk.job_id).where(still_open)
+        jobs = set(await session.scalars(read))
+        if not jobs:
+            return
         # Read after the lock, not `now()`: a pass that waited on the lock must not
         # stamp its rows before the rows the lock's last holder committed.
         at = await session.scalar(sa.select(sa.func.clock_timestamp()))
@@ -1289,14 +1296,7 @@ async def _answer(
         # and one covering a purged run's trial, which keeps its keys (`_granted`).
         moved |= set(await session.scalars(_purged_trials(jobs)))
         await store_covering_board_keys(session, moved)
-        await session.execute(
-            sa.delete(RunListAsk).where(
-                RunListAsk.ask_id
-                == sa.any_(
-                    sa.literal([ask for ask, _job in asked], sa.ARRAY(sa.BigInteger))
-                )
-            )
-        )
+        await session.execute(sa.delete(RunListAsk).where(still_open))
 
 
 async def _drop(session: AsyncSession, job_ids: Collection[UUID]) -> None:

@@ -31,3 +31,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because zero-display-sync.md, analyze-board.md and run-submission.md changed. Searched both for those note names, run_list_rows, answer_unkeyed, trial_keys, page_keys, analyze_parts, _rebuild_step, reader key, trial key, run pass, rebuild and withdraw: matches only on links, sources and campaign text, none on who writes a page's keys. Neither note was re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1536-key-order"
+  at: "2026-12-24T04:18:51.553067Z"
+  kind: reread
+  status: pass
+  method: "Read the consumer paragraph of Stored run rows and the trial_keys paragraph against _answer after it reads its asks again under the lock, _answer_batch, _withhold and drain_run_asks. The rest of the note was not re-read."
+  details: "Says an answer leaves out a run whose asks another answer already cleared."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1536-key-order"
+  at: "2026-12-24T04:18:54.355244Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild paragraph of Stored page keys against _answer after it reads its asks again under the lock, and answer_unkeyed_runs. The rest of the note was not re-read."
+  details: "Says neither the run pass nor a rebuild works out a run the other has stored."
