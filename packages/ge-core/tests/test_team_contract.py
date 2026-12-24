@@ -8,9 +8,10 @@ from uuid import UUID
 
 import pytest
 
-from ge_cli_core.team import Experiment
+from ge_cli_core.team import Experiment, LineupPlan
 from ge_core.harbor.team_contract import (
     TeamExecutionContract,
+    authored_workflow,
     is_team_harness_contract,
     team_execution_contracts,
 )
@@ -193,6 +194,19 @@ def test_verify_requires_the_trusted_roster_and_digest() -> None:
         TeamExecutionContract.verify(json.dumps(missing).encode(), descriptor)
     with pytest.raises(ValueError):
         TeamExecutionContract.verify(raw.replace(b"observe", b"changed"), descriptor)
+
+
+def test_the_tasks_own_terminal_reaches_the_launch() -> None:
+    """The class that runs the team finds the words in the roster of each lineup, and a
+    task that names none keeps the roster it had."""
+    team = _team() | {"terminal": ["/opt/pane", "--quiet"]}
+    swap = Experiment.model_validate({"seats": {"lead": {"harness": "alternate"}}})
+    ((_, roster),) = LineupPlan(authored_workflow(team), swap).targets()
+    assert roster["terminal"] == ["/opt/pane", "--quiet"]
+    assert "terminal" not in authored_workflow(_team())
+    assert _contracts(team) == _contracts(_team())
+    with pytest.raises(ValueError):
+        authored_workflow(team | {"terminal": "/opt/pane --quiet"})
 
 
 @pytest.mark.parametrize(

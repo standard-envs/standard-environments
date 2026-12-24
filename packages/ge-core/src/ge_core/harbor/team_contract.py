@@ -90,6 +90,10 @@ class _Workflow(_Frozen):
     task: str | None = None
     timeout_sec: int | None = None
     plugins: tuple[_Plugin, ...] = ()
+    #: The task's own program that every agent's CLI starts through, and its arguments.
+    #: Review finding shown invalid: [] and [""] need no check here, as team-harness
+    #: refuses both in setup, before any agent starts ("must be a list of words").
+    terminal: tuple[str, ...] = ()
 
 
 class TeamExecutionContract(TeamExecutionIdentity):

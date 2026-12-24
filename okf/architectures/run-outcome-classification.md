@@ -3049,7 +3049,9 @@ published, and the web app needs none: a comparable import that succeeded with a
 `MAX_INGEST_JSON_BYTES`, skipping unfetched manifest files), and `result.json`
 `agent_result.metadata.team.seats`. With hub/trace evidence observed, silent seats classify as
 `"unassigned"` (`assigned = false`, `assignment_count = 0`; else `"unknown"`), distinct from
-`"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. Per-seat usage prefers `usage.json`
+`"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. A task that names its own
+`terminal` leaves no `messages.json`, on every lane that runs teams, so its seats that worked keep
+`assignment_count = null`, shown as a dash. Per-seat usage prefers `usage.json`
 (Harbor input sum, failing closed to `null` if any present component is invalid; `cost_usd = null` when
 all requests are unpriced on 64-bit counts and `usd` is 0/null; 32-bit bounds for `sa.Integer` fields),
 falling back per token metric to ATIF trajectories. `retained_agent_metadata._team_seat_directories` reads `result.json` bounded to
