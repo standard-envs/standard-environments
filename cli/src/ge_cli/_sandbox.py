@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import json
 import re
 import sys
@@ -36,20 +37,31 @@ setup_app = typer.Typer(
     help="Set up this computer for sandboxes.", no_args_is_help=True
 )
 app.add_typer(setup_app, name="setup")
+secret_app = typer.Typer(help="Save sandbox secrets.", no_args_is_help=True)
+app.add_typer(secret_app, name="secret")
 
 _COLLECTION_PATHS = frozenset({"/sandboxes", "/sandbox-setups", "/sandbox-sizes"})
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
-class CreditRefused(_push.PushRefused):
+class Refused(_push.PushRefused):
+    """A failed sandbox call, with the status beside the server's text."""
+
+    def __init__(self, detail: str, status: int) -> None:
+        """Keep the status so a caller can hide a value before printing."""
+        super().__init__(detail)
+        self.status = status
+
+
+class CreditRefused(Refused):
     """Server refused a sandbox call for lack of prepaid credit (HTTP 402)."""
 
 
-class ServerError(_push.PushRefused):
+class ServerError(Refused):
     """Server returned 5xx, so a write may or may not have landed."""
 
 
-class InvalidResponse(_push.PushRefused):
+class InvalidResponse(Refused):
     """Server answered with non-JSON bytes."""
 
 
@@ -135,17 +147,20 @@ def request(
             method, f"{active.url}{path}", headers=active.headers, **kwargs
         )
     if response.status_code == 404 and path in _COLLECTION_PATHS:
-        raise _push.PushRefused("This server does not run sandboxes.")
+        raise Refused("This server does not run sandboxes.", 404)
+    detail = _push._detail(response)
     if response.status_code == 402:
-        raise CreditRefused(_push._detail(response))
+        raise CreditRefused(detail, 402)
     if response.status_code >= 500:
-        raise ServerError(_push._detail(response))
+        raise ServerError(detail, response.status_code)
     if not response.is_success:
-        raise _push.PushRefused(_push._detail(response))
+        raise Refused(detail, response.status_code)
     try:
         return response.json()
     except ValueError as exc:
-        raise InvalidResponse(f"invalid JSON from server: {exc}") from exc
+        raise InvalidResponse(
+            f"invalid JSON from server: {exc}", response.status_code
+        ) from exc
 
 
 def find(
@@ -422,6 +437,11 @@ def _is_tty() -> bool:
     return sys.stdin.isatty()
 
 
+def _prompt_value(name: str) -> str:
+    """Ask for a secret on a terminal without showing what is typed."""
+    return getpass.getpass(f"Value for {_cell(name)}: ")
+
+
 def _confirm_delete(name: str) -> bool:
     """Prompt on stderr for deletion without touching stdout, defaulting to No."""
     typer.echo(
@@ -519,6 +539,265 @@ def ssh_connect(
             port=port,
         )
     raise typer.Exit(code)
+
+
+_LOST_ANSWER = "the save may have landed; run the same command again to be sure"
+
+
+def _read_value(name: str) -> str:
+    """The secret from a hidden prompt on a terminal, else all of standard input."""
+    if _is_tty():
+        value = _prompt_value(name)
+    else:
+        raw = sys.stdin.buffer.read()
+        if raw.endswith(b"\r\n"):
+            raw = raw[:-2]
+        elif raw.endswith(b"\n"):
+            raw = raw[:-1]
+        try:
+            value = raw.decode()
+        except UnicodeDecodeError:
+            raise _push.PushRefused("the value is not text") from None
+    return value
+
+
+def _hosts(hosts: list[str]) -> set[str]:
+    """Hosts as the server stores them: trimmed, lower case, trailing dot dropped."""
+    return {host.strip().lower().rstrip(".") for host in hosts}
+
+
+def _organization(name: str | None) -> str | None:
+    """The organization id, or `None` for the caller's own secrets."""
+    if name is None:
+        return None
+    if _uuid_str(name) is None:
+        raise _push.PushRefused("--org takes the organization's id")
+    return name
+
+
+def _secret_name(name: str, presets: dict[str, Any]) -> str:
+    """The preset a name sets, or a refusal listing the names `set` knows."""
+    if name in presets:
+        return name
+    for preset, body in presets.items():
+        if name in body.get("variables", []):
+            return str(preset)
+    known = " ".join(_cell(preset) for preset in sorted(presets))
+    raise _push.PushRefused(
+        f"{_cell(name)} is not a sandbox secret; use `{COMMAND} sandbox secret "
+        f"set-custom`. Names set knows: {known}"
+    )
+
+
+def _own_entry(
+    entries: list[dict[str, Any]], name: str, owner: str
+) -> dict[str, Any] | None:
+    """The sandbox secret of this owner and name, ignoring provider keys."""
+    matches = [
+        entry
+        for entry in entries
+        if entry["name"] == name
+        and entry["owner_key"] == owner
+        and entry["source"] == "sandbox"
+        and entry.get("secret_id")
+    ]
+    return matches[0] if matches else None
+
+
+def _differs(entry: dict[str, Any], *, hosts: set[str], header: str, fmt: str) -> str:
+    """Which of kind, hosts, header or format keeps this secret from updating."""
+    fields = []
+    if entry["kind"] != "stand_in":
+        fields.append("kind")
+    if _hosts(entry["hosts"]) != hosts:
+        fields.append("hosts")
+    if (entry.get("header") or "").lower() != header.lower():
+        fields.append("header")
+    if entry.get("value_format") != fmt:
+        fields.append("format")
+    return " ".join(fields)
+
+
+_FIELDS = (
+    "name",
+    "kind",
+    "organization_id",
+    "hosts",
+    "header",
+    "value_format",
+    "value",
+    "secret_id",
+    "body",
+)
+
+
+def _write_refusal(exc: Refused, method: str, name: str) -> str:
+    """Our sentence for a write the server refused, never the server's words."""
+    status = exc.status
+    if status == 409 and method == "POST":
+        return f"{_cell(name)} is already in use"
+    if status == 404:
+        if method == "PUT":
+            return f"{_cell(name)} was removed; run the command again"
+        return "No such organization"
+    if status == 422 and type(exc) is Refused:
+        text = str(exc)
+        field = text.removeprefix("invalid ").removeprefix("missing ")
+        if text.startswith(("invalid ", "missing ")) and field in _FIELDS:
+            return text
+        return "HTTP 422"
+    if isinstance(exc, InvalidResponse):
+        detail = "The server's answer could not be read"
+    else:
+        detail = f"HTTP {status}"
+    if status >= 500 or isinstance(exc, InvalidResponse):
+        detail = f"{detail}; {_LOST_ANSWER}"
+    return detail
+
+
+def _save_secret(
+    name: str,
+    *,
+    org_name: str | None,
+    hosts: list[str] | None,
+    header: str | None,
+    fmt: str | None,
+    as_json: bool,
+) -> None:
+    """Create or replace one sandbox secret, printing the name and never the value."""
+    login = _push.load_login()
+    with _push.client() as http:
+        org = _organization(org_name)
+        params = {"organization_id": org} if org else None
+        try:
+            # The route is served by the hosted service, like the other sandbox calls.
+            preview = request(
+                "GET", "/sandbox-secrets", login=login, client=http, params=params
+            )
+        except Refused as exc:
+            if exc.status == 404 and org is None:
+                raise Refused("This server does not run sandboxes.", 404) from None
+            raise
+        me = _push.whoami(login, http)
+        owner = f"org_member:{org}" if org else f"user:{me}"
+        if hosts is None:
+            name = _secret_name(name, preview["presets"])
+            preset = preview["presets"][name]
+            wanted = (_hosts(preset["hosts"]), preset["header"], preset["value_format"])
+            body: dict[str, Any] = {
+                "name": name,
+                "kind": "stand_in",
+                "organization_id": org,
+            }
+        else:
+            wanted = (_hosts(hosts), header, fmt)
+            body = {
+                "name": name,
+                "kind": "stand_in",
+                "organization_id": org,
+                "hosts": hosts,
+                "header": header,
+                "value_format": fmt,
+            }
+        entry = _own_entry(preview["entries"], name, owner)
+        if entry is None:
+            method, path, action = "POST", "/sandbox-secrets", "saved"
+        else:
+            fields = _differs(entry, hosts=wanted[0], header=wanted[1], fmt=wanted[2])
+            if fields:
+                raise _push.PushRefused(f"{_cell(name)} differs: {fields}")
+            method, path = "PUT", f"/sandbox-secrets/{entry['secret_id']}/value"
+            action, body = "updated", {}
+        # The name, the organization and the saved secret are settled first,
+        # so a refusal never reads a value it does not send.
+        value = _read_value(name)
+        body["value"] = value
+        try:
+            request(method, path, login=login, client=http, json=body)
+        except httpx.TransportError:
+            raise _push.PushRefused(
+                f"The connection was lost; {_LOST_ANSWER}"
+            ) from None
+        except CreditRefused:
+            raise CreditRefused(
+                "No prepaid credit left; add credit in Settings.", 402
+            ) from None
+        except Refused as exc:
+            raise Refused(_write_refusal(exc, method, name), exc.status) from None
+    if as_json:
+        typer.echo(json.dumps({"name": name, "action": action, "organization_id": org}))
+    else:
+        typer.echo(f"{action} {_cell(name)}")
+
+
+@secret_app.command("set")
+def secret_set(
+    name: Annotated[str, typer.Argument(help="A known secret name.")],
+    org: Annotated[
+        str | None,
+        typer.Option("--org", help="Organization id; yours without it."),
+    ] = None,
+    password_stdin: Annotated[
+        bool,
+        typer.Option(
+            "--password-stdin",
+            help="Accepted for Docker scripts. A pipe is read with or without it.",
+        ),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """Save a sandbox secret by a name the server already knows."""
+    del password_stdin
+    with _errors():
+        _save_secret(
+            name,
+            org_name=org,
+            hosts=None,
+            header=None,
+            fmt=None,
+            as_json=as_json,
+        )
+
+
+@secret_app.command("set-custom")
+def secret_set_custom(
+    env: Annotated[str, typer.Option("--env", help="Name to save the value under.")],
+    host: Annotated[
+        list[str] | None,
+        typer.Option("--host", help="Host the value is sent to. Repeat for more."),
+    ] = None,
+    header: Annotated[
+        str, typer.Option("--header", help="Header that carries the value.")
+    ] = "Authorization",
+    fmt: Annotated[
+        str, typer.Option("--format", help="How the value is written.")
+    ] = "Bearer {value}",
+    org: Annotated[
+        str | None,
+        typer.Option("--org", help="Organization id; yours without it."),
+    ] = None,
+    value_stdin: Annotated[
+        bool,
+        typer.Option(
+            "--value-stdin",
+            help="Accepted for Docker scripts. A pipe is read with or without it.",
+        ),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """Save a sandbox secret under any name, with the hosts it goes to."""
+    del value_stdin
+    with _errors():
+        if not host:
+            raise _push.PushRefused("set-custom needs at least one --host")
+        _save_secret(
+            env,
+            org_name=org,
+            hosts=host,
+            header=header,
+            fmt=fmt,
+            as_json=as_json,
+        )
 
 
 @setup_app.command("ssh")

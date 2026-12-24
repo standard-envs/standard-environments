@@ -160,6 +160,8 @@ is `Dockerfile`, `stop_after` defaults to `1h` and `privileged` defaults to
 Write `{name}`, `{repo}`, `{branch}` and `{prompt}` bare in the start command.
 The renderer quotes their environment references and supplies `SE_PROMPT`
 only when the command requests it. Keep secret values out of the file.
+`se sandbox secret set NAME` and `se sandbox secret set-custom --env NAME --host HOST` save a sandbox secret. The value comes from a hidden prompt on a terminal and from standard input otherwise, and it is never an argument and never printed. `set` takes a name the server lists and sends the name, the kind and the organization; `set-custom` takes any name and sends its hosts, header and format. `--org` takes the organization's id. A secret you already own is updated when its hosts, header and format match, and refused with the differing field otherwise. A provider key saved under Credentials is never changed. Once the value is sent, a refusal prints our own sentence for its status. No prepaid credit exits 3, and any other refusal exits 2.
+
 The TOML reader passes the decoded table to `validate_sandbox`. This shared
 check rejects NUL, lone surrogates, known credential shapes and invalid
 connection names. Errors name the setting without echoing its value.

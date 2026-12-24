@@ -824,3 +824,583 @@ def test_inspect_duplicate_names_ssh_line_uses_typed_id(
     assert res.exit_code == 0, res.output
     assert f"ssh {FIRST}.sandbox" in res.output
     assert "ssh box.sandbox" not in res.output
+
+
+ME = "user-1"
+ORG = "99999999-9999-4999-8999-999999999999"
+SECRET = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+SECRET_VALUE = "sk-made-up-1190"
+
+
+def _entry(
+    *,
+    name: str,
+    owner_key: str = f"user:{ME}",
+    secret_id: str | None = SECRET,
+    kind: str = "stand_in",
+    hosts: list[str] | None = None,
+    header: str | None = "Authorization",
+    value_format: str | None = "Bearer {value}",
+    source: str = "sandbox",
+) -> dict[str, Any]:
+    """One sandbox-secret preview entry, in the server's shape."""
+    return {
+        "source": source,
+        "owner_key": owner_key,
+        "name": name,
+        "kind": kind,
+        "hosts": ["api.example.com"] if hosts is None else hosts,
+        "header": header,
+        "value_format": value_format,
+        "secret_id": secret_id,
+        "label": None,
+        "available": True,
+        "selected": False,
+    }
+
+
+def _preview(*entries: dict[str, Any]) -> dict[str, Any]:
+    """A `GET /sandbox-secrets` body with the registry names the CLI needs."""
+    return {
+        "presets": {
+            "LINEAR_API_KEY": {
+                "variables": ["LINEAR_API_KEY"],
+                "hosts": ["api.linear.app"],
+                "header": "Authorization",
+                "value_format": "{value}",
+            },
+            "OPENAI_API_KEY": {
+                "variables": ["OPENAI_API_KEY"],
+                "hosts": ["api.openai.com"],
+                "header": "Authorization",
+                "value_format": "Bearer {value}",
+            },
+            "GITHUB": {
+                "variables": ["GH_TOKEN", "GITHUB_TOKEN"],
+                "hosts": ["github.com", "api.github.com"],
+                "header": "Authorization",
+                "value_format": "Bearer {value}",
+            },
+        },
+        "entries": list(entries),
+    }
+
+
+def _refused(code: tuple[int, Any]) -> httpx.Response:
+    """One recorded refusal: bytes stay raw, anything else is a JSON body."""
+    status, payload = code
+    if isinstance(payload, bytes):
+        return httpx.Response(status, content=payload)
+    body = payload if isinstance(payload, dict) else {"detail": payload}
+    return httpx.Response(status, json=body)
+
+
+class _Secrets:
+    """Record secret calls and answer them from a small in-memory store."""
+
+    def __init__(self, preview: dict[str, Any]) -> None:
+        self.preview = preview
+        self.created: list[dict[str, Any]] = []
+        self.replaced: list[tuple[str, str]] = []
+        self.status: dict[str, tuple[int, Any]] = {}
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        """Serve identity and the sandbox-secret routes; a key cannot list orgs."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/identity/current":
+            return httpx.Response(200, json={"user_id": ME})
+        if path == "/organizations":
+            return httpx.Response(403, json={"detail": "Not authenticated"})
+        if path == "/sandbox-secrets" and request.method == "GET":
+            return httpx.Response(200, json=self.preview)
+        if path == "/sandbox-secrets" and request.method == "POST":
+            code = self.status.get("POST")
+            if code:
+                return _refused(code)
+            body = json.loads(request.content)
+            self.created.append(body)
+            return httpx.Response(201, json=_entry(name=body["name"]))
+        if path.endswith("/value") and request.method == "PUT":
+            code = self.status.get("PUT")
+            if code:
+                return _refused(code)
+            body = json.loads(request.content)
+            self.replaced.append((path.split("/")[2], body["value"]))
+            return httpx.Response(200, json=_entry(name="x"))
+        raise AssertionError(f"{request.method} {path}")
+
+
+def _secret(
+    monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
+) -> tuple[_Secrets, list[Any]]:
+    """Stand up the mock server and return its store and the calls seen."""
+    store = _Secrets(preview)
+    return store, _mock_http(monkeypatch, store.handler)
+
+
+def test_secret_set_reads_stdin_and_posts_a_stand_in(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new registry name is created from stdin, and the value stays hidden."""
+    store, seen = _secret(monkeypatch, _preview())
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+        input=SECRET_VALUE + "\n",
+    )
+    assert res.exit_code == 0, res.output
+    assert store.created == [
+        {
+            "name": "LINEAR_API_KEY",
+            "kind": "stand_in",
+            "organization_id": None,
+            "value": SECRET_VALUE,
+        }
+    ]
+    assert ("PUT",) not in {(m,) for m, _, _ in seen}
+    assert "saved LINEAR_API_KEY" in res.stdout
+    assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr
+
+
+def test_secret_value_never_reaches_output(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server refusal that repeats the value prints the status instead."""
+    store, _ = _secret(monkeypatch, _preview())
+    store.status["POST"] = (422, f"rejected {SECRET_VALUE}")
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+        input=SECRET_VALUE + "\n",
+    )
+    assert res.exit_code == 2
+    assert res.stderr.strip().endswith("HTTP 422")
+    assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr
+
+
+def test_secret_set_updates_when_hosts_differ_only_in_form(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Other case, other order and a repeated host all count as the same set."""
+    entry = _entry(
+        name="MINE",
+        hosts=["b.example.com", "a.example.com", "a.example.com"],
+        header="X-Token",
+        value_format="{value}",
+    )
+    store, _ = _secret(monkeypatch, _preview(entry))
+    res = CliRunner().invoke(
+        app,
+        [
+            "sandbox",
+            "secret",
+            "set-custom",
+            "--env",
+            "MINE",
+            "--host",
+            "A.Example.com",
+            "--host",
+            "b.example.com.",
+            "--header",
+            "x-token",
+            "--format",
+            "{value}",
+        ],
+        input=SECRET_VALUE,
+    )
+    assert res.exit_code == 0, res.output
+    assert store.replaced == [(SECRET, SECRET_VALUE)]
+    assert "updated MINE" in res.stdout
+
+
+def test_secret_set_custom_refuses_a_different_host(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host the stored set does not have exits 2 and writes nothing."""
+    entry = _entry(name="MINE", hosts=["api.example.com"])
+    store, seen = _secret(monkeypatch, _preview(entry))
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set-custom", "--env", "MINE", "--host", "other.example"],
+        input=SECRET_VALUE,
+    )
+    assert res.exit_code == 2
+    assert "MINE differs: hosts" in res.stderr
+    assert not store.created and not store.replaced
+    assert all(method == "GET" for method, _, _ in seen)
+
+
+def test_secret_set_saves_beside_a_provider_key(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A provider entry of a preset name is left alone and a sandbox secret saved."""
+    provider = _entry(
+        name="OPENAI_API_KEY", source="provider", secret_id=None, owner_key=f"user:{ME}"
+    )
+    store, _ = _secret(monkeypatch, _preview(provider))
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "OPENAI_API_KEY"], input=SECRET_VALUE + "\n"
+    )
+    assert res.exit_code == 0, res.output
+    assert store.created[0]["name"] == "OPENAI_API_KEY"
+    assert not store.replaced
+    assert "saved OPENAI_API_KEY" in res.stdout
+
+
+def test_secret_set_names_the_registry_for_an_unknown_name(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name outside the presets exits 2 and lists the names `set` knows."""
+    _, seen = _secret(monkeypatch, _preview())
+    read: list[bytes] = []
+    monkeypatch.setattr(
+        "ge_cli._sandbox._read_value", lambda name: read.append(name.encode()) or ""
+    )
+    res = CliRunner().invoke(app, ["sandbox", "secret", "set", "NOPE"])
+    assert res.exit_code == 2
+    assert read == []
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "GH_TOKEN"], input=SECRET_VALUE + "\n"
+    )
+    assert res.exit_code == 0, res.output
+    assert "saved GITHUB" in res.stdout
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "NOPE"], input=SECRET_VALUE + "\n"
+    )
+    assert res.exit_code == 2
+    assert "secret set-custom" in res.stderr
+    assert "GITHUB" in res.stderr and "LINEAR_API_KEY" in res.stderr
+    assert all(method == "GET" for method, _, _ in seen[-1:])
+
+
+def test_secret_plain_and_other_owner_are_not_changed(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plain entry is refused, and an organization's entry is not the personal one."""
+    plain = _entry(name="LINEAR_API_KEY", kind="plain")
+    store, _ = _secret(monkeypatch, _preview(plain))
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+        input=SECRET_VALUE + "\n",
+    )
+    assert res.exit_code == 2
+    assert "differs: kind" in res.stderr
+    assert not store.replaced and not store.created
+
+    fallback = _entry(name="LINEAR_API_KEY", owner_key=f"org_member:{ORG}")
+    store, _ = _secret(monkeypatch, _preview(fallback))
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+        input=SECRET_VALUE + "\n",
+    )
+    assert res.exit_code == 0, res.output
+    assert store.created and not store.replaced
+
+
+def test_secret_value_bytes(sandbox_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Non-text exits 2; empty and an interior newline reach the server."""
+    store, _ = _secret(monkeypatch, _preview())
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+        input=b"\xff\xfe",
+    )
+    assert res.exit_code == 2
+    assert "not text" in res.stderr
+    assert not store.created
+
+    for raw in (b"", b"one\ntwo"):
+        store, _ = _secret(monkeypatch, _preview())
+        res = CliRunner().invoke(
+            app, ["sandbox", "secret", "set", "LINEAR_API_KEY"], input=raw
+        )
+        assert store.created[-1]["value"] == raw.decode()
+
+
+def test_secret_second_create_and_lost_answer(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 409 names the clash; a 503 says the save may have landed."""
+    store, _ = _secret(monkeypatch, _preview())
+    store.status["POST"] = (409, "sandbox secret name already in use")
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+        input=SECRET_VALUE + "\n",
+    )
+    assert res.exit_code == 2
+    assert "LINEAR_API_KEY is already in use" in res.stderr
+
+    for status in (500, 503):
+        store.status["POST"] = (status, f"failed on {SECRET_VALUE}")
+        res = CliRunner().invoke(
+            app,
+            ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+            input=SECRET_VALUE + "\n",
+        )
+        assert res.exit_code == 2
+        assert f"HTTP {status}" in res.stderr
+        assert "may have landed" in res.stderr and "again" in res.stderr
+        assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr
+
+
+def test_secret_put_removed_meanwhile(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 404 on the value replacement says the secret was removed."""
+    entry = _entry(
+        name="LINEAR_API_KEY", hosts=["api.linear.app"], value_format="{value}"
+    )
+    store, _ = _secret(monkeypatch, _preview(entry))
+    store.status["PUT"] = (404, "no such sandbox secret")
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+        input=SECRET_VALUE + "\n",
+    )
+    assert res.exit_code == 2
+    assert "removed" in res.stderr
+
+
+def test_secret_org_and_json(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--org` sends the id, names it in `--json`, and never looks up a name."""
+    own = _entry(
+        name="LINEAR_API_KEY", hosts=["api.linear.app"], value_format="{value}"
+    )
+    shared = _entry(
+        name="LINEAR_API_KEY",
+        owner_key=f"org_member:{ORG}",
+        secret_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        hosts=["api.linear.app"],
+        value_format="{value}",
+    )
+    store, seen = _secret(monkeypatch, _preview(own, shared))
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set", "--org", ORG, "--json", "LINEAR_API_KEY"],
+        input=SECRET_VALUE + "\n",
+    )
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.stdout) == {
+        "name": "LINEAR_API_KEY",
+        "action": "updated",
+        "organization_id": ORG,
+    }
+    assert store.replaced[0][0] == "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    listed = [query for _, path, query in seen if path == "/sandbox-secrets"]
+    assert listed == [{"organization_id": ORG}]
+    assert not [path for _, path, _ in seen if path == "/organizations"]
+
+
+def test_secret_hidden_prompt_and_closed_input(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A terminal reads a hidden prompt, and a closed input sends an empty value."""
+    asked: list[str] = []
+
+    def prompt(name: str) -> str:
+        """Record the name asked for and return the value."""
+        asked.append(name)
+        return SECRET_VALUE
+
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: True)
+    monkeypatch.setattr("ge_cli._sandbox._prompt_value", prompt)
+    store, _ = _secret(monkeypatch, _preview())
+    res = CliRunner().invoke(app, ["sandbox", "secret", "set", "LINEAR_API_KEY"])
+    assert res.exit_code == 0, res.output
+    assert asked == ["LINEAR_API_KEY"]
+    assert store.created[0]["value"] == SECRET_VALUE
+    assert SECRET_VALUE not in res.stdout
+
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: False)
+    store, _ = _secret(monkeypatch, _preview())
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "LINEAR_API_KEY"], input=b""
+    )
+    assert store.created[-1]["value"] == ""
+
+
+def test_secret_402_exits_3(sandbox_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 402 on the secret write exits 3, and its text never holds the value."""
+    store, _ = _secret(monkeypatch, _preview())
+    store.status["POST"] = (402, f"no credit for {SECRET_VALUE}")
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+        input=SECRET_VALUE + "\n",
+    )
+    assert res.exit_code == 3
+    assert "No prepaid credit left; add credit in Settings." in res.stderr
+    assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr
+
+
+def _disguises(value: str) -> list[str]:
+    """Spellings a server could use to hand a value back."""
+    import base64
+    from urllib.parse import quote
+
+    return [value, quote(value), base64.b64encode(value.encode()).decode(), value[::-1]]
+
+
+def test_secret_write_refusal_hides_every_spelling(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the value is sent, no status prints anything the server wrote."""
+    value = "p@ss/word"
+    spells = _disguises(value)
+    entry = _entry(
+        name="LINEAR_API_KEY", hosts=["api.linear.app"], value_format="{value}"
+    )
+    shapes = (
+        lambda text: text,
+        lambda text: {"detail": [{"msg": text}]},
+        lambda text: text.encode("utf-16"),
+    )
+    cases = (
+        (method, status, shape)
+        for method in ("POST", "PUT")
+        for status in (402, 404, 409, 422, 500)
+        for shape in shapes
+    )
+    for method, status, shape in cases:
+        preview = _preview(entry) if method == "PUT" else _preview()
+        store, _ = _secret(monkeypatch, preview)
+        store.status[method] = (status, shape(" ".join(spells)))
+        res = CliRunner().invoke(
+            app,
+            ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+            input=value + "\n",
+        )
+        assert res.exit_code == (3 if status == 402 else 2)
+        shown = res.stdout + res.stderr
+        assert not any(spell in shown for spell in spells), shown
+
+
+def test_secret_lost_answer_once(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 5xx, a broken body and a lost connection each say it once."""
+    entry = _entry(
+        name="LINEAR_API_KEY", hosts=["api.linear.app"], value_format="{value}"
+    )
+    for method in ("POST", "PUT"):
+        for status in (500, 503, 200):
+            store, _ = _secret(
+                monkeypatch, _preview(entry) if method == "PUT" else _preview()
+            )
+            store.status[method] = (
+                status,
+                b"\xff not json" if status == 200 else "failed",
+            )
+            res = CliRunner().invoke(
+                app,
+                ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+                input=SECRET_VALUE + "\n",
+            )
+            assert res.exit_code == 2
+            assert res.stderr.count("may have landed") == 1, res.stderr
+            if status == 200:
+                assert "could not be read" in res.stderr
+
+    def fail(request: httpx.Request) -> httpx.Response:
+        """Drop the connection once the write is sent."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/identity/current":
+            return httpx.Response(200, json={"user_id": ME})
+        if request.method == "GET":
+            present = _preview(entry) if seen else _preview()
+            seen.append(request.method)
+            return httpx.Response(200, json=present)
+        raise httpx.ConnectError("reset")
+
+    seen: list[str] = []
+    for _ in ("POST", "PUT"):
+        _mock_http(monkeypatch, fail)
+        res = CliRunner().invoke(
+            app,
+            ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+            input=SECRET_VALUE + "\n",
+        )
+        assert res.exit_code == 2
+        assert "The connection was lost" in res.stderr
+        assert res.stderr.count("may have landed") == 1
+
+
+def test_secret_422_names_only_a_known_field(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 422 keeps `invalid <field>` for a field the server knows, else the status."""
+    store, _ = _secret(monkeypatch, _preview())
+    store.status["POST"] = (422, "invalid hosts")
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "LINEAR_API_KEY"], input=SECRET_VALUE + "\n"
+    )
+    assert "invalid hosts" in res.stderr
+    store.status["POST"] = (422, "invalid password")
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "LINEAR_API_KEY"], input=SECRET_VALUE + "\n"
+    )
+    assert res.stderr.strip().endswith("HTTP 422")
+
+
+def test_secret_escaped_value_hidden(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A structured detail that repeats an escaped value prints the status."""
+    value = "a\\b"
+    store, _ = _secret(monkeypatch, _preview())
+    store.status["POST"] = (422, {"detail": [{"msg": f"rejected {value!r}"}]})
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "LINEAR_API_KEY"], input=value + "\n"
+    )
+    assert res.exit_code == 2
+    assert res.stderr.strip().endswith("HTTP 422")
+    assert ascii(value)[1:-1] not in res.stderr
+
+
+def test_secret_server_without_sandboxes(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 404 on the secret list says the server runs no sandboxes."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Refuse the secret routes as a server without them."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/sandbox-secrets":
+            return httpx.Response(404, json={"detail": "Not Found"})
+        raise AssertionError(path)
+
+    _mock_http(monkeypatch, handler)
+    res = CliRunner().invoke(app, ["sandbox", "secret", "set", "LINEAR_API_KEY"])
+    assert res.exit_code == 2
+    assert "This server does not run sandboxes." in res.stderr
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "--org", ORG, "LINEAR_API_KEY"]
+    )
+    assert res.exit_code == 2
+    assert "Not Found" in res.stderr
+    assert "does not run sandboxes" not in res.stderr
+
+
+def test_secret_org_not_an_id(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name where an id belongs stops before the value or the server."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Fail if the command reaches the server at all."""
+        raise AssertionError(request.url.path)
+
+    _mock_http(monkeypatch, handler)
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "secret", "set", "--org", "shared", "LINEAR_API_KEY"],
+        input=SECRET_VALUE + "\n",
+    )
+    assert res.exit_code == 2
+    assert "--org takes the organization's id" in res.stderr
+    assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr
