@@ -54,7 +54,8 @@ GRANT USAGE ON SCHEMA t2s_shared TO PUBLIC;
 GRANT CREATE ON SCHEMA t2s_shared TO t2s_maker;
 CREATE EXTENSION IF NOT EXISTS vector SCHEMA t2s_shared;
 -- These run as t2s_maker, whoever calls them, and change roles one call at a time: COMMENT ON ROLE t2s_jobs takes a
--- lock that only t2s_maker can keep. Any job can take an advisory lock and hold it, so none is used here.
+-- lock on the role itself, comment or none, that only t2s_maker can keep. Any job can take an advisory lock and
+-- hold it, so none is used here.
 SET LOCAL ROLE t2s_maker;
 -- Makes a person's role and schema, and <owner>_rows, the role their jobs work as: it changes rows and makes nothing.
 CREATE OR REPLACE FUNCTION t2s_shared.make_owner(owner text) RETURNS void
@@ -162,7 +163,8 @@ BEGIN
   FOR old IN SELECT substr(rolname, 9) FROM pg_roles WHERE rolname ~ '^t2s_job_[0-9a-f]{32}$' AND rolname <> login
               AND (rolvaliduntil < now() OR NOT rolcanlogin) LOOP
     BEGIN
-      PERFORM t2s_shared.shut_job(old), t2s_shared.drop_job(old);
+      PERFORM t2s_shared.shut_job(old);
+      PERFORM t2s_shared.drop_job(old);
     EXCEPTION WHEN OTHERS THEN
       RAISE WARNING 'job %: its old login could not be closed: %', old, SQLERRM;
     END;
