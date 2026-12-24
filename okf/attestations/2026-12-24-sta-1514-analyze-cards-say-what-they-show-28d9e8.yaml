@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1514"
+  at: "2026-12-24T04:25:59.598429Z"
+  kind: reread
+  status: pass
+  method: "In the same command, read the STA-1514 lines of analyze-board.md (Tools called, k-disc, Trial outcomes axis, Share of tasks) and docs-authoring.md's STA-1514 line against board-charts.ts, board-tables.tsx, board-bars.tsx, board-cards.tsx and the changed analyze.json sentences; the rest of both notes was not re-read."
+  details: "Five Analyze cards: axis named Attempts, Share of tasks name, Difficulty (i) count, clearest-first order, Tools called opening on servers."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1514"
+  at: "2026-12-24T04:25:59.598429Z"
+  kind: reread
+  status: pass
+  method: "In the same command, read the STA-1514 lines of analyze-board.md (Tools called, k-disc, Trial outcomes axis, Share of tasks) and docs-authoring.md's STA-1514 line against board-charts.ts, board-tables.tsx, board-bars.tsx, board-cards.tsx and the changed analyze.json sentences; the rest of both notes was not re-read."
+  details: "Five Analyze cards: axis named Attempts, Share of tasks name, Difficulty (i) count, clearest-first order, Tools called opening on servers."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1514"
+  at: "2026-12-24T04:27:05.987179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for analy, discrimination, Tools called, Cover@ and Trial outcomes: analy matches lines 12, 53, 61, 63, 138 and 148 (its sources entry, the Analyze board a finished campaign reaches, score-path locks and marks, a section reference and a strategy link), none naming the five cards; no other term matches. The rest of the note and the campaign code were not read."
