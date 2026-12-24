@@ -239,7 +239,7 @@ def test_download_replays_the_same_profiles_and_counts():
     ],
 )
 async def test_submit_plans_what_the_preview_showed(bundle_storage, choices, expected):
-    """A preview's experiment, submitted, plans the lineups and trials it showed."""
+    """This team's preview experiment, submitted, plans the lineups and trials shown."""
     import tomllib
 
     from ge_cli_core.team import LineupChoices

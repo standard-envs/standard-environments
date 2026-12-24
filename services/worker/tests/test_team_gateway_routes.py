@@ -1541,7 +1541,7 @@ async def test_a_team_with_no_operator_record_launches_as_an_ordinary_task(
 async def test_each_seats_plugins_reach_the_file_its_team_installs_from(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A swapped seat and a default one each keep their own plugin list and source."""
+    """Swapped and default seats keep their plugins; the team keeps their sources."""
     task = b"""
 [[metadata.team.plugins]]
 name = "probe"
