@@ -629,7 +629,7 @@ it.each([
   [503, "Refinement is unavailable, so nothing was sent. Try again later.", "Refinement is unavailable, so nothing was sent. Try again later."],
   [502, "API is unavailable", NO_ANSWER],
   [0, "", NO_ANSWER],
-  [404, "Workflow not found", "Refinement is unavailable. Try again later."],
+  [404, "Run not found", "This run was not found."],
 ])("after a %s to a press says so, reads once more and presses nothing again", async (status, detail, said) => {
   app();
   const made = service(doc({ runs: [record("nightly", { actions: buttons() })] }));
@@ -642,6 +642,22 @@ it.each([
   await waitFor(() => expect(made.calls).toHaveLength(reads + 1));
   expect(made.sent).toHaveLength(1);
   expect(within(nightly).getByRole("button", { name: "Refine this run" })).toBeEnabled();
+});
+
+it.each([
+  ["Mark as refined", "This run was not found."],
+  ["Retry the build", "This round was not found."],
+])("after a 404 to %s says what was not found", async (name, said) => {
+  app();
+  const made = service(doc({
+    runs: [record("nightly", { rounds: ["r1"], round: "r1", actions: buttons() })],
+    rounds: [round("r1", { status: "build_failed", actions: [action("retry_build", "Retry the build")] })],
+  }));
+  made.press = { status: 404, body: { detail: "Workflow not found" } };
+  renderPage();
+  const nightly = await refinedRow("nightly");
+  await userEvent.click(within(nightly).getByRole("button", { name }));
+  expect(await within(nightly).findByRole("alert")).toHaveTextContent(said);
 });
 
 it.each([

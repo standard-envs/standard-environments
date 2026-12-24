@@ -11,11 +11,12 @@ const NO_ANSWER = "No answer came back, so this may already be under way. The pa
 /** The app's 503 for a press that never left it, word for word. */
 const NOT_SENT = "Refinement is unavailable, so nothing was sent. Try again later.";
 
-/** The line for a press that got no yes: the service's refusal, or that nobody knows what happened. */
-function pressFailure(error: unknown): string {
+/** The line for a press that got no yes: a refusal, what it was pressed on not found, or no answer. */
+function pressFailure(error: unknown, on: "run" | "round"): string {
   if (error instanceof DatasetRequestError && error.message === NOT_SENT) return NOT_SENT;
   // From 500 up, the web's own 502 included, or a dropped connection: it may have been done.
   if (!(error instanceof DatasetRequestError) || error.status >= 500) return NO_ANSWER;
+  if (error.status === 404) return `This ${on} was not found.`;
   const refused = refusalOf(error);
   // The service's sentences start in lower case.
   return refused.charAt(0).toUpperCase() + refused.slice(1);
@@ -32,8 +33,8 @@ function usePress<Sent>(userId: string, workflowId: string, send: (sent: Sent) =
 }
 
 /** Why a press got no yes. */
-function Refused({ error }: { error: unknown }) {
-  return <p role="alert" className="text-[11.5px] text-err">{pressFailure(error)}</p>;
+function Refused({ error, on }: { error: unknown; on: "run" | "round" }) {
+  return <p role="alert" className="text-[11.5px] text-err">{pressFailure(error, on)}</p>;
 }
 
 /** The owner's buttons on one finished run. */
@@ -83,8 +84,8 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
         ) : null}
       </div>
       {reasons.map((why) => <p key={why} className="text-[11px] text-faint">{why}</p>)}
-      {refine.isError ? <Refused error={refine.error} /> : null}
-      {mark.isError ? <Refused error={mark.error} /> : null}
+      {refine.isError ? <Refused error={refine.error} on="run" /> : null}
+      {mark.isError ? <Refused error={mark.error} on="run" /> : null}
     </div>
   );
 }
@@ -107,7 +108,7 @@ export function RetryBuild({ userId, workflowId, round }: { userId: string; work
           {offer?.note ? <span className="text-[11px] text-muted">{offer.note}</span> : null}
         </div>
       ) : null}
-      {retry.isError ? <Refused error={retry.error} /> : null}
+      {retry.isError ? <Refused error={retry.error} on="round" /> : null}
     </div>
   );
 }

@@ -602,8 +602,8 @@ nothing about the workflow at all. It reads the folder, its runs and
 `refinement:<id>` and the other two on `trace_folder:<id>`. Only its owner gets buttons, drawn
 from the records' actions (STA-1440); a finished run with no record has Refine too. After a
 press the page reads the workflow again, shows a 409 or 422 sentence with a capital, says for
-a 502, 503 or dropped connection that the press may be under way (unless the app says it sent
-nothing), and presses nothing again.
+a 404 that the run or the round was not found, and for a 502, 503 or dropped connection that the
+press may be under way (unless the app says it sent nothing), and presses nothing again.
 
 The page's second view, Event log (`?view=log`, STA-1421), reads
 `GET /refinement/workflows/{id}/events` with the search fields the reader picks, `from` as
