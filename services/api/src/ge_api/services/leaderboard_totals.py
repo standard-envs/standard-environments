@@ -38,7 +38,7 @@ from ge_api.services.dataset_leaderboard import (
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import group_evidence, private_group_scope
-from ge_api.services.leaderboard_scoring import kept_samples
+from ge_api.services.leaderboard_scoring import ranked_samples
 from ge_api.services.lock_order import held_owners, lock_owners
 
 logger = logging.getLogger(__name__)
@@ -162,46 +162,31 @@ def totals_select(evidence: sa.CTE, owner: Owner) -> sa.Select[Any]:
     keys = ("round_pool", "config_digest", "task_key")
     # A returned fork's trial fills its own and its parent's slot (`run_family`), so a
     # root is kept per family, as a family-narrowed rewrite keeps it.
-    kept = kept_samples(samples, *(samples.c[key] for key in keys), name="totals_root")
-    counted = (
-        sa.select(
-            *(kept.c[key] for key in keys),
-            sa.func.count().label("attempts"),
-            sa.func.count().filter(kept.c.solved.is_(True)).label("successes"),
-        )
-        .group_by(*(kept.c[key] for key in keys))
-        .cte("totals_kept")
-    )
-    ranked = samples.c.sample_rank
+    rows = ranked_samples(
+        samples, *(samples.c[key] for key in keys), name="totals_root"
+    ).c
+    kept = rows.root_rank == 1
 
     def in_order(column: Any) -> Any:
         """*column* over the attempts, in sample order."""
-        return sa.func.array_agg(aggregate_order_by(column, ranked))
+        return sa.func.array_agg(aggregate_order_by(column, rows.sample_rank))
 
-    listed = (
-        sa.select(
-            *(samples.c[key] for key in keys),
-            samples.c.config,
-            *(in_order(samples.c[source]).label(stored) for stored, source in ATTEMPTS),
-            sa.func.jsonb_agg(aggregate_order_by(samples.c.judge, ranked)).label(
-                "judges"
-            ),
-        )
-        .group_by(*(samples.c[key] for key in keys), samples.c.config)
-        .cte("totals_listed")
-    )
+    # Counted beside the arrays: joining two groupings reran one of them for each row of
+    # the other, 18.6 s of a 40.4 s read (2026-12-24). A digest has one config.
     return sa.select(
         sa.literal(owner[0], sa.Text).label("owner_kind"),
         sa.literal(owner[1], sa.Uuid).label("owner_id"),
         sa.literal(owner[2], sa.Text).label("creator"),
-        *(listed.c[key] for key in keys),
-        listed.c.config,
-        counted.c.attempts,
-        counted.c.successes,
-        *(listed.c[stored] for stored, _ in ATTEMPTS),
-        listed.c.judges,
+        *(rows[key] for key in keys),
+        rows.config,
+        sa.func.count().filter(kept).label("attempts"),
+        sa.func.count().filter(kept, rows.solved.is_(True)).label("successes"),
+        *(in_order(rows[source]).label(stored) for stored, source in ATTEMPTS),
+        sa.func.jsonb_agg(aggregate_order_by(rows.judge, rows.sample_rank)).label(
+            "judges"
+        ),
         sa.literal(WRITER_VERSION, sa.SmallInteger).label("writer_version"),
-    ).join(counted, sa.and_(*(listed.c[key] == counted.c[key] for key in keys)))
+    ).group_by(*(rows[key] for key in keys), rows.config)
 
 
 def stored_evidence(totals: sa.FromClause) -> sa.CTE:

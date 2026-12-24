@@ -62,12 +62,10 @@ class ScoredConfiguration:
     observed: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
-def kept_samples(
-    samples: sa.CTE, *configuration: Any, name: str = "leaderboard"
-) -> sa.CTE:
-    """One sample per run root and *configuration* columns, its earliest by
-    (sample_rank, match_order) as Harbor rounds it; *name* prefixes its CTE names."""
-    ranked = sa.select(
+def ranked_samples(samples: sa.CTE, *configuration: Any, name: str) -> sa.CTE:
+    """*samples* with `root_rank`, 1 on the sample kept per run root and *configuration*
+    columns: its earliest by (sample_rank, match_order), as Harbor rounds it."""
+    return sa.select(
         samples,
         sa.func.row_number()
         .over(
@@ -76,7 +74,12 @@ def kept_samples(
         )
         .label("root_rank"),
     ).cte(f"{name}_ranked_samples")
-    return sa.select(ranked).where(ranked.c.root_rank == 1).cte(f"{name}_kept")
+
+
+def kept_samples(samples: sa.CTE, *configuration: Any) -> sa.CTE:
+    """The sample `ranked_samples` keeps for each run root and *configuration*."""
+    ranked = ranked_samples(samples, *configuration, name="leaderboard")
+    return sa.select(ranked).where(ranked.c.root_rank == 1).cte("leaderboard_kept")
 
 
 async def score_samples(
