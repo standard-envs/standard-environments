@@ -90,7 +90,8 @@ The optional Zero client shares query sources with `services/zero`. Next's Turbo
 and webpack aliases resolve those imports through the web package's Zero installation,
 so separate service and web dependency installs cannot create two client runtimes.
 Each `mise run web` start installs web's packages and then runs
-`make services/zero/node_modules`. That links each package those sources import and
+`make services/zero/node_modules`; the team's `lane-ready` tool (outside this repo) runs
+`web/setup.sh` in each new worktree, which runs `make -C .. -B web/node_modules services/zero/node_modules`. That links each package those sources import and
 `services/zero/node_modules` lacks (`zod`, and `@rocicorp/zero` unless Zero is
 installed there) to web's copy, so a fresh worktree's web needs no `npm ci` in
 `services/zero`; `mise run dev:zero` runs one the first time it starts the service.
