@@ -2023,7 +2023,6 @@ def test_build_reports_running_billed_build_on_ambiguous_start_or_wait_refusal(
     assert "no such setup" in res.stderr
 
 
-ORG = "44444444-4444-4444-8444-444444444444"
 SANDBOX = "55555555-5555-4555-8555-555555555555"
 KEYED = (
     '[sandbox]\nname="my-team"\nsize="large"\n'
