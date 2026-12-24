@@ -121,7 +121,14 @@ The rest of the person's file, its permissions and a symlink to it are kept. Tha
 configuration checks the host key strictly, turns agent and X11 forwarding off, and
 connects through `se sandbox ssh-connect`. `se sandbox ssh NAME [-- command]` runs the
 system `ssh` with that configuration alone, so it works before setup. When several
-sandboxes carry the name, it prints their ids and connects to none.
+sandboxes carry the name, it prints their ids and connects to none. Connections were
+tested from OpenSSH 8.4 on; 8.1 is too old.
+
+A git link in someone else's repository can choose the host and the login name, and `ssh`
+runs our command in the person's shell. So the configuration applies only to the login
+name `sandbox`, the only one a sandbox accepts, and to hosts without a single quote, and
+the command holds no login name. One case stays open: in tcsh, with an OpenSSH before 9.6
+that lacks the backported check, a line break in the host can still run a command.
 
 Each SSH connection uses a short-lived certificate signed through Cloud KMS for one
 sandbox and a one-use ticket for the gateway. The gateway redeems the ticket before

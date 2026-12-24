@@ -146,7 +146,6 @@ def ssh_connect(
     socket_dir: Annotated[Path | None, typer.Option("--socket-dir")] = None,
     config_home: Annotated[Path | None, typer.Option("--config-home")] = None,
     port: Annotated[int, typer.Option("--port")] = 22,
-    user: Annotated[str, typer.Option("--user")] = "sandbox",
 ) -> None:
     """Open an SSH WebSocket relay for OpenSSH `ProxyCommand`."""
     with _errors():
@@ -156,7 +155,6 @@ def ssh_connect(
             socket_dir=socket_dir,
             config_home=config_home,
             port=port,
-            user=user,
         )
     raise typer.Exit(code)
 

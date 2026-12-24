@@ -147,7 +147,6 @@ def test_our_config_is_private_and_keeps_the_persons_agent_out(tmp_path: Path) -
         "ForwardAgent no",
         "ForwardX11 no",
         "Port 22",
-        "ProxyJump none",
         "IdentityFile none",
         "IdentitiesOnly no",
         "StrictHostKeyChecking yes",
@@ -159,7 +158,40 @@ def test_our_config_is_private_and_keeps_the_persons_agent_out(tmp_path: Path) -
     assert f"'{tmp_path}/bin dir/se' sandbox ssh-connect" in proxy
     assert f"--dir {shlex.quote(str(ssh_dir))}" in proxy
     assert f"--config-home {shlex.quote(str(tmp_path / 'se config'))}" in proxy
-    assert proxy.endswith("--port %p --user '%r' -- '%h'")
+    assert proxy.endswith("--port %p -- '%h'")
+
+
+def test_a_name_in_someone_elses_link_cannot_leave_its_quotes() -> None:
+    """A git link picks host and login name, and `ssh` before 9.6 gives both to a shell
+    as they are: a quote in the host skips our block, the login name is never passed."""
+    text = _sandbox_ssh.write_config().read_text()
+    head, block = text.split("Match ", 1)
+    assert head.split() == ["Host", "*.sandbox", "User", "sandbox"]
+    assert block.startswith('originalhost "!*\'*,*.sandbox" user sandbox\n')
+    assert "%r" not in text
+
+
+def test_no_jump_host_line_stops_older_ssh_from_reading_our_command() -> None:
+    """OpenSSH up to 10.0, as released, ignores a `ProxyCommand` below any `ProxyJump`,
+    even `none`, and then looks `NAME.sandbox` up in DNS."""
+    assert "ProxyJump" not in _sandbox_ssh.write_config().read_text()
+
+
+@pytest.mark.parametrize(
+    ("target", "ours"),
+    [("box.sandbox", True), ("sandbox@box.sandbox", True), ("root@box.sandbox", False)],
+)
+def test_ssh_takes_our_command_for_the_one_login_name(
+    tmp_path: Path, target: str, ours: bool
+) -> None:
+    """The system `ssh` reads our block and uses no jump host set for every host."""
+    ours_text = _sandbox_ssh.write_config().read_text()
+    config = tmp_path / "config"
+    config.write_text(f"{ours_text}\nHost *\n    ProxyJump jump.example\n")
+    argv = ["ssh", "-G", "-F", str(config), target]
+    found = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+    assert ("sandbox ssh-connect" in found) is ours
+    assert ("jump.example" in found) is not ours
 
 
 def test_socket_folder_uses_ssh_dir_when_short_and_falls_back_when_long(

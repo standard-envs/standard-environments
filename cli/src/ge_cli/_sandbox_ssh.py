@@ -36,13 +36,14 @@ _RELAY_CHUNK_BYTES = 65536
 _STALE_KEY_DIR_AGE_SECONDS = 3600
 _PID_RE = re.compile(r"SSH_AGENT_PID=(\d+);")
 
-#: `ssh` takes the first value it reads, so these win over the person's own. `Port 22`
-#: and `ProxyJump none` fix `%C` to `SHA1(%l%h%p%r)` and keep host-key names plain.
+#: `ssh` takes the first value it reads, so these win over the person's own. A
+#: `ProxyCommand` turns off every later `ProxyJump`, so `%C` is `SHA1(%l%h%p%r)`.
 _CONFIG = """\
 Host *.sandbox
     User sandbox
+
+Match originalhost "!*'*,*.sandbox" user sandbox
     Port 22
-    ProxyJump none
     ProxyCommand {command}
     IdentityAgent "{socket_folder}/%C.agent"
     IdentityFile none
@@ -66,7 +67,9 @@ def _literal(path: object) -> str:
 
 
 def _token_hash(host: str, port: int, user: str) -> str:
-    """OpenSSH's `%C` hash for `ProxyJump none`: `SHA1(%l%h%p%r)`."""
+    """OpenSSH's `%C` hash without a jump host: `SHA1(%l%h%p%r)`."""
+    # Review: "`%l` has the domain, `gethostname()` may not". `ssh` takes `%l` from
+    # `gethostname()` too: same hash with a domain set, on 8.4, 9.2, 9.6 and 10.0.
     raw = f"{socket.gethostname()}{host}{port}{user}".encode()
     return hashlib.sha1(raw).hexdigest()
 
@@ -118,7 +121,7 @@ def _ensure_private_dir(path: Path, *, strict: bool) -> None:
 
 def write_config() -> Path:
     """Write our config, readable by the owner only, and return it. Not handled in its
-    path: a `"` stops every `ssh`, and `${` every `ssh` to a sandbox."""
+    path: a `"` can stop every `ssh`, and `${` every `ssh` to a sandbox."""
     program = shutil.which(sys.argv[0]) or shutil.which(COMMAND)
     if program is None:
         raise _push.PushRefused(f"cannot find the `{COMMAND}` program on PATH")
@@ -137,9 +140,9 @@ def write_config() -> Path:
         parts.extend(["--socket-dir", _literal(shlex.quote(str(sock_dir)))])
     if cfg_home := _active_config_home():
         parts.extend(["--config-home", _literal(shlex.quote(str(cfg_home)))])
-    # Review note: OpenSSH 9.6+ rejects shell metacharacters in %h and %r,
-    # and ProxyCommand has no %C, so single-quoting matches documented quoting.
-    parts.extend(["--port", "%p", "--user", "'%r'", "--", "'%h'"])
+    # Someone else's git link can choose the host and login name, and `ssh` runs this in
+    # a shell: so no login name here, and the `Match` skips a host with a quote in it.
+    parts.extend(["--port", "%p", "--", "'%h'"])
     text = _CONFIG.format(
         command=" ".join(parts),
         folder=_literal(ssh_dir),
@@ -607,7 +610,6 @@ def connect(
     socket_dir: Path | None = None,
     config_home: Path | None = None,
     port: int = 22,
-    user: str = "sandbox",
     stdin_fd: int = 0,
     stdout_fd: int = 1,
 ) -> int:
@@ -633,7 +635,7 @@ def connect(
         login.url,
     )
 
-    key = _token_hash(host, port, user)
+    key = _token_hash(host, port, "sandbox")
     lock_path = active_ssh_dir / f"{key}.lock"
     known_hosts_path = active_ssh_dir / f"{key}.known_hosts"
     meta_path = active_ssh_dir / f"{key}.json"
