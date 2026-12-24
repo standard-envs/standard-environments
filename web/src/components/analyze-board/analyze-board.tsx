@@ -343,7 +343,8 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
 /** When a rows page's build was stored, or when a page scored live for this reader was read, and whether its scores are updating. */
 type RowsBuild = { at: string | number; updating: boolean };
 // Review finding (rows with no build time ask at every re-read) is the agreed design (STA-1034): rows scored live for this
-// reader name no build, so nothing else tells them of one, and they are read again on an event or a reconnect, never on a timer.
+// reader name no build, so nothing else tells them of one, and they are read again on an event, a reconnect or the window's focus,
+// never on a timer.
 /** The build *read*'s rows came from, once there are any. */
 export const rowsBuild = (read: { data?: { computed_at?: string | null; scores_updating?: boolean }; dataUpdatedAt: number }): RowsBuild | undefined =>
   read.data && { at: read.data.computed_at ?? read.dataUpdatedAt, updating: !!read.data.scores_updating };
@@ -381,6 +382,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const judgeParts = grant ? (ids?.judge_board_id ? grant.judgeParts : undefined) : ownJudgeParts;
   // Whether a rebuild shows without a reload: a shared answer read over REST is stored after its rebuild's event.
   // Review finding (false for a dataset whose rows are hidden) shown invalid: with no rows the page draws no dataset board.
+  // Review finding (a board given neither `rows` nor a moving `revision` never refreshes) shown invalid: both mounts pass one.
   const refreshes = !source.shared || status.served || (!!replica && !!ids?.replicated);
   const live = useMemo(() => (ids && Array.isArray(parts) && (!ids.judge_board_id || Array.isArray(judgeParts))
     ? boardFromParts(ids, parts, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, parts, judgeParts]);
@@ -423,6 +425,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   }, [boardId, digest, landed, refetchStatus, grant]);
   // Over REST the rows, read again on every rebuild event, tell this board's rebuild: they name another build or stop
   // saying scores are updating. A shared answer still being prepared is stored after that event, so it is not asked for again.
+  // Review finding (no ask when the rows start updating, so no notice then) is the agreed design (STA-1034): one read a rebuild.
   const { at: builtAt, updating = false } = rows ?? {};
   const overRest = !Array.isArray(parts) && !status.pending;
   const statusUpdating = !!ids && (ids.scores_updating || !!ids.run_in_progress);

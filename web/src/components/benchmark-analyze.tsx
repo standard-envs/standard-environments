@@ -673,7 +673,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelOwnerKey = modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience);
   const modelPageKey = [...modelOwnerKey, "analyze-rows"];
   // From the cache, as the read itself waits below for this status to allow the setup. The key names that setup: an
-  // owner keeps one per audience, edited in place.
+  // owner keeps one per audience, edited in place. Review finding (removing a group from the setup starts the board over) is
+  // the rule Standard boards follow too: the rows do not tell an edit from a lost right.
   const modelLosses = useRowLosses(hashKey(modelPageKey), client.getQueryData<ModelGroupPage>(modelPageKey));
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", modelLosses || undefined, undefined, modelMetrics && !!settingsId);
   const modelFallback = !modelView || modelSummary.isPending ? null : modelFallbackReason(modelSummary, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
