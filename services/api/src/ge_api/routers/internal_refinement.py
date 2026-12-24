@@ -79,6 +79,7 @@ _REFUSAL_STATUS = {
     "no_database": status.HTTP_404_NOT_FOUND,
     "gateway_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
     "provider_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
+    "models_unread": status.HTTP_503_SERVICE_UNAVAILABLE,
     "no_bucket": status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 

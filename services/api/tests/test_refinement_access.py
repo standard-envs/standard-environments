@@ -767,7 +767,7 @@ async def test_a_role_is_told_the_name_its_cli_takes(
 #: What an unread list answers, by why: asking again helps, unless the provider refused
 #: the credential itself.
 UNREAD = [
-    (CatalogUnavailableReason.LISTING, (503, "provider_unavailable")),
+    (CatalogUnavailableReason.LISTING, (503, "models_unread")),
     (CatalogUnavailableReason.PROVIDER_TIMEOUT, (503, "provider_unavailable")),
     (CatalogUnavailableReason.INVALID_RESPONSE, (503, "provider_unavailable")),
     (CatalogUnavailableReason.CREDENTIAL_UNUSABLE, (409, "credential_unusable")),
