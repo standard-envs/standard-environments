@@ -106,8 +106,9 @@ describe("workbench run actions", () => {
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
     vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
-    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
-    stubAgentRoster({ items: [] });
+    const agent = openRouterAgent("aider", "vendor/model");
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([{ id: agent.satisfyingCredentialId!, provider: "openrouter", kind: "api_key", label: "Test key", fingerprint: "test", hint: "test", credentialSource: "byo_api_key", health: "valid", usable: true, isDefault: true, createdAt: "2026-10-01T00:00:00Z" }]);
+    stubAgentRoster({ items: [agent], total: 1, limit: 100, offset: 0 });
     vi.spyOn(startEnvApi, "fetchStartEnv").mockResolvedValue({
       names: [{ name: "JUDGE", optional: false }], logins: [],
     });
@@ -115,6 +116,9 @@ describe("workbench run actions", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<LiveQueryProvider client={client}><Workbench taskId={taskId} /></LiveQueryProvider>);
 
+    // An agent is picked and ready to start before the option goes on.
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "aider");
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "▸ Run" })[0]).toBeEnabled());
     await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
     expect(screen.queryByText("Set up a run")).toBeNull();
     expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();

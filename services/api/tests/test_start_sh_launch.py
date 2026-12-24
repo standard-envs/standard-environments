@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -220,6 +221,20 @@ def test_the_request_refuses_what_a_launcher_would_ignore(
     """A model, a key or a second round would be dropped without a word."""
     with pytest.raises(ValidationError):
         _body(**changes)
+
+
+def test_a_request_with_picked_names_dumps_as_the_job_rows_json() -> None:
+    """The submit stores `model_dump()` in a JSON column, which holds no UUID object."""
+    env = {
+        "KEY": {"credential": str(uuid4()), "part": "address"},
+        "JUDGE": {"value": "claude-code"},
+    }
+    body = _body(start_sh={"env": env})
+    assert body.start_sh is not None
+    assert json.loads(json.dumps(body.start_sh.model_dump())) == {
+        "args": [],
+        "env": env,
+    }
 
 
 @pytest.mark.parametrize("start_sh", [{"args": ["--preflight"]}, None])

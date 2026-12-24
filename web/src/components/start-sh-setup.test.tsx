@@ -46,7 +46,9 @@ function show(contributor = "me", disabled = false) {
       <p>Agent and judge</p>
     </StartShSetup>;
   }
-  render(<Page />, { wrapper: liveWrapper().Wrapper });
+  const { client, Wrapper } = liveWrapper();
+  render(<Page />, { wrapper: Wrapper });
+  return client;
 }
 
 /** Turn the option on once the page knows the version has a start.sh. */
@@ -111,8 +113,9 @@ it("never asks for a version another person added", () => {
 
 it("shows only the ordinary setup for a version with no start.sh", async () => {
   answer = { status: 404, body: { detail: "no start.sh to run" } };
-  show();
-  await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  const client = show();
+  await waitFor(() => expect(client.getQueryState(["start-env", "me", TASK])?.fetchStatus).toBe("idle"));
+  expect(fetch).toHaveBeenCalledOnce();
   expect(screen.getByText("Agent and judge")).toBeVisible();
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();

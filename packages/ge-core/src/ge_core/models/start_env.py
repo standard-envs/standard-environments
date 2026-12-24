@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, PlainSerializer, StringConstraints
 
 from ge_cli_core.repo_manifest import LAUNCHER
 
@@ -52,7 +52,8 @@ class SavedLogin(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    credential: UUID
+    #: Text once dumped, as the job row's JSON config stores it.
+    credential: Annotated[UUID, PlainSerializer(str)]
     part: LoginPart = "key"
 
 

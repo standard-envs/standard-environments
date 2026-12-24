@@ -67,6 +67,7 @@ async def test_a_start_sh_run_gets_its_picked_logins_beside_the_tasks_own_secret
 
     assert values == {"KEY": "picked", "HF_TOKEN": "picked", "OTHER": "task-token"}
     assert used == {TASK_KEY, LOGIN}
+    assert resolvers[0].await_args.kwargs["names"] == {"OTHER"}
     use = resolvers[1].await_args.kwargs["use"]
     assert use == ProxyUse("job", str(job.job_id), (), "run-1")
 

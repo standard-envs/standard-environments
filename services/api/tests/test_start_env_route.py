@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -63,7 +64,7 @@ async def test_the_page_gets_the_names_and_the_logins_that_fit(
     bundle_storage: Any,
 ) -> None:
     """The package's own names, live ones first, and what each saved login of the caller
-    can fill: never a sign-in file, a revoked login or another person's."""
+    can fill: never a sign-in file, a dead login or another person's."""
     task = await _version(
         bundle_storage,
         {
@@ -82,6 +83,7 @@ async def test_the_page_gets_the_names_and_the_logins_that_fit(
         proxy,
         stored_key(OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, secret_ref="vault-file"),
         stored_key(secret_ref="vault-old", revoked_at=NOW),
+        stored_key(secret_ref="vault-past", expires_at=NOW - timedelta(days=1)),
         stored_key(secret_ref="vault-theirs", user_id="stranger"),
     )
 
