@@ -2419,9 +2419,10 @@ async def _next_family(
 ) -> tuple[str, str] | None:
     """The family of the oldest waiting change, else of the oldest `METRIC_REREAD` with
     `queue_id <= up_to`; rows in *left* had their turn in this pass."""
-    # Review finding (each choice reads the whole queue) does not hold as a delay: it
-    # took 0.9 ms with 3,300 rows waiting and 26 ms with 100,000 (2026-12-24), while a
-    # family took 38 s at the median to project.
+    # Review findings (each choice reads the whole queue; *left* grows with each failed
+    # row) do not hold as a delay: with every row failing a choice went from 3 to 5 ms
+    # at 3,300 rows and from 27 to 84 ms at 100,000 (2026-12-24, the array is hashed);
+    # a family took 38 s at the median to project, and 42 ms to fail at its first read.
     stmt = (
         sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
         .where(
