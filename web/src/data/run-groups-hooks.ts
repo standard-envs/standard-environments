@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroOwnRunGroupList, useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
-import { useZeroRestQuery } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, useZeroRestQuery } from "@/lib/zero-revocation-gate";
 
 import {
   fromStoredSummary,
@@ -51,6 +51,39 @@ export function useRunGroups(
   if (gate.maskCachedData) return { data: undefined, error: groups.error ?? (gate.refusalError instanceof Error ? gate.refusalError : null) };
   // While the replica re-syncs, a page REST already filled stays; a cold mount has none yet.
   return { data: groups.data, error: groups.error };
+}
+
+/** `useRunGroups`' page with the viewer's own withheld rows drawn from one API read of just those, re-read
+ *  when one of them changes: the stored row is one for every reader, and only the API recalculates it. */
+export function useViewerRunGroups(
+  devUserId: string,
+  source: BenchmarkSource,
+  page: { readonly limit: number; readonly offset: number },
+): ReturnType<typeof useRunGroups> {
+  const { data, error } = useRunGroups(devUserId, source, page);
+  // Only a stored row carries `summaryFacts`; one REST answered is the viewer's own read already.
+  const groupIds = (data?.items ?? [])
+    .filter((group) => group.summaryFacts && !group.trialDataVisible && group.submittedBy === devUserId)
+    .map((group) => group.groupId);
+  const queryKey = ["run-groups", devUserId, sourceKey(source), "own", ...groupIds];
+  const own = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => fetchRunGroups(source, { limit: page.limit, groupIds }, signal),
+    enabled: groupIds.length > 0,
+    placeholderData: /** Keep the rows already read while another joins them, unless that read was refused. */ (previous, previousQuery) =>
+      isQueryAccessRefused(previousQuery) ? undefined : previous,
+  });
+  // The usual catch-up stays: a withheld row never says whether anything is still running.
+  useLiveSubjects(groupIds.map(liveSubject.runGroup), queryKey);
+  const mine = new Map((own.data?.items ?? [])
+    .filter((group) => group.trialDataVisible && group.submittedBy === devUserId)
+    .map((group) => [group.groupId, group]));
+  // Review finding (a failed own read puts an error over a list that rendered) shown invalid: without it the dash would tell
+  // the submitter their own row is withheld. Review finding (a refused read keeps its old rows) shown invalid: the app's query
+  // cache drops a run group read's rows on 403 and 404 (`dropRefusedRows`).
+  if (!data) return { data, error };
+  const items = data.items.map((group) => (group.trialDataVisible ? group : mine.get(group.groupId) ?? group));
+  return { data: { ...data, items }, error: error ?? own.error };
 }
 
 /** One page of a source's stored replica rows, in REST's order, with stockouts aged on a clock

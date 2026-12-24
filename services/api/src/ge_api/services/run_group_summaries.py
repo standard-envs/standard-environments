@@ -17,6 +17,7 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import RunGroup, RunGroupSummary, RunGroupSummaryAsk
 from ge_api.schemas import RunGroupRead, RunGroupStockoutMarkRead
 from ge_api.services.ask_consumer import AskQueue, serve_asks
@@ -514,12 +515,15 @@ async def list_run_groups(
     *,
     dataset_id: UUID | None,
     custom_benchmark_id: UUID | None = None,
+    group_ids: Sequence[UUID] | None = None,
     limit: int,
     offset: int,
 ) -> tuple[list[RunGroupRead], int]:
     """List authorized groups and their total for a dataset or private benchmark, in
-    one statement over the stored rows."""
+    one statement over the stored rows; *group_ids* only narrows that list."""
     filters = group_list_filters(principal, dataset_id, custom_benchmark_id)
+    if group_ids is not None:
+        filters.append(RunGroup.group_id == sa.any_(uuid_array(group_ids)))
     rows = (
         await session.execute(
             _joined(

@@ -1,0 +1,77 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T00:50:14.949516Z"
+  kind: reread
+  status: pass
+  method: "Reread the Run group trial data paragraph from 'This can withhold a universal row' to 'refills old rows' against useViewerRunGroups and useRunGroups in run-groups-hooks.ts and list_run_groups in run_group_summaries.py. The rest of the note was not reread."
+  details: "STA-1516: the Runs list draws the submitter's own withheld rows from one narrowed REST read. The Zero publication and its queries are unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T00:50:21.689472Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for useRunGroups, withheld, trial_data_visible, GET /run-groups, run group list or row, Runs list, submitting owner and user_runs; read the newer-versions banner paragraph and the one after it, which still hold (the banner stays absent for a withheld own group). The rest of the note was not reread."
+  details: "Nothing in the note changed. It was named because run-submission.md and zero-display-sync.md, sources of it, changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T00:50:23.881724Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for useRunGroups, useViewerRunGroups, withheld, trial_data_visible, trialDataVisible, GET /run-groups, run group list or row, Runs list, Runs tab, trial-privacy, submitting owner and user_runs, no hit. The note was not reread."
+  details: "Nothing in the note changed. It was named because a note it cites changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T00:50:26.529927Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for useRunGroups, useViewerRunGroups, withheld, trial_data_visible, trialDataVisible, GET /run-groups, run group list or row, Runs list, Runs tab, trial-privacy, submitting owner and user_runs, no hit. The note was not reread."
+  details: "Nothing in the note changed. It was named because a note it cites changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T00:50:29.497617Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for useRunGroups, useViewerRunGroups, withheld, trial_data_visible, trialDataVisible, GET /run-groups, run group list or row, Runs list, Runs tab, trial-privacy, submitting owner and user_runs, no hit. The note was not reread."
+  details: "Nothing in the note changed. It was named because a note it cites changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T00:50:34.845159Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for useRunGroups, useViewerRunGroups, withheld, trial_data_visible, trialDataVisible, GET /run-groups, run group list or row, Runs list, Runs tab, trial-privacy, submitting owner and user_runs, no hit. The note was not reread."
+  details: "Nothing in the note changed. It was named because a note it cites changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T00:50:36.692977Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for useRunGroups, useViewerRunGroups, withheld, trial_data_visible, trialDataVisible, GET /run-groups, run group list or row, Runs list, Runs tab, trial-privacy, submitting owner and user_runs; one hit, the recent-runs list on line 179, which is not the run group list. The note was not reread."
+  details: "Nothing in the note changed. It was named because run-submission.md, a source of it, changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T00:52:31.417795Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for useRunGroups, useViewerRunGroups, withheld, trial_data_visible, GET /run-groups, run group list or row, Runs list, Runs tab, submitting owner, user_runs and run_group_summaries; read the two hits, line 575 on the summary consumer and line 1966 on the score projection check, and neither says who sees a withheld row. The rest of the note was not reread."
+  details: "Nothing in the note changed. It was named because run-submission.md, a source of it, changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T01:29:39.230604Z"
+  kind: reread
+  status: pass
+  method: "Reread the two passages STA-1516 edits (the Runs list paragraph under Stored run group rows, and the group_id sentence beside the one_task_source rule) against useViewerRunGroups and fetchRunGroups in web/src/data, list_run_groups in run_group_summaries.py and list_run_groups_route in routers/run_groups.py, and against the narrowed reads four local readers made. The rest of the note was not reread."
+  details: "STA-1516: the Runs list draws the submitter's own withheld rows from one narrowed REST read. GET /run-groups takes repeated group_id values that only narrow the list. This replaces the choice made in #2871."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T01:29:40.941894Z"
+  kind: reread
+  status: pass
+  method: "Reread the stockout expiry sentences and the added catch-up sentence against useViewerRunGroups, useRunGroups and useReadWhenStockoutsLapse in run-groups-hooks.ts, and against _collapsed_facts in run_group_summaries.py, which stores has_nonterminal_child false for a withheld group; read the catchUp paragraph (STA-757) as background. The rest of the note was not reread."
+  details: "STA-1516: names the run_group:<id> subscription for the viewer's own withheld rows, that this read is not repeated when a stockout mark expires, and why it keeps the ready catch-up."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T02:17:14.369013Z"
+  kind: reread
+  status: pass
+  method: "Checked the sentence STA-1516 adds against the runs-section-0-trial-privacy paragraph in docs_seed/runs.json. The rest of the note was not checked."
+  details: "STA-1516: names the paragraph that says whose values are blank and that the submitter sees them in full in the Runs list."

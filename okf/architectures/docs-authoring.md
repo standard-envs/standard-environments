@@ -70,6 +70,7 @@ it describes the benchmark Runs tab and task runs, and trial reveals fall back t
 The Runs guide describes how browser history restores the benchmark tab and run group named in the address.
 Since STA-1236 its `runs-comparison-verdict` paragraph says how a comparison's verdict is decided and why its interval agrees with it.
 It also explains when comparison verdicts update in an open Runs tab or Analyze issue list.
+Its `runs-section-0-trial-privacy` paragraph says which readers a run group's values are blank for, and that its submitter sees them in full in the Runs list (STA-1516).
 Quickstart, Review and Retry and rerun direct readers to those scoped surfaces.
 Read a trial and Retry and rerun explain the replacement workbench action and its access recheck.
 The Runs guide says a failed workbench recheck shows its message once, and that the message is gone when the group is opened again after the read succeeds.

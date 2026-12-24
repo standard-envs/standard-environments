@@ -73,7 +73,7 @@ import {
   useRunGroupCohort,
   useRunGroupLineage,
   useRunGroupRetryState,
-  useRunGroups,
+  useViewerRunGroups,
 } from "@/data/run-groups-hooks";
 import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 import { useCancelRun } from "@/data/runs-hooks";
@@ -138,7 +138,7 @@ export function RunGroupsTable({
   const viewportRef = useRef<HTMLDivElement>(null);
   const scopeKey = sourceKey(source);
   const page = { limit: 50, offset } as const;
-  const groups = useRunGroups(devUserId, source, page);
+  const groups = useViewerRunGroups(devUserId, source, page);
   useEffect(() => {
     if (viewportRef.current) viewportRef.current.scrollTop = 0;
   }, [devUserId, scopeKey, offset, groups.data?.offset]);

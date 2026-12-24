@@ -4361,8 +4361,15 @@ input that changes either statement's SQL must join its key. The reason is garba
 time: one build of the sharing statement for a non-operator left about 31,000 objects only the
 garbage collector frees (local measurement), and full collections of 697 to 786 ms fell inside 6 of
 7 measured history reads. The Runs list reads
-this one shared Zero row, including for the submitting owner. The owner sees full values
-on the group page and its expansion; direct REST detail reads for other readers apply trial
+this one shared Zero row for every reader, and for the submitter lays a REST read over their
+own withheld rows (STA-1516, 2026-12-23; both benchmark kinds, every lane).
+`useViewerRunGroups` (`web/src/data/run-groups-hooks.ts`) asks `GET /run-groups` with one
+`group_id` for each of them when the page of rows is drawn, and again when the live stream is
+ready for them and when `run_group:<id>` fires for one.
+It draws an answer only when the API says the viewer submitted the group. Anyone else who may
+not open every trial still sees the row withheld, a benchmark's owner looking at another
+person's group included. Until 2026-12-23 the submitter saw the withheld row there too, the
+choice made in #2871 (2026-11-28). Direct REST detail reads for other readers apply trial
 visibility per reader; for a benchmark-share reader that check runs in the statement that looks
 up its grant.
 An expanded row loads execution lineage only when its resolved REST
@@ -4894,7 +4901,9 @@ publication) or `custom_benchmark_id` (a user's private custom benchmark, see
 `custom_benchmark_id` references `custom_benchmarks` with RESTRICT, and the
 `one_task_source` CHECK holds exactly one. Both request models validate the same,
 `GET /run-groups` takes either filter and refuses both or neither with 422, and
-comparison siblings copy the custom id.
+comparison siblings copy the custom id. Each repeated `group_id` on that route only narrows the
+list, in the same statement as its visibility rule: an id the reader may not list, or one of
+another benchmark, is absent from the answer, with no error naming it.
 
 Over a custom benchmark, selection resolves against its ordered members: only the
 owner launches (404 otherwise), an archived benchmark is refused (409), and a
