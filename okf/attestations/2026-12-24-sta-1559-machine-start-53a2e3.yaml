@@ -47,3 +47,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for infra/gcpbatch, geBatchReserver and zoneOperations: the README is named for its gateway section, which did not change. Not otherwise re-read."
+- note: "okf/adrs/adr-0041-terminal-compute-usage-recovery.md"
+  by: "claude/sta-1559-machine-start"
+  at: "2026-12-24T16:14:54.293975Z"
+  kind: reread
+  status: pass
+  method: "Read the whole decision against close_job_attempts, _close_job_attempts and close_terminal_attempts in metering.py: the mark and its savepoint are unchanged; only the start a close takes from the phase report moved. The migrations were not re-read."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/sta-1559-machine-start"
+  at: "2026-12-24T16:14:55.680876Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the whole note against this branch's diff of gcp_batch_runner.py, which adds one read of a phase's machine start and changes no VM, credential, artifact or grading path. The note was not re-verified against the rest of the runner."
