@@ -73,6 +73,7 @@ function app({
     if (path.startsWith(`/refinement/workflows/${WF}/settings`)) {
       return new Response(JSON.stringify({ format: 1, settings, setting_texts: [] }));
     }
+    if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
     if (!path.startsWith(CREDENTIALS)) throw new Error(`unexpected fetch ${String(input)}`);
     if (init?.method === "PUT") {
       made.saves.push({ path, body: JSON.parse(String(init.body)) });

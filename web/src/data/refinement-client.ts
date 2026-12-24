@@ -547,6 +547,10 @@ export const refinementKeys = {
   events: (userId: string, workflowId: string) => ["refinement-events", userId, workflowId] as const,
   /** Every level's saved sign-ins and keys, since a lane shows the workflow's choice too. */
   credentials: (userId: string, workflowId: string) => ["refinement-credentials", userId, workflowId] as const,
+  /** A workflow's database connections, every lane's at once. */
+  database: (userId: string, workflowId: string) => ["refinement-database", userId, workflowId] as const,
+  /** The caller's saved Tailscale keys, for a database reached over Tailscale. */
+  tailnets: (userId: string) => ["refinement-tailnets", userId] as const,
   /** One round's plan and comments. */
   round: (userId: string, workflowId: string, roundId: string) => ["refinement-round", userId, workflowId, roundId] as const,
   /** The refinements a person asked for in one workflow, and its earlier ones under it. */
@@ -652,6 +656,52 @@ export async function saveRefinementCredential(
     refusal.success ? refusal.data.detail.message : `Request failed with HTTP ${response.status}`,
     response.status,
   );
+}
+
+const databaseSchema = z.object({
+  lane: z.string(),
+  host: z.string(),
+  port: z.number(),
+  database: z.string(),
+  login: z.string(),
+  tailnet_id: z.string().nullable(),
+  ca_certificate: z.string().nullable(),
+});
+const databasesSchema = z.object({ is_set: z.boolean(), connections: z.array(databaseSchema).nullable() });
+/** A refused save: the app's own sentence, or the list the route's checks answer with. */
+const databaseRefusalSchema = z.object({ detail: z.union([z.string(), z.array(z.object({ msg: z.string() }))]) });
+
+export type SavedDatabase = z.infer<typeof databaseSchema>;
+export type DatabaseWrite = Omit<SavedDatabase, "lane"> & { password: string };
+
+/** The team database of a workflow and its lanes; anyone but its owner learns only whether there is one. */
+export async function fetchWorkflowDatabases(workflowId: string, signal?: AbortSignal): Promise<z.infer<typeof databasesSchema>> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/database`;
+  return databasesSchema.parse(await datasetJson(path, signal));
+}
+
+/** Save the connection of the workflow, or of *lane*; the app logs in once first. */
+export async function saveWorkflowDatabase(workflowId: string, connection: DatabaseWrite, lane: string): Promise<void> {
+  const query = lane ? `?lane=${encodeURIComponent(lane)}` : "";
+  const response = await fetch(`${API_BASE_URL}/refinement/workflows/${encodeURIComponent(workflowId)}/database${query}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(connection),
+  });
+  if (response.ok) return;
+  const refusal = databaseRefusalSchema.safeParse(await response.json().catch(() => null));
+  let said = "Could not save the database.";
+  if (response.status === 422 && refusal.success) {
+    const { detail } = refusal.data;
+    said = typeof detail === "string" ? detail : detail.map((each) => each.msg.replace(/^Value error, /, "")).join(" ");
+  }
+  throw new DatasetRequestError(said, response.status);
+}
+
+/** Forget the connection of the workflow, or of *lane*, which then uses the workflow's. */
+export async function removeWorkflowDatabase(workflowId: string, lane: string): Promise<void> {
+  const query = lane ? `?lane=${encodeURIComponent(lane)}` : "";
+  await datasetJson(`/refinement/workflows/${encodeURIComponent(workflowId)}/database${query}`, undefined, true, "DELETE");
 }
 
 /** The settings of *workflowId*, and those of *lane* when one is asked for. */

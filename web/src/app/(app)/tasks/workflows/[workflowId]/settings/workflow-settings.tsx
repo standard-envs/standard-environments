@@ -7,6 +7,7 @@ import { Fragment } from "react";
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { Chip } from "@/components/ui/chip";
 import { WorkflowCredentialField } from "@/components/workflow-credential-field";
+import { WorkflowDatabase } from "@/components/workflow-database";
 import { WorkflowRepository } from "@/components/workflow-repository";
 import { SettingRow, type SettingPlace } from "@/components/workflow-setting-field";
 import { fetchRefinementSettings, refinementKeys } from "@/data/refinement-client";
@@ -100,6 +101,8 @@ function LoopSettings({ folder, userId, lane, failed }: {
             </div>
           </div>
         </section>
+        {/* A form half typed for one lane is not carried to another. */}
+        <WorkflowDatabase key={lane ?? ""} place={place} />
       </div>
     </div>
   );

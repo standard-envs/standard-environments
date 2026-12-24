@@ -293,7 +293,9 @@ workflow's or a lane's settings, who sees controls, the Harness box before an ag
 how each kind of value saves and is refused, and what a lane or workflow shows for a value it
 has not saved itself. Since STA-1441 it also covers the owner's Sign-in or key under the agent,
 for the planner and the builder: a lane's own pick, what the first entry falls back to, and what
-a removed, expired or unusable one stops.
+a removed, expired or unusable one stops. Since STA-1431
+it also covers the database of a workflow or a lane: saving, changing and removing it, what
+others see, a login that can only read it, and both ways to reach the server.
 Its subsection "A workflow's event log" (`tasks-agent-traces-event-log`, STA-1421) shows only
 where the refinement service is turned on. It covers the Runs and Event log views, which calls
 write an event and which do not, each line a row can show, the search by run, outcome and days,

@@ -2025,7 +2025,7 @@ function refuseShortSecret(secret: string): void {
   }
 }
 
-const tailnetSchema = z.object({ tailnet_id: z.string(), label: z.string() });
+const tailnetSchema = z.object({ tailnet_id: z.string(), label: z.string(), saved_at: z.string().nullable().optional() });
 
 
 /** Read names on demand. Only a write carries an auth key. */
