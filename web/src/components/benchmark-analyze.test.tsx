@@ -1943,3 +1943,10 @@ it("keeps the drawn baseline when a run is ticked beside a stale one in the addr
   fireEvent.click(round(THIRD));
   expect(addressed("baseline")).toEqual([FIRST]);
 });
+
+it("keeps the chosen baseline when an unticked run's radio is clicked before the redraw", async () => {
+  await openRuns([FIRST, SECOND, THIRD], SECOND);
+  clickBeforeRedraw(round(THIRD), screen.getByRole("radio", { name: new RegExp(`\\(${THIRD}\\)$`) }));
+  expect(addressed("compare")).toEqual([FIRST, SECOND]);
+  expect(addressed("baseline")).toEqual([SECOND]);
+});
