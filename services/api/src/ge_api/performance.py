@@ -115,6 +115,7 @@ class RequestTimings:
     auth_ms: float = 0.0
     scrubber_ms: float = 0.0
     scrubber_secrets: int = 0
+    scrubber_shared: int = 0
     bucket_ms: float = 0.0
     completion_outcome: str | None = None
     completion_stored_page_ms: float = 0.0
@@ -150,6 +151,13 @@ def count_scrubber_secret() -> None:
     timings = _timings.get()
     if timings is not None:
         timings.scrubber_secrets += 1
+
+
+def count_shared_secret() -> None:
+    """Count one saved key a scrubber build took from another build's running read."""
+    timings = _timings.get()
+    if timings is not None:
+        timings.scrubber_shared += 1
 
 
 def record_completion_outcome(outcome: str) -> None:
@@ -629,6 +637,7 @@ class RequestTimingMiddleware:
                 "auth_ms": round(timings.auth_ms, 2),
                 "scrubber_ms": round(timings.scrubber_ms, 2),
                 "scrubber_secrets": timings.scrubber_secrets,
+                "scrubber_shared": timings.scrubber_shared,
                 "bucket_ms": round(timings.bucket_ms, 2),
                 "loop_cpu_ms": round((thread_time() - loop_cpu_started) * 1000, 2),
                 "user": timings.user_id,
