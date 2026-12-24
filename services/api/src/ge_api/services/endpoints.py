@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -22,14 +23,17 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.sql.selectable import LateralFromClause
 
 from ge_api.db.background import start_beside
 from ge_api.db.base import text_array
+from ge_api.db.load_setting_columns import load_settings_from
 from ge_api.db.tables import (
     EndpointModel,
     JobGatewayRoute,
     JobSubmission,
     ModelEndpoint,
+    PluginRunGatewayRoute,
 )
 from ge_api.db.tables.endpoints import gguf_format
 from ge_api.services.credentials import lock_secret_registry
@@ -59,6 +63,7 @@ from ge_core.adapters.self_hosted_probe import (
     probe_endpoint,
 )
 from ge_core.config import Settings
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.load_settings import (
     LOAD_SETTINGS,
@@ -103,6 +108,7 @@ from ge_core.relay.connector_config import (
     ConnectorTarget,
     render_frpc_toml,
 )
+from ge_core.run_plugins import SEAT_ROLE_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +137,7 @@ __all__ = [
     "revoke_endpoint",
     "routing_snapshot",
     "self_hosted_route_refusal",
+    "self_hosted_seat_refusal",
     "judge_sampling",
     "set_model_sampling",
     "sweep_pending_gateway_detaches",
@@ -438,8 +445,40 @@ async def _aliases_taken(session: AsyncSession, endpoint_id: UUID) -> set[str]:
     return {name for pair in rows.all() for name in pair if name}
 
 
+def _job_models() -> LateralFromClause:
+    """The gateway entries each `JobSubmission` of a query uses: its route's model and
+    judge, and every team seat's. `seat` marks a seat's, so its lanes can be counted."""
+    # LATERAL, one key lookup per table and job: joined as a plain list, Postgres read
+    # both route tables whole (EXPLAIN, 2026-12-24).
+    job_route = JobGatewayRoute.job_id == JobSubmission.job_id
+    return sa.union_all(
+        sa.select(JobGatewayRoute.entry_model.label("entry"), sa.false().label("seat"))
+        .where(job_route)
+        .correlate(JobSubmission),
+        sa.select(JobGatewayRoute.judge_model, sa.false())
+        .where(job_route, JobGatewayRoute.judge_model.is_not(None))
+        .correlate(JobSubmission),
+        sa.select(PluginRunGatewayRoute.deployment_alias, sa.true())
+        .where(
+            PluginRunGatewayRoute.run_id == JobSubmission.job_id,
+            PluginRunGatewayRoute.role.startswith(SEAT_ROLE_PREFIX),
+        )
+        .correlate(JobSubmission),
+    ).lateral("job_models")
+
+
+#: Join it with `sa.true()` after `JobSubmission`; its entries name an endpoint's model
+#: by its alias or by the legacy name a renamed row keeps registered.
+JOB_MODELS = _job_models()
+JOB_MODEL_SERVED = sa.or_(
+    EndpointModel.gateway_alias == JOB_MODELS.c.entry,
+    EndpointModel.legacy_gateway_alias == JOB_MODELS.c.entry,
+)
+
+
 async def _aliases_held(session: AsyncSession, names: set[str]) -> set[str]:
-    """Names an unreleased job route still reaches; its key is scoped to them."""
+    """Names an unreleased job or team seat route still reaches; its key is scoped to
+    them, and can outlive the job, so this reads routes and not `JOB_MODELS`."""
     if not names:
         return set()
     # One array parameter, not one per name: asyncpg binds at most 32,767 arguments.
@@ -453,7 +492,14 @@ async def _aliases_held(session: AsyncSession, names: set[str]) -> set[str]:
             ),
         )
     )
-    return {name for pair in rows.all() for name in pair if name in names}
+    seats = await session.scalars(
+        sa.select(PluginRunGatewayRoute.deployment_alias).where(
+            PluginRunGatewayRoute.released_at.is_(None),
+            PluginRunGatewayRoute.deployment_alias == named,
+        )
+    )
+    held = {name for pair in rows.all() for name in pair if name in names}
+    return held | set(seats)
 
 
 @dataclass
@@ -1905,28 +1951,28 @@ async def set_model_sampling(
     return row
 
 
-async def _hold_sampling(session: AsyncSession, endpoint_ids: Iterable[UUID]) -> None:
-    """Until this transaction ends, serialize a run's sampling snapshot with a
-    sampling change on the same endpoints; sorted, so two holders cannot deadlock."""
+async def _hold_sampling(
+    session: AsyncSession, endpoint_ids: Iterable[UUID], *, shared: bool = False
+) -> None:
+    """Until this transaction ends, serialize a run's sampling snapshot with a change;
+    a run takes it `shared`, so runs on two endpoints in any order cannot deadlock."""
+    function = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
     for endpoint_id in sorted(set(endpoint_ids), key=str):
         await session.execute(
-            sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            sa.text(f"SELECT {function}(hashtext(:key))"),
             {"key": f"endpoint-sampling:{endpoint_id}"},
         )
 
 
 async def _unfinished_runs_on(session: AsyncSession, row: EndpointModel) -> int:
-    """How many jobs still queued or running use this model as agent or judge."""
+    """How many jobs still queued or running use this model as agent, judge or team
+    seat; a job using it twice is one."""
     return (
         await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(JobGatewayRoute)
-            .join(JobSubmission, JobSubmission.job_id == JobGatewayRoute.job_id)
+            sa.select(sa.func.count(sa.distinct(JobSubmission.job_id)))
+            .join(JOB_MODELS, sa.true())
             .where(
-                sa.or_(
-                    JobGatewayRoute.entry_model.in_(_deployment_names(row)),
-                    JobGatewayRoute.judge_model.in_(_deployment_names(row)),
-                ),
+                JOB_MODELS.c.entry.in_(_deployment_names(row)),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
         )
@@ -2026,6 +2072,7 @@ async def owned_alias_facts(
                 )
                 .where(named, ModelEndpoint.user_id == user_id)
             ),
+            shared=True,
         )
     query = (
         sa.select(EndpointModel, ModelEndpoint)
@@ -2119,6 +2166,38 @@ def _unchecked_endpoint_refusal(endpoint_label: str) -> str:
     return (
         f"{endpoint_label} has not been checked recently or is disconnected; "
         "refresh the endpoint and try again"
+    )
+
+
+async def self_hosted_seat_refusal(
+    session: AsyncSession,
+    binding: Mapping[str, Any] | None,
+    *,
+    user_id: str,
+    require_live: bool = True,
+    hold_sampling: bool = False,
+) -> str | None:
+    """`self_hosted_route_refusal` for the self-hosted model a team seat's *binding*
+    froze; None for any other seat."""
+    frozen = (binding or {}).get("self_hosted")
+    if binding is None or frozen is None:
+        return None
+    protocol = PINNED_HARNESS_PROVIDER_SUPPORT[binding["harness"]].gateway_protocol
+    return await self_hosted_route_refusal(
+        session,
+        user_id=user_id,
+        model=frozen["entry"],
+        judge_model=None,
+        model_quantization=frozen["quantization"],
+        model_sampling=frozen["sampling"],
+        model_context_length=frozen["context_length"],
+        model_load_settings=load_settings_from(
+            [frozen["load_settings"].get(setting.name) for setting in LOAD_SETTINGS]
+        ),
+        protocol=protocol.value,
+        require_snapshot_match=True,
+        require_live=require_live,
+        hold_sampling=hold_sampling,
     )
 
 

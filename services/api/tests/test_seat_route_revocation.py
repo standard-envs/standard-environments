@@ -71,8 +71,11 @@ async def test_revoking_a_login_cancels_the_jobs_its_seats_and_judges_run_on(
         session, credential_id=key.credential_id, user_id="owner"
     )
 
-    picked = _role_routes(session.scalars.await_args.args[0])
     mine = key.credential_id
+    # Not shared: a launch in flight commits its route before the jobs are read.
+    taken: Any = credentials.lock_credential_admission_scope
+    taken.assert_awaited_once_with(session, credential_id=mine)
+    picked = _role_routes(session.scalars.await_args.args[0])
     assert {
         role for role in JOB_ROLES | OTHER_ROLES if passes(_route(role, mine), picked)
     } == JOB_ROLES

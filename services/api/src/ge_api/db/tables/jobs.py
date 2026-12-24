@@ -233,6 +233,8 @@ class JobTeamSeat(Base):
     is_override: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, default=False, server_default=sa.false()
     )
+    #: What the seat runs on, for a reader that loads it in its own query.
+    grant: Mapped[JobSeatCredential | None] = relationship(viewonly=True, lazy="raise")
 
 
 class JobSeatCredential(Base):

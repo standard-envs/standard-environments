@@ -218,8 +218,8 @@ credential and list the API reads itself. Agreed at the plan stop on
 
 - A model seat needs a saved credential or an explicit gateway pick with none
   ([seats with no saved credential](#seats-with-no-saved-credential)). STA-1072
-  replaced the first rule, which did not allow the owner's keys. There is still
-  no self-hosted seat in a hosted team.
+  replaced the first rule, which allowed neither the owner's keys nor a
+  self-hosted model.
 - The binding freezes the picked release, else for a catalog seat the
   harness's newest release, else the one the model list was read at. A seat
   that keeps its own command may freeze none. This does not prove what the
@@ -236,7 +236,8 @@ credential and list the API reads itself. Agreed at the plan stop on
   a level in the name that runs moves to the effort there too.
 - The result is frozen on `job_seat_credentials.binding`, beside the key.
   `job_team_seats.options` feeds the public evaluation digest, so a binding
-  there would have cost every team trial its evaluation identity.
+  there would have cost every team trial its evaluation identity. The digest takes a
+  self-hosted model's build from the binding.
 - An agent retry resolves each seat again and refuses any difference from
   its binding. It keeps the frozen release. When that release has no Codex or
   Antigravity list, the key's newest list decides. The effort is resolved by the
@@ -347,19 +348,30 @@ runs as an ordinary platform gateway run does. `_platform_gateway_intent`, which
 an ordinary launch calls, admits its harness and model. `team_owner_route` reads
 the provider from the model's name.
 
-- **Who may launch or retry one.** The owner (`may_spend_owner_keys`).
+- **Who may launch or retry one.** The owner (`may_spend_owner_keys`). A self-hosted
+  model spends nobody's key, so anyone may use one of their own.
 - **What is stored.** `job_seat_credentials` and the seat's gateway route hold no
   credential, and the binding has a null `kind`. The seat keeps the model the gateway
   serves, not the name typed: a typed `self-hosted/x` is served by OpenRouter, so it
   is stored as `openrouter/self-hosted/x` and is the owner's spend.
-- **Self-hosted models are not in yet.** A gateway seat that picks one of the
-  launcher's own endpoints' models and no saved credential is refused at launch, as
-  before. An ordinary run may use one. The worker finds the models to load, and
-  counts the lanes in use, through `job_gateway_routes`, and a seat's route is in
-  `plugin_run_gateway_routes`.
+- **Self-hosted models** (2026-12-24). A gateway seat may pick a model of the launcher's
+  own endpoints, with the refusals an ordinary run has. Its binding also freezes the
+  gateway entry, quantization, context window, sampling and the load settings that
+  define a setup. Columns on `plugin_run_gateway_routes` were the other choice. They
+  needed a migration, and no query filters by these facts. A binding stored before this
+  has no such record, and its model stays its entry.
+- **Lanes.** A team holds one lane for each of its agents on a model, at most all that
+  model has, for the whole run. Its agents start together and may all call at once.
+  Its agents on one server are counted together, even when they use two of its models.
+  A team that is short of lanes on one server waits and holds nothing on the others. Newer jobs leave the free lanes of the full server to it, or a stream of
+  one-lane jobs could keep it waiting. [Lane admission](../architectures/run-submission.md#studio-lane-admission-ticket-415-layer-3-of-3-2026-09-16)
+  has the rule.
+- **Scoring.** Two builds of one model are two setups, as for an ordinary run
+  ([seat records](../architectures/run-outcome-classification.md)).
 - **Retry.** The seat keeps its model and gets a new gateway key. A seat whose saved
   key is gone is refused. It never moves to the owner's keys: a binding with a `kind`
-  was paid for by a key, and a retry needs that same key.
+  was paid for by a key, and a retry needs that same key. A self-hosted model whose
+  setup changed is refused, as on an ordinary retry.
 - **Price.** The worker reads it at launch, as it does for the platform's own team
   route. A saved key's price is frozen at admission.
 

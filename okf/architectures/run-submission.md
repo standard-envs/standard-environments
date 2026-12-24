@@ -739,7 +739,10 @@ An edit takes the credential's admission lock as revoke does, and a submission
 whose key changed after its catalog or price admission is refused rather than
 launched on a key it never admitted. OpenRouter submissions and model-route
 retries hold that lock through enqueue (`_hold_route_admission`), so an edit
-committed after admission is seen before the job row exists. A plugin-run or
+committed after admission is seen before the job row exists. An own-key gateway
+submission, a team's BYOK seats and a plugin run's queueing hold it too. All of
+these take it shared: they wait for an edit or a revoke, which take it alone, and
+never for another launch or retry. A plugin-run or
 conversation launch takes the same lock shared before it reads the vault
 (`claim_credential_use`), so it waits for a revoke or edit in flight, not for another launch,
 then reads the credential's current `secret_ref` and health, as the launch's own check does.
@@ -3158,9 +3161,11 @@ reconciles failures.
 A self-hosted endpoint of `ServerKind.UNSLOTH_STUDIO` or `ServerKind.LLAMACPP`
 carries a probed lane ceiling (`endpoint_models.parallel_slots`, valid only
 while `loaded` is true). `ge_worker/studio_admission.py` reads every PENDING
-job's self-hosted aliases off `job_gateway_routes` (`entry_model`, `judge_model`),
-matching an endpoint row by its `gateway_alias` or the `legacy_gateway_alias`
-a renamed row keeps registered (`_ALIAS_MATCH`, 2026-09-30), sums the `n_concurrent_trials` already reserved on RUNNING jobs touching the
+job's self-hosted aliases off `endpoints.JOB_MODELS`: `job_gateway_routes`
+(`entry_model`, `judge_model`) and, for a hosted team, each seat's
+`plugin_run_gateway_routes.deployment_alias` (2026-12-24, STA-1072). It
+matches an endpoint row by its `gateway_alias` or the `legacy_gateway_alias`
+a renamed row keeps registered (`JOB_MODEL_SERVED`), sums the `n_concurrent_trials` already reserved on RUNNING jobs touching the
 same endpoint(s), and admits oldest-first up to what remains -- the rest stay
 PENDING. `store.claim` gained `exclude_job_ids` for this, wired into the
 local/remote claim loop. An admitted job's `n_concurrent_trials` is
@@ -3169,6 +3174,20 @@ stamped onto its `harbor_job_config` at claim time, capped at
 RunnerSettings.n_concurrent_trials)` -- never raised above a caller's own
 lower concurrency. Submission never refuses for capacity; it refuses only
 when a lane-bearing endpoint has nothing loaded yet.
+
+A hosted team is charged by its agents, because its `n_concurrent_trials`
+counts trials and is 1. `_team_lanes` gives the lanes it holds on each server while the
+job is RUNNING: for each of its models there, one lane for each agent on it, at most the
+model's `parallel_slots`, added up. To start, a team needs that many lanes free on each
+of those models, or all the lanes of a model that has fewer. An ordinary job's agent and
+judge on two models of one server are each judged alone, and the server is charged for
+both. A team
+short of lanes on one server stays PENDING and reserves nothing on its other
+servers. On the server it is short on, its models' free lanes go to no newer job. Jobs
+on servers no team waits for are admitted as before. A team that waits for a
+model to load reserves nothing. A team that needs two models on one Unsloth
+Studio server fails, as any job does. The wait reason goes to the worker's log,
+as for every job, and no page shows it.
 
 A self-hosted submission freezes the model's stated reasoning on its route
 beside `model_quantization`: `_platform_gateway_intent` copies
@@ -3238,7 +3257,7 @@ return them, and `self_hosted_route_refusal` refuses a retry or a queued job who
 frozen values differ from the model's current ones. A self-hosted judge's values
 are frozen the same way in `judge_model_sampling_*` and returned as
 `JobSubmissionRead.judge_model_sampling`. The facts are read under the endpoint's sampling
-lock (`hold_sampling`), which a sampling change also takes. `task_job_config` also writes
+lock (`hold_sampling`), shared, which a sampling change takes alone. `task_job_config` also writes
 the values as `sampling_<field>` kwargs for an agent whose `CustomAgentBinding`
 row declares `run_sampling_fields`, because a value the agent sends itself beats
 the gateway deployment's. `execution_snapshot` strips those kwargs like
@@ -5794,7 +5813,8 @@ or word a refusal differently. A page makes one choice for each distinct CLI, mo
 pick and set of fields its command takes (`command_inputs`; a seat with no command is its own case),
 and reads a key's list once per catalog and release. The planner reads the preview again
 on a `credentials:` or `listings:` live event. The judge key is checked first: when it is missing,
-not the caller's or unusable, no seat is named. A gateway pick without a key names none. Each choice
+not the caller's or unusable, no seat is named. A gateway pick without a key names none;
+for a self-hosted model the page shows its server there, from the viewer's vault. Each choice
 runs in a savepoint: an unexpected error in one is logged and leaves out only the seats that share
 it. One outside the choices is logged, rolls the session back and keeps the names already read;
 lineups, trials, compute and rates stay as they were. The launch's checks on the run as a whole,
@@ -5863,21 +5883,23 @@ runs and stays outside the lineup digest. A launch that compares lineups (`axes`
 names with the same runtime as one, so they must share a key; in any other launch each seat keeps its own. A
 `seats` choice may name its own `credential_id`, which is in the digest. A key must be the caller's and
 runnable; when Harbor knows the CLI and no gateway is used, its provider and kind must fit too. A gateway seat
-with no key whose model is not self-hosted is refused to anyone but the owner as the owner's spend. The seat
-check below then refuses a gateway seat with no key whose model is self-hosted, the owner's too. Any other seat
-that names no key gets the one an ordinary run would, or a saved one that can run it where an ordinary run has no
-default ("Seat and judge credentials" below). It is stored on the seat and refreshed before any row is written, as
-a named one is.
+with no key whose model is not self-hosted is refused to anyone but the owner as the owner's spend. One whose
+model is self-hosted spends nobody's key. Any other seat that names no key gets the one an ordinary run would, or
+a saved one that can run it where an ordinary run has no default ("Seat and judge credentials" below). It is
+stored on the seat and refreshed before any row is written, as a named one is.
 
 `run_group_targets.lineup_digest` and `run_group_team_target_seats` hold the group's lineups;
 `job_team_lineups`, `job_team_seats` and `job_seat_credentials` hold each job's. Rows hold credential IDs, never
 secrets. A run group read returns each target's `lineup_digest` and `seat_summary`, without commands, prompts or
 credentials. A team group's comparison fingerprint adds each lineup's digest without its keys and compaction choices
-(ADR-0070), and each seat key's provider; other groups' fingerprints are unchanged.
+(ADR-0070), each seat key's provider, and the build of each seat's self-hosted model when any seat has one
+(`ExecutionSnapshot.seat_builds`); other groups' fingerprints are unchanged.
 
 A retry that runs the agents again, automatic or asked for, copies the source job's lineup, seats, seat keys and
 bindings. It reads each seat's key from the target's seat row, which outlives a deleted key. A missing or dead
-key, or a seat that no longer resolves to its binding, refuses the retry and names the seat. Run
+key, or a seat that no longer resolves to its binding, refuses the retry and names the seat. So does a self-hosted
+model whose setup changed (`self_hosted_seat_refusal`). Studio admission asks the same again before it admits a
+team on an Unsloth Studio model. Run
 again does not swap a dead seat key. Only the submitter may rerun a team whose seats ran on saved keys, named in
 the launch or chosen for it (`require_own_seat_keys`), and a rerun chooses again for a seat that named none.
 Round completion skips team jobs, and a campaign refuses a team launch.
@@ -5893,8 +5915,7 @@ key's provider and kind, reads that key's own model list, and refuses with 409 a
   live key of the harness's own provider, or several and no default. When the harness has no provider of its own, or
   several harnesses install the seat's program, the keys that count are those with a route whose own list has the
   seat's model (`_listed_key`, [ADR-0082](../adrs/adr-0082-team-credentials.md)), except one on a `direct` route,
-  which must be named. There is no host login to fall back to. A gateway seat gets no default key, so one on a
-  self-hosted model is refused here;
+  which must be named. There is no host login to fall back to. A gateway seat gets no default key;
 - the CLI is not a harness or a program one installs, or an ordinary run of it could not use that provider and
   kind (`team_cli_route`);
 - a picked Codex or Antigravity release has no list of its own on a sign-in or native key. A catalog seat with
@@ -5928,7 +5949,9 @@ level Harbor cannot take, for the command that fills it in.
 A catalog seat that picks the gateway and names no saved key runs as an ordinary platform gateway run does
 ([ADR-0082](../adrs/adr-0082-team-credentials.md#seats-with-no-saved-credential)). `_owner_binding` calls the same
 `_platform_gateway_intent`, so it refuses what that refuses, and compaction. Its binding has a null `kind`, and its
-route is frozen with no price or credential.
+route is frozen with no price or credential. On a self-hosted model the binding also has `self_hosted`
+(`_self_hosted_record`): the gateway entry its key is scoped to, the quantization, the context window, the sampling
+and the load settings that define a setup.
 
 A script seat gets no key. The result is stored beside the key in `job_seat_credentials.binding`: provider, kind,
 route, protocol, harness, version, model and effort, never a secret or a vault reference. It is not in

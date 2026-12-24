@@ -5,13 +5,14 @@ import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { CredentialProvider, RunTargetSelection } from "@/contracts";
+import type { CredentialProvider, ModelEndpoint, RunTargetSelection } from "@/contracts";
 import { useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
 import { seatEffortLabel } from "@/lib/effort-label";
 import { EFFORT_OPTION, unsetOptionWords } from "@/lib/launch-options";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
+import { configurationModelLabel, findSelfHostedModel, isSelfHostedAlias, selfHostedSourceLabel } from "@/lib/self-hosted";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick, type SeatKey } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { JudgeControls, useJudgeSetup, useTargetPick } from "./run-setup";
@@ -46,7 +47,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   onLaunchingChange?: (launching: boolean) => void;
 }) {
   const judge = useJudgeSetup(user);
-  const credentials = useVault(user).resources.credentials;
+  const { credentials, endpoints } = useVault(user).resources;
   const [review, setReview] = useState(0);
   const [original] = useState<TeamRequest>(() => ({
     tasks: Object.fromEntries(versions.map(({ id }) => [id, {}])), rounds: 1, concurrency: 1,
@@ -210,9 +211,10 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
                     ? credentials?.find((item) => item.id === pick.credentialId)
                     : plan.seat_keys?.[member.name];
                   const line = seatLine(refusals, pick, plan.seat_keys?.[member.name]?.refusal);
+                  const runsOn = seatKey?.label ? keyName(seatKey) : serverName(pick, endpoints);
                   return <div key={member.name} className="contents">
                     <dt>{member.name}</dt><dd className="text-muted">
-                      {description(member, pick, plan.seat_keys?.[member.name], line.asksLevel)}{seatKey?.label && ` · ${keyName(seatKey)}`}
+                      {description(member, pick, plan.seat_keys?.[member.name], endpoints, line.asksLevel)}{runsOn && ` · ${runsOn}`}
                       <SeatRefusal text={line.text} />
                     </dd>
                   </div>;
@@ -240,14 +242,24 @@ function focusReview(node: HTMLElement | null) {
 }
 
 /** Display the actual selection, or the member's task-defined arguments with the effort the launch found on *key*. */
-function description(member: Seat, pick?: SeatPick, key?: SeatKey, asksLevel?: boolean) {
+function description(member: Seat, pick?: SeatPick, key?: SeatKey, endpoints: readonly ModelEndpoint[] = [], asksLevel?: boolean) {
   if (member.cli === "script") return "Fixed script";
-  if (pick && "harness" in pick)
-    return [pick.harness, pick.providerModelId, !asksLevel && seatEffortLabel(member.cli, pick.options?.reasoning_effort?.toString())].filter(Boolean).join(" · ");
+  if (pick && "harness" in pick) {
+    const served = findSelfHostedModel(endpoints, pick.providerModelId);
+    const servedLabel = served && configurationModelLabel("self-hosted", served.model.modelId);
+    const level = asksLevel ? null : seatEffortLabel(member.cli, pick.options?.reasoning_effort?.toString());
+    return [pick.harness, servedLabel ?? pick.providerModelId, level].filter(Boolean).join(" · ");
+  }
   const effort = key?.id ? key.effort : member.reasoning;
   // Only the launch's check finds a level written into the model's name, so none is claimed before it.
   const unread = !key?.id && !effort && member.model_in_command && !member.reasoning_in_command;
   return [member.cli, member.model, !unread && seatEffortLabel(member.cli, effort)].filter(Boolean).join(" · ");
+}
+
+/** The server a self-hosted pick runs on, which its seat names where another names a key. */
+function serverName(pick?: SeatPick, endpoints?: readonly ModelEndpoint[]) {
+  const alias = pick && "harness" in pick ? pick.providerModelId : undefined;
+  return alias && isSelfHostedAlias(alias) ? selfHostedSourceLabel(endpoints, alias) : undefined;
 }
 
 /** A saved key as a seat's line names it. */
@@ -336,6 +348,8 @@ function Editor({ user, members, value, change, refusals, keys }: {
           const unavailable = pick?.credentialId && !credential?.usable;
           const chosen = keys?.[member.name];
           const line = seatLine(refusals, pick, chosen?.refusal);
+          const unnamed = pick ? "Harness default" : "Task default";
+          const runsOn = serverName(pick, vault.resources.endpoints) ?? unnamed;
           return <button type="button" key={member.name} disabled={fixed}
             className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-3 text-left enabled:cursor-pointer enabled:hover:bg-elev aria-pressed:bg-accent-dim"
             aria-label={fixed ? member.name : `Configure ${member.name}`}
@@ -345,7 +359,7 @@ function Editor({ user, members, value, change, refusals, keys }: {
             <span className="min-w-0 flex-1 break-words">
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
-              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick, chosen, line.asksLevel)}</span>
+              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick, chosen, vault.resources.endpoints, line.asksLevel)}</span>
               <span id={refusalId}><SeatRefusal text={line.text} /></span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
@@ -353,7 +367,7 @@ function Editor({ user, members, value, change, refusals, keys }: {
               <span className={unavailable ? "break-words text-warn" : "break-words text-accent"}>
                 {credential && <>{credential.label} · {providerLabel(credential.provider)}{!credential.usable && " · Unavailable"}</>}
                 {!credential && pick?.credentialId && (vault.isLoading ? "Loading…" : "Unavailable")}
-                {!pick?.credentialId && (chosen?.label ? keyName(chosen) : pick ? "Harness default" : "Task default")} ›
+                {!pick?.credentialId && (chosen?.label ? keyName(chosen) : runsOn)} ›
               </span>
             </span>}
           </button>;
@@ -366,7 +380,8 @@ function Editor({ user, members, value, change, refusals, keys }: {
             onClick={() => edit(active.name)}>Use task default</Button>
         </div>
         <div className="break-all font-mono text-xs text-muted">Task default · {description(active, undefined, pickedHarness ? undefined : keys?.[active.name])}</div>
-        <TeamSeatPicker key={active.name} user={user} credentials={credentials} vaultError={Boolean(vault.error)}
+        <TeamSeatPicker key={active.name} user={user} credentials={credentials}
+          endpoints={vault.resources.endpoints} vaultError={Boolean(vault.error)}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
           change={(pick) => edit(active.name, pick)} />
       </div>}

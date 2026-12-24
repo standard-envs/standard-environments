@@ -77,6 +77,11 @@ def test_a_route_is_a_callers_own_key_exactly_when_it_names_a_credential() -> No
         (True, "gpt-5.5", None, False),
         (False, "sh-a08ef901-unsloth-qwen3.8", None, False),
         (False, "sh-a08ef901-unsloth-qwen3.8", "gpt-5.5", True),
+        # A team's seat is stored under its model's own name, and a typed name that only
+        # looks like one is an OpenRouter model.
+        (False, "self-hosted/unsloth/qwen3.8", None, False),
+        (False, "openrouter/self-hosted/unsloth/qwen3.8", None, True),
+        (False, "sh-a08ef901-unsloth-qwen3.8", "cheaperinference/self-hosted/x", True),
     ],
 )
 def test_a_route_spends_the_owner_keys_unless_own_key_or_all_self_hosted(

@@ -2119,13 +2119,17 @@ async def test_the_same_declared_build_keeps_its_certification() -> None:
     assert model.judge_certified_at == _MOMENT
 
 
-async def test_a_changed_sampling_is_stored_and_clears_certification() -> None:
+async def test_a_changed_sampling_is_stored_and_clears_certification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A new sampling value replaces the stored one and drops the judge mark."""
     model = _model(judge_certified_at=_MOMENT, judge_certification_reason="held")
     endpoint = _public_endpoint()
     endpoint.models = [model]
     session = endpoint_session()
-    session.scalar_answers["job_gateway_routes.count"] = 0
+    session.scalar_answers["count(DISTINCT job_submissions.job_id)"] = 0
+    asked = AsyncMock(wraps=session.execute)
+    monkeypatch.setattr(session, "execute", asked)
     await endpoints.set_model_sampling(
         session,
         MemoryStore(),
@@ -2135,6 +2139,10 @@ async def test_a_changed_sampling_is_stored_and_clears_certification() -> None:
         gateway_alias=model.gateway_alias,
         sampling={"temperature": 0.2},
     )
+    # Alone, unlike a launch: it must see every run that froze the old values.
+    key = {"key": f"endpoint-sampling:{endpoint.endpoint_id}"}
+    [lock] = [call.args[0] for call in asked.await_args_list if key in call.args]
+    assert lock.text == "SELECT pg_advisory_xact_lock(hashtext(:key))"
     assert model.sampling == {"temperature": 0.2}
     assert model.judge_certified_at is None
     assert model.judge_certification_reason == "the served model changed; certify again"
@@ -2149,7 +2157,7 @@ async def test_a_changed_sampling_is_registered_on_the_gateway() -> None:
     endpoint = _public_endpoint()
     endpoint.models = [model]
     session = endpoint_session()
-    session.scalar_answers["job_gateway_routes.count"] = 0
+    session.scalar_answers["count(DISTINCT job_submissions.job_id)"] = 0
     proxy: Any = _SamplingProxy()
     await endpoints.set_model_sampling(
         session,
@@ -2176,7 +2184,7 @@ async def test_a_refused_registration_restores_the_previous_sampling() -> None:
     endpoint = _public_endpoint()
     endpoint.models = [model]
     session = endpoint_session()
-    session.scalar_answers["job_gateway_routes.count"] = 0
+    session.scalar_answers["count(DISTINCT job_submissions.job_id)"] = 0
     with pytest.raises(endpoints.EndpointRefused, match="did not confirm"):
         await endpoints.set_model_sampling(
             session,
@@ -2206,7 +2214,7 @@ async def test_a_refused_registration_restores_an_empty_sampling() -> None:
     endpoint = _public_endpoint()
     endpoint.models = [model]
     session = endpoint_session()
-    session.scalar_answers["job_gateway_routes.count"] = 0
+    session.scalar_answers["count(DISTINCT job_submissions.job_id)"] = 0
     with pytest.raises(endpoints.EndpointRefused, match="did not confirm"):
         await endpoints.set_model_sampling(
             session,
@@ -2278,7 +2286,7 @@ async def test_sampling_refuses_while_a_run_is_unfinished() -> None:
     endpoint = _public_endpoint()
     endpoint.models = [model]
     session = endpoint_session()
-    session.scalar_answers["job_gateway_routes.count"] = 2
+    session.scalar_answers["count(DISTINCT job_submissions.job_id)"] = 2
     with pytest.raises(endpoints.EndpointRefused, match="2 unfinished"):
         await endpoints.set_model_sampling(
             session,
@@ -2300,7 +2308,7 @@ async def test_an_unchanged_sampling_keeps_the_certification() -> None:
     session = endpoint_session()
     # A repeated save returns before this count. Answering 0 lets a mutant
     # that skips that return reach the certification clear.
-    session.scalar_answers["job_gateway_routes.count"] = 0
+    session.scalar_answers["count(DISTINCT job_submissions.job_id)"] = 0
     await endpoints.set_model_sampling(
         session,
         MemoryStore(),

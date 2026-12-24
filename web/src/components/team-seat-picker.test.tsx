@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import type { AgentRosterEntry, ModelEndpoint, RunTargetSelection } from "@/contracts";
 import type { SeatPick } from "@/data/team-plans-client";
 
 import { CREDENTIAL_ID, model, openRouterAgent, selectorRoster } from "./agent-selector.test-support";
@@ -22,8 +22,22 @@ function keyed(name: string, choices = ["aion-labs/aion-2.0"], truncated = false
   };
 }
 
+/** One server of the viewer's, serving a single model under *alias*. */
+function server(id: string, label: string, alias: string): ModelEndpoint {
+  return { id, label, access: "relay", serverKind: "unsloth_studio", hasUpstreamKey: true, anthropicDialect: true,
+    status: "connected", createdAt: "2026-12-24T10:00:00Z", models: [{ gatewayAlias: alias } as ModelEndpoint["models"][number]] };
+}
+const SERVERS = [server("one", "studio box", "sh-1a2b3c4d-qwen"), server("two", "spare box", "sh-9f8e7d6c-qwen")];
+/** A harness both of those servers can run. */
+const hosted: AgentRosterEntry = {
+  ...keyed("hosted"),
+  routing: { ...keyed("hosted").routing, selfHostedSmokeProven: true },
+  selfHostedModels: { state: "gateway_proven", freshness: "fresh", choices: SERVERS.map((item) => item.models[0]!.gatewayAlias),
+    models: SERVERS.map(({ models: [served] }) => ({ ...model(served!.gatewayAlias, { free: true }), harborModelName: `openai/${served!.gatewayAlias}` })) },
+};
+
 // `cut` has a roster page that ends before the key's second model.
-const roster = selectorRoster([keyed("goose"), keyed("codex"), keyed("cut", ["aion-labs/aion-2.0"], true)]);
+const roster = selectorRoster([keyed("goose"), keyed("codex"), keyed("cut", ["aion-labs/aion-2.0"], true), hosted]);
 vi.mock("@/data/hooks", () => ({
   usePickerRoster: () => ({ ...roster, verdicts: roster.agents, loadAgentModels: roster.onLoadAgentModels,
     rowErrors: new Map(), unreadable: [], isPending: false, isError: false }),
@@ -47,7 +61,7 @@ function show(harness: string, providerModelId: string) {
   /** The planner keeps the seat's pick between changes. */
   function Seat() {
     const [pick, setPick] = useState<SeatPick | undefined>(first);
-    return <TeamSeatPicker user="dev" credentials={[]} vaultError={false} pick={pick}
+    return <TeamSeatPicker user="dev" credentials={[]} endpoints={SERVERS} vaultError={false} pick={pick}
       change={(next) => { change(next); setPick(next); }} />;
   }
   render(<Seat />);
@@ -69,6 +83,17 @@ it("keeps the openrouter/ model a harness switch fills from a saved key offered"
 
   expect(change.mock.lastCall?.[0]).toMatchObject({ harness: "codex", providerModelId: "openrouter/aion-labs/aion-2.0" });
   expect(await listed("codex", "aion-labs/aion-2.0")).toHaveTextContent("✓ Selected model");
+});
+
+it("offers one model on two of the viewer's servers under each server's name", async () => {
+  const change = show("hosted", "aion-labs/aion-2.0");
+  const route = await screen.findByRole("combobox", { name: "hosted route" });
+
+  await userEvent.selectOptions(route, "Unsloth Studio · spare box");
+
+  expect(change.mock.lastCall?.[0]).toEqual({ harness: "hosted", providerModelId: "sh-9f8e7d6c-qwen", gateway: "litellm" });
+  await userEvent.selectOptions(route, "Unsloth Studio · studio box");
+  expect(change.mock.lastCall?.[0]).toMatchObject({ providerModelId: "sh-1a2b3c4d-qwen" });
 });
 
 it("does not mark a model the key lists past the roster's cut page", async () => {

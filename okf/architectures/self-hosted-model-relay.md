@@ -193,12 +193,13 @@ row whose alias no longer fits its `(model_id, effective quant)` is re-aliased:
 the new name is registered, then the old deployment is deleted. A row keeps its
 name while it still fits, so a freed base never renames a row whose build did
 not change. The rename waits while an unreleased `job_gateway_routes` row names
-the old alias as `model` or `judge_model`, because that job's key is scoped to
-it. Reloading a previous variant derives its previous alias again. A legacy row
+the old alias as `model` or `judge_model`, or an unreleased team seat's
+`plugin_run_gateway_routes` row names it, because a key is scoped to it
+(`_aliases_held`). Reloading a previous variant derives its previous alias again. A legacy row
 (`gateway_alias == legacy_gateway_alias(...)`) moves on its first refresh and,
 for the same build, keeps the old name in `legacy_gateway_alias`, registered
 beside the new one with its judge certification intact. `owned_alias_facts` and
-Studio admission's `_ALIAS_MATCH` accept either column, so frozen retries,
+`JOB_MODEL_SERVED`, which Studio admission reads, accept either column, so frozen retries,
 run-group relaunches and `REWARDKIT_JUDGE` values keep resolving. A later build
 change clears the legacy name and deletes its deployment under the same guard;
 detach, revoke and the sweep delete both names. A retired name the gateway
@@ -506,7 +507,8 @@ rows are never rewritten.
    alias and both values. A failed load's task keeps its endpoint exclusive
    until its flag clear has landed (`begin_load`). The worker (`ge_worker/studio_admission.py`)
    reads each PENDING job's self-hosted aliases off `job_gateway_routes`
-   (`model`, `judge_model`), sums `n_concurrent_trials` already reserved on
+   (`model`, `judge_model`) and a team's off its seats' routes (`JOB_MODELS`;
+   [a team's lanes](run-submission.md#studio-lane-admission-ticket-415-layer-3-of-3-2026-09-16)), sums `n_concurrent_trials` already reserved on
    RUNNING jobs touching the same endpoint(s), and admits oldest-first up
    to the remaining lanes -- the rest stay PENDING (`store.claim`'s
    `exclude_job_ids`, wired into the local/remote claim loop). An admitted job's own `n_concurrent_trials`
@@ -783,7 +785,10 @@ Three rules keep the recorded value the one that ran:
 - A submission, a retry and a regrade read the model's values under the same
   per-endpoint advisory lock a change takes (`_hold_sampling`, held until the
   transaction ends), so a job cannot freeze values a concurrent change replaces,
-  and the change sees the job when it counts unfinished runs.
+  and the change sees the job when it counts unfinished runs. They take it shared
+  and the change takes it alone, so a launch waits for a change and never for another
+  launch. A team or a group retry can use several endpoints in any order: with the
+  exclusive lock, two of them in opposite order could deadlock (PR 4645).
 - A ported agent that sends its own sampling is handed the run's instead. Its
   `CustomAgentBinding.run_sampling_fields` row (EnterpriseBench and APEX SWE,
   both a built-in temperature of 0.1) makes submission write

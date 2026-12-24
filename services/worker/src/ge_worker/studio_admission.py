@@ -6,8 +6,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections import defaultdict
-from collections.abc import Collection
+from collections import Counter, defaultdict
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -22,6 +22,7 @@ from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import (
     EndpointModel,
     JobGatewayRoute,
+    JobSeatCredential,
     JobSubmission,
     ModelEndpoint,
 )
@@ -29,12 +30,15 @@ from ge_api.db.tables import (
     StudioLoadJob as StudioLoadJobRow,
 )
 from ge_api.services.endpoints import (
+    JOB_MODEL_SERVED,
+    JOB_MODELS,
     EndpointNotFound,
     EndpointRefused,
     Resolver,
     _probe_target,
     owned_alias_facts,
     self_hosted_route_refusal,
+    self_hosted_seat_refusal,
 )
 from ge_api.services.studio_control import (
     StudioLoadJob,
@@ -72,14 +76,9 @@ LANE_BEARING_SERVER_KINDS = (ServerKind.UNSLOTH_STUDIO, ServerKind.LLAMACPP)
 #: own UI, which never writes back to our database.
 STUDIO_LANE_REFRESH_SECONDS = 30
 
-#: A job's self-hosted aliases live on job_gateway_routes (its entry, judge_model);
-#: either can name a row by its alias or by the legacy name it keeps registered.
-_ALIAS_MATCH = sa.or_(
-    EndpointModel.gateway_alias == JobGatewayRoute.entry_model,
-    EndpointModel.gateway_alias == JobGatewayRoute.judge_model,
-    EndpointModel.legacy_gateway_alias == JobGatewayRoute.entry_model,
-    EndpointModel.legacy_gateway_alias == JobGatewayRoute.judge_model,
-)
+
+#: One model of one server and its lane count.
+type SeatModel = tuple[UUID, str, int | None]
 
 
 @dataclass(frozen=True)
@@ -124,6 +123,15 @@ def _conservative_lanes(config: dict, parallel_slots: int | None) -> int:
     return min(trial_count, ceiling) if ceiling else trial_count
 
 
+def _team_lanes(seats: Mapping[SeatModel, int]) -> dict[UUID, int]:
+    """The lanes a team holds on each server for its whole run: one for each agent, as
+    all may call at once, and for each model there never more than the model has."""
+    lanes: dict[UUID, int] = defaultdict(int)
+    for (endpoint_id, _alias, slots), agents in seats.items():
+        lanes[endpoint_id] += min(agents, slots) if slots else agents
+    return lanes
+
+
 def _is_quota_waiting(external_ref: str | None) -> bool:
     """Mirrors `store.quota_waiting_count`: a RUNNING row with no Batch job
     launched yet, paced by the project quota -- it holds no execution slot."""
@@ -157,15 +165,20 @@ async def _used_lanes_by_endpoint(session: AsyncSession) -> dict[UUID, int]:
     rows = (
         await session.execute(
             sa.select(
+                JobSubmission.job_id,
                 JobSubmission.harbor_job_config,
                 JobSubmission.terminal_status,
                 JobSubmission.external_ref,
                 EndpointModel.endpoint_id,
+                EndpointModel.gateway_alias,
                 EndpointModel.parallel_slots,
+                JOB_MODELS.c.seat,
             )
             .select_from(JobSubmission)
-            .join(JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id)
-            .join(EndpointModel, _ALIAS_MATCH)
+            # Review finding shown invalid: a claimed team counts before its launch, as
+            # `add_team_rows` stores its seats' routes in the transaction of the job.
+            .join(JOB_MODELS, sa.true())
+            .join(EndpointModel, JOB_MODEL_SERVED)
             .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
             .where(
                 JobSubmission.status == RunStatus.RUNNING,
@@ -174,14 +187,37 @@ async def _used_lanes_by_endpoint(session: AsyncSession) -> dict[UUID, int]:
         )
     ).tuples()
     used: dict[UUID, int] = defaultdict(int)
-    for config, terminal_status, external_ref, endpoint_id, parallel_slots in rows:
+    counted: set[tuple[UUID, UUID, str]] = set()
+    teams: dict[UUID, Counter[SeatModel]] = defaultdict(Counter)
+    for (
+        job_id,
+        config,
+        terminal_status,
+        external_ref,
+        endpoint_id,
+        alias,
+        parallel_slots,
+        seat,
+    ) in rows:
         if terminal_status is not None or _is_quota_waiting(external_ref):
             continue
+        if seat:
+            # Review finding shown invalid: no judge is charged beside a team's agents.
+            # A launch refuses a team's self-hosted judge (`_team_judge`), and a
+            # regrade has a judge and no agents.
+            teams[job_id][endpoint_id, alias, parallel_slots] += 1
+            continue
+        if (job_id, endpoint_id, alias) in counted:
+            continue  # one model as agent and judge is one lane
+        counted.add((job_id, endpoint_id, alias))
         stamped = config.get(LANE_RESERVATION_KEY)
         if stamped is not None:
             used[endpoint_id] += int(stamped)
         else:
             used[endpoint_id] += _conservative_lanes(config, parallel_slots)
+    for seats in teams.values():
+        for endpoint_id, lanes in _team_lanes(seats).items():
+            used[endpoint_id] += lanes
     return dict(used)
 
 
@@ -191,8 +227,8 @@ async def _candidate_endpoint_ids(
     rows = await session.execute(
         sa.select(EndpointModel.endpoint_id)
         .select_from(JobSubmission)
-        .join(JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id)
-        .join(EndpointModel, _ALIAS_MATCH)
+        .join(JOB_MODELS, sa.true())
+        .join(EndpointModel, JOB_MODEL_SERVED)
         .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
         .where(
             *claim_readiness_conditions(datetime.now(UTC), deployment),
@@ -473,7 +509,7 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         )
     ).one_or_none()
     if row is None:
-        return None
+        return await _frozen_seats_refusal(session, job_id)
     submitted_by, model, judge_model, quantization, judge_quantization, protocol = row[
         :6
     ]
@@ -497,6 +533,25 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         require_snapshot_match=True,
         require_live=False,
     )
+
+
+async def _frozen_seats_refusal(session: AsyncSession, job_id: UUID) -> str | None:
+    """The same check for a team, which has no job route: each seat's binding holds
+    what its self-hosted model was."""
+    user_id = await session.scalar(
+        sa.select(JobSubmission.submitted_by).where(JobSubmission.job_id == job_id)
+    )
+    for binding in await session.scalars(
+        sa.select(JobSeatCredential.binding)
+        .where(JobSeatCredential.job_id == job_id)
+        .order_by(JobSeatCredential.seat_name)
+    ):
+        refusal = await self_hosted_seat_refusal(
+            session, binding, user_id=user_id or "", require_live=False
+        )
+        if refusal is not None:
+            return refusal
+    return None
 
 
 async def _record_held_speed_settings(session: AsyncSession, job_id: UUID) -> None:
@@ -699,10 +754,11 @@ async def studio_admission_for_tick(
                     ModelEndpoint.label,
                     ModelEndpoint.server_kind,
                     EndpointModel,
+                    JOB_MODELS.c.seat,
                 )
                 .select_from(JobSubmission)
-                .join(JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id)
-                .join(EndpointModel, _ALIAS_MATCH)
+                .join(JOB_MODELS, sa.true())
+                .join(EndpointModel, JOB_MODEL_SERVED)
                 .join(
                     ModelEndpoint,
                     ModelEndpoint.endpoint_id == EndpointModel.endpoint_id,
@@ -754,9 +810,14 @@ async def studio_admission_for_tick(
     by_job: dict[UUID, list[tuple]] = defaultdict(list)
     configs: dict[UUID, dict] = {}
     job_kinds: dict[UUID, str] = {}
+    #: A team's agents on each model; empty for every other job.
+    teams: dict[UUID, Counter[SeatModel]] = defaultdict(Counter)
     for row in candidate_rows:
-        job_id = row[0]
-        by_job[job_id].append(row[3:])
+        job_id, seat = row[0], row[-1]
+        if row[3:-1] not in by_job[job_id]:
+            by_job[job_id].append(row[3:-1])
+        if seat:
+            teams[job_id][row[3], row[6], row[4]] += 1
         configs.setdefault(job_id, row[1])
         job_kinds.setdefault(job_id, row[2])
 
@@ -769,6 +830,9 @@ async def studio_admission_for_tick(
         remaining: int | None = None
         wait_reason: str | None = None
         load_failure: tuple[str, bool] | None = None
+        needs = _team_lanes(teams.get(job_id, {}))
+        short: set[UUID] = set()
+        room: dict[UUID, int] = {}
         job_loads = load_triggering and (
             claim_kinds is None or job_kinds[job_id] in claim_kinds
         )
@@ -904,15 +968,30 @@ async def studio_admission_for_tick(
                 - used.get(endpoint_id, 0)
                 - reserved_this_call[endpoint_id]
             )
+            wanted = "a lane"
+            if endpoint_id in needs:
+                # Its agents on the server's other models count too, up to all lanes.
+                need = min(needs[endpoint_id], parallel_slots)
+                room[endpoint_id] = max(room.get(endpoint_id, 0), free)
+                if free < need:
+                    # A team cannot start on fewer lanes, as other jobs can.
+                    wanted = f"{need} lanes"
+                    short.add(endpoint_id)
+                    free = 0
             remaining = free if remaining is None else min(remaining, free)
-            if remaining <= 0:
-                wait_reason = f"waiting for a lane on {label}"
+            if free <= 0:
+                wait_reason = f"waiting for {wanted} on {label}"
         if load_failure is not None:
             result.load_failures[job_id] = load_failure
             continue
         if remaining is None or remaining <= 0:
             result.blocked_job_ids.append(job_id)
             result.wait_reasons[job_id] = wait_reason or "waiting for a lane"
+            if remaining is not None:
+                # Only where it is short of lanes: newer jobs leave these to the team,
+                # or a stream of one-lane jobs could keep it waiting.
+                for endpoint_id in short:
+                    reserved_this_call[endpoint_id] += room[endpoint_id]
             continue
         if job_loads and studio_aliases:
             # Durable facts decide, not this process's load registry: a restarted
@@ -930,8 +1009,11 @@ async def studio_admission_for_tick(
         if runner_cap:
             reservation = min(reservation, runner_cap)
         result.reservations[job_id] = reservation
+        for endpoint_id, lanes in needs.items():
+            reserved_this_call[endpoint_id] += lanes
         for endpoint_id, *_rest in endpoints:
-            reserved_this_call[endpoint_id] += reservation
+            if endpoint_id not in needs:
+                reserved_this_call[endpoint_id] += reservation
     return result
 
 

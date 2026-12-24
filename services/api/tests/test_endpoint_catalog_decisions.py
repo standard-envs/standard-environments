@@ -31,8 +31,13 @@ from test_endpoint_lifecycle_decisions import (
 )
 
 from ge_api.db.base import text_array
-from ge_api.db.tables import EndpointModel, JobGatewayRoute, ModelEndpoint
-from ge_api.services import endpoints
+from ge_api.db.tables import (
+    EndpointModel,
+    JobGatewayRoute,
+    ModelEndpoint,
+    PluginRunGatewayRoute,
+)
+from ge_api.services import endpoints, studio_control
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.self_hosted_probe import ProbeResult
 from ge_core.models.self_hosted import EndpointStatus, ServerKind, gateway_alias
@@ -90,9 +95,10 @@ async def test_list_endpoints_filters_owner_and_revocation_and_orders_by_creatio
 
 
 async def test_aliases_held_reads_only_requested_names_on_unreleased_routes():
-    """An old name remains held only when a live job route still names it."""
+    """An old name remains held only when a live job or team seat route names it."""
     session = Mock(spec=AsyncSession)
-    names = {MODEL, "sh-12345678-alpha", "sh-12345678-released"}
+    team = "sh-12345678-team"
+    names = {MODEL, "sh-12345678-alpha", "sh-12345678-released", team}
     routes = [
         (MODEL, "ordinary-judge", None),
         ("ordinary-model", "sh-12345678-alpha", None),
@@ -120,9 +126,48 @@ async def test_aliases_held_reads_only_requested_names_on_unreleased_routes():
             ]
         )
 
+    async def scalars(statement):
+        """Match the seat routes' own array and release predicate the same way."""
+        assert statement.compare(
+            sa.select(PluginRunGatewayRoute.deployment_alias).where(
+                PluginRunGatewayRoute.released_at.is_(None),
+                PluginRunGatewayRoute.deployment_alias == array,
+            )
+        )
+        return [team, team]
+
     session.execute.side_effect = execute
-    assert await endpoints._aliases_held(session, names) == {MODEL, "sh-12345678-alpha"}
+    session.scalars.side_effect = scalars
+    held = await endpoints._aliases_held(session, names)
+    assert held == {MODEL, "sh-12345678-alpha", team}
     session.execute.assert_awaited_once()
+    session.scalars.assert_awaited_once()
+
+
+async def test_runs_on_a_model_are_read_from_job_and_team_seat_routes():
+    """The settings page's count and the load guard both see a team's seats, each table
+    read by the job's own id: joined as a plain list, Postgres read them whole."""
+    session = Mock(spec=AsyncSession)
+    session.scalar = AsyncMock(return_value=2)
+    row, endpoint = paired("alpha")
+    assert await endpoints._unfinished_runs_on(session, row) == 2
+    assert await studio_control._endpoint_in_use(session, endpoint.endpoint_id)
+    count, busy = (" ".join(str(c.args[0]).split()) for c in session.scalar.mock_calls)
+    for sql in (count, busy):
+        assert "JOIN LATERAL" in sql
+        assert (
+            "FROM plugin_run_gateway_routes "
+            "WHERE plugin_run_gateway_routes.run_id = job_submissions.job_id"
+        ) in sql
+        assert (
+            sql.count(
+                "FROM job_gateway_routes "
+                "WHERE job_gateway_routes.job_id = job_submissions.job_id"
+            )
+            == 2
+        )
+    # A team with two agents on the model is one run.
+    assert count.startswith("SELECT count(DISTINCT job_submissions.job_id)")
 
 
 @pytest.mark.parametrize("delete_fails", [False, True])
@@ -776,7 +821,9 @@ async def test_owned_alias_facts_scopes_joined_rows_and_locks_snapshot(
         assert item.has_lanes and item.worker_loadable
         assert item.load_settings == {"cache_type_kv": "q8_0"}
     hold.assert_awaited_once_with(
-        session, [ep.endpoint_id for row, ep in pairs if named_owned(row, ep)]
+        session,
+        [ep.endpoint_id for row, ep in pairs if named_owned(row, ep)],
+        shared=True,
     )
     assert [item[0] for item in trace.mock_calls] == ["scalars", "hold", "execute"]
 

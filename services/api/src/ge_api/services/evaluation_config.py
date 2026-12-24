@@ -1458,6 +1458,30 @@ def _safe_team_text(value: object, *, max_len: int = 256) -> str | None:
     return cleaned
 
 
+def _safe_team_values(raw: object) -> dict[str, object] | None:
+    """One seat's named settings in name order, empty when it has none; None when a
+    name or value is not public-safe."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        return None
+    values: dict[str, object] = {}
+    for k, v in sorted(raw.items()):
+        if not isinstance(k, str) or not k.strip() or len(k) > 128:
+            return None
+        val: object | None = (
+            _safe_team_text(v)
+            if isinstance(v, str)
+            else v
+            if isinstance(v, bool | int | float)
+            else None
+        )
+        if val is None:
+            return None
+        values[k] = val
+    return values
+
+
 def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
     """Normalize a trusted team seat map into deterministic public-safe records."""
     if not isinstance(raw, Mapping) or not raw:
@@ -1490,31 +1514,23 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
             or (raw_v is not None and ver is None)
         ):
             return None
-        raw_opts = entry.get("options")
-        opts: dict[str, object] = {}
-        if raw_opts is not None:
-            if not isinstance(raw_opts, Mapping):
-                return None
-            for k, v in sorted(raw_opts.items()):
-                if not isinstance(k, str) or not k.strip() or len(k) > 128:
-                    return None
-                val: object | None = (
-                    _safe_team_text(v)
-                    if isinstance(v, str)
-                    else v
-                    if isinstance(v, bool | int | float)
-                    else None
-                )
-                if val is None:
-                    return None
-                opts[k] = val
+        raw_q = entry.get("model_quantization")
+        quantization = _safe_team_text(raw_q) if raw_q is not None else None
+        settings = {
+            name: _safe_team_values(entry.get(name))
+            for name in ("options", "model_parameters", "model_load_settings")
+        }
+        if (raw_q is not None and quantization is None) or None in settings.values():
+            return None
         seats[seat_name] = {
             "cli": cli,
             **({"model": model} if model is not None else {}),
             **({"reasoning": reasoning} if reasoning is not None else {}),
             **({"harness_version": ver} if ver is not None else {}),
             **({"is_scripted": True} if scripted else {}),
-            **({"options": opts} if opts else {}),
+            **({"model_quantization": quantization} if quantization else {}),
+            # Absent when empty, so a seat without one keeps its digest.
+            **{name: values for name, values in settings.items() if values},
         }
     return seats
 

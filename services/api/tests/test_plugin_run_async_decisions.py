@@ -1062,7 +1062,8 @@ async def test_a_plugin_run_is_filed_under_the_organization_it_read(
     monkeypatch.setattr(
         plugin_runs, "admit_role", AsyncMock(return_value=(picked, None))
     )
-    monkeypatch.setattr(plugin_runs, "lock_credential_admission_scope", AsyncMock())
+    lock = AsyncMock()
+    monkeypatch.setattr(plugin_runs, "lock_credential_admission_scope", lock)
     monkeypatch.setattr(
         plugin_runs, "_override_credential_refusal", AsyncMock(return_value=None)
     )
@@ -1073,3 +1074,5 @@ async def test_a_plugin_run_is_filed_under_the_organization_it_read(
     )
 
     assert analysis.organization_id == checked
+    # Shared, so no plugin run and team retry on the same two keys can deadlock.
+    lock.assert_awaited_once_with(session, credential_id="c1", shared=True)

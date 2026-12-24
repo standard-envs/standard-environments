@@ -7,6 +7,7 @@ import json
 import sys
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -507,6 +508,62 @@ async def test_a_cohort_ignores_whose_key_and_compaction(
         _plan({"seats": {"lead": {**base, **seat}}}),
     )
     assert one.lineup_digest != other.lineup_digest
+
+
+async def _self_hosted_group(**facts: Any) -> str:
+    """The comparison fingerprint of a team whose lead froze *facts* of its model."""
+    build = {
+        "entry": "sh-1a2b3c4d-qwen",
+        "quantization": "Q8_0",
+        "context_length": 32768,
+        "sampling": {"temperature": 0.5},
+        "load_settings": {"cache_type_kv": "q8_0"},
+        **facts,
+    }
+
+    async def admit(_run: Any, targets: Any) -> tuple[team_submission.TeamTarget, ...]:
+        """Freeze *build* on the lead, as admission does."""
+        [target] = targets
+        lead, *rest = target.seats
+        lead = replace(lead, binding={"model": lead.model, "self_hosted": build})
+        return (replace(target, seats=(lead, *rest)),)
+
+    context: Any = SimpleNamespace(
+        admit=admit,
+        seat_gateway=SimpleNamespace(freeze=AsyncMock(return_value=None)),
+    )
+    seat = {
+        "harness": "codex",
+        "provider_model_id": "self-hosted/qwen",
+        "gateway": "litellm",
+    }
+    group, _ = await _launch(Recorder(), _body({"seats": {"lead": seat}}), context)
+    return group.comparison_fingerprint_digest
+
+
+async def test_a_self_hosted_seats_build_is_part_of_its_groups_fingerprint() -> None:
+    """Team groups on another build of one self-hosted model are not one cohort; another
+    window or server is. A team with no such seat keeps the digest it had."""
+    first = await _self_hosted_group()
+    assert first == await _self_hosted_group(
+        context_length=8192, entry="sh-9f8e7d6c-qwen"
+    )
+    others = [
+        await _self_hosted_group(quantization="Q4_K_M"),
+        await _self_hosted_group(sampling={"temperature": 0.9}),
+        await _self_hosted_group(load_settings={"cache_type_kv": "f16"}),
+    ]
+    assert len({first, *others}) == 4
+    seat = {
+        "harness": "codex",
+        "provider_model_id": "openai/sol",
+        "credential_id": str(LEAD_KEY),
+    }
+    kept, _ = await _launch(Recorder(), _body({"seats": {"lead": seat}}))
+    # Printed by the code of `02181d70e`; stored groups are compared by it.
+    assert kept.comparison_fingerprint_digest == (
+        "sha256:3fd2cfada3da3384cee42e7b5302d944050ad3a916096786ae83fecca0d25f77"
+    )
 
 
 async def test_a_target_names_the_lineup_its_jobs_ran() -> None:
@@ -1112,8 +1169,9 @@ async def test_group_jobs_and_retries_keep_separate_byok_routes(
     )
     held: list[tuple[UUID, int]] = []
 
-    async def lock(session: Any, *, credential_id: UUID) -> None:
-        """Record one admission lock and how many rows were written before it."""
+    async def lock(session: Any, *, credential_id: UUID, shared: bool = False) -> None:
+        """Record one shared admission lock and how many rows were written before it."""
+        assert shared
         held.append((credential_id, len(session.rows)))
 
     monkeypatch.setattr(team_submission, "lock_credential_admission_scope", lock)
@@ -1459,6 +1517,9 @@ async def test_a_platform_gateway_seat_counts_as_owner_spend() -> None:
 
     assert await spends("openrouter/m") is True
     assert await spends() is False
+    assert await spends("self-hosted/qwen/qwen3.8-27b") is False
+    assert await spends("self-hosted/qwen/qwen3.8-27b", "openrouter/m") is True
+    assert await spends("openrouter/self-hosted/qwen/qwen3.8-27b") is True
 
 
 async def test_a_target_read_lists_its_seats_without_keys_or_commands(
