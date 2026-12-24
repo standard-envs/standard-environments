@@ -1,6 +1,6 @@
 """STA-1574: the start sheet says what will start and what is missing, per task shape.
 
-The five tasks are made-up, cut down to the shapes of the ones the design was read on.
+The five tasks are made-up.
 """
 
 from __future__ import annotations
@@ -31,11 +31,11 @@ LEGACY = "gcpbatch source image approval: "
 
 CANARY = "# made-up task\n"
 
-REX = """\
+TEAM = """\
 schema_version = "1.4"
 artifacts = ["/tmp/out.tar.gz"]
 [task]
-name = "acme/rex-team"
+name = "acme/team"
 [[verifier.collect]]
 command = "python3 /opt/collect.py"
 service = "main"
@@ -93,9 +93,9 @@ def _write(root, files: dict[str, str]):
     return root
 
 
-def _rex(root, *, grader: str, approvals: tuple[str, ...], extra: str = ""):
+def _team(root, *, grader: str, approvals: tuple[str, ...], extra: str = ""):
     """A team task whose launcher does the work its container does not."""
-    toml = REX.format(approvals="\n".join(map(_approval, approvals)))
+    toml = TEAM.format(approvals="\n".join(map(_approval, approvals)))
     return _write(
         root,
         {
@@ -107,14 +107,14 @@ def _rex(root, *, grader: str, approvals: tuple[str, ...], extra: str = ""):
     )
 
 
-def _pongs(root):
+def _local_grader(root):
     """A grader built on a local image, with approvals for images it does not use."""
-    return _rex(root, grader="ge-verifier:0.4.8", approvals=(PINNED, NODE))
+    return _team(root, grader="grader-env:0.4.8", approvals=(PINNED, NODE))
 
 
-def _sprint(root):
+def _pinned_grader(root):
     """A grader built on approved pinned images."""
-    return _rex(root, grader=NODE, approvals=(PINNED, NODE))
+    return _team(root, grader=NODE, approvals=(PINNED, NODE))
 
 
 def _services(root):
@@ -242,7 +242,7 @@ def _fixes(lines) -> list[tuple[str, str]]:
 
 async def test_a_launcher_team_task_names_what_the_site_will_not_do(tmp_path) -> None:
     """A launcher, no start-up step and launch's own image refusal, each with a fix."""
-    lines = await _sheet(_pongs(tmp_path))
+    lines = await _sheet(_local_grader(tmp_path))
 
     (launcher,) = _under(lines, "Launcher")
     assert launcher.text == "`start.sh` is not run here."
@@ -252,8 +252,8 @@ async def test_a_launcher_team_task_names_what_the_site_will_not_do(tmp_path) ->
     assert before.text.startswith("No start-up step is set")
     assert "[environment.healthcheck]" in before.fix
     (refusal,) = [line for line in _under(lines, "Images") if line.fix]
-    assert refusal.text.startswith(LEGACY) and "ge-verifier:0.4.8" in refusal.text
-    assert "by digest" in refusal.fix and "ge-verifier:0.4.8" in refusal.fix
+    assert refusal.text.startswith(LEGACY) and "grader-env:0.4.8" in refusal.text
+    assert "by digest" in refusal.fix and "grader-env:0.4.8" in refusal.fix
     assert "Remove the rows" in refusal.fix and NODE in refusal.fix
     (container,) = _under(lines, "Containers")
     assert container.text == (
@@ -264,7 +264,7 @@ async def test_a_launcher_team_task_names_what_the_site_will_not_do(tmp_path) ->
 
 async def test_a_team_task_lists_who_starts_and_never_a_prompt(tmp_path) -> None:
     """Agents, how they start and what ends the run, with no prompt or command."""
-    lines = await _sheet(_sprint(tmp_path))
+    lines = await _sheet(_pinned_grader(tmp_path))
 
     (agents,) = _under(lines, "Agents")
     assert agents.text == (
@@ -284,7 +284,7 @@ async def test_a_team_task_lists_who_starts_and_never_a_prompt(tmp_path) -> None
 
 async def test_a_team_in_its_own_terminals_starts_all_at_once(tmp_path) -> None:
     """With `terminal`, `on_message` holds back the prompt, not the start."""
-    toml = _sprint(tmp_path) / "task.toml"
+    toml = _pinned_grader(tmp_path) / "task.toml"
     toml.write_text(
         toml.read_text().replace(
             'ends_when = ["lead"]', 'ends_when = ["lead"]\nterminal = ["/opt/open"]'
@@ -302,7 +302,7 @@ async def test_a_team_in_its_own_terminals_starts_all_at_once(tmp_path) -> None:
 
 async def test_a_team_field_launch_refuses_is_said_in_its_words(tmp_path) -> None:
     """A field the hosted check does not know is named as launch names it."""
-    toml = _sprint(tmp_path) / "task.toml"
+    toml = _pinned_grader(tmp_path) / "task.toml"
     toml.write_text(toml.read_text().replace('start = "now"', 'mystery = "tmux"'))
 
     refused = [line for line in _under(await _sheet(tmp_path), "Agents") if line.fix]
@@ -333,7 +333,7 @@ async def test_a_switched_off_check_and_an_empty_service_are_said_plainly(
     tmp_path,
 ) -> None:
     """No agent starting at once, and a service that names nothing to run."""
-    toml = _sprint(tmp_path / "team") / "task.toml"
+    toml = _pinned_grader(tmp_path / "team") / "task.toml"
     toml.write_text(toml.read_text().replace('start = "now"', 'start = "on_message"'))
     (agents,) = _under(await _sheet(tmp_path / "team"), "Agents")
     assert agents.text.startswith("3 agents. Start on their first message: lead,")
