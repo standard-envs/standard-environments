@@ -220,11 +220,25 @@ def test_ls_formats_table_null_price_past_expiry_and_odd_names(
     assert "\x1b" not in result.output
     lines = result.output.splitlines()
     assert len(lines) == 4
-    assert "NAME" in lines[0] and "$/HOUR" in lines[0] and "FROM" in lines[0]
+    assert (
+        "ID" in lines[0]
+        and "NAME" in lines[0]
+        and "$/HOUR" in lines[0]
+        and "FROM" in lines[0]
+    )
+    assert FIRST in lines[1]
     assert "odd?[31m?name?1" in lines[1] and "expired" in lines[1] and "you" in lines[1]
     assert " - " in lines[1]
     assert "0.20" in lines[2] and "colleague-9" in lines[2]
     assert "ended" in lines[3] and "schedule" in lines[3]
+
+    res_live = CliRunner().invoke(app, ["sandbox", "ls"])
+    assert res_live.exit_code == 0, res_live.output
+    assert "ID" not in res_live.output.splitlines()[0]
+
+    help_res = CliRunner().invoke(app, ["sandbox", "ls", "--help"])
+    assert "also the ended ones" in help_res.output
+    assert "recent" not in help_res.output
 
 
 def test_ls_json_keeps_server_fields_and_skips_whoami(
@@ -327,6 +341,37 @@ def test_inspect_shows_ssh_line_when_connectable_running(
     assert res.exit_code == 0, res.output
     assert "ssh live-box.sandbox" in res.output
 
+    not_ready = _sandbox_row(
+        sandbox_id=FIRST, name="live-box", state="running", ready_at=now
+    )
+    not_ready["ready_at"] = None
+    _mock_http(
+        monkeypatch,
+        lambda req: httpx.Response(
+            200,
+            json=[not_ready] if req.url.path.endswith("/sandboxes") else not_ready,
+        ),
+    )
+    res_nr = CliRunner().invoke(app, ["sandbox", "inspect", "live-box"])
+    assert res_nr.exit_code == 0 and "live-box.sandbox" not in res_nr.output
+
+    errored = _sandbox_row(
+        sandbox_id=FIRST,
+        name="live-box",
+        state="running",
+        ready_at=now,
+        error="setup failed",
+    )
+    _mock_http(
+        monkeypatch,
+        lambda req: httpx.Response(
+            200,
+            json=[errored] if req.url.path.endswith("/sandboxes") else errored,
+        ),
+    )
+    res_err = CliRunner().invoke(app, ["sandbox", "inspect", "live-box"])
+    assert res_err.exit_code == 0 and "live-box.sandbox" not in res_err.output
+
 
 def test_ttl_read_extend_validation_and_lost_connection(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
@@ -356,11 +401,16 @@ def test_ttl_read_extend_validation_and_lost_connection(
     res_read = CliRunner().invoke(app, ["sandbox", "ttl", "box"])
     assert res_read.exit_code == 0, res_read.output
     assert all(method == "GET" for method, _, _ in seen)
+    res_read_json = CliRunner().invoke(app, ["sandbox", "ttl", "box", "--json"])
+    assert res_read_json.exit_code == 0 and json.loads(res_read_json.stdout) == row
 
     seen.clear()
     res_ext = CliRunner().invoke(app, ["sandbox", "ttl", "+4h", "box"])
     assert res_ext.exit_code == 0, res_ext.output
     assert ("POST", f"/sandboxes/{FIRST}/ttl", {}) in seen
+    res_ext_json = CliRunner().invoke(app, ["sandbox", "ttl", "+4h", "box", "--json"])
+    assert res_ext_json.exit_code == 0
+    assert json.loads(res_ext_json.stdout) == extended
 
     for bad_args in (
         ["sandbox", "ttl", "4h", "box"],
@@ -434,10 +484,30 @@ def test_rm_requires_force_without_tty_and_never_promises_save(
     assert "Files in it are not saved" in res_no.output
     assert posts == []
 
+    res_enter = CliRunner().invoke(app, ["sandbox", "rm", "box"], input="\n")
+    assert res_enter.exit_code == 1
+    assert posts == []
+
     res_yes = CliRunner().invoke(app, ["sandbox", "rm", "box"], input="y\n")
     assert res_yes.exit_code == 0, res_yes.output
     assert posts == [b""]
-    assert "running" in res_yes.output and "deleted" not in res_yes.output.lower()
+    assert "delete requested; box: running" in res_yes.output
+    assert "deleted" not in res_yes.output.lower()
+
+    res_tty_json_no = CliRunner().invoke(
+        app, ["sandbox", "rm", "box", "--json"], input="n\n"
+    )
+    assert res_tty_json_no.exit_code == 1
+    assert res_tty_json_no.stdout == ""
+    assert "Files in it are not saved" in res_tty_json_no.stderr
+
+    res_tty_json_yes = CliRunner().invoke(
+        app, ["sandbox", "rm", "box", "--json"], input="y\n"
+    )
+    assert res_tty_json_yes.exit_code == 0
+    assert res_tty_json_yes.stdout.startswith("{")
+    assert json.loads(res_tty_json_yes.stdout) == row
+    assert "Files in it are not saved" in res_tty_json_yes.stderr
 
     monkeypatch.setattr(_sandbox, "_is_tty", lambda: False)
     res_force = CliRunner().invoke(app, ["sandbox", "rm", "-f", "box", "--json"])
@@ -521,3 +591,109 @@ def test_ls_empty_and_rm_503_and_collection_404_routes(
     res_503 = CliRunner().invoke(app, ["sandbox", "rm", "-f", "box"])
     assert res_503.exit_code == 2
     assert "The delete was not confirmed. Try again." in res_503.output
+
+
+def test_ttl_warns_may_have_been_added_on_5xx_and_unreadable_not_4xx(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Warn on 5xx or non-JSON TTL POST answers, and keep 4xx clean."""
+    row = _sandbox_row(sandbox_id=FIRST, name="box")
+
+    for bad_resp in (
+        httpx.Response(500, json={"detail": "boom"}),
+        httpx.Response(504, text="gateway timeout"),
+        httpx.Response(200, text="<html>maintenance</html>"),
+    ):
+        post_calls = 0
+
+        def ambig_handler(
+            request: httpx.Request, resp: httpx.Response = bad_resp
+        ) -> httpx.Response:
+            """Return live row on GET and ambiguous response on TTL POST."""
+            nonlocal post_calls
+            path = request.url.path.removeprefix("/api/ge")
+            if path == "/sandboxes":
+                return httpx.Response(200, json=[row])
+            if path == f"/sandboxes/{FIRST}/ttl":
+                post_calls += 1
+                return resp
+            raise AssertionError(path)
+
+        _mock_http(monkeypatch, ambig_handler)
+        res = CliRunner().invoke(app, ["sandbox", "ttl", "+4h", "box"])
+        assert res.exit_code == 2
+        assert post_calls == 1
+        assert "may have been added" in res.stderr and "ttl box" in res.stderr
+
+    for status, expected_code in (
+        (401, 2),
+        (402, 3),
+        (403, 2),
+        (404, 2),
+        (409, 2),
+        (422, 2),
+    ):
+
+        def err_handler(request: httpx.Request, code: int = status) -> httpx.Response:
+            """Return live row on GET and definite 4xx refusal on TTL POST."""
+            path = request.url.path.removeprefix("/api/ge")
+            if path == "/sandboxes":
+                return httpx.Response(200, json=[row])
+            if path == f"/sandboxes/{FIRST}/ttl":
+                return httpx.Response(code, json={"detail": f"refused {code}"})
+            raise AssertionError(path)
+
+        _mock_http(monkeypatch, err_handler)
+        res = CliRunner().invoke(app, ["sandbox", "ttl", "+4h", "box"])
+        assert res.exit_code == expected_code
+        assert "may have been added" not in res.stderr
+
+
+def test_rm_id_shaped_arg_matches_ids_only(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`rm` with a UUID that is another sandbox's name deletes nothing."""
+    rows = [_sandbox_row(sandbox_id=FIRST, name=SECOND)]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve `/sandboxes` only; fail if `/delete` is ever called."""
+        assert request.url.path.removeprefix("/api/ge") == "/sandboxes"
+        return httpx.Response(200, json=rows)
+
+    seen = _mock_http(monkeypatch, handler)
+    res = CliRunner().invoke(app, ["sandbox", "rm", "-f", SECOND])
+    assert res.exit_code == 2
+    assert f"no sandbox named {SECOND}" in res.stderr
+    assert seen == [("GET", "/sandboxes", {})]
+
+
+def test_ls_formats_fractional_prices_up_to_four_decimals(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep at least 2 decimals and up to 4 when micro-dollars need them."""
+    rows = [
+        _sandbox_row(
+            sandbox_id=FIRST,
+            name="a",
+            hourly_price_micros=125_000,
+            launched_by="schedule",
+        ),
+        _sandbox_row(
+            sandbox_id=SECOND,
+            name="b",
+            hourly_price_micros=4_000,
+            launched_by="schedule",
+        ),
+        _sandbox_row(
+            sandbox_id="33333333-3333-4333-8333-333333333333",
+            name="c",
+            hourly_price_micros=0,
+            launched_by="schedule",
+        ),
+    ]
+    _mock_http(monkeypatch, lambda _req: httpx.Response(200, json=rows))
+    res = CliRunner().invoke(app, ["sandbox", "ls"])
+    assert res.exit_code == 0, res.output
+    assert "0.125 " in res.output
+    assert "0.004 " in res.output
+    assert "0.00 " in res.output

@@ -6,8 +6,9 @@ import json
 import re
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
@@ -42,6 +43,14 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 class CreditRefused(_push.PushRefused):
     """Server refused a sandbox call for lack of prepaid credit (HTTP 402)."""
+
+
+class ServerError(_push.PushRefused):
+    """Server returned 5xx, so a write may or may not have landed."""
+
+
+class InvalidResponse(_push.PushRefused):
+    """Server answered with non-JSON bytes."""
 
 
 def _load(folder: Path) -> SandboxSection:
@@ -120,22 +129,23 @@ def request(
 ) -> Any:
     """Call the server with the stored login; return its JSON or raise `PushRefused`."""
     active = login or _push.load_login()
-    if client is None:
-        with _push.client() as http:
-            response = http.request(
-                method, f"{active.url}{path}", headers=active.headers, **kwargs
-            )
-    else:
-        response = client.request(
+    cm = nullcontext(client) if client is not None else _push.client()
+    with cm as http:
+        response = http.request(
             method, f"{active.url}{path}", headers=active.headers, **kwargs
         )
     if response.status_code == 404 and path in _COLLECTION_PATHS:
         raise _push.PushRefused("This server does not run sandboxes.")
     if response.status_code == 402:
         raise CreditRefused(_push._detail(response))
+    if response.status_code >= 500:
+        raise ServerError(_push._detail(response))
     if not response.is_success:
         raise _push.PushRefused(_push._detail(response))
-    return response.json()
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise InvalidResponse(f"invalid JSON from server: {exc}") from exc
 
 
 def find(
@@ -144,6 +154,7 @@ def find(
     rows: list[dict[str, Any]] | None = None,
     login: _push.Login | None = None,
     client: httpx.Client | None = None,
+    id_only_for_uuid: bool = False,
 ) -> dict[str, Any]:
     """The live sandbox with this id, else this name, ignoring case and `.sandbox`."""
     wanted = name.lower().removesuffix(".sandbox")
@@ -152,9 +163,9 @@ def find(
         if rows is None
         else rows
     )
-    matches = [row for row in items if row["sandbox_id"] == wanted] or [
-        row for row in items if row["name"].lower() == wanted
-    ]
+    matches = [row for row in items if row["sandbox_id"] == wanted]
+    if not matches and not (id_only_for_uuid and _uuid_str(wanted) is not None):
+        matches = [row for row in items if row["name"].lower() == wanted]
     if not matches:
         raise _push.PushRefused(f"no sandbox named {wanted}")
     if len(matches) > 1:
@@ -172,8 +183,7 @@ def _cell(value: object) -> str:
 
 def _parse_utc(value: str) -> datetime:
     """Parse an ISO-8601 timestamp into an aware UTC datetime."""
-    dt = datetime.fromisoformat(value)
-    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+    return datetime.fromisoformat(value).astimezone(UTC)
 
 
 def _format_timestamp(value: str | None) -> str:
@@ -184,10 +194,14 @@ def _format_timestamp(value: str | None) -> str:
 
 
 def _format_price(hourly_price_micros: int | None) -> str:
-    """Format hourly micro-dollars as `0.40`, or `-` when unpriced."""
+    """Format hourly micro-dollars with 2 to 4 decimal places, or `-`."""
     if hourly_price_micros is None:
         return "-"
-    return f"{hourly_price_micros / 1_000_000:.2f}"
+    val = (Decimal(hourly_price_micros) / Decimal(1_000_000)).quantize(
+        Decimal("0.0001")
+    )
+    whole, _, frac = f"{val:f}".partition(".")
+    return f"{whole}.{frac.rstrip('0').ljust(2, '0')}"
 
 
 def _format_remaining(
@@ -239,7 +253,7 @@ def list_sandboxes(
         bool, typer.Option("--json", help="Emit JSON instead of a table.")
     ] = False,
 ) -> None:
-    """List your live sandboxes (or recent ended ones with --ended)."""
+    """List your live sandboxes (also the ended ones with --ended)."""
     with _errors():
         login = _push.load_login()
         with _push.client() as http:
@@ -264,19 +278,19 @@ def list_sandboxes(
             sender = "you" if uid == me else _cell(uid or "-")
         else:
             sender = _cell(row.get("launched_by") or "-")
-        table.append(
-            (
-                _cell(row["name"]),
-                _cell(row["state"]),
-                _cell(row["size"]),
-                _format_price(row.get("hourly_price_micros")),
-                _format_remaining(
-                    row["expires_at"], ended_at=row.get("ended_at"), now=now
-                ),
-                sender,
-            )
+        cells = (
+            _cell(row["name"]),
+            _cell(row["state"]),
+            _cell(row["size"]),
+            _format_price(row.get("hourly_price_micros")),
+            _format_remaining(row["expires_at"], ended_at=row.get("ended_at"), now=now),
+            sender,
         )
-    _print_table(("NAME", "STATE", "SIZE", "$/HOUR", "EXPIRES IN", "FROM"), table)
+        table.append((_cell(row["sandbox_id"]), *cells) if ended else cells)
+    headers: tuple[str, ...] = ("NAME", "STATE", "SIZE", "$/HOUR", "EXPIRES IN", "FROM")
+    if ended:
+        headers = ("ID", *headers)
+    _print_table(headers, table)
 
 
 @app.command()
@@ -394,10 +408,10 @@ def ttl(
                         client=http,
                         json={"add": add},
                     )
-                except httpx.TransportError as exc:
+                except (httpx.TransportError, ServerError, InvalidResponse) as exc:
                     raise _push.PushRefused(
-                        f"connection lost while extending {target}; the time may have "
-                        f"been added — check with `{COMMAND} sandbox ttl {target}`"
+                        f"{exc}; the time may have been added — check with "
+                        f"`{COMMAND} sandbox ttl {target}`"
                     ) from exc
     if as_json:
         typer.echo(json.dumps(row, indent=2))
@@ -409,6 +423,16 @@ def ttl(
 def _is_tty() -> bool:
     """True when standard input is an interactive terminal."""
     return sys.stdin.isatty()
+
+
+def _confirm_delete(name: str) -> bool:
+    """Prompt on stderr for deletion without touching stdout, defaulting to No."""
+    typer.echo(
+        f"Delete {_cell(name)}? Files in it are not saved. [y/N]: ",
+        nl=False,
+        err=True,
+    )
+    return sys.stdin.readline().strip().lower() in {"y", "yes"}
 
 
 @app.command()
@@ -435,12 +459,8 @@ def rm(
             )
         login = _push.load_login()
         with _push.client() as http:
-            row = find(name, login=login, client=http)
-            if not force and not typer.confirm(
-                f"Delete {_cell(row['name'])}? Files in it are not saved.",
-                default=False,
-                err=as_json,
-            ):
+            row = find(name, login=login, client=http, id_only_for_uuid=True)
+            if not force and not _confirm_delete(row["name"]):
                 raise typer.Exit(1)
             answered = request(
                 "POST",
@@ -451,7 +471,9 @@ def rm(
     if as_json:
         typer.echo(json.dumps(answered, indent=2))
         return
-    typer.echo(f"{_cell(answered['name'])}: {_cell(answered['state'])}")
+    typer.echo(
+        f"delete requested; {_cell(answered['name'])}: {_cell(answered['state'])}"
+    )
 
 
 @app.command("exec")
@@ -464,8 +486,6 @@ def exec_command(
 ) -> None:
     """Run one command inside a sandbox, over SSH."""
     with _errors():
-        if not command:
-            raise _push.PushRefused("missing command after --")
         code = _sandbox_ssh.run(find(name)["sandbox_id"], command, join=True, tty=False)
     raise typer.Exit(code)
 
