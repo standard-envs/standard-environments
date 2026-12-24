@@ -2199,7 +2199,9 @@ the report assessed, a dataset board counting another owner's run by task includ
 and the mark appearing or clearing (not its time), also makes the page read the status again (a refresh can rewrite only the task list),
 because only the status carries the calculation time, the flags, the regrades and the
 judge pairing's id, and Export keys its trial read by that time; a dataset board has no
-score source version to prompt it.
+score source version to prompt it. A board that starts over (below) compares its first parts with the last
+ones the page showed at the same address, so a build stored while its new status was being read asks for
+that status once more (2026-12-24, STA-1034). `BenchmarkAnalyze` keeps only their digest (`seenBuild`).
 
 A board the replica does not deliver has no parts to watch, so it is asked for again when its own
 rows show a new build (2026-12-23, STA-1034; until then a model setup's or dataset group's board

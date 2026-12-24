@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GEAnalysisResults, type AnalysisFilePanelState } from "@/components/ge-analysis-results";
-import { AnalyzeBoard, boardNotFound, refusal, rowsBuild, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
+import { AnalyzeBoard, boardNotFound, refusal, rowsBuild, useAnalyzeBoardStatus, type SeenBuild } from "@/components/analyze-board/analyze-board";
 import { CardChoices } from "@/components/analyze-board/card-choices";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
 import { GroupingControl, ModelGroupControls, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
@@ -669,6 +669,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const shownSetup = modelSummary.data?.groups.length && !modelSummary.data.unavailable ? modelSummary.data : null;
   const settingsId = shownSetup?.settings_id ?? null;
   const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "", ...(custom && shared ? { shared } : {}) };
+  // Kept over a start-over, so a build stored while the new board's first status is still read is noticed.
+  const seenBuild = useRef<SeenBuild>(undefined);
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
   const modelOwnerKey = modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience);
   const modelPageKey = [...modelOwnerKey, "analyze-rows"];
@@ -1152,12 +1154,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
     {/* Review finding (a dataset board drawn from Zero's `split` misses its rebuild) shown invalid: only a custom benchmark has a `split`. */}
-    <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard key={`models:${modelLosses}`} source={modelSource} revision={modelLosses || undefined} rows={modelBuild} userId={identity.userId ?? ""}
+    <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard key={`models:${modelLosses}`} seenBuild={seenBuild} source={modelSource} revision={modelLosses || undefined} rows={modelBuild} userId={identity.userId ?? ""}
       rowIdOf={modelRowId} selected={boardLineup} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} standing={standing(GROUPING_ROWS.models.field, boardLineup)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : modelBoardShown ? modelPage.error ? <p role="alert">{modelPage.error.message}</p> : <p role="status">Loading stored statistics…</p>
-    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} source={boardSource} splitPage={!!split} revision={boardRevision} scores={custom ? standardPage : undefined} rows={custom ? undefined : rowsBuild(group.query)} userId={identity.userId ?? ""}
+    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} seenBuild={seenBuild} source={boardSource} splitPage={!!split} revision={boardRevision} scores={custom ? standardPage : undefined} rows={custom ? undefined : rowsBuild(group.query)} userId={identity.userId ?? ""}
       selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} standing={custom ? standing("compare", boardLineup) : standing("lineup", lineup)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>

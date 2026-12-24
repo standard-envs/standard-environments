@@ -1766,6 +1766,46 @@ it.each((["custom", "dataset"] as const).flatMap((kind) => [[kind, "nothing", 0]
   expect(!!screen.queryByText(/^Calculated /), "OLD_BOARD_DRAWN").toBe(change !== "a lost attempt");
 });
 
+/** The parts of the build stored after `DELIVERED`. */
+const NEXT_BUILD = [{ ...DELIVERED[0], digest: "g2" }];
+/** Leave *kind*'s board open on the live copy's parts. */
+async function leaveOpenLive(kind: "custom" | "dataset", grouping: "models" | "standard") {
+  synced.zero = pageReplica(/** Hold no stored rows page. */ () => undefined);
+  synced.boards.set(BOARD_STATUS.board_id, DELIVERED);
+  return leaveOpen(kind, grouping, { replicated: true });
+}
+
+it.each(boards)("draws a live %s %s board's build stored while the status asked after a lost attempt is still read", async (kind, grouping) => {
+  const server = await leaveOpenLive(kind, grouping);
+  const asked = statusSources().length;
+  const answers: ((status: object) => void)[] = [];
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(/** Hold each status read. */ () => new Promise((resolve) => { answers.push(resolve as never); }));
+  const [first, ...others] = (grouping === "models" ? modelPage() : groupPage).items as { evidence: unknown[] }[];
+  server.rows = { computed_at: null, items: [{ ...first, evidence: first.evidence.slice(1) }, ...others] };
+  await rebuildNotice(server);
+  expect(screen.queryByText(calculated(BUILT)), "OLD_FIGURES_AFTER_LOSS").toBeNull();
+  expect(statusSources(), "ONE_STATUS_PER_LOSS").toHaveLength(asked + 1);
+  synced.boards.set(BOARD_STATUS.board_id, NEXT_BUILD);
+  await act(async () => answers[0]!({ ...BOARD_STATUS, replicated: true, computed_at: BUILT, scores_updating: true }));
+  await waitFor(() => expect(answers, "BUILD_NOT_NOTICED").toHaveLength(2));
+  await act(async () => answers[1]!({ ...BOARD_STATUS, replicated: true, computed_at: REBUILT }));
+  expect(await screen.findByText(calculated(REBUILT))).toBeInTheDocument();
+  expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
+  await rebuildNotice(server);
+  expect(statusSources(), "ONE_MORE_STATUS_PER_START_OVER").toHaveLength(asked + 2);
+});
+
+it("compares a dataset's Standard board with none of the parts its model setup's board showed", async () => {
+  const user = userEvent.setup();
+  await leaveOpenLive("dataset", "models");
+  synced.boards.set(BOARD_STATUS.board_id, NEXT_BUILD);
+  const asked = statusSources().length;
+  await user.click(screen.getByRole("button", { name: "Standard" }));
+  await waitFor(async () => { await act(async () => markReady()); expect(screen.getByText(calculated(BUILT))).toBeInTheDocument(); });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+  expect(statusSources().slice(asked).filter((source) => !("settingsId" in source)), "STANDARD_STATUS").toHaveLength(1);
+});
+
 it.each(["custom", "dataset"] as const)("draws no board from before a lost attempt when a %s setup's Analyze opens again", async (kind) => {
   const server = await leaveOpen(kind, "models");
   vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));
