@@ -2187,3 +2187,55 @@ def test_a_resume_still_sends_its_whole_log(transcript, sent):
         stream.write(_own_turn())
     upload(_event(transcript, "Stop"))
     assert _messages(sent) == ALL
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "error"),
+    [
+        # httpx reads `hunter2`, the start of this password, as the port.
+        ("HTTPS_PROXY", "http://user:hunter2/x@proxy:3128", "InvalidURL"),
+        ("HTTPS_PROXY", "ftp://proxy:21", "ValueError"),
+        ("SSL_CERT_FILE", "/nonexistent/ca.pem", "FileNotFoundError"),
+    ],
+)
+def test_client_that_cannot_start_shows_in_status(
+    transcript, monkeypatch, variable, value, error
+):
+    """The saved error names only its type, and a later hook sends the steps."""
+    from typer.testing import CliRunner
+
+    from ge_cli._workflow_upload import main, upload
+    from ge_cli.main import app
+
+    for name in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    posted = []
+
+    def post(client, url, *, json, headers):
+        """Accept the batch and the end that follows it."""
+        posted.append((url.rsplit("/", 1)[-1], json))
+        if url.endswith("/end"):
+            body = {"run_id": str(uuid4()), "ended_at": "2026-12-22T00:00:00Z"}
+            return httpx.Response(200, json=body)
+        return _receipt(json["batch"], json["steps"][-1]["step_id"])
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    transcript.write_text(_answer("final"))
+    event = _event(transcript, "SessionEnd")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
+    with monkeypatch.context() as broken:
+        broken.setenv(variable, value)
+        main()
+    assert not posted
+    status = CliRunner().invoke(app, ["workflow", "status"])
+    assert status.exit_code == 0
+    assert f"Last error: could not make the HTTP client ({error})" in status.output
+    assert "hunter2" not in status.output and KEY not in status.output
+    [(path, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert row["offset"] == 0 and "hunter2" not in path.read_text()
+
+    upload(_event(transcript, "PostToolUse"))
+    assert [route for route, _ in posted] == ["batches", "end"]
+    assert posted[0][1]["steps"][0]["message"] == "final"
+    assert state.sessions(Path.cwd(), WORKFLOW)[0][1]["last_error"] is None

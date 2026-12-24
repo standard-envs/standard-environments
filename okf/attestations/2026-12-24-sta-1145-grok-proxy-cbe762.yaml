@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1145-grok-proxy"
+  at: "2026-12-24T04:08:33.559206Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0030 lines 222-231 against cli/pyproject.toml and _push.py:1150-1168; test_client_reads_ipv6_no_proxy covers each address form named. The rest of the note was not read again."
+  details: "se's HTTP client rewrites httpx 0.28.1's unreadable IPv6 NO_PROXY patterns."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-grok-proxy"
+  at: "2026-12-24T04:08:35.681716Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md lines 127-139 against _workflow_upload.py:589-611 and _workflow_batches.py:149-155. The rest of the note was not read again."
+  details: "A failure to make the uploader's HTTP client is saved as the last error, by type only; the read position stays."

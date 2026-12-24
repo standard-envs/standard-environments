@@ -1786,3 +1786,58 @@ def test_push_reports_saved_task_when_history_fails(tmp_path, monkeypatch, login
     assert "Task saved in My Tasks" in result.output
     assert "Retry to finish history" in result.output
     assert "1 of 1 refused" not in result.output
+
+
+def _routes(monkeypatch, variable: str, no_proxy: str, urls: list[str]) -> list[str]:
+    """Say whether `_push.client()` sends each URL direct or through the proxy."""
+    for name in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:3128")
+    monkeypatch.setenv(variable, no_proxy)
+    with _push.client() as http:
+        # Children inherit the variable as the caller wrote it.
+        assert os.environ[variable] == no_proxy
+        chosen = [http._transport_for_url(httpx.URL(url)) for url in urls]
+        return ["direct" if one is http._transport else "proxy" for one in chosen]
+
+
+@pytest.mark.parametrize(
+    ("variable", "no_proxy", "direct", "proxied"),
+    [
+        ("NO_PROXY", "localhost,127.0.0.1,[::1]", "http://[::1]/", "http://ge.test/"),
+        ("no_proxy", "[::1]", "http://[::1]:8000/", "http://[::2]/"),
+        ("NO_PROXY", "[::1]:8000", "http://[::1]:8000/", "http://[::1]:9000/"),
+        ("NO_PROXY", "[fe80::1]", "http://[fe80::1]/", "http://[::1]/"),
+        ("NO_PROXY", "[::1]/128", "http://[::1]/", "http://ge.test/"),
+        ("NO_PROXY", "::1/128", "http://[::1]/", "http://ge.test/"),
+        # httpx matches a range as its first address only, for IPv4 and IPv6 alike.
+        ("NO_PROXY", "fd00::/8", "http://[fd00::]/", "http://[fd00::1]/"),
+    ],
+)
+def test_client_reads_ipv6_no_proxy(monkeypatch, variable, no_proxy, direct, proxied):
+    """A bracketed address or an IPv6 range bypasses the proxy, and others do not."""
+    routes = _routes(monkeypatch, variable, no_proxy, [direct, proxied])
+    assert routes == ["direct", "proxy"]
+
+
+@pytest.mark.parametrize(
+    ("no_proxy", "direct", "proxied"),
+    [
+        ("localhost", "http://localhost:8000/", "http://ge.test/"),
+        ("::1", "http://[::1]:8000/", "http://[::2]/"),
+        ("example.com", "http://api.example.com/", "http://badexample.com/"),
+        (".example.com", "http://api.example.com/", "http://example.com/"),
+        ("10.0.0.0/8", "http://10.0.0.0/", "http://10.1.2.3/"),
+    ],
+)
+def test_client_keeps_the_rest_of_no_proxy(monkeypatch, no_proxy, direct, proxied):
+    """Names, bare addresses and domains route as they did."""
+    routes = _routes(monkeypatch, "NO_PROXY", no_proxy, [direct, proxied])
+    assert routes == ["direct", "proxy"]
+
+
+def test_client_keeps_the_wildcard_no_proxy(monkeypatch):
+    """`*` beside a bracketed address still turns every proxy off."""
+    urls = ["http://ge.test/", "http://[::2]/"]
+    assert _routes(monkeypatch, "NO_PROXY", "[::1],*", urls) == ["direct", "direct"]
