@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-1523-busy-machine-web-tests"
+  at: "2026-12-23T23:36:36.853033Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 443-456 (vitest worker cap and the new default-wait paragraph) against web/vitest.setup.ts lines 1-14, web/vitest.config.mts lines 10-45 and Testing Library's config.js and wait-for.js. Did not reread the rest of the note."
+  details: "Adds the 3 s default wait web/vitest.setup.ts sets for findBy and waitFor (STA-1523)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-1523-busy-machine-web-tests"
+  at: "2026-12-24T00:30:11.406825Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto d7bac652b, reread lines 445-464 (vitest worker counts, GE_TEST_MAX_LANES and the default wait) against web/vitest.config.mts lines 1-45 and web/vitest.setup.ts lines 1-10. Both PRs' paragraphs are kept. Did not run pnpm test:watch or reread the rest of the note."
+  details: "Keeps the 3 s default wait paragraph (STA-1523) beside main's GE_TEST_MAX_LANES paragraph."

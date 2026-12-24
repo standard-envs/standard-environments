@@ -1,9 +1,12 @@
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 
 import { clearPendingWrites } from "@/lib/pending-writes";
+
+// 2026-12-23 STA-1523: a first mount's wait needed up to 2.6 s on a core shared with two busy loops; the default is 1 s.
+configure({ asyncUtilTimeout: 3000 });
 
 class ResizeObserverMock implements ResizeObserver {
   observe() {}

@@ -205,7 +205,9 @@ function tsxFrameFaults(source: string): number[] {
     if (!(hidden || unbounded || unreachable || widened || stranded)) return [];
     return [lineAt(source, match.index + Math.max(0, match[0].search(/overflow-|grid-cols-\[minmax/)))];
   });
-  const ast = ts.createSourceFile("module.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  // The syntax-tree checks judge only `cn` calls and overflow-x-auto boxes; parsing is most of the scan's time.
+  if (!/\bcn\b|overflow-x-auto/.test(source)) return frameFaults;
+  const ast = ts.createSourceFile("module.tsx", source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
   return [...frameFaults, ...cnSelfConflictFaults(ast), ...overflowIndicatorFaults(ast)];
 }
 
