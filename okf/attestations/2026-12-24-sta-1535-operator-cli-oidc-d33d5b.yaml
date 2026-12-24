@@ -1,0 +1,12 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1535-operator-cli-oidc"
+  at: "2026-12-24T07:33:07.318927Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence in step 2 against cli._grant_issued_key, _run_users_api_key_issue, _run_credentials_gc, factory.build_litellm_gateway and the start of grant_se_key. The rest of the note was not re-read."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/sta-1535-operator-cli-oidc"
+  at: "2026-12-24T07:33:10.334642Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against snapshot.py snapshot, fetch_inputs, replan, the storage lines of trim, and factory.build_identity_provider. The rest of the note was not re-read."

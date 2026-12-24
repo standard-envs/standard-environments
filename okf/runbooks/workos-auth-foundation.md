@@ -451,7 +451,11 @@ the shared initiate-login URL with one developer's localhost address.
    3650, or the command exits 2 with a readable error before touching the
    database. The plaintext key (`ge-sk-<prefix>.<secret>`) is printed exactly
    once and is not recoverable afterward; only a salted hash and the public
-   `<prefix>` are stored (`api_keys` table). It authenticates as
+   `<prefix>` are stored (`api_keys` table). The command sets the key up on the model
+   gateway from the secret store, meter and `GE_CHEAPERINFERENCE_BYOK_ENABLED`
+   settings, so it needs no sign-in provider (`credentials gc` builds the same
+   gateway), and prints `warning: this key cannot call models` when that set-up
+   does not complete. The key authenticates as
    `Authorization: Bearer <key>` alongside OIDC access tokens -- the request
    path checks the configured key prefix first, and only delegates to JWT
    verification when the bearer does not carry that prefix at all; a bearer

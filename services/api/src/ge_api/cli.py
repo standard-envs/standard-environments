@@ -331,10 +331,10 @@ from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
     build_cost_meter,
     build_gcp_batch_runner,
+    build_litellm_gateway,
     build_model_gateway,
     build_object_storage,
     build_secret_store,
-    build_services,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.model_catalogs import build_model_catalog_service
@@ -5563,13 +5563,14 @@ async def _run_credentials_gc(args: argparse.Namespace) -> int:
     settings = get_settings()
     store = build_secret_store(settings)
     refs = [ref async for ref in store.iter_refs()]
+    # Review (a gateway that fails to build hides the list) does not hold: a worker
+    # on these settings builds the same one, so it would not start.
+    _, lifecycle = build_litellm_gateway(settings, store)
     async with session_scope() as session:
         orphaned = await orphaned_secrets(
             session,
             refs,
-            # Review (services that fail to build hide the list) does not hold: a worker
-            # on these settings builds the same ones, so it would not start.
-            build_services(settings).gateway_route_lifecycle,
+            lifecycle,
             keep=settings_secret_refs(settings),
         )
     orphaned = orphaned[: args.limit]
@@ -5681,7 +5682,7 @@ async def _grant_issued_key(user_id: str, key: str, days: int | None) -> bool:
     """Set up a just-issued key on the gateway; False leaves it API-only."""
     settings = get_settings()
     try:
-        services = build_services(settings)
+        _, lifecycle = build_litellm_gateway(settings, build_secret_store(settings))
     except Exception:  # noqa: BLE001 -- the key is issued and printed; only models are off
         return False
     prefix = key.removeprefix(settings.identity.api_key_prefix).partition(".")[0]
@@ -5689,7 +5690,7 @@ async def _grant_issued_key(user_id: str, key: str, days: int | None) -> bool:
         async with session_scope() as session:
             return await grant_se_key(
                 session,
-                services.gateway_route_lifecycle,
+                lifecycle,
                 prefix=prefix,
                 user_id=user_id,
                 key=key,

@@ -739,13 +739,37 @@ def test_a_trim_no_plan_can_be_laid_out_from_leaves_the_case_as_it_was(tmp_path:
 
     monkeypatch.setattr(snapshot, "plugins_root", lambda: tmp_path)
     monkeypatch.setattr(snapshot, "plugin", lambda *_args: SimpleNamespace(version="0"))
-    monkeypatch.setattr(snapshot, "build_services", lambda: SimpleNamespace(storage=LocalFileStorage(tmp_path / "cas")))
+    monkeypatch.setattr(snapshot, "build_object_storage", lambda _settings: LocalFileStorage(tmp_path / "cas"))
     monkeypatch.setattr(snapshot, "write_case_scan", lambda *_args: None)
     monkeypatch.setattr(snapshot, "write_plan", refused)
     with pytest.raises(generate.GenerationError):
         asyncio.run(snapshot.trim(case, 1))
     assert (case / generate.POINTER).read_text() == pointer
     assert not generate.inputs_current(case)
+
+
+def test_a_fetch_needs_no_sign_in_provider(tmp_path: Path, monkeypatch) -> None:
+    """Fetching a case's staged files reads storage alone, so OIDC settings do not stop it."""
+    from ge_core.adapters.factory import build_object_storage
+    from ge_core.config import get_settings
+
+    snapshot = _snapshot_module()
+    monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    get_settings.cache_clear()
+    storage = build_object_storage(get_settings())
+    staged, case = tmp_path / "staged", tmp_path / "case"
+    staged.mkdir()
+    case.mkdir()
+    (staged / "run.json").write_text("{}")
+    leaf = asyncio.run(snapshot._stored_leaf(storage, "s/inputs/", staged, staged / "run.json"))
+    manifest = asyncio.run(storage.put_bytes(snapshot.encode_layer_manifest((leaf,)))).digest
+    snapshot.write_pointer(case, manifest, "s/inputs/")
+
+    asyncio.run(snapshot.fetch_inputs(case))
+
+    assert (case / generate.LOCAL_INPUTS / "run.json").read_text() == "{}"
+    get_settings.cache_clear()
 
 
 def test_a_trim_stores_the_kept_members_and_points_the_case_and_its_plan_at_them(tmp_path: Path, monkeypatch) -> None:
@@ -783,7 +807,7 @@ def test_a_trim_stores_the_kept_members_and_points_the_case_and_its_plan_at_them
 
     monkeypatch.setattr(snapshot, "plugins_root", lambda: tmp_path)
     monkeypatch.setattr(snapshot, "plugin", lambda *_args: SimpleNamespace(version="0"))
-    monkeypatch.setattr(snapshot, "build_services", lambda: SimpleNamespace(storage=storage))
+    monkeypatch.setattr(snapshot, "build_object_storage", lambda _settings: storage)
     monkeypatch.setattr(snapshot, "write_plan", plan)
     monkeypatch.setattr(snapshot, "write_case_scan", scan)
     asyncio.run(snapshot.trim(case, 1))
