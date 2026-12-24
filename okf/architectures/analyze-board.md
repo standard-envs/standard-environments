@@ -2015,12 +2015,13 @@ on it, on any lane, even for a reader who may read that version.
 
 **Which runs a page names.** A saved group's page names every run its owner sees
 (`_named_runs`), also when the group compares selected runs only, because "Run group not
-selected" counts the attempts of the others (STA-1532). So a reader who may not see one of
-the owner's runs, whether private, on a draft or on a generated task not yet approved, gets
-the group's page, and the groups summary, by a live read that counts only their own runs,
-on every lane. The owner and a reader who sees every run keep the stored page. A live
-published benchmark's owner page leaves such runs out, so its readers keep it too. A page
-stored with the shorter list gets the full one at its owner's next pass.
+selected" counts the attempts of the others (STA-1532). So a reader, or an operator, whose
+leaderboard does not count one of the owner's runs, whether private, on a draft or on a
+generated task not yet approved, gets the group's page, and the groups summary, by a live
+read that counts only the runs they see, on every lane. The owner and a reader who sees
+every run keep the stored page. A live published benchmark's owner page leaves such runs
+out, so its readers keep it too. A page stored with the shorter list gets the full one at
+its owner's next pass.
 
 Round completion on a Standard saved group reads that group's stored page in
 `analyze_group_stats` too (2026-11-27, `round_completion._gap_page`): every row and the
