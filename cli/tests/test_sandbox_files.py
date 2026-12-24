@@ -294,6 +294,46 @@ def test_two_names_for_one_file_keep_the_first(
     assert res.stdout == f"Downloaded 1 of 3 files to {out}.\n"
 
 
+def test_a_link_that_leads_out_of_dir_carries_no_file_with_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The files under it fail; a link that stays inside DIR, or is DIR, is used."""
+    out, outside = tmp_path / "out", tmp_path / "outside"
+    (out / "real").mkdir(parents=True)
+    outside.mkdir()
+    (outside / "a").write_bytes(b"mine")
+    (out / "files").symlink_to(outside)
+    (out / "folders").symlink_to(out / "real")
+    (tmp_path / "via").symlink_to(out)
+    _Server(monkeypatch, {"files/a": b"1", "files/sub/b": b"2", "folders/c": b"3"})
+    res = _files("my-team", "--download", str(tmp_path / "via"), "--json")
+    assert res.exit_code == 1, res.output
+    assert _tree(outside) == {"a": b"mine"} and not (outside / "sub").exists()
+    assert (out / "real/c").read_bytes() == b"3"
+    via = tmp_path / "via"
+    why = f"{via / 'files'} is a link that leads out of {via}; not written"
+    assert json.loads(res.stdout)["failed"] == [
+        {"name": "files/a", "error": why},
+        {"name": "files/sub/b", "error": why},
+    ]
+
+
+def test_a_link_where_a_file_goes_is_replaced_not_written_through(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The saved file takes the link's place; what the link named keeps its bytes."""
+    out, mine = tmp_path / "out", tmp_path / "mine"
+    (out / "files").mkdir(parents=True)
+    mine.write_bytes(b"mine")
+    (out / "files/a").symlink_to(mine)
+    _Server(monkeypatch, {"files/a": b"saved"})
+    res = _files("my-team", "--download", str(out))
+    assert res.exit_code == 0, res.output
+    assert mine.read_bytes() == b"mine"
+    assert not (out / "files/a").is_symlink()
+    assert (out / "files/a").read_bytes() == b"saved"
+
+
 @pytest.mark.parametrize("name", ["/etc/x", "files/../../x", "files\\..\\x", "C:/x"])
 def test_an_unsafe_name_stops_the_download_before_anything_is_written(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from contextlib import suppress
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Annotated, Any
@@ -96,12 +97,20 @@ def _download(
 ) -> tuple[list[str], list[dict[str, str]]]:
     """Fetch every listed file into *folder*; return those written and those not."""
     links = {item["name"]: item["url"] for item in files}
+    root = os.path.realpath(folder)
     written: dict[tuple[int, int], str] = {}
     failed: list[dict[str, str]] = []
     for item in files:
         saved = item["name"]
         target = folder / saved
         try:
+            # A folder already in DIR may be a link, and `mkdir` would follow one out.
+            for part in reversed(Path(saved).parents):
+                if not Path(os.path.realpath(folder / part)).is_relative_to(root):
+                    raise _NotWritten(
+                        f"{folder / part} is a link that leads out of {folder}; "
+                        "not written"
+                    )
             target.parent.mkdir(parents=True, exist_ok=True)
             with suppress(FileNotFoundError):
                 found = target.lstat()
