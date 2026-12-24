@@ -5,7 +5,7 @@ import { useTaskStartSheet } from "@/data/hooks";
 /** A task's start sheet: what will start on the site and what is missing, each with its fix. */
 export function StartSheet({ taskId, devUserId }: { taskId: string; devUserId: string }) {
   const sheet = useTaskStartSheet(taskId, devUserId);
-  if (sheet.error) return <p role="alert" className="text-xs text-fail">The start sheet could not be read: {sheet.error.message}</p>;
+  if (sheet.error) return <p className="text-xs text-fail">The start sheet could not be read: {sheet.error.message}</p>;
   if (!sheet.data) return <p className="text-xs text-muted">Reading the task’s files…</p>;
   return (
     <dl className="divide-y divide-border-soft">

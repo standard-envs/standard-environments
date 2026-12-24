@@ -104,7 +104,7 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    measurement required it. The list shows live keys only; every create and revoke stays in
    `api_key_events`.
 6. **Two uploads at once per user.** `deps.upload_slot` holds one of two slots per user id on
-   every streaming upload route (bundles, skill overlays and analyses; Skill2Env sources
+   every streaming upload route (bundles, the start sheet of unsent files since STA-1574, skill overlays and analyses; Skill2Env sources
    until that route was removed on 2026-11-21),
    whatever key or session the user presents. The harness and MCP catalogue pushes are the
    exception: they take no slot since STA-489 (2026-12-12, no recorded incident). Live

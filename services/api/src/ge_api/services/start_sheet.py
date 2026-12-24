@@ -64,10 +64,9 @@ KEYS = "Keys"
 
 #: Where a launcher script sits: beside the task's files, or in its stored package.
 _LAUNCHERS = ("start.sh", f"{LAUNCHER}/start.sh")
-#: A Compose interpolation; `$$` is a literal dollar, and a `-` part is its default.
-_COMPOSE_VAR = re.compile(
-    r"\$\$|\$(?:\{([A-Za-z_]\w*)(?::?-([^}]*))?[^}]*\}|([A-Za-z_]\w*))"
-)
+#: A Compose interpolation (`$$` is a literal dollar; `-` or `:-` gives a default).
+#: Nothing after the name can fail, so no uploaded text makes it backtrack.
+_COMPOSE_VAR = re.compile(r"\$\$|\$(?:\{([A-Za-z_]\w*)(:?-)?[^}]*|([A-Za-z_]\w*))")
 
 
 @dataclass(frozen=True)
@@ -320,10 +319,16 @@ def _agents(config: TaskConfig) -> list[StartLine]:
     now = [str(m.get("name")) for m in members if m.get("start") != "on_message"]
     later = [str(m.get("name")) for m in members if m.get("start") == "on_message"]
     text = f"{len(members)} agent{'' if len(members) == 1 else 's'}."
-    if now:
-        text += f" Start now: {', '.join(now)}."
-    if later:
-        text += f" Start on their first message: {', '.join(later)}."
+    if team.get("terminal"):
+        # STA-1565: a task's own terminal opens every CLI at once, prompted or not.
+        text += " Every CLI starts at once, through the task's `terminal` program."
+        if later:
+            text += f" Opened without a prompt (on_message): {', '.join(later)}."
+    else:
+        if now:
+            text += f" Start now: {', '.join(now)}."
+        if later:
+            text += f" Start on their first message: {', '.join(later)}."
     if isinstance(ends := team.get("ends_when"), list) and ends:
         text += f" ends_when: {', '.join(map(str, ends))}."
     lines = [_line(AGENTS, text + stop)]

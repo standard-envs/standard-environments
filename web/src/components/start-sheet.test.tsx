@@ -35,5 +35,5 @@ it("shows each line, with a fix only where something is missing", async () => {
 it("says why a sheet could not be read", async () => {
   mount({ detail: "task bundle is indexed but absent from storage" }, 409);
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("absent from storage");
+  expect(await screen.findByText(/absent from storage/)).toBeInTheDocument();
 });

@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import logging
 import tarfile
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -281,6 +282,24 @@ async def test_a_team_task_lists_who_starts_and_never_a_prompt(tmp_path) -> None
     assert keys.text.startswith("Set by the run") and "REWARDKIT_JUDGE" in keys.text
 
 
+async def test_a_team_in_its_own_terminals_starts_all_at_once(tmp_path) -> None:
+    """With `terminal`, `on_message` holds back the prompt, not the start."""
+    toml = _sprint(tmp_path) / "task.toml"
+    toml.write_text(
+        toml.read_text().replace(
+            'ends_when = ["lead"]', 'ends_when = ["lead"]\nterminal = ["/opt/open"]'
+        )
+    )
+
+    (agents,) = _under(await _sheet(tmp_path), "Agents")
+
+    assert agents.text.startswith(
+        "3 agents. Every CLI starts at once, through the task's `terminal` program. "
+        "Opened without a prompt (on_message): seat1, seat2."
+    )
+    assert agents.fix is None
+
+
 async def test_a_team_field_launch_refuses_is_said_in_its_words(tmp_path) -> None:
     """A field the hosted check does not know is named as launch names it."""
     toml = _sprint(tmp_path) / "task.toml"
@@ -405,6 +424,31 @@ async def test_a_compose_service_cannot_be_given_a_key(tmp_path) -> None:
 
     assert missing.text == "Missing: REVIEW_API_KEY."
     assert "judge" in missing.fix
+
+
+async def test_compose_defaults_and_unclosed_variables_are_read_at_once(
+    tmp_path,
+) -> None:
+    """Each default form is read as before, and unclosed `${` text stays fast."""
+    path = _services(tmp_path) / "environment/docker-compose.yaml"
+    path.write_text(
+        path.read_text()
+        + "    environment:\n"
+        + "      A: ${A_API_KEY:-x} ${B_API_KEY-x} ${C_API_KEY:?say} $D_API_KEY\n"
+        + "      E: ${E_API_KEY:-${F_API_KEY}}\n"
+        + f'      G: "{"${H_API_KEY-" * 600}"\n'
+    )
+
+    started = time.perf_counter()
+    lines = _under(await _sheet(tmp_path), "Keys")
+
+    # Backtracking took seconds on this much text, and holds every other request.
+    assert time.perf_counter() - started < 1
+    assert [line.text for line in lines if line.fix] == [
+        "Missing: C_API_KEY.",
+        "Missing: D_API_KEY.",
+    ]
+    assert lines[0].text.endswith(": A_API_KEY, B_API_KEY, E_API_KEY, H_API_KEY.")
 
 
 async def test_a_task_toml_harbor_cannot_read_is_a_line_not_an_error(tmp_path) -> None:
@@ -574,13 +618,26 @@ async def test_unsent_files_need_a_sign_in(api) -> None:
 async def test_the_upload_answer_carries_the_sheet_of_what_was_sent(
     tmp_path, monkeypatch
 ) -> None:
-    """Both upload paths answer through this, so a re-upload reads its own files."""
+    """Its own files' sheet, read only once the upload is committed."""
     storage = LocalFileStorage(tmp_path / "store")
     digest = (await storage.put_dir_layered(_plain(tmp_path / "task"))).digest
 
     async def task_read(*_, **__):
         """A task row, whatever it says."""
 
+    order: list[str] = []
+    read_sheet = bundles.stored_start_sheet
+
+    async def sheet(*args):
+        """Note when the sheet is read."""
+        order.append("sheet")
+        return await read_sheet(*args)
+
+    async def commit() -> None:
+        """Note when the upload becomes durable."""
+        order.append("commit")
+
+    monkeypatch.setattr(bundles, "stored_start_sheet", sheet)
     monkeypatch.setattr(bundles, "task_read", task_read)
     monkeypatch.setattr(bundles, "BundleIngestResponse", SimpleNamespace)
     monkeypatch.setattr(
@@ -596,10 +653,14 @@ async def test_the_upload_answer_carries_the_sheet_of_what_was_sent(
     )
 
     answer = await bundles.ingest_response(
-        object(), result, SimpleNamespace(user_id="author"), storage
+        SimpleNamespace(commit=commit),
+        result,
+        SimpleNamespace(user_id="author"),
+        storage,
     )
 
     assert answer.start_sheet[0].text.startswith("main: image plain-env:0.1.0")
+    assert order == ["commit", "sheet"]
 
 
 async def test_a_task_the_reader_cannot_see_has_no_sheet(monkeypatch) -> None:

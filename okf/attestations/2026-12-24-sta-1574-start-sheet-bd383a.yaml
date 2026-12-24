@@ -1,0 +1,294 @@
+- note: "okf/adrs/adr-0096-a-start-sheet-says-what-will-start.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:08.377526Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against services/start_sheet.py, routers/bundles.py (ingest_response, unsent_start_sheet), routers/tasks.py (get_task_start_sheet), cli _push.py (sheet_bundle, with_launcher) and main.py (--start-sheet, _push_one). That se's packing leaves out a root start.sh comes from packing task folders that hold one. The dry start sentence names planned work this PR does not build and was not checked against code."
+  details: "New ADR."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:11.395601Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR's body against this diff of services/credentials.py: it moves the task-secret pick out of resolve_task_secrets into task_secret_choice and its message into _task_secret_entry. No refresh function, SUBSCRIPTION_REFRESH row or preflight code changed. The ADR's claims about refresh code were not re-verified."
+  details: "No text change."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:15.131493Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6 against routers/bundles.py (unsent_start_sheet takes UploadSlot). The rest of the ADR was not re-read."
+  details: "Decision 6 lists the unsent-files route among the upload routes that take a slot."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:18.327625Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision and Consequences against the one sentence added to llms.txt: it names no internal host, money, repo tooling or limit. The claims about the landing build and Worker were not re-verified."
+  details: "No text change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:21.684881Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against the start sheet blocks in docs_seed/validate-and-push.json and the paragraph in task-format.json. The rest of the note was not re-read."
+  details: "Says Validate and push covers the start sheet and Task format points to it."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:26.122152Z"
+  kind: reread
+  status: pass
+  method: "Read the task page's marking sentence against workbench.tsx (useMarkContent, TaskStartSheet marks) and task-sections.tsx (TaskStartSheet). The rest of the note was not re-read."
+  details: "The task page opened on Start sheet marks on that section's read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:28.950152Z"
+  kind: reread
+  status: pass
+  method: "Read the resolve_task_secrets paragraph against services/credentials.py (task_secret_choice, resolve_task_secrets) and start_sheet.py (_saved). The rest of the note was not re-read."
+  details: "Names task_secret_choice and its second caller."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:31.757106Z"
+  kind: reread
+  status: pass
+  method: "Read the new Trust sentence against web/src/components/repo-imports.tsx (ImportStartSheets, ImportStartSheet). The rest of the note was not re-read."
+  details: "Both import views list each imported task's start sheet."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:34.660473Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against the two rows in web/rest-inventory.json and the mark in web/scripts/rest-inventory.marks.json. The rest of the note was not re-read."
+  details: "Names the two start sheet routes and their kinds."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:37.776334Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against routers/bundles.py (ingest_response, unsent_start_sheet), routers/tasks.py (get_task_start_sheet), task_tree.read_visible_task_digest and start_sheet.stored_start_sheet. The rest of the note was not re-read."
+  details: "New paragraph on start_sheet in the upload answer and the two routes."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:41.249941Z"
+  kind: reread
+  status: pass
+  method: "Read the Task definition section list against workbench.tsx's TaskPageSection list and task-sections.tsx (useSeenOnce). The rest of the note was not re-read."
+  details: "Adds the Start sheet section."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:45.313828Z"
+  kind: reread
+  status: pass
+  method: "Read the streamed upload path list against UPLOAD_ROUTES in web/src/lib/api-transport.ts and the matchers in proxy.ts and lib/proxy-matcher.ts. The rest of the note was not re-read."
+  details: "Adds /bundles/start-sheet."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:48.644743Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/credentials.py and team_submission.py, where the task-secret pick and a refusal's field naming moved into functions with no behavior change. Searched each for resolve_task_secrets, TaskSecretMissing and the refusal text: only auth-byok-run-security-spec names resolve_task_secrets, for stamping this diff leaves as it was. The note's body was not re-read."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:48.644743Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/credentials.py and team_submission.py, where the task-secret pick and a refusal's field naming moved into functions with no behavior change. Searched each for resolve_task_secrets, TaskSecretMissing and the refusal text: only auth-byok-run-security-spec names resolve_task_secrets, for stamping this diff leaves as it was. The note's body was not re-read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:48.644743Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/credentials.py and team_submission.py, where the task-secret pick and a refusal's field naming moved into functions with no behavior change. Searched each for resolve_task_secrets, TaskSecretMissing and the refusal text: only auth-byok-run-security-spec names resolve_task_secrets, for stamping this diff leaves as it was. The note's body was not re-read."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:48.644743Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/credentials.py and team_submission.py, where the task-secret pick and a refusal's field naming moved into functions with no behavior change. Searched each for resolve_task_secrets, TaskSecretMissing and the refusal text: only auth-byok-run-security-spec names resolve_task_secrets, for stamping this diff leaves as it was. The note's body was not re-read."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:48.644743Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/credentials.py and team_submission.py, where the task-secret pick and a refusal's field naming moved into functions with no behavior change. Searched each for resolve_task_secrets, TaskSecretMissing and the refusal text: only auth-byok-run-security-spec names resolve_task_secrets, for stamping this diff leaves as it was. The note's body was not re-read."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:50.780627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/team_submission.py, where unusable_team_fields now builds the same message the refusal had. Searched each for that message: no hit. The note's body was not re-read."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:50.780627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/team_submission.py, where unusable_team_fields now builds the same message the refusal had. Searched each for that message: no hit. The note's body was not re-read."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:50.780627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/team_submission.py, where unusable_team_fields now builds the same message the refusal had. Searched each for that message: no hit. The note's body was not re-read."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:50.780627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/team_submission.py, where unusable_team_fields now builds the same message the refusal had. Searched each for that message: no hit. The note's body was not re-read."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:53.769542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/sandbox.py, where the local-only image message moved into local_only_image_reason with the same words. Searched each for it: dataset-image-readiness quotes it and the quote still matches. The note's body was not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:53.769542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/sandbox.py, where the local-only image message moved into local_only_image_reason with the same words. Searched each for it: dataset-image-readiness quotes it and the quote still matches. The note's body was not re-read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:53.769542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/sandbox.py, where the local-only image message moved into local_only_image_reason with the same words. Searched each for it: dataset-image-readiness quotes it and the quote still matches. The note's body was not re-read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:53.769542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/sandbox.py, where the local-only image message moved into local_only_image_reason with the same words. Searched each for it: dataset-image-readiness quotes it and the quote still matches. The note's body was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:53.769542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for services/sandbox.py, where the local-only image message moved into local_only_image_reason with the same words. Searched each for it: dataset-image-readiness quotes it and the quote still matches. The note's body was not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:55.978367Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing/public/llms.txt, which gains one sentence on the start sheet. Searched for llms: it calls the file hand-written and copied into the build as written, which still holds. The note's body was not re-read."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:58.543871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for ge-cli-core's repo_manifest.py (adds LAUNCHER_LINE) and task_layout.py (gains feeds_verifier, moved from the CLI). Searched for se push and se task validate claims, team/launcher and task page sections: the hits still hold, and no packaging or layout rule changed. The note's body was not re-read."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:58.543871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for ge-cli-core's repo_manifest.py (adds LAUNCHER_LINE) and task_layout.py (gains feeds_verifier, moved from the CLI). Searched for se push and se task validate claims, team/launcher and task page sections: the hits still hold, and no packaging or layout rule changed. The note's body was not re-read."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:58.543871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for ge-cli-core's repo_manifest.py (adds LAUNCHER_LINE) and task_layout.py (gains feeds_verifier, moved from the CLI). Searched for se push and se task validate claims, team/launcher and task page sections: the hits still hold, and no packaging or layout rule changed. The note's body was not re-read."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:58.543871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for ge-cli-core's repo_manifest.py (adds LAUNCHER_LINE) and task_layout.py (gains feeds_verifier, moved from the CLI). Searched for se push and se task validate claims, team/launcher and task page sections: the hits still hold, and no packaging or layout rule changed. The note's body was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:58.543871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for ge-cli-core's repo_manifest.py (adds LAUNCHER_LINE) and task_layout.py (gains feeds_verifier, moved from the CLI). Searched for se push and se task validate claims, team/launcher and task page sections: the hits still hold, and no packaging or layout rule changed. The note's body was not re-read."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:55:58.543871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for ge-cli-core's repo_manifest.py (adds LAUNCHER_LINE) and task_layout.py (gains feeds_verifier, moved from the CLI). Searched for se push and se task validate claims, team/launcher and task page sections: the hits still hold, and no packaging or layout rule changed. The note's body was not re-read."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:00.954040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json, schemas.py or uploads.py: two routes, StartLine, StartSheetRead and one field on BundleIngestResponse are added and nothing is removed or renamed. Searched each for POST /bundles, BundleIngestResponse and task page sections: the hits still hold. The note's body was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:00.954040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json, schemas.py or uploads.py: two routes, StartLine, StartSheetRead and one field on BundleIngestResponse are added and nothing is removed or renamed. Searched each for POST /bundles, BundleIngestResponse and task page sections: the hits still hold. The note's body was not re-read."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:00.954040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json, schemas.py or uploads.py: two routes, StartLine, StartSheetRead and one field on BundleIngestResponse are added and nothing is removed or renamed. Searched each for POST /bundles, BundleIngestResponse and task page sections: the hits still hold. The note's body was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:00.954040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json, schemas.py or uploads.py: two routes, StartLine, StartSheetRead and one field on BundleIngestResponse are added and nothing is removed or renamed. Searched each for POST /bundles, BundleIngestResponse and task page sections: the hits still hold. The note's body was not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:00.954040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json, schemas.py or uploads.py: two routes, StartLine, StartSheetRead and one field on BundleIngestResponse are added and nothing is removed or renamed. Searched each for POST /bundles, BundleIngestResponse and task page sections: the hits still hold. The note's body was not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:00.954040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json, schemas.py or uploads.py: two routes, StartLine, StartSheetRead and one field on BundleIngestResponse are added and nothing is removed or renamed. Searched each for POST /bundles, BundleIngestResponse and task page sections: the hits still hold. The note's body was not re-read."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:03.698789Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web files: one more upload route in the web tier's list and proxy matcher, and a REST read of the start sheet on mount, with no Zero query or timer. Searched for upload route lists and repo import claims: zero-display-sync's covers the repo_imports rows, not the sheet. The new POST stores only a temporary copy and indexes nothing, so the threat model's stored-write claims are unaffected. The note's body was not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:03.698789Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web files: one more upload route in the web tier's list and proxy matcher, and a REST read of the start sheet on mount, with no Zero query or timer. Searched for upload route lists and repo import claims: zero-display-sync's covers the repo_imports rows, not the sheet. The new POST stores only a temporary copy and indexes nothing, so the threat model's stored-write claims are unaffected. The note's body was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:03.698789Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web files: one more upload route in the web tier's list and proxy matcher, and a REST read of the start sheet on mount, with no Zero query or timer. Searched for upload route lists and repo import claims: zero-display-sync's covers the repo_imports rows, not the sheet. The new POST stores only a temporary copy and indexes nothing, so the threat model's stored-write claims are unaffected. The note's body was not re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:03.698789Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web files: one more upload route in the web tier's list and proxy matcher, and a REST read of the start sheet on mount, with no Zero query or timer. Searched for upload route lists and repo import claims: zero-display-sync's covers the repo_imports rows, not the sheet. The new POST stores only a temporary copy and indexes nothing, so the threat model's stored-write claims are unaffected. The note's body was not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:03.698789Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web files: one more upload route in the web tier's list and proxy matcher, and a REST read of the start sheet on mount, with no Zero query or timer. Searched for upload route lists and repo import claims: zero-display-sync's covers the repo_imports rows, not the sheet. The new POST stores only a temporary copy and indexes nothing, so the threat model's stored-write claims are unaffected. The note's body was not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:56:03.698789Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web files: one more upload route in the web tier's list and proxy matcher, and a REST read of the start sheet on mount, with no Zero query or timer. Searched for upload route lists and repo import claims: zero-display-sync's covers the repo_imports rows, not the sheet. The new POST stores only a temporary copy and indexes nothing, so the threat model's stored-write claims are unaffected. The note's body was not re-read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:57:20.861320Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp-control-plane.md changed: one sentence on which read the task page marks on when opened on Start sheet. Searched both for useMarkContent, the task page and STA-1551: no hit; each only lists that note as a source. Neither body was re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-24T19:57:20.861320Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp-control-plane.md changed: one sentence on which read the task page marks on when opened on Start sheet. Searched both for useMarkContent, the task page and STA-1551: no hit; each only lists that note as a source. Neither body was re-read."

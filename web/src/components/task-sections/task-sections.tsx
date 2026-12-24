@@ -28,7 +28,7 @@ import { UnavailablePanel } from "@/components/unavailable-panel";
 import type { GateCheck, QualityCheckCriterion, Task } from "@/contracts";
 import { fetchJob } from "@/data/client";
 import { taskArchiveUrl, type TaskRun, type TaskRuns } from "@/data/dataset-client";
-import { queryKeys, useTaskFile, useTaskManifest, useTaskRuns } from "@/data/hooks";
+import { queryKeys, useTaskFile, useTaskManifest, useTaskRuns, useTaskStartSheet } from "@/data/hooks";
 import { passes } from "@/data/runs-client";
 import { useLiveTaskRuns } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
@@ -195,7 +195,9 @@ export function TaskFiles({ task, devUserId, initialFile, marks = false }: { tas
 }
 
 /** The task's start sheet under its section header. */
-export function TaskStartSheet({ task, devUserId }: { task: Task; devUserId: string }) {
+export function TaskStartSheet({ task, devUserId, marks = false }: { task: Task; devUserId: string; marks?: boolean }) {
+  const sheet = useTaskStartSheet(task.id, devUserId);
+  useMarkContent(marks && queryView(sheet) === "content");
   return (
     <div className={styles.root}>
       <SectionHeader label="Start sheet" />

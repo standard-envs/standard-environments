@@ -262,7 +262,8 @@ The bridge does not cap how many of these uploads one identity, or everyone, may
 flight, and it does not stop a body for being idle or for how long it has been sending
 (STA-499, 2026-12-12).
 The Node server still uses its default 300 s request timeout; `images/web/reuse-port.cjs` does not change it.
-The streamed upload paths are `POST /bundles`, `/harnesses/versions`, `/mcp-catalog/servers`
+The streamed upload paths are `POST /bundles`, `/bundles/start-sheet` (STA-1574, which
+stores nothing), `/harnesses/versions`, `/mcp-catalog/servers`
 (STA-473, 2026-12-05), `/docs/images`, `/docs/videos`, `/skill-overlays`,
 `/rounds/{id}/analyses`, `/analyses`, `/workflows/{id}/batches` (STA-1139),
 `/sandbox-setups`, `/sandbox-setups/{id}/revisions` (STA-1169), and `PUT /uploads/{id}/files/{n}`

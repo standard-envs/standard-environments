@@ -160,8 +160,11 @@ async def ingest_response(
     storage: ObjectStorage,
 ) -> BundleIngestResponse:
     """What an ingest answers with, for an upload of either shape."""
+    task = await task_read(session, result.task, principal=principal)
+    # Commit first: a failed sheet query would turn the request's commit into rollback.
+    await session.commit()
     return BundleIngestResponse(
-        task=await task_read(session, result.task, principal=principal),
+        task=task,
         digest=result.digest,
         archive_digest=result.archive_digest,
         size_bytes=result.size_bytes,
