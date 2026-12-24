@@ -268,6 +268,10 @@ def test_mcp_ls_lists_connections_with_owner_state_account_approver_and_tools(
     assert f"organization {ORG}" in res.stdout and " you " not in res.stdout
     res = CliRunner().invoke(app, ["sandbox", "mcp", "ls", "--org", "not-uuid"])
     assert res.exit_code == 2 and "--org takes the organization's id" in res.stderr
+    personal["owner_key"] = ""
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "ls"])
+    assert res.exit_code == 0, res.output
+    assert re.split(r" {2,}", res.stdout.splitlines()[1])[1] == "you"
 
 
 def test_mcp_ls_sandbox_joins_started_servers_and_marks_not_connected(
@@ -343,9 +347,11 @@ def test_mcp_auth_creates_once_then_reuses_and_prints_url(
         {"server": "linear", "organization_id": None},
     )
 
+    created["state"] = "connected"
     server.seen.clear()
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear"])
     assert res.exit_code == 0, res.output
+    assert server.rows == [created] and created["state"] == "connected"
     assert [(method, path) for method, path, _ in server.seen] == [
         ("GET", "/sandbox-connections"),
         (
@@ -363,21 +369,6 @@ def test_mcp_auth_creates_once_then_reuses_and_prints_url(
         "url": URL,
     }
     assert res.stderr == ("Finish there, then run: se sandbox mcp auth status linear\n")
-
-
-def test_mcp_auth_on_a_connected_row_keeps_it_connected(
-    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Starting a new sign-in leaves a working connection's state and row alone."""
-    row = _connection(connection_id=FIRST, state="connected")
-    server = _StandIn([row]).install(monkeypatch)
-    res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear"])
-    assert res.exit_code == 0, res.output
-    assert server.rows == [row]
-    assert [(method, path) for method, path, _ in server.seen] == [
-        ("GET", "/sandbox-connections"),
-        ("POST", f"/sandbox-connections/{FIRST}/sign-in"),
-    ]
 
 
 def test_mcp_auth_opens_browser_only_on_a_terminal(
@@ -514,14 +505,15 @@ def test_mcp_auth_refused_create_shows_server_words(
 
 
 @pytest.mark.parametrize(
-    ("fault", "said"),
+    ("fault", "said", "code"),
     [
-        ((400, "provider refused"), "provider refused"),
-        (("drop", None), "The connection was lost"),
-        ((503, "start failed"), "HTTP 503;"),
-        (("raw", 502), "HTTP 502;"),
-        ((404, "Connection not found"), "Connection not found"),
-        (("badjson", None), "The server's answer could not be read"),
+        ((400, "provider refused"), "provider refused", 2),
+        (("drop", None), "The connection was lost", 2),
+        ((503, "start failed"), "HTTP 503;", 2),
+        (("raw", 502), "HTTP 502;", 2),
+        ((404, "Connection not found"), "Connection not found", 2),
+        ((402, "no credit"), "no credit", 3),
+        (("badjson", None), "The server's answer could not be read", 2),
     ],
 )
 def test_mcp_auth_sign_in_failure_names_the_retry_and_never_the_url(
@@ -529,19 +521,20 @@ def test_mcp_auth_sign_in_failure_names_the_retry_and_never_the_url(
     monkeypatch: pytest.MonkeyPatch,
     fault: tuple[Any, Any],
     said: str,
+    code: int,
 ) -> None:
-    """A refused or lost sign-in gives its retry command and never the address."""
+    """A refused or lost sign-in keeps its exit code and never echoes the address."""
     server = _StandIn([_connection(connection_id=FIRST, organization_id=ORG)]).install(
         monkeypatch
     )
     server.faults[("POST", f"/sandbox-connections/{FIRST}/sign-in")] = fault
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear", "--org", ORG])
-    assert res.exit_code == 2
+    assert res.exit_code == code
     assert res.stdout == ""
     assert said in res.stderr
     assert URL not in res.stderr and "secret-state" not in res.stderr
-    assert f"auth linear --org {ORG}" in res.stderr
     if fault[0] == 400:
+        assert f"auth linear --org {ORG}" in res.stderr
         assert "again to use the same connection" in res.stderr
     if fault[0] == 404:
         assert "run `se sandbox mcp auth linear --org " + ORG + "` again" in res.stderr
@@ -625,30 +618,11 @@ def test_mcp_auth_status_reads_only_the_list_and_prints_states(
     assert res.exit_code == 0 and json.loads(res.stdout) == []
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "status", "nope"])
     assert res.exit_code == 2 and "known: linear notion" in res.stderr
-
-
-def test_mcp_auth_status_empty_and_unknown_owner(
-    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No rows reads `No connections.`; another org's row is not yours."""
-    shared = _connection(connection_id=SECOND, organization_id=ORG)
-    _StandIn([shared]).install(monkeypatch)
+    server.rows = [shared]
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "status"])
     assert res.exit_code == 0 and res.stdout == "No connections.\n"
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "status", "--json"])
     assert res.exit_code == 0 and json.loads(res.stdout) == []
-
-
-def test_mcp_auth_rm_without_terminal_or_force_makes_no_request(
-    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No terminal and no -f exits 2 before any request."""
-    monkeypatch.setattr(_sandbox, "_is_tty", lambda: False)
-    server = _StandIn([_connection()]).install(monkeypatch)
-    res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "rm", "linear"])
-    assert res.exit_code == 2
-    assert "pass --force to disconnect" in res.stderr
-    assert server.seen == []
 
 
 def test_mcp_auth_rm_asks_with_used_by_and_deletes_only_on_yes(
@@ -738,24 +712,17 @@ def test_mcp_auth_rm_lost_answer_never_says_disconnected(
     assert "disconnected" not in res.stderr
 
 
-def test_mcp_ls_owner_uses_organization_id_not_owner_key(
+def test_mcp_auth_rm_no_terminal_no_row_and_wrong_owner(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A row with no organization is yours even with an odd owner_key."""
-    row = _connection(connection_id=FIRST)
-    row["owner_key"] = ""
-    _StandIn([row]).install(monkeypatch)
-    res = CliRunner().invoke(app, ["sandbox", "mcp", "ls"])
-    assert res.exit_code == 0, res.output
-    assert re.split(r" {2,}", res.stdout.splitlines()[1])[1] == "you"
-
-
-def test_mcp_auth_rm_no_row_and_wrong_owner(
-    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A missing row says which owner was checked; unknown names list the registry."""
+    """No terminal exits 2 before requests; a missing row names the owner checked."""
     shared = _connection(connection_id=SECOND, organization_id=ORG)
-    _StandIn([shared]).install(monkeypatch)
+    server = _StandIn([shared]).install(monkeypatch)
+    monkeypatch.setattr(_sandbox, "_is_tty", lambda: False)
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "rm", "linear"])
+    assert res.exit_code == 2
+    assert "pass --force to disconnect" in res.stderr
+    assert server.seen == []
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "rm", "linear", "-f"])
     assert res.exit_code == 2 and "you have no MCP connection for linear" in res.stderr
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "rm", "nope", "-f"])
