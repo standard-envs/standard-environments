@@ -906,7 +906,12 @@ function RetainedHarborVerifier({ trialId, userId }: { trialId: string; userId?:
   const queryClient = useQueryClient();
   const verifier = useQuery(trialVerifierQuery(queryClient, trialId, userId));
   if (verifier.isError) {
-    return <p role="alert" className="p-3 text-xs text-err">Unable to load Harbor rewards: {verifier.error.message}</p>;
+    return (
+      <p role="alert" className="p-3 text-xs text-err">
+        Unable to load Harbor rewards: {verifier.error.message}{" "}
+        <button type="button" className="text-accent underline" onClick={() => void verifier.refetch()}>Retry</button>
+      </p>
+    );
   }
   if (!verifier.data) return <RunDataPending missing={["grade"]} />;
   return <ModuleHost

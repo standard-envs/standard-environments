@@ -142,6 +142,15 @@ it("keeps the scores when the report read fails", async () => {
   client.clear();
 });
 
+it.each([500, 403])("says the rest could not be loaded when the regrade its detail names answers %i", async (status) => {
+  const { client, result } = readVerifier(
+    (path) => path.startsWith(REGRADE) ? Promise.resolve(new Response("{}", { status })) : null, REGRADE);
+  await expect(result).resolves.toMatchObject({
+    trialId: TRIAL, reward: { reward: 0.75 }, detailsError: "Grading details could not be loaded. Refresh to retry.",
+  });
+  client.clear();
+});
+
 it("shows the original's grading when the regrade its detail names cannot be read", async () => {
   const { asked, client, result } = readVerifier(
     (path) => path.startsWith(REGRADE) ? Promise.resolve(new Response("{}", { status: 404 })) : null, REGRADE);

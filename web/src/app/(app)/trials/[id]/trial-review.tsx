@@ -184,7 +184,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
   // `association.data` on a 403 or 404, so that error shows here.
   const loadError = error ?? (association.data ? null : association.error);
   // The page's content is its header, the transcript's first steps (or that there are none) and the verdict.
-  // Review finding (a failed verdict read sends nothing under "Not graded") shown invalid: a failed read is
+  // Review finding (a failed verdict read sends nothing) shown invalid: a failed read is
   // timed only where what it had read stays drawn.
   useMarkContent(
     !loadError && !isLoading && !(apiTrial && association.isPending) &&
@@ -401,6 +401,12 @@ export function TrialReview({ trialId }: { trialId: string }) {
                   />
                   <TrialGradings trialId={trialId} devUserId={identity.userId} />
                 </>
+              ) : verifier.isError ? (
+                // A failed read says so: "Not graded" is left to a read that answered with no verdict.
+                <p role="alert" className="m-3 text-xs text-err">
+                  Unable to load Harbor rewards: {verifier.error.message}{" "}
+                  <button type="button" className="text-accent underline" onClick={() => void verifier.refetch()}>Retry</button>
+                </p>
               ) : (
                 <Absent
                   title={verifier.isPending ? "Loading verdict…" : "Not graded"}

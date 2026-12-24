@@ -1385,6 +1385,8 @@ export async function retryTrialGrading(
   return parsed.data.job_id;
 }
 
+const DETAILS_UNREAD = "Grading details could not be loaded. Refresh to retry.";
+
 /** Read retained explanations and report failures without discarding scores. */
 async function fetchRecordedGrading(trialId: string): Promise<{
   details: RewardDetails | null; error: string | null; invalid: boolean;
@@ -1408,7 +1410,7 @@ async function fetchRecordedGrading(trialId: string): Promise<{
     // Upstream connection failures are logged by api-transport on the server.
     // Keep a user-visible diagnostic here without logging raw report/parse data.
     return { details: null, invalid: false,
-      error: "Grading details could not be loaded. Refresh to retry." };
+      error: DETAILS_UNREAD };
   }
 }
 
@@ -1452,23 +1454,26 @@ export async function fetchTrialVerifier(
   ]);
   // No rewards answer says whose grading is shown, so neither read started here waits for one.
   // Neither can reject unheard: the regrade's has a `catch`, and the report read catches its own.
-  const followed = !declared && named ? fetchTrialVerifier(named, false).catch(() => null) : null;
+  const followed = !declared && named ? fetchTrialVerifier(named, false).catch(() => undefined) : null;
   const report = declared && (detail || !followRegrade) ? fetchRecordedGrading(trialId) : null;
   const [rewardPayload, detailPayload] = await reads;
   const retry = trialExceptionSchema.safeParse(detailPayload).data;
   const regradeTrialId = retry?.grading_retry_trial_id ?? null;
+  let regradeUnread = false;
   // A regrade's own detail names itself, so only another trial is followed, once.
   if (followRegrade && regradeTrialId !== null && regradeTrialId !== trialId) {
-    // An unreadable regrade leaves the original's grading in place, not an error.
-    const regraded = await (followed ?? fetchTrialVerifier(regradeTrialId, false).catch(() => null));
+    // An unreadable regrade leaves the original's grading in place, and the panel says a read failed.
+    const regraded = await (followed ?? fetchTrialVerifier(regradeTrialId, false).catch(() => undefined));
     // A regrade job joins no run group, so its role is the regraded trial's launch's.
-    if (regraded !== null) {
+    if (regraded) {
       return {
         ...regraded,
         machineResultRole: retry?.human_preference?.machine_result_role ?? regraded.machineResultRole,
         reviewEnabled: retry?.human_preference?.review_enabled ?? regraded.reviewEnabled,
       };
     }
+    // `null` is a regrade with nothing to read (a 404); `undefined` is a read that failed.
+    regradeUnread = regraded === undefined;
   }
   if (rewardPayload === null) return null;
   const read = rewardsReadSchema.parse(rewardPayload);
@@ -1501,7 +1506,7 @@ export async function fetchTrialVerifier(
         storedCriteriaSchema.safeParse(detailPayload).data?.criterion_results ?? [], reward,
       ),
     ),
-    detailsError: details.error,
+    detailsError: details.error ?? (regradeUnread ? DETAILS_UNREAD : null),
     evidenceInvalid: details.invalid,
     exceptionType:
       trialExceptionSchema.safeParse(detailPayload).data?.exception_type ?? null,

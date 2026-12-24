@@ -696,6 +696,22 @@ describe("run ingestion", () => {
     expect(screen.queryByText("Grades awaiting ingestion")).not.toBeInTheDocument();
   });
 
+  it("reads the rewards again on Retry after a failed read", async () => {
+    vi.spyOn(trialApi, "fetchTrialVerifier")
+      .mockRejectedValueOnce(new Error("Trial traces request failed with HTTP 500"))
+      .mockResolvedValue({
+        trialId: "retained-trial", reward: { counterexample: 1 }, rewardDetails: null, exceptionType: null,
+      });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <RunDataPending missing={["grade"]} trialId="retained-trial" userId="dev-contributor" />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/counterexample/i)).toBeInTheDocument();
+  });
+
   it("names a missing grade as an expected ingestion state", () => {
     render(<RunDataPending missing={["grade"]} />);
 

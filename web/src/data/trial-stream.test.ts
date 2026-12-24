@@ -1522,6 +1522,7 @@ describe("trial traces", () => {
     expect(verifier?.trialId).toBe(TRIAL);
     expect(verifier?.reward).toEqual({ reward: 0.25 });
     expect(verifier?.regrade).toBeUndefined();
+    expect(verifier?.detailsError).toBe("Grading details could not be loaded. Refresh to retry.");
   });
 
   it("reports a void trial as a null reward with its exception type", async () => {
