@@ -19748,6 +19748,13 @@
               }
             ]
           },
+          "seat_keys": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SeatKey"
+            },
+            "title": "Seat Keys",
+            "type": "object"
+          },
           "trials": {
             "title": "Trials",
             "type": "string"
@@ -29614,6 +29621,57 @@
           "credential_id"
         ],
         "title": "SeatCredential",
+        "type": "object"
+      },
+      "SeatKey": {
+        "description": "The caller's saved key a launch would give a seat, or why it refuses the seat.",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          }
+        },
+        "title": "SeatKey",
         "type": "object"
       },
       "SeatTarget": {

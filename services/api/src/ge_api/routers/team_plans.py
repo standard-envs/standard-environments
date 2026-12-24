@@ -1,8 +1,10 @@
 """Read a private team's launch choices and count trials without creating jobs."""
 
 import asyncio
+import logging
 import tomllib
 from collections.abc import Callable, Coroutine
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from itertools import batched
@@ -15,21 +17,49 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, PositiveInt, field_validator
 
 from ge_api.db.tables import UserCredential
-from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs, Storage
-from ge_api.schemas import TASK_ID_PAGE_SIZE
+from ge_api.deps import (
+    ApiConfig,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    ModelCatalogs,
+    Storage,
+)
+from ge_api.schemas import TASK_ID_PAGE_SIZE, JobSubmitRequest
 from ge_api.services.authoring import MAX_FILE_BYTES
-from ge_api.services.credentials import credential_health, list_credentials
-from ge_api.services.jobs import _byok_launch_row, _judge_key_through_gateway
+from ge_api.services.credentials import (
+    CredentialForbidden,
+    CredentialNotFound,
+    CredentialSelectionAmbiguous,
+    CredentialUnusable,
+    credential_health,
+    list_credentials,
+)
+from ge_api.services.harness_releases import freeze_launch_versions, target_harnesses
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    ModelAdmission,
+    _byok_launch_row,
+    _judge_key_through_gateway,
+)
 from ge_api.services.model_catalogs import stored_key_models
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import admission_snapshot, stored_gateway_models
 from ge_api.services.regrade import config_regrade_reasons
+from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.task_tree import (
     MAX_CONCURRENT_MANIFEST_READS,
     ManifestReadBudget,
     TaskTreeNotFound,
     TaskTreeUnavailable,
     read_visible_task_digests,
+)
+from ge_api.services.team_submission import (
+    TeamLaunch,
+    TeamTarget,
+    TeamTargetSeat,
+    _seat_binding,
+    plan_lineups,
 )
 from ge_cli_core.models.job_env import judge_provider_for_selector
 from ge_cli_core.models.model_providers import (
@@ -48,8 +78,10 @@ from ge_cli_core.models.platform_gateway_providers import (
 )
 from ge_cli_core.team import (
     Experiment,
+    LineupChoices,
     LineupPlan,
     SeatChoices,
+    SeatCredential,
     SeatTarget,
     TeamJudge,
     command_inputs,
@@ -69,10 +101,12 @@ from ge_core.gcp_batch.shape import (
     declared_task,
     with_compose,
 )
+from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
     CredentialProvider,
+    CredentialRole,
 )
 from ge_core.ports.model_gateway import (
     CatalogModel,
@@ -80,6 +114,9 @@ from ge_core.ports.model_gateway import (
     ModelPrice,
     ModelTarget,
 )
+from ge_core.task_judge import names_no_judge_selector
+
+logger = logging.getLogger(__name__)
 
 # 2026-12-18: 32,768 minimal overrides peaked at 28.5 MiB before planning.
 # Half that page still fits every member of a 256 KiB imported task.toml.
@@ -167,6 +204,15 @@ class ComputePreview(BaseModel):
     peak_memory_mib: int
 
 
+class SeatKey(BaseModel):
+    """The caller's saved key a launch would give a seat, or why it refuses the seat."""
+
+    id: UUID | None = None
+    label: str | None = None
+    provider: CredentialProvider | None = None
+    refusal: str | None = None
+
+
 class PricePreview(BaseModel):
     """Observed input and output token rates for one named participant."""
 
@@ -195,6 +241,8 @@ class PlannedTask(BaseModel):
     trials: str
     compute: ComputePreview | None = None
     pricing: PricingPreview | None = None
+    #: Seat name -> the key the launch chooses, for seats that name none.
+    seat_keys: dict[str, SeatKey] = Field(default_factory=dict)
 
 
 class TeamPreview(BaseModel):
@@ -536,6 +584,132 @@ async def price_plans(
         price_seats()
 
 
+async def _seat_key(
+    context: TeamLaunch,
+    launch: JobSubmitRequest,
+    target: TeamTarget,
+    seat: TeamTargetSeat,
+    *,
+    pick: SeatCredential | SeatTarget | None,
+) -> SeatKey | None:
+    """One seat's key or refusal from the launch's own check, or none when the launch
+    takes no saved key or the read fails."""
+    try:
+        # A savepoint: a failed read is undone without expiring the other seats' rows.
+        async with context.session.begin_nested():
+            if pick:
+                chosen = await context._own_key(seat, launch)
+                key = chosen.get(CredentialRole.AGENT)
+                # A gateway seat that names no key takes none, so has none to check.
+                if not seat.gateway:
+                    frozen = await freeze_launch_versions(
+                        context.session,
+                        targets=target_harnesses(launch),
+                        agents=launch.agents,
+                        requested=launch.harness_versions,
+                        enabled=context.services.settings.harness_versions_enabled,
+                        refusal=JobSubmissionRefused,
+                    )
+                    await _seat_binding(
+                        context.session,
+                        context.catalogs,
+                        seat,
+                        key,
+                        versions=launch.harness_versions,
+                        frozen=frozen,
+                        selection=pick,
+                        lists=context.lists,
+                    )
+            else:
+                [admitted] = await context.admit(
+                    launch, [replace(target, seats=(seat,))]
+                )
+                key = await context.session.get(
+                    UserCredential, admitted.seats[0].credential_id
+                )
+    except RunGroupRefused as exc:
+        # The cause is the refusal without the seat's name, which the row shows.
+        return SeatKey(refusal=str(exc.__cause__))
+    except (
+        CredentialSelectionAmbiguous,
+        CredentialUnusable,
+        JobSubmissionRefused,
+    ) as exc:
+        return SeatKey(refusal=str(exc))
+    except Exception:  # noqa: BLE001 -- a seat's key never costs the preview
+        logger.warning("could not read a team seat's key", exc_info=True)
+        return None
+    if key is None:
+        return None
+    return SeatKey(id=key.credential_id, label=key.label, provider=key.provider)
+
+
+async def name_seat_keys(
+    output: dict[UUID, PlannedTask | None],
+    sources: dict[UUID, bytes],
+    body: TeamPlanRequest,
+    context: TeamLaunch,
+) -> None:
+    """Give each seat that names no saved key the one the launch would choose, or why
+    it would refuse the seat; one choice per distinct runtime and pick."""
+    env = body.judge.env if body.judge else {}
+    judge_id = body.judge.credential_id if body.judge else None
+    try:
+        # The launch checks its judge before any seat, so a refused one chooses none.
+        await context.admission.select(
+            context.session,
+            user_id=context.principal.user_id,
+            agents=[],
+            judge_credential_id=judge_id,
+            task_default_judge=names_no_judge_selector(env),
+        )
+    except (CredentialForbidden, CredentialNotFound, CredentialUnusable):
+        return
+    keys: dict[tuple[str | None, ...], SeatKey | None] = {}
+    for task_id, raw in sources.items():
+        plan = output[task_id]
+        assert plan is not None
+        picks = body.tasks[task_id].seats
+        try:
+            # Validated as a submitted body is, so `env` is parsed as a launch's is.
+            launch = JobSubmitRequest.model_validate(
+                {
+                    "task_id": task_id,
+                    "team_lineup": LineupChoices(seats=picks),
+                    "judge_credential_id": judge_id,
+                    "env": env,
+                }
+            )
+            [target], _ = await asyncio.to_thread(plan_lineups, raw, launch, {})
+        except ValueError:
+            # The launch refuses such a task whole, not one of its seats.
+            # Review finding shown invalid: seat choices make exactly one lineup
+            # (`LineupPlan`, no grid), so no task with several lineups ends here.
+            continue
+        for seat in target.seats:
+            # A script runs no model, and a named key is already on the page.
+            if seat.is_scripted or seat.credential_id:
+                continue
+            pick = picks.get(seat.seat_name)
+            runtime = (
+                seat.cli,
+                seat.model,
+                seat.reasoning,
+                pick.model_dump_json() if pick else None,
+            )
+            # Review (this can list a key live) does not hold: each team route's list is
+            # read from storage (`reads_stored_account`, or a user-listed row).
+            # Review finding (cap the seats before these checks) shown invalid: no
+            # incident asks for a cap (Code rule 12), and a launch checks every distinct
+            # seat too; `context.lists` keeps one read per key, CLI and release.
+            if runtime not in keys:
+                keys[runtime] = await _seat_key(
+                    context, launch, target, seat, pick=pick
+                )
+            if key := keys[runtime]:
+                plan.seat_keys[seat.seat_name] = key
+
+
 @router.post(
     "/team-plans",
     response_model=TeamPreview,
@@ -548,14 +722,34 @@ async def plan_tasks(
     storage: Storage,
     services: CoreServices,
     catalogs: ModelCatalogs,
+    settings: ApiConfig,
 ) -> TeamPreview:
     """Authorize the selection before reading verified task files in batches."""
     output: dict[UUID, PlannedTask | None] = {}
+    sources: dict[UUID, bytes] = {}
     trials = used_bytes = member_count = 0
 
     async def finish(next_offset: int | None = None) -> TeamPreview:
-        """Read prices after storage access and finish the ordered page."""
+        """Read prices and seat keys after storage access and finish the page."""
         await price_plans(output, body, principal, session, services, catalogs)
+        # Review (prime the admission as the launch does) does not hold: priming serves
+        # gateway and catalog picks, and the preview admits neither.
+        context = TeamLaunch(
+            session,
+            principal,
+            services,
+            settings,
+            catalogs,
+            # Only a gateway route reads it, and no seat here gets one.
+            HarnessRegistryView.unavailable("the team preview routes no seat"),
+            ModelAdmission(),
+            lists={},
+        )
+        try:
+            await name_seat_keys(output, sources, body, context)
+        except Exception:  # noqa: BLE001 -- seat keys never cost the preview
+            logger.warning("could not name a team's seat keys", exc_info=True)
+            await session.rollback()
         return TeamPreview(tasks=output, trials=str(trials), next_offset=next_offset)
 
     try:
@@ -632,6 +826,9 @@ async def plan_tasks(
                         return await finish(len(output))
                     output[task_id] = task
                     if task:
+                        # Review finding shown invalid: the page ends once its files
+                        # pass `MAX_FILE_BYTES`, so `sources` holds no more than that.
+                        sources[task_id] = raw
                         trials += int(task.trials)
     except TaskTreeNotFound as exc:
         raise HTTPException(404, detail=str(exc)) from exc

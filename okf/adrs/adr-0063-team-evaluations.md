@@ -5,7 +5,7 @@ description: "A workflow declares its roster. An experiment varies the runtime o
 resource: "packages/ge-cli-core/src/ge_cli_core/team.py"
 tags: [adr, harbor, evaluations, teams]
 status: stable
-timestamp: "2026-12-22"
+timestamp: "2026-12-24"
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/team.py"
   - "cli/src/ge_cli/_team_run.py"
@@ -50,7 +50,10 @@ to the task version.
 Treat a lineup as one target. The web editor starts from the task and picks
 one runtime per named seat. A credential reference alone preserves the original
 command. A replacement uses the harness catalog and its supported settings.
-The roster displays the saved label and provider from the viewer's vault.
+The roster displays the saved label and provider from the viewer's vault. For a model
+seat with no credential picked it shows the key the preview says the launch would choose,
+or the launch's refusal, which then takes the place of Run setup's. The planner reads the
+preview again on a `credentials:` or `listings:` live event.
 Choose one optional judge for the selection using the standard grading controls.
 Keep the rubric with its task. Store the judge selectors and credential ID
 outside the seats so changing a judge keeps each lineup digest and trial count.

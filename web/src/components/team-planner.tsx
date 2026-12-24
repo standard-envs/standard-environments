@@ -5,13 +5,13 @@ import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { RunTargetSelection } from "@/contracts";
+import type { CredentialProvider, RunTargetSelection } from "@/contracts";
 import { useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
 import { seatEffortLabel } from "@/lib/effort-label";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
-import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } from "@/data/team-plans-client";
+import { preview, type TeamRequest, type Seat, type Choices, type SeatPick, type SeatKey } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { JudgeControls, useJudgeSetup, useTargetPick } from "./run-setup";
 import { ownKeyRoute, routeLacksModelRefusal } from "./target-refusal";
@@ -45,6 +45,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   onLaunchingChange?: (launching: boolean) => void;
 }) {
   const judge = useJudgeSetup(user);
+  const credentials = useVault(user).resources.credentials;
   const [review, setReview] = useState(0);
   const [original] = useState<TeamRequest>(() => ({
     tasks: Object.fromEntries(versions.map(({ id }) => [id, {}])), rounds: 1, concurrency: 1,
@@ -57,6 +58,8 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const [launchLocked, setLaunchLocked] = useState(false);
   // A sweep or Refresh models is heard with no picker open too: re-read the seats' rows.
   useLiveSubjects([liveSubject.listings(user)], ["agents", user, "models"]);
+  // The preview names each seat's key, which a saved key, its default or a model list can change.
+  useLiveSubjects([liveSubject.credentials(user), liveSubject.listings(user)], ["team-plans", user]);
   // The draft's picks judge rows and preview alike: a preview shows only a plan that matches the draft.
   const picks = useMemo(() => harnessPicks(draft), [draft]);
   const [refusals, setRefusals] = useState<Refusals>({});
@@ -148,7 +151,8 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
         {refusal && <p role="status" className="text-warn">{refusal}</p>}
       </div>
       {picks.length > 0 && <SeatRefusalRead user={user} picks={picks} onRead={setRefusals} />}
-      <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals} />
+      <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals}
+        keys={confirmed?.tasks[id]?.seat_keys} />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
       <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
@@ -201,10 +205,13 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
               <dl className="my-2 grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-1 break-words font-mono">
                 {plan.members.map((member) => {
                   const pick = Object.hasOwn(seats, member.name) ? seats[member.name] : undefined;
+                  const seatKey = pick?.credentialId
+                    ? credentials?.find((item) => item.id === pick.credentialId)
+                    : plan.seat_keys?.[member.name];
                   return <div key={member.name} className="contents">
                     <dt>{member.name}</dt><dd className="text-muted">
-                      {description(member, pick)}
-                      <SeatRefusal refusals={refusals} pick={pick} />
+                      {description(member, pick)}{seatKey?.label && ` · ${keyName(seatKey)}`}
+                      <SeatRefusal refusals={refusals} pick={pick} reason={plan.seat_keys?.[member.name]?.refusal} />
                     </dd>
                   </div>;
                 })}
@@ -239,6 +246,11 @@ function description(member: Seat, pick?: SeatPick) {
   return [cli, model, seatEffortLabel(member.cli, effort)].filter(Boolean).join(" · ");
 }
 
+/** A saved key as a seat's line names it. */
+function keyName({ label, provider }: { label: string; provider: CredentialProvider }) {
+  return `${label} · ${providerLabel(provider)}`;
+}
+
 /** Each different harness pick across the versions' seats, once. */
 function harnessPicks({ tasks }: TeamRequest): RunTargetSelection[] {
   const picks = Object.values(tasks).flatMap(({ seats }) => Object.values(seats ?? {}));
@@ -271,16 +283,16 @@ function SeatRefusalRead({ user, picks, onRead }: {
   return null;
 }
 
-/** The refusal of this seat's harness pick, once the roster read has one. */
-function SeatRefusal({ refusals, pick }: { refusals: Refusals; pick?: SeatPick }) {
-  const text = pick && refusals[JSON.stringify(pick)];
+/** The launch's reason for refusing this seat, else Run setup's refusal of its pick. */
+function SeatRefusal({ refusals, pick, reason }: { refusals: Refusals; pick?: SeatPick; reason?: string | null }) {
+  const text = reason ?? (pick && refusals[JSON.stringify(pick)]);
   return text ? <span className="mt-1 block break-words text-warn">{text}</span> : null;
 }
 
 /** Keep the whole roster visible while editing just one member. */
-function Editor({ user, members, value, change, refusals }: {
+function Editor({ user, members, value, change, refusals, keys }: {
   user: string; members: Seat[]; value: Choices; change: (next: Choices) => void;
-  refusals: Refusals;
+  refusals: Refusals; keys?: Record<string, SeatKey>;
 }) {
   const [selected, setSelected] = useState<string>();
   const active = members.find((member) => member.name === selected);
@@ -311,6 +323,7 @@ function Editor({ user, members, value, change, refusals }: {
           const labelId = credentialPrefix + index;
           const refusalId = `${labelId}-refusal`;
           const unavailable = pick?.credentialId && !credential?.usable;
+          const chosen = pick?.credentialId ? undefined : keys?.[member.name];
           return <button type="button" key={member.name} disabled={fixed}
             className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-3 text-left enabled:cursor-pointer enabled:hover:bg-elev aria-pressed:bg-accent-dim"
             aria-label={fixed ? member.name : `Configure ${member.name}`}
@@ -321,14 +334,14 @@ function Editor({ user, members, value, change, refusals }: {
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
               <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick)}</span>
-              <span id={refusalId}><SeatRefusal refusals={refusals} pick={pick} /></span>
+              <span id={refusalId}><SeatRefusal refusals={refusals} pick={pick} reason={chosen?.refusal} /></span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
               <span className={caption}>Credential</span>
               <span className={unavailable ? "break-words text-warn" : "break-words text-accent"}>
                 {credential && <>{credential.label} · {providerLabel(credential.provider)}{!credential.usable && " · Unavailable"}</>}
                 {!credential && pick?.credentialId && (vault.isLoading ? "Loading…" : "Unavailable")}
-                {!pick?.credentialId && (pick ? "Harness default" : "Task default")} ›
+                {!pick?.credentialId && (chosen?.label ? keyName(chosen) : pick ? "Harness default" : "Task default")} ›
               </span>
             </span>}
           </button>;

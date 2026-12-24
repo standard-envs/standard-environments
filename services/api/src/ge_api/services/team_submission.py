@@ -121,6 +121,7 @@ from ge_core.models.credential import RUNNABLE_HEALTH, CredentialRole
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import enforce_ceiling
+from ge_core.ports.model_gateway import ModelCatalog
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_judge import names_no_judge_selector
@@ -342,15 +343,22 @@ async def _team_credential(
     role: CredentialRole,
     route: TeamCliRoute | None,
     version: str | None,
+    lists: dict[tuple[Any, ...], ModelCatalog] | None = None,
 ) -> TeamCredential:
-    """*key* with its own model list. A judge the gateway serves has no CLI *route*."""
+    """*key* with its own model list, read once per *lists* entry when given one. A
+    judge the gateway serves has no CLI *route*."""
     row = route.catalog_provider if route else None
-    if row is not None and row.catalog_source is CatalogSource.USER_LISTED:
+    read = (key.credential_id, row.id if row else None, version)
+    if lists is not None and read in lists:
+        catalog = lists[read]
+    elif row is not None and row.catalog_source is CatalogSource.USER_LISTED:
         catalog = await user_listed_catalog(session, row, key, version=version)
     elif catalogs is None:
         raise JobSubmissionRefused("its credential's models cannot be read")
     else:
         catalog = await credential_models_catalog(session, catalogs, key)
+    if lists is not None:
+        lists[read] = catalog
     return TeamCredential(
         credential_id=key.credential_id,
         role=role,
@@ -370,6 +378,7 @@ async def _seat_binding(
     versions: Mapping[str, str],
     frozen: Mapping[str, str] | None = None,
     selection: SeatCredential | SeatTarget | None = None,
+    lists: dict[tuple[Any, ...], ModelCatalog] | None = None,
 ) -> dict[str, Any] | None:
     """What *seat* runs on *key*, or none for a script, with no credential material. Its
     release is the pick in *versions*, else *frozen*'s, else its model list's."""
@@ -387,7 +396,7 @@ async def _seat_binding(
             # As in an ordinary run, only a pick must match its list's release.
             release = version or (frozen or {}).get(route.harness)
             credential = await _team_credential(
-                session, catalogs, key, CredentialRole.AGENT, route, release
+                session, catalogs, key, CredentialRole.AGENT, route, release, lists
             )
             named = {"credential_id": key.credential_id}
             selection = (selection or SeatCredential(**named)).model_copy(update=named)
@@ -454,6 +463,8 @@ class TeamLaunch:
     admission: ModelAdmission
     #: Each catalog seat's release: the launch's pick, else the newest one.
     versions: Mapping[str, str] = field(default_factory=dict)
+    #: One preview's read lists, so seats sharing one read it once; a launch has none.
+    lists: dict[tuple[Any, ...], ModelCatalog] | None = None
 
     @property
     def seat_gateway(self) -> SeatGateway:
@@ -532,6 +543,7 @@ class TeamLaunch:
                     key,
                     versions=launch.harness_versions,
                     selection=choices.get(seat.seat_name),
+                    lists=self.lists,
                 )
             except (JobSubmissionRefused, ValueError) as exc:
                 if isinstance(exc.__cause__, TeamCatalogUnread):
@@ -721,6 +733,7 @@ class TeamLaunch:
                         if isinstance(choice, SeatTarget)
                         else None,
                         selection=choice,
+                        lists=self.lists,
                     )
                 )
             except (

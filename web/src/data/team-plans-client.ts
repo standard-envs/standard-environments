@@ -1,5 +1,5 @@
 import { BENCHMARK_PAGE_SIZES } from "@/components/page-size-select";
-import type { RunTargetSelection } from "@/contracts";
+import type { CredentialProvider, RunTargetSelection } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 
 export type SeatPick = RunTargetSelection | { credentialId: string };
@@ -17,7 +17,11 @@ export type Seat = {
 type Rate = { name: string; model: string | null; input_usd_per_million: string | null; output_usd_per_million: string | null; observed_at: string | null };
 type Compute = { machine_type: string; vcpus: number; memory_mib: number; peak_vms: number; peak_vcpus: number; peak_memory_mib: number };
 type Pricing = { seats: Rate[]; priced_seats: number; unpriced_seats: number; judge: Rate | null };
-type Plan = { members: Seat[]; trials: string; lineups: string; experiment: string; compute: Compute | null; pricing: Pricing | null };
+/** The saved key a launch would give a seat that names none, or why it refuses the seat. */
+export type SeatKey =
+  | { id: string; label: string; provider: CredentialProvider; refusal: null }
+  | { id: null; label: null; provider: null; refusal: string };
+type Plan = { members: Seat[]; trials: string; lineups: string; experiment: string; compute: Compute | null; pricing: Pricing | null; seat_keys?: Record<string, SeatKey> };
 type Preview = { tasks: Record<string, Plan | null>; trials: string };
 export type TeamRequest = {
   tasks: Record<string, Choices>;
