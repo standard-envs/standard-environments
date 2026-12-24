@@ -149,6 +149,9 @@ user-held key, status (including how to correct an invalid API address), off, th
 named runs, seats, lanes and ending a run. It explains per-CLI defaults,
 credential and address selection, permission warnings and the loss of unsent
 work through the latest change to `standardenvs.json`.
+Its `cli-workflow-check` paragraph (STA-1275) says what `status --check` asks the server and each
+CLI, the lines it prints, when it exits 1 and what it does not check, and `cli-workflow-run-page`
+says which run `Run page` links and when it reads `none yet`.
 Its `cli-workflow-environment-*` blocks (STA-1272) cover a machine with no login: the three
 variables, which key and address are used together, `connect` without a login, and the Codex and
 Antigravity flags and Codex setting that decide whether the variables are seen.

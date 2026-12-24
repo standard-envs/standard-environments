@@ -381,6 +381,7 @@ class Session:
             batch, step, stored = self._receipt(response, body)
             if status == 200:
                 row.update(last_sent_at=datetime.now(UTC).isoformat(), last_error=None)
+                row["run_id"] = response.json().get("run_id")
             if stored and request["reopen"]:
                 row["reopen"] = False
             row.update(last_batch=batch, last_step_id=step, pending=None)

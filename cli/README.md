@@ -356,6 +356,29 @@ Status warns if others can read the file's key. Without
 configurations and exits 1. Use the same selector with `se workflow done`
 or `se workflow pull` if the CLIs have different connections.
 
+Run `se workflow status --check` to test the setup before you leave agents running.
+It asks the server about the key and workflow, as `connect` does, and prints
+`Server check: ok` with the workflow's name, or why it failed. It also prints a
+`Hooks` line for each CLI, or for the one you name with `--cli`. For Claude Code it
+asks `claude plugin list --json` whether a `live-traces` plugin is on in this
+folder, and gives up after 30 seconds. For Codex, Antigravity, Pi and Grok it
+compares the hook file with what `connect --cli` would write, and an Antigravity
+hook switched off in its file does not pass. The command exits 1 when the server
+check fails, when the CLI named with `--cli` is not reported installed, or,
+without `--cli`, when none of the five is. It does not check Codex's hook
+approval, Grok's folder trust, Claude Code's `disableAllHooks`, or whether the
+shell that runs hooks finds `se`. It changes nothing, and sending does not depend
+on it.
+
+`status` also prints `Run page:` with the run's name. In a shell where a CLI names
+its session, such as the agent's own commands, it is that session's run. Elsewhere
+it is the run named by `SE_WORKFLOW_RUN`, or else the run of the last batch sent
+(in `SE_WORKFLOW_LANE` when that is set). It reads `none yet` until the server has
+stored a batch of that run, while the connection is refused (such as no key), or
+when `se` cannot tell which run is this shell's. After `done` it still shows the
+ended run. When your next prompt starts a new run, it shows the new one once that
+run has sent; a run named with `SE_WORKFLOW_RUN` stays ended, so its page stays.
+
 Set `enabled` to `false` to pause this CLI in every project, even with an
 environment override. Leave the file in place and set it to `true` to resume.
 Each change to the file, even a seat or permissions change, discards unsent

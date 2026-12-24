@@ -113,6 +113,11 @@ and trace-to-skill without slowing the single-process API.
    are set and `--key-stdin` is not given, with that key at that address, without a login
    and without saving the key. A failed check preserves the previous connection.
    Success prints the workflow name, ID and address. `status` also shows that address.
+   `status --check` (STA-1275) repeats that call with the key and address `status` resolved,
+   checks each CLI's hooks as its registry row says, and exits 1 when either fails; it
+   changes nothing and no send depends on it. The uploader keeps each batch reply's run ID
+   in the session's file, and `status` prints that run's page: the run of the shell's own
+   session before `SE_WORKFLOW_RUN`, since hooks in a shared process drop that variable.
    The project config file holds only the workflow ID. A nonempty `SE_WORKFLOW_ID`
    overrides it. Each CLI can also supply a default ID and seat from
    `standardenvs.json` in its user folder (STA-1272). A file key travels only to

@@ -131,7 +131,7 @@ or a literal `?` or `#`, even at the end, makes that URL invalid. In this
 case `connect` refuses before prompting and `done` cannot send an end.
 If tracing is on and a workflow key is saved, the uploader records the error
 when the next hook attempts an upload. `status` shows
-`invalid API address` and exits normally. Run `se auth --url https://<site>/api/ge`
+`invalid API address` and exits normally without `--check`. Run `se auth --url https://<site>/api/ge`
 again to correct the address.
 If the uploader cannot make its HTTP client, for example over a proxy or
 certificate variable, `status` shows `could not make the HTTP client` with the
@@ -224,13 +224,35 @@ unless a resume supersedes it.
 Without another hook, the owner can end the run on the page.
 
 `status` reports the sources of the workflow ID, API address, seat, key and
-sending state without printing keys or contacting the server; for the environment's key and
+sending state without printing keys, and without `--check` contacts no server; for the environment's key and
 address the source is the variable's name. It warns about
 group or other read permission on a file with a key. Use `--cli` on `status`
 to select one CLI or on `done` and `pull` to disambiguate connections.
 It shows sending off during an open interval or when the endpoint cannot be
 used (no key, signed out, `SE_WORKFLOW_KEY` without an address, invalid address or address mismatch). It reads the connected workflow and its saved session
 batch and error state, and notes when the active `SE_WORKFLOW_RUN` is ended.
+
+`status --check` (STA-1275) prints a `Hooks` line per CLI, then a `Server check` line in each
+connection's block, and exits 1 if either check fails; no sending path reads the result.
+The server check is `connect`'s own `GET /workflows/{workflow_id}` with the resolved key and
+address; an endpoint `status` refuses is reported with that refusal and not called.
+Each `WorkflowCli` row's `check_hooks` answers for its hooks. The default compares the hook
+file with what `add_hooks` would write, as text or as JSON. A file that differs but holds our
+command reads `differ from what this se installs`. Antigravity's row also fails a current hook
+whose `enabled` is false.
+Claude Code's hooks are the `live-traces` plugin's, so its row asks `claude plugin list --json`
+with a 30-second one-shot deadline; that starts no agent session. With `--cli`, that CLI must
+report installed; without it, at least one of the five must.
+
+The uploader keeps the `run_id` of each stored batch's reply in the session's file under the
+user's `workflows/sessions` folder, and `status` prints `Run page:` from it and the resolved
+address, without its `/api/ge`. `page_run` takes the run of the session the shell names (`done`'s
+picker with `own`, which never picks by name or another session's open run), else
+`SE_WORKFLOW_RUN`'s, else that of the last batch. It prints `none yet` with no stored ID, a
+refused endpoint, or when that picker refuses (no run of the session, or more than one). The
+session comes first because hooks in a shared Codex or Antigravity process drop `SE_WORKFLOW_RUN`
+(below), which a shell may still hold.
+
 `done` selects the run by
 `SE_WORKFLOW_RUN`, the calling CLI session's env var (`WorkflowCli.session_env_vars`:
 `CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_THREAD_ID` for Codex,

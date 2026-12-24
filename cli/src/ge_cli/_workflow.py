@@ -329,30 +329,42 @@ def off() -> None:
 
 
 @app.command()
-def status(cli: str | None = None) -> None:
+def status(
+    cli: str | None = None,
+    check: bool = typer.Option(False, "--check", help="Ask the server, check hooks."),
+) -> None:
     """Show the source of each setting and the latest upload state."""
     errors: dict[str, str] = {}
+    hooks = []
+    for name, row in WORKFLOW_CLIS.items():
+        if check and cli in (None, name):
+            ok, words = row.check_hooks(row)
+            hooks.append(ok)
+            typer.echo(f"Hooks ({name}): {words}")
+    passed = [any(hooks) or not hooks]
     try:
         for connection in _connections(cli, errors=errors):
             try:
-                _status(connection, cli=cli)
+                passed.append(_status(connection, cli=cli, check=check))
             except _push.PushRefused as exc:
                 if not connection.settings:
                     raise
                 errors[connection.settings.cli] = str(exc)
         for name, message in errors.items():
             typer.secho(f"CLI: {name}\nerror: {message}", fg=typer.colors.RED, err=True)
-        if errors:
+        if errors or not all(passed):
             raise typer.Exit(1)
     except _push.PushRefused as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
 
 
-def _status(connection: state.Connection, *, cli: str | None = None) -> None:
-    """Report the resolved settings without printing any key."""
+def _status(
+    connection: state.Connection, *, cli: str | None = None, check: bool = False
+) -> bool:
+    """Report the resolved settings without printing any key; False if *check* fails."""
     project, workflow_id, source, file = connection
-    auth = connection.credentials()
+    auth, url, refused = _connection_target(connection)
     filename = str(file.path) if file else ""
     if file:
         typer.echo(f"CLI: {file.cli}")
@@ -364,11 +376,7 @@ def _status(connection: state.Connection, *, cli: str | None = None) -> None:
     seat = file.seat if file else os.environ.get("SE_WORKFLOW_SEAT")
     seat_source = "SE_WORKFLOW_SEAT" if os.environ.get("SE_WORKFLOW_SEAT") else filename
     periods = file.periods(project) if file else state.off_periods(project)
-    sending = "off" if periods.off else "on"
-    try:
-        connection.endpoint(auth)
-    except _push.PushRefused as exc:
-        sending = f"off ({exc})"
+    sending = f"off ({refused})" if refused else "off" if periods.off else "on"
     typer.echo(auth.redact(f"Workflow: {workflow_id} ({source})"))
     typer.echo(auth.redact(f"Address: {address} ({auth.address_source})"))
     typer.echo(auth.redact(f"Key: {auth.key_source}"))
@@ -388,6 +396,16 @@ def _status(connection: state.Connection, *, cli: str | None = None) -> None:
         "se workflow off" if state.off_periods(project).off else filename or "default"
     )
     typer.echo(auth.redact(f"Sending: {sending} ({origin})"))
+    passed = True
+    if check:
+        try:
+            if not url:
+                raise _push.PushRefused(refused)
+            name = _verify_workflow(url, address, workflow_id, auth.key)
+            result = f'ok, workflow "{name}"'
+        except _push.PushRefused as exc:
+            passed, result = False, f"failed: {exc}"
+        typer.echo(auth.redact(f"Server check: {result}"))
     if periods.damaged:
         typer.echo(state.HISTORY_REPAIR)
     rows = state.sessions(project, workflow_id)
@@ -406,6 +424,13 @@ def _status(connection: state.Connection, *, cli: str | None = None) -> None:
         if sent and sent[1].get("last_sent_at")
         else "Last batch: none"
     )
+    page = "none yet"
+    found = state.page_run(project, workflow_id, cli=selected_cli, clis=WORKFLOW_CLIS)
+    if url and found:
+        site = _push.Login(state.display_address(auth.address), "")
+        link = site.page_link(f"/tasks/workflows/{workflow_id}/runs/{found[1]}")
+        page = f"{link} (run {found[0]})"
+    typer.echo(auth.redact(f"Run page: {page}"))
     if ended_run := state.ended_named_run(project, workflow_id):
         typer.echo(f"Run: {ended_run} (ended; set a new SE_WORKFLOW_RUN for new work)")
     if error:
@@ -414,6 +439,7 @@ def _status(connection: state.Connection, *, cli: str | None = None) -> None:
         typer.echo(f"Last error: {message}")
     else:
         typer.echo("Last error: none")
+    return passed
 
 
 def _connection_target(

@@ -7,8 +7,11 @@ import json
 import os
 import re
 import shlex
+import shutil
 import site
+import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
@@ -18,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 from uuid import UUID, uuid4
 
+from ge_cli import COMMAND
 from ge_cli._entry import (
     POS_CAPTURE,
     cli_home,
@@ -99,6 +103,25 @@ class AcceptedHook:
     wake: dict[str, Any]
 
 
+def _file_hooks_state(row: WorkflowCli) -> tuple[bool, str]:
+    """Whether *row*'s hook file holds what `connect --cli` would write."""
+    connect = f"{COMMAND} workflow connect <workflow-id> --cli {row.name}"
+    assert row.add_hooks is not None
+    try:
+        path, content = row.add_hooks()
+        before = path.read_text() if path.exists() else ""
+    except (OSError, ValueError) as exc:
+        return False, str(exc)
+    current = before == content
+    with suppress(ValueError):
+        current = current or json.loads(before) == json.loads(content)
+    if current:
+        return True, f"installed. {row.approval}"
+    if shlex.join([*_RUN[1:], row.name]) in before:
+        return False, f"differ from what this {COMMAND} installs: run {connect} again"
+    return False, f"not installed: run {connect}"
+
+
 @dataclass(frozen=True, slots=True)
 class WorkflowCli:
     """One CLI row describing the live-capture points where CLIs differ."""
@@ -149,6 +172,8 @@ class WorkflowCli:
     format_session_start: Callable[[str], str] | None = None
     #: False when the CLI's session_start event already wakes the detached uploader.
     session_start_uploads: bool = True
+    #: Whether the hooks are in place, and what `status --check` says of them.
+    check_hooks: Callable[[WorkflowCli], tuple[bool, str]] = _file_hooks_state
 
 
 def run_end_instruction(cli: str) -> str:
@@ -544,6 +569,38 @@ def _claude_read_group(
     return resolved
 
 
+def _claude_check_hooks(row: WorkflowCli) -> tuple[bool, str]:
+    """Ask Claude Code whether the `live-traces` plugin that holds its hooks is on."""
+    claude = shutil.which("claude")
+    if not claude:
+        return False, "not checked: claude not found"
+    try:
+        # A file, not a pipe a child could hold open past the one-shot deadline.
+        with tempfile.TemporaryFile("w+") as out:
+            subprocess.run(
+                [claude, "plugin", "list", "--json"],
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+                check=True,
+            )
+            out.seek(0)
+            ours = [p for p in json.load(out) if p["id"].startswith("live-traces@")]
+    except subprocess.TimeoutExpired:
+        return False, "not checked: claude did not answer"
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return False, "not checked: claude plugin list failed"
+    if any(plugin.get("enabled") for plugin in ours):
+        return True, "installed"
+    if ours:
+        return False, f"installed but not enabled here: /plugin enable {ours[0]['id']}"
+    return False, (
+        "not installed: /plugin marketplace add standard-envs/live-traces, "
+        "then /plugin install live-traces"
+    )
+
+
 CLAUDE_CODE = WorkflowCli(
     name=DEFAULT_CLI,
     home=_claude_home,
@@ -555,6 +612,7 @@ CLAUDE_CODE = WorkflowCli(
     session_env_vars=("CLAUDE_CODE_SESSION_ID",),
     prompt_time=_claude_prompt_time,
     format_session_start=_additional_context_json,
+    check_hooks=_claude_check_hooks,
 )
 
 
@@ -969,6 +1027,16 @@ def _antigravity_project(
     )
 
 
+def _antigravity_check_hooks(row: WorkflowCli) -> tuple[bool, str]:
+    """Our named hook can be current and still switched off by its `enabled`."""
+    ok, words = _file_hooks_state(row)
+    if ok:
+        path, content = _antigravity_add_hooks()
+        if json.loads(content)["standardenvs-workflow"].get("enabled") is False:
+            return False, f"installed but switched off in {path}"
+    return ok, words
+
+
 ANTIGRAVITY = WorkflowCli(
     name="antigravity",
     home=_antigravity_home,
@@ -992,6 +1060,7 @@ ANTIGRAVITY = WorkflowCli(
     child_env="ANTIGRAVITY_CONVERSATION_ID",
     prompt_time=_antigravity_prompt_time,
     format_session_start=_inject_steps_json,
+    check_hooks=_antigravity_check_hooks,
 )
 
 _PI_EXTENSION_MARKER = "// Managed by se workflow connect --cli pi."
