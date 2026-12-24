@@ -15,7 +15,9 @@ import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-suppor
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as trialApi from "@/data/trial-stream";
+import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { emitChange, installFakeEventSource, LiveQueryProvider, markReady } from "@/lib/live-events.test-support";
+import { createQueryClient } from "@/lib/query-client";
 
 import { RunDataPending, Workbench } from "./workbench";
 
@@ -710,6 +712,28 @@ describe("run ingestion", () => {
     );
     await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
     expect(await screen.findByText(/counterexample/i)).toBeInTheDocument();
+  });
+
+  it.each([
+    [500, /counterexample/i],
+    [403, /Unable to load Harbor rewards/],
+  ])("after a later rewards read answers %i, shows %s", async (status, shown) => {
+    vi.spyOn(trialApi, "fetchTrialVerifier")
+      .mockResolvedValueOnce({
+        trialId: "retained-trial", reward: { counterexample: 1 }, rewardDetails: null, exceptionType: null,
+      })
+      .mockRejectedValue(new api.ApiRequestError(`Trial traces request failed with HTTP ${status}`, status));
+    const client = createQueryClient();
+    client.setQueryDefaults(["trial"], { retry: false });
+    const query = trialVerifierQuery(client, "retained-trial", "dev-contributor");
+    await client.fetchQuery(query);
+    await client.refetchQueries({ queryKey: query.queryKey });
+    render(
+      <QueryClientProvider client={client}>
+        <RunDataPending missing={["grade"]} trialId="retained-trial" userId="dev-contributor" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(shown)).toBeInTheDocument();
   });
 
   it("names a missing grade as an expected ingestion state", () => {

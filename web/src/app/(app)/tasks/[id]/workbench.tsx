@@ -901,11 +901,12 @@ export function WorkbenchOutputsTab({
   );
 }
 
-/** Display retained Harbor dimensions when no aggregate grade was reported. */
+/** Display retained Harbor dimensions when no aggregate grade was reported. A failed re-read keeps them,
+ *  except after a 403 or 404, which drops the cached rows first (`dropRefusedRows`). */
 function RetainedHarborVerifier({ trialId, userId }: { trialId: string; userId?: string }) {
   const queryClient = useQueryClient();
   const verifier = useQuery(trialVerifierQuery(queryClient, trialId, userId));
-  if (verifier.isError) {
+  if (verifier.isError && !verifier.data) {
     return (
       <p role="alert" className="p-3 text-xs text-err">
         Unable to load Harbor rewards: {verifier.error.message}{" "}
