@@ -1,0 +1,49 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1244-workflow-manage"
+  at: "2026-12-24T00:37:43.476518Z"
+  kind: reread
+  status: pass
+  method: "Read the sharing paragraph of Routes and access against services/traces.py (_owned_folder, list, rename, delete, share, unshare), services/share_accounts.py and the routes and error mapping in routers/traces.py, and the Actions menu passage against workflow-manage.tsx and TraceFolderRow in agent-traces.tsx. The rest of the note was not re-read."
+  details: "Sharing rules in one passage with the email path and its refusals; owned rows' Actions menu; two sources added."
+- note: "okf/adrs/adr-0038-share-suggestions-from-organization.md"
+  by: "claude/sta-1244-workflow-manage"
+  at: "2026-12-24T00:37:46.793698Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR. Checked decisions 1 to 4 against organization_access.py, require_share_manager, share_candidates and grant_benchmark in benchmark_sharing.py, share_accounts.py and share_trace_folder in traces.py. Its production account counts and what it says of POST /orgs/{org}/members were read but not checked."
+  details: "Decision 4: workflows are shared by exact email through the same lookup, owner only, with a 409 for an operator's account."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1244-workflow-manage"
+  at: "2026-12-24T00:38:07.814187Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-280 paragraph against the trace and uploads rows of web/rest-inventory.json and the requests in web/src/data/traces-client.ts. The rest of the note was not re-read."
+  details: "The trace client passage names the share list read and the four folder writes the web now sends."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1244-workflow-manage"
+  at: "2026-12-24T00:38:10.265298Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against tasks-agent-traces-p in docs_seed/tasks.json. The rest of the note was not re-read."
+  details: "The Agent traces passage covers the owner's Actions menu."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1244-workflow-manage"
+  at: "2026-12-24T00:38:12.359223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dataset-client, datasetJson, requestNoContent, requestErrorDetail, DatasetRequestError and trace folder. The only mentions are in run-outcome-classification.md, of the file's direct abortable fetch and of requestErrorDetail, neither of which changed. The notes were not re-read."
+  details: "datasetJson in web/src/data/dataset-client.ts also accepts PATCH and DELETE."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1244-workflow-manage"
+  at: "2026-12-24T00:38:12.359223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dataset-client, datasetJson, requestNoContent, requestErrorDetail, DatasetRequestError and trace folder. The only mentions are in run-outcome-classification.md, of the file's direct abortable fetch and of requestErrorDetail, neither of which changed. The notes were not re-read."
+  details: "datasetJson in web/src/data/dataset-client.ts also accepts PATCH and DELETE."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1244-workflow-manage"
+  at: "2026-12-24T00:38:12.359223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dataset-client, datasetJson, requestNoContent, requestErrorDetail, DatasetRequestError and trace folder. The only mentions are in run-outcome-classification.md, of the file's direct abortable fetch and of requestErrorDetail, neither of which changed. The notes were not re-read."
+  details: "datasetJson in web/src/data/dataset-client.ts also accepts PATCH and DELETE."
