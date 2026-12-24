@@ -179,7 +179,7 @@ class World:
         """The calls that read a pull request."""
         return [sent for sent in self.sent if "/pulls/" in sent.url.path]
 
-    async def get(self, who: Principal = OWNER) -> httpx.Response:
+    async def get(self, who: Principal = OWNER, asked: str = ASKED) -> httpx.Response:
         """What one person's page is told."""
         settings = ApiSettings(
             _env_file=None,
@@ -202,7 +202,7 @@ class World:
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client,
         ):
-            return await client.get(ASKED)
+            return await client.get(asked)
 
 
 @pytest.mark.parametrize(
@@ -378,3 +378,13 @@ async def test_a_round_the_service_does_not_know_is_not_found() -> None:
 
     assert (answer.status_code, answer.json()) == (404, {"detail": "Plan not found"})
     assert world.sent == []
+
+
+async def test_an_id_no_round_could_have_is_not_found_and_not_sent_on() -> None:
+    """Break: what a person typed in a page's address sent to the service as an id."""
+    world = World()
+
+    answer = await world.get(asked=ASKED.replace(ROUND, "Run%3Fowner=x"))
+
+    assert (answer.status_code, answer.json()) == (404, {"detail": "Plan not found"})
+    assert (world.asked_service, world.sent) == ([], [])

@@ -22241,6 +22241,26 @@
         "title": "PublicCommentOut",
         "type": "object"
       },
+      "PullStanding": {
+        "description": "How a round's pull request stands.",
+        "properties": {
+          "state": {
+            "enum": [
+              "open",
+              "merged",
+              "closed",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "PullStanding",
+        "type": "object"
+      },
       "QaAnalyzeSelection": {
         "additionalProperties": false,
         "description": "Analyze selectors are resolved against canonical graded leaderboard evidence.",
@@ -54674,6 +54694,65 @@
           }
         },
         "summary": "Save an edited plan as its newest version",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/rounds/{round_id}/pull-request": {
+      "get": {
+        "description": "What GitHub says now of the pull request the round's record names.",
+        "operationId": "getRefinementPullRequest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "title": "Round Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullStanding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Whether a round's pull request is open, merged or closed",
         "tags": [
           "refinement"
         ]

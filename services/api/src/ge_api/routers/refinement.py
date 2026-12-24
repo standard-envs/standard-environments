@@ -228,8 +228,7 @@ class PullStanding(BaseModel):
 async def get_refinement_pull_request(
     workflow_id: UUID,
     workflow: OneWorkflow,
-    # The shape of the service's ids, so nothing that could name another address.
-    round_id: Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9_.-]*$")],
+    round_id: Annotated[str, Depends(_round_id)],
     principal: CurrentUser,
     session: DbSession,
     refinement: Refinement,
