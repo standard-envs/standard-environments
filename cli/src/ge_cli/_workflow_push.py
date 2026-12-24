@@ -157,6 +157,8 @@ def _saved(
 def _split(workflow: str, run: dict[str, str], cli: str, name: str) -> bool:
     """Whether tracing here saw `se workflow done` split this session over more than
     one run, *run* among them."""
+    # Review, invalid: "a named run's lead record is missed". `done` cuts only an
+    # unnamed run (`_cut_and_flush`), so a named run's record never shows a split.
     path = state.lead_path(workflow, run.get("lane", "default"), cli, name)
     try:
         lead = json.loads(path.read_text())
@@ -335,8 +337,6 @@ def _send(
             traced[one] = replace(
                 targets[one[0]], project=project, periods=periods, traced=True
             )
-        # `starts` was read with no off periods, so where tracing had some, a session's
-        # first time may be private: it orders the sessions here and is never sent.
         # Sent into one of its runs, a split session would repeat the other's part.
         split = set()
         for cli, name in found:
@@ -347,6 +347,8 @@ def _send(
                     split.add((cli, name))
                     break
                 above = parents.get((cli, above))
+        # `starts` was read with no off periods, so where tracing had some, a session's
+        # first time may be private: it orders the sessions here and is never sent.
         known = [
             at
             for one, at in starts.items()
@@ -428,9 +430,8 @@ def push(
         bool, typer.Option("--run-ended", help="Also send the run-ended event.")
     ] = False,
 ) -> None:
-    """Push a run recorded elsewhere and end it. Files named here are sent whole,
-    also what was said while tracing was off, except a session that this computer
-    traced into the same run, itself or one above it: that one goes as traced."""
+    """Push a run recorded elsewhere and end it. Files go whole, tracing off or not,
+    unless this computer traced the session (or one above it) into that run."""
     from ge_cli._workflow import _single_connection
 
     # Trimmed as tracing's are: under other names its saved history is not found, and
