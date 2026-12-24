@@ -1,11 +1,13 @@
-import { Fragment, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
-import { barsWrapper, useRowWidth } from "./board-bars";
-import { cellCovers, overallScores, termScores } from "./board-sector-charts";
+import { BarsRow, barsWrapper, useRowWidth } from "./board-bars";
+import { typicalLabel } from "./board-charts";
+import { cellCovers, foldedAxis, overallScores, termScores, type SectorTerm } from "./board-sector-charts";
 import { bad, fmt, say, signed } from "./board-model";
 import { chip, Table } from "./board-ui";
-import { RING_NAMES, ROW_GAP, rowFit, scopedChart, sectorPie, sectorSlices, type Built, type SectorAxis, type View } from "./chart-primitives";
+import { RING_NAMES, ROW_GAP, rowFit, scopedChart, sectorPie, sectorSlices, type Built, type Fit, type SectorAxis, type View } from "./chart-primitives";
 import { type ChartHub, EChart } from "./echart";
+import { LaterLine, LaterValues } from "./later-values";
 
 type Axis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
 type Definitions = ReadonlyMap<string, string>;
@@ -89,13 +91,12 @@ function SectorRing({ v, axis, defs, lit, size, width }: { v: View; axis: Sector
     board's tasks. */
 export const mixAxes = (v: View) => (v.m.d.sectors?.axes ?? []).filter((a) => a.terms.length > 0);
 
-/** What the benchmark is made of: an axis switch over an All chip and a chip per term scored on *metric*, then its ring, the
-    picked term's slice lit, beside each run group's *metric* overall or on that term, in the card's All / Lineup *scope*. */
-export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; metric: string; draw: (built: Built) => ReactNode }) {
+/** The axis of *axes* shown and the term picked on it, none for All, with the switch and chips that pick them: an axis switch over
+    an All chip and a chip per term scored on *metric*, whose terms come back too. */
+function useSectorPick(v: View, axes: Axis[], metric: string, defs: Definitions): { axis?: Axis; term?: SectorTerm; scored: SectorTerm[]; picker: ReactNode } {
   // The pick is `axis|term`, or none for All; switching axis returns to All.
   const [picked, setPicked] = useState<string>();
-  const [axis, control] = useAxis(v, mixAxes(v), () => setPicked(undefined));
-  const defs = useDefinitions();
+  const [axis, control] = useAxis(v, axes, () => setPicked(undefined));
   const described = useId();
   // A term earns a chip once some run group has a bar of the measure to draw on it, most tasks first as `analyze_sectors` writes them.
   const scored = axis ? axis.terms.filter((t) => axis.cells.some((c) => c.term === t.key && c.key === metric && cellCovers(axis, c))) : [];
@@ -103,6 +104,30 @@ export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; 
   // that switch keeps every card mounted, as every card's metric and All / Lineup pick do.
   const term = scored.find((t) => `${axis!.axis}|${t.key}` === picked);
   const tasks = v.m.d.sectors?.gate.tasks;
+  return { axis, term, scored, picker: <>
+    {control}
+    {/* Review finding (the chip row has no cap) does not hold: Code rule 12 allows no cap without a
+        measured incident, none is recorded for terms, and the row wraps rather than overflows. */}
+    {axis && scored.length ? <div role="group" aria-label={axis.axis.charAt(0).toUpperCase() + axis.axis.slice(1)} className="flex flex-wrap gap-1">
+      <button type="button" aria-pressed={!term} aria-label={`All, ${tasks} tasks`} className={chip(!term, { tight: true })} onClick={() => setPicked(undefined)}>
+        All<span className="ml-1 text-muted">{tasks}</span></button>
+      {scored.map((t, i) => {
+        // The definition is the chip's description: a button's children are presentational, so their titles are not.
+        const meaning = defs.get(`${axis.axis}|${t.key}`);
+        return <Fragment key={t.key}>
+          <button type="button" aria-pressed={t === term} aria-label={`${t.label}, ${t.tasks} tasks`} aria-describedby={meaning ? `${described}-${i}` : undefined}
+            className={chip(t === term, { tight: true, muted: t.thin })} onClick={() => setPicked(`${axis.axis}|${t.key}`)}>
+            <SectorName defs={defs} axis={axis.axis} term={t.key} label={t.label} /><span className="ml-1 text-muted">{t.tasks}</span></button>
+          {meaning ? <span id={`${described}-${i}`} hidden>{meaning}</span> : null}</Fragment>;
+      })}</div> : null}
+  </> };
+}
+
+/** What the benchmark is made of: the sector chips over its ring, the picked term's slice lit, beside each run group's *metric*
+    overall or on that term, in the card's All / Lineup *scope*. */
+export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; metric: string; draw: (built: Built) => ReactNode }) {
+  const defs = useDefinitions();
+  const { axis, term, scored, picker } = useSectorPick(v, mixAxes(v), metric, defs);
   const [row, width] = useRowWidth();
   const ringed = !!axis?.primaries;
   // Keyed on the view, whose lineup and colours the bars read, the axis, measure, term and scope, and the row they are sized to.
@@ -120,21 +145,7 @@ export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; 
   // The ring's box: the row when stacked, else what the bars leave, or half beside a notice.
   const box = !fit.beside ? width : built && !built.fit ? Math.floor((width - ROW_GAP) / 2) : width - fit.bars - ROW_GAP;
   return <div className="space-y-3">
-    {control}
-    {/* Review finding (the chip row has no cap) does not hold: Code rule 12 allows no cap without a
-        measured incident, none is recorded for terms, and the row wraps rather than overflows. */}
-    {axis && scored.length ? <div role="group" aria-label={axis.axis.charAt(0).toUpperCase() + axis.axis.slice(1)} className="flex flex-wrap gap-1">
-      <button type="button" aria-pressed={!term} aria-label={`All, ${tasks} tasks`} className={chip(!term, { tight: true })} onClick={() => setPicked(undefined)}>
-        All<span className="ml-1 text-muted">{tasks}</span></button>
-      {scored.map((t, i) => {
-        // The definition is the chip's description: a button's children are presentational, so their titles are not.
-        const meaning = defs.get(`${axis.axis}|${t.key}`);
-        return <Fragment key={t.key}>
-          <button type="button" aria-pressed={t === term} aria-label={`${t.label}, ${t.tasks} tasks`} aria-describedby={meaning ? `${described}-${i}` : undefined}
-            className={chip(t === term, { tight: true, muted: t.thin })} onClick={() => setPicked(`${axis.axis}|${t.key}`)}>
-            <SectorName defs={defs} axis={axis.axis} term={t.key} label={t.label} /><span className="ml-1 text-muted">{t.tasks}</span></button>
-          {meaning ? <span id={`${described}-${i}`} hidden>{meaning}</span> : null}</Fragment>;
-      })}</div> : null}
+    {picker}
     {/* `rowFit` sizes the row: the bars last and as wide as they need, the ring centred in the space left of them. */}
     <div ref={row} data-sector-row className={`flex items-center ${fit.beside ? "flex-row" : "flex-col gap-4"}`} style={fit.beside ? { columnGap: ROW_GAP } : undefined}>
       {/* Beside a chart with no bars, which shares the row evenly, the ring's column still holds the whole ring. */}
@@ -142,6 +153,31 @@ export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; 
         <SectorRing v={v} axis={axis} defs={defs} lit={term ? axis.terms.indexOf(term) : null} size={fit.ring} width={box} /></div> : null}
       {built ? <div className={barsWrapper(built, fit.beside)} style={built.fit ? { width: fit.bars } : undefined}>{draw(built)}</div> : null}
     </div>
+  </div>;
+}
+
+/** A ranking's bars: *build*'s over the whole board, or each run group's *metric* on the sector picked. A measure with no stored
+    sector figures shows a loading line in the chips' place until the task values are in; a board with no sectors has neither. */
+export function RankedBars({ v, scope, metric, build, draw }: { v: View; scope: string; metric: string; build: (fit: Fit) => Built; draw: (built: Built) => ReactNode }) {
+  const { values } = useContext(LaterValues);
+  // The build writes the same measures on every axis, so one cell of this measure means it is stored, and an axis without one has
+  // no figure. A cell with no `value` was stored before cells held their aggregate (STA-1224), so its measure is worked out too.
+  // Review finding (a measure on 2 of 36 tasks waits for values that give it no chips) does not hold: a card offers a measure
+  // from half of some run group's tasks up, so at 2 or 17 of 36 it is listed as not offered and nothing here is drawn.
+  const { axes, waits } = useMemo(() => {
+    const own = mixAxes(v), stored = !own.length || own.some((axis) => axis.cells.some((c) => c.key === metric && c.value !== undefined));
+    return { axes: stored || !values ? own : own.map((axis) => foldedAxis(values, axis, metric)), waits: !stored && !values };
+  }, [v, values, metric]);
+  const { axis, term, picker } = useSectorPick(v, axes, metric, useDefinitions());
+  /** The picked term's bars, checking the same term under All when the lineup has none. */
+  const onTerm = useCallback((fit: Fit) => {
+    /** The term's bars for the *rows* scope. */
+    const scores = (rows: string) => termScores(v, axis!, term!, metric, rows, fit, typicalLabel(v, metric));
+    return scopedChart(v, scores(scope), () => scores("all"));
+  }, [v, axis, term, metric, scope]);
+  return <div className="space-y-3">
+    {waits ? <LaterLine name="sector figures" /> : picker}
+    <BarsRow build={term ? onTerm : build} draw={draw} />
   </div>;
 }
 

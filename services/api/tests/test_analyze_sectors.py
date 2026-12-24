@@ -1,6 +1,7 @@
 """The board's sector section: the gate, composition, strong and weak marks, ranks,
 the sector-balanced score, and what a viewer who cannot see a task is shown."""
 
+import json
 import re
 from itertools import combinations
 from pathlib import Path
@@ -15,6 +16,7 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import CustomBenchmark
 from ge_api.services import analyze_sectors
+from ge_api.services.analyze_parts import _values
 from ge_api.services.analyze_sectors import (
     THIN,
     board_sectors,
@@ -676,3 +678,51 @@ def test_labels_query_uses_listed_cte_and_visibility_predicates():
     assert "WITH ran AS" in fallback_sql
     assert "listed AS" not in fallback_sql
     assert [] in fallback_params.values()
+
+
+#: The page's fixture for the sector figures it works out from the task values.
+FOLDS = (
+    Path(__file__).parents[3]
+    / "web/src/components/analyze-board/fixtures/sector-folds.json"
+)
+
+
+def _folds(monkeypatch):
+    """A board's sectors and task values as they are stored, and `folded`: the cells the
+    build would write for a mean and a median measure it stores none for."""
+    folded = ("turns", "ttft_p50_ms")
+    configs = ["c0", "c1", "c2"]
+    rows, cells, tasks = _board([12, 12, 10, 2], lambda c, d, j: 0.5, configs)
+    for i, cell in enumerate(list(cells)):
+        group, at = configs.index(cell["config"]), tasks.index(cell["task"])
+        cell |= {"mean": (at * 7 + group * 3) % 10 / 10, "n": 1}
+        # c1 skips turns on every fifth task, and c2 has them on every third alone.
+        skips = at % 5 == 0 if group == 1 else group == 2 and at % 3 > 0
+        figures = {
+            "wall_seconds": 60.0 + i * i % 97,
+            "ttft_p50_ms": 300.0 + i * 37 % 211,
+        }
+        figures |= {} if skips else {"turns": 5.0 + i * 11 % 23}
+        cells += [cell | {"key": key, "mean": mean} for key, mean in figures.items()]
+    args = (rows, cells, tasks, configs, configs, tasks)
+    sectors = board_sectors(*args)
+    monkeypatch.setattr(analyze_sectors, "KEYS", analyze_sectors.KEYS + folded)
+    return {
+        "sectors": sectors,
+        "task_values": {k: part.content for k, part in _values(cells).items()},
+        "folded": {
+            axis["axis"]: [c for c in axis["cells"] if c["key"] in folded]
+            for axis in board_sectors(*args)["axes"]
+        },
+    }
+
+
+def test_the_web_fold_fixture_is_what_the_build_writes(monkeypatch):
+    """The page's tests hold its own sector figures to `folded`, so the build must
+    write this file, to nine places: a sum's last bit differs between machines."""
+
+    def rounded(text):
+        """*text*'s document with every float at nine places."""
+        return json.loads(text, parse_float=lambda n: round(float(n), 9))
+
+    assert rounded(json.dumps(_folds(monkeypatch))) == rounded(FOLDS.read_text())

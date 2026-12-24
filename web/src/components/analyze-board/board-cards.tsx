@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 import type { BoardJudge } from "@/data/analyze-board";
 import type { DocsTargetKey } from "@/lib/docs-targets";
 import {
-  frontierScatter, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes,
-  pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality, tenthRow, thinRow,
+  frontierScatter, headToHead, isMedian, judgeCases, judgeDumbbell, metricRows, outcomes,
+  pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, stacked, taskDifficulty, taskQuality, tenthRow, thinRow, typicalLabel,
 } from "./board-charts";
 import { stackFills } from "./board-theme";
 import { printed, tellsApart, type Built, type Fit, type View } from "./chart-primitives";
@@ -11,7 +11,7 @@ import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars"
 import { bad, barUnit, coversHalf, failedBy, failSignals, fewN, fmt, INFO, isFullRounds, isMatched, meta, mixesHarnesses, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
-import { cellCovers } from "./board-sector-charts";
+import { cellCovers, storesAggregates } from "./board-sector-charts";
 import { markedAxes, mixAxes, SectorBalanced, SectorGate, SectorMarks, SectorRanks, SectorMix } from "./board-sectors";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
@@ -40,6 +40,8 @@ export interface Card {
   build?: (v: View, c: CardState, judge: BoardJudge | null) => Built;
   /** An upright bar chart sized to its row width through `BarsRow`. */
   upright?: (v: View, c: CardState, fit: Fit) => Built;
+  /** Its upright bars narrow to a sector picked from chips, on a board with sectors (`RankedBars`). */
+  sectored?: boolean;
   /** A chart of its own markup, a picker over bars, drawn where `build`'s chart would be; *draw* draws the bars. */
   chart?: (v: View, c: CardState, judge: BoardJudge | null, draw: (built: Built) => ReactNode) => ReactNode;
   /** A card of its own markup. *draw* puts a built chart in it, with the key and notes a chart card gets. */
@@ -81,6 +83,8 @@ const claimRows = (v: View, scope: string) => {
 /** Time and speed measures from the efficiency registry. */
 const TIME = (v: View) => registry(v, "Efficiency and cost", true);
 const FIRST_TOKEN = new Set(["ttft_p50_ms", "ttft_p90_ms"]);
+/** Time and speed's ranking: every measure but the first-token ones, which have their own card. */
+const PACE = (v: View) => TIME(v).filter((key) => !FIRST_TOKEN.has(key));
 /** Only offer percentiles measured for at least one configuration on this board. */
 const firstToken = (v: View) => TIME(v).filter((key) => FIRST_TOKEN.has(key) && v.m.ids.some((id) => !bad(v.m.stored(key, id)?.value)));
 const TASK_PERCENTILE = "Each task mean averages the selected percentile across measured trials for that task and configuration.";
@@ -126,6 +130,11 @@ const ranking = (keys: (v: View) => string[]): Pick<Card, "list" | "flat" | "thi
   flat: (v, scope = "all") => keys(v).filter((k) => v.m.has(k) && covered(v, k) && (dropped(v, k) || alike(v, k, scope)))
     .map((k): [string, string] => { const values = drawn(v, k, scope); return [k, printed(v, barUnit(v.m, k), values.length ? values : [v.m.peak(k)])[0]]; }),
   thin: (v) => thinOf(v, keys) });
+/** Which average a card's bars show, for its `(i)`. */
+const typical = (v: View, k: string) => (isMedian(v, k) ? "Each bar is the median of the task means." : "Each bar is the mean of the task means.");
+/** A ranking card over *keys*: its measures, and their bars over the whole board or on one sector. */
+const sectorRanking = (keys: (v: View) => string[]): Pick<Card, "list" | "flat" | "thin" | "scope" | "sectored" | "upright"> => ({ ...ranking(keys), scope: true, sectored: true,
+  upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit, label: typicalLabel(v, c.metric) }) });
 /** The lineup's task means of a measure on *task*, one per run group measured there. */
 const onTask = (v: View, k: string, task: string) => v.lineup.flatMap((id) => { const x = v.m.cell(k, id, task)?.mean; return bad(x) ? [] : [x]; });
 /** Whether some task draws two or more bars of a measure and no task's bars print two values. */
@@ -248,33 +257,27 @@ export const CARDS: Card[] = [
     // frontier row has a cost and a reward of exactly 0 (2026-10-26).
     upright: (v, c, fit) => ranked(v, scopeIds(v, c.scope).flatMap((id) => tenthRow(v, id)), "cost_per_tenth", { upright: fit, unit: "usd", dir: "lower", label: "Cost per 0.1 reward" }) },
 
+  { sector: "time", id: "t-rank", wide: true, ...sectorRanking(PACE), title: "Ranked",
+    detail: (v, k) => `${typical(v, k)}${isMedian(v, k) ? " Hover a bar for the quartiles and the highest and lowest tasks, unless a sector is picked." : ""}` },
   { sector: "time", id: "t-frontier", scope: true, info: "time_frontier", title: "Reward against waiting time",
     build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median task wall time (log)" }) },
-  { sector: "time", id: "t-spread", scope: true, info: "wall_seconds", title: "Median wall time per trial",
-    detail: () => "Each bar is the median task wall time across tasks; hover a bar for the quartiles and the fastest and slowest tasks.",
-    upright: (v, c, fit) => spread(v, "wall_seconds", c.scope, fit) },
   { sector: "time", id: "t-split", scope: true, info: "time_split", title: "Where the time goes, mean per trial",
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: stackFills(v.T).setup }, { key: "agent_setup_seconds", label: "Agent setup", color: stackFills(v.T).agentSetup },
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
       after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
-  // Review finding (PR 4290, keep this card full width when all its percentiles hold one value) does not hold: before that PR such a
-  // card drew at half width too, it still counts as its neighbour's partner, and `alone` gives it the whole row when it has none.
-  { sector: "time", id: "t-first-token", scope: true, showSingleMetric: true, title: "Time to first token by configuration",
-    ...ranking(firstToken),
-    detail: () => `Each bar shows the median of the task means for that configuration. ${TASK_PERCENTILE}`,
-    upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
-  { sector: "time", id: "t-task", wide: true, scope: true, widens: true, views: true, later: "task values", table: taskTable, ...byTask(TIME), title: "By task",
+  { sector: "time", id: "t-first-token", wide: true, showSingleMetric: true, title: "Time to first token by configuration", ...sectorRanking(firstToken),
+    detail: () => `Each bar shows the median of the task means for that configuration. ${TASK_PERCENTILE}` },
+  { sector: "time", id: "t-task", wide: true, detailed: true, scope: true, widens: true, views: true, later: "task values", table: taskTable, ...byTask(TIME), title: "Time and speed by task",
     detail: (_v, k) => FIRST_TOKEN.has(k) ? TASK_PERCENTILE : undefined, chart: taskChart },
 
-  { sector: "behaviour", id: "b-rank", scope: true, ...ranking(BEHAV), title: "Ranked",
-    detail: (v, k) => bySize(v, k),
-    upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
+  { sector: "behaviour", id: "b-rank", wide: true, ...sectorRanking(BEHAV), title: "Ranked",
+    detail: (v, k) => [typical(v, k), bySize(v, k)].filter(Boolean).join(" ") },
   { sector: "behaviour", id: "b-mix", scope: true, info: "tool_mix", title: "Tool mix",
     build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: "#3fa7d6" }, { key: "share_search", label: "Search", color: stackFills(v.T).search }, { key: "share_edit", label: "Edit", color: "#ef9a5f" },
       { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: stackFills(v.T).other }], { scope: c.scope, sortKey: mixesHarnesses(v.m) ? undefined : "share_read", unit: "fraction", infoKey: "tool_mix" }) },
   { sector: "behaviour", id: "b-tools", wide: true, detailed: true, scope: true, widens: true, later: "tool calls", info: "tools_called", title: "Tools called",
     table: (v) => <ToolTable v={v} ids={v.lineup} /> },
-  { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, later: "task values", table: taskTable, ...byTask(BEHAV), title: "By task",
+  { sector: "behaviour", id: "b-task", wide: true, detailed: true, scope: true, widens: true, views: true, later: "task values", table: taskTable, ...byTask(BEHAV), title: "Behaviour by task",
     chart: taskChart },
 
   { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, table: (v) => <SectorGate v={v} /> },
@@ -290,6 +293,7 @@ export const CARDS: Card[] = [
       return keys.length ? keys.sort((a, b) => at(a) - at(b)) : ["reward"];
     },
     thin: (v) => thinOf(v, (w) => sectorKeys(w).filter((k) => !sectorCovered(w, k))),
+    detail: (v, k) => (isMedian(v, k) && storesAggregates(v) ? typical(v, k) : undefined),
     table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} metric={c.metric} draw={draw} /> },
   { sector: "sectors", id: "sec-marks", wide: true, detailed: true, info: "sector_marks", title: "Strong and weak sectors", show: (v) => !!v.m.d.sectors?.gate.ok && markedAxes(v).length > 0,
     table: (v) => <SectorMarks v={v} /> },

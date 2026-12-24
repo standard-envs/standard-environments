@@ -235,13 +235,20 @@ const shortOf = (v: View, id: string, n: number) => {
   const { tasks } = v.m.cfg[id];
   return n < tasks ? `recorded on ${n} of ${tasks} tasks` : undefined;
 };
+/** Whether run groups' figures of *key* are medians of their task means, by the registry's aggregate. */
+export const isMedian = (v: View, key: string) => v.m.reg[key]?.config_aggregate === "median";
+/** *key*'s name on a bar's hover card, with whether the bar is a median or a mean. */
+export const typicalLabel = (v: View, key: string) => `${whatWhy(v.m, key).label}, ${isMedian(v, key) ? "median" : "mean"}`;
+/** A median's hover lines: the highest and lowest task means and the quartiles between them. */
+const quartiles = (unit: string, r: NonNullable<ReturnType<View["m"]["row"]>>): [string, string][] =>
+  [["Highest task", fmt(unit, r.hi)], ["Upper quartile", fmt(unit, r.q3)], ["Lower quartile", fmt(unit, r.q1)], ["Lowest task", fmt(unit, r.lo)]];
 /** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five or more tasks; a value
     measured on fewer than every task prints how many beside it, and one on under half of them has its count alone. */
 export const metricRows = (v: View, key: string, scope: string): Row[] => scopeIds(v, scope).flatMap((id) => {
   const r = v.m.row(key, id);
   return r ? [{ config: id, value: r.value, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null,
     note: shortOf(v, id, r.n),
-    extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : thinRow(id, v.m.stored(key, id)?.n, v.m.cfg[id].tasks);
+    extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)], ...(isMedian(v, key) ? quartiles(unitOf(v, key), r) : [])] }] : thinRow(id, v.m.stored(key, id)?.n, v.m.cfg[id].tasks);
 });
 /** Run group *id*'s row for a usage total summed on too few of its tasks to draw, or none when it has no total. */
 const thinRound = (v: View, key: string, id: string) =>
@@ -336,19 +343,6 @@ export function taskBars(v: View, key: string, task: string, fit: Fit): Built {
     return c && !bad(c.mean) ? [{ config: id, value: c.mean, extra: [["Trials", String(c.n)], ...field] as [string, string][] }] : [];
   });
   return ranked(v, rows, key, { upright: fit });
-}
-
-/** Each run group's median across tasks as upright linear-from-0 bars, with quartiles and extremes on hover. */
-export function spread(v: View, key: string, scope: string, fit: Fit): Built {
-  const unit = unitOf(v, key);
-  const rows = scopeIds(v, scope).flatMap((id) => {
-    const r = v.m.row(key, id);
-    if (!r) return thinRow(id, v.m.stored(key, id)?.n, v.m.cfg[id].tasks);
-    if (bad(r.median)) return [];
-    return [{ config: id, value: r.median,
-      extra: [["Highest task", fmt(unit, r.hi)], ["Upper quartile", fmt(unit, r.q3)], ["Lower quartile", fmt(unit, r.q1)], ["Lowest task", fmt(unit, r.lo)]] as [string, string][] }];
-  });
-  return ranked(v, rows, key, { upright: fit, label: "Median" });
 }
 
 /** The first legend row's height with its gap to the bars, and what each further row adds, in pixels. */

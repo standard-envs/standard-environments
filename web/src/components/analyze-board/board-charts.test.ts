@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { coverBars, frontierScatter, outliers, passBars, referenceJudgeBars, spread, taskBars, taskDifficulty, taskGaps, stacked, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes, rankChart, ranked, taskQuality, tick, typicalTask } from "./board-charts";
+import { coverBars, frontierScatter, outliers, passBars, referenceJudgeBars, taskBars, taskDifficulty, taskGaps, stacked, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes, rankChart, ranked, taskQuality, tick, typicalTask } from "./board-charts";
 import { overallScores, termScores } from "./board-sector-charts";
 import { contrast, PALETTE } from "./board-theme";
 import * as echarts from "echarts";
@@ -88,6 +88,8 @@ it("ranks a median-aggregated metric by its stored value, with no interval", () 
 
 /** Upright bars fitted to a 1440 px row with no ring, as a bar card lays them out on a desktop. */
 const wide = (n: number, chars: number[]) => rowFit(n, 1440, { ringed: false, chars });
+/** *v*'s bars of *key* on Time and speed's Ranked, over every run group. */
+const onRanked = (v: View, key: string) => CARDS.find((c) => c.id === "t-rank")!.upright!(v, { scope: "all", metric: key, tau: "0.5" }, wide);
 /** A built bar chart's bars, as run group and value, left to right, or its one figure, as run group and printed value. */
 const drawnBars = (built: { opt: Option; figure?: FigureOf }) => built.figure ? [[built.figure.config, built.figure.values[0][1]]] : (built.opt.series as { type: string; data: { cfg: string; value: number }[] }[])[0].data.map((d) => [d.cfg, d.value]);
 
@@ -185,7 +187,7 @@ it("shows invented claims only for a run group assessed on half of its scored at
 
 it("leaves a run group's median wall time out when under half of its scored tasks recorded one", () => {
   const configs = [...stored.configs.filter((r) => r.key !== "wall_seconds"), configRow("wall_seconds", "c0", 40, 362), configRow("wall_seconds", "c1", 7, 57)];
-  const built = spread(scoredOn362({ configs }), "wall_seconds", "all", wide);
+  const built = onRanked(scoredOn362({ configs }), "wall_seconds");
   expect(drawnBars(built)).toEqual([["c0", "40 s"]]);
   expect(built.thin).toEqual({ c1: "57 of 362 tasks" });
 });
@@ -518,7 +520,7 @@ it("says in (i) that a ranking of a measure with no better direction orders by s
   const v = patched({});
   const card = CARDS.find((c) => c.id === "b-rank")!;
   expect(card.detail!(v, "turns", "0.5")).toContain("Neither direction is better");
-  expect(card.detail!(v, "reward", "0.5")).toBeUndefined();
+  expect(card.detail!(v, "reward", "0.5")).toBe("Each bar is the mean of the task means.");
 });
 
 it("leaves the rerun rule to pass@k's bars, not the consistency sector's blurb", () => {
@@ -727,7 +729,7 @@ it("gives each axis name its run group's own colour swatch, and bolds only the l
 
 it("draws wall time per trial as upright bars coloured by run group, with lineup names emphasised", () => {
   const base = patched({}), v = { ...base, lineup: ["c1"], colorOf: (id: string) => PALETTE[base.m.ids.indexOf(id)] };
-  const built = spread(v, "wall_seconds", "all", wide);
+  const built = onRanked(v, "wall_seconds");
   const [bars] = built.opt.series as { data: { cfg: string; itemStyle: { color: string } }[] }[];
   expect(bars.data.find((d) => d.cfg === "c0")!.itemStyle.color).toBe(PALETTE[0]);
   const fmtName = (built.opt.xAxis as { axisLabel: { formatter: (n: string) => string } }).axisLabel.formatter;
@@ -763,11 +765,11 @@ it("caps a run group's axis name so a long label leaves the plot its room, and k
   expect(tooltipHtml(opt)).toContain(`(${cfg.tasks}/${cfg.task_count} tasks)`);
 });
 
-it("names a lineup run group the spread, stacked, frontier and coverage cards have no value for", () => {
+it("names a lineup run group the ranking, stacked, frontier and coverage cards have no value for", () => {
   const [, absent] = patched({}).m.ids;
   /** The stored board with *absent*'s stored rows for *keys* removed. */
   const without = (keys: string[]) => patched({ configs: stored.configs.filter((c) => !(c.config === absent && keys.includes(c.key))) });
-  expect(spread(without(["reward"]), "reward", "all", wide).missing).toEqual([absent]);
+  expect(onRanked(without(["reward"]), "reward").missing).toEqual([absent]);
   const parts = [{ key: "uncached_input_tokens", label: "Uncached input", color: "#3fa7d6" }, { key: "cached_tokens", label: "Cached input", color: "#a9d8ee" }];
   expect(stacked(without(["uncached_input_tokens", "cached_tokens"]), parts, { scope: "all", unit: "tokens" }).missing).toEqual([absent]);
   const front = patched({ frontier: stored.frontier.filter((r) => r.config !== absent) });
@@ -785,11 +787,11 @@ it("names the lineup run groups a ranking, frontier or pass@k card draws nothing
   expect(passBars(v, "0.5", "1", false, wide).missing).toEqual(v.lineup);
 });
 
-it("names the lineup run groups a spread, stacked or by-task card draws nothing for", () => {
+it("names the lineup run groups a ranking, stacked or by-task card draws nothing for", () => {
   const keys = ["uncached_input_tokens", "cached_tokens", "cost_usd", "reward"];
   const v = patched({ configs: stored.configs.filter((c) => !keys.includes(c.key)), cells: stored.cells.filter((c) => !keys.includes(c.key)),
     task_field: stored.task_field.filter((r) => !keys.includes(r.key)) });
-  expect(spread(v, "reward", "all", wide).missing).toEqual(v.lineup);
+  expect(onRanked(v, "reward").missing).toEqual(v.lineup);
   const parts = [{ key: "uncached_input_tokens", label: "Uncached input", color: "#3fa7d6" }, { key: "cached_tokens", label: "Cached input", color: "#a9d8ee" }];
   expect(stacked(v, parts, { scope: "all", unit: "tokens" }).missing).toEqual(v.lineup);
   expect(taskBars(v, "cost_usd", stored.tasks[0].task, wide).missing).toEqual(v.lineup);
@@ -953,7 +955,7 @@ it("draws Failure signals as upright linear-from-0 bars even when counts span te
 });
 
 it("draws wall time per trial as upright bars from 0 on a linear axis", () => {
-  expect(spread(patched({}), "wall_seconds", "all", wide).opt.yAxis).toMatchObject({ type: "value", min: 0 });
+  expect(onRanked(patched({}), "wall_seconds").opt.yAxis).toMatchObject({ type: "value", min: 0 });
 });
 
 it("names a time bar's end the total of its parts' means", () => {
@@ -984,10 +986,34 @@ it("shares, totals and orders a trial's time by means, whose parts add up, thoug
   expect([0, 1].map((dataIndex) => series.map((s) => s.label.formatter({ dataIndex })).join(""))).toEqual(["10.0 min", "4.0 min"]);
 });
 
-it("says in each time card's title which statistic it draws", () => {
-  /** A card's title by its id. */
-  const title = (id: string) => CARDS.find((c) => c.id === id)!.title;
-  expect([title("t-spread"), title("t-split")]).toEqual(["Median wall time per trial", "Where the time goes, mean per trial"]);
+it("says which average a card draws: the time split in its title, a ranking in its (i) and on a bar's hover", () => {
+  const v = patched({ configs: [...stored.configs, configRow("turns", "c0", 5), configRow("turns", "c1", 9), configRow("setup_seconds", "c0", 5), configRow("setup_seconds", "c1", 9)] });
+  /** A card by its id. */
+  const card = (id: string) => CARDS.find((c) => c.id === id)!;
+  expect(card("t-split").title).toBe("Where the time goes, mean per trial");
+  for (const [id, key, name, average] of [["t-rank", "wall_seconds", "Wall time", "median"], ["t-rank", "setup_seconds", "Environment setup time", "mean"], ["b-rank", "turns", "Turns", "mean"]]) {
+    expect([key, card(id).detail!(v, key, "0.5")]).toEqual([key, expect.stringContaining(`Each bar is the ${average} of the task means.`)]);
+    expect(tooltipHtml(card(id).upright!(v, { scope: "all", metric: key, tau: "0.5" }, wide).opt)).toContain(`${name}, ${average}`);
+  }
+  expect(card("t-rank").detail!(v, "wall_seconds", "0.5")).toBe("Each bar is the median of the task means. Hover a bar for the quartiles and the highest and lowest tasks, unless a sector is picked.");
+});
+
+it("says in the Sector card's (i) that a measure's bars are medians, once its stored cells hold them", () => {
+  const card = CARDS.find((c) => c.id === "sec-mix")!, v = withTerm([{ config: "c0", mean: 0.5, n_tasks: 6 }]), [axis] = v.m.d.sectors!.axes;
+  /** The board whose cells hold the registry's aggregate, as every build since STA-1224 writes them. */
+  const rebuilt = patched({ sectors: { ...v.m.d.sectors!, axes: [{ ...axis, cells: axis.cells.map((c) => ({ ...c, value: c.mean })) }] } });
+  expect(["wall_seconds", "output_tokens"].map((key) => card.detail!(rebuilt, key, "0.5"))).toEqual(Array(2).fill("Each bar is the median of the task means."));
+  expect([card.detail!(rebuilt, "reward", "0.5"), card.detail!(v, "wall_seconds", "0.5")]).toEqual([undefined, undefined]);
+});
+
+it("leaves the first-token measures out of Time and speed's Ranked, whose own card keeps them", () => {
+  const wall = stored.metrics.find((r) => r.key === "wall_seconds")!, keys = ["ttft_p50_ms", "ttft_p90_ms"];
+  const v = patched({ metrics: [...stored.metrics, ...keys.map((key) => ({ ...wall, key, label: key, unit: "milliseconds" }))],
+    configs: [...stored.configs, ...[...keys, "setup_seconds"].flatMap((key) => [configRow(key, "c0", 600), configRow(key, "c1", 700)])] });
+  /** The measures card *id* offers. */
+  const offered = (id: string) => CARDS.find((c) => c.id === id)!.list!(v, null);
+  expect(offered("t-first-token")).toEqual(keys);
+  expect(offered("t-rank")).toEqual(["setup_seconds"]);
 });
 
 it("ranks total tokens fewest first by the one direction its measure states", () => {
@@ -1659,7 +1685,7 @@ it("builds all six ranking cards as upright linear-from-0 bar charts with fitted
   const v = patched({ usage, configs });
   const cases: [string, string][] = [
     ["c-round", "cost_usd"], ["c-retried", "cost_usd"], ["c-tenth", "cost_per_tenth"],
-    ["t-spread", "wall_seconds"], ["b-rank", "turns"], ["r-fail", "tool_errors"],
+    ["t-rank", "wall_seconds"], ["b-rank", "turns"], ["r-fail", "tool_errors"],
   ];
   for (const [id, metric] of cases) {
     const card = CARDS.find((c) => c.id === id)!;
@@ -1689,8 +1715,8 @@ it("builds all six ranking cards as upright linear-from-0 bar charts with fitted
 
 it("draws wall time per trial as upright median bars with quartile spread in the tooltip", () => {
   const v = patched({});
-  const card = CARDS.find((c) => c.id === "t-spread") as { detail?: (v: View, metric: string, tau: string) => string | undefined; upright?: (v: View, c: { scope: string; metric: string; tau: string }, fit: typeof wide) => { opt: Option } };
-  expect(card.detail?.(v, "wall_seconds", "0.5")).toMatch(/median.*quartiles.*fastest and slowest/i);
+  const card = CARDS.find((c) => c.id === "t-rank") as { detail?: (v: View, metric: string, tau: string) => string | undefined; upright?: (v: View, c: { scope: string; metric: string; tau: string }, fit: typeof wide) => { opt: Option } };
+  expect(card.detail?.(v, "wall_seconds", "0.5")).toMatch(/median.*quartiles.*highest and lowest/i);
   const built = card.upright!(v, { scope: "all", metric: "wall_seconds", tau: "0.5" }, wide);
   const [series] = built.opt.series as { type: string; data: { cfg: string; value: number }[] }[];
   expect(series.type).toBe("bar");

@@ -108,7 +108,8 @@ API calculates a board again whenever something it covers changes (scores, the g
 definition, members, settings, traces or case keys; see below), stores its document as
 parts and rewrites only the parts that changed. The page reads the parts through Zero
 when the viewer is served there, and the assembled document over REST otherwise. The
-browser calculates nothing and runs nothing in a container. SE Analyze (the agent
+browser runs nothing in a container and calculates no run group's figure but a sector's, for a
+measure the build stores no sector cells of (`foldedAxis`, STA-1506). SE Analyze (the agent
 report) is separate and unchanged.
 
 [ADR-0034](../adrs/adr-0034-analytics-label-sources.md) records the accepted sources
@@ -2190,7 +2191,8 @@ draws from the first view and reads the rest later. `useZeroBoardView` returns a
 `["board"]`, `["tasks"]` and `["stale"]` parts, or every part when a built board has no
 `first_view` (`isStoredWhole`). Measure ranges and the frontier cards' task counts then come
 from `first_view`. The two By task cards, Tools called and the tasks under Where to look need
-more, so each shows its title and one loading line (`LaterLine`). The first such line to come
+more, so each shows its title and one loading line (`LaterLine`). A ranking on a measure with no
+stored sector cells draws its bars and shows the line where its sector chips go (STA-1506). The first such line to come
 within 1,300 px of the screen asks for the later parts (`useZeroLaterParts`); one in
 a closed fold does not ask until the fold opens. They are joined (`withLater`) only when the SHA-256 of
 their part names and digests is the board's `first_view.later` (`laterDigest`). A result
@@ -3308,7 +3310,7 @@ that names runs in `compare` opens the board with no lineup.
 Since 2026-12-11 (STA-795) the board opens on Sector (`sec-mix`), followed by Cost and tokens,
 Time and speed, Outcome and quality, Consistency and reruns, and Behaviour. The six ranking cards
 that previously drew log dot plots, horizontal boxplots or horizontal bars (`c-round`, `c-retried`,
-`c-tenth`, `t-spread`, `b-rank`, `r-fail`) now draw landing-style upright linear-from-0 bars via
+`c-tenth`, `t-spread`, which `t-rank` replaced in STA-1506, `b-rank`, `r-fail`) now draw landing-style upright linear-from-0 bars via
 `Card.upright` and `BarsRow` (`ranked(..., { upright: fit })`, with `BoxplotChart` removed from
 `echart.tsx`), keeping `$0` self-hosted runs on the axis rather than skipping them. Upright bars
 print one chart's counts, fractions, percentages, rewards and times in one form (`uprightFormat` in `chart-primitives.ts`, 2026-12-22, STA-1234: the most
@@ -3322,8 +3324,8 @@ with an exponent (under 0.000001 as printed) keeps that form in both, so it does
 label forms (`chartFmt`, `uprightFormat`), the upright bar option (`uprightBarOption`), and the sector ring
 (`sectorSlices`, `sectorPie`) live together in `web/src/components/analyze-board/chart-primitives.ts` while `board-theme.ts`
 stays in place for `landing/`'s sector colour test; dead legacy chart exports in `observability-charts.tsx` and `observability-label.tsx`
-were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. `t-spread`, titled Median wall time per trial since 2026-12-22 (STA-1224), draws that median as an upright
-bar with Highest/Upper quartile/Lower quartile/Lowest spread lines in the hover tooltip. Per round
+were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. A bar of a measure whose registry aggregate is a median
+gives its Highest/Upper quartile/Lower quartile/Lowest task on hover (`metricRows`). Per round
 still sums each task's mean over counted attempts (`usage.rounds`) with "Tasks summed" on hover,
 and Retries and relaunches per round (`c-retried`, titled Retries per round until STA-1518) still shows only when some run group had one (`retried_tasks > 0`) in a round that covers half of its scored tasks.
 Since 2026-12-22 (STA-1235) it draws only the run groups that had one, a recorded $0 included, and counts the rest under the chart ("9 run groups had no retry or relaunch.").
@@ -3381,7 +3383,7 @@ holds them all, so narrowing the lineup to one run group shows that run group on
 ("One value is a figure" under "Rules that hide").
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
 cards keep following the lineup. With no lineup chosen, the lineup bar says every chart
-shows every run group "except one set to Lineup". Coverage, both By task cards, Tools called,
+shows every run group "except one set to Lineup". Coverage, both By task cards (`t-task`, Time and speed by task, and `b-task`, Behaviour by task), Tools called,
 pass@k and Gap on shared tasks use every group as their lineup under All (`widens`).
 An explicit Lineup with no groups stays empty in Chart and Table. Where All has matching
 values, the card says the lineup is empty and offers Show all in place of the add-group prompt.
@@ -3418,6 +3420,17 @@ The configuration card ranks the stored median of those task means (`configs.val
 lowest first. Hover gives measured task and trial counts. The two cards keep independent
 scope and measure choices. By task keeps a single measured cell selectable; the configuration card
 follows the half rule (STA-1218). Both draw a zero.
+Since 2026-12-23 (STA-1506, [ADR-0089](../adrs/adr-0089-analyze-first-view-parts.md)) Time and speed opens on
+Ranked (`t-rank`), over its timed rows but the two first-token ones, and Behaviour on its own Ranked (`b-rank`);
+both By task cards fold under Show detailed statistics. The two Ranked cards and the first-token card share
+`sectorRanking` in `board-cards.tsx`: `RankedBars` draws each run group's stored figure over the whole board, and on
+a board with sectors the axis buttons and chips of What the benchmark is made of (`useSectorPick`, one piece for
+all four cards) narrow it to a term, drawn by `termScores`. A term's figure comes from the stored cells where the build
+writes them (`KEYS`, the same measures on every axis), else `foldedAxis` works it out from the task values by the
+measure's `config_aggregate`. One stored cell that holds its aggregate, on any axis, makes the measure a stored one: its
+chips never wait for the task values, and an axis where no task has a value of it shows none. A bar's
+hover names the measure with "median" or "mean" (`typicalLabel`), and the card's (i) says it too, as What the
+benchmark is made of does for a median. Ranked took over the card Median wall time per trial (`t-spread`).
 The page's code names no grader criterion or benchmark. Apart from the two first-token
 measures and three native reward dimensions, the measures it names itself (reward, cost, time, pass@k and the like)
 are ones every run records. An every-effort preset groups run groups that agree on
@@ -3484,9 +3497,9 @@ asks for a group otherwise. Values all zero or missing say a log axis needs a va
 card with a group left out for coverage and none to draw says no group has a cost (or waiting time) above zero on at
 least half of its scored tasks. The waiting-time frontier's caption and axis name its x value
 as the stored frontier row's point holds it: the median across the point's tasks of each task's mean wall time.
-Since 2026-12-22 (STA-1220) both frontier scatters are half-width cards, and so is Time to first token by
-configuration, so on a board that draws every Cost and Time card each half card has a neighbour. A half card with
-none spans the row (`alone` in `analyze-board.tsx`), and a wide or lone card keeps that span when it can offer none of its
+Since 2026-12-22 (STA-1220) both frontier scatters are half-width cards. Time to first token by configuration was
+one too until STA-1506 made it wide, as both Ranked cards are. A half card with no neighbour
+spans the row (`alone` in `analyze-board.tsx`), and a wide or lone card keeps that span when it can offer none of its
 measures and draws no chart. Each scatter names every run group it draws in one column right of the
 plot (`frontierScatter` in `board-charts.ts`), highest reward first, with the group's swatch and a line in its colour
 to its dot. ECharts' `moveOverlap: "shiftY"` keeps the names apart, but only when a label's layout also sets x or y.
@@ -3922,8 +3935,17 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
     one model do (`countsBeside`): a run holds `measures` and `analysis` while the `leaderboard` part is
     rebuilt, so two such groups can be in another order. The leaderboard itself prints every total.
   - **Exempt: By task,** which shows one task's own mean, with the measure's other tasks one pick away.
+  - **On a sector** (What the benchmark is made of, both Ranked cards and Time to first token by configuration) a figure is
+    judged against the run group's reward cell on that term (`cellCovers`), worked-out figures as stored ones.
   - The reward, pass, rank and pairwise figures rest on the scored tasks themselves.
   - This applies to every lane, harness and board kind alike.
+- **A ranking gives no chip to a sector with a value missing (STA-1506).** Where the build stores no sector cells of a measure,
+  `foldedAxis` works out a term only when every run group has as many reward values over the term's tasks as its stored reward
+  cell there counts. It works out none of the measure's terms when a run group lacks more of its values than of its reward's,
+  each against the group's stored count, since nothing then names the sector. So a term whose cells `_trim_hidden_sectors`
+  dropped, or whose task values a reader is not sent, has no chip, never a figure over the rest. On RandomBench's board
+  (2026-12-23, read over REST, 16 groups) the same working gave every one of the 2,688 stored cells its own count and value.
+  This applies to every lane, harness and board kind alike.
 - **One value is a figure, not a chart (2026-12-22, STA-1235).** Where a card would draw one bar or one dot (a board or lineup
   of one run group, one run group with a value, one candidate judge), it shows that value in large type with the run group's
   swatch and name and the hover card's other lines, the 95% interval and task counts among them (`Built.figure`,

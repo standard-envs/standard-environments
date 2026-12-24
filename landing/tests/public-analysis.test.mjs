@@ -135,7 +135,7 @@ test("on a phone a slice whose name does not fit keeps its share, and a thin one
   }
 });
 
-test("drawn through the real chart module, a hovered slice keeps its own colour and its share's, only growing, as in the app", /** Fails if a hover recolours a shape or a text, or draws no change at all. */ async () => {
+test("drawn through the real chart module, a hovered slice keeps its own colour and its share's, only growing, as in the app", /** Fails if a hover recolours a shape or a text, leaves its slice as it was, or changes another. */ async () => {
   const { use } = await import("echarts/core");
   const { SVGRenderer } = await import("echarts/renderers");
   use([SVGRenderer]);
@@ -143,10 +143,11 @@ test("drawn through the real chart module, a hovered slice keeps its own colour 
   const { charts } = await capabilityRing(ROW[390]);
   const chart = init(null, null, { renderer: "svg", ssr: true, width: 316, height: 316 });
   chart.setOption({ ...chartOf(charts, "pie").last, animation: false });
-  /** Every fill and every outline drawn, each sorted, as a highlighted slice is drawn last. */
+  const { data } = chartOf(charts, "pie").last.series[0];
+  /** Every fill drawn, sorted, as a highlighted slice is drawn last, and the slices' outlines, in the data's order at rest. */
   const drawn = () => {
     const svg = chart.renderToSVGString();
-    return { fills: (svg.match(/ fill="[^"]*"/g) ?? []).sort(), shapes: (svg.match(/ d="[^"]*"/g) ?? []).sort() };
+    return { fills: (svg.match(/ fill="[^"]*"/g) ?? []).sort(), slices: [...svg.matchAll(/ d="([^"]*)" fill="#/g)].map(([, d]) => d) };
   };
   const still = drawn();
   chart.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: 0 });
@@ -155,7 +156,10 @@ test("drawn through the real chart module, a hovered slice keeps its own colour 
   const lit = drawn();
   chart.dispose();
   assert.deepEqual(lit.fills, still.fills);
-  assert.notDeepEqual(lit.shapes, still.shapes);
+  assert.equal(still.slices.length, data.length);
+  // Review finding (this passes when the highlight drops the slice) does not hold: its fill goes with it, and the fills above are
+  // compared as a list, repeats included. Its outline is never empty: a highlight moves the outer radius, and the inner one stays.
+  assert.deepEqual(still.slices.flatMap((outline, i) => lit.slices.includes(outline) ? [] : [i]), [0]);
 });
 
 test("a ring name is measured at the weight it prints, so no word breaks beside the ring", /** Fails if names are measured lighter than they are drawn. */ async () => {

@@ -9,6 +9,7 @@ import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import { boardRowId, buildModel, distinguish, EFFORTS, fmt, isFullRounds, modelShort, say, whatWhy, type Model } from "./board-model";
+import { RankedBars } from "./board-sectors";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip, Figure, NoValue, OutsideLineup } from "./board-ui";
 import { scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
@@ -167,9 +168,11 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
     {b.note ? <p className="text-xs text-muted">{say(v.m, b.note)}</p> : null}
     {b.listed ? <Listed summary={say(v.m, b.listed.summary)} items={b.listed.items} /> : null}
   </>;
-  /** The card's body, first that applies: its table while shown, its upright bar row, its own chart, then the chart it built. */
+  /** The card's body, first that applies: its table while shown, its bars with their sector chips, its upright bar row, its own
+      chart, then the chart it built. */
   const body = () => {
     if (tabled) return card.table!(v, state, judge, draw);
+    if (card.sectored) return <RankedBars v={v} scope={scope} metric={metric} build={buildUpright} draw={draw} />;
     if (card.upright) return <BarsRow build={buildUpright} draw={draw} />;
     if (card.chart) return card.chart(v, state, judge, draw);
     return built ? draw(built) : null;
@@ -465,7 +468,6 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const read = { data, error: status.error ?? restError,
     isPending: status.isPending || (!shown && !status.error && !restError), isRefetchError: status.isRefetchError || (restAnswering && rest.isRefetchError) };
   const laterError = laterViaRest ? rest.error?.message : undefined;
-  const laterValues = useMemo(() => ({ ask, error: laterError }), [ask, laterError]);
   const theme = useTheme();
   const [hub] = useState<ChartHub>(() => new Set());
   const [tau, setTau] = useState("0.5");
@@ -479,6 +481,7 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const stored = data?.board;
   const earlyModel = useMemo(() => (early ? buildModel(early.board) : null), [early]);
   const m = useMemo(() => (stored && stored !== early?.board ? buildModel(stored) : earlyModel), [stored, early, earlyModel]);
+  const laterValues = useMemo(() => ({ ask, error: laterError, values: m?.hasValues ? m : undefined }), [ask, laterError, m]);
   /** The selection id the page's URL carries for a row key. */
   const rowId = useCallback((key: string) => rowIdOf(earlyModel!.cfg[key]), [earlyModel, rowIdOf]);
   // A restored or shared selection may name more rows than the limit; the first ones count.
