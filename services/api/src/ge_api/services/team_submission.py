@@ -680,20 +680,24 @@ class TeamLaunch:
             service=self.catalogs,
             agents=[seat.cli],
             harness_versions={seat.cli: version} if version else None,
+            # The page sends the id its list shows; `_seat_binding` takes either name.
+            by_id=True,
         )
         listed = served.get(row.id) if row is not None else None
+        picked = [
+            model
+            for model in (listed.models if listed is not None else ())
+            if seat.model in (model.provider_model_id, model.harbor_model_name)
+        ]
         kwargs = launch_option_kwargs(
-            row,
-            agent=seat.cli,
-            agent_options=seat.options,
-            catalog_models=[
-                model
-                for model in (listed.models if listed is not None else ())
-                if model.harbor_model_name in models
-            ],
+            row, agent=seat.cli, agent_options=seat.options, catalog_models=picked
         )
         _refuse_a_tiered_model_without_effort(
-            self.catalogs, served, [seat.cli], models, kwargs
+            self.catalogs,
+            served,
+            [seat.cli],
+            [model.harbor_model_name for model in picked],
+            kwargs,
         )
         return kwargs
 
