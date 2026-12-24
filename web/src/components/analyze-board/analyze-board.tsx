@@ -554,7 +554,10 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   /** Add a run group the drawn lineup lacks, or take out one it has, from the lineup as it stands: a redraw may lag a click. */
   const toggle = (key: string) => {
     const now = keysOf(standing());
-    setLineup(lineup.includes(key) ? now.filter((k) => k !== key) : now.includes(key) ? now : [...now, key]);
+    let next = now;
+    if (lineup.includes(key)) next = now.filter((k) => k !== key);
+    else if (!now.includes(key)) next = [...now, key];
+    setLineup(next);
   };
   // An every-effort preset sweeps effort alone, so its run groups agree on every other field.
   const byFamily = new Map<string, string[]>();
