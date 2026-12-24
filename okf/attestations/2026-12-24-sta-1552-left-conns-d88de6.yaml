@@ -1,0 +1,74 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:27.195392Z"
+  kind: reread
+  status: pass
+  method: "After its last edit, read the two paragraphs on connections lost on our side in Lock pile-ups against the pool settings in ge_api/settings.py (10 plus 5), SQLAlchemy 2.0.52 and 2.0.58's pool/base.py and ext/asyncio/base.py, the new test run on both versions, and a scratch database made to stop answering. The rest of the note was not read."
+  details: "Names the lost pool place and its version, and what a left request waits for since."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:29.337304Z"
+  kind: reread
+  status: pass
+  method: "After its last edit, read the sentence on the rejection regex against ck_doc_proposals_rejected_reason loaded on 2.0.52 (one phantom parameter) and 2.0.58 (none), and a migration of an empty scratch database to head on 2.0.58. The rest of the note was not read."
+  details: "Which SQLAlchemy version sees the phantom token."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:31.049548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the SQLAlchemy pin moved from 2.0.52 to 2.0.58 in the two service manifests and uv.lock, and in-app-docs.md changed one sentence. Searched for sqlalchemy, 2.0.5x, connection pool and phantom: the threat model has one line on a decoder that closes its session before reading, which this does not change; the others have none. The notes were not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:31.049548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the SQLAlchemy pin moved from 2.0.52 to 2.0.58 in the two service manifests and uv.lock, and in-app-docs.md changed one sentence. Searched for sqlalchemy, 2.0.5x, connection pool and phantom: the threat model has one line on a decoder that closes its session before reading, which this does not change; the others have none. The notes were not read."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:31.049548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the SQLAlchemy pin moved from 2.0.52 to 2.0.58 in the two service manifests and uv.lock, and in-app-docs.md changed one sentence. Searched for sqlalchemy, 2.0.5x, connection pool and phantom: the threat model has one line on a decoder that closes its session before reading, which this does not change; the others have none. The notes were not read."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:31.049548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the SQLAlchemy pin moved from 2.0.52 to 2.0.58 in the two service manifests and uv.lock, and in-app-docs.md changed one sentence. Searched for sqlalchemy, 2.0.5x, connection pool and phantom: the threat model has one line on a decoder that closes its session before reading, which this does not change; the others have none. The notes were not read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:31.049548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the SQLAlchemy pin moved from 2.0.52 to 2.0.58 in the two service manifests and uv.lock, and in-app-docs.md changed one sentence. Searched for sqlalchemy, 2.0.5x, connection pool and phantom: the threat model has one line on a decoder that closes its session before reading, which this does not change; the others have none. The notes were not read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:31.049548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the SQLAlchemy pin moved from 2.0.52 to 2.0.58 in the two service manifests and uv.lock, and in-app-docs.md changed one sentence. Searched for sqlalchemy, 2.0.5x, connection pool and phantom: the threat model has one line on a decoder that closes its session before reading, which this does not change; the others have none. The notes were not read."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:31.049548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the SQLAlchemy pin moved from 2.0.52 to 2.0.58 in the two service manifests and uv.lock, and in-app-docs.md changed one sentence. Searched for sqlalchemy, 2.0.5x, connection pool and phantom: the threat model has one line on a decoder that closes its session before reading, which this does not change; the others have none. The notes were not read."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:31.049548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the SQLAlchemy pin moved from 2.0.52 to 2.0.58 in the two service manifests and uv.lock, and in-app-docs.md changed one sentence. Searched for sqlalchemy, 2.0.5x, connection pool and phantom: the threat model has one line on a decoder that closes its session before reading, which this does not change; the others have none. The notes were not read."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:31.049548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the SQLAlchemy pin moved from 2.0.52 to 2.0.58 in the two service manifests and uv.lock, and in-app-docs.md changed one sentence. Searched for sqlalchemy, 2.0.5x, connection pool and phantom: the threat model has one line on a decoder that closes its session before reading, which this does not change; the others have none. The notes were not read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-1552-left-conns"
+  at: "2026-12-24T15:38:31.049548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the SQLAlchemy pin moved from 2.0.52 to 2.0.58 in the two service manifests and uv.lock, and in-app-docs.md changed one sentence. Searched for sqlalchemy, 2.0.5x, connection pool and phantom: the threat model has one line on a decoder that closes its session before reading, which this does not change; the others have none. The notes were not read."
