@@ -1042,6 +1042,13 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                 start_pass(
                     "unsourced listing asks", _ask_unsourced_listings, sessionmaker
                 )
+                for name, callback in control.startup:
+                    start_pass(name, callback)
+            if "finish" in queues:
+                # Both parse a trial's files in threads (a re-read filled a core on
+                # 2026-12-24), so they start where no workflow waits for the GIL.
+                # Review (they starve `job_terminalize`'s 120 s heartbeat) is invalid:
+                # beside two 220 MB parses and a tree walk the loop ran 1.5 s late.
                 for label, refresh in (
                     ("trace metrics refresh", refresh_stale_metrics),
                     (
@@ -1057,8 +1064,6 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                         lane_output_storage=service._lane_output_storage,
                         original_storage=evidence,
                     )
-                for name, callback in control.startup:
-                    start_pass(name, callback)
 
             # Review finding shown invalid (2026-11-27): a sweep that takes a dataset's
             # mark before this pass commits leaves nothing stale. Each moved trial's

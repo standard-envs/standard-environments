@@ -185,11 +185,14 @@ async def test_only_the_rows_still_in_the_queue_are_kept_in_order() -> None:
     assert await sp._still_queued(session, rows) == [rows[0], rows[2]]
 
 
-def _ends(monkeypatch, *, closed=(), going=False, finished=(), ended=()) -> Any:
+def _ends(
+    monkeypatch, *, closed=(), going=False, finished=(), ended=(), runs=None
+) -> Any:
     """Patch the run-end readers `_decide` imports: *closed* and *going* are what the
-    run read finds, *finished* and *ended* what the closed runs hold."""
+    run read finds, *finished* and *ended* what those runs hold, *runs* each job's."""
     ends = SimpleNamespace(
         runs_ended=AsyncMock(return_value=(set(closed), going)),
+        settled_runs=AsyncMock(side_effect=lambda _s, jobs: {runs[j] for j in jobs}),
         run_jobs=AsyncMock(return_value=set(finished)),
         run_families=AsyncMock(return_value=set(ended)),
     )
@@ -327,6 +330,98 @@ async def test_a_family_marks_the_boards_its_rows_and_runs_ask_for(
     assert (plan.marks, plan.marks_family) == (marks, marks_family)
     assert (plan.closed, plan.going) == (closed, going)
     assert plan.removes is removes
+
+
+LAST = uuid4()
+LATER_RUN = uuid4()
+THIRD = ("acme", "third")
+#: The row of a commit that only re-read JOB's trace.
+REREAD = _queued(1, JOB, drain_only=True)
+
+
+@pytest.mark.parametrize(
+    ("rows", "last_run", "closed", "going", "ends", "marks"),
+    [
+        pytest.param([REREAD], RUN, {RUN}, False, set(), {FAMILY}, id="old"),
+        pytest.param([REREAD], RUN, set(), True, set(), {FAMILY}, id="going"),
+        pytest.param(
+            [REREAD, _queued(2, LAST)],
+            RUN,
+            {RUN},
+            False,
+            {RUN},
+            {FAMILY, OTHER},
+            id="beside-the-runs-last-job",
+        ),
+        pytest.param(
+            [_queued(1, LAST, drain_only=True), _queued(2, LAST)],
+            RUN,
+            {RUN},
+            False,
+            {RUN},
+            {FAMILY, OTHER},
+            id="of-the-last-job-itself",
+        ),
+        pytest.param(
+            [REREAD, _queued(2, LAST)],
+            LATER_RUN,
+            {RUN, LATER_RUN},
+            False,
+            {LATER_RUN},
+            {FAMILY, THIRD},
+            id="beside-another-runs-end",
+        ),
+    ],
+)
+async def test_a_trace_reread_ends_no_run(
+    monkeypatch, rows, last_run, closed, going, ends, marks
+) -> None:
+    """A re-read marks its own family's boards; only a job whose own row is queued too
+    ends its run, for every family that run touched."""
+    held = {RUN: OTHER, LATER_RUN: THIRD}
+    readers = _ends(
+        monkeypatch, closed=closed, going=going, runs={JOB: RUN, LAST: last_run}
+    )
+    readers.run_families.side_effect = lambda _s, runs: {held[run] for run in runs}
+
+    _, plan = await _decided(rows, alive=(JOB, LAST), holds=True, planned=closed)
+
+    assert (plan.closed, plan.going) == (ends, going)
+    assert plan.marks == marks
+    assert readers.runs_ended.await_args.args[1] == plan.jobs
+
+
+@pytest.mark.parametrize(
+    ("row", "families", "at_once", "cause"),
+    [
+        pytest.param(REREAD, {FAMILY}, False, "score_data", id="re-read"),
+        pytest.param(
+            _queued(1, JOB), {FAMILY, OTHER}, True, "run_completion", id="run-ended"
+        ),
+    ],
+)
+async def test_only_a_runs_end_asks_past_the_gap(
+    monkeypatch, row, families, at_once, cause
+) -> None:
+    """A re-read of a finished run asks for its own family's boards and lets the ask
+    join others; the run's end asks for every board of the run at once."""
+    ends = _ends(monkeypatch, closed={RUN}, finished={JOB}, runs={JOB: RUN})
+    ends.run_families.side_effect = lambda _s, runs: {OTHER} if runs else set()
+    owner = ("dataset", uuid4())
+    patched = _boards(monkeypatch, [owner])
+    monkeypatch.setattr(sp, "project_changes", AsyncMock(return_value={}))
+    monkeypatch.setattr(sp, "_note_projection", Mock())
+    monkeypatch.setattr(sp, "_dequeue", AsyncMock())
+    session, plan = await _decided([row], alive=(JOB,), holds=True, planned={RUN})
+
+    await sp._project_and_mark(
+        session, *FAMILY, plan, sp._Tally(board=Mock(), line=Mock())
+    )
+
+    patched.mark_family_boards.assert_awaited_once_with(session, families, jobs={JOB})
+    patched.request_rebuilds.assert_called_once_with(
+        session, [owner], run_finished=at_once, causes={owner: {cause}}
+    )
 
 
 async def test_the_run_end_read_is_given_the_jobs_and_the_runs_in_the_plan(

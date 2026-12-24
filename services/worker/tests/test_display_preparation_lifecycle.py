@@ -458,12 +458,20 @@ async def test_shutdown_drains_consumer_before_closing_worker_resources(lifecycl
     ]
 
 
-@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
-async def test_the_control_worker_refreshes_stale_traces_once_at_start(
-    lifecycle, scope, starts
+@pytest.mark.parametrize(
+    ("serves", "starts"),
+    [
+        (["finish"], True),
+        (["control", "finish"], True),
+        (["shared", "control", "imports"], False),
+    ],
+)
+async def test_the_finish_worker_refreshes_stale_traces_once_at_start(
+    lifecycle, serves, starts
 ):
-    """An extractor bump re-reads old traces on the next control-worker start."""
-    lifecycle.settings.serves = [scope]
+    """An extractor bump re-reads old traces on the next start of the worker that runs
+    no workflow, never in production's main worker (its queues are the last case)."""
+    lifecycle.settings.serves = serves
     running = asyncio.create_task(main.run())
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
@@ -483,11 +491,12 @@ async def test_the_control_worker_refreshes_stale_traces_once_at_start(
         await asyncio.gather(running, return_exceptions=True)
 
 
-async def test_the_control_worker_gives_the_record_refresh_the_secret_store(
+async def test_the_finish_worker_gives_the_record_refresh_the_secret_store(
     lifecycle, monkeypatch
 ):
     """The trial records refresh at start is handed the very secret
     store the services hold, so it can mask a run's saved credentials."""
+    lifecycle.settings.serves = ["finish"]
     records_refresh = AsyncMock(return_value={})
     monkeypatch.setattr(
         "ge_api.services.trial_records.refresh_stale_records", records_refresh
@@ -1736,6 +1745,7 @@ async def _serve_until_entered(lifecycle, factory=None, seen=None):
 @pytest.mark.parametrize("registered", [True, False], ids=["registered", "built-in"])
 async def test_startup_pass_failure_stops_worker(lifecycle, registered):
     """An unhandled failure stops serving and reaches the caller after cleanup."""
+    lifecycle.settings.serves = ["control", "finish"]
     failure = RuntimeError("unhandled startup failure")
     if not registered:
         lifecycle.trace_refresh.side_effect = failure
