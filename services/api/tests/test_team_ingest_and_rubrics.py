@@ -21,6 +21,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    JobSeatCredential,
     JobSubmission,
     JobTeamSeat,
     Trial,
@@ -45,7 +46,11 @@ from ge_api.services.evaluation_config import (
     UnrecordedReason,
     evaluate_configuration,
 )
-from ge_api.services.evaluation_config_lineage import team_operator_classes
+from ge_api.services.evaluation_config_lineage import (
+    load_job_team_seat_rows,
+    team_operator_classes,
+    team_seat_config_map,
+)
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import GcpBatchSettings, Settings
@@ -922,6 +927,174 @@ def test_an_imported_config_of_another_shape_names_no_operator(
         **OPERATOR_CLASSES,
     )
     assert team_operator_classes(config, installed) is None
+
+
+def _seat_row(
+    seat_name: str, binding: dict[str, Any] | None = None, **fields: Any
+) -> JobTeamSeat:
+    """One stored seat, with the *binding* its launch froze beside it."""
+    row = {"options": {}, "is_scripted": False, "is_override": False, **fields}
+    grant = JobSeatCredential(seat_name=seat_name, binding=binding)
+    return JobTeamSeat(seat_name=seat_name, grant=grant if binding else None, **row)
+
+
+def _team_setup(*rows: JobTeamSeat) -> tuple[dict[str, Any], str]:
+    """The setup and round digest ingest stores for a team of *rows*."""
+    evaluated = evaluate_configuration(
+        {
+            "agent_info": {"name": TEAM_HARNESS, "version": "0.1.0"},
+            "agent_result": {},
+        },
+        credential_source=CredentialSource.OWNER_KEYS,
+        judge_env={},
+        team_seats=team_seat_config_map(rows),
+    )
+    assert not isinstance(evaluated, UnrecordedReason)
+    return evaluated
+
+
+#: What an owner-paid seat's launch froze before a self-hosted model could run one.
+OWNER_BINDING = {
+    "provider": "openrouter",
+    "kind": None,
+    "route": "byok",
+    "protocol": "openai_responses",
+    "harness": "codex",
+    "version": "9.9.9",
+    "model": "openrouter/inclusionai/ling-3.0-flash",
+    "effort": None,
+}
+
+
+@pytest.mark.parametrize(
+    "rows, digest, lineup",
+    [
+        (
+            [
+                _seat_row(
+                    "lead", cli="claude-code", model="claude-opus-5-5", reasoning="high"
+                ),
+                _seat_row(
+                    "worker",
+                    {**OWNER_BINDING, "provider": "openai", "kind": "api_key"},
+                    cli="codex",
+                    model="gpt-6.3-astra",
+                    harness_version="0.178.0",
+                ),
+            ],
+            "sha256:3280acf525fc4f9d3b104c06b56883fc7a875bc577eccb267f679d7dbbf58a16",
+            "sha256:203e97bdf0750d7114695f3743ff345a65739243f6c48a85d67da0ac4a7a47f3",
+        ),
+        (
+            [
+                _seat_row(
+                    "lead",
+                    OWNER_BINDING,
+                    cli="codex",
+                    model="openrouter/inclusionai/ling-3.0-flash",
+                    gateway="litellm",
+                    harness_version="9.9.9",
+                )
+            ],
+            "sha256:13d37e7a29cb949a474985c45407195f13627d2e1cad82834251ba567359205a",
+            "sha256:a95f6f23ed7243f8cd18db9f607cd128d18689f30f81863c68e78be7bc2f3585",
+        ),
+        (
+            [
+                _seat_row(
+                    "lead",
+                    cli="pi",
+                    model="deepseek/deepseek-flash",
+                    options={"thinking": "low", "max_turns": 9},
+                ),
+                _seat_row("tests", cli="script", is_scripted=True),
+            ],
+            "sha256:7167f1afa1c3a7d6d562d78e83590b7378e53a218059ebc23bfce808c9f64287",
+            "sha256:2e5fa92bd6e7841a00097a66de93792056d4240c4eaffaba361ed5ea4df61d95",
+        ),
+    ],
+    ids=["saved keys", "owner's keys", "options and a script"],
+)
+def test_a_team_without_a_self_hosted_model_keeps_its_digests(
+    rows: list[JobTeamSeat], digest: str, lineup: str
+) -> None:
+    """These digests were printed by the code of `02181d70e`, before a seat could run on
+    a self-hosted model; stored trials are grouped by them."""
+    document, computed = _team_setup(*rows)
+    assert (computed, document["agent_options"]["lineup_digest"]) == (digest, lineup)
+
+
+def _self_hosted_seat(reasoning: str | None = None, **facts: Any) -> JobTeamSeat:
+    """A seat on a self-hosted model, with what `TeamLaunch.admit` freezes of it."""
+    model = "self-hosted/unsloth/Qwen2.5-7B"
+    build = {
+        "entry": "sh-1a2b3c4d-qwen2-5-7b",
+        "quantization": "Q8_0",
+        "context_length": 32768,
+        "sampling": {"temperature": 0.5, "reasoning": "on"},
+        "load_settings": {"cache_type_kv": "q8_0", "llama_extra_args": ["--key s3"]},
+        **facts,
+    }
+    binding = {**OWNER_BINDING, "provider": "self-hosted", "model": model}
+    return _seat_row(
+        "lead",
+        {**binding, "self_hosted": build},
+        cli="codex",
+        model=model,
+        reasoning=reasoning,
+        gateway="litellm",
+    )
+
+
+def test_a_self_hosted_seats_record_states_its_build() -> None:
+    """The seat states what an ordinary run on the model states of itself. The record is
+    public, so an argument list, which can hold a key, is only a fingerprint."""
+    document, _ = _team_setup(_self_hosted_seat())
+    seat = document["agent_options"]["seats"]["lead"]
+    arguments = seat["model_load_settings"].pop("llama_extra_args")
+    assert arguments.startswith("sha256:") and "s3" not in json.dumps(document)
+    assert seat == {
+        "cli": "codex",
+        "model": "self-hosted/unsloth/Qwen2.5-7B",
+        "reasoning": "on",
+        "model_quantization": "Q8_0",
+        "model_parameters": {"temperature": 0.5},
+        "model_load_settings": {"cache_type_kv": "q8_0"},
+    }
+    chosen, _ = _team_setup(_self_hosted_seat(reasoning="off"))
+    assert chosen["agent_options"]["seats"]["lead"]["reasoning"] == "off"
+
+
+@pytest.mark.parametrize(
+    "facts, same_round",
+    [
+        ({"quantization": "Q4_K_M"}, False),
+        ({"sampling": {"temperature": 0.9, "reasoning": "on"}}, False),
+        ({"sampling": {"temperature": 0.5, "reasoning": "off"}}, False),
+        ({"load_settings": {"cache_type_kv": "f16"}}, False),
+        ({"context_length": 8192}, True),
+        ({"entry": "sh-9f8e7d6c-qwen2-5-7b"}, True),
+    ],
+    ids=["quantization", "sampling", "thinking", "load", "window", "another server"],
+)
+def test_two_builds_of_one_self_hosted_model_are_two_rounds(
+    facts: dict[str, Any], same_round: bool
+) -> None:
+    """A seat's build splits a team's rounds where it splits an ordinary run's: the
+    context window and the server it ran on split neither."""
+    _, first = _team_setup(_self_hosted_seat())
+    _, second = _team_setup(_self_hosted_seat(**facts))
+    assert (first == second) is same_round
+
+
+async def test_scoring_reads_each_seat_with_its_binding() -> None:
+    """The seat rows come with their grant in one statement: read later, it raises."""
+    read = AsyncMock(return_value=[])
+    await load_job_team_seat_rows(
+        cast(AsyncSession, SimpleNamespace(scalars=read)), [uuid4()]
+    )
+    [statement] = read.await_args_list[0].args
+    assert "JOIN job_seat_credentials" in str(statement)
 
 
 def test_single_agent_golden_digest_unchanged() -> None:

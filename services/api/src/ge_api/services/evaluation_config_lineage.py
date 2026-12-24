@@ -9,6 +9,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import (
@@ -25,8 +26,8 @@ from ge_cli_core.models.model_shapes import self_hosted_canonical_model
 from ge_core.gcp_batch.manifest import InstalledTeamOperator
 from ge_core.harbor.compaction import compaction_values
 from ge_core.models.credential import CredentialKind, CredentialRole
-from ge_core.models.load_settings import LOAD_SETTINGS
-from ge_core.models.sampling import SAMPLING_FIELDS
+from ge_core.models.load_settings import LOAD_SETTINGS, published_load_settings
+from ge_core.models.sampling import REASONING, SAMPLING_FIELDS
 
 # Proxy agents bind the credential to their gateway route. Judges and direct
 # agents bind it to the job. Use the same evidence on ingestion and backfill.
@@ -229,12 +230,14 @@ def team_operator_classes(
 async def load_job_team_seat_rows(
     session: AsyncSession, job_ids: Collection[UUID]
 ) -> dict[UUID, tuple[JobTeamSeat, ...]]:
-    """Load frozen `JobTeamSeat` rows keyed by job id, ordered by seat name."""
+    """Load frozen `JobTeamSeat` rows, each with its grant, keyed by job id and ordered
+    by seat name."""
     if not job_ids:
         return {}
     rows = await session.scalars(
         sa.select(JobTeamSeat)
         .where(JobTeamSeat.job_id.in_(job_ids))
+        .options(joinedload(JobTeamSeat.grant))
         .order_by(JobTeamSeat.job_id, JobTeamSeat.seat_name)
     )
     grouped: dict[UUID, list[JobTeamSeat]] = {}
@@ -243,18 +246,39 @@ async def load_job_team_seat_rows(
     return {job_id: tuple(items) for job_id, items in grouped.items()}
 
 
+def self_hosted_setup(binding: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The build a seat's *binding* froze of a self-hosted model, under the names an
+    ordinary run's record gives it; empty for any other seat."""
+    facts = (binding or {}).get("self_hosted")
+    if facts is None:
+        return {}
+    # The window is left out: it splits no ordinary round either.
+    sampling = dict(facts["sampling"])
+    setup = {
+        "reasoning": sampling.pop(REASONING, None),
+        "model_quantization": facts["quantization"],
+        "model_parameters": sampling,
+        # A seat's record is public as stored, so an argument list is a fingerprint.
+        "model_load_settings": published_load_settings(facts["load_settings"]),
+    }
+    return {name: value for name, value in setup.items() if value}
+
+
 def team_seat_config_map(
     rows: Sequence[JobTeamSeat],
 ) -> dict[str, dict[str, Any]]:
     """Convert frozen `JobTeamSeat` rows into `evaluate_configuration` seat dicts."""
-    return {
-        row.seat_name: {
+    seats: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        setup = self_hosted_setup(row.grant.binding if row.grant else None)
+        seats[row.seat_name] = {
+            **setup,
             "cli": row.cli,
             "model": row.model,
-            "reasoning": row.reasoning,
+            # As on an ordinary run, a picked effort is said before the model's own.
+            "reasoning": row.reasoning or setup.get("reasoning"),
             "harness_version": row.harness_version,
             "is_scripted": row.is_scripted,
             "options": dict(row.options or {}),
         }
-        for row in rows
-    }
+    return seats

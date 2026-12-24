@@ -98,6 +98,7 @@ from ge_api.services.custom_benchmarks import (
     load_launchable,
 )
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
+from ge_api.services.evaluation_config_lineage import self_hosted_setup
 from ge_api.services.group_trial_outcomes import (
     net_of_reruns,
     regraded_no_answers,
@@ -355,6 +356,8 @@ class ExecutionSnapshot:
     #: empty for every other group, so those fingerprints are unchanged.
     lineups: tuple[str, ...] = ()
     seat_providers: tuple[tuple[tuple[str, str], ...], ...] = ()
+    #: Each lineup's self-hosted seats and the build each froze; empty with none.
+    seat_builds: tuple[dict[str, dict[str, Any]], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -599,6 +602,11 @@ def _group_comparison_fingerprint(
                     **(
                         {"model_build": dict(snapshot.model_build)}
                         if snapshot.model_build
+                        else {}
+                    ),
+                    **(
+                        {"seat_builds": list(snapshot.seat_builds)}
+                        if any(snapshot.seat_builds)
                         else {}
                     ),
                     # Nor are runs that injected other prompts.
@@ -1269,6 +1277,14 @@ async def _team_snapshot(
                 )
                 for seat in target.seats
             )
+            for target in targets
+        ),
+        seat_builds=tuple(
+            {
+                seat.seat_name: build
+                for seat in target.seats
+                if (build := self_hosted_setup(seat.binding))
+            }
             for target in targets
         ),
     )
