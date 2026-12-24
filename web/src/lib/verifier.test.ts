@@ -534,6 +534,28 @@ describe("identifyCriteria", () => {
     expect(verdict.dimensions[0]).toMatchObject({ score: 0.5, passedCount: 2, totalWeight: 3 });
   });
 
+  const judged = (kind: string, agent: string, model: string) =>
+    ({ score: 1, kind, judge: { agent, model }, criteria: [{ name: `${agent}-${model}`, value: 1, weight: 1 }] });
+  const groupOf = (...leaves: object[]) =>
+    ({ reward: { kind: "group", score: 1, components: leaves.map((detail) => ({ detail })) } }) as unknown as RewardDetails;
+  const provenance = (report: RewardDetails) => {
+    const { kind, judgeAgent, judgeModel } = deriveVerdict(null, identifyCriteria(report, "codex", null)).dimensions[0];
+    return { kind, judgeAgent, judgeModel };
+  };
+
+  it.each([
+    ["agents", judged("llm", "codex", "m"), judged("llm", "claude-code", "m"), { kind: "llm", judgeAgent: null, judgeModel: null }],
+    ["models", judged("llm", "codex", "m"), judged("llm", "codex", "n"), { kind: "llm", judgeAgent: null, judgeModel: null }],
+    ["kinds", judged("llm", "codex", "m"), judged("agent", "codex", "m"), { kind: null, judgeAgent: "codex", judgeModel: "m" }],
+  ])("names nothing for a group whose leaves have different judge %s", (_, first, second, expected) => {
+    expect(provenance(groupOf(first, second))).toEqual(expected);
+  });
+
+  it("keeps the kind and judge every checked leaf of a group has", () => {
+    const report = groupOf(judged("llm", "codex", "m"), { score: 0 }, judged("llm", "codex", "m"));
+    expect(provenance(report)).toEqual({ kind: "llm", judgeAgent: "codex", judgeModel: "m" });
+  });
+
   it.each([["codex", ["a"]], ["team-harness", ["a", "a#2"]]])("merges a %s report with its stored rows without doubling a check", (agent, ids) => {
     const check = { name: "a", value: 1, weight: 1 };
     const report = { reward: { score: 1, criteria: [check, check] } } as unknown as RewardDetails;

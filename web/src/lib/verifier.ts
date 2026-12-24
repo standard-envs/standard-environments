@@ -220,11 +220,18 @@ function identifyLeaves(leaves: readonly unknown[], keepRepeatedNames: boolean):
   });
 }
 
-/** A group as one detail, as ingest's rows rebuild it: the group's score, its checks' kind and judge. */
+/** A group as one detail: its own score, its checks, and a kind or judge only where every checked leaf has the same. */
 function groupDetail(group: Record<string, unknown>, leaves: readonly unknown[]): unknown {
-  const judged = leaves.filter((leaf) => criteriaOf(leaf));
-  const first = judged[0] as RewardDimension | undefined;
-  return { ...group, kind: first?.kind, judge: first?.judge, criteria: judged.flatMap((leaf) => criteriaOf(leaf) ?? []) };
+  const judged = leaves.filter((leaf) => criteriaOf(leaf)) as RewardDimension[];
+  const first = judged[0];
+  const oneKind = judged.every((leaf) => leaf.kind === first?.kind);
+  const oneJudge = judged.every(({ judge }) => judge?.agent === first?.judge?.agent && judge?.model === first?.judge?.model);
+  return {
+    ...group,
+    kind: oneKind ? first?.kind : undefined,
+    judge: oneJudge ? first?.judge : undefined,
+    criteria: judged.flatMap((leaf) => criteriaOf(leaf) ?? []),
+  };
 }
 
 /** Name the id-less criteria of a report's dimensions that have no stored rows, so they can be read.
