@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0092: The app admits refinement jobs and gives each one its GitHub token and model access"
-description: "The refinement service asks the app before each job. The app checks the workflow, the balance and GitHub, fixes the commit, and gives a running job short-lived tokens for that one repository and for the steps of the one run it reads, the team database saved for that run, and one model key or sign-in for each role."
+description: "The refinement service asks the app before each job. The app checks the workflow, the balance and GitHub, fixes the commit, and gives a running job short-lived tokens for that one repository and for the steps of the one run it reads, the team database saved for its lane or workflow, and one model key or sign-in for each role."
 resource: "services/api/src/ge_api/services/refinement_jobs.py"
 tags:
   - adr
@@ -109,7 +109,7 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs/{id}/github-token`: read or write token | yes | its own |
    | `POST /jobs/{id}/finish`: end a job | yes | its own |
    | `POST /jobs/{id}/run`: the run it reads, and a token for that run's steps | no | its own |
-   | `POST /jobs/{id}/database`: the team database saved for that run | no | its own |
+   | `POST /jobs/{id}/database`: the team database saved for its lane or workflow | no | its own |
    | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
    | `POST /jobs/{id}/roles/{role}/sign-in`: send a renewed sign-in back | no | its own |
    | `POST /workflows/{id}/github-token`: read token that lists pull requests, no job | yes | no |
@@ -345,15 +345,15 @@ another: every job's machine runs as the same Google account.
 
 17. **A job opens the team database itself.** A workflow's owner may save one Postgres
     connection for the workflow, and another for any of its lanes. A job asks for it and gets
-    the one for the run it was admitted for: the run's own lane decides, and the workflow's
-    connection serves every lane without one. The round's lane says which settings apply
-    and has no part in this, because the rows belong to the run. A job names neither a run
-    nor a workflow, so it cannot ask for another's.
+    its lane's, or the workflow's when that lane has none. For a job admitted with a run, the
+    run's own lane decides: the round's says which settings apply, and the rows belong to the
+    run. A job without a run, such as a build's or an eval's, goes by its round's lane, and
+    gets the workflow's connection when the round has no lane either. A job names no run, lane
+    or workflow when it asks, so it cannot ask for another's.
 
     `no_database` is a plain answer and not an error: the round goes on without a database.
     The service is told nothing about it, at admission or later. A flag there would be a
     second copy of what the job is told anyway, and could be out of date when the job asks.
-    `no_run` is another answer, for a job that was admitted without a run.
 
     The answer holds the password and, for a machine on the owner's Tailscale network, the
     saved auth key ([ADR-0040](adr-0040-cli-api-proxy.md)). The app holds no database

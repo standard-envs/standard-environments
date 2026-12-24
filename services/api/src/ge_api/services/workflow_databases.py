@@ -1,5 +1,5 @@
 """The team database a workflow's owner saves, tried once before it is kept, and handed
-to the job that reads one of the workflow's runs (ADR-0092)."""
+to the workflow's running jobs that ask for it (ADR-0092)."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from ge_api.db.tables import TraceRun, WorkflowDatabase
 from ge_api.services.credentials import lock_secret_registry
 from ge_api.services.gateway_cleanup import discard_secret
 from ge_api.services.live_changes import notify_trace_folder
-from ge_api.services.refinement_jobs import admitted_run
+from ge_api.services.refinement_jobs import working_job
 from ge_api.services.refinement_roles import RefinementRefused, Text
 from ge_api.services.tailnets import (
     TailnetUnreached,
@@ -341,29 +341,28 @@ class _Kept:
 async def job_database(
     session: AsyncSession, store: SecretStore, job_id: UUID, key: str | None
 ) -> JobDatabase:
-    """The connection for the run the job was admitted for: its lane's own, else its
-    workflow's, while the job runs and its workflow is there."""
+    """The connection of the job's lane, else its workflow's, while the job runs and its
+    workflow is there. The lane is its run's, or its round's when it has no run."""
 
     async def look() -> _Kept:
         """The connection as stored now, or raise why the job gets none."""
-        owner_id, run_id = await admitted_run(session, job_id, key)
+        known = await working_job(session, job_id, key)
+        run_id = known.job.trace_run_id
+        lane = known.round.lane if run_id is None else TraceRun.lane
+        found = sa.select(WorkflowDatabase).where(
+            WorkflowDatabase.workflow_id == known.round.workflow_id,
+            sa.or_(WorkflowDatabase.lane == lane, WorkflowDatabase.lane == ""),
+        )
+        if run_id is not None:
+            found = found.join(TraceRun, TraceRun.run_id == run_id)
         saved = await session.scalar(
-            sa.select(WorkflowDatabase)
-            .join(TraceRun, TraceRun.workflow_id == WorkflowDatabase.workflow_id)
-            .where(
-                TraceRun.run_id == run_id,
-                sa.or_(
-                    WorkflowDatabase.lane == TraceRun.lane, WorkflowDatabase.lane == ""
-                ),
-            )
-            .order_by(WorkflowDatabase.lane.desc())
-            .limit(1)
+            found.order_by(WorkflowDatabase.lane.desc()).limit(1)
         )
         if saved is None:
             raise RefinementRefused("no_database", "this workflow has no database")
         network = None
         if saved.tailnet_id is not None:
-            network = await tailnet_ref(session, owner_id, saved.tailnet_id)
+            network = await tailnet_ref(session, known.round.user_id, saved.tailnet_id)
             if network is None:
                 raise _changed()
         return _Kept(

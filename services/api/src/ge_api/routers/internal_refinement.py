@@ -218,7 +218,7 @@ async def database(
     services: CoreServices,
     response: Response,
 ) -> JobDatabase:
-    """The team database saved for the run a running job was admitted for."""
+    """The team database saved for a running job's lane, or else for its workflow."""
     response.headers["Cache-Control"] = "no-store"
     try:
         return await job_database(session, services.secrets, job_id, key)

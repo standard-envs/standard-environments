@@ -278,3 +278,17 @@
   status: pass
   method: "Read the TM-40 row's sentence on what is sent out after the edit, against job_database in services/workflow_databases.py and Tailscale's page on auth keys. The rest of the note was not read again after the move onto main."
   details: "STA-1431: a Tailscale key sent out works until it is revoked or expires, not until it is changed in Settings."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1431-connection"
+  at: "2026-12-24T05:08:48.611026Z"
+  kind: reread
+  status: pass
+  method: "Read the first two paragraphs of decision 17, the route table and the description after their last edit, against job_database in services/workflow_databases.py and working_job in services/refinement_jobs.py. The rest of the note was not read again."
+  details: "STA-1431: a job without a run gets its round's lane's connection, or the workflow's; the database route no longer answers no_run."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1431-connection"
+  at: "2026-12-24T05:08:57.748764Z"
+  kind: reread
+  status: pass
+  method: "Read the database route's sentence, TM-40's sentence on who gets the password, and the section on a workflow's team database after the last edit, against job_database in services/workflow_databases.py and working_job in services/refinement_jobs.py. The rest of the note was not read again."
+  details: "STA-1431: a job without a run gets the connection too, by its round's lane or its workflow."

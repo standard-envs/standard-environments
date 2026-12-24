@@ -451,12 +451,17 @@ async def test_a_private_database_comes_with_its_key(world):
     assert (await world.ask()).json()["tailscale_key"] == NETWORK_KEY
 
 
-async def test_a_job_without_a_run_is_told_so_and_not_that_there_is_no_database(world):
-    """The two answers mean different things to the round."""
-    await world.keep()
-    await world.admit(run=None)
+@pytest.mark.parametrize(("lane", "used"), [(LANE, LANE), ("quiet", ""), ("", "")])
+async def test_a_job_without_a_run_gets_what_its_rounds_lane_uses(world, lane, used):
+    """A build reads no run, and a round of the whole workflow has no lane either."""
+    for saved in ("", LANE):
+        await world.keep(lane=saved, database=f"of-{saved}")
+    await world.admit(run=None, lane=lane)
 
-    assert _code(await world.ask()) == (409, "no_run")
+    answer = await world.ask()
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["database"] == f"of-{used}"
 
 
 async def test_only_the_running_job_itself_gets_the_password(world):

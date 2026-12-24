@@ -822,11 +822,9 @@ async def finish_job(session: AsyncSession, job_id: UUID, key: str | None) -> No
     await end_refinement_routes(session, PluginRunGatewayRoute.run_id == job_id)
 
 
-async def admitted_run(
-    session: AsyncSession, job_id: UUID, key: str | None
-) -> tuple[str, UUID]:
-    """Whose the job *job_id* is and the run it was admitted for, while the job runs,
-    the owner's account is active and the workflow is there."""
+async def working_job(session: AsyncSession, job_id: UUID, key: str | None) -> KnownJob:
+    """The admitted job *job_id*, while it runs, its owner's account is active and its
+    workflow is there."""
     known = await job_for(session, job_id, key)
     check_running(known.job)
     await check_owner(session, known)
@@ -834,9 +832,7 @@ async def admitted_run(
     # in the workflow it requires, and a run is deleted only with its workflow.
     if known.round.workflow_id is None:
         raise _workflow_deleted()
-    if known.job.trace_run_id is None:
-        raise RefinementRefused("no_run", "this job was admitted without a run")
-    return known.round.user_id, known.job.trace_run_id
+    return known
 
 
 def _workflow_deleted() -> RefinementRefused:
@@ -852,7 +848,9 @@ async def job_run(
 
     async def look() -> StoredRun:
         """The run as stored now, or raise why the job may not read it."""
-        _, run_id = await admitted_run(session, job_id, key)
+        run_id = (await working_job(session, job_id, key)).job.trace_run_id
+        if run_id is None:
+            raise RefinementRefused("no_run", "this job was admitted without a run")
         run = await stored_run(session, run_id)
         # A run is deleted only with its workflow.
         if run is None:

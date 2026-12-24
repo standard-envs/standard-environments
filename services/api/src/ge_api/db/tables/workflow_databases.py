@@ -42,7 +42,7 @@ class WorkflowDatabase(Base):
         sa.ForeignKey("trace_folders.folder_id", ondelete="CASCADE"),
         primary_key=True,
     )
-    #: The lane whose runs use it; empty for every lane without one of its own.
+    #: The lane it is for; empty for every lane without one of its own.
     lane: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     #: The owner's Tailscale key that reaches it; null for a public address.
     tailnet_id: Mapped[UUID | None] = mapped_column(
