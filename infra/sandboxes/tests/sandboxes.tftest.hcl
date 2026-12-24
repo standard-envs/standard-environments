@@ -177,10 +177,12 @@ run "the_launcher_writes_only_to_its_own_names" {
       "compute.instances.create",
       "compute.instances.delete",
       "compute.instances.getGuestAttributes",
+      "compute.instances.resume",
       "compute.instances.setLabels",
       "compute.instances.setMetadata",
       "compute.instances.setTags",
       "compute.instances.stop",
+      "compute.instances.suspend",
     ])
     error_message = "The write role has exactly these rights, and never compute.instances.setServiceAccount."
   }

@@ -41,7 +41,7 @@ locals {
       ]
     }
     # Review (pre-push): no start right is missing, because a builder VM is stopped to save its
-    # disk as an image (STA-1155) and STA-1186 adds suspend and resume. Open: whether a disk set
+    # disk as an image (STA-1155) and STA-1186 added suspend and resume. Open: whether a disk set
     # to go with its VM needs compute.disks.delete. Google's pages do not say, and STA-1159's
     # proof decides.
     write = {
@@ -57,10 +57,12 @@ locals {
         "compute.instances.create",
         "compute.instances.delete",
         "compute.instances.getGuestAttributes",
+        "compute.instances.resume",
         "compute.instances.setLabels",
         "compute.instances.setMetadata",
         "compute.instances.setTags",
         "compute.instances.stop",
+        "compute.instances.suspend",
       ]
     }
     network = {
