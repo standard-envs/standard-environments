@@ -314,6 +314,17 @@ describe("a void trial", () => {
     expect(screen.getByText(/Excluded from metrics/)).toBeInTheDocument();
   });
 
+  it.each([undefined, "no_answer"] as const)("calls a failed attempt that names no exception void (%s)", (scoreReason) => {
+    const attemptFailure = { phase: "agent", code: "agent_environment_error", message: null, retryable: true } as const;
+    const failureReason = "step solve: AgentTimeoutError";
+    const { container } = renderPanel(
+      { ...TIMED_OUT, exceptionType: null, attemptFailure, scoreReason, failureReason }, NO_GATE);
+    expect(screen.getByText("No score")).toBeInTheDocument();
+    expect(screen.getByLabelText("trial reward")).toHaveTextContent("—");
+    expect(container).toHaveTextContent("void — agent_environment_error");
+    expect(screen.getByText(failureReason)).toBeInTheDocument();
+  });
+
   it("shows the same run as scored once its grade is counted", () => {
     const { container } = renderPanel(
       { ...TIMED_OUT, reward: { reward: 0.84, pongs: 0.8, startup: 1 }, failureReason: null }, NO_GATE);

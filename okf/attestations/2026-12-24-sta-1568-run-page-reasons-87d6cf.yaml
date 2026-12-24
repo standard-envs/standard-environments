@@ -46,3 +46,10 @@
   status: pass
   method: "Read the three changed sentences (names only where no stored rows under a recorded score, such a dimension read as written, groups keep their own score) against verifier.ts identifyCriteria, groupDetail, identifyLeaves, rewardDetailsFromCriteria, normalizedDimension, mergeRewardDetails and trial-stream.ts fetchTrialVerifier. The rest of this note was not re-read."
   details: "STA-1568 review: a dimension with stored rows reads its report as written; ids are given only to report-only dimensions."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T23:05:21.190649Z"
+  kind: reread
+  status: pass
+  method: "Read the void-trial sentence against the voided and label lines of verifier-panel/module.tsx and the failureReason line of trial-stream.ts, and the grouped-report sentence against verifier.ts groupDetail. The rest of this note was not re-read."
+  details: "STA-1568 review: a failed attempt with no score is void even where the trial names no exception; a group names a kind or judge only where its checks share one."
