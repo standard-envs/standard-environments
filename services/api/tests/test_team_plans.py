@@ -15,6 +15,7 @@ from test_team_run_groups import (
     saved,
 )
 
+from ge_api.deps import get_current_user, get_harness_registry
 from ge_api.routers import team_plans
 from ge_api.services import credentials, task_tree, team_submission
 from ge_api.services import jobs as jobs_service
@@ -65,7 +66,6 @@ async def plan_tasks_without_prices(body, principal, session, storage):
             session,
             storage,
             services,
-            Mock(spec_set=[]),
             Mock(spec_set=[]),
             Mock(spec_set=[]),
         )
@@ -660,7 +660,6 @@ async def test_preview_prices_only_identified_gateway_models(
         session,
         bundle_storage,
         services,
-        Mock(spec_set=[]),
         Mock(spec_set=[]),
         Mock(spec_set=[]),
     )
@@ -2005,3 +2004,11 @@ async def test_preview_keeps_its_page_when_one_seats_key_cannot_be_read(
     # A session rollback would expire the saved keys that later seats read.
     session.rollback.assert_not_awaited()
     assert session.begin_nested.call_count == 2
+
+
+def test_a_preview_request_loads_no_harness_registry():
+    """Nothing the preview calls routes a seat, so a request reads no registry row."""
+    [route] = [r for r in team_plans.router.routes if r.path == "/tasks/team-plans"]
+    resolved = [dependency.call for dependency in route.dependant.dependencies]
+    assert get_current_user in resolved
+    assert get_harness_registry not in resolved

@@ -22,7 +22,6 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
-    HarnessRegistry,
     ModelCatalogs,
     Storage,
 )
@@ -100,6 +99,7 @@ from ge_core.gcp_batch.shape import (
     declared_task,
     with_compose,
 )
+from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -671,6 +671,8 @@ async def name_seat_keys(
             [target], _ = await asyncio.to_thread(plan_lineups, raw, launch, {})
         except ValueError:
             # The launch refuses such a task whole, not one of its seats.
+            # Review finding shown invalid: seat choices make exactly one lineup
+            # (`LineupPlan`, no grid), so no task with several lineups ends here.
             continue
         for seat in target.seats:
             # A script runs no model, and a named key is already on the page.
@@ -706,7 +708,6 @@ async def plan_tasks(
     services: CoreServices,
     catalogs: ModelCatalogs,
     settings: ApiConfig,
-    registry: HarnessRegistry,
 ) -> TeamPreview:
     """Authorize the selection before reading verified task files in batches."""
     output: dict[UUID, PlannedTask | None] = {}
@@ -724,7 +725,8 @@ async def plan_tasks(
             services,
             settings,
             catalogs,
-            registry,
+            # Only a gateway route reads it, and no seat here gets one.
+            HarnessRegistryView.unavailable("the team preview routes no seat"),
             ModelAdmission(),
         )
         try:
@@ -808,6 +810,8 @@ async def plan_tasks(
                         return await finish(len(output))
                     output[task_id] = task
                     if task:
+                        # Review finding shown invalid: the page ends once its files
+                        # pass `MAX_FILE_BYTES`, so `sources` holds no more than that.
                         sources[task_id] = raw
                         trials += int(task.trials)
     except TaskTreeNotFound as exc:
