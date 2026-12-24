@@ -225,8 +225,8 @@ def catalogs_on_session(
     sessions: async_sessionmaker[AsyncSession],
     session: AsyncSession,
 ) -> ModelCatalogService:
-    """*catalogs* for work on *session*: a stored list is read on the connection it
-    holds, so no read holds one while it waits for another (STA-1547)."""
+    """*catalogs* with stored lists read on the connection *session* holds, never on a
+    second one (STA-1547); await a list, never start it beside a statement of yours."""
 
     @asynccontextmanager
     async def connected() -> AsyncIterator[AsyncSession]:

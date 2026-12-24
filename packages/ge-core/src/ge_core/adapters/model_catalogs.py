@@ -353,6 +353,8 @@ class ModelCatalogService:
         view = copy.copy(self)
         view._sources = dict(self._sources)
         for provider_id in self.stored_provider_ids():
+            # Review finding (a stored list without `reading_public` raises) stands: if
+            # it were skipped, it would take a second connection and nobody would know.
             source = cast(_StoredListSource, self._sources[provider_id])
             view._sources[provider_id] = source.reading_public(
                 stored(self._providers[provider_id])

@@ -689,10 +689,9 @@ answer that launches, bind it to that one. Reads started side by side on one ses
 saved key's list among them, take turns on that session's lock (`session_turn`). A request
 that holds no connection when it asks, because it committed or closed first, reads the row
 on a short session and gives that connection back before any provider call. So reading a
-list never holds one pooled connection while it waits for another (STA-1547: on a test
-stand, 15 rosters opened at once held all 15 connections of a process, each waiting for one
-more until the 30-second pool timeout). The worker's service and the cost estimate's price
-lookup keep a short session per read. A launch
+list never holds one pooled connection while it waits for another (STA-1547). A read that
+fails in the database fails its request's transaction with it. The worker's service and the
+cost estimate's price lookup keep a short session per read. A launch
 reads a `catalog_public` provider's row only while it is less than `PRICE_MAX_AGE`
 (24 hours) old (`admission_snapshot`), and checks a direct provider live, as before,
 whatever its row holds (`_public_stored_ids` in `jobs.py`). The native-key model check
