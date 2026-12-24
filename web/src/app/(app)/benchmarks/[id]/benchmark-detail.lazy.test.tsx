@@ -21,6 +21,7 @@ vi.mock("@/components/task-qa", () => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 // Break: Analyze's code imported with the page or asked before the rows are drawn, or Task QA's asked by a page without that tab.
+// Review note: the whole page on purpose, as only it shows no tab code is asked before the rows; 0.1 s.
 it("asks for Analyze's code alone, in idle time once the rows are drawn, then opens it at once", async () => {
   const idle: (() => void)[] = [];
   vi.stubGlobal("requestIdleCallback", (then: () => void) => idle.push(then));

@@ -12,6 +12,7 @@ function TabLoading() {
   return <p role="status" className="p-4 font-mono text-[11.5px] text-faint">loading…</p>;
 }
 
+// Review note: no in-app guide sentence; the line says what happened and what to do (STA-1571 ruling).
 /** A tab whose code did not arrive, after a release or a dropped network: a reload gets it. */
 function TabNotLoaded() {
   return (
@@ -22,6 +23,8 @@ function TabNotLoaded() {
   );
 }
 
+// Review note: Turbopack's loader turns every failed script or stylesheet into a ChunkLoadError,
+// so any other error here comes from the tab's own code and has to stay an error.
 /** Answer a failed code download with the Reload line; any other error stays an error. */
 function notLoaded(error: Error) {
   if (error.name !== "ChunkLoadError") throw error;
@@ -60,6 +63,8 @@ const ON_USE: Partial<Record<BenchmarkView, () => void>> = { analyze: analyze.as
  *  so that a release cannot take a tab from a page left open. */
 export function useTabCode(view: BenchmarkView, views: readonly BenchmarkView[]) {
   useEffect(/** A linked view's code is wanted now. */ () => ON_USE[view]?.(), [view]);
+  // Review note: every tab is asked, Task QA also for viewers without it: main sends them that code
+  // before the rows, here it follows them. No cancel on unmount: the ask only keeps code.
   useEffect(/** The rest once, behind the drawn content. */ () => afterContent(() => {
     /** Ask for each of this page's tabs that loads on use. */
     const ask = () => views.forEach((tab) => ON_USE[tab]?.());

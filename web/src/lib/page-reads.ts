@@ -65,6 +65,7 @@ export function markFirstRows(): void {
   if (nav) nav.firstRowsAt ??= performance.now();
 }
 
+// Review note: the one listener, useTabCode's, only schedules a callback, so none can throw at the mark.
 const afterMark = new Set<() => void>();
 
 /** Run *then* once this page view's content is on screen, at once when it already is; returns the undo. */
