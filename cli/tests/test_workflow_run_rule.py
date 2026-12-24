@@ -58,11 +58,12 @@ def _payload(cli: str, tmp_path: Path, *, subagent: bool = False) -> dict[str, A
             data["agent_id"] = "child-1"
         return data
     if cli == "codex":
+        owner = "child-1" if subagent else "lead-1"
         transcript = (
             tmp_path
             / ".codex"
             / "sessions"
-            / "rollout-2026-12-22T00-00-00-lead-1.jsonl"
+            / f"rollout-2026-12-22T00-00-00-{owner}.jsonl"
         )
         data = {
             "hook_event_name": "SessionStart",
