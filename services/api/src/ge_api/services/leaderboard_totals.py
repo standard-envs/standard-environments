@@ -875,6 +875,9 @@ async def _storable(session: AsyncSession, owners: Collection[Owner]) -> list[Ow
     Any other keeps no row, so each start would read it whole again."""
     totals = LeaderboardTaskTotals
     found: set[tuple[str, UUID]] = set()
+    # Review finding (local review, the check asks less than the full read) stands as
+    # decided: an owner whose every attempt that read drops for a rarer reason is picked
+    # at each start, as before, and the log's `owners` count then exceeds `stored`.
     for board in BOARD_OWNERS:
         ids = sorted(owner_id for kind, owner_id, _ in owners if kind == board.kind)
         if not ids:

@@ -109,7 +109,9 @@ logger = logging.getLogger(__name__)
 #: `drain`'s timing line, which production reads in every process.
 _drain_line = info_line(f"{__name__}.drain")
 
-#: The retry keys and names of the start pass's two halves (`project_queued`).
+#: The name of `project_queued`'s whole pass, and the retry keys and names of its two
+#: halves.
+START_PASS = "score worker start pass"
 REPAIR_STORED = "repair of stored boards and totals"
 PROJECT_QUEUED = "score projection of queued changes"
 #: Immediate retries of a projection that hit a lock timeout, deadlock or

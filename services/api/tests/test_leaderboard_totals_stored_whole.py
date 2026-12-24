@@ -295,6 +295,20 @@ KEPT = [
 ]
 
 
+def _asks_only(sql: str, conditions: list[str]) -> None:
+    """Check that *sql*'s own WHERE, outside any bracket, is *conditions* joined by AND,
+    in any order."""
+    where = next(
+        sql[mark.end() :]
+        for mark in re.finditer(" WHERE ", sql)
+        if sql.count("(", 0, mark.start()) == sql.count(")", 0, mark.start())
+    )
+    for condition in conditions:
+        assert condition in where, condition
+        where = where.replace(condition, "", 1)
+    assert where.split() == ["AND"] * (len(conditions) - 1)
+
+
 def test_an_attempt_the_backfill_looks_for_is_one_the_full_read_counts():
     """Each kind's check asks only what the owner's full read asks as well, so it never
     leaves an owner that read would store; a published benchmark's runs are shared."""
@@ -311,25 +325,31 @@ def test_an_attempt_the_backfill_looks_for_is_one_the_full_read_counts():
     live = _alone(CustomBenchmark, public_benchmark())
     asked = {
         "dataset": [
-            *KEPT,
             f"({public})",
+            *KEPT,
             f"canonical_dataset_tasks.dataset_id = ANY (ARRAY['{owner_id}'])",
         ],
-        "benchmark": [*KEPT, f"(NOT ({live}) OR {shared})"],
+        "benchmark": [f"(NOT ({live}) OR {shared})", *KEPT],
     }
     counted = {"dataset": [*KEPT, public], "benchmark": [*KEPT, live, shared]}
     for kind, scope in scopes.items():
         check = _line(attempted[kind]([owner_id]))
-        assert check.endswith(" WHERE " + " AND ".join(asked[kind])), kind
+        _asks_only(check, asked[kind])
         full = _line(_scoped_stored_trials(scope, Trial.trial_id))
         for condition in counted[kind]:
             assert condition in full, condition
+    # A run's attempt is found by the job its lineage began in, as a retry or a regrade
+    # keeps it, and is purged with the job that made it.
+    for join in (
+        "trial_outcomes.root_agent_job_id = group_job_membership.job_id",
+        "job_submissions.job_id = trial_outcomes.job_id",
+    ):
+        assert f" ON {join} " in check, join
 
 
 def test_a_page_not_built_is_woken_for_the_attempts_it_counts():
     """A contributor's or configuration's change finds the datasets with no built rounds
     by the same attempts as the backfill's check, and by nothing else."""
-    woken = _line(unbuilt_boards_showing(["u1"], ["c1"])).split(" WHERE ", 1)[1]
     conditions = [
         f"({_alone(Trial, public_task_trial_clause())})",
         *KEPT,
@@ -339,10 +359,7 @@ def test_a_page_not_built_is_woken_for_the_attempts_it_counts():
         " WHERE stored_dataset_rounds.dataset_id = canonical_dataset_tasks.dataset_id"
         " AND stored_dataset_rounds.stored_at IS NOT NULL))",
     ]
-    for condition in conditions:
-        assert condition in woken, condition
-        woken = woken.replace(condition, "", 1)
-    assert woken.split() == ["AND"] * (len(conditions) - 1)
+    _asks_only(_line(unbuilt_boards_showing(["u1"], ["c1"])), conditions)
 
 
 def _sql(statement) -> str:

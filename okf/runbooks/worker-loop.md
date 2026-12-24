@@ -2021,7 +2021,8 @@ then queues the families its checks find stale and projects the queue, which can
 start that a release stops there has done its repairs. A half
 that fails logs `<half> failed type=…`, retries alone (`retry_beside`) and does not stop the
 other, so the repairs' retry can run beside the queue, as the repairs do beside the score
-drain. A repair that reads a family still waiting in the queue stores the figures a live read
+drain. When the worker stops it logs the failure once more as the whole pass's, `score worker
+start pass failed type=…`, whichever half it was. A repair that reads a family still waiting in the queue stores the figures a live read
 gives at that moment; the family's own projection then rewrites its totals and marks its
 boards and datasets again.
 Three of its queue steps (`queue_stale_sentinels`, `queue_unstarted_receipts`,

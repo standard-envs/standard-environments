@@ -82,3 +82,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because leaderboard_groups.py gained attempted_benchmarks. Searched for backfill_task_totals, backfill_reader_totals, start pass, start-up pass, startup pass, BOARD_OWNERS, BoardOwner, store_owner_totals, _store_gap, stored_owners, unbuilt_boards_showing, private_group_scope and attempted_: 5 lines matched; the passages on private_group_scope and on a live published benchmark's shared scope were read, and private_group_scope is unchanged. The rest of the note was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T21:10:15.360232Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass passage (from 'Every queue row' to 'release that changes Zero') again after its last edit against project_queued, START_PASS and the worker's two shutdown lines in ge_worker/main.py. The rest of the note was not re-read."
+  details: "The worker's line at shutdown names the whole start pass, not the queue half."
