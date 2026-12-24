@@ -102,6 +102,7 @@ _WHY = {
     "sign_in_busy": "this sign-in is being renewed; ask again after `Retry-After`",
     "not_a_renewal": "the provider did not renew this sign-in for its account",
     "provider_unavailable": "the credential's provider did not answer; ask again",
+    "models_unread": "the saved credential's models are still being read; ask again",
 }
 
 
@@ -126,8 +127,12 @@ def role_refusals(role: str) -> Iterator[None]:
     except ModelListUnread as exc:
         # Only a refused credential is a verdict. Review, shown invalid: "ask again only
         # if `retryable`": a list still being made (`LISTING`) is not `retryable`.
-        refused = exc.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
-        code = "credential_unusable" if refused else "provider_unavailable"
+        if exc.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE:
+            code = "credential_unusable"
+        elif exc.reason is CatalogUnavailableReason.LISTING:
+            code = "models_unread"
+        else:
+            code = "provider_unavailable"
     except JobSubmissionRefused:
         code = "model_unavailable"
     except CredentialSelectionAmbiguous:

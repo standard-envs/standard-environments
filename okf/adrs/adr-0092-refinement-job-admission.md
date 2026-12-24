@@ -192,10 +192,13 @@ another: every job's machine runs as the same Google account.
     removes the chosen credential, the role gets no other.
     - The model may have the name its CLI takes (`claude-opus-5-5`) or Harbor's
       (`anthropic/claude-opus-5-5`). The CLI is told its own name either way.
-    - A list of the credential's models that is still being made, or that could not be read,
-      does not say whether it serves the model. The answer is then `provider_unavailable`, a
-      503 that means ask again, and never `model_unavailable`. If the provider refused the
-      credential itself, asking again does not help: that is `credential_unusable`.
+    - A list of the credential's models that could not be read does not say whether it serves
+      the model. The answer is then `provider_unavailable`, a 503 that means ask again, and
+      never `model_unavailable`. If the provider refused the credential itself, asking again
+      does not help: that is `credential_unusable`.
+    - A list that was asked for and is not stored yet, as right after a sign-in was saved,
+      answers `models_unread`, also a 503, so that the service can tell the owner to press
+      again in a minute.
     - Nothing tells the service that such a list is there now. A click made while it is read
       waits until the service next wakes for that owner.
     - An API key never leaves the app. The role gets a gateway key that serves its one model,

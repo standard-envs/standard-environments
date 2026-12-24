@@ -277,8 +277,8 @@ where the refinement service is turned on. It covers opening the page from a wor
 finished runs by lane, each status a run reads, its round's steps and grade counts, and what the
 page says when it holds nothing or the service does not answer. Its actions paragraph
 (`tasks-agent-traces-workflow-page-actions-p`, STA-1440) covers the owner's buttons on a
-finished run and on a failed or unstarted build, what a pressed run reads until its round shows,
-and what the page says when a press gets no answer.
+finished run and on a failed or unstarted build, what a pressed run reads until its round shows
+or while a new sign-in's models are being read, and what the page says when a press gets no answer.
 Its subsection "A plan's page" (`tasks-agent-traces-plan-page`, STA-1398) covers reaching a
 round's plan with Open the plan, its versions and what Compare with marks, who may comment and
 when a comment is saved, what happens to words not yet saved, and what an approved plan and a
