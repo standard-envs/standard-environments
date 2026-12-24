@@ -6,7 +6,7 @@ import * as identityStore from "@/lib/identity-store";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 
 import { CustomRefinements } from "./custom-refinements";
-import { restoreDraft } from "./refine/refine-draft";
+import { keepDraft, restoreDraft, untouched } from "./refine/refine-draft";
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -96,4 +96,22 @@ it("fills the form from a failed plan's row, under an id of its own", async () =
   const draft = restoreDraft(USER, WF);
   expect(draft).toMatchObject({ run: { lane: "mac", folder: "f-nightly", name: "nightly" }, wrong: "Asked in a1\nsecond line" });
   expect(draft.id).not.toBe("a1");
+});
+
+it("asks before Start again replaces text typed in the form", async () => {
+  const rounds = [{ id: "r1", status: "plan_failed" }];
+  service({ [PATH]: listed([record("a1", { status: "started", round: "r1" })], { rounds }) });
+  keepDraft(USER, WF, { ...untouched(), wrong: "Half written" });
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  renderCard();
+  const again = await screen.findByRole("button", { name: "Start again" });
+
+  await userEvent.click(again);
+  expect(restoreDraft(USER, WF).wrong).toBe("Half written");
+  expect(push).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  await userEvent.click(again);
+  expect(restoreDraft(USER, WF).wrong).toBe("Asked in a1\nsecond line");
+  expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}/refine`);
 });

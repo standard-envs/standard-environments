@@ -722,6 +722,7 @@ export async function retryBuild(workflowId: string, roundId: string): Promise<v
 }
 
 // What a person asked for in the app, what they typed, and the round each one got.
+// The service sends all that is not optional here, null where there is none.
 const customDocumentSchema = z.object({
   refinements: z.array(
     z.object({

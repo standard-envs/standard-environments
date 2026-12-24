@@ -14,7 +14,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatRelative } from "@/lib/utils";
 
 import { workflowRefineHref, workflowRoundHref } from "../workflow-addresses";
-import { keepDraft, untouched } from "./refine/refine-draft";
+import { keepDraft, restoreDraft, untouched } from "./refine/refine-draft";
 import { pressFailure } from "./workflow-run-actions";
 
 interface Place {
@@ -33,7 +33,8 @@ export function CustomRefinements(place: Place) {
   useLiveSubjects([liveSubject.refinement(workflowId)], key);
   const [opened, setOpened] = useState(false);
   const shown = list.data?.rows ?? [];
-  // The older ones are read only once asked for, a page at a time, from before the newest.
+  // The older ones are read only once asked for, a page at a time, from before the newest:
+  // the service leaves those going or waiting out of these pages, so none is skipped.
   const newest = shown[0]?.id;
   const older = useInfiniteQuery({
     queryKey: [...key, "earlier", newest],
@@ -100,6 +101,8 @@ function Status({ row }: { row: CustomRefinement }) {
 /** What was typed, under the names the form gives it. */
 const TYPED = [["wrong", "What went wrong"], ["goal", "Goal"], ["notes", "Notes"]] as const;
 
+const REPLACE = "Start again replaces what you typed in the form. Continue?";
+
 /** One refinement: how it stands, what was asked, and what can be done with it. */
 function Row({ row, workflowId, userId, owned, linked }: Place & { row: CustomRefinement }) {
   const router = useRouter();
@@ -107,6 +110,8 @@ function Row({ row, workflowId, userId, owned, linked }: Place & { row: CustomRe
   /** Open the form filled from this row: a new refinement, under an id of its own. */
   function again() {
     const run = { lane: row.lane, folder: row.run, name: row.runName };
+    const kept = restoreDraft(userId, workflowId);
+    if (TYPED.some(([field]) => kept[field] && kept[field] !== row[field]) && !window.confirm(REPLACE)) return;
     keepDraft(userId, workflowId, { ...untouched(), run, wrong: row.wrong, goal: row.goal, notes: row.notes });
     router.push(workflowRefineHref(workflowId));
   }
