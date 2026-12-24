@@ -980,7 +980,9 @@ function evalOf(record: z.infer<typeof evalSchema>): RefinementEval {
     retryOf: record.retry_of,
     fromMap: record.from_map,
     failure: record.failure?.summary ?? null,
-    attempts: record.attempts.map((each) => ({ task: each.task, status: each.status, reason: each.reason?.summary ?? null })),
+    // The record holds every try with how it ended, the kept ones too; this is the ones not kept.
+    attempts: record.attempts.filter((each) => each.status !== "retained")
+      .map((each) => ({ task: each.task, status: each.status, reason: each.reason?.summary ?? null })),
     cancel: actionOf(record.actions, "cancel"),
   };
 }

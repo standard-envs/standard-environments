@@ -280,6 +280,8 @@ function Task({ userId, evalId, block, team, why }: {
   // The latest setup round's lines are the draft's.
   const draft = task?.status === "setup_draft" ? why?.drafts.filter(own).at(-1) : undefined;
   const lastTeam = block.rounds.at(-1)?.trials.find((trial) => trial.agent === "team");
+  // Review note: `no_score` is a finished run and `grader_errors` may be a finished or a timed-out one, so
+  // neither is said not to have finished; the round's line names them.
   const unfinished =
     lastTeam !== undefined && lastTeam.scores.length === 0 && (lastTeam.status === "exception" || lastTeam.status === "timed_out");
   // The reasons are listed as the rounds are, so rounds of one number, or of none, pair in order.

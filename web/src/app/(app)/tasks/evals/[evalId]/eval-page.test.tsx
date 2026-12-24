@@ -162,6 +162,20 @@ it("lists each task tried and not kept, an unknown status in plain words", async
   expect(screen.getByText("No task was kept.")).toBeInTheDocument();
 });
 
+it("leaves a try that was kept out of the ones not kept", async () => {
+  await open({
+    body: evalDocument({
+      status: "passed", actions: [],
+      attempts: [
+        { task: "merge_tickets", status: "retained", reason: null },
+        { task: "close_stale", status: "failed", reason: note("It could not be checked.") },
+      ],
+    }),
+  });
+  const rows = within(screen.getByRole("list", { name: "Tasks not kept" })).getAllByRole("listitem");
+  expect(rows.map((item) => item.textContent)).toEqual(["close_stale failed It could not be checked."]);
+});
+
 it("shows markup in a record's text as the text it is", async () => {
   const markup = '<a href="https://example.com">open</a> **now** [here](https://example.com)';
   await open({
