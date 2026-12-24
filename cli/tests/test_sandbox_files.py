@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -131,6 +132,21 @@ def test_download_writes_each_listed_file_without_the_login(
     )
     assert res.stderr.splitlines() == [f"downloaded {name}" for name in saved]
     assert "SECRET" not in res.output
+
+
+def test_a_downloaded_file_gets_the_usual_permissions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The umask decides who reads it, as for any new file; it is not owner-only."""
+    _Server(monkeypatch, {"files/a.txt": b"alpha"})
+    out = tmp_path / "out"
+    before = os.umask(0o022)
+    try:
+        res = _files("my-team", "--download", str(out))
+    finally:
+        os.umask(before)
+    assert res.exit_code == 0, res.output
+    assert (out / "files/a.txt").stat().st_mode & 0o777 == 0o644
 
 
 def test_list_shows_whole_names_and_sizes_and_json_is_the_answer(

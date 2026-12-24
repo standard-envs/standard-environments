@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from contextlib import suppress
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Annotated, Any
+from uuid import uuid4
 
 import httpx
 import typer
@@ -56,6 +55,8 @@ def _saved(
 def _check_name(name: str) -> None:
     """Refuse a name that would leave DIR. Not the task archive's rule: that one
     also refuses `.git`, so one saved file inside it would block the download."""
+    # Review (a NUL byte in a name), invalid: the server refuses every control
+    # character in a saved name when it stores it, so it never lists one.
     if (
         PurePosixPath(name).is_absolute()
         or ".." in name.split("/")
@@ -72,16 +73,15 @@ def _fetch(client: httpx.Client, url: str, target: Path, size: int) -> int:
     """Put the file at *url* in *target* when storage answers 200; return its status."""
     with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response:
         if response.status_code == 200:
-            handle, part = tempfile.mkstemp(dir=target.parent, prefix=".se-download-")
+            part = target.with_name(f".se-download-{uuid4().hex}")
             try:
-                with os.fdopen(handle, "wb") as out:
+                with part.open("xb") as out:
                     written = sum(out.write(chunk) for chunk in response.iter_raw())
                 if written != size:
                     raise _NotWritten(f"got {written} of {size} bytes")
-                os.replace(part, target)
+                part.replace(target)
             finally:
-                with suppress(FileNotFoundError):
-                    os.unlink(part)
+                part.unlink(missing_ok=True)
         return response.status_code
 
 
@@ -140,6 +140,8 @@ def _download(
 
 def _size(count: int) -> str:
     """Bytes as the sandbox page shows them."""
+    # Review (`1024 KB` at the edge of MB), invalid: the web page's `formatBytes`
+    # answers the same, and the CLI shows the size that page shows.
     if count < 1024:
         return f"{count} B"
     value, units = count / 1024, ["KB", "MB", "GB", "TB"]
