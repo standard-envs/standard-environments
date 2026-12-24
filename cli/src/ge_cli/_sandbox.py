@@ -410,7 +410,8 @@ def _print_summary(row: dict[str, Any], *, err: bool) -> None:
         total = int(micros * asked.total_seconds() / 3600)
         price += (
             f"; estimated compute until expiry about ${_format_price(total)} "
-            "(60s min; save billed to delete; build/egress separate)"
+            "(at least 60 seconds; saving is charged too; the build and outbound "
+            "traffic are extra)"
         )
     left = _format_remaining(row["expires_at"], now=_parse_utc(row["created_at"]))
     for label, value in (

@@ -2176,7 +2176,8 @@ def test_create_builds_launches_once_and_prints_ssh(
         "Repo     my-org/my-project, branch main",
         "Sandbox  my-team  large (8 vCPU, 16 GB memory, 100 GB disk, linux/amd64)",
         "Price    $0.40 per hour; estimated compute until expiry about $0.40 "
-        "(60s min; save billed to delete; build/egress separate)",
+        "(at least 60 seconds; saving is charged too; the build and outbound "
+        "traffic are extra)",
         "Expires  2030-01-02 14:10 UTC (in 1h 0m)",
         "Starting ... ready",
         "ssh my-team.sandbox",
