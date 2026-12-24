@@ -1654,7 +1654,7 @@ const calculated = (at: string) => `Calculated ${new Date(at).toLocaleString()}`
 const boards = [["custom", "models"], ["dataset", "models"], ["dataset", "standard"]] as const;
 
 /** Leave *kind*'s board open on REST with live notices; `server` steers what the next rows, status and board reads answer. */
-async function leaveOpen(kind: "custom" | "dataset", grouping: "models" | "standard", status: Record<string, unknown> = {}, rows: Record<string, unknown> = {}) {
+async function leaveOpen(kind: "custom" | "dataset", grouping: "models" | "standard", status: Record<string, unknown> = {}, rows: Record<string, unknown> = {}, shared = false) {
   const server = { rows: { computed_at: BUILT, scores_updating: false, ...rows } as Record<string, unknown>, status: { computed_at: BUILT, ...status } as Record<string, unknown>, rowReads: 0 };
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Serve one setup or group whose rows carry the server's build. */ async (path) => {
     if (path.endsWith("/model-groups/default")) return grouping === "models" ? { audience: "custom", settings_ids: { custom: SETUP } } : groupsResponse(path);
@@ -1670,11 +1670,12 @@ async function leaveOpen(kind: "custom" | "dataset", grouping: "models" | "stand
   onTestFinished(() => { vi.unstubAllGlobals(); });
   remember(kind, grouping);
   window.history.replaceState(null, "", "/?view=analyze");
-  mount(kind, new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } }), undefined, true);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+  const view = mount(kind, client, undefined, true, false, shared);
   // Each read waits for the stream to cover its subject, so ready is sent again as the page adds one.
   await waitFor(async () => { await act(async () => markReady()); expect(screen.getByText(calculated(BUILT))).toBeInTheDocument(); });
   await waitFor(() => expect(server.rowReads).toBeGreaterThan(0));
-  return server;
+  return Object.assign(server, { client, view });
 }
 
 /** Deliver one rebuild notice and wait for the rows it reads again. */
@@ -1707,4 +1708,55 @@ it.each(boards)("clears a %s %s board's recalculating notice when its rebuild ch
   await rebuildNotice(server);
   await waitFor(() => expect(screen.queryByText(/Scores are being recalculated/)).toBeNull());
   expect(statusSources()).toHaveLength(asked + 1);
+});
+
+/** The board's figures as the live copy delivers them, unchanged by the rows' new build. */
+const DELIVERED = [{ part: '["board"]', digest: "g1", content: BOARD_READ.board }];
+it.each([
+  ["the shared answer", () => { synced.shared = { status: { ...BOARD_STATUS, computed_at: BUILT, run_in_progress: false, building: false, judging: null, invented_claims: null }, parts: DELIVERED, judgeParts: [] }; }, true],
+  ["the live copy", () => { synced.zero = pageReplica(() => undefined); synced.boards.set(BOARD_STATUS.board_id, DELIVERED); }, false],
+] as const)("asks no status for a setup board %s draws when its rows show a new build", async (_, deliver, shared) => {
+  deliver();
+  const server = await leaveOpen("custom", "models", { replicated: true }, {}, shared);
+  const asked = statusSources().length;
+  server.rows = { ...server.rows, computed_at: REBUILT };
+  await rebuildNotice(server);
+  expect(statusSources()).toHaveLength(asked);
+});
+
+it.each(["custom", "dataset"] as const)("never draws the old figures again for a %s reader who lost the setup when its rebuild lands", async (kind) => {
+  const server = await leaveOpen(kind, "models");
+  let refuse!: () => void;
+  const held = () => vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(() => new Promise((_, reject) => { refuse = () => reject(new CustomBenchmarkRequestError("Trials unavailable", 404)); }));
+  held();
+  const [first, ...others] = modelPage().items;
+  // A reader who lost a trial is scored live, so the rows carry no build time.
+  server.rows = { computed_at: null, items: [{ ...first, evidence: first.evidence.slice(1) }, ...others] };
+  const asked = statusSources().length;
+  await rebuildNotice(server);
+  expect(screen.queryByText(calculated(BUILT)), "OLD_ANSWER_KEPT_WHILE_ASKING").toBeNull();
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+  expect(statusSources(), "ONE_STATUS_PER_LOSS").toHaveLength(asked + 1);
+  await act(async () => refuse());
+  expect(await screen.findByText(/Model group statistics are unavailable here \(Trials unavailable\)/)).toBeInTheDocument();
+  held();
+  await rowsNotice();
+  expect(screen.queryByText(calculated(BUILT)), "OLD_ANSWER_AFTER_REFUSAL").toBeNull();
+  server.view.unmount();
+  mount(kind, server.client, undefined, true);
+  await waitFor(async () => { await act(async () => markReady()); expect(statusSources().length).toBeGreaterThan(asked + 1); });
+  expect(screen.queryByText(calculated(BUILT)), "OLD_ANSWER_ON_REOPEN").toBeNull();
+});
+
+it.each(["custom", "dataset"] as const)("draws no board from before a lost attempt when a %s setup's Analyze opens again", async (kind) => {
+  const server = await leaveOpen(kind, "models");
+  vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));
+  const [first, ...others] = modelPage().items;
+  server.rows = { ...server.rows, items: [{ ...first, evidence: first.evidence.slice(1) }, ...others] };
+  await rebuildNotice(server);
+  const asked = statusSources().length;
+  server.view.unmount();
+  mount(kind, server.client, undefined, true);
+  await waitFor(async () => { await act(async () => markReady()); expect(statusSources().length).toBeGreaterThan(asked); });
+  expect(screen.queryByText(calculated(BUILT)), "OLD_ANSWER_ON_REOPEN").toBeNull();
 });
