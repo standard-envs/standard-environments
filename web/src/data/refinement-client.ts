@@ -1062,14 +1062,10 @@ const evalReasonsSchema = z.object({
 /** Why an eval's rounds ended as they did, and what each draft lacks. */
 export type EvalReasons = z.infer<typeof evalReasonsSchema>;
 
-/** Where the app serves one of the caller's evals. */
-function evalPath(evalId: string): string {
-  return `/refinement/evals/${encodeURIComponent(evalId)}`;
-}
-
 /** The owner's read of why the rounds ended as they did. */
 export async function fetchEvalReasons(evalId: string, signal?: AbortSignal): Promise<EvalReasons> {
-  return evalReasonsSchema.parse(await datasetJson(`${evalPath(evalId)}/reasons`, signal));
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/reasons`;
+  return evalReasonsSchema.parse(await datasetJson(path, signal));
 }
 
 const taskFilesSchema = z.object({
@@ -1084,20 +1080,17 @@ export type TaskFileList = z.infer<typeof taskFilesSchema>;
 /** One file of a task: its text, cut where `truncated`, and none for a binary one. */
 export type TaskFile = z.infer<typeof taskFileSchema>;
 
-/** Where the app serves the files of one task. */
-function filesPath(evalId: string, taskId: string): string {
-  return `${evalPath(evalId)}/tasks/${encodeURIComponent(taskId)}/files`;
-}
-
 /** The task's file list, or why it has none. */
 export async function fetchTaskFiles(evalId: string, taskId: string, signal?: AbortSignal): Promise<TaskFileList> {
-  return taskFilesSchema.parse(await datasetJson(filesPath(evalId, taskId), signal));
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/tasks/${encodeURIComponent(taskId)}/files`;
+  return taskFilesSchema.parse(await datasetJson(path, signal));
 }
 
 /** The one file listed under *file*. */
 export async function fetchTaskFile(evalId: string, taskId: string, file: string, signal?: AbortSignal): Promise<TaskFile> {
-  const asked = `${filesPath(evalId, taskId)}?${new URLSearchParams({ path: file })}`;
-  return taskFileSchema.parse(await datasetJson(asked, signal));
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/tasks/${encodeURIComponent(taskId)}/files`;
+  const query = new URLSearchParams({ path: file });
+  return taskFileSchema.parse(await datasetJson(`${path}?${query}`, signal));
 }
 
 const evalTargetSchema = z.object({ repository: z.string(), visibility: z.string() });
@@ -1106,11 +1099,12 @@ const evalTargetSchema = z.object({ repository: z.string(), visibility: z.string
 export type EvalTarget = z.infer<typeof evalTargetSchema>;
 
 export async function fetchEvalTarget(evalId: string, signal?: AbortSignal): Promise<EvalTarget> {
-  return evalTargetSchema.parse(await datasetJson(`${evalPath(evalId)}/target`, signal));
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/target`;
+  return evalTargetSchema.parse(await datasetJson(path, signal));
 }
 
 /** Decide on a task, with the repository the person was shown; a drop names none. */
 export async function decideEvalTask(evalId: string, taskId: string, action: DecisionAction, repository?: string): Promise<void> {
-  const path = `${evalPath(evalId)}/tasks/${encodeURIComponent(taskId)}/decision`;
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/tasks/${encodeURIComponent(taskId)}/decision`;
   await datasetJson(path, undefined, false, "POST", { action, repository });
 }
