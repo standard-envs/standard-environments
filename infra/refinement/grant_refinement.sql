@@ -79,6 +79,7 @@ BEGIN
     -- Only the person may grant what is theirs, so t2s_maker has the person's rights for these three.
     EXECUTE format('GRANT %I TO CURRENT_USER WITH INHERIT TRUE', owner);
     EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', owner, rows_role);
+    -- The service's tables have no sequence, so there is no right to give on one.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE, MAINTAIN ON ALL TABLES IN SCHEMA %I TO %I', owner, rows_role);
     EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE, MAINTAIN ON TABLES TO %I',
       owner, owner, rows_role);
@@ -166,6 +167,8 @@ BEGIN
       RAISE WARNING 'job %: its old login could not be closed: %', old, SQLERRM;
     END;
   END LOOP;
+  -- One that is closed or past its end stays so: the service asks Batch before and after this call if the
+  -- job is at work.
   IF to_regrole(login) IS NULL THEN
     -- No limit on its connections, on purpose: gcp-control-plane.md has what one job was seen to hold.
     EXECUTE format('CREATE ROLE %I LOGIN NOINHERIT PASSWORD %L VALID UNTIL %L', login, verifier, until);
@@ -188,6 +191,8 @@ BEGIN
   IF to_regrole(owner) IS NULL THEN
     RETURN false;
   END IF;
+  -- By then the service has ended each open job's login in a transaction of its own, so none signs in
+  -- again here.
   FOR name IN SELECT substr(rolname, 9) FROM pg_auth_members JOIN pg_roles m ON m.oid = member
                WHERE roleid = to_regrole(rows_role) AND rolname ~ '^t2s_job_[0-9a-f]{32}$' LOOP
     PERFORM t2s_shared.shut_job(name);
