@@ -29,7 +29,7 @@ const GONE = "gone";
 type CliCredentials = RefinementCredentials["clis"][number];
 
 /** A saved choice by its name, with why it runs nothing. */
-function choiceName(choice: CredentialChoice): string {
+export function choiceName(choice: CredentialChoice): string {
   if (!choice.credential) return "A removed sign-in or key";
   if (choice.problem === "choice_removed") return `${choice.credential.label} (removed)`;
   return choice.problem ? `${choice.credential.label} (can't be used)` : choice.credential.label;

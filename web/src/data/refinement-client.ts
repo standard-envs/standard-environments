@@ -555,6 +555,8 @@ export const refinementKeys = {
   round: (userId: string, workflowId: string, roundId: string) => ["refinement-round", userId, workflowId, roundId] as const,
   /** The refinements a person asked for in one workflow, and its earlier ones under it. */
   custom: (userId: string, workflowId: string) => ["refinement-custom", userId, workflowId] as const,
+  /** What the form that starts an eval of one round shows. */
+  evalForm: (userId: string, workflowId: string, roundId: string) => ["refinement-eval-form", userId, workflowId, roundId] as const,
   evals: (userId: string) => ["refinement-evals", userId] as const,
   eval: (userId: string, evalId: string) => ["refinement-eval", userId, evalId] as const,
   /** A saved file never changes, so no notice about the eval reads it again. */
@@ -600,7 +602,8 @@ export async function fetchWorkflowEvents(
 // Which saved sign-in or key each agent role runs on is the app's own record, not the service's (ADR-0092).
 
 /** The app's name for each agent CLI the service's records name. */
-const APP_CLIS = new Map([["claude", "claude-code"], ["codex", "codex"], ["agy", "antigravity-cli"]]);
+// The settings' records say "claude" for what the eval form's say "claude-code".
+const APP_CLIS = new Map([["claude", "claude-code"], ["claude-code", "claude-code"], ["codex", "codex"], ["agy", "antigravity-cli"]]);
 
 const credentialSchema = z.object({ credential_id: z.string(), label: z.string(), kind: z.string() });
 const credentialsSchema = z.object({
@@ -1218,4 +1221,92 @@ export async function fetchEvalTarget(evalId: string, signal?: AbortSignal): Pro
 export async function decideEvalTask(evalId: string, taskId: string, action: DecisionAction, repository?: string): Promise<void> {
   const path = `/refinement/evals/${encodeURIComponent(evalId)}/tasks/${encodeURIComponent(taskId)}/decision`;
   await datasetJson(path, undefined, false, "POST", { action, repository });
+}
+
+const formNoteSchema = z.object({ summary: z.string() }).nullable();
+// Version 1's record `form`. `team` is for a team's eval, and a service from before teams sends none.
+const evalFormSchema = z.object({
+  form: z.object({
+    source: z.object({ repository: z.string().nullable(), commit: z.string().nullable() }),
+    folders: z.array(z.string()),
+    cut: z.boolean(),
+    rubric: z.object({ available: z.boolean(), default: z.boolean() }),
+    fields: z.array(
+      z.object({
+        name: z.string(),
+        type: z.string(),
+        label: z.string(),
+        help: z.string(),
+        choices: z.array(z.object({ value: z.string(), label: z.string() })).nullable(),
+        default: z.union([z.string(), z.number(), z.boolean(), z.null()]),
+        minimum: z.number().optional(),
+        maximum: z.number().optional(),
+        only_with: z.object({ field: z.string(), value: z.string() }).optional(),
+      }),
+    ),
+    roles: z.array(
+      z.object({
+        role: z.string(),
+        label: z.string(),
+        default: z.string().nullable(),
+        clis: z.array(
+          z.object({
+            value: z.string(),
+            label: z.string(),
+            efforts: z.array(z.string()),
+            model: z.string().nullable(),
+            effort: z.string().nullable(),
+          }),
+        ),
+      }),
+    ),
+    team: z
+      .object({
+        folder: z.string().nullable(),
+        members: z.array(z.object({ name: z.string(), cli: z.string(), model: z.string(), effort: z.string(), role: z.string(), start: z.string() })),
+        map_only: z.boolean(),
+        reason: formNoteSchema,
+      })
+      .optional(),
+    /** The runs the round learned from; one that took over a day needs a team time limit. */
+    runs: z.array(z.object({ needs_time_limit: z.boolean() })),
+    running: z.array(z.string()),
+    newer_round: z.string().nullable(),
+    refused: formNoteSchema,
+    // Review note: `start` is sent only when the form may be started, never as a disabled action.
+    actions: z.array(z.object({ id: z.string() })),
+  }),
+});
+
+export type EvalForm = z.infer<typeof evalFormSchema>["form"];
+export type EvalField = EvalForm["fields"][number];
+export type EvalFormRole = EvalForm["roles"][number];
+export type EvalTeam = NonNullable<EvalForm["team"]>;
+
+/** What the form that starts an eval of one round shows. */
+export async function fetchEvalForm(workflowId: string, roundId: string, signal?: AbortSignal): Promise<EvalForm> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/eval-form`;
+  return evalFormSchema.parse(await datasetJson(path, signal)).form;
+}
+
+/** An eval as its form asks for it. `id` is the page's own, so the same form sent twice starts one eval. */
+export interface EvalStartRequest {
+  readonly id: string;
+  readonly commit: string;
+  readonly folder: string;
+  /** A role's `credential_id` is the sign-in or key picked for this eval alone. */
+  readonly roles: Readonly<Record<string, { cli: string; model: string; effort: string; credential_id?: string }>>;
+  readonly use_refinement_rubric: boolean;
+  /** Sent for a team's eval that only maps its workflow. */
+  readonly map_only?: boolean;
+  /** The form's other fields that were changed, by name. */
+  readonly values: Readonly<Record<string, string | number | boolean>>;
+}
+
+const startedSchema = z.object({ evals: z.array(z.object({ id: z.string() })).min(1) });
+
+/** Start the eval of a round, and give its id. */
+export async function startEval(workflowId: string, roundId: string, form: EvalStartRequest): Promise<string> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/evals`;
+  return startedSchema.parse(await datasetJson(path, undefined, false, "POST", form)).evals[0].id;
 }

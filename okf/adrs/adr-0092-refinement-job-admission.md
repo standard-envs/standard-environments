@@ -330,10 +330,16 @@ another: every job's machine runs as the same Google account.
 
     | Order | The choice for | Who saves it |
     | -- | -- | -- |
-    | 1 | this one eval | nothing does yet; the eval form will |
+    | 1 | this one eval | the owner, on the form that starts it (STA-1399), for any of its roles |
     | 2 | the lane whose settings the job runs with | the owner, for the roles `planner` and `builder` |
     | 3 | the whole workflow | the owner, for the same roles |
     | 4 | none saved | the default, or the only one that fits; else the job is refused |
+
+    The eval form picks one eval's choices. Its start takes each role's `credential_id` out of
+    the request, refuses one that the owner can't spend on that CLI, keeps the rest under the
+    eval's id before the service is asked, and sends the service no credential. They stay
+    whatever it answers, since an eval of that id may already be there. A refused form's picks
+    are read by nobody: only that eval's job asks for them.
 
     A choice is for one CLI, so a lane that is switched to another CLI does not use it. If the
     chosen credential was removed, the job is refused (`choice_removed`), and so it is when it

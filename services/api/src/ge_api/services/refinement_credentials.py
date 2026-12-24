@@ -36,7 +36,7 @@ from ge_api.services.refinement_roles import (
 from ge_api.services.trace_ingest import clean_lane
 from ge_api.services.traces import TraceNotFound, require_owned_folder
 from ge_core.models.credential import CredentialKind
-from ge_core.pinned_clis import plugin_harnesses_for
+from ge_core.pinned_clis import pinned_cli, plugin_harnesses_for
 from ge_core.ports.identity import Principal
 
 
@@ -46,6 +46,7 @@ def _lane(value: str) -> str:
 
 
 Lane = Annotated[str, AfterValidator(_lane)]
+_NOT_OFFERED = "this is not one of your saved sign-ins or keys that can run this CLI"
 #: The roles a person chooses for on a workflow's settings.
 SettingsRole = Literal["planner", "builder"]
 #: Why a saved choice runs nothing, by its code in the refusals.
@@ -305,16 +306,63 @@ async def save_choice(
         return
     offered = await _offered(session, principal.user_id, asked.cli)
     if asked.credential_id not in {one.credential_id for one in offered}:
-        raise RefinementRefused(
-            "choice_not_offered",
-            "this is not one of your saved sign-ins or keys that can run this CLI",
-        )
-    chosen = {"credential_id": asked.credential_id, "chosen_at": sa.func.now()}
+        raise RefinementRefused("choice_not_offered", _NOT_OFFERED)
+    await _keep(session, scope, None, asked.credential_id)
+
+
+async def _keep(
+    session: AsyncSession,
+    scope: Mapping[str, object],
+    eval_id: UUID | None,
+    credential_id: UUID,
+) -> None:
+    """Store the choice of one role at *scope*, over the one stored there."""
+    chosen = {"credential_id": credential_id, "chosen_at": sa.func.now()}
     await session.execute(
-        insert(saved)
-        .values(**scope, eval_id=None, **chosen)
+        insert(RefinementCredentialChoice)
+        .values(**scope, eval_id=eval_id, **chosen)
         .on_conflict_do_update(index_elements=[*scope, "eval_id"], set_=chosen)
     )
+
+
+def _app_cli(name: str, role: str) -> str:
+    """The name a job asks by for the CLI the eval form calls *name*, so that the choice
+    saved here is the one the job finds."""
+    pinned = pinned_cli(name)
+    for cli in plugin_harnesses_for(()):
+        if pinned is not None and pinned_cli(cli) is pinned:
+            return cli
+    raise role_refused("cli_not_covered", role)
+
+
+async def save_eval_choices(
+    session: AsyncSession,
+    owner: str,
+    workflow_id: UUID,
+    eval_id: UUID,
+    picks: Mapping[str, tuple[str, UUID | None]],
+) -> None:
+    """Keep *owner*'s picks for one eval; a role with none uses the workflow's again.
+    Picks of a refused press stay, even over an eval already made: the same owner's."""
+    checked: list[tuple[dict[str, object], UUID | None]] = []
+    for role, (named, credential_id) in picks.items():
+        cli = _app_cli(named, role)
+        if credential_id is not None:
+            offered = await _offered(session, owner, cli)
+            if credential_id not in {one.credential_id for one in offered}:
+                raise RefinementRefused("choice_not_offered", f"{role}: {_NOT_OFFERED}")
+        scope = {"workflow_id": workflow_id, "role": role, "cli": cli, "lane": ""}
+        checked.append((scope, credential_id))
+    # Written only once every pick has passed, so a refusal stores none.
+    for scope, credential_id in checked:
+        if credential_id is not None:
+            await _keep(session, scope, eval_id, credential_id)
+            continue
+        await session.execute(
+            sa.delete(RefinementCredentialChoice)
+            .filter_by(**scope, eval_id=eval_id)
+            .execution_options(synchronize_session=False)
+        )
 
 
 __all__ = [
@@ -325,4 +373,5 @@ __all__ = [
     "choose_credentials",
     "read_choices",
     "save_choice",
+    "save_eval_choices",
 ]

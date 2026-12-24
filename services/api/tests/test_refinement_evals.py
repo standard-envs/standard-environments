@@ -5,12 +5,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from test_refinement_presses import Presses, _refuse_connection, world
+from credential_vault_support import ROSTER, stored_key
+from selected_reads_support import selected_rows
+from sqlalchemy.dialects import postgresql
+from test_refinement_credentials import Store as ChoiceStore
+from test_refinement_presses import ROUND, Presses, _refuse_connection, world
 from test_refinement_routes import (
     ADMINS_WORKFLOW,
     OWNER,
@@ -23,12 +28,15 @@ from test_refinement_routes import (
     _workflow,
 )
 
-from ge_api.db.tables import TraceFolderShare
-from ge_api.services import refinement_claim, refinement_service
+from ge_api.db.tables import TraceFolderShare, UserCredential
+from ge_api.services import credentials, refinement_claim, refinement_service
+from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal
 
 __all__ = ["world"]
 
+NOW = datetime.now(UTC)
 EVAL = "eval-0123456789ab"
 LIST = "/refinement/evals"
 ONE = f"{LIST}/{EVAL}"
@@ -332,3 +340,262 @@ async def test_only_a_decision_that_starts_a_machine_is_waited_for(
     world.answer = slow
     answer = await world.press(OWNER, DECIDE, {**ACCEPT, "action": action})
     assert answer.status_code == status
+
+
+FORM = f"/refinement/workflows/{WORKFLOW}/rounds/{ROUND}/eval-form"
+START = f"/refinement/workflows/{WORKFLOW}/rounds/{ROUND}/evals"
+FORM_ID = UUID(int=99)
+SIGN_IN = CredentialKind.OAUTH_SUBSCRIPTION
+
+
+class Stored(ChoiceStore):
+    """The store of sign-ins and choices, which also answers a read's access query."""
+
+    async def execute(self, statement: Any) -> Any:
+        """Rows are read as they are stored; a write or a notice is the store's own."""
+        if statement.is_dml or "pg_notify" in str(
+            statement.compile(dialect=postgresql.dialect())
+        ):
+            return await super().execute(statement)
+        return selected_rows(statement, self.rows, now=NOW)
+
+
+#: The test roster, with agy, whose judge takes a sign-in only.
+AGENTS = (
+    *ROSTER,
+    NativeAgentDefinition(
+        "antigravity-cli",
+        CredentialProvider.ANTIGRAVITY,
+        (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_PROXY),
+        ModelCatalogState.RUNTIME_DEFAULT,
+    ),
+)
+
+
+@pytest.fixture
+def form(world: Presses, monkeypatch: pytest.MonkeyPatch) -> Presses:
+    """The same app over a store that also keeps sign-ins and choices of them."""
+    monkeypatch.setattr(credentials, "native_agent_definitions", lambda: AGENTS)
+    world.store = Stored()
+    world.answer = lambda _request: httpx.Response(200, json=DOCUMENT)
+    return world
+
+
+def _save(
+    form: Presses,
+    provider: CredentialProvider = CredentialProvider.OPENAI,
+    **row: Any,
+) -> UserCredential:
+    """A saved sign-in, the owner's unless told otherwise."""
+    saved = stored_key(provider, SIGN_IN, secret_ref="made-up", **row)
+    form.store.rows.append(saved)
+    return saved
+
+
+def _role(cli: str, picked: UserCredential | UUID | None = None) -> dict[str, Any]:
+    """One role as the form sends it."""
+    chosen = getattr(picked, "credential_id", picked)
+    role = {"cli": cli, "model": "a-model"}
+    return role | ({"credential_id": str(chosen)} if chosen else {})
+
+
+def _sent(**roles: dict[str, Any]) -> dict[str, Any]:
+    """The form as the page sends it."""
+    return {
+        "id": str(FORM_ID),
+        "commit": "abc1234",
+        "folder": "skills/deploy",
+        "roles": roles,
+        "use_refinement_rubric": False,
+        "values": {"scenarios": "a rollback", "max_tasks": 3, "lint": True},
+    }
+
+
+def _kept(form: Presses) -> list[tuple[Any, ...]]:
+    """Each stored choice."""
+    return sorted(
+        (c.workflow_id, c.eval_id, c.lane, c.role, c.cli, c.credential_id)
+        for c in form.store.choices()
+    )
+
+
+async def test_a_start_keeps_each_pick_under_the_form_and_sends_none_of_them(
+    form: Presses,
+) -> None:
+    """Break: a pick lost, saved for the whole workflow or under a CLI name no job asks
+    by, or its id sent to the service."""
+    builds = _save(form)
+    judges = _save(form, CredentialProvider.ANTIGRAVITY)
+    roles = {"builder": _role("codex", builds), "judge": _role("agy", judges)}
+    answer = await form.press(OWNER, START, _sent(**roles, solver=_role("codex")))
+
+    assert (answer.status_code, answer.json()) == (200, DOCUMENT), answer.text
+    assert _kept(form) == [
+        (WORKFLOW, FORM_ID, "", "builder", "codex", builds.credential_id),
+        (WORKFLOW, FORM_ID, "", "judge", "antigravity-cli", judges.credential_id),
+    ]
+    (call,) = form.calls
+    claim = _claim(call)
+    assert (call.method, str(call.url)) == ("POST", f"{SERVICE_URL}/v1/evals")
+    assert (claim["owner"], claim["may_act"], claim["workflows"]) == (
+        OWNER.user_id,
+        True,
+        [str(WORKFLOW)],
+    )
+    assert json.loads(call.content) == {
+        "id": str(FORM_ID),
+        "round": ROUND,
+        "commit": "abc1234",
+        "folder": "skills/deploy",
+        "use_refinement_rubric": False,
+        "scenarios": "a rollback",
+        "max_tasks": 3,
+        "lint": True,
+        "roles": {
+            "builder": {"cli": "codex", "model": "a-model", "effort": ""},
+            "judge": {"cli": "agy", "model": "a-model", "effort": ""},
+            "solver": {"cli": "codex", "model": "a-model", "effort": ""},
+        },
+    }
+    # The choices are stored before the service can ask for access on them.
+    assert form.store.log == [
+        "commit",
+        "call",
+        f"notify refinement_evals:{OWNER.user_id}",
+        "commit",
+    ]
+
+
+async def test_a_team_s_start_asks_to_map_it_with_the_builder_alone(
+    form: Presses,
+) -> None:
+    """Break: the app refuses or drops `map_only`, so no team's eval can start."""
+    sent = _sent(builder=_role("codex")) | {"map_only": True, "values": {"type": "mac"}}
+
+    answer = await form.press(OWNER, START, sent)
+
+    assert answer.status_code == 200, answer.text
+    body = json.loads(form.calls[0].content)
+    assert (body["map_only"], body["type"], list(body["roles"])) == (
+        True,
+        "mac",
+        ["builder"],
+    )
+
+
+@pytest.mark.parametrize(("status", "answered"), [(409, 409), (422, 422), (500, 503)])
+async def test_a_start_keeps_its_pick_whatever_the_service_answers(
+    form: Presses, status: int, answered: int
+) -> None:
+    """Break: a pick taken back after the answer, when an eval may be there."""
+    form.answer = lambda _request: httpx.Response(
+        status, json={"error": "commit_changed", "summary": "The commit changed."}
+    )
+    builds = _save(form)
+    answer = await form.press(OWNER, START, _sent(builder=_role("codex", builds)))
+    assert (answer.status_code, len(_kept(form))) == (answered, 1), answer.text
+
+
+async def test_a_start_is_waited_for_while_its_machine_is_asked_for(
+    form: Presses, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Break: a start that worked called failed at the app's usual limit."""
+    monkeypatch.setattr(refinement_service, "STEP_SECONDS", 0.01)
+
+    async def slow(_request: httpx.Request) -> httpx.Response:
+        """A service that answers only after that limit."""
+        await asyncio.sleep(0.2)
+        return httpx.Response(200, json=DOCUMENT)
+
+    form.answer = slow
+    answer = await form.press(OWNER, START, _sent(builder=_role("codex")))
+    assert answer.status_code == 200, answer.text
+
+
+async def test_a_refused_start_takes_back_no_pick_of_a_later_one(
+    form: Presses,
+) -> None:
+    """Break: a start refused after a later one of the same form was taken drops that
+    one's pick, so its job runs on another sign-in."""
+    builds = _save(form)
+    sent = _sent(builder=_role("codex", builds))
+
+    async def refused_after_another(_request: httpx.Request) -> httpx.Response:
+        """Take a later press of the same form, then refuse this one."""
+        form.answer = lambda _later: httpx.Response(200, json=DOCUMENT)
+        later = await form.press(OWNER, START, sent)
+        assert later.status_code == 200, later.text
+        return httpx.Response(422, json={"summary": "No."})
+
+    form.answer = refused_after_another
+    answer = await form.press(OWNER, START, sent)
+
+    assert (answer.status_code, len(_kept(form))) == (422, 1), answer.text
+
+
+async def test_a_refusal_after_a_lost_answer_keeps_the_picks(form: Presses) -> None:
+    """Break: a resend the service refuses takes the picks of the eval already made."""
+    builds = _save(form)
+    sent = _sent(builder=_role("codex", builds))
+    form.answer = lambda _request: httpx.Response(500)
+    await form.press(OWNER, START, sent)
+    form.answer = lambda _request: httpx.Response(422, json={"summary": "No."})
+    answer = await form.press(OWNER, START, sent)
+    assert (answer.status_code, len(_kept(form))) == (422, 1), answer.text
+
+
+async def test_a_pick_sent_again_without_one_goes_back_to_what_was_saved(
+    form: Presses,
+) -> None:
+    """Break: a pick the person took back still used by the eval."""
+    builds = _save(form)
+    await form.press(OWNER, START, _sent(builder=_role("codex", builds)))
+    assert len(_kept(form)) == 1
+    await form.press(OWNER, START, _sent(builder=_role("codex")))
+    assert _kept(form) == []
+
+
+@pytest.mark.parametrize(
+    "picked",
+    [
+        lambda form: _save(form, user_id=STRANGER.user_id),
+        lambda form: _save(form, revoked_at=NOW),
+        lambda form: _save(form, CredentialProvider.ANTHROPIC),
+        lambda _form: uuid4(),
+    ],
+    ids=["another account's", "removed", "another CLI's", "no such one"],
+)
+async def test_a_pick_that_cannot_run_the_role_starts_nothing(
+    form: Presses, picked: Any
+) -> None:
+    """Break: an eval started on a sign-in that is not the caller's to spend."""
+    good = _save(form, label="good")
+    roles = {"builder": _role("codex", good), "solver": _role("codex", picked(form))}
+    answer = await form.press(OWNER, START, _sent(**roles))
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["detail"] == (
+        "solver: this is not one of your saved sign-ins or keys that can run this CLI"
+    )
+    assert (form.calls, _kept(form)) == ([], [])
+
+
+@pytest.mark.parametrize("who", [SHAREE, STRANGER], ids=["sharee", "stranger"])
+async def test_only_the_owner_reads_the_form_or_starts_an_eval(
+    form: Presses, who: Principal
+) -> None:
+    """Break: someone the workflow is shared with spending on it, or seeing its form."""
+    read = await form.get(who, FORM)
+    started = await form.press(who, START, _sent(builder=_role("codex")))
+    hidden = (404, {"detail": "Workflow not found"})
+    assert (read.status_code, read.json()) == hidden
+    assert (started.status_code, started.json()) == hidden
+    assert (form.calls, _kept(form)) == ([], [])
+
+
+async def test_the_form_is_the_service_s_for_that_plan(form: Presses) -> None:
+    """Break: the form asked for at another plan's address, or its answer changed."""
+    form.answer = lambda _request: httpx.Response(200, json={"format": 1, "form": {}})
+    answer = await form.get(OWNER, FORM)
+    assert (answer.status_code, answer.json()) == (200, {"format": 1, "form": {}})
+    (call,) = form.calls
+    assert str(call.url) == f"{SERVICE_URL}/v1/rounds/{ROUND}/eval-form"

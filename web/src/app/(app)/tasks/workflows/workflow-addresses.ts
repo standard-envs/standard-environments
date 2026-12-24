@@ -23,6 +23,11 @@ export function workflowRefineHref(workflowId: string): string {
   return `${workflowHref(workflowId)}/refine`;
 }
 
+/** Where the form that starts an eval of one round is. */
+export function evalFormHref(workflowId: string, roundId: string): string {
+  return `${workflowRoundHref(workflowId, roundId)}/eval`;
+}
+
 /** Where a workflow's settings are, or those of one of its lanes. */
 export function workflowSettingsHref(workflowId: string, lane?: string): string {
   const path = `${workflowHref(workflowId)}/settings`;
