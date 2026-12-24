@@ -1,10 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
-import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
 
 import { EvalFormView } from "./eval-form";
 
@@ -98,6 +98,8 @@ function app(form = formDoc(), settings: object[] = []) {
   const made = {
     /** Each start sent. */
     sent: [] as Record<string, unknown>[],
+    /** The workflow's settings, as the next read finds them. */
+    settings,
     /** What each next start answers, in order; the last one stays. */
     answers: [STARTED] as Answer[],
     /** What the sign-ins read answers. */
@@ -115,7 +117,7 @@ function app(form = formDoc(), settings: object[] = []) {
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/eval-form`)) answer = { body: form };
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}`)) {
       answer = { body: { format: 1, rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-1", status: "done", failure: null, actions: [] }], plans: [], plan_texts: [], comments: [], comment_texts: [], pull_requests: [] } };
-    } else if (pathname.endsWith(`${workflow}/settings`)) answer = { body: { settings, setting_texts: [] } };
+    } else if (pathname.endsWith(`${workflow}/settings`)) answer = { body: { settings: made.settings, setting_texts: [] } };
     else if (pathname.endsWith(`${workflow}/credentials`)) answer = { body: made.keys };
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/evals`) && init?.method === "POST") {
       made.sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
@@ -313,24 +315,56 @@ function held(made: ReturnType<typeof app>) {
   return () => release();
 }
 
-it("leaves what was typed or cleared while a start was being answered", async () => {
+it("leaves what was typed while a start was being answered", async () => {
   const made = app();
   renderForm();
   await startButton();
   await chooseJudge();
-  let release = held(made);
+  const release = held(made);
   await userEvent.click(await startButton());
   await userEvent.type(screen.getByLabelText("Scenarios"), "a rollback");
   release();
   await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
   expect(screen.getByLabelText("Scenarios")).toHaveValue("a rollback");
+});
 
-  release = held(made);
+it("holds Start over while a start is answered, and renews only the id that press sent", async () => {
+  const made = app();
+  const first = renderForm();
+  await startButton();
+  await chooseJudge();
+  const release = held(made);
   await userEvent.click(await startButton());
+  expect(screen.getByRole("button", { name: "Start over" })).toBeDisabled();
+  // A form opened again has no press of its own, and can be started over while the first is answered.
+  first.unmount();
+  const again = renderForm();
+  await startButton();
   await userEvent.click(screen.getByRole("button", { name: "Start over" }));
+  await chooseJudge();
+  made.hold = undefined;
+  made.answers = [{ status: 502, body: {} }, STARTED];
+  await userEvent.click(await startButton());
+  await screen.findByRole("alert");
   release();
-  await waitFor(() => expect(push).toHaveBeenCalledTimes(2));
-  expect(screen.getByLabelText("Scenarios")).toHaveValue("");
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+  again.unmount();
+  renderForm();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(3));
+  expect(made.sent[1].id).not.toBe(made.sent[0].id);
+  expect(made.sent[2].id).toBe(made.sent[1].id);
+});
+
+it("takes the workflow's agent again when the settings change elsewhere", async () => {
+  const made = app(formDoc(), [AGENT]);
+  renderForm();
+  await startButton();
+  expect(part("Builder").getByLabelText("Harness")).toHaveValue("claude-code");
+  act(() => markReady());
+  made.settings = [{ ...AGENT, value: { cli: "codex", model: "made-up-codex", effort: "low" } }];
+  act(() => emitChange([`refinement:${WF}`]));
+  await waitFor(() => expect(part("Builder").getByLabelText("Harness")).toHaveValue("codex"));
 });
 
 it("keeps what a form opened again was given while the first start was being answered", async () => {

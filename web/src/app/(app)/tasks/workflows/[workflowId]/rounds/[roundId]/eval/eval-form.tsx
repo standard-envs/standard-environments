@@ -135,6 +135,7 @@ function EvalLoad(place: Place) {
   });
   useLiveSubjects([liveSubject.refinementRound(workflowId, roundId), liveSubject.refinementEvals(userId)], formKey);
   useLiveSubjects([liveSubject.credentials(userId), liveSubject.refinement(workflowId)], refinementKeys.credentials(userId, workflowId));
+  useLiveSubjects([liveSubject.refinement(workflowId)], refinementKeys.settings(userId, workflowId));
 
   const status = form.error instanceof DatasetRequestError ? form.error.status : undefined;
   if (status === 404) return <div className="p-4"><Failure text="This refinement was not found." /></div>;
@@ -229,12 +230,13 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
   const client = useQueryClient();
   const start = useMutation({
     mutationFn: (sent: EvalStartRequest) => startEval(workflowId, roundId, sent),
-    onSuccess: (evalId) => {
-      // The next start is another eval. Only its id is new: what was typed or cleared since the
-      // press stays, here and on a form opened again meanwhile.
+    onSuccess: (evalId, sent) => {
+      // The next start is another eval, so the id this press sent is renewed, and only that one:
+      // what was typed since stays, as does the id of a form opened again and started over.
       const id = crypto.randomUUID();
-      setKept((was) => ({ ...was, id }));
-      store(slot, { ...restore(slot), id });
+      const renewed = (was: Kept) => (was.id === sent.id ? { ...was, id } : was);
+      setKept(renewed);
+      store(slot, renewed(restore(slot)));
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
       router.push(evalHref(evalId));
     },
@@ -285,6 +287,8 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
       return { role, sameable, same, agent, key, signIn, credential };
     });
 
+  // Review note: a model marked "not offered" does not hold Start, as on the settings page: a list can be
+  // behind, and what a key can run is checked when the job is admitted.
   const missing = [
     ...(folder ? [] : ["a skill"]),
     ...roles.flatMap(({ role, same, agent, signIn, credential }) => {
@@ -365,6 +369,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
         <button
           type="button"
           className="button-secondary"
+          disabled={start.isPending}
           onClick={() => {
             start.reset();
             setKept(store(slot, untouched()));

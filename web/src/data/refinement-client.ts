@@ -1273,6 +1273,7 @@ const evalFormSchema = z.object({
     running: z.array(z.string()),
     newer_round: z.string().nullable(),
     refused: formNoteSchema,
+    // Review note: `start` is sent only when the form may be started, never as a disabled action.
     actions: z.array(z.object({ id: z.string() })),
   }),
 });
