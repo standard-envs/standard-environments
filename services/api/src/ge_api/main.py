@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from pathlib import Path
@@ -30,7 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import Response
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
 from ge_api.db.background import run_beside, stop_beside
@@ -648,12 +648,29 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
     return response
 
 
-async def _private_cache_boundary(
-    request: Request,
-    call_next: Callable[[Request], Awaitable[Response]],
-) -> Response:
-    response = await call_next(request)
-    return _apply_private_cache_boundary(request, response)
+def _private_cache_boundary(app: ASGIApp) -> ASGIApp:
+    """Mark each answer as it starts. FastAPI's `middleware("http")` would end one that
+    fails midway as it ends a whole one, so a cut download would look complete."""
+
+    async def bound(scope: Scope, receive: Receive, send: Send) -> None:
+        """Pass one request on, and its answer's messages as the app sends them."""
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+        request = Request(scope)
+
+        async def marked(message: Message) -> None:
+            """Put the private headers on the message that carries headers."""
+            if message["type"] == "http.response.start":
+                response = Response()
+                response.raw_headers = list(message["headers"])
+                _apply_private_cache_boundary(request, response)
+                message["headers"] = response.raw_headers
+            await send(message)
+
+        await app(scope, receive, marked)
+
+    return bound
 
 
 async def _harness_catalog_unavailable(request: Request, exc: Exception) -> Response:
@@ -815,7 +832,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.middleware("http")(_private_cache_boundary)
+    app.add_middleware(_private_cache_boundary)
     app.add_middleware(_launch_admission, policy=launch_admission)
     app.add_middleware(_fork_admission, policy=fork_admission)
     app.add_middleware(
