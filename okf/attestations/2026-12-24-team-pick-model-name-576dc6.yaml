@@ -1,0 +1,77 @@
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/team-pick-model-name"
+  at: "2026-12-24T06:10:10.637482Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for models not allowed, _catalog_options, by its id and full ID; read ADR-0063 lines 84 to 104 and ADR-0082 lines 125 to 160. The rest of the notes was not read."
+  details: "A team seat's launch check now takes a listed model by its id as well as by its Harbor name. ADR-0082 line 141 already says so; ADR-0063 says a launch refuses an unlisted model, which still holds."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-pick-model-name"
+  at: "2026-12-24T06:10:10.637482Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for models not allowed, _catalog_options, by its id and full ID; read ADR-0063 lines 84 to 104 and ADR-0082 lines 125 to 160. The rest of the notes was not read."
+  details: "A team seat's launch check now takes a listed model by its id as well as by its Harbor name. ADR-0082 line 141 already says so; ADR-0063 says a launch refuses an unlisted model, which still holds."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/team-pick-model-name"
+  at: "2026-12-24T06:10:10.637482Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for models not allowed, _catalog_options, by its id and full ID; read ADR-0063 lines 84 to 104 and ADR-0082 lines 125 to 160. The rest of the notes was not read."
+  details: "A team seat's launch check now takes a listed model by its id as well as by its Harbor name. ADR-0082 line 141 already says so; ADR-0063 says a launch refuses an unlisted model, which still holds."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/team-pick-model-name"
+  at: "2026-12-24T06:10:10.637482Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for models not allowed, _catalog_options, by its id and full ID; read ADR-0063 lines 84 to 104 and ADR-0082 lines 125 to 160. The rest of the notes was not read."
+  details: "A team seat's launch check now takes a listed model by its id as well as by its Harbor name. ADR-0082 line 141 already says so; ADR-0063 says a launch refuses an unlisted model, which still holds."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-pick-model-name"
+  at: "2026-12-24T06:10:10.637482Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for models not allowed, _catalog_options, by its id and full ID; read ADR-0063 lines 84 to 104 and ADR-0082 lines 125 to 160. The rest of the notes was not read."
+  details: "A team seat's launch check now takes a listed model by its id as well as by its Harbor name. ADR-0082 line 141 already says so; ADR-0063 says a launch refuses an unlisted model, which still holds."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/team-pick-model-name"
+  at: "2026-12-24T06:10:10.637482Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for models not allowed, _catalog_options, by its id and full ID; read ADR-0063 lines 84 to 104 and ADR-0082 lines 125 to 160. The rest of the notes was not read."
+  details: "A team seat's launch check now takes a listed model by its id as well as by its Harbor name. ADR-0082 line 141 already says so; ADR-0063 says a launch refuses an unlisted model, which still holds."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-pick-model-name"
+  at: "2026-12-24T06:10:13.387661Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for team seat, model check, _catalog_options and by its id. The notes were not read."
+  details: "run-submission.md, which these notes depend on, gained one paragraph on which model names a team seat's launch check takes; nothing these notes take from it changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-pick-model-name"
+  at: "2026-12-24T06:10:13.387661Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for team seat, model check, _catalog_options and by its id. The notes were not read."
+  details: "run-submission.md, which these notes depend on, gained one paragraph on which model names a team seat's launch check takes; nothing these notes take from it changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-pick-model-name"
+  at: "2026-12-24T06:10:13.387661Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for team seat, model check, _catalog_options and by its id. The notes were not read."
+  details: "run-submission.md, which these notes depend on, gained one paragraph on which model names a team seat's launch check takes; nothing these notes take from it changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-pick-model-name"
+  at: "2026-12-24T06:10:13.387661Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for team seat, model check, _catalog_options and by its id. The notes were not read."
+  details: "run-submission.md, which these notes depend on, gained one paragraph on which model names a team seat's launch check takes; nothing these notes take from it changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-pick-model-name"
+  at: "2026-12-24T06:10:13.387661Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for team seat, model check, _catalog_options and by its id. The notes were not read."
+  details: "run-submission.md, which these notes depend on, gained one paragraph on which model names a team seat's launch check takes; nothing these notes take from it changed."
