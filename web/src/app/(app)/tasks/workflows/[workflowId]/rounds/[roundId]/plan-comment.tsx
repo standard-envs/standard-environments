@@ -140,7 +140,8 @@ export function PointComments({
               <span className="font-medium">Answer: </span>
               <span>{comment.answer}</span>
             </p>
-          ) : comment.state === "sent" ? (
+          ) : null}
+          {comment.answer === null && comment.state === "sent" ? (
             <p className="text-[11px] text-faint">Sent to the planner.</p>
           ) : null}
           {comment.withheld !== null ? <p className="text-[11px] text-muted">{comment.withheld}</p> : null}

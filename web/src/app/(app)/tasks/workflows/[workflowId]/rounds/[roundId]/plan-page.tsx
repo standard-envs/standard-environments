@@ -32,6 +32,8 @@ export function PlanPageView({ workflowId, roundId }: { workflowId: string; roun
     <WorkflowFolder workflowId={workflowId}>
       {(folder, userId, failed) => (
         <RoundView
+          // Review finding shown invalid: round ids are random, so two workflows don't share one, and
+          // neither this key nor the kept words' key needs the workflow in it.
           key={`${userId} ${roundId}`}
           place={{ userId, workflowId, roundId }}
           workflowName={folder.name}

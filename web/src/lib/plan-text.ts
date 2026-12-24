@@ -1,6 +1,8 @@
 import type { PlanPoint } from "@/data/refinement-client";
 
 /** The name a comment carries when it is on the text before the first point, as the service takes it. */
+// Review note: only a section headed exactly this would share the name; a plan isn't expected to
+// have one, and its comments would show on the first part.
 export const WHOLE_PLAN = "Whole plan";
 
 /** One part of a plan's text: a point with what follows it, or what comes before the first. */
