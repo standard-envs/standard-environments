@@ -16372,6 +16372,32 @@
         "title": "JudgeSourceRead",
         "type": "object"
       },
+      "KeptWorkflowRead": {
+        "description": "A workflow its owner deleted, and when it is removed for good.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "remove_at": {
+            "format": "date-time",
+            "title": "Remove At",
+            "type": "string"
+          },
+          "workflow_id": {
+            "format": "uuid",
+            "title": "Workflow Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflow_id",
+          "name",
+          "remove_at"
+        ],
+        "title": "KeptWorkflowRead",
+        "type": "object"
+      },
       "KeyResolution": {
         "description": "Where one agent reads its provider API key from.\n\n``BaseAgent._env_sources`` is ``(self._extra_env, os.environ)`` in that\norder, and our credential lands in ``extra_env`` only: the API writes it\ninto the agent's Harbor config ``env`` (``ge_core.harbor_process``), which\n``AgentFactory`` passes as ``extra_env``, while ``local_runner._child_env``\ndeliberately keeps provider credentials out of the Harbor process\nenvironment so a task cannot copy an agent token into its verifier.\n\nAn agent that reaches the key through ``_get_env``/``_resolve_env`` or its\n``MODEL_CONNECTION`` therefore sees ours.  One that reads ``os.environ``\ndirectly never does, however well it supports the provider.",
         "enum": [
@@ -68812,6 +68838,32 @@
         ]
       }
     },
+    "/workflows/kept": {
+      "get": {
+        "description": "The last one deleted first, each with the time its removal is due.",
+        "operationId": "listKeptWorkflows",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/KeptWorkflowRead"
+                  },
+                  "title": "Response Listkeptworkflows",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The caller's deleted workflows that are still kept",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/workflows/{workflow_id}": {
       "get": {
         "description": "Prove the request's SE key belongs to this workflow and return its name.",
@@ -69220,6 +69272,46 @@
           }
         },
         "summary": "End a live run, or one session of it, or say that a run has ended",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}/kept": {
+      "delete": {
+        "description": "It goes as soon as its jobs have ended, at least an hour after they stopped.",
+        "operationId": "removeKeptWorkflow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not a workflow the caller deleted"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove the caller's deleted workflow now instead of on its date",
         "tags": [
           "workflows"
         ]

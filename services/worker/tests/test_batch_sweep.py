@@ -104,6 +104,8 @@ async def test_reconcile_isolates_local_recovery_and_remote_lane_failures(
         relaunch_review_runners=AsyncMock(return_value=0),
         maintain_activity_counts=AsyncMock(return_value=0),
         wake_run_end_events=AsyncMock(return_value=0),
+        date_closed_accounts=AsyncMock(return_value=0),
+        wake_data_removals=AsyncMock(return_value=0),
         reconcile_remote_lanes=remote,
     )
     activities = JobActivities(
@@ -152,6 +154,8 @@ async def test_reconcile_at_zero_interval_runs_local_recovery_and_skips_remote_s
     service.relaunch_review_runners = AsyncMock(return_value=0)  # type: ignore[method-assign]
     service.maintain_activity_counts = AsyncMock(return_value=0)  # type: ignore[method-assign]
     service.wake_run_end_events = AsyncMock(return_value=0)  # type: ignore[method-assign]
+    service.date_closed_accounts = AsyncMock(return_value=0)  # type: ignore[method-assign]
+    service.wake_data_removals = AsyncMock(return_value=0)  # type: ignore[method-assign]
     activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
     reconcile_orphans = AsyncMock(return_value=0)
     monkeypatch.setattr(activities, "reconcile_orphans", reconcile_orphans)

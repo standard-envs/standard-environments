@@ -193,6 +193,8 @@ async def test_reconcile_steps_run_campaigns_before_remote_lanes(
     service.close_refinement_jobs.return_value = None
     service.maintain_activity_counts.return_value = 0
     service.wake_run_end_events.return_value = 0
+    service.date_closed_accounts.return_value = 0
+    service.wake_data_removals.return_value = 0
     service.relaunch_review_runners.return_value = 0
 
     async def fail_campaigns() -> int:

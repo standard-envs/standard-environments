@@ -17,6 +17,7 @@ from ge_api.schemas import (
     TrialTeamMemberRead,
 )
 from ge_api.services.api_keys import MAX_KEYS_PER_HOUR
+from ge_api.services.data_removals import KEPT_DAYS
 from ge_api.services.docs_content import walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.jobs import NO_STORED_ARCHIVE_REFUSAL
@@ -1007,6 +1008,13 @@ def test_tasks_guide_says_the_hourly_key_limit():
         f"at most {MAX_KEYS_PER_HOUR} keys an hour, counting keys made in Settings"
         in text
     )
+
+
+def test_tasks_guide_says_how_long_deleted_data_is_kept():
+    """For a workflow and for an account, as many days as the code keeps them."""
+    text = _inline(_block("tasks", "tasks-agent-traces-folders-p")["content"])
+    for whose in ("it", "you"):
+        assert f"deletes what it holds for {whose} {KEPT_DAYS} days later" in text
 
 
 def test_tasks_guide_describes_workflow_owner_actions_and_share_api():

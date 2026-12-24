@@ -151,6 +151,7 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmarkTaskMember,
     CustomBenchmarkUnapprovedCount,
 )
+from ge_api.db.tables.data_removals import DataRemoval
 from ge_api.db.tables.dataset_pipelines import (
     DatasetPipelineDefinition,
     DatasetPipelineRun,
@@ -539,6 +540,7 @@ __all__ = [
     "TransferUsageEvent",
     "CostAttribution",
     "JobServingProvider",
+    "DataRemoval",
     "Dataset",
     "DatasetPrivateApp",
     "DatasetPrivateAppCredential",

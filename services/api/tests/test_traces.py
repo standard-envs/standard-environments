@@ -379,7 +379,9 @@ async def test_delete_records_cas_roots_before_the_database_cascade(
         table, key, row_id = "trace_groups", "group_id", GROUP_ID
 
     (record, delete) = [
-        sql for sql in _writes(session) if not sql.startswith("UPDATE api_keys ")
+        sql
+        for sql in _writes(session)
+        if sql.startswith(("INSERT INTO deleted_analysis_trees ", "DELETE "))
     ]
     assert record.startswith("INSERT INTO deleted_analysis_trees ")
     for digest in (MANIFEST_DIGEST, NATIVE_DIGEST, ATIF_DIGEST):
@@ -409,7 +411,7 @@ async def test_deleting_a_workflow_stops_its_keys_first() -> None:
 
     await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
 
-    (stop, delete) = _writes(session)
+    (stop, *_, delete) = _writes(session)
     assert stop == (
         "UPDATE api_keys SET revoked_at=now() "
         f"WHERE api_keys.workflow_id = '{FOLDER_ID}' AND api_keys.revoked_at IS NULL "
@@ -421,6 +423,33 @@ async def test_deleting_a_workflow_stops_its_keys_first() -> None:
         ("abc123", OWNER.user_id, "revoked", "owner"),
         ("def456", OWNER.user_id, "revoked", "owner"),
     ]
+
+
+async def test_deleting_a_workflow_dates_its_removal_and_wakes_the_worker() -> None:
+    """In the deletion's own transaction, so neither is without the other: what the
+    refinement service holds goes 30 days on, and its jobs are stopped now."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _folder()
+    session.scalars.side_effect = [[], []]
+
+    await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
+
+    (dated,) = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if call.args[0].is_insert
+    ]
+    assert dated.table.name == "data_removals"
+    (row,) = dated.compile(dialect=postgresql.dialect()).statement._multi_values[0]
+    values = {column.key: value for column, value in row.items()}
+    assert (values["owner_id"], values["workflow_id"], values["name"]) == (
+        OWNER.user_id,
+        FOLDER_ID,
+        "Workflow",
+    )
+    assert _sql(values["remove_at"]) == "now() + make_interval(secs=>2592000.0)"
+    wake = "SELECT pg_notify('ge_worker_queues', 'queue:data-removals') "
+    assert any(sql.startswith(wake) for sql in _executed(session))
 
 
 async def test_a_deleted_workflows_database_passwords_leave_the_vault() -> None:
@@ -1025,8 +1054,7 @@ async def test_each_owner_write_notifies_the_folder_and_every_reader(
     await write(session)
 
     executed = _executed(session)
-    (notice,) = [sql for sql in executed if "pg_notify" in sql]
-    assert f"'trace_folder:{FOLDER_ID}'" in notice
+    (notice,) = [sql for sql in executed if f"'trace_folder:{FOLDER_ID}'" in sql]
     readers = (
         "SELECT trace_folders.owner_id AS user_id FROM trace_folders "
         f"WHERE trace_folders.folder_id = '{FOLDER_ID}' UNION "

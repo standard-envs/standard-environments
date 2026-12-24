@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Iterator
+from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Annotated, Any, cast
 from uuid import UUID
@@ -14,7 +15,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import iterate_in_threadpool
 
@@ -35,6 +36,7 @@ from ge_api.deps import (
 )
 from ge_api.services import trace_ingest, trace_reads
 from ge_api.services.api_keys import key_opens_workflow
+from ge_api.services.data_removals import kept_workflows, remove_now
 from ge_api.services.local_transfer import (
     PAYMENT_REQUIRED,
     LocalTransfer,
@@ -113,6 +115,16 @@ class WorkflowConnectionRead(BaseModel):
     name: str
 
 
+class KeptWorkflowRead(BaseModel):
+    """A workflow its owner deleted, and when it is removed for good."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    workflow_id: UUID
+    name: str
+    remove_at: datetime
+
+
 _REFUSALS: dict[int | str, dict[str, Any]] = {
     403: {"description": "The key belongs to no workflow, or to another one"},
 }
@@ -151,6 +163,37 @@ async def _batch_body(request: Request) -> bytes:
             raise _too_large()
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+# Before `/{workflow_id}`, which would take `kept` for an id.
+@router.get(
+    "/kept",
+    response_model=list[KeptWorkflowRead],
+    summary="The caller's deleted workflows that are still kept",
+)
+async def list_kept_workflows(
+    principal: CurrentUser, session: DbSession
+) -> list[KeptWorkflowRead]:
+    """The last one deleted first, each with the time its removal is due."""
+    return [
+        KeptWorkflowRead.model_validate(kept)
+        for kept in await kept_workflows(session, principal.user_id)
+    ]
+
+
+@router.delete(
+    "/{workflow_id}/kept",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={404: {"description": "Not a workflow the caller deleted"}},
+    summary="Remove the caller's deleted workflow now instead of on its date",
+)
+async def remove_kept_workflow(
+    workflow_id: UUID, principal: CurrentUser, session: DbSession
+) -> None:
+    """It goes as soon as its jobs have ended, at least an hour after they stopped."""
+    if not await remove_now(session, principal.user_id, workflow_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found")
+    await session.commit()
 
 
 @router.get(

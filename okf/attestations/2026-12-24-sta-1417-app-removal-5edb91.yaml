@@ -1,28 +1,126 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T09:15:26.283997Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraph Deletion (STA-1207) and the sentence on a deleted workflow's keys against delete_trace_folder and revoke_workflow_keys. The rest was not re-read."
+  details: "A deleted workflow's keys are revoked, and what the refinement service holds goes 30 days later."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T09:15:27.553834Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against web/rest-inventory.json as its script wrote it. The rest was not re-read."
+  details: "Two operations on deleted workflows."
 - note: "okf/adrs/adr-0013-self-service-api-keys.md"
   by: "claude/sta-1417-app-removal"
-  at: "2026-12-24T10:53:27.971116Z"
+  at: "2026-12-24T09:15:30.240582Z"
   kind: reread
   status: pass
   method: "Read only the changed sentences on a deleted workflow's keys against revoke_workflow_keys and delete_trace_folder. The rest was not re-read."
   details: "Deleting a workflow revokes the keys made for it."
 - note: "okf/adrs/adr-0079-live-agent-tracing.md"
   by: "claude/sta-1417-app-removal"
-  at: "2026-12-24T10:53:27.971116Z"
-  kind: reread
-  status: pass
-  method: "Read only the changed sentences on a deleted workflow's keys against revoke_workflow_keys and delete_trace_folder. The rest was not re-read."
-  details: "Deleting a workflow revokes the keys made for it."
-- note: "okf/architectures/trace-data.md"
-  by: "claude/sta-1417-app-removal"
-  at: "2026-12-24T10:53:27.971116Z"
+  at: "2026-12-24T09:15:30.240582Z"
   kind: reread
   status: pass
   method: "Read only the changed sentences on a deleted workflow's keys against revoke_workflow_keys and delete_trace_folder. The rest was not re-read."
   details: "Deleting a workflow revokes the keys made for it."
 - note: "okf/architectures/docs-authoring.md"
   by: "claude/sta-1417-app-removal"
-  at: "2026-12-24T10:53:29.577031Z"
+  at: "2026-12-24T09:15:31.540672Z"
   kind: reread
   status: pass
-  method: "Searched for every line with delete, deletion or keys and read those lines against the four changed sentences of the two guides. The rest was not re-read."
-  details: "No sentence changes: what the note says of the folder instructions and of the delete confirmation still holds."
+  method: "Read only the sentence on the folder instructions against tasks.json and its new test. The rest was not re-read."
+  details: "The folder instructions also say when refinement deletes what it holds."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T09:23:01.996766Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because worker_wakes.py, db/tables/__init__.py, temporal-orchestration.md or workos-identity-lifecycle.md changed. Searched with grep -i for run-end, run_end, worker_wakes, ge_worker_queues, close_usage_attempts, _reconcile_steps, tombstone, trace_folders, identity_deletions and account deletion, and in the text with its lines joined for any form of delete or close within 60 characters of workflow, trace folder or account. The last search gave 13 sentences in these seven notes together; read those 13, and none is untrue after this change. The notes were not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T09:23:01.996766Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because worker_wakes.py, db/tables/__init__.py, temporal-orchestration.md or workos-identity-lifecycle.md changed. Searched with grep -i for run-end, run_end, worker_wakes, ge_worker_queues, close_usage_attempts, _reconcile_steps, tombstone, trace_folders, identity_deletions and account deletion, and in the text with its lines joined for any form of delete or close within 60 characters of workflow, trace folder or account. The last search gave 13 sentences in these seven notes together; read those 13, and none is untrue after this change. The notes were not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T09:23:01.996766Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because worker_wakes.py, db/tables/__init__.py, temporal-orchestration.md or workos-identity-lifecycle.md changed. Searched with grep -i for run-end, run_end, worker_wakes, ge_worker_queues, close_usage_attempts, _reconcile_steps, tombstone, trace_folders, identity_deletions and account deletion, and in the text with its lines joined for any form of delete or close within 60 characters of workflow, trace folder or account. The last search gave 13 sentences in these seven notes together; read those 13, and none is untrue after this change. The notes were not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T09:23:01.996766Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because worker_wakes.py, db/tables/__init__.py, temporal-orchestration.md or workos-identity-lifecycle.md changed. Searched with grep -i for run-end, run_end, worker_wakes, ge_worker_queues, close_usage_attempts, _reconcile_steps, tombstone, trace_folders, identity_deletions and account deletion, and in the text with its lines joined for any form of delete or close within 60 characters of workflow, trace folder or account. The last search gave 13 sentences in these seven notes together; read those 13, and none is untrue after this change. The notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T09:23:01.996766Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because worker_wakes.py, db/tables/__init__.py, temporal-orchestration.md or workos-identity-lifecycle.md changed. Searched with grep -i for run-end, run_end, worker_wakes, ge_worker_queues, close_usage_attempts, _reconcile_steps, tombstone, trace_folders, identity_deletions and account deletion, and in the text with its lines joined for any form of delete or close within 60 characters of workflow, trace folder or account. The last search gave 13 sentences in these seven notes together; read those 13, and none is untrue after this change. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T09:23:01.996766Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because worker_wakes.py, db/tables/__init__.py, temporal-orchestration.md or workos-identity-lifecycle.md changed. Searched with grep -i for run-end, run_end, worker_wakes, ge_worker_queues, close_usage_attempts, _reconcile_steps, tombstone, trace_folders, identity_deletions and account deletion, and in the text with its lines joined for any form of delete or close within 60 characters of workflow, trace folder or account. The last search gave 13 sentences in these seven notes together; read those 13, and none is untrue after this change. The notes were not re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T09:23:01.996766Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because worker_wakes.py, db/tables/__init__.py, temporal-orchestration.md or workos-identity-lifecycle.md changed. Searched with grep -i for run-end, run_end, worker_wakes, ge_worker_queues, close_usage_attempts, _reconcile_steps, tombstone, trace_folders, identity_deletions and account deletion, and in the text with its lines joined for any form of delete or close within 60 characters of workflow, trace folder or account. The last search gave 13 sentences in these seven notes together; read those 13, and none is untrue after this change. The notes were not re-read."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T10:39:06.504814Z"
+  kind: reread
+  status: pass
+  method: "Read only the new section on removals and the table of last_error above it against _ERRORS in both workers, _keep and build_data_removals. Its two SQL statements were not run as written. The rest was not re-read."
+  details: "New section: when a removal doesn't go through."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T10:39:08.317726Z"
+  kind: reread
+  status: pass
+  method: "Read only the new section on data removals and the run-ended section before it against main.py, Outbox, build_data_removals and _reconcile_steps. The rest was not re-read."
+  details: "New section on data removals."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T10:39:09.891205Z"
+  kind: reread
+  status: pass
+  method: "Read only the sentence listing the reconcile's steps against _reconcile_steps and what date_closed_accounts and wake_due_data_removals read and write. The rest was not re-read."
+  details: "Adds date_closed_accounts and wake_data_removals."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T10:39:11.358989Z"
+  kind: reread
+  status: pass
+  method: "Read only the item on the one reconcile and its steps against _reconcile_steps. It named neither refinement_close nor run_end_events before this change, and still does not. The rest was not re-read."
+  details: "The reconcile's list gains closed_accounts and data_removals."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T10:39:12.851652Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraph on a tombstoned linked identity against _stands and date_closed_accounts in ge_worker/data_removals.py and can_sign_in. The rest was not re-read."
+  details: "The reconcile dates a closed account's removal, and takes the date away once it is opened again."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T10:48:11.285218Z"
+  kind: reread
+  status: pass
+  method: "Read only decision 7 against ge_worker/data_removals.py. The rest was not re-read."
+  details: "Decision 7 says that jobs are told to stop at once and the rest goes 30 days later, and names ADR-0096."
+- note: "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-24T10:48:12.560125Z"
+  kind: reread
+  status: pass
+  method: "Written with the code and read whole again after its last edit against data_removals.py in the worker and the API, delete_trace_folder, the two kept routes and has_dev_database. The order of the calls, both waits, a lost wake, an account closed before the release, one opened again and closed again, and two workers also ran on a scratch Postgres 18 with a stand-in service."
+  details: "New: how a deleted workflow or a closed account is removed."

@@ -13,6 +13,7 @@ sources:
   - resource: "services/api/src/ge_api/main.py"
   - resource: "services/api/src/ge_api/deps.py"
   - resource: "services/worker/src/ge_worker/run_end_events.py"
+  - resource: "services/worker/src/ge_worker/data_removals.py"
   - resource: "infra/main-vm/compose.yaml"
   - resource: "infra/main-vm/env.example"
   - resource: ".env.local.example"
@@ -23,6 +24,7 @@ sources:
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  - "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
   - "okf/architectures/trace-data.md"
   - "okf/runbooks/main-vm.md"
 depends_on: []
@@ -169,4 +171,34 @@ long again as the setting was wrong. To send them now:
 UPDATE workflow_run_events SET next_attempt_at = NULL
 WHERE delivered_at IS NULL AND refused_at IS NULL;
 SELECT pg_notify('ge_worker_queues', 'queue:run-end-events');
+```
+
+## When a removal doesn't go through
+
+`data_removals` has one row for each deleted workflow and each closed account
+([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)). This lists what is late:
+
+```sql
+SELECT removal_id, owner_id, workflow_id, remove_at, stopped_at, attempts, next_attempt_at, last_error
+FROM data_removals
+WHERE removed_at IS NULL AND (remove_at < now() OR attempts > 0)
+ORDER BY remove_at;
+```
+
+`stopped_at` is empty until the service has said that no job is left, and the removal waits
+for that and an hour more. A row long past its time with no `last_error` is one no worker asks
+for. A local worker never asks for production's, so look whether production's own worker runs
+and has the address. `attempts` counts the calls in a row that failed. `last_error` has
+the words of the table above, except that `not_understood` is asked again too, and two more:
+
+| `last_error` | What to look at |
+| -- | -- |
+| `stopping` | a job is still being deleted. If it stays so, the service's log |
+| `not_stopped` | a job was open on the date. The worker stops it first; nothing to do |
+
+After a wrong setting is put right, send them now:
+
+```sql
+UPDATE data_removals SET next_attempt_at = NULL WHERE removed_at IS NULL;
+SELECT pg_notify('ge_worker_queues', 'queue:data-removals');
 ```

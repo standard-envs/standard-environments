@@ -13,6 +13,7 @@ QUEUE_CHANNEL = "ge_worker_queues"
 #: A dispatcher notice adds its deployment after this; one that adds none wakes all.
 DISPATCHER_SUBJECT = "queue:dispatcher:"
 RUN_END_EVENTS_SUBJECT = "queue:run-end-events"
+DATA_REMOVALS_SUBJECT = "queue:data-removals"
 #: The first wait of an outbox whose delivery failed; each failure after it doubles it.
 DELIVERY_BACKOFF_SECONDS = 5
 

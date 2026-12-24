@@ -108,7 +108,9 @@ missing one without writing. It reads the identity and its account in one transa
 and leaves `users.email` and the profile-lookup claim as stored, so a changed email
 reaches the account on the next ordinary sign-in or identity-sync pass.
 Any tombstoned linked identity denies that GE account;
-recovery/linking requires a separate reviewed procedure. GE's `is_active`, roles,
+recovery/linking requires a separate reviewed procedure. Once no linked identity is tombstoned
+any more, the next reconcile takes away the date on which the account's data was to be removed
+([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)). GE's `is_active`, roles,
 capabilities, owned data and mappings remain unchanged; its stored `users.permissions`
 is emptied ("Stored permissions" below). Ordinary logout is unrelated
 to deletion and does not change existing run authority.

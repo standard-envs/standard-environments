@@ -1,0 +1,166 @@
+"""Have the refinement service stop, and on its date remove, what it holds for a deleted
+workflow or a closed account (ADR-0096)."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import DataRemoval, IdentityDeletion, User
+from ge_api.services.data_removals import ACCOUNTS_SINCE, date_removals, wake
+from ge_api.services.identity import tombstoned
+from ge_api.services.worker_wakes import DATA_REMOVALS_SUBJECT, DELIVERY_BACKOFF_SECONDS
+from ge_api.settings import ApiSettings
+from ge_worker.run_end_events import Answer, Outbox, RefinementSender, worker_identity
+from ge_worker.settings import sends_to_refinement
+
+logger = logging.getLogger(__name__)
+
+STOP_PATH = "/removals/stop"
+REMOVE_PATH = "/removals/remove"
+#: How long a stopped job can still write: the life of its last storage token.
+LAST_TOKEN = timedelta(hours=1)
+#: What these two calls mean by a status that says something else of an event.
+_ERRORS: dict[int | None, str] = {202: "stopping", 409: "not_stopped"}
+
+
+def _closed(owner: sa.ColumnExpressionArgument[Any]) -> sa.ColumnElement[bool]:
+    """Whether the account is closed, and was still open at `ACCOUNTS_SINCE`."""
+    before = IdentityDeletion.recorded_at < ACCOUNTS_SINCE
+    return sa.and_(tombstoned(owner), ~tombstoned(owner).where(before))
+
+
+def _stands() -> sa.ColumnElement[bool]:
+    """Whether a row's date still holds: a workflow's always, an account's until it is
+    opened again, so closed a second time it needs a new one."""
+    owner = DataRemoval.owner_id
+    before = IdentityDeletion.recorded_at <= DataRemoval.created_at
+    return sa.or_(
+        DataRemoval.workflow_id.is_not(None),
+        tombstoned(owner).where(before),
+        ~sa.exists().where(User.user_id == owner),
+    )
+
+
+def _open() -> sa.Select[tuple[DataRemoval]]:
+    """Everything the service has not removed yet."""
+    return sa.select(DataRemoval).where(DataRemoval.removed_at.is_(None), _stands())
+
+
+def _due(row: DataRemoval) -> datetime | None:
+    """When the row's next call goes, None for now: its stop at once, its removal on its
+    date and once a stopped job can no longer write, neither before a retry's time."""
+    times = [row.next_attempt_at]
+    if row.stopped_at is not None:
+        times += [row.remove_at, row.stopped_at + LAST_TOKEN]
+    return max((time for time in times if time is not None), default=None)
+
+
+class DataRemovals(Outbox[UUID]):
+    """Asks for each stop until it is confirmed, and then for the removal."""
+
+    subject = DATA_REMOVALS_SUBJECT
+
+    async def _waiting(self) -> Sequence[tuple[UUID, datetime | None]]:
+        """Each open removal, and when its next call goes."""
+        async with self._sessions() as session:
+            return [
+                (row.removal_id, _due(row)) for row in await session.scalars(_open())
+            ]
+
+    async def _send_next(self, removal_id: UUID) -> None:
+        """Send the row's stop or removal with no connection held; keep the answer."""
+        async with self._sessions() as session:
+            row = await session.get(DataRemoval, removal_id)
+        if row is None or row.removed_at is not None:
+            return
+        due = _due(row)
+        if due is not None and due > self._clock():  # Another worker took it further.
+            return
+        body = {"type": "account", "owner": row.owner_id}
+        if row.workflow_id is not None:
+            body |= {"type": "workflow", "workflow": str(row.workflow_id)}
+        path = STOP_PATH if row.stopped_at is None else REMOVE_PATH
+        await self._keep(row, await self._send(path, body))
+
+    async def _keep(self, sent: DataRemoval, answer: Answer) -> None:
+        """Write how far *sent* came, or why not and when it is asked again."""
+        now = self._clock()
+        async with self._sessions() as session, session.begin():
+            row = await session.get(DataRemoval, sent.removal_id, with_for_update=True)
+            if (
+                row is None
+                or row.removed_at is not None
+                or row.stopped_at != sent.stopped_at
+            ):
+                return  # Another worker has its answer.
+            if answer.error is None:
+                if row.stopped_at is None:
+                    row.stopped_at = now
+                else:
+                    row.removed_at, row.name = now, None
+                row.attempts, row.next_attempt_at, row.last_error = 0, None, None
+                return
+            error = _ERRORS.get(answer.status, answer.error)
+            if error == "not_stopped":
+                row.stopped_at = None
+            wait = DELIVERY_BACKOFF_SECONDS * 2**row.attempts
+            row.next_attempt_at = now + timedelta(seconds=wait)
+            row.attempts += 1
+            row.last_error = error
+        logger.warning("data removal %s asked again: %s", sent.removal_id, error)
+
+
+def build_data_removals(
+    api: ApiSettings, core_settings: Any, sessions: async_sessionmaker[AsyncSession]
+) -> DataRemovals | None:
+    """The removals at the refinement service *api* names. None where it names none, so
+    the rows wait, and on another stack's database: that stack's own worker asks."""
+    if not sends_to_refinement(core_settings, api):
+        return None
+    audience = api.refinement_service_audience
+    token = worker_identity(core_settings, audience) if audience else None
+    return DataRemovals(sessions, RefinementSender(api.refinement_service_url, token))
+
+
+async def wake_due_data_removals(
+    sessions: async_sessionmaker[AsyncSession],
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> int:
+    """Send a lost wake again when the deployment's reconcile finds a removal due."""
+    async with sessions() as session, session.begin():
+        times = [_due(row) for row in await session.scalars(_open())]
+        if not any(due is None or due <= clock() for due in times):
+            return 0
+        await wake(session)
+    return 1
+
+
+async def date_closed_accounts(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Date the removal of each closed account that has no date yet, after taking away
+    the date of each one opened again; how many were dated."""
+    dated = sa.exists().where(
+        DataRemoval.owner_id == User.user_id, DataRemoval.workflow_id.is_(None)
+    )
+    closed = sa.select(User.user_id).where(_closed(User.user_id), ~dated)
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.delete(DataRemoval)
+            .where(~_stands())
+            .execution_options(synchronize_session=False)
+        )
+        owners = list(await session.scalars(closed))
+        await date_removals(
+            session,
+            [
+                {"owner_id": owner, "workflow_id": None, "name": None}
+                for owner in owners
+            ],
+        )
+    return len(owners)

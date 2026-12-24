@@ -1625,6 +1625,8 @@ trigger records the owner and folder IDs in `gateway_call_work` before commit, i
 for empty folders. The control worker deletes everything under `workflow_prefix` in
 the private store. It acknowledges the work after success, so a failed listing,
 partial delete or worker restart leaves a retry that lists the prefix again.
+What the refinement service holds for the workflow goes 30 days later
+([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)).
 A WorkOS deletion writes a tombstone and requests removal of recorded gateway calls
 through `gateway_call_deletion_identity`. It leaves trace folders and their files in place.
 

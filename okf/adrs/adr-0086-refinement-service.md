@@ -95,7 +95,8 @@ processes that serve every page.
 6. **Separate releases.** Neither release waits for the other. The app's own release path
    ([ADR-0028](adr-0028-deploys-ship-on-a-release.md)) does not change.
 7. **Deletion.** Deleting a workflow or an account in the app also deletes what the
-   service holds for it.
+   service holds for it: its jobs are told to stop at once and the rest goes 30 days later
+   ([ADR-0096](adr-0096-deleted-data-is-removed-on-a-date.md)).
 8. **Without the service.** A copy of the app with no service address shows none of this:
    no page, no button, no error.
 9. **One download.** A workflow's owner can download everything kept of it, the service's

@@ -89,6 +89,7 @@ from ge_worker.control_lease import (
     ControlLeaseLost,
     acquire_control_lease,
 )
+from ge_worker.data_removals import build_data_removals
 from ge_worker.dispatcher_wakes import dispatcher_wakes
 from ge_worker.gateway_cleanup import GatewayCleanupActivities
 from ge_worker.instance_lock import acquire_instance_locks
@@ -874,6 +875,16 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                 if run_ends is not None
                 else None
             )
+            removals = (
+                build_data_removals(get_api_settings(), services.settings, sessionmaker)
+                if "control" in queues
+                else None
+            )
+            data_removals = (
+                asyncio.create_task(removals.run(stop))
+                if removals is not None
+                else None
+            )
             # No reader yet by design: stacked pull requests add them, and the rows
             # must be built and current before any reader serves from them.
             run_rows = (
@@ -1094,6 +1105,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     ("relay lapses", relay_lapse_checks),
                     ("agent verdicts", agent_verdicts),
                     ("run-end events", run_end_events),
+                    ("data removals", data_removals),
                     ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),
                     ("gateway call records", record_work),
