@@ -1,0 +1,111 @@
+"use client";
+
+import { useQueries, useQuery } from "@tanstack/react-query";
+
+import { FilePreview, FileRow, runFolderQueryKey } from "@/components/run-folder";
+import { TrialTeamMembers } from "@/components/trial-team-members";
+import type { fetchApiTrial } from "@/data/client";
+import { fetchAllTrialFiles, fetchTrialFile, type RunFolderPhase } from "@/data/trial-stream";
+import { readTeamMessages } from "@/lib/team-run";
+
+type TeamMember = Awaited<ReturnType<typeof fetchApiTrial>>["team_members"][number];
+
+/** A run-folder path's label as one of *seat*'s logs, else null; its transcript is listed under Traces. */
+function seatLog(path: string, seat: string): string | null {
+  const [name, folder, agent, step, steps] = path.split("/").reverse();
+  if (folder !== seat || agent !== "agent" || name === "trajectory.json") return null;
+  return steps === "steps" ? `${step}/${name}` : name;
+}
+
+/** A team trial's seats, their failed seats' logs and its messages, from the run folder
+ *  only for a viewer who may read it (its submitter, or an admin). */
+export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, phase }: {
+  trialId: string;
+  devUserId: string;
+  members: readonly TeamMember[];
+  errors: Readonly<Record<string, string>>;
+  canReadFolder: boolean;
+  phase?: RunFolderPhase;
+}) {
+  const listing = useQuery({
+    queryKey: runFolderQueryKey(trialId, devUserId, null, phase),
+    queryFn: () => fetchAllTrialFiles(trialId, phase),
+    enabled: canReadFolder && members.length > 0,
+  });
+  const files = listing.data?.files ?? [];
+  /** The log rows of one seat, or null when the folder holds none. */
+  const logs = (seat: string) => {
+    const found = files.flatMap((file) => {
+      const label = seatLog(file.path, seat);
+      return label === null ? [] : [{ file, label }];
+    });
+    return found.length === 0 ? null : (
+      <div role="group" aria-label={`${seat} logs`}>
+        {found.map(({ file, label }) => (
+          <FileRow key={file.path} trialId={trialId} devUserId={devUserId} file={file} label={label} indent={0} phase={phase} />
+        ))}
+      </div>
+    );
+  };
+  return (
+    <>
+      <TrialTeamMembers members={members} errors={errors} logs={logs} />
+      {listing.error ? (
+        <p role="alert" className="px-3 pb-3 font-mono text-[11px] text-err">
+          Failed to read the team&apos;s files: {listing.error.message}
+        </p>
+      ) : null}
+      <TeamMessages
+        trialId={trialId}
+        devUserId={devUserId}
+        phase={phase}
+        paths={files.map((file) => file.path).filter((path) => /(^|\/)agent\/hub\/messages\.json$/.test(path))}
+      />
+    </>
+  );
+}
+
+/** The messages the team's hub saved, in number order; nothing when it saved no file. */
+function TeamMessages({ trialId, devUserId, phase, paths }: {
+  trialId: string;
+  devUserId: string;
+  phase?: RunFolderPhase;
+  paths: readonly string[];
+}) {
+  const files = useQueries({
+    queries: paths.map((path) => ({
+      queryKey: [...runFolderQueryKey(trialId, devUserId, null, phase), path],
+      queryFn: () => fetchTrialFile(trialId, path, phase),
+    })),
+  });
+  const failed = files.find((file) => file.error);
+  // A file past the content route's size arrives cut and will not parse, so it is shown as it is.
+  const cut = files.some((file) => file.data?.truncated);
+  const messages = cut ? [] : readTeamMessages(files.map((file) => file.data?.text ?? ""));
+  if (!failed && !cut && messages.length === 0) return null;
+  return (
+    <section aria-label="Messages" className="border-t border-border">
+      <h3 className="section-label px-3 py-2.5">messages</h3>
+      {failed ? (
+        <p role="alert" className="px-3 pb-3 font-mono text-[11px] text-err">
+          Failed to read the messages: {failed.error?.message}
+        </p>
+      ) : null}
+      {cut ? paths.map((path) => (
+        <FilePreview key={path} trialId={trialId} devUserId={devUserId} path={path} phase={phase} />
+      )) : (
+        <ol className="px-3 pb-3 text-xs">
+          {messages.map((message) => (
+            <li key={message.n} className="border-t border-border-soft py-1.5">
+              <p className="font-mono text-muted">
+                <time dateTime={message.utc} title={message.utc}>{message.utc.slice(11, 19)}</time>
+                {` ${message.from} → ${message.to}`}
+              </p>
+              <p className="mt-0.5 whitespace-pre-wrap break-words">{message.text}</p>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}

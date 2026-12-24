@@ -79,6 +79,7 @@ import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 import { useCancelRun } from "@/data/runs-hooks";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
+import { modelOrFallback } from "@/lib/team-run";
 import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
 import { RunGroupBuildLogs } from "./run-group-build-logs";
 import { taskJobHref } from "./run-link";
@@ -636,7 +637,7 @@ function GroupRow({
                 <span key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}>
                   <span>{targetHarnessLabel(target)}</span>
                   <span className="block text-[10.5px] text-faint">
-                    {displayModelName(target.modelName) ?? "runtime default"}
+                    {modelOrFallback(target.harness, displayModelName(target.modelName), "runtime default")}
                   </span>
                   {targetMetaLine(target) ? (
                     <span className="block text-[10.5px] text-faint">
@@ -852,8 +853,7 @@ function GroupRow({
                             <dd
                               key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}
                             >
-                              {targetHarnessLabel(target)} ·{" "}
-                              {displayModelName(target.modelName) ?? "runtime default"}
+                              {[targetHarnessLabel(target), modelOrFallback(target.harness, displayModelName(target.modelName), "runtime default")].filter(Boolean).join(" · ")}
                               {targetMetaLine(target) ? (
                                 <span className="block text-[10.5px] text-faint">
                                   {targetMetaLine(target)}

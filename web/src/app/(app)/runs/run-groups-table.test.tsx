@@ -3932,3 +3932,12 @@ it("shows the server's refusal on the trial's row and keeps its Cancel", async (
   expect(within(refusal.closest("li")!).getByRole("button", { name: "Cancel run 4990fc52" })).toBeEnabled();
   expect(within(rows).queryByText("cancel requested")).toBeNull();
 });
+
+it("names no model for a team target that recorded none, and still does for a single agent", async () => {
+  const targets = [{ harness: "team-harness", model_name: null }, { harness: "codex", model_name: null }];
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageOf([groupWire({ targets })])));
+  renderTable();
+
+  expect(await screen.findByText("team-harness")).toBeInTheDocument();
+  expect(screen.getAllByText("runtime default")).toHaveLength(1);
+});

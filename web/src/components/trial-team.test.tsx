@@ -1,0 +1,109 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, it, vi } from "vitest";
+
+import { trialWireSchema } from "@/data/client";
+import { fetchAllTrialFiles, fetchTrialFile, type TrialFile } from "@/data/trial-stream";
+
+import { TrialTeam } from "./trial-team";
+
+vi.mock("@/data/trial-stream", async (original) => ({
+  ...await original<typeof import("@/data/trial-stream")>(),
+  fetchAllTrialFiles: vi.fn(),
+  fetchTrialFile: vi.fn(),
+}));
+
+const MEMBERS = trialWireSchema.shape.team_members.parse([
+  { seat_name: "agent1", lifecycle_status: "timed_out" },
+  { seat_name: "agent7", lifecycle_status: "errored" },
+]);
+
+/** One run-folder row as the listing serves it, under the trial's own folder. */
+const file = (path: string): TrialFile => ({
+  path: `trial-x/${path}`, mediaType: "application/octet-stream", sizeBytes: 210,
+  modifiedAt: null, previewable: true, downloadable: true,
+});
+
+const LOGS = ["agent/agent7/antigravity-cli.err", "agent/agent7/trajectory.json", "agent/agent1/claude-code.txt"].map(file);
+const SENT = { n: 1, utc: "2026-12-24T15:15:56.912098Z", from: "orchestrator", to: ["agent7"], text: "ping: roll call" };
+
+/** Render the team of a trial whose run folder holds *files*. */
+function renderTeam(files: readonly TrialFile[], canReadFolder = true) {
+  vi.mocked(fetchAllTrialFiles).mockResolvedValue({ files, truncated: false, directories: [] });
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TrialTeam
+        trialId="t1" devUserId="u1" members={MEMBERS} canReadFolder={canReadFolder} phase="agent"
+        errors={canReadFolder ? { agent7: "NonZeroAgentExitCodeError" } : {}}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(fetchTrialFile).mockResolvedValue({ ...file("agent/hub/messages.json"), truncated: false, text: JSON.stringify([SENT]) });
+});
+
+it("shows a failed seat's recorded error and its log files, not its transcript or another seat's", async () => {
+  renderTeam(LOGS);
+
+  const logs = await screen.findByRole("group", { name: "agent7 logs" });
+  expect(within(logs).getByRole("button", { name: "antigravity-cli.err" })).toBeInTheDocument();
+  expect(within(logs).queryByText("trajectory.json")).not.toBeInTheDocument();
+  expect(screen.queryByText("claude-code.txt")).not.toBeInTheDocument();
+  expect(screen.getByText("errored").closest("td")).toHaveTextContent("NonZeroAgentExitCodeError");
+  expect(fetchAllTrialFiles).toHaveBeenCalledWith("t1", "agent");
+});
+
+it("opens a log in place", async () => {
+  renderTeam(LOGS);
+  vi.mocked(fetchTrialFile).mockResolvedValue({ ...LOGS[0], truncated: false, text: "error: request failed (code 403)" });
+
+  await userEvent.click(await screen.findByRole("button", { name: "antigravity-cli.err" }));
+
+  expect(await screen.findByText("error: request failed (code 403)")).toBeInTheDocument();
+});
+
+it("names a later step's log by its step", async () => {
+  renderTeam([file("steps/second/agent/agent7/codex.txt")]);
+
+  expect(await screen.findByRole("button", { name: "second/codex.txt" })).toBeInTheDocument();
+});
+
+it("lists the saved messages with their sender, recipient and text", async () => {
+  renderTeam([file("agent/hub/messages.json")]);
+
+  const messages = await screen.findByRole("region", { name: "Messages" });
+  expect(messages).toHaveTextContent("15:15:56 orchestrator → agent7");
+  expect(messages).toHaveTextContent("ping: roll call");
+  expect(fetchTrialFile).toHaveBeenCalledWith("t1", "trial-x/agent/hub/messages.json", "agent");
+});
+
+it("shows no messages panel for a team that saved none, as in the task's own terminals", async () => {
+  renderTeam(LOGS);
+
+  await screen.findByRole("group", { name: "agent7 logs" });
+  expect(screen.queryByRole("region", { name: "Messages" })).not.toBeInTheDocument();
+  expect(fetchTrialFile).not.toHaveBeenCalled();
+});
+
+it("says a run folder it cannot list failed, rather than showing none", async () => {
+  vi.mocked(fetchAllTrialFiles).mockRejectedValue(new Error("HTTP 503"));
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <TrialTeam trialId="t1" devUserId="u1" members={MEMBERS} canReadFolder errors={{}} />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Failed to read the team's files: HTTP 503");
+});
+
+it("reads no run folder for a viewer who may not", () => {
+  renderTeam([...LOGS, file("agent/hub/messages.json")], false);
+
+  expect(screen.getByRole("region", { name: "Team" })).toBeInTheDocument();
+  expect(fetchAllTrialFiles).not.toHaveBeenCalled();
+  expect(screen.queryByRole("region", { name: "Messages" })).not.toBeInTheDocument();
+});

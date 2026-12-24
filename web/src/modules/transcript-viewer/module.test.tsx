@@ -1286,3 +1286,29 @@ describe("a cancelled row", () => {
     expect(screen.getByText("cancelled")).toHaveClass("text-warn");
   });
 });
+
+describe("a team run", () => {
+  const NO_STEPS = "No steps recorded for this trial.";
+  const ending = { teamEnded: "timeout", exceptionType: "AgentTimeoutError", message: "Agent execution timed out after 1800.0 seconds" };
+  const team = (over: Partial<Transcript>) => transcriptWith([], { agent: "team-harness", model: null, ...over });
+
+  it("says how it ended, and does not claim its seats recorded no steps", () => {
+    renderViewer(team({ ending }));
+    expect(screen.getByRole("status", { name: "Run ended" }))
+      .toHaveTextContent("timeout · AgentTimeoutError: Agent execution timed out after 1800.0 seconds");
+    expect(screen.queryByText(NO_STEPS)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [{ teamEnded: "stop-rule finished", exceptionType: null, message: null }, "stop-rule finished"],
+    [{ teamEnded: null, exceptionType: "AgentTimeoutError", message: null }, "AgentTimeoutError"],
+  ])("shows only what was recorded (%o)", (recorded, text) => {
+    renderViewer(team({ ending: recorded }));
+    expect(screen.getByRole("status", { name: "Run ended" }).textContent).toBe(`run ended${text}`);
+  });
+
+  it("shows no ending line when nothing was recorded", () => {
+    renderViewer(team({ ending: { teamEnded: null, exceptionType: null, message: null } }));
+    expect(screen.queryByRole("status", { name: "Run ended" })).not.toBeInTheDocument();
+  });
+});

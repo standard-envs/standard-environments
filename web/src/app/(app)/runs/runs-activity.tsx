@@ -12,6 +12,7 @@ import { runDestination, runLogsDestination, type RunDestination } from "./run-l
 import { RunDestinationControl, useRunNavigation } from "./run-navigation";
 import { RunTask, runTaskLabel } from "./runs-table";
 import { displayRunModels } from "@/data/runs-client";
+import { modelOrFallback } from "@/lib/team-run";
 import { formatViewerTimestamp } from "@/lib/utils";
 
 /**
@@ -201,7 +202,7 @@ function ActiveRunRow({ run, devUserId, onOpen, notice }: {
         {run.agent ?? "—"}
       </span>
       <span className="font-mono text-[11px] text-faint">
-        {displayRunModels(run.model) ?? "runtime default"}
+        {modelOrFallback(run.agent, displayRunModels(run.model), "runtime default")}
       </span>
       <div className="flex-1" />
       <span className="font-mono text-[11px] text-faint">

@@ -643,10 +643,12 @@ export function Workbench({
                     kind="agent"
                     value={resources.transcript?.agent ?? "unknown agent"}
                   />
-                  <EntityChip
-                    kind="model"
-                    value={resources.transcript?.model ?? "unknown model"}
-                  />
+                  {resources.transcript?.model === null ? null : (
+                    <EntityChip
+                      kind="model"
+                      value={resources.transcript?.model ?? "unknown model"}
+                    />
+                  )}
                   {retainedTrial && sourceJobTerminal ? (
                     <TrialGradingRetryControl
                       trialId={retainedTrial}

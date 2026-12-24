@@ -20,6 +20,7 @@ sources:
   - "web/src/components/team-launch.tsx"
   - "web/src/components/team-seat-picker.tsx"
   - "web/src/components/trial-team-members.tsx"
+  - "web/src/components/trial-team.tsx"
   - "web/src/data/team-plans-client.ts"
   - "services/api/src/ge_api/services/reward_rules.py"
   - "services/api/src/ge_api/services/trial_artifacts.py"
@@ -125,7 +126,8 @@ linked group membership. Build full rosters only when streaming CLI targets.
 `--summary` returns these counts directly. Full output streams each distinct target. Import, stored version identity, seat playback
 and grade display can be checked independently of a hosted run.
 The trial page lists each stored seat's state, assignment and usage (STA-1077). It shows no seat of a
-running trial, because seats are stored when the trial's results are. That page and the planner write
+running trial, because seats are stored when the trial's results are. Since STA-1568 it also shows a failed
+seat's recorded error and files and the hub's messages, to viewers who may read the run folder. That page and the planner write
 `default effort` for a planned model seat with no level, on every lane that takes a team launch; neither
 reads a level from the seat's log. A script seat has no effort, and a seat with no frozen lineup, such as
 an imported one, shows none (`seatEffortLabel`, `web/src/lib/effort-label.ts`). The planner writes no

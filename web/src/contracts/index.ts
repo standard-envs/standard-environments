@@ -1195,7 +1195,8 @@ export interface Transcript {
   /** Authoritative task name retained with the trial, when available. */
   readonly taskName?: string | null;
   readonly agent: string;
-  readonly model: string;
+  /** Null for a team run with no model recorded for it: each seat ran its own. */
+  readonly model: string | null;
   /** The model the CLI actually ran, from its trajectory (191); null when unattested. */
   readonly resolvedModel?: string | null;
   /** Harbor's agent version: the pinned release, else the one it detected. */
@@ -1226,6 +1227,12 @@ export interface Transcript {
   /** 166: set when the platform classified the attempt as failed before
       scoring (for example the agent never reached a model). */
   readonly attemptFailure?: AttemptFailure | null;
+  /** How a team run ended; absent for any other run. */
+  readonly ending?: {
+    readonly teamEnded: string | null;
+    readonly exceptionType: string | null;
+    readonly message: string | null;
+  } | null;
   readonly costMeasurementSource:
     | "harbor_context"
     | "atif_final_metrics"

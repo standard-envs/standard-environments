@@ -1814,6 +1814,23 @@ describe("fetchTranscript / fetchGrade", () => {
     expect(grade.reportedReward).toBe(0);
   });
 
+  it("gives a team run no model and carries how it ended, unlike a single agent's", async () => {
+    const unnamed = { model_name: null, resolved_model_name: null };
+    const team = apiTrialWire({
+      ...unnamed, agent_name: "team-harness", exception_type: "AgentTimeoutError",
+      harbor_payload: { agent_result: { metadata: { team: { ended: "timeout" } } } },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(team)));
+    const led = present(await client.fetchTranscript(team.trial_id, "dev-contributor"));
+    expect(led.model).toBeNull();
+    expect(led.ending).toEqual({ teamEnded: "timeout", exceptionType: "AgentTimeoutError", message: null });
+
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(apiTrialWire(unnamed))));
+    const solo = present(await client.fetchTranscript(team.trial_id, "dev-contributor"));
+    expect(solo.model).toBe("runtime default");
+    expect(solo.ending).toBeNull();
+  });
+
   it("returns no grade, not an error, when every reward dimension errored", async () => {
     const errored = (dimension: string) => ({
       dimension, value: null, status: "errored", error: "agent_environment_error",
