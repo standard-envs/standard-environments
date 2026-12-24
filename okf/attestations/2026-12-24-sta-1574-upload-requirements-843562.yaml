@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1574-upload-requirements"
+  at: "2026-12-24T19:33:11.792433Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph on the Upload requirements guide against upload-requirements.json, _push.publishable_files, upload_secrets._reasons and its caller in upload_sessions.py, source_approval.approved_source_images and team_submission._read_lineups. The rest of the note was not re-read."
+  details: "Names the new guide, what it states and which checks it follows."
