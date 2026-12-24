@@ -3115,7 +3115,8 @@ of a public regrade or run-group re-run leave the grant in place, and a change o
 board gets no grant,
 the worker stores a separate `public_analyze_states` row with no relation to
 parts (`waiting=true` when an unbuilt partition falls back to another marked
-partition, `waiting=false` on `AnalyzeStatsUnavailable`, a non-pending mismatch
+partition and the board still holds a grant or a waiting row, `waiting=false` when it
+holds neither, as after a loss of access, on `AnalyzeStatsUnavailable`, a non-pending mismatch
 or a hidden-task alias) and deletes it when a grant is written or the board
 stops being live. Since revision `1e2ab0933b2e` pass five deletes a denied row in the
 commit that asks again, so a repeated identical denial is a new row; the

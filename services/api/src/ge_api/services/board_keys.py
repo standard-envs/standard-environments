@@ -387,13 +387,28 @@ async def drain_public_asks(
             for item in outcomes
             if item.board_id in done and item.board_id not in wanted
         }
+        # Lost access takes the grant and any waiting outcome. A page keeps its charts
+        # through a wait, so a board left with neither is refused, not left waiting.
+        if waits := {b for b, row in wanted_states.items() if row["waiting"]}:
+            named = uuid_array(waits)
+            standing = sa.union_all(
+                sa.select(PublicAnalyzeBoard.board_id).where(
+                    PublicAnalyzeBoard.board_id == sa.any_(named)
+                ),
+                sa.select(state.board_id).where(
+                    state.board_id == sa.any_(named), state.waiting
+                ),
+            )
+            waits &= {b for (b,) in await writer.execute(standing)}
+            for b, row in wanted_states.items():
+                row["waiting"] = b in waits
         if removed := done - inputs.keys():
             await writer.execute(
                 sa.delete(watch).where(watch.board_id == sa.any_(uuid_array(removed)))
             )
         # A page may keep the last answer's charts while its board waits, so what that
         # answer covered stays watched until an answer or a refusal replaces the wait.
-        keep = expand | {b for b, state in wanted_states.items() if state["waiting"]}
+        keep = expand | waits
         added: list[tuple[UUID, UUID]] = []
         dropped: list[tuple[UUID, UUID]] = []
         for b in valid & inputs.keys():

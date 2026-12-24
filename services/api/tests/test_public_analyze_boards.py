@@ -410,6 +410,7 @@ async def test_shared_standard_grants_only_what_every_reader_may_read(
         "replaced judge",
         "denied",
         "waiting",
+        "waiting after a loss",
         "not live",
         "new input",
         "pruned input",
@@ -448,7 +449,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         group_id=group_id,
         partition_id="v1",
         is_default=True,
-        waiting=case == "waiting",
+        waiting=case.startswith("waiting"),
     )
     events: list[str] = []
     writes: list[tuple[str, str, Any, Any]] = []
@@ -488,6 +489,10 @@ async def test_drain_never_publishes_over_a_new_generation(
                     if case == "already served"
                     else [(main, 8 if case == "late" else 7)]
                 )
+            if "FROM public_analyze_states" in str(statement):
+                assert "FROM public_analyze_boards" in str(statement)
+                assert "public_analyze_states.waiting" in str(statement)
+                return [(main,)] if case == "waiting" else []
             if "FROM public_analyze_boards" in str(statement):
                 return [(main,)] if case == "still granted" else []
             stored = new if case == "replaced judge" else judge
@@ -519,7 +524,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         events.append("compute")
         if case == "failure":
             raise RuntimeError("transient")
-        if case in {"denied", "waiting"}:
+        if case in {"denied", "waiting", "waiting after a loss"}:
             return [], [outcome]
         return [answer], []
 
@@ -585,7 +590,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         assert events == ["read", "compute", "write", "locked"]
         if case in {"late", "already served", "replaced judge"}:
             assert not ops
-        elif case in {"denied", "waiting"}:
+        elif case in {"denied", "waiting", "waiting after a loss"}:
             assert not any(table == "public_analyze_inputs" for _, table in ops)
             assert ("delete", "public_analyze_boards") in ops
             state_inserts = [

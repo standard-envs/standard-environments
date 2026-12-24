@@ -190,6 +190,8 @@ def _rebuild_capture(table: str) -> str:
 
 #: Access withdraws an answer and its waiting outcome; a rebuild alone swaps the answer
 #: for a waiting outcome, which later status changes and rebuilds leave in place.
+#: Review finding (a denied row beside the answer blocks the insert) shown invalid: the
+#: worker writes one and deletes the other, and a wait is added only as its answer goes.
 _AFTER = """CREATE OR REPLACE FUNCTION settle_public_analyze() RETURNS trigger
 LANGUAGE plpgsql SET jit = off AS $$
 DECLARE

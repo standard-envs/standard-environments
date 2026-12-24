@@ -48,7 +48,8 @@ calculation times of both documents, the selection and default, and the shared
 status. Keep one separate row in `public_analyze_states` (`board_id`, `key`,
 selection columns, `is_default`, `waiting`) for each live public board that gets
 no grant, with no relation to parts: `waiting=true` when an unbuilt partition
-falls back to another marked partition (`pending=true`), and `waiting=false` on
+falls back to another marked partition (`pending=true`) while the board still holds a
+grant or a waiting row, and `waiting=false` when it holds neither, on
 `AnalyzeStatsUnavailable`, a non-pending partition mismatch, or a task alias.
 Since STA-1039 (2026-12-21), `public_history` exempts a covered task from aliasing
 when it has no `case_key`, neither version has an unapproved generated origin,
@@ -118,7 +119,14 @@ the old set and updates the request. The resulting wake takes a new snapshot
 that includes changes committed before registration. Even a refused board of
 a live publication keeps its dependencies so it can regain access. A board left waiting
 also keeps the dependencies of its last answer, so losing access to a run that answer
-covered still deletes the waiting row.
+covered still deletes the waiting row. The worker never starts a wait for a board that
+holds neither a grant nor a waiting row, because a loss of access leaves neither and an
+open page keeps its charts through a wait; such a board gets `waiting=false`.
+
+One order a page cannot tell from a rebuild: access is lost, the worker stores a new
+answer, a rebuild swaps that answer for a wait, and one delivery brings all three to a
+connected page. It then keeps the charts it had drawn before the loss until the next
+answer. This follows from the delivery rules and has not been reproduced.
 
 A short READ COMMITTED transaction takes the same lock and checks request
 generations and document versions. A main board is current with its stored judge or
