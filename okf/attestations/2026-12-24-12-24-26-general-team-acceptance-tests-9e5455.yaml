@@ -1,0 +1,13 @@
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/team-acceptance-tests"
+  at: "2026-12-24T16:47:46.878490Z"
+  kind: reread
+  status: pass
+  method: "Read the Lifecycle unit tests section against the new test_start_records_both_nested_packages_of_one_repository (test_repo_import_lifecycle.py) and added its clause. The rest of the note was not re-read."
+  details: "Lifecycle unit tests: start covers two team packages under one root."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-acceptance-tests"
+  at: "2026-12-24T16:47:50.044603Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because two files it lists changed, and both changes add a test. Searched the note for test_team_plans, test_team_gateway_routes, plugin, preview and seats file: the two files are listed as sources only and no matched sentence states what the new tests pin. The note was not re-read."
