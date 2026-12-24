@@ -1073,6 +1073,7 @@ export async function fetchEvalReasons(evalId: string, signal?: AbortSignal): Pr
 
 // The agent's words and file names in a map are plain strings: the service has already
 // cut the home folders it can recognize. A section, basis or support may be one a page doesn't know.
+
 // Review finding shown invalid: `cli`, `model`, `why`, `detail` and `reason` are not nullable, as
 // the record format requires each as a string; the service sends an empty or stand-in one.
 const evalMapSchema = z.object({

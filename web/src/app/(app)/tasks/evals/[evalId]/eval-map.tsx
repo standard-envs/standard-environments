@@ -104,6 +104,7 @@ function Start({ start }: { start: EvalMap["start"] }) {
   return (
     <>
       {commits ? <p className="break-words">{commits}</p> : null}
+      {/* Review finding shown invalid: an opening is made only with a member, so "to" never ends bare. */}
       {opening ? (
         <p className="whitespace-pre-wrap break-words">{`Opening message to ${opening.members.join(", ")}: “${opening.message}”`}</p>
       ) : null}
