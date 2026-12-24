@@ -1088,7 +1088,7 @@ it("opens a running run on the log its task names, with the page's Cancel beside
   const ref = `${JOB_ID}:hello__abc1234`;
   const cancel = vi.spyOn(api, "cancelRun").mockReturnValue(new Promise(() => undefined));
   await renderActiveWorkbench({
-    task: { liveLog: "team.log" },
+    task: { liveLog: "agent/team.log" },
     job: { status: "running", trialIds: [], liveTrialIds: [ref] },
     streamImpl: liveLogStream(ref),
   });
@@ -1124,7 +1124,7 @@ it.each([["succeeded", "Transcript"], ["failed", "Logs"]] as const)(
   "opens a %s run on %s as before, and replays its log in its own tab", async (status, opensOn) => {
     const user = userEvent.setup();
     const streamImpl = vi.fn(liveLogStream(TRIAL_ID));
-    await renderActiveWorkbench({ task: { liveLog: "team.log" }, job: { status }, streamImpl });
+    await renderActiveWorkbench({ task: { liveLog: "agent/team.log" }, job: { status }, streamImpl });
 
     expect(screen.getByRole("tab", { name: opensOn })).toHaveAttribute("aria-selected", "true");
     expect(streamImpl).not.toHaveBeenCalled();

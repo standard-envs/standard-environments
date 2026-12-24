@@ -855,9 +855,9 @@ def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
 def _open_agent_transcript(
     trial: Path, agent_name: str, live_log: str | None = None
 ) -> tuple[Path, int, os.stat_result] | None:
-    """The agent's own output under `agent/`, or the *live_log* its task names there."""
+    """The agent's own output in `agent/`, or the `folder/file` its task names."""
     _require_descriptor_traversal()
-    name = live_log or agent_log_name(agent_name)
+    folder, _, name = (live_log or f"agent/{agent_log_name(agent_name)}").partition("/")
     if not _AGENT_TRANSCRIPT_NAME.fullmatch(agent_name) or not LOG_FILE_NAME.fullmatch(
         name
     ):
@@ -874,7 +874,7 @@ def _open_agent_transcript(
         roots.append(trial_fd)
         _prepare_native_directory(trial_fd)
         try:
-            agent_fd = _open_at("agent", directory_flags, dir_fd=trial_fd)
+            agent_fd = _open_at(folder, directory_flags, dir_fd=trial_fd)
         except FileNotFoundError:
             return None
         except OSError as exc:
@@ -889,7 +889,7 @@ def _open_agent_transcript(
             raise TailLimitError("agent transcript cannot be read safely") from exc
         try:
             return (
-                trial.joinpath("agent", name),
+                trial.joinpath(folder, name),
                 descriptor,
                 _prepare_native_file(descriptor),
             )

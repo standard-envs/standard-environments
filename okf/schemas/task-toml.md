@@ -127,16 +127,19 @@ reads the remaining time from `sandbox-timer remaining`; otherwise its budget is
 
 ```toml
 [metadata.ge]
-live_log = "team.log"   # optional; one plain file name
+live_log = "agent/team.log"   # optional; a folder and a file in the trial's own folder
 ```
 
-Names the one file directly in `/logs/agent` that the task's runs show live, in place of the
-agent's own output ([ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md)). `task_live_log`
+Names the one file in the trial's own folder that the task's runs show live, in place of the
+agent's own output. `agent/` is what the container writes in `/logs/agent`; another folder, such as
+`live/combined.log`, is for a program that starts the containers and writes beside it
+([ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md)). `task_live_log`
 (`packages/ge-core/src/ge_core/live/task_log.py`) reads it, for the live publisher and for the
-workspace read alike. A name is letters, digits, `-` and `_`, with single dots inside it, and it
-starts with a letter or digit (`LOG_FILE_NAME`). Any other value names nothing: the run shows its
-agent's output, and neither `se task validate` nor a launch refuses the task. A task with
-`[[steps]]` can carry the key, but its runs show no live log.
+workspace read alike. The value is one folder and one file. Each name is letters, digits, `-` and
+`_`, with single dots inside it, and starts with a letter or digit (`LOG_FILE_NAME`); `verifier/` is
+left out. Any other value names nothing: the run shows its agent's output, and neither
+`se task validate` nor a launch refuses the task. A task with `[[steps]]` can carry the key, but its
+runs show no live log.
 
 The page reads a line as `time  source  kind  text` (`web/src/components/live-log.tsx`): a line that
 opens with a time, or with `--:--:--`, starts an entry, and the next word is its source. A date may

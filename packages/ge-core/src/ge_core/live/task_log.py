@@ -14,16 +14,18 @@ __all__ = ["LOG_FILE_NAME", "TASK_LIVE_LOG_KEY", "read_task_live_log", "task_liv
 TASK_LIVE_LOG_KEY = "live_log"
 #: A plain file name: no folder, no leading dot, nothing a path could climb with.
 LOG_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*")
+#: A folder in the trial's own folder and a file in it; the grader's has its own rules.
+_LIVE_LOG = re.compile(rf"(?!verifier/){LOG_FILE_NAME.pattern}/{LOG_FILE_NAME.pattern}")
 
 
 def task_live_log(raw: Mapping[str, Any]) -> str | None:
-    """The file directly in `/logs/agent` a parsed task.toml names, or None; a value
-    that is no plain file name names nothing."""
+    """The file a parsed task.toml names, as `folder/file` in the trial's own folder
+    (`agent/` is `/logs/agent`), or None; any other value names nothing."""
     table: Any = raw
     for key in ("metadata", "ge"):
         table = table.get(key) if isinstance(table, Mapping) else None
-    name = table.get(TASK_LIVE_LOG_KEY) if isinstance(table, Mapping) else None
-    return name if isinstance(name, str) and LOG_FILE_NAME.fullmatch(name) else None
+    path = table.get(TASK_LIVE_LOG_KEY) if isinstance(table, Mapping) else None
+    return path if isinstance(path, str) and _LIVE_LOG.fullmatch(path) else None
 
 
 def read_task_live_log(task_dir: Path | None) -> str | None:

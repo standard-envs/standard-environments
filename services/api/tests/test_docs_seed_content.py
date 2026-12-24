@@ -1446,7 +1446,7 @@ def _detail(row: str) -> tuple[str, set[str]]:
 def test_task_format_names_a_live_log_as_the_live_reader_takes_it():
     """The example names its log, and the size is where the live view stops."""
     example = _text(_block("task-format", "task-format-live-log-toml"))
-    assert task_live_log(tomllib.loads(example)) == "team.log"
+    assert task_live_log(tomllib.loads(example)) == "agent/team.log"
     rules = _text(_block("task-format", "task-format-live-log-rules"))
     assert f"passes {MAX_SOURCE_BYTES >> 20} MiB" in rules
 

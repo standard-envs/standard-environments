@@ -176,8 +176,8 @@ async def test_failed_display_rechecks_access_and_source_before_storing(
 @pytest.mark.parametrize(
     ("task_toml", "expected"),
     [
-        ('[metadata.ge]\nlive_log = "team.log"\n', "team.log"),
-        ('[metadata.ge]\nlive_log = "../team.log"\n', None),
+        ('[metadata.ge]\nlive_log = "agent/team.log"\n', "agent/team.log"),
+        ('[metadata.ge]\nlive_log = "team.log"\n', None),
         ('version = "1.0"\n', None),
         ("[metadata.ge\n", None),
     ],

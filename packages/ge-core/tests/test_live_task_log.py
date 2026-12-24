@@ -11,7 +11,12 @@ import pytest
 from ge_cli_core.scrubber import Scrubber
 from ge_core.live.publisher import LiveTrialPublisher
 from ge_core.live.task_log import read_task_live_log, task_live_log
-from ge_core.live_trajectory import LiveTier, read_latest_step_batch, read_steps
+from ge_core.live_trajectory import (
+    LiveStreamState,
+    LiveTier,
+    read_latest_step_batch,
+    read_steps,
+)
 
 pytestmark = pytest.mark.usefixtures("private_umask")
 
@@ -36,13 +41,16 @@ def _text(trial: Path) -> str:
     return "".join(str(step["message"]) for step in read_steps(trial)[1:])
 
 
+@pytest.mark.parametrize("log", ["agent/team.log", "live/combined.log"])
 @pytest.mark.parametrize("agent", ["claude-code", "codex", "team-harness"])
 def test_the_named_log_is_shown_and_the_agents_own_output_is_not(
-    tmp_path: Path, agent: str
+    tmp_path: Path, agent: str, log: str
 ) -> None:
-    """One harness of each kind: its own text file, session files, and neither."""
-    trial, task = _trial(tmp_path, 'live_log = "team.log"')
-    (trial / "agent" / "team.log").write_text(LINES)
+    """One harness of each kind: its own text file, session files, and neither. The log
+    is one the agent's container writes, or one a launcher writes beside it."""
+    trial, task = _trial(tmp_path, f'live_log = "{log}"')
+    (trial / "live").mkdir()
+    (trial / log).write_text(LINES)
     (trial / "agent" / f"{agent}.txt").write_text('{"type": "the agent\'s own"}\n')
     sessions = trial / "agent" / "sessions" / "2026" / "12" / "24"
     sessions.mkdir(parents=True)
@@ -55,22 +63,27 @@ def test_the_named_log_is_shown_and_the_agents_own_output_is_not(
     assert [step["source"] for step in read_steps(trial)] == ["user", "agent"]
     assert _text(trial) == LINES
     batch = read_latest_step_batch(trial)
-    assert batch is not None and batch.cursor.source == "agent/team.log"
+    assert batch is not None and batch.cursor.source == log
     assert meta.live_tier is LiveTier.RAW
 
 
 @pytest.mark.parametrize(
     "setting",
-    ["", 'live_log = "../outside.log"', 'live_log = "deeper/team.log"', "live_log = 7"],
+    [
+        "",
+        'live_log = "../outside.log"',
+        'live_log = "agent/deeper/a.log"',
+        "live_log = 7",
+    ],
 )
-def test_without_a_plain_file_name_the_agents_output_is_shown_as_before(
+def test_without_a_file_it_may_name_the_agents_output_is_shown_as_before(
     tmp_path: Path, setting: str
 ) -> None:
-    """No setting, or one that is no file directly in the folder, opens nothing new."""
+    """No setting, or one that names no such file, opens nothing new."""
     trial, task = _trial(tmp_path, setting)
-    (trial / "outside.log").write_text("outside the agent's folder")
+    (tmp_path / "outside.log").write_text("outside the trial's folder")
     (trial / "agent" / "deeper").mkdir()
-    (trial / "agent" / "deeper" / "team.log").write_text("in a deeper folder")
+    (trial / "agent" / "deeper" / "a.log").write_text("in a deeper folder")
     (trial / "agent" / "terminus-2.txt").write_text("the agent's own output")
 
     LiveTrialPublisher().drain(
@@ -80,10 +93,28 @@ def test_without_a_plain_file_name_the_agents_output_is_shown_as_before(
     assert _text(trial) == "the agent's own output"
 
 
+@pytest.mark.parametrize("linked", ["live", "live/combined.log"])
+def test_a_link_out_of_the_trial_is_never_followed(tmp_path: Path, linked: str) -> None:
+    """Neither the folder nor the file may lead out of the trial's own folder."""
+    trial, task = _trial(tmp_path, 'live_log = "live/combined.log"')
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "combined.log").write_text("another run's lines")
+    (trial / linked).parent.mkdir(exist_ok=True)
+    (trial / linked).symlink_to(
+        tmp_path / "elsewhere" / Path(linked).relative_to("live")
+    )
+
+    meta = LiveTrialPublisher().publish(
+        trial, job_id=uuid4(), agent_name="team-harness", task_dir=task
+    )
+
+    assert (meta.state, read_steps(trial)) == (LiveStreamState.DEGRADED, [])
+
+
 @pytest.mark.parametrize("cut", [len(SECRET), 11], ids=["whole", "over two updates"])
 def test_a_secret_the_tasks_log_writes_is_masked(tmp_path: Path, cut: int) -> None:
     """The run's own secret never streams, also when an update ends inside it."""
-    trial, task = _trial(tmp_path, 'live_log = "team.log"')
+    trial, task = _trial(tmp_path, 'live_log = "agent/team.log"')
     log = trial / "agent" / "team.log"
     publisher, job_id = LiveTrialPublisher(), uuid4()
     for piece in (f"10:00:01  board  key  {SECRET[:cut]}", f"{SECRET[cut:]} end\n"):
@@ -104,7 +135,7 @@ def test_a_secret_the_tasks_log_writes_is_masked(tmp_path: Path, cut: int) -> No
 
 def test_the_end_of_the_log_is_shown_before_the_graders_output(tmp_path: Path) -> None:
     """Text held back as a possible secret is shown once the grader has started."""
-    trial, task = _trial(tmp_path, 'live_log = "team.log"')
+    trial, task = _trial(tmp_path, 'live_log = "agent/team.log"')
     (trial / "agent" / "team.log").write_text(LINES + SECRET[:9])
     (trial / "verifier").mkdir()
     (trial / "verifier" / "test-stdout.txt").write_text("graded\n")
@@ -123,17 +154,25 @@ def test_the_end_of_the_log_is_shown_before_the_graders_output(tmp_path: Path) -
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
-        ('live_log = "team.log"', "team.log"),
-        ('live_log = "run-1_all.v2.log"', "run-1_all.v2.log"),
+        ('live_log = "agent/team.log"', "agent/team.log"),
+        ('live_log = "live/combined.log"', "live/combined.log"),
+        ('live_log = "live/run-1_all.v2.log"', "live/run-1_all.v2.log"),
+        ('live_log = "team.log"', None),
         ('live_log = "/logs/agent/team.log"', None),
-        ('live_log = ".."', None),
-        ('live_log = ".hidden"', None),
+        ('live_log = "../other/team.log"', None),
+        ('live_log = "agent/../team.log"', None),
+        ('live_log = "agent/.hidden"', None),
+        ('live_log = ".ge-live/steps.jsonl"', None),
+        ('live_log = "steps/one/agent/team.log"', None),
+        ('live_log = "verifier/reward-details.json"', None),
         ('live_log = ""', None),
-        ('live_log = ["team.log"]', None),
+        ('live_log = ["agent/team.log"]', None),
         ("other = 1", None),
     ],
 )
-def test_the_setting_is_one_plain_file_name(line: str, expected: str | None) -> None:
+def test_the_setting_is_one_file_in_a_folder_of_the_trial(
+    line: str, expected: str | None
+) -> None:
     """The page and the machine read the setting by this one rule."""
     assert task_live_log(tomllib.loads(f"[metadata.ge]\n{line}\n")) == expected
 

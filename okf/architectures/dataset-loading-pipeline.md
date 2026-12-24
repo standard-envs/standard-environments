@@ -732,8 +732,8 @@ with an empty listing. CLI-imported snapshots keep their older rule that an
 unavailable store leaves the unavailable path. The job read is the one
 deliberate exception: `live_trial_refs` logs a listing failure and lists no live
 trials for that read, since the page re-reads it on each change to the job. The docker lane reads
-the worker's files while this host holds the folder. For a job with no stored trial
-whose folder is gone from this host, `live_trial_refs` names the trials whose shipped
+the worker's files while this host holds the folder. For an ended job of a local
+lane with no stored trial, whose folder is gone from this host, `live_trial_refs` names the trials whose shipped
 folder holds a `.ge-live/meta.json` (STA-1581): a run cancelled before a trial was stored
 has no other record of the name, and its page opens the stream by it. The worker ships the folder
 (ticket 457, `_ship_local_output`) and, once that upload is verified and the row

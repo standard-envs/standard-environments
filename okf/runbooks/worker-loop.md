@@ -277,7 +277,7 @@ does not require the tailer to own the file or its directories, and neither does
 exits, so before 2026-10-11 a non-root agent's preview read "native log is not a safe regular
 file" until the run ended.
 
-A task that sets `[metadata.ge] live_log` names one file in `agent/`, and the publisher then tails
+A task that sets `[metadata.ge] live_log` names one file in its trial's folder, and the publisher then tails
 that file as raw text for every harness, codex's rollout tree included, in place of the agent's own
 output (2026-12-24, [ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md)). It reads the setting
 from the trial's `task.toml` at each publication (`read_task_live_log`). The rest of the path is that

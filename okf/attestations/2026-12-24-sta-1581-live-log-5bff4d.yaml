@@ -108,3 +108,31 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because hooks.ts changed (useWorkspace also returns its live stream, useLiveTranscript its steps). Searched each note for live preview, live transcript, live stream, useWorkspace and hooks.ts. run-outcome-classification's sentence that the workbench selects Logs for a failed run still holds in workbench.tsx (runHasError comes first). The notes were not re-read."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:59:15.340552Z"
+  kind: reread
+  status: pass
+  method: "Read the whole decision against task_log.py (task_live_log, _LIVE_LOG), native_tail.py (_open_agent_transcript), vm.py (VmLivePublication.run) and, for the Docker lane, service.py (_schedule_live_preview, its one caller poll) and job_workflow.py (the wait after job_poll_once). Tried live/combined.log on made-up runs through the publisher, the cloud machine's own file listener and the browser."
+  details: "STA-1581: the setting is a folder and a file in the trial's own folder, and a row says how fresh the log is on each kind of lane."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:59:16.894738Z"
+  kind: reread
+  status: pass
+  method: "Read the Live log section again against task_log.py (LOG_FILE_NAME, _LIVE_LOG, task_live_log), routers/authoring.py and live-log.tsx (ENTRY). The rest of the note was not re-read."
+  details: "STA-1581: the value is a folder and a file, such as agent/team.log or live/combined.log."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:59:18.416392Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on live_log against read_task_live_log and _open_agent_transcript. The rest of the note was not re-read."
+  details: "STA-1581: the named file is in the trial's folder, not only in agent/."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:59:20.124970Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on live_trial_refs against live_trial_refs in run_outputs.py (_TERMINAL and the shipped check). The rest of the note was not re-read."
+  details: "STA-1581: the stored folder is read only for an ended job of a local lane."

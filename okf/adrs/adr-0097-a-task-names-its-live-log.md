@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0097: A task names the one log its runs show live"
-description: "A task can name one file in the agent's log folder; while a run is live, the existing live preview carries that file in place of the agent's own output."
+description: "A task can name one file in its trial's folder; while a run is live, the existing live preview carries that file in place of the agent's own output."
 resource: "packages/ge-core/src/ge_core/live/task_log.py"
 tags: [adr, live-events, tasks, teams]
 status: stable
@@ -36,20 +36,24 @@ A task names the file in its `task.toml`:
 
 ```toml
 [metadata.ge]
-live_log = "team.log"
+live_log = "agent/team.log"
 ```
 
-While a run is live, the live preview reads `/logs/agent/team.log` in place of the agent's
-own output. The file takes the path that raw agent output takes today. There is no new
-route, event, table or stored file.
+While a run is live, the live preview reads that file of the trial's folder in place of the
+agent's own output. `agent/team.log` is what the task's container writes as
+`/logs/agent/team.log`. A program that starts the containers itself can write its log beside
+that folder, and the task names it the same way: `live/combined.log`. The file takes the path
+that raw agent output takes today. There is no new route, event, table or stored file.
 
 | Question | Decision |
 |---|---|
 | Who may use it | Any task. No task, team or program is known by name. |
-| What the value may be | One plain file name directly in `/logs/agent`. Any other value names nothing, and the run shows its agent's output. No launch is refused for it. |
+| What the value may be | One folder of the trial's own folder and one file in it, both plain names. Not `verifier/`, whose files have rules of their own on who may read them. Any other value names nothing, and the run shows its agent's output. No launch is refused for it. |
+| What cannot happen | The file cannot be outside the trial's folder. Neither the folder nor the file is followed when it is a link. |
 | A task with one agent | The log takes the place of the agent's steps while the run is live. The recorded trial has the steps. |
 | Who may read it | Whoever may read the run. |
 | What is masked | The run's own secrets, and text shaped like a credential, before the text leaves the machine. The page masks credential shapes once more, as a transcript does. |
+| How fresh it is | On the cloud lanes, a write to the file is published as it happens. On the Docker lane, the worker reads the files when the job's row wakes it, as it does for an agent's own output, so new lines can wait until the run ends. |
 | After the end | The same tab replays the same stream. It is kept where live previews are kept: in the lane's bucket, or in the stored run folder of a Docker run. |
 
 ## What the page knows about a line
