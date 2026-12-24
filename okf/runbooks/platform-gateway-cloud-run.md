@@ -211,7 +211,8 @@ gcloud scheduler jobs describe "$JOB" --location us-east1 \
 
 Successful execution logs contain a JSON result with the current provider model
 count, never either credential. Re-running is idempotent. The sync retires only
-stale rows carrying the CheaperInference provider tag; it does not touch
+stale rows carrying the CheaperInference provider tag, and keeps the row of a
+model whose entry it could not read; it does not touch
 OpenRouter or self-hosted registrations. An empty usable provider catalog fails
 before any gateway writes, preserving the last known roster. Alerting on repeated scheduler or job
 failures remains an operational follow-up; use the execution list during the
@@ -226,8 +227,7 @@ The OpenRouter exact-row job uses the same image and service account. Its
 command is `python -m ge_core.adapters.provider_sync_cli` with
 `GE_PROVIDER_SYNC_ID=openrouter`, because the image entrypoint is the
 CheaperInference CLI and does not read that variable. It has no scheduler:
-the CheaperInference job above is the one reconcile, and changing that job's
-command now would stop the live sync until `catalog_sync_image` moves. The
+the CheaperInference job above is the one reconcile. The
 OpenRouter task timeout is 1800 seconds, one unmeasured pass for sequential
 model writes. The container has the master key and not the OpenRouter key:
 the catalog is public, and the CLI skips the key when the provider row is

@@ -47,3 +47,10 @@
   status: pass
   method: "Read the Credentials guide sentences against settings-credentials.json, and the skipped entries in every listing of provider_http_catalogs.py, _normalize in direct_openrouter_gateway.py and cheaperinference_catalog.py. The rest of the note was not re-read."
   details: "The model-lists paragraph says a model whose entry cannot be read is left out while the rest still show."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T07:41:05.963641Z"
+  kind: reread
+  status: pass
+  method: "Read lines 197-242 (the two catalog sync jobs) against cheaperinference_sync.py, openrouter_sync.py and catalog_sync_image in variables.tf at this branch's head. The rest of the note was not re-read."
+  details: "The sync keeps the row of a model whose entry it could not read; the line about waiting for the image to move is gone, since this change moves it."
