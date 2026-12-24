@@ -154,6 +154,18 @@ def _saved(
         return None
 
 
+def _split(workflow: str, run: dict[str, str], cli: str, name: str) -> bool:
+    """Whether tracing here saw `se workflow done` split this session over more than
+    one run, *run* among them."""
+    path = state.lead_path(workflow, run.get("lane", "default"), cli, name)
+    try:
+        lead = json.loads(path.read_text())
+    except FileNotFoundError:
+        return False
+    runs = [ended for ended, _ in lead.get("closed", [])] + [lead["run"]]
+    return len(runs) > 1 and run["run"] in runs
+
+
 def _histories(
     parents: dict[tuple[str, str], str | None],
     saved: Callable[[str, str], tuple[Path, dict[str, Any]] | None],
@@ -325,10 +337,22 @@ def _send(
             )
         # `starts` was read with no off periods, so where tracing had some, a session's
         # first time may be private: it orders the sessions here and is never sent.
+        # Sent into one of its runs, a split session would repeat the other's part.
+        split = set()
+        for cli, name in found:
+            above, walked = name, set()
+            while above and above not in walked:
+                walked.add(above)
+                if _split(workflow, run, cli, above):
+                    split.add((cli, name))
+                    break
+                above = parents.get((cli, above))
         known = [
             at
             for one, at in starts.items()
-            if at and not (one in traced and traced[one].periods.boundaries)
+            if at
+            and one not in split
+            and not (one in traced and traced[one].periods.boundaries)
         ]
         if known:
             for target in targets.values():
@@ -337,6 +361,13 @@ def _send(
         held: list[str] = []
         for one in _in_order(starts, parents):
             cli = one[0]
+            if one in split:
+                held.append(
+                    f"{cli} session {one[1]} was not sent: `se workflow done` split "
+                    "its work over more than one run, and a push could store part of "
+                    "it twice."
+                )
+                continue
             if one in traced:
                 target = traced[one]
                 saved = partial(_saved, workflow, run, cli)

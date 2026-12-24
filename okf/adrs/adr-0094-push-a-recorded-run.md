@@ -64,7 +64,10 @@ run of a workflow and starts nothing.
    place says what was counted. A damaged history stops the push. Where the history has
    off periods, a sub-agent goes only when the session that started it was sent in the
    same push, since that one's turns bound it. Otherwise it is held back, named and not
-   counted, and if nothing else was sent the push ends with that as its error. The periods
+   counted, and if nothing else was sent the push ends with that as its error. So is a
+   session this machine's tracing recorded as split over more than one run by
+   `se workflow done` (STA-1140), and what it started, when the push names one of those
+   runs: it would store another run's part there again. The periods
    are the ones tracing counts (STA-1272): the project's switches and that CLI's
    `standardenvs.json`, where a change discards what came before it and `enabled: false`
    stops everything. A session sent whole is bounded by neither, since the file's switch is

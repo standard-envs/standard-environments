@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -529,6 +530,39 @@ def test_a_traced_session_with_off_periods_does_not_date_the_run(
     assert result.exit_code == 0, result.output
     assert _texts(server, LEAD) == ["and then", "done"]
     assert [body.get("started_at") for body in server.sent] == [None]
+
+
+def test_a_session_done_split_over_two_runs_is_pushed_into_neither(saved, monkeypatch):
+    """Into either of them, the push would store part of the other one's work again."""
+    runs: defaultdict[str, Workflow] = defaultdict(Workflow)  # one count per run
+    transport = httpx.MockTransport(
+        lambda request: runs[json.loads(request.content)["run"]](request)
+    )
+    monkeypatch.setattr(_push, "client", lambda: httpx.Client(transport=transport))
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(saved / ".claude"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", LEAD)
+    log = _lead(saved)
+    event = {"session_id": LEAD, "transcript_path": str(log)}
+    upload({**event, "hook_event_name": "Stop"}, cli="claude-code", wait=True)
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    now = datetime.now(UTC).isoformat()  # after the `done`: it starts a second run
+    with log.open("a") as file:
+        for kind in ("user", "assistant"):
+            file.write(json.dumps(_claude(kind, "next job", now)) + "\n")
+    for kind in ("UserPromptSubmit", "Stop"):
+        upload({**event, "hook_event_name": kind}, cli="claude-code", wait=True)
+    names = [LEAD, f"{LEAD}-2"]
+    assert sorted(runs) == names  # tracing split it
+    live = {name: len(runs[name].sent) for name in names}
+
+    for name in names:
+        result = _push_run(saved, "--run", name)
+
+        assert result.exit_code == 0, result.output
+        assert f"claude-code session {LEAD} was not sent" in result.output
+        pushed = runs[name].sent[live[name] :]
+        assert [body["session"] for body in pushed] == [THREAD]  # never traced
 
 
 def test_a_damaged_switch_history_stops_the_push_and_a_repaired_one_goes_on(

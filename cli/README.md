@@ -400,6 +400,8 @@ traced here needs the log of the session that started it: without it nothing of 
 sub-agent is sent, and the command names it. This computer does not know what another
 one traced: if tracing was off there, push its session under another run name, or
 steps can be lost and others sent twice.
+A session that `se workflow done` split over more than one run is not pushed into any of
+those runs, since that could store part of it twice; the command names it.
 
 `se workflow off` stops tracing for this project for your user, even
 if a CLI settings file is broken. Tracing never sends work done while it is off;
