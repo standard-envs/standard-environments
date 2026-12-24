@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -27,6 +27,7 @@ from ge_api.services.task_access import QueryViewer
 from ge_api.services.trial_policy import authoritative_trial, complete_grade
 from ge_api.services.visibility import (
     _trial_readable_with,
+    _unpurged,
     job_evidence_allowed,
     trial_evidence_allowed,
     trial_visible_to,
@@ -51,8 +52,7 @@ class BoundViewer:
     def role(self) -> Role:
         """A role of this kind; no read rule tells two roles of one kind apart."""
         # A read rule that starts to treat LAB or DEV apart from a contributor fails
-        # `test_reused_sharing_statement_is_each_roles_own` and the verdict reuse test:
-        # both compare the reused SQL with SQL built for each role.
+        # `test_a_kept_statement_is_the_one_built_for_each_role` or the sharing twin.
         return Role.ADMIN if self.is_admin else Role.CONTRIBUTOR
 
 
@@ -381,17 +381,12 @@ async def _hidden_trial_ids(
 
 
 async def trial_data_visible_to_group_list(
-    session: AsyncSession,
-    group: RunGroup,
-    *,
-    principal: Principal | None = None,
+    session: AsyncSession, group: RunGroup
 ) -> bool:
-    """Whether the viewer or the complete shared list audience can open all trials."""
-    if principal is None and group.owner_only:
+    """Whether the complete shared list audience can open all trials."""
+    if group.owner_only:
         return True
-    audience, benchmark_id = (
-        (principal, None) if principal is not None else _group_list_audience(group)
-    )
+    audience, benchmark_id = _group_list_audience(group)
     readable = trial_visible_to(audience, benchmark_id=benchmark_id)
     contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
     hidden = (
@@ -407,7 +402,7 @@ async def trial_data_visible_to_group_list(
     ).exists()
     if await session.scalar(sa.select(sa.or_(hidden, hidden_job))):
         return False
-    return principal is not None or not await _purged_for_members(session, (group,))
+    return not await _purged_for_members(session, (group,))
 
 
 def _group_inputs_readable(
@@ -450,6 +445,113 @@ def group_trial_data_readable_to(
     )
 
 
+def _group_evidence(group_ids: GroupIds, name: str) -> tuple[sa.CTE, sa.CTE]:
+    """The named groups' contributing trials and trial-less jobs, each read once."""
+    return (
+        _contributing_trials(group_ids=group_ids)
+        .cte(f"{name}_group_trials")
+        .prefix_with("MATERIALIZED"),
+        _trialless_jobs_select(group_ids=group_ids)
+        .cte(f"{name}_trialless_jobs")
+        .prefix_with("MATERIALIZED"),
+    )
+
+
+def _evidence_jobs(trials: sa.CTE, jobs: sa.CTE) -> list[sa.Select[Any]]:
+    """The jobs behind those trials, and the trial-less jobs themselves."""
+    return [
+        sa.select(Trial.job_id)
+        .select_from(trials)
+        .join(Trial, Trial.trial_id == trials.c.trial_id)
+        .where(Trial.job_id.is_not(None)),
+        sa.select(jobs.c.job_id),
+    ]
+
+
+def _evidence_open(
+    viewer: QueryViewer,
+    trials: sa.CTE,
+    jobs: sa.CTE,
+    trial_readable: sa.ColumnElement[bool],
+    job_readable: sa.ColumnElement[bool],
+) -> sa.ColumnElement[bool]:
+    """`_group_inputs_readable` for each `RunGroup` row over `_group_evidence`'s sets,
+    reading each trial and trial-less job by key."""
+    group_trials = (
+        sa.select(trials.c.group_id, trials.c.trial_id)
+        .where(trials.c.group_id == RunGroup.group_id)
+        .correlate(RunGroup)
+        .subquery()
+    )
+    group_jobs = (
+        sa.select(jobs.c.group_id, jobs.c.job_id)
+        .where(jobs.c.group_id == RunGroup.group_id)
+        .correlate(RunGroup)
+        .subquery()
+    )
+    hidden_trials, hidden_jobs = _hidden_group_arms(
+        group_trials, group_jobs, trial_readable, job_readable, probe_each_trial=True
+    )
+    return sa.or_(
+        RunGroup.submitted_by == viewer.user_id,
+        sa.and_(
+            ~hidden_trials.correlate(RunGroup).exists(),
+            ~hidden_jobs.correlate(RunGroup).exists(),
+        ),
+    )
+
+
+def _open_groups_query(viewer: QueryViewer) -> sa.Select[tuple[RunGroup]]:
+    """The groups in `group_ids` that are *viewer*'s own, or whose every trial and
+    trial-less job they may open, with sharing worked out once for those jobs alone."""
+    group_ids = bound_ids("group_ids")
+    trials, jobs = _group_evidence(group_ids, "open")
+    trial_readable = trial_evidence_allowed(viewer)
+    job_readable = job_evidence_allowed(viewer)
+    if not viewer.is_admin:
+        named = sa.union(*_evidence_jobs(trials, jobs)).cte("open_group_jobs")
+        candidates = sa.select(named.c.job_id)
+        shared = (
+            _shared_job_ids(viewer, candidate_job_ids=candidates, only_candidates=True)
+            .cte("open_shared_jobs")
+            .prefix_with("MATERIALIZED")
+        )
+        trial_readable = sa.and_(
+            _unpurged(),
+            _trial_readable_with(
+                viewer,
+                trial_readable,
+                Trial.job_id.in_(sa.select(shared.c.job_id)),
+                candidate_job_ids=candidates,
+            ),
+        )
+        job_readable = sa.and_(
+            JobSubmission.purged_at.is_(None),
+            _job_visible_with(
+                viewer,
+                job_readable,
+                JobSubmission.job_id.in_(sa.select(shared.c.job_id)),
+                candidate_job_ids=candidates,
+            ),
+        )
+    return sa.select(RunGroup).where(
+        RunGroup.group_id == sa.any_(group_ids),
+        _evidence_open(viewer, trials, jobs, trial_readable, job_readable),
+    )
+
+
+async def open_groups(
+    session: AsyncSession, group_ids: Collection[UUID], principal: Principal
+) -> list[RunGroup]:
+    """The named groups whose every run *principal* may open, asked by history, detail
+    and verdicts. Each caller also asks whether the reader may see the group at all."""
+    found = await session.scalars(
+        viewer_statement(_open_groups_query, BoundViewer(is_admin=principal.is_admin)),
+        {"viewer_id": principal.user_id, "group_ids": sorted(set(group_ids))},
+    )
+    return list(found)
+
+
 def shared_analysis_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
     """Start the lineage walk only at jobs named by reports, including other jobs
     in a report that overlaps the requested set."""
@@ -476,16 +578,7 @@ def shared_analysis_grants_query(
     contributing: sa.CTE | None = None
     trialless: sa.CTE | None = None
     if group_ids is not None:
-        contributing = (
-            _contributing_trials(group_ids=group_ids)
-            .cte("analysis_group_trials")
-            .prefix_with("MATERIALIZED")
-        )
-        trialless = (
-            _trialless_jobs_select(group_ids=group_ids)
-            .cte("analysis_trialless_jobs")
-            .prefix_with("MATERIALIZED")
-        )
+        contributing, trialless = _group_evidence(group_ids, "analysis")
 
     shared_jobs: sa.CTE | None = None
     if job_ids is not None or (not principal.is_admin and group_ids is not None):
@@ -497,13 +590,7 @@ def shared_analysis_grants_query(
             and contributing is not None
             and trialless is not None
         ):
-            candidate_arms.append(
-                sa.select(Trial.job_id)
-                .select_from(contributing)
-                .join(Trial, Trial.trial_id == contributing.c.trial_id)
-                .where(Trial.job_id.is_not(None))
-            )
-            candidate_arms.append(sa.select(trialless.c.job_id))
+            candidate_arms += _evidence_jobs(contributing, trialless)
         candidates: sa.Select[Any] | sa.CompoundSelect[Any] = (
             candidate_arms[0] if len(candidate_arms) == 1 else sa.union(*candidate_arms)
         )
@@ -539,25 +626,6 @@ def shared_analysis_grants_query(
                 job_evidence_allowed(principal),
                 JobSubmission.job_id.in_(sa.select(shared_jobs.c.job_id)),
             )
-        group_trials = (
-            sa.select(contributing.c.group_id, contributing.c.trial_id)
-            .where(contributing.c.group_id == RunGroup.group_id)
-            .correlate(RunGroup)
-            .subquery()
-        )
-        group_jobs = (
-            sa.select(trialless.c.group_id, trialless.c.job_id)
-            .where(trialless.c.group_id == RunGroup.group_id)
-            .correlate(RunGroup)
-            .subquery()
-        )
-        hidden_trials, hidden_jobs = _hidden_group_arms(
-            group_trials,
-            group_jobs,
-            trial_readable,
-            job_readable,
-            probe_each_trial=True,
-        )
         # Review finding (a purge should hide a shared report) shown invalid: a purge
         # deletes stored files and decides nobody's access; private inputs hide it.
         arms.append(
@@ -567,12 +635,8 @@ def shared_analysis_grants_query(
             ).where(
                 RunGroup.group_id == sa.any_(group_ids),
                 shared_group(principal),
-                sa.or_(
-                    RunGroup.submitted_by == principal.user_id,
-                    sa.and_(
-                        ~hidden_trials.correlate(RunGroup).exists(),
-                        ~hidden_jobs.correlate(RunGroup).exists(),
-                    ),
+                _evidence_open(
+                    principal, contributing, trialless, trial_readable, job_readable
                 ),
             )
         )

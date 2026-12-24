@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:39.488989Z"
+  kind: reread
+  status: pass
+  method: "Read the stored run-group passage (from 'Before storing a shared row' to 'An initially unreadable anchor') after its last edit against run_group_visibility.py, run_group_summaries.py, run_group_retries.py, comparison_verdict_reads.py, visibility.py and run_groups.py. The rest of the note was not read."
+  details: "Detail, lineage and verdicts ask open_groups; a group with no execution or a missing job is open to its submitter alone; workbench links use a kept statement."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:41.762658Z"
+  kind: reread
+  status: pass
+  method: "Read the measured-verdicts passage on GET /run-groups/{group_id}/verdicts after its last edit against comparison_verdict_reads.py and run_group_visibility.py. The rest of the note was not read."
+  details: "The verdict check is open_groups, which detail and lineage ask too."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T20:44:44.315648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the routes and functions STA-954 changed (lineage, verdicts, workbench links, open_groups, the group and job access functions, viewer_statement) and read the matching lines; nothing there became untrue. The rest of each note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T22:52:44.327291Z"
+  kind: reread
+  status: pass
+  method: "Read the stored run-group passage (from 'Before storing a shared row' to 'CALCULATION_VERSION 6 refills') after its last edit against run_group_visibility.py, run_group_summaries.py, run_group_retries.py, comparison_verdict_reads.py, run_groups.py and both delete services. The rest of the note was not read."
+  details: "A run whose job row is gone closes its group to all but its submitter and operators, and the app leaves no such row; a group with no execution is open to whoever the run list shows it to."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-23T23:39:18.675344Z"
+  kind: reread
+  status: pass
+  method: "Read the open_groups sentences of the stored run-group passage after their last edit against run_group_visibility.py, its three callers and db/tables/run_groups.py. The rest of the passage was read earlier the same day and is unchanged; the rest of the note was not read."
+  details: "The check has no rule for a missing job row, which the RESTRICT foreign key refuses; a group with no execution is open to whoever the run list shows it to."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-954-lineage-read"
+  at: "2026-12-24T07:46:18.525870Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto main, read the stored run-group passage (from 'Before storing a shared row' to 'sibling withholds the whole measure') against run_group_visibility.py, visibility.py, the detail and lineage routes, comparison_verdict_reads.py and db/tables/run_groups.py. The useViewerRunGroups sentences are main's (STA-1516) and were not checked against the web code. The rest of the note was not read."
+  details: "Two rebase conflicts in this passage, settled by keeping main's STA-1516 text and this branch's open_groups text."

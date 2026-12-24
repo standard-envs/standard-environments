@@ -33,6 +33,7 @@ from ge_api.services.run_group_settlement import unsettled
 from ge_api.services.run_group_visibility import (
     group_list_filters,
     group_trial_data_readable_to,
+    open_groups,
     trial_data_visible_to_group_list,
     withhold_trial_derived_data,
 )
@@ -423,7 +424,7 @@ def _viewer_read(
 
 async def _reads(
     session: AsyncSession,
-    rows: Sequence[sa.Row[Any]],
+    rows: Sequence[Any],
     *,
     principal: Principal | None = None,
     shared_projection: bool = False,
@@ -497,7 +498,7 @@ async def read_stored_run_group(
     """Read a group's stored row for anyone who may read the group."""
     rows = (
         await session.execute(
-            _joined(group_trial_data_readable_to(principal, probe_each_trial=True))
+            _joined()
             .where(RunGroup.group_id == group_id)
             .execution_options(populate_existing=True)
         )
@@ -506,7 +507,12 @@ async def read_stored_run_group(
         session, (rows[0][0],), principal
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
-    return (await _reads(session, rows, principal=principal))[0]
+    group, stored, now = rows[0]
+    readable = group.submitted_by == principal.user_id or bool(
+        await open_groups(session, [group_id], principal)
+    )
+    row = (group, stored, now, readable)
+    return (await _reads(session, [row], principal=principal))[0]
 
 
 async def list_run_groups(

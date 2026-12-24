@@ -379,17 +379,6 @@ async def test_only_a_shared_dataset_group_is_asked_for_a_purged_run(
     assert await _withheld(listed, group) == (False, [])
 
 
-async def test_a_readers_own_view_of_a_purged_run_is_unchanged() -> None:
-    """The rule is for the shared row: one reader is asked only what they can open."""
-    session = SimpleNamespace(scalar=AsyncMock(return_value=False), scalars=AsyncMock())
-
-    assert await trial_data_visible_to_group_list(
-        cast(Any, session), _dataset_group(), principal=MEMBER
-    )
-
-    session.scalars.assert_not_awaited()
-
-
 async def _opened_run(session: Any, job: JobSubmission) -> bool:
     """Whether `GET /jobs/{id}` and the routes that share its check open *job*."""
     try:
