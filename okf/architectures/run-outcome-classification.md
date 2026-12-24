@@ -3126,8 +3126,10 @@ hold, counts as none.
 `source_agent_job_id` and emitting no `job_team_seats` queries on non-`team-harness` trials).
 Each row comes with its `job_seat_credentials` row. For a seat on a self-hosted model,
 `self_hosted_setup` adds the build that row's binding froze under the names an ordinary run's record
-uses: `reasoning`, `model_quantization`, `model_parameters` and `model_load_settings`, where an
-argument list is a fingerprint (2026-12-24, STA-1072). Two builds of one model are then two setups.
+uses: `model_quantization`, `model_parameters` and `model_load_settings`, where an argument list is a
+fingerprint (2026-12-24, STA-1072). Two builds of one model are then two setups. The model's own
+reasoning setting stays in `model_parameters`. The seat's `reasoning` holds only an effort picked for
+it, and a launch refuses one on a self-hosted model today, as it does for an ordinary run.
 The context window is left out, since it splits no ordinary round. A seat with no build adds none of
 these keys, so its lineup keeps its digest.
 In `results.py`, `_read_lock_metadata` reads lock-first `task.digest`, `grader_task_digest`, and

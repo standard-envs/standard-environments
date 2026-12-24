@@ -3173,8 +3173,10 @@ lower concurrency. Submission never refuses for capacity; it refuses only
 when a lane-bearing endpoint has nothing loaded yet.
 
 A hosted team is charged by its agents, because its `n_concurrent_trials`
-counts trials and is 1: one lane on a server for each agent there, at most the
-server's `parallel_slots`, while the job is RUNNING (`_team_lanes`). A team
+counts trials and is 1: for each model, one lane for each agent on it, at most the
+model's `parallel_slots`, while the job is RUNNING (`_team_lanes`). Two models on one
+server are judged as an ordinary job's agent and judge are: each needs its own lanes
+free, and the server is charged for both. A team
 short of lanes on one server stays PENDING and reserves nothing on its other
 servers. The free lanes of the server it is short on go to no newer job. Jobs
 on servers no team waits for are admitted as before. A team that waits for a

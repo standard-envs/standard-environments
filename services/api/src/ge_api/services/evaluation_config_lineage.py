@@ -27,7 +27,7 @@ from ge_core.gcp_batch.manifest import InstalledTeamOperator
 from ge_core.harbor.compaction import compaction_values
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.models.load_settings import LOAD_SETTINGS, published_load_settings
-from ge_core.models.sampling import REASONING, SAMPLING_FIELDS
+from ge_core.models.sampling import SAMPLING_FIELDS
 
 # Proxy agents bind the credential to their gateway route. Judges and direct
 # agents bind it to the job. Use the same evidence on ingestion and backfill.
@@ -253,11 +253,10 @@ def self_hosted_setup(binding: Mapping[str, Any] | None) -> dict[str, Any]:
     if facts is None:
         return {}
     # The window is left out: it splits no ordinary round either.
-    sampling = dict(facts["sampling"] or {})
     setup = {
-        "reasoning": sampling.pop(REASONING, None),
         "model_quantization": facts["quantization"],
-        "model_parameters": sampling,
+        # Its own reasoning included, apart from an effort picked for the seat.
+        "model_parameters": facts["sampling"],
         # A seat's record is public as stored, so an argument list is a fingerprint.
         "model_load_settings": published_load_settings(facts["load_settings"]),
     }
@@ -268,17 +267,15 @@ def team_seat_config_map(
     rows: Sequence[JobTeamSeat],
 ) -> dict[str, dict[str, Any]]:
     """Convert frozen `JobTeamSeat` rows into `evaluate_configuration` seat dicts."""
-    seats: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        setup = self_hosted_setup(row.grant.binding if row.grant else None)
-        seats[row.seat_name] = {
-            **setup,
+    return {
+        row.seat_name: {
+            **self_hosted_setup(row.grant.binding if row.grant else None),
             "cli": row.cli,
             "model": row.model,
-            # As on an ordinary run, a picked effort is said before the model's own.
-            "reasoning": row.reasoning or setup.get("reasoning"),
+            "reasoning": row.reasoning,
             "harness_version": row.harness_version,
             "is_scripted": row.is_scripted,
             "options": dict(row.options or {}),
         }
-    return seats
+        for row in rows
+    }

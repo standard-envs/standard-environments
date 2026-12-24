@@ -1056,13 +1056,26 @@ def test_a_self_hosted_seats_record_states_its_build() -> None:
     assert seat == {
         "cli": "codex",
         "model": "self-hosted/unsloth/Qwen2.5-7B",
-        "reasoning": "on",
         "model_quantization": "Q8_0",
-        "model_parameters": {"temperature": 0.5},
+        "model_parameters": {"temperature": 0.5, "reasoning": "on"},
         "model_load_settings": {"cache_type_kv": "q8_0"},
     }
-    chosen, _ = _team_setup(_self_hosted_seat(reasoning="off"))
-    assert chosen["agent_options"]["seats"]["lead"]["reasoning"] == "off"
+
+
+def test_a_seats_effort_and_its_models_own_reasoning_are_both_recorded() -> None:
+    """No launch takes an effort on a self-hosted model today. A seat that had one would
+    still say what its model was set to, so two teams that differ there stay apart."""
+    setups = {}
+    for effort, reasoning in (("high", "on"), ("high", "off"), ("low", "off")):
+        sampling = {"temperature": 0.5, "reasoning": reasoning}
+        seat = _self_hosted_seat(reasoning=effort, sampling=sampling)
+        document, digest = _team_setup(seat)
+        setups[digest] = document["agent_options"]["seats"]["lead"]
+    assert len(setups) == 3
+    assert [
+        (seat["reasoning"], seat["model_parameters"]["reasoning"])
+        for seat in setups.values()
+    ] == [("high", "on"), ("high", "off"), ("low", "off")]
 
 
 def test_a_self_hosted_model_with_nothing_set_is_still_scored() -> None:

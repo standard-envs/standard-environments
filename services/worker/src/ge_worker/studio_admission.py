@@ -120,8 +120,8 @@ def _conservative_lanes(config: dict, parallel_slots: int | None) -> int:
 
 
 def _team_lanes(agents: int, parallel_slots: int | None) -> int:
-    """The lanes a team holds on a server for its whole run: one for each agent there,
-    since all may call at once, and never more than the server has."""
+    """The lanes a team holds for one model for its whole run: one for each agent on
+    it, since all may call at once, and never more than the model has."""
     return min(agents, parallel_slots) if parallel_slots else agents
 
 
@@ -179,7 +179,7 @@ async def _used_lanes_by_endpoint(session: AsyncSession) -> dict[UUID, int]:
     ).tuples()
     used: dict[UUID, int] = defaultdict(int)
     counted: set[tuple[UUID, UUID, str]] = set()
-    teams: dict[tuple[UUID, UUID, int | None], int] = defaultdict(int)
+    teams: dict[tuple[UUID, UUID, str, int | None], int] = defaultdict(int)
     for (
         job_id,
         config,
@@ -196,7 +196,7 @@ async def _used_lanes_by_endpoint(session: AsyncSession) -> dict[UUID, int]:
             # Review finding shown invalid: no judge is charged beside a team's agents.
             # A launch refuses a team's self-hosted judge (`_team_judge`), and a
             # regrade has a judge and no agents.
-            teams[job_id, endpoint_id, parallel_slots] += 1
+            teams[job_id, endpoint_id, alias, parallel_slots] += 1
             continue
         if (job_id, endpoint_id, alias) in counted:
             continue  # one model as agent and judge is one lane
@@ -206,7 +206,7 @@ async def _used_lanes_by_endpoint(session: AsyncSession) -> dict[UUID, int]:
             used[endpoint_id] += int(stamped)
         else:
             used[endpoint_id] += _conservative_lanes(config, parallel_slots)
-    for (_job_id, endpoint_id, parallel_slots), agents in teams.items():
+    for (_job_id, endpoint_id, _alias, parallel_slots), agents in teams.items():
         used[endpoint_id] += _team_lanes(agents, parallel_slots)
     return dict(used)
 
@@ -800,14 +800,16 @@ async def studio_admission_for_tick(
     by_job: dict[UUID, list[tuple]] = defaultdict(list)
     configs: dict[UUID, dict] = {}
     job_kinds: dict[UUID, str] = {}
-    #: A team's agents by server; empty for every other job.
-    agents_on: dict[UUID, dict[UUID, int]] = defaultdict(lambda: defaultdict(int))
+    #: A team's agents by server and model; empty for every other job.
+    agents_on: dict[UUID, dict[tuple[UUID, str], int]] = defaultdict(
+        lambda: defaultdict(int)
+    )
     for row in candidate_rows:
-        job_id, endpoint_id, seat = row[0], row[3], row[-1]
+        job_id, endpoint_id, alias, seat = row[0], row[3], row[6], row[-1]
         if row[3:-1] not in by_job[job_id]:
             by_job[job_id].append(row[3:-1])
         if seat:
-            agents_on[job_id][endpoint_id] += 1
+            agents_on[job_id][endpoint_id, alias] += 1
         configs.setdefault(job_id, row[1])
         job_kinds.setdefault(job_id, row[2])
 
@@ -821,7 +823,7 @@ async def studio_admission_for_tick(
         wait_reason: str | None = None
         load_failure: tuple[str, bool] | None = None
         agents = agents_on.get(job_id, {})
-        needs: dict[UUID, int] = {}
+        needs: dict[tuple[UUID, str], int] = {}
         short: dict[UUID, int] = {}
         job_loads = load_triggering and (
             claim_kinds is None or job_kinds[job_id] in claim_kinds
@@ -959,12 +961,14 @@ async def studio_admission_for_tick(
                 - reserved_this_call[endpoint_id]
             )
             wanted = "a lane"
-            if endpoint_id in agents:
-                needs[endpoint_id] = _team_lanes(agents[endpoint_id], parallel_slots)
-                if free < needs[endpoint_id]:
+            served = (endpoint_id, gateway_alias)
+            if served in agents:
+                needs[served] = _team_lanes(agents[served], parallel_slots)
+                if free < needs[served]:
                     # A team cannot start on fewer lanes, as other jobs can.
-                    wanted = f"{needs[endpoint_id]} lanes"
-                    short[endpoint_id], free = free, 0
+                    wanted = f"{needs[served]} lanes"
+                    short[endpoint_id] = max(short.get(endpoint_id, 0), free)
+                    free = 0
             remaining = free if remaining is None else min(remaining, free)
             if free <= 0:
                 wait_reason = f"waiting for {wanted} on {label}"
@@ -978,7 +982,7 @@ async def studio_admission_for_tick(
                 # Only where it is short of lanes: newer jobs leave these to the team,
                 # or a stream of one-lane jobs could keep it waiting.
                 for endpoint_id, free in short.items():
-                    reserved_this_call[endpoint_id] += max(free, 0)
+                    reserved_this_call[endpoint_id] += free
             continue
         if job_loads and studio_aliases:
             # Durable facts decide, not this process's load registry: a restarted
@@ -996,11 +1000,9 @@ async def studio_admission_for_tick(
         if runner_cap:
             reservation = min(reservation, runner_cap)
         result.reservations[job_id] = reservation
-        for endpoint_id, lanes in needs.items():
+        for endpoint_id, _slots, _loaded, alias, *_rest in endpoints:
+            lanes = needs.get((endpoint_id, alias), reservation)
             reserved_this_call[endpoint_id] += lanes
-        for endpoint_id, *_rest in endpoints:
-            if endpoint_id not in needs:
-                reserved_this_call[endpoint_id] += reservation
     return result
 
 

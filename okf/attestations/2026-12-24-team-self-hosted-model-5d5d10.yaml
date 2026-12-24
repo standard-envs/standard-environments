@@ -96,3 +96,24 @@
   status: pass
   method: "Read the changed sentence against the custom-benchmarks-team-modes paragraph. The rest of the note was not re-read."
   details: "Names the guide paragraph that says what a self-hosted seat shows (STA-1072)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T07:06:38.540269Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against self_hosted_setup, team_seat_config_map and jobs.gateway_option_models; a scratch API refused an effort on a self-hosted model for codex, claude-code and pi seats and for an ordinary codex run. The rest of the note was not re-read."
+  details: "A seat's record keeps its model's own reasoning setting apart from a picked effort (STA-1072)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T07:06:41.266559Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against _team_lanes, _used_lanes_by_endpoint and studio_admission_for_tick, and against the same functions on main for an ordinary job. The rest of each note was not re-read."
+  details: "A team's lanes are counted for each model, and a server is charged for all of them (STA-1072)."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T07:06:41.266559Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against _team_lanes, _used_lanes_by_endpoint and studio_admission_for_tick, and against the same functions on main for an ordinary job. The rest of each note was not re-read."
+  details: "A team's lanes are counted for each model, and a server is charged for all of them (STA-1072)."
