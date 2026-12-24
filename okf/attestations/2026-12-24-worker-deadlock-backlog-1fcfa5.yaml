@@ -1,0 +1,60 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/worker-deadlock-backlog"
+  at: "2026-12-24T10:33:18.595735Z"
+  kind: reread
+  status: pass
+  method: "Read the Run ends paragraph on when a run ends against _decide and METRIC_REREAD in score_projection.py and the migration 20261224_mark_old_rereads.py, and ran the migration and both drains on a migrated scratch database. The rest of the note was not read."
+  details: "Run ends names the revision that marks the re-reads queued before they carried drain_only."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/worker-deadlock-backlog"
+  at: "2026-12-24T10:33:21.212572Z"
+  kind: reread
+  status: pass
+  method: "Read the environment and approval sentences of Release sequence and the first paragraph of Running and verifying against the pending and migrate jobs of migrate-database.yml, the environment's protection rules (GitHub API: one branch_policy rule, main) and the approvals of the newest 12 Migrate runs (none). The rest of the note was not read."
+  details: "The migration environment names no required reviewer, so the migrate job starts without an approval."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/worker-deadlock-backlog"
+  at: "2026-12-24T10:33:23.806032Z"
+  kind: reread
+  status: pass
+  method: "Read the Migrate database table row and the Release now paragraph against the pending and migrate jobs of migrate-database.yml and the environment's protection rules (GitHub API). The rest of the note was not read."
+  details: "Migrate waits for no approval."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/worker-deadlock-backlog"
+  at: "2026-12-24T10:33:26.395966Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on when the migration workflow runs against the migrate job of migrate-database.yml and the environment's protection rules (GitHub API). The rest of the note was not read."
+  details: "The migration environment names no required reviewer."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/worker-deadlock-backlog"
+  at: "2026-12-24T10:33:28.993579Z"
+  kind: reread
+  status: pass
+  method: "Read the Consequences bullet on the migrate job against the pending and migrate jobs of migrate-database.yml and the environment's protection rules (GitHub API). The rest of the ADR was not read."
+  details: "The migrate job runs without an approval; the decision is unchanged."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/worker-deadlock-backlog"
+  at: "2026-12-24T10:33:31.577859Z"
+  kind: reread
+  status: pass
+  method: "Read the Consequences bullet on migrations against the environment's protection rules (GitHub API). The rest of the ADR was not read."
+  details: "A migration ships with no approval step; the decision is unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/worker-deadlock-backlog"
+  at: "2026-12-24T10:33:34.174560Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched for re-read, drain_only and run ends: the matches speak of a round's reread and of the reconcile at worker start, none of what a trace re-read marks. The note was not re-read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/worker-deadlock-backlog"
+  at: "2026-12-24T10:33:36.756215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched for reviewer, approval, database-migration-dev, protected environment and migrator: no match. The note was not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/worker-deadlock-backlog"
+  at: "2026-12-24T10:33:36.756215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched for reviewer, approval, database-migration-dev, protected environment and migrator: no match. The note was not re-read."
