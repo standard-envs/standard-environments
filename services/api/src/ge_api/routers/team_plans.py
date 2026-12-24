@@ -101,6 +101,7 @@ from ge_core.gcp_batch.shape import (
     ENVIRONMENT_COMPOSE,
     agent_phase_need,
     declared_task,
+    floored_for_unbounded,
     with_compose,
 )
 from ge_core.harbor.harness_registry import HarnessRegistryView
@@ -280,7 +281,9 @@ def _agent_machine(
     # Review finding shown invalid (PR 4594: a launch sizes every seat and the hub):
     # only a job with a stored operator contract reaches `hosted_team_shape`. New
     # launches store none and take this ordinary sum (ADR-0095).
-    need = agent_phase_need(with_compose(task, files), in_place=in_place)
+    sized = with_compose(task, files)
+    need = agent_phase_need(sized, in_place=in_place)
+    need = floored_for_unbounded(need, sized, batch.machine_type)
     return launch_type(need, batch.machine_type)
 
 

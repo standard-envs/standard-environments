@@ -57,9 +57,10 @@ def compose_demand(
     *,
     unlimited: tuple[float, int] = (2.0, 4096),
     unreadable: Callable[[str, str], None] | None = None,
+    unbounded: Callable[[str], None] | None = None,
 ) -> tuple[int, int]:
-    """Sum a Compose document's services into (CPUs, MiB), floored at the ask; a sidecar
-    with no limit counts *unlimited*, a bad one raises or is told to *unreadable*."""
+    """Sum services into (CPUs, MiB), floored at the ask; a sidecar with no limit counts
+    *unlimited* and is told to *unbounded*, a bad one raises or goes to *unreadable*."""
     if not isinstance(document, dict) or document.get("include"):
         raise ValueError("compose resources require a self-contained service map")
     services = document.get("services", {})
@@ -81,12 +82,17 @@ def compose_demand(
         main = name == "main"
         cpu, mem = (float(cpus), memory) if main else unlimited
         floor_cpu, floor_mem = (float(cpus), memory) if main else (0.0, 0)
+        read = set()
         if "cpus" in service or "cpus" in limits:
             with _skipping(unreadable, name, "cpus"):
                 cpu = _cpus(service.get("cpus", limits.get("cpus")), floor_cpu)
+                read.add("cpus")
         if (value := service.get("mem_limit", limits.get("memory"))) is not None:
             with _skipping(unreadable, name, "memory"):
                 mem = _mebibytes(value, floor_mem)
+                read.add("memory")
+        if unbounded and not main and len(read) < 2:
+            unbounded(name)
         replicas = service.get("scale", deploy.get("replicas", 1))
         if type(replicas) is not int or replicas < 1:
             raise ValueError("compose resources must be positive resolved numbers")

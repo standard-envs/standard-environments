@@ -579,8 +579,21 @@ STEPPED = BIG_GRADER + b'[[steps]]\nname="one"\n'
         (BIG_GRADER, None, "e2-standard-2"),
         (STEPPED, None, "e2-standard-8"),
         (b"[environment]\ngpus=1\n", None, "n1-standard-4+nvidia-tesla-t4:1"),
+        (
+            b"[environment]\ncpus=2\nmemory_mb=4096\n",
+            b"services:\n  main: {}\n  world: {image: x}\n",
+            "e2-standard-4",
+        ),
     ],
-    ids=["small", "unsized", "sidecar", "own grader", "graded in place", "gpu"],
+    ids=[
+        "small",
+        "unsized",
+        "sidecar",
+        "own grader",
+        "graded in place",
+        "gpu",
+        "unlimited world",
+    ],
 )
 async def test_the_preview_shows_the_machine_an_ordinary_launch_takes(
     tmp_path, monkeypatch, bundle_storage, limits, compose, machine

@@ -454,3 +454,78 @@ async def test_a_replicated_service_counts_every_replica(
     [request] = h.batch.requests
     assert machine_vcpus(request.machine_type) >= 11
     assert type_memory_mib(request.machine_type) >= 6144 + 6144
+
+
+#: 1 CPU and 4 GiB: sized alone this takes e2-standard-2, below the configured type.
+SMALL = TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 1\nmemory_mb = 4096")
+UNLIMITED = b"services:\n  main: {}\n  db:\n    image: x\n"
+LIMITED = UNLIMITED + b"    cpus: 1\n    mem_limit: 1g\n"
+
+
+@pytest.mark.parametrize(
+    ("toml", "limits"),
+    [
+        (TAU, ""),
+        (SMALL, "    mem_limit: 1g\n"),
+        (SMALL, "    cpus: 1\n"),
+        (SMALL, "    cpus: '${CPUS}'\n    mem_limit: 1g\n"),
+    ],
+    ids=["no limits", "no CPU limit", "no memory limit", "unreadable CPU limit"],
+)
+async def test_an_unlimited_sidecar_keeps_the_configured_type(
+    tmp_path, monkeypatch, toml, limits
+):
+    """A sidecar missing either limit runs unbounded, so the VM is never smaller than
+    the configured type."""
+    compose = UNLIMITED + limits.encode()
+    h, _ = await _launched(
+        tmp_path, monkeypatch, toml, files={COMPOSE: compose}, attempts=1
+    )
+    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-4"]
+
+
+@pytest.mark.parametrize(
+    ("toml", "compose", "kwargs", "machine"),
+    [
+        (SMALL, LIMITED, {}, "e2-standard-2"),
+        (SMALL, None, {}, "e2-standard-2"),
+        (SMALL, UNLIMITED, {"machine_type": "e2-standard-2"}, "e2-standard-2"),
+        (
+            TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 8\nmemory_mb = 32768"),
+            UNLIMITED,
+            {},
+            "e2-highmem-8",
+        ),
+    ],
+    ids=["every service limited", "no Compose", "named type", "main above the type"],
+)
+async def test_the_configured_floor_leaves_other_jobs_alone(
+    tmp_path, monkeypatch, toml, compose, kwargs, machine
+):
+    """A fully limited or absent Compose, a named type and a `main` already above the
+    configured type are sized as before, the last with its host reserve."""
+    files = {} if compose is None else {COMPOSE: compose}
+    h, _ = await _launched(
+        tmp_path, monkeypatch, toml, files=files, attempts=1, **kwargs
+    )
+    assert [r.machine_type for r in h.batch.requests] == [machine]
+
+
+@pytest.mark.parametrize(
+    ("toml", "floor"),
+    [(SMALL, "e2-standard-4"), (FULL, None)],
+    ids=["moved", "not moved"],
+)
+async def test_the_kept_need_is_floored_only_where_the_type_would_move(
+    tmp_path, monkeypatch, toml, floor
+):
+    """A run group places from the kept need, so the floor rides it, and a need the
+    configured type already covers is kept as it was."""
+    from ge_core.gcp_batch.testing import Harness
+
+    _serving(monkeypatch, toml, {COMPOSE: UNLIMITED})
+    h = Harness(tmp_path)
+    spec = h.spec()
+    spec.harbor_job_config.update(n_attempts=1)
+    need = await h.runner.launch_need(spec)
+    assert need is not None and need.floor == floor

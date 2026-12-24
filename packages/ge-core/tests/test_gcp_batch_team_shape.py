@@ -17,6 +17,7 @@ from ge_core.gcp_batch.shape import (
     HostedTeamShape,
     declared_task,
     hosted_team_shape,
+    with_compose,
 )
 from ge_core.gcp_batch.testing import DIGEST, REGION, Harness
 from ge_core.harbor.team_contract import TeamExecutionContract, team_execution_contracts
@@ -445,6 +446,26 @@ def test_unsized_verifier_keeps_configured_host_in_quota(limits: bytes) -> None:
     assert shape.machine_type == "n2-standard-64"
     assert launched_on(shape.need, "e2-standard-4") is None
     assert launched_on(shape.need, "n2d-standard-4") == "n2d-standard-64"
+
+
+def test_an_unlimited_sidecar_keeps_a_hosted_team_on_the_configured_type() -> None:
+    """A sidecar with no limit floors the team's VM as an unsized verifier does."""
+    compose = {
+        "environment/docker-compose.yaml": (
+            b"services:\n  main: {}\n  db: {image: x}\n"
+        )
+    }
+    task = with_compose(declared_task(TASK), compose, strict=True)
+    shape = hosted_team_shape(
+        task,
+        _contract().descriptor(),
+        machine_type="n2-standard-64",
+        image_bytes=0,
+        disk_floor=50,
+        disk_cap=500,
+        seconds_floor=0,
+    )
+    assert shape.machine_type == "n2-standard-64"
 
 
 def test_verifier_limits_still_size_above_and_below_the_base() -> None:

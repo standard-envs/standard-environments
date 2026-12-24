@@ -154,6 +154,8 @@ class DeclaredTask:
     #: What the task environment's Compose services add up to; never below task_*.
     compose_cpus: int = 0
     compose_memory_mib: int = 0
+    #: Whether a Compose service beside `main` lacks a CPU or memory limit.
+    compose_unbounded: bool = False
     host_kernel_min: str | None = None
     task_storage_mib: int = 0
     verifier_storage_mib: int = 0
@@ -669,6 +671,27 @@ def agent_phase_need(task: DeclaredTask, *, in_place: bool, **run: Any) -> Launc
     return phase_need(cpus, memory_mib, compose, **run)
 
 
+def floored_for_unbounded(
+    need: LaunchNeed, task: DeclaredTask, configured: str
+) -> LaunchNeed:
+    """*need* floored at the *configured* type when a sidecar lacks a limit and the need
+    would size below that type; a named type already is the floor."""
+    if not task.compose_unbounded or need.floor is not None:
+        return need
+    if (picked := need.sized(configured)) is None:
+        return need
+
+    def size(name: str) -> tuple[int, int]:
+        """The vCPUs and MiB of a predefined type."""
+        match = _TYPE.match(name)
+        return int(match["vcpus"]) if match else 0, type_memory_mib(name)
+
+    # A need the configured type covers is kept: a floor would let a highmem base
+    # size it on a standard type with less memory, and a group places it apart.
+    below = any(a < b for a, b in zip(size(picked), size(configured), strict=True))
+    return replace(need, floor=configured) if below else need
+
+
 def _skipped_limit(service: str, field: str) -> None:
     """Warn that a Compose service's *field* limit cannot be read and is not counted."""
     logger.warning(
@@ -685,6 +708,7 @@ def with_compose(
 
     if (data := files.get(ENVIRONMENT_COMPOSE)) is None:
         return task
+    unbounded: list[str] = []
     try:
         document = resolved_bounded_compose(data.decode(), name=ENVIRONMENT_COMPOSE)
         cpus, memory = compose_demand(
@@ -693,13 +717,19 @@ def with_compose(
             task.task_memory_mib,
             unlimited=(0.0, 0),
             unreadable=None if strict else _skipped_limit,
+            unbounded=unbounded.append,
         )
     except (ValueError, OverflowError) as exc:
         if strict:
             raise ValueError("environment Compose sizes unreadable") from exc
         logger.warning("environment Compose sizes unreadable; task.toml sizes kept")
         return task
-    return replace(task, compose_cpus=cpus, compose_memory_mib=memory)
+    return replace(
+        task,
+        compose_cpus=cpus,
+        compose_memory_mib=memory,
+        compose_unbounded=bool(unbounded),
+    )
 
 
 @dataclass(frozen=True)
@@ -773,7 +803,7 @@ def hosted_team_resources(
         memory_mib=peak_memory,
         declared=declared,
         reserve=True,
-        floor=machine_type if named or not declared else None,
+        floor=machine_type if named or not declared or task.compose_unbounded else None,
         own_type=machine_type,
     )
     return need, peak_disk

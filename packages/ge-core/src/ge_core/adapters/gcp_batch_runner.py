@@ -126,6 +126,7 @@ from ge_core.gcp_batch.shape import (
     agent_phase_need,
     at_once_of,
     declared_task,
+    floored_for_unbounded,
     grader_boot_disk_gb,
     hosted_team_shape,
     measured_boot_disk_gb,
@@ -3448,6 +3449,8 @@ class GcpBatchRunner:
                     compose_memory_mib=max(
                         declared.compose_memory_mib, task.compose_memory_mib
                     ),
+                    compose_unbounded=declared.compose_unbounded
+                    or task.compose_unbounded,
                 )
         # A run group's shared type, else the configured one, names the family.
         base = _cpu_machine_type(kwargs) or s.machine_type
@@ -3548,7 +3551,11 @@ class GcpBatchRunner:
             agent_need = (
                 LaunchNeed()
                 if "agent" in gpu_phases
-                else agent_phase_need(declared, in_place=in_place, **sizing)
+                else floored_for_unbounded(
+                    agent_phase_need(declared, in_place=in_place, **sizing),
+                    declared,
+                    base,
+                )
             )
         agent = phase_type(agent_need)
         grader = phase_type(

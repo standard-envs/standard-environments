@@ -249,8 +249,15 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    (`sized_for`'s `declared`), so a sidecar never gives a smaller VM than task.toml alone would, and memory
    the Compose adds above task.toml's carries the 2 GiB host reserve even where the base type is the floor
    (`reserve`). A GPU phase is sized by its GPU shape, so no CPU family is checked for it. A missing
-   limit adds nothing (`compose_demand`'s `unlimited=(0.0, 0)`), so Compose with no limits keeps the
-   type it had. A limit that cannot be read (a variable Harbor
+   limit adds nothing (`compose_demand`'s `unlimited=(0.0, 0)`). Since 2026-12-24 (STA-1561) a service
+   other than `main` that lacks a readable CPU or memory limit also sets
+   `DeclaredTask.compose_unbounded`, and `shape.floored_for_unbounded` then makes the job's base type
+   (the run group's shared type, else the configured one) the agent need's floor when the launch named
+   no type and the need would size below that type in vCPUs or memory. It is a floor, not a count:
+   where `main` already needs as much, that service shares `main`'s machine. The team preview
+   (`team_plans._agent_machine`) applies the same. `team-agent` does not: its pinned environment
+   refuses a task that has `environment/docker-compose.yaml`.
+   A limit that cannot be read (a variable Harbor
    fills, as `cpus: ${CPUS}` in sop-bench; zero; a number too large to convert) is skipped with a warning
    naming the service and field while every other limit still counts. A file that does not parse, or that
    cannot be read (over the read cap), keeps task.toml's sizes and logs a warning. The parse runs in a
@@ -1639,8 +1646,9 @@ Eleven seats and a hub at 2 vCPUs and 4,096 MiB each need 24 vCPUs and
 and 51,200 MiB before host reserve.
 
 `sized_for` tries an extra 2,048 MiB once, then retries without that reserve.
-A named CPU type sets a floor. If any effective verifier pass omits CPU or
-memory, the configured type also serves as a floor when no type was named.
+A named CPU type sets a floor. If any effective verifier pass, or a Compose
+service other than `main`, omits CPU or memory, the configured type also serves
+as a floor when no type was named.
 Declared limits can still raise the size. An unsupported base family, an oversized
 request or a GPU request yields no hosted shape. For task declarations,
 count the task environment and the effective verifier of each pass. A step
