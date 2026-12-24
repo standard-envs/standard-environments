@@ -532,6 +532,15 @@ function renderRead(read: TranscriptReadState, transcript?: Transcript) {
   return renderPage(TRIAL, transcript, {}, null, undefined, read);
 }
 
+/** A recorded transcript holding *steps*. */
+function recorded(...steps: string[]): Transcript {
+  return hooks.transcriptFromAtif(TRIAL, {
+    schema_version: "ATIF-v1.7",
+    agent: { name: "test-agent", model_name: "test-model" },
+    steps: steps.map((message, index) => ({ step_id: index + 1, source: "agent", message })),
+  }, "complete");
+}
+
 /** How each row of the mark table is arranged: the trial, transcript and verdict reads answer as the row names. */
 const MARK_STATES: Record<string, () => Promise<void>> = {
   "trial read pending": async () => {
@@ -563,14 +572,39 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
   },
   "transcript and verdict read": async () => {
     // Later steps still wait for the reader: the first ones are the page's content.
-    const transcript = hooks.transcriptFromAtif(TRIAL, {
-      schema_version: "ATIF-v1.7",
-      agent: { name: "test-agent", model_name: "test-model" },
-      steps: [{ step_id: 1, source: "agent", message: "First recorded step." }],
-    }, "complete");
-    renderRead(readState({ hasMore: true, loadedSteps: 1, totalSteps: 40 }), transcript);
+    renderRead(readState({ hasMore: true, loadedSteps: 1, totalSteps: 40 }), recorded("First recorded step."));
     await screen.findByText("Not graded");
     await appears(() => screen.queryByText("First recorded step."));
+  },
+  "transcript read failed under its steps": async () => {
+    renderRead(readState({ error: new Error("transcript unavailable") }), recorded("First recorded step."));
+    await screen.findByText("Not graded");
+    await appears(() => screen.queryByText("First recorded step."));
+    expect(screen.getByText("transcript unavailable")).toBeInTheDocument();
+  },
+  "transcript read failed under no steps": async () => {
+    renderRead(readState({ error: new Error("transcript unavailable") }), recorded());
+    await screen.findByText("Not graded");
+    await appears(() => screen.queryByText("transcript unavailable"));
+  },
+  "verdict cached with a retained failure": async () => {
+    const page = renderRead(readState());
+    vi.mocked(fetch).mockImplementation(async (url) =>
+      rewardsRead(String(url), [{ dimension: "reward", value: 1, status: "scored" }]) ?? new Response("{}", { status: 404 }));
+    await loadsSent(1);
+    vi.spyOn(trialStream, "fetchTrialVerifier").mockRejectedValue(new Error("rewards unavailable"));
+    const key = ["trial", TRIAL, "verifier", "dev-contributor"];
+    await act(() => page.queries.refetchQueries({ queryKey: key }));
+    expect(page.queries.getQueryState(key)).toMatchObject({ status: "error", data: expect.anything() });
+    expect(screen.queryByText("Not graded")).not.toBeInTheDocument();
+    // Open the page again as a fresh view, which finds the verdict and the failure together.
+    vi.mocked(navigator.sendBeacon).mockClear();
+    visitFresh(`/trials/${TRIAL}`);
+    page.rerender(
+      <QueryClientProvider client={page.queries}>
+        <TrialReview trialId={TRIAL} />
+      </QueryClientProvider>,
+    );
   },
 };
 

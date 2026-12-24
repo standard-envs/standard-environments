@@ -903,6 +903,15 @@ const MARK_STATES: Record<string, () => Promise<unknown>> = {
     act(() => sse.push(sseFrame("step", makeStep(1, "hello world", "agent"), 1)));
     await screen.findByRole("status", { name: "transcript viewer" });
   },
+  "first steps read, stream failed for good": async () => {
+    const sse = openableSse();
+    open(async () => sse.response);
+    await screen.findByText("Loading session…");
+    // One chunk: a step, then a frame the client refuses for good, so both reach the page together.
+    act(() => sse.push(`${sseFrame("step", makeStep(1, "hello world", "agent"), 1)}event: step\ndata: not json\n\n`));
+    await screen.findByRole("alert");
+    await screen.findByRole("status", { name: "transcript viewer" });
+  },
   "run with no sessions": async () => {
     open(undefined, async () => Response.json(makeRun({ sessions: [] })));
     await screen.findByText(/· 0 sessions/);

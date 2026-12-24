@@ -184,11 +184,12 @@ export function TrialReview({ trialId }: { trialId: string }) {
   // `association.data` on a 403 or 404, so that error shows here.
   const loadError = error ?? (association.data ? null : association.error);
   // The page's content is its header, the transcript's first steps (or that there are none) and the verdict.
-  // Review finding (a failed verdict read sends nothing under "Not graded") shown invalid: no failed read is timed.
+  // Review finding (a failed verdict read sends nothing under "Not graded") shown invalid: a failed read is
+  // timed only where what it had read stays drawn.
   useMarkContent(
     !loadError && !isLoading && !(apiTrial && association.isPending) &&
-    !transcriptRead?.isPending && !transcriptRead?.error &&
-    (!apiTrial || queryView(verifier) === "content"),
+    !transcriptRead?.isPending && (!transcriptRead?.error || Boolean(resources.transcript?.steps.length)) &&
+    (!apiTrial || queryView(verifier, { keepsData: true }) === "content"),
   );
   if (loadError) {
     return (

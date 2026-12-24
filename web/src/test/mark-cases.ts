@@ -153,6 +153,9 @@ export const MARK_CASES: MarkCase[] = [
   { page: "trial-review", state: "verdict pending", marks: 0 },
   { page: "trial-review", state: "verdict read failed", marks: 0 },
   { page: "trial-review", state: "transcript and verdict read", marks: 1 },
+  { page: "trial-review", state: "transcript read failed under its steps", marks: 1 },
+  { page: "trial-review", state: "transcript read failed under no steps", marks: 0 },
+  { page: "trial-review", state: "verdict cached with a retained failure", marks: 1 },
   { page: "task-page", state: "workspace pending", marks: 0 },
   { page: "task-page", state: "workspace read failed", marks: 0 },
   { page: "task-page", state: "workspace read", marks: 1 },
@@ -174,6 +177,7 @@ export const MARK_CASES: MarkCase[] = [
   { page: "workflow-run", state: "session state read, its steps not yet", marks: 0 },
   { page: "workflow-run", state: "session stream refused", marks: 0 },
   { page: "workflow-run", state: "first steps read", marks: 1 },
+  { page: "workflow-run", state: "first steps read, stream failed for good", marks: 1 },
   { page: "workflow-run", state: "run with no sessions", marks: 1 },
 ];
 
