@@ -681,7 +681,18 @@ which that provider's page reads take (a gateway provider's `platform-gateway` r
 is its own). A display
 read (`DISPLAY_ALLOW_STALE`) of that provider takes the row through
 `StoredPlatformCatalog` and serves it as fresh at any age, stamped with the row's
-`observed_at`; before the first write it answers `provider_unavailable`. A launch
+`observed_at`; before the first write it answers `provider_unavailable`. In the API the
+row is read on the connection the request already holds: the `ModelCatalogs` dependency
+binds the app's catalog service to the request's session (`catalogs_on_session`), and the
+two places that open a session of their own, the start-up capability report and a Slack
+answer that launches, bind it to that one. Reads started side by side on one session, a
+saved key's list among them, take turns on that session's lock (`session_turn`). A request
+that holds no connection when it asks, because it committed or closed first, reads the row
+on a short session and gives that connection back before any provider call. So reading a
+list never holds one pooled connection while it waits for another (STA-1547: on a test
+stand, 15 rosters opened at once held all 15 connections of a process, each waiting for one
+more until the 30-second pool timeout). The worker's service and the cost estimate's price
+lookup keep a short session per read. A launch
 reads a `catalog_public` provider's row only while it is less than `PRICE_MAX_AGE`
 (24 hours) old (`admission_snapshot`), and checks a direct provider live, as before,
 whatever its row holds (`_public_stored_ids` in `jobs.py`). The native-key model check

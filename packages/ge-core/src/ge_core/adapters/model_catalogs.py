@@ -12,7 +12,7 @@ import copy
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
@@ -62,6 +62,14 @@ class StoredCatalog(Protocol):
 
     async def read(self) -> ModelCatalog | None:
         """The stored snapshot, or None before the first sync wrote it."""
+        ...
+
+
+class _StoredListSource(ModelCatalogSource, Protocol):
+    """A source whose public list is a stored row, as `has_stored_list` says."""
+
+    def reading_public(self, stored: StoredCatalog) -> ModelCatalogSource:
+        """A copy of this source whose page reads of the public list take *stored*."""
         ...
 
 
@@ -189,6 +197,12 @@ class GatewayCatalogSource:
         """Bind a request-local account reader, leaving the public source unchanged."""
         view = copy.copy(self)
         view._stored_account = stored_account
+        return view
+
+    def reading_public(self, stored: StoredCatalog) -> GatewayCatalogSource:
+        """A copy of this source whose page reads of the public list take *stored*."""
+        view = copy.copy(self)
+        view._stored = stored
         return view
 
     @property
@@ -330,6 +344,19 @@ class ModelCatalogService:
             for provider_id, source in self._sources.items()
             for bind in [getattr(source, "reading", None)]
         }
+        return view
+
+    def reading_public(
+        self, stored: Callable[[ModelProvider], StoredCatalog]
+    ) -> ModelCatalogService:
+        """This service with each stored public list read through *stored*."""
+        view = copy.copy(self)
+        view._sources = dict(self._sources)
+        for provider_id in self.stored_provider_ids():
+            source = cast(_StoredListSource, self._sources[provider_id])
+            view._sources[provider_id] = source.reading_public(
+                stored(self._providers[provider_id])
+            )
         return view
 
     def clear_cache(self, provider_id: str | None = None) -> tuple[str, ...]:

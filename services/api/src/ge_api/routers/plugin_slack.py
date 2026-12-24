@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.deps import ApiConfig, CoreServices, DbSession, ModelCatalogs
+from ge_api.services.platform_catalogs import catalogs_on_session
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.plugin_slack import (
     Press,
@@ -78,7 +79,12 @@ async def _answer(
                     services.settings.gcpbatch.worker_service_account or ""
                 ),
                 launch=lambda db, name, event: launch_event(
-                    db, services, api, catalogs, name, event
+                    db,
+                    services,
+                    api,
+                    catalogs_on_session(catalogs, sessions, db),
+                    name,
+                    event,
                 ),
             )
     except PluginManifestError:

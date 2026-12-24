@@ -1,0 +1,98 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "claude/one-connection"
+  at: "2026-12-24T12:50:39.628173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for get_model_catalogs, ModelCatalogs, ModelCatalogService, StoredAccountCatalog, StoredPlatformCatalog, platform_catalogs, capability report, live_capabilities, own session, short session, second connection, request's session, pooled connection and connection pool. Read the lines that matched on the lists, the report or the API's pool (gcp-control-plane, harbor-harness-matrix, main-vm, ADR-0012, ADR-0068): they say which row a page takes and how large a pool is, not which connection reads it. The rest of each body was not read."
+  details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."

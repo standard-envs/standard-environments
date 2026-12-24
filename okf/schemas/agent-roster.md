@@ -93,7 +93,8 @@ metadata, and retained proof fields. A `gateway_proven` row's `model_catalog`
 and `gateway_models` merge the platform's public OpenRouter catalog, read from its
 stored `platform_catalogs` row and never fetched by the roster read (the worker's
 start pass and the admin Refresh write it, so the list is as old as the last of those,
-and before the first write it is `provider_unavailable`), with
+and before the first write it is `provider_unavailable`; `GET /agents` reads the row on
+the connection the request already holds, STA-1547), with
 provider-tagged operator registrations from LiteLLM's control-plane `/model/info`,
 likewise read from a stored row. CheaperInference rows keep ids such as
 `cheaperinference/gpt-4.1-nano`; the prefix is part of route identity. **460:**

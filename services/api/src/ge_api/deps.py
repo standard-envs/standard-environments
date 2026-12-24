@@ -50,7 +50,10 @@ from ge_api.services.job_logs import (
     lane_output_storage_for,
     live_relay_store_for,
 )
-from ge_api.services.platform_catalogs import stored_platform_catalogs
+from ge_api.services.platform_catalogs import (
+    catalogs_on_session,
+    stored_platform_catalogs,
+)
 from ge_api.services.refinement_service import RefinementService
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
@@ -198,7 +201,13 @@ def get_original_artifact_storage(request: Request) -> ObjectStorage:
     return cast(ObjectStorage, storage)
 
 
-def get_model_catalogs(request: Request) -> ModelCatalogService:
+def get_model_catalogs(request: Request, session: DbSession) -> ModelCatalogService:
+    """The app's catalog service, reading stored lists on this request's session."""
+    factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    return catalogs_on_session(_app_model_catalogs(request), factory, session)
+
+
+def _app_model_catalogs(request: Request) -> ModelCatalogService:
     """The one catalog service both model-listing surfaces read (138.A).
 
     Built once per app: adapter state must not be per-request (Devin, PR 103).

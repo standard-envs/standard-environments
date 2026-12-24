@@ -47,6 +47,14 @@ POOL_WAIT_SECONDS: Final = 30.0
 _WAKE_KEY = "ge_wake_job_dispatcher"
 _FAILED_KEY = "ge_failed_job_lines"
 _RUN_WRITE_FENCE_KEY = "ge_dataset_run_write_fence"
+_TURN_KEY = "ge_session_turn"
+
+
+def session_turn(session: AsyncSession) -> asyncio.Lock:
+    """The lock that reads started side by side on *session* take turns on, since a
+    session runs one statement at once."""
+    turn: asyncio.Lock = session.info.setdefault(_TURN_KEY, asyncio.Lock())
+    return turn
 
 
 def schedule_run_write_fence(

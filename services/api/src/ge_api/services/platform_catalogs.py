@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -14,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.clock import database_now
+from ge_api.db.session import session_turn
 from ge_api.db.tables import GatewayPlatformCatalog, PlatformCatalog
 from ge_api.services.live_changes import notify_platform_model_pages
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
@@ -105,12 +107,14 @@ def _row_catalog(
     )
 
 
-class StoredPlatformCatalog:
-    """One provider's stored list, read through its own short session per call."""
+#: Opens the session a stored list is read on.
+type _OpenSession = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
-    def __init__(
-        self, sessions: async_sessionmaker[AsyncSession], provider_id: str
-    ) -> None:
+
+class StoredPlatformCatalog:
+    """One provider's stored list, read per call on the session *sessions* opens."""
+
+    def __init__(self, sessions: _OpenSession, provider_id: str) -> None:
         """Read *provider_id*'s row through *sessions*."""
         self._sessions = sessions
         self._provider_id = provider_id
@@ -121,7 +125,10 @@ class StoredPlatformCatalog:
         # rule 13 forbids holding the list in memory, and no measured incident asks for
         # a cache or a cap here.
         async with self._sessions() as session:
-            row = await session.get(PlatformCatalog, self._provider_id)
+            # A request's session may hold the row as an earlier read found it.
+            row = await session.get(
+                PlatformCatalog, self._provider_id, populate_existing=True
+            )
         if row is None:
             return None
         models = _load(self._provider_id, row.models, row.observed_at)
@@ -207,10 +214,32 @@ async def refresh_stored_catalog(
 
 
 def stored_platform_catalogs(
-    sessions: async_sessionmaker[AsyncSession],
+    sessions: _OpenSession,
 ) -> Callable[[ModelProvider], StoredCatalog]:
     """The `stored` argument of `build_model_catalog_service`, over *sessions*."""
     return lambda provider: StoredPlatformCatalog(sessions, provider.id)
+
+
+def catalogs_on_session(
+    catalogs: ModelCatalogService,
+    sessions: async_sessionmaker[AsyncSession],
+    session: AsyncSession,
+) -> ModelCatalogService:
+    """*catalogs* for work on *session*: a stored list is read on the connection it
+    holds, so no read holds one while it waits for another (STA-1547)."""
+
+    @asynccontextmanager
+    async def connected() -> AsyncIterator[AsyncSession]:
+        """*session* while it holds a connection, else a short one of its own, so work
+        that gave its connection back before a provider call takes none again."""
+        async with session_turn(session):
+            if session.in_transaction():
+                yield session
+                return
+            async with sessions() as own:
+                yield own
+
+    return catalogs.reading_public(stored_platform_catalogs(connected))
 
 
 async def _store_catalog(

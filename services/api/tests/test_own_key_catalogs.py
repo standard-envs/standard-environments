@@ -135,6 +135,7 @@ async def test_openrouter_key_without_list_stays_on_roster_as_pending() -> None:
     )
     service = ModelCatalogService({"openrouter": GatewayCatalogSource(row, gateway)})
     session = SimpleNamespace(
+        info={},
         get=AsyncMock(return_value=key),
         scalar=AsyncMock(return_value=None),
         refresh=AsyncMock(),
@@ -179,6 +180,7 @@ async def test_pending_openrouter_display_does_not_gate_saved_pick_admission() -
     )
     gateway = SimpleNamespace(list_models=AsyncMock(return_value=catalog))
     session = SimpleNamespace(
+        info={},
         get=AsyncMock(return_value=key),
         scalar=AsyncMock(return_value=None),
         refresh=AsyncMock(),
@@ -228,6 +230,7 @@ async def test_a_rejected_key_is_refused_rather_than_read_as_an_unreadable_list(
     )
     gateway = SimpleNamespace(list_models=AsyncMock(return_value=rejected))
     session = SimpleNamespace(
+        info={},
         get=AsyncMock(return_value=key),
         scalar=AsyncMock(return_value=None),
         refresh=AsyncMock(),
@@ -270,6 +273,7 @@ async def test_old_openrouter_stored_prices_leave_model_selectable_on_both_reads
     )
     service = ModelCatalogService({"openrouter": GatewayCatalogSource(row, gateway)})
     session = SimpleNamespace(
+        info={},
         get=AsyncMock(return_value=key),
         scalar=AsyncMock(return_value=held),
         refresh=AsyncMock(),
@@ -305,6 +309,7 @@ async def test_a_stored_list_from_before_the_provider_field_names_its_provider()
         listed_with=str(LISTED),
     )
     session = SimpleNamespace(
+        info={},
         get=AsyncMock(return_value=key),
         scalar=AsyncMock(
             return_value=SimpleNamespace(

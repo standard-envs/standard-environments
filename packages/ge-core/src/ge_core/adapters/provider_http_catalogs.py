@@ -209,6 +209,13 @@ class _HttpCatalog:
         view._stored_account = stored_account
         return view
 
+    def reading_public(self, stored: StoredCatalog) -> _HttpCatalog:
+        """A copy of this adapter whose page reads of the platform key's list take
+        *stored*."""
+        view = copy.copy(self)
+        view._stored = stored
+        return view
+
     async def list_with_secret(
         self, secret: str, kind: CredentialKind, *, credential_id: UUID
     ) -> ModelCatalog:

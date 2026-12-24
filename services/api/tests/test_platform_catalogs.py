@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import cast
+from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-from ge_api.services import platform_catalogs
+from ge_api.db.tables import PlatformCatalog, UserCredential
+from ge_api.deps import DbSession, ModelCatalogs
+from ge_api.routers import plugin_slack
+from ge_api.services import capabilities, platform_catalogs
+from ge_api.services.model_catalogs import StoredAccountCatalogs
 from ge_api.services.platform_catalogs import (
     stored_platform_catalogs,
 )
@@ -27,6 +36,7 @@ from ge_core.ports.model_gateway import (
     CatalogModel,
     FreshnessRequirement,
     ModelCatalog,
+    ModelCredentialRef,
     ModelPrice,
 )
 
@@ -144,3 +154,254 @@ def _openai_row(*ids: str) -> ModelCatalog:
         provider=CredentialProvider.OPENAI,
         endpoint="https://api.openai.com/v1/models",
     )
+
+
+class _Pool:
+    """A session maker on one pool: how many connections are out, and the most there
+    ever were; a session takes one at its first read, as SQLAlchemy's does."""
+
+    def __init__(self) -> None:
+        """Hold OpenRouter's row, with every connection in."""
+        self.sync("invented/one", "invented/two")
+        self.out = 0
+        self.most = 0
+
+    def sync(self, *ids: str) -> None:
+        """Store OpenRouter's row as a sync that listed *ids* writes it."""
+        catalog = _catalog(_T0, *ids)
+        self.row = SimpleNamespace(
+            endpoint=catalog.endpoint,
+            models=platform_catalogs._dump(catalog.models, _T0),
+            observed_at=_T0,
+        )
+
+    def __call__(self) -> _Session:
+        """A new session, which holds no connection yet."""
+        return _Session(self)
+
+
+class _Session:
+    """A session that refuses a second statement while one runs, as asyncpg does, and
+    answers from the rows it already loaded, as SQLAlchemy does."""
+
+    def __init__(self, pool: _Pool) -> None:
+        """Start on *pool* with no connection and nothing running."""
+        self.pool = pool
+        self.info: dict[str, object] = {}
+        self.loaded: dict[object, object] = {}
+        self.held = self.running = False
+
+    async def __aenter__(self) -> _Session:
+        """Open the session, which takes no connection."""
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        """Close the session."""
+        await self.commit()
+
+    def in_transaction(self) -> bool:
+        """Whether the session holds a connection."""
+        return self.held
+
+    async def get(
+        self, table: type, key: object, *, populate_existing: bool = False
+    ) -> object | None:
+        """The one stored row; every other table is empty."""
+        if key in self.loaded and not populate_existing:
+            return self.loaded[key]
+        assert not self.running, "two statements at once on one session"
+        if not self.held:
+            self.held = True
+            self.pool.out += 1
+            self.pool.most = max(self.pool.most, self.pool.out)
+        self.running = True
+        await asyncio.sleep(0)
+        self.running = False
+        if table is not PlatformCatalog or key != "openrouter":
+            return None
+        self.loaded[key] = self.pool.row
+        return self.pool.row
+
+    async def commit(self) -> None:
+        """Give the connection back."""
+        if self.held:
+            self.held = False
+            self.pool.out -= 1
+
+    rollback = commit
+
+
+async def _names(catalogs) -> list[str]:
+    """The model ids of a page's read of OpenRouter's public list."""
+    listed = await catalogs.catalog("openrouter")
+    return [model.provider_model_id for model in listed.models]
+
+
+_LISTED = ["invented/one", "invented/two"]
+
+
+def _ask_a_new_route(pool: _Pool, gateway: _Gateway, handler) -> object:
+    """What *handler*, a route nobody told about this rule, answers on *pool*."""
+    app = FastAPI()
+    app.state.sessionmaker = pool
+    app.state.model_catalogs = _service(pool, gateway)
+    app.get("/new")(handler)
+    with TestClient(app) as client:
+        answer = client.get("/new")
+    assert answer.status_code == 200
+    return answer.json()
+
+
+def test_a_new_route_reads_the_lists_on_the_connection_it_holds() -> None:
+    """STA-1547: a route that holds a connection and asks for lists side by side takes
+    no second one, or as many such requests as the pool has would all wait."""
+    pool = _Pool()
+
+    async def handler(session: DbSession, catalogs: ModelCatalogs) -> list[list[str]]:
+        """Read a row, then the same list twice at once, as a roster does."""
+        await session.get(UserCredential, uuid4())
+        return await asyncio.gather(_names(catalogs), _names(catalogs))
+
+    assert _ask_a_new_route(pool, _Gateway(), handler) == [_LISTED, _LISTED]
+    assert (pool.most, pool.out) == (1, 0)
+
+
+def test_a_route_that_gave_its_connection_back_asks_the_provider_without_one() -> None:
+    """A list read after the commit that precedes a provider call takes a connection
+    for that read alone, so none is held while the provider answers."""
+    pool = _Pool()
+    held: list[int] = []
+
+    class Provider(_Gateway):
+        """OpenRouter, noting how many connections are out when it is asked."""
+
+        async def list_models(self, credential, freshness):
+            """Answer as before."""
+            held.append(pool.out)
+            return await super().list_models(credential, freshness)
+
+    async def handler(session: DbSession, catalogs: ModelCatalogs) -> list[str]:
+        """Give the connection back, read the stored list, then ask the provider."""
+        await session.get(UserCredential, uuid4())
+        await session.commit()
+        listed = await _names(catalogs)
+        await catalogs.catalog(
+            "openrouter", freshness=FreshnessRequirement.ADMISSION_FRESH
+        )
+        return listed
+
+    provider = Provider(_catalog(_T0, "invented/live"))
+    assert _ask_a_new_route(pool, provider, handler) == _LISTED
+    assert (held, pool.most) == ([0], 1)
+
+
+@pytest.mark.parametrize("public_first", [True, False])
+@pytest.mark.parametrize("holding", [True, False])
+async def test_a_keys_list_and_the_public_one_take_turns_on_one_session(
+    public_first: bool, holding: bool
+) -> None:
+    """Both stored readers share one turn per session: never two statements at once,
+    and never a second connection while the other reader holds one."""
+    pool = _Pool()
+    session = pool()
+    if holding:
+        await session.get(UserCredential, uuid4())
+    catalogs = platform_catalogs.catalogs_on_session(
+        _service(pool, _Gateway()), pool, session
+    )
+    own = StoredAccountCatalogs(session).read(
+        MODEL_PROVIDERS["openrouter"],
+        cast(ModelCredentialRef, SimpleNamespace(credential_id=uuid4())),
+    )
+    reads = [_names(catalogs), own]
+    await asyncio.gather(*(reads if public_first else reversed(reads)))
+
+    assert pool.most == 1
+
+
+async def test_a_list_written_during_a_request_reaches_its_next_read() -> None:
+    """The request's session may still hold the row as it first read it; a later read
+    serves what the row holds now, as a session of its own did."""
+    pool = _Pool()
+    session = pool()
+    await session.get(UserCredential, uuid4())
+    catalogs = platform_catalogs.catalogs_on_session(
+        _service(pool, _Gateway()), pool, session
+    )
+    assert await _names(catalogs) == _LISTED
+    pool.sync("invented/three")
+
+    assert await _names(catalogs) == ["invented/three"]
+
+
+async def test_the_start_report_reads_the_lists_on_its_own_session(monkeypatch) -> None:
+    """The report's lane check holds a connection, and the lists it then reads take
+    no second one."""
+    pool = _Pool()
+    said: list[str] = []
+
+    async def lanes(services, session) -> list[object]:
+        """No lane, after one read as the GCP Batch lane makes."""
+        del services
+        await session.get(UserCredential, uuid4())
+        return []
+
+    monkeypatch.setattr(capabilities, "lane_readiness", lanes)
+    monkeypatch.setattr(capabilities, "lane_capabilities", lambda *_: [])
+    monkeypatch.setattr(
+        capabilities,
+        "log_capabilities",
+        lambda items: said.extend(f"{item.name} {item.state}" for item in items),
+    )
+    await capabilities._live_report(
+        SimpleNamespace(settings=None), _service(pool, _Gateway()), pool
+    )
+
+    assert said == ["catalog:openrouter on"]
+    assert (pool.most, pool.out) == (1, 0)
+
+
+async def test_a_slack_answer_reads_the_lists_on_the_session_it_opened(
+    monkeypatch, tmp_path
+) -> None:
+    """The answer runs after its request's session closed, so a launch reads the lists
+    on the answer's own session."""
+    pool = _Pool()
+    listed: list[str] = []
+
+    async def answer_press(session, found, press, *, project, token, launch):
+        """Hold the pressed row, then launch the run again."""
+        del found, press, project, token
+        await session.get(UserCredential, uuid4())
+        await launch(session, "event-demo", None)
+        return SimpleNamespace(message=lambda text: {"text": text})
+
+    async def launch_event(session, services, api, catalogs, name, event) -> None:
+        """Read the public list, as a launch that prices its model does."""
+        del session, services, api, name, event
+        listed.extend(await _names(catalogs))
+
+    async def post_reply(url, body) -> bool:
+        """Post nothing."""
+        del url, body
+        return True
+
+    monkeypatch.setattr(plugin_slack, "plugin", lambda *_: None)
+    monkeypatch.setattr(plugin_slack, "answer_press", answer_press)
+    monkeypatch.setattr(plugin_slack, "launch_event", launch_event)
+    monkeypatch.setattr(plugin_slack, "post_reply", post_reply)
+    batch = SimpleNamespace(project="", worker_service_account="")
+    request_session = pool()
+    await plugin_slack._answer(
+        pool,
+        SimpleNamespace(settings=SimpleNamespace(gcpbatch=batch)),
+        SimpleNamespace(),
+        platform_catalogs.catalogs_on_session(
+            _service(pool, _Gateway()), pool, request_session
+        ),
+        tmp_path,
+        SimpleNamespace(plugin="event-demo", response_url="", text=""),
+    )
+
+    assert listed == _LISTED
+    assert (pool.most, pool.out) == (1, 0)
