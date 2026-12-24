@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1275-notice"
+  at: "2026-12-24T07:25:02.772746Z"
+  kind: reread
+  status: pass
+  method: "Read the Set up a workflow and CLI reference paragraphs this note describes, the two changed guide blocks against them, and the note lines 376-392; the rest of the note was not re-read. test_docs_seed*, test_call_models_guide and test_owner_keys_copy passed (169)."
+  details: "STA-1275: two guide texts say a session reports a refused key; one sentence added to the note."

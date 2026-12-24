@@ -22,6 +22,7 @@ from uuid import UUID, uuid4
 
 from ge_cli import COMMAND
 from ge_cli._entry import (
+    DEFAULT_CLI,
     POS_CAPTURE,
     cli_home,
     cli_settings_home,
@@ -61,8 +62,6 @@ from ge_cli_core.trace_layout import _raw_codex_parent
 if TYPE_CHECKING:
     from ge_cli._workflow_batches import Destination, Session
     from ge_cli_core.scrubber import Scrubber
-
-DEFAULT_CLI = "claude-code"
 
 
 class SessionLoader(Protocol):
@@ -1069,6 +1068,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type SessionContext = {
   cwd: string;
+  hasUI: boolean;
+  ui: { notify(message: string, type: "warning"): void };
   sessionManager: {
     getSessionFile(): string | undefined;
     getSessionId(): string;
@@ -1101,13 +1102,25 @@ function send(event: string, reason: string | undefined, ctx: SessionContext): v
   const body = payloadFor(event, reason, ctx);
   if (!body) return;
   try {
+    // A turn's end may answer that sending is refused; print and JSON modes have no UI.
+    const listen = event === "turn_end" && ctx.hasUI;
     const child = spawn(__PI_COMMAND__, {
       cwd: ctx.cwd,
       shell: true,
       detached: true,
-      stdio: ["pipe", "ignore", "ignore"],
+      stdio: ["pipe", listen ? "pipe" : "ignore", "ignore"],
     });
     child.on("error", () => {});
+    let answer = "";
+    child.stdout?.on("error", () => {});
+    child.stdout?.on("data", (part) => (answer += part));
+    child.stdout?.on("end", () => {
+      try {
+        if (answer) ctx.ui.notify(JSON.parse(answer).systemMessage, "warning");
+      } catch {
+        // A hook's answer must never break the session.
+      }
+    });
     if (child.stdin) {
       child.stdin.on("error", () => {});
       child.stdin.end(body);

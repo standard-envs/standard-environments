@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from ge_cli import COMMAND_NAMES
+from ge_cli._entry import config_dirs
 from ge_cli_core.harbor.safe_read import (
     linked_path,
     open_confined_bytes,
@@ -51,15 +51,8 @@ def require_supported() -> None:
 
 
 def config_homes() -> list[Path]:
-    """The folders a login is read from, newest name first: only the first
-    `<NAME>_CONFIG_HOME` that is set, else `~/.config/<name>` for each name."""
-    for name in COMMAND_NAMES:
-        # Review note (PR 1455): a set home is read alone, with no fallback to
-        # `~/.config/ge`. Tests and CI set it to keep the real login out of reach,
-        # and before this PR no `SE_CONFIG_HOME` existed, so no stored login is lost.
-        if folder := os.environ.get(f"{name.upper()}_CONFIG_HOME"):
-            return [Path(folder)]
-    return [Path.home() / ".config" / name for name in COMMAND_NAMES]
+    """The folders of `_entry.config_dirs`, as paths."""
+    return [Path(folder) for folder in config_dirs()]
 
 
 def home() -> Path:

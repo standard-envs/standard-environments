@@ -9,6 +9,8 @@ import time
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
+from ge_cli import COMMAND, COMMAND_NAMES
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -22,6 +24,7 @@ _PAIR = ("SE_WORKFLOW_KEY", "SE_WORKFLOW_URL")
 _CONNECTION = ("SE_WORKFLOW_ID", *_PAIR)
 _PS, _PROC = "/bin/ps", "/proc"
 _SHELLS = frozenset({"bash", "dash", "fish", "ksh", "sh", "zsh"})
+DEFAULT_CLI = "claude-code"
 
 #: Per-CLI data for measuring confined transcript byte size before detaching.
 #: Adding another CLI needs only a row here.
@@ -69,6 +72,90 @@ POS_CAPTURE: dict[str, dict[str, Any]] = {
         "capture_generation": True,
     },
 }
+
+
+#: Where each CLI's hook shows a refused key: its names for the event and the session.
+#: Antigravity has no row: there only `se workflow status` says why.
+_PROMPT_OR_END = {
+    "event_keys": ("hook_event_name",),
+    "events": frozenset({"userpromptsubmit", "stop"}),
+    "id_keys": ("session_id",),
+}
+NOTICE_ROWS: dict[str, dict[str, Any]] = {
+    **dict.fromkeys((DEFAULT_CLI, "codex"), _PROMPT_OR_END),
+    "grok": {
+        **_PROMPT_OR_END,
+        "event_keys": ("hookEventName", "hook_event_name"),
+        "id_keys": ("sessionId", "session_id"),
+    },
+    "pi": {**_PROMPT_OR_END, "event_keys": ("event",), "events": {"turnend"}},
+}
+_NOT_SENT = (
+    f"so this session's trace is not being sent. Run: {COMMAND} workflow status --check"
+)
+#: What the session is told, by the server's status. No other failure says anything.
+NOTICES = {
+    401: f"Standard Environments did not accept this workflow key, {_NOT_SENT}",
+    403: (
+        "Standard Environments says this key does not open this workflow (the workflow "
+        f"was deleted, or the key is for another one), {_NOT_SENT}"
+    ),
+}
+
+
+def config_dirs() -> list[str]:
+    """The folders a login is read from, newest name first: only the first
+    `<NAME>_CONFIG_HOME` that is set, else `~/.config/<name>` for each name."""
+    for name in COMMAND_NAMES:
+        # Review note (PR 1455): a set home is read alone, with no fallback to
+        # `~/.config/ge`. Tests and CI set it to keep the real login out of reach,
+        # and before this PR no `SE_CONFIG_HOME` existed, so no stored login is lost.
+        if folder := os.environ.get(f"{name.upper()}_CONFIG_HOME"):
+            return [folder]
+    # No `pathlib`: every hook passes here, and importing it takes milliseconds.
+    if (home := os.path.expanduser("~")) == "~":
+        raise RuntimeError("Could not determine home directory.")
+    return [os.path.join(home, ".config", name) for name in COMMAND_NAMES]
+
+
+def _notice_folder() -> str:
+    """Where this user's refusals wait to be shown."""
+    return os.path.join(config_dirs()[0], "workflows", "notices")
+
+
+def notice_marker(cli: str, session: str) -> str | None:
+    """Where a refusal of *cli*'s *session* waits (`.pending`) and is kept once shown
+    (`.shown`), or None for a CLI that shows none."""
+    if cli not in NOTICE_ROWS:
+        return None
+    import hashlib
+    import json
+
+    name = hashlib.sha256(json.dumps([cli, session]).encode()).hexdigest()
+    return os.path.join(_notice_folder(), name)
+
+
+def _show_notice(cli: str, raw: bytes) -> None:
+    """Print a waiting refusal once, at a prompt or turn end of its own session."""
+    import json
+
+    row, event = NOTICE_ROWS[cli], json.loads(raw)
+    kind = _first_str(event, row["event_keys"]) or ""
+    session = _first_str(event, row["id_keys"])
+    # A subagent's event names the lead as its session, but is not the lead's own.
+    other = event.get("agent_id") not in (None, "", session)
+    if not session or other or kind.replace("_", "").lower() not in row["events"]:
+        return
+    marker = notice_marker(cli, session)
+    with open(f"{marker}.pending") as pending:
+        status = pending.read()
+    shown = ""
+    with suppress(FileNotFoundError), open(f"{marker}.shown") as last:
+        shown = last.read()
+    # Of two hooks at once only one can move the file, so only one prints.
+    os.replace(f"{marker}.pending", f"{marker}.shown")
+    if status != shown:
+        print(json.dumps({"systemMessage": NOTICES[int(status)]}), flush=True)
 
 
 def cli_home(cli: str) -> Path:
@@ -293,7 +380,7 @@ def launch_hook(
     capture_pos: bool = False,
     session_start: bool = False,
 ) -> None:
-    """Detach the uploader for *cli*, printing session-start context only when asked."""
+    """Detach the uploader for *cli*; print only asked-for context or a notice."""
     with suppress(Exception):
         # The agent goes on once this hook returns, so only a time taken here is
         # before its next line. One word, as an older worker reads any other as a CLI.
@@ -306,7 +393,11 @@ def launch_hook(
                 if name.startswith("SE_WORKFLOW_") and name not in kept:
                     del os.environ[name]
         reads = session_start or (capture_pos and cli in POS_CAPTURE)
-        raw = _read_stdin_bytes() if reads else None
+        notify, shows = False, cli or DEFAULT_CLI
+        if shows in NOTICE_ROWS:
+            with suppress(Exception), os.scandir(_notice_folder()) as files:
+                notify = any(file.name.endswith(".pending") for file in files)
+        raw = _read_stdin_bytes() if reads or notify else None
         if session_start and raw is not None:
             from ge_cli import _workflow_cli as registry
 
@@ -318,7 +409,7 @@ def launch_hook(
                 return
         pos, generation, reset = (
             _capture_hook(cli, raw)
-            if raw is not None and cli is not None
+            if reads and raw is not None and cli is not None
             else (None, None, None)
         )
         proc = subprocess.Popen(
@@ -344,6 +435,9 @@ def launch_hook(
                 pipe.write(raw)
             finally:
                 pipe.close()
+        if notify and raw is not None:
+            with suppress(Exception):
+                _show_notice(shows, raw)
         if wait:
             proc.wait()
 

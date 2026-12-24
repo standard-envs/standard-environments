@@ -383,6 +383,8 @@ its run-ended event: what it needs, the names, when a run is over, the request f
 and for a caller's own code over HTTP, the answer and the refusal codes, common mistakes and what refinement works
 from. It points at the CLI reference's team section and at Evaluations instead of repeating them. Where agents send
 through `se`, no block on it both starts an agent and sends the event: the reader checks the run in between.
+STA-1275: its background paragraph says a session says in the chat when the server refuses its key, and the CLI
+reference's `cli-workflow-notice` paragraph gives the statuses, the tools and moments, and the versions needed.
 `test_docs_seed_workflow_setup.py` runs each code block with stand-ins for `curl`, `date` and the agent CLIs, reads what
 they were sent the way the routes do and holds the code table to `RefusalCode`.
 `test_docs_seed_guides.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what

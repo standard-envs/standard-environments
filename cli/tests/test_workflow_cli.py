@@ -326,8 +326,8 @@ def _installed_se(folder: Path, uploader: str) -> list[str]:
     name = f"python{sys.version_info.major}.{sys.version_info.minor}"
     package = folder / "lib" / name / "site-packages" / "ge_cli"
     package.mkdir(parents=True)
-    (package / "__init__.py").write_text("")
-    shutil.copyfile(_entry.__file__, package / "_entry.py")
+    for module in ("__init__.py", "_entry.py"):
+        shutil.copyfile(Path(_entry.__file__).with_name(module), package / module)
     (package / "_workflow_upload.py").write_text(uploader)
     base = Path(sys.executable).resolve()
     (folder / "pyvenv.cfg").write_text(f"home = {base.parent}\n")
