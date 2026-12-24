@@ -685,6 +685,8 @@ const evalStageSchema = z.object({
   round: z.number().nullable(),
   of: z.number().nullable(),
 });
+// Review finding shown invalid: the service's record format requires every field required here,
+// and its list holds this same record. Only stages and cancel_requested_at may be absent.
 const evalSchema = z.object({
   id: z.string(),
   status: z.string(),

@@ -152,6 +152,7 @@ function CancelEval({ userId, record }: { userId: string; record: RefinementEval
         <button
           type="button"
           className={DANGER}
+          disabled={!offer.enabled}
           onClick={() => {
             setConfirming(false);
             cancel.mutate();

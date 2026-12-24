@@ -251,6 +251,17 @@ it("keeps a Cancel the record turns off from being pressed, and says why", async
   expect(screen.getByText("The job is ending.")).toBeInTheDocument();
 });
 
+it("stops an open confirm from being pressed once the record turns Cancel off", async () => {
+  const user = userEvent.setup();
+  const { made } = await open();
+  await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
+  await user.click(screen.getByRole("button", { name: "Cancel eval" }));
+  made.read = { body: evalDocument({ actions: [cancelAction({ enabled: false, why_not: "The job is ending." })] }) };
+  act(() => emitChange([NOTICE]));
+  expect(await screen.findByText("The job is ending.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Cancel eval" })).toBeDisabled();
+});
+
 it.each<[string, Answer, string]>([
   ["a refusal in the service's words", { status: 409, body: { detail: "this eval has ended" } }, "This eval has ended"],
   ["no answer as perhaps under way", { status: 503, body: { detail: "Refinement is unavailable. Try again later." } }, NO_ANSWER],
