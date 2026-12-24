@@ -19,6 +19,11 @@ class Rows(list):
         """The rows as a plain list."""
         return list(self)
 
+    @property
+    def rowcount(self) -> int:
+        """How many rows the statement returned or touched."""
+        return len(self)
+
 
 class Savepoint:
     """One `begin_nested` call's async context; its `rollback` mock also restores the

@@ -90,6 +90,28 @@ class StoredRound:
     missing_ordinals: list[int] | None
 
 
+#: The projected tables `dataset_rounds_for_store` reads: a metric re-read that moved a
+#: row of none leaves the stored rounds unmarked (`mark_family_boards`, STA-1537).
+ROUND_PROJECTED = frozenset({TrialOutcome.__tablename__})
+#: The fields it reads elsewhere. A change to one that moves a round must also move a
+#: `ROUND_PROJECTED` row, hide or show a trial, or mark the dataset by its own event.
+ROUND_FIELDS: Mapping[str, frozenset[str]] = {
+    table: frozenset(fields.split())
+    for table, fields in {
+        "canonical_dataset_tasks": "dataset_id ordinal task_digest task_id",
+        "draft_revision_runs": "job_id",
+        "job_submissions": "harbor_job_config job_id kind purged_at",
+        "task_run_returns": "fork_digest fork_task_id parent_name parent_org"
+        " parent_task_id parent_version",
+        "tasks": "digest generated_origin name org state task_id version visibility",
+        "trials": "cost_usd evaluation_config evaluation_config_digest finished_at"
+        " harbor_payload job_id n_cache_tokens n_input_tokens n_output_tokens"
+        " owner_only task_digest task_id trial_id",
+        "users": "display_name user_id",
+    }.items()
+}
+
+
 #: What REST fills in when it reads a row, so no public row holds it: contributor names,
 #: the round registry and its analyses, and the missing-task window and count it pages.
 _READ_TIME = frozenset(

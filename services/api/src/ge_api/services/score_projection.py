@@ -225,6 +225,15 @@ class FamilyProjection:
     metric_values: dict[tuple[UUID, str], dict[str, Any]]
     #: The evaluation-config digests of the stored outcomes this projection replaced.
     replaced: frozenset[str] = frozenset()
+    #: The tables in which this projection wrote or deleted a row.
+    moved: frozenset[str] = frozenset()
+
+    @property
+    def digests(self) -> set[str]:
+        """The evaluation-config digests of the trials it rewrote; a trial re-keyed to
+        another digest leaves its old configuration, so both follow."""
+        found = {row["evaluation_config_digest"] for row in self.outcomes.values()}
+        return {digest for digest in found | self.replaced if digest is not None}
 
 
 @dataclass(frozen=True)
@@ -739,10 +748,11 @@ def _job_best(
 # is beyond this PR's purpose; project_family holds the family lock for these writes.
 async def _write_projection(
     session: AsyncSession, model: Any, rows: dict[Any, Any]
-) -> None:
-    """Insert new rows and update only rows whose stored business fields changed."""
+) -> int:
+    """Insert new rows and update only rows whose stored business fields changed;
+    returns how many it wrote."""
     if not rows:
-        return
+        return 0
     table = model.__table__
     keys = {column.name for column in table.primary_key}
     fields = [
@@ -780,7 +790,7 @@ async def _write_projection(
     values = {column.name: statement.excluded[column.name] for column in fields}
     if "projected_at" in table.c:
         values["projected_at"] = sa.func.clock_timestamp()
-    await session.execute(
+    written = await session.execute(
         statement.on_conflict_do_update(
             index_elements=list(table.primary_key),
             set_=values,
@@ -792,6 +802,7 @@ async def _write_projection(
             ),
         )
     )
+    return int(written.rowcount)  # type: ignore[attr-defined]
 
 
 async def project_family(
@@ -814,46 +825,49 @@ async def project_family(
         )
     )
     projection = replace(projection, replaced=frozenset(d for d in replaced if d))
+    moved: set[str] = set()
+
+    async def clear(model: Any, *stale: sa.ColumnElement[bool]) -> None:
+        """Delete the *stale* rows of one table, noting it when there were any."""
+        cleared = await session.execute(sa.delete(model).where(*stale))
+        if cleared.rowcount:  # type: ignore[attr-defined]
+            moved.add(model.__tablename__)
+
     values_kept = in_arrays(
         (TrialMetricValue.trial_id, TrialMetricValue.metric_key),
         uuid_array(trial_id for trial_id, _ in projection.metric_values),
         text_array(key for _, key in projection.metric_values),
     )
-    await session.execute(
-        sa.delete(TrialMetricValue).where(
-            sa.or_(
-                TrialMetricValue.trial_id.in_(stored),
-                TrialMetricValue.trial_id == sa.any_(uuid_array(projection.outcomes)),
-            ),
-            ~values_kept,
-        )
+    await clear(
+        TrialMetricValue,
+        sa.or_(
+            TrialMetricValue.trial_id.in_(stored),
+            TrialMetricValue.trial_id == sa.any_(uuid_array(projection.outcomes)),
+        ),
+        ~values_kept,
     )
-    await session.execute(
-        sa.delete(TrialGrade).where(
-            sa.or_(
-                TrialGrade.grade_trial_id.in_(stored),
-                TrialGrade.grade_trial_id == sa.any_(uuid_array(projection.grades)),
-            ),
-            TrialGrade.grade_trial_id != sa.all_(uuid_array(projection.grades)),
-        )
+    await clear(
+        TrialGrade,
+        sa.or_(
+            TrialGrade.grade_trial_id.in_(stored),
+            TrialGrade.grade_trial_id == sa.any_(uuid_array(projection.grades)),
+        ),
+        TrialGrade.grade_trial_id != sa.all_(uuid_array(projection.grades)),
     )
     # By key too: a task renamed into this family may still hold rows under its old one.
-    await session.execute(
-        sa.delete(TrialOutcome).where(
-            sa.or_(
-                family,
-                TrialOutcome.trial_id == sa.any_(uuid_array(projection.outcomes)),
-            ),
-            TrialOutcome.trial_id != sa.all_(uuid_array(projection.outcomes)),
-        )
+    await clear(
+        TrialOutcome,
+        sa.or_(
+            family,
+            TrialOutcome.trial_id == sa.any_(uuid_array(projection.outcomes)),
+        ),
+        TrialOutcome.trial_id != sa.all_(uuid_array(projection.outcomes)),
     )
     job_rows = sa.and_(JobOutcome.task_org == org, JobOutcome.task_name == name)
     if jobs is not None:
         job_rows = sa.and_(job_rows, JobOutcome.job_id == sa.any_(uuid_array(jobs)))
-    await session.execute(
-        sa.delete(JobOutcome).where(
-            job_rows, JobOutcome.job_id != sa.all_(uuid_array(projection.jobs))
-        )
+    await clear(
+        JobOutcome, job_rows, JobOutcome.job_id != sa.all_(uuid_array(projection.jobs))
     )
     for table, rows in (
         (TrialOutcome, projection.outcomes),
@@ -861,8 +875,9 @@ async def project_family(
         (JobOutcome, projection.jobs),
         (TrialMetricValue, projection.metric_values),
     ):
-        await _write_projection(session, table, rows)
-    return projection
+        if await _write_projection(session, table, rows):
+            moved.add(table.__tablename__)
+    return replace(projection, moved=frozenset(moved))
 
 
 #: Every job one link away from `:jobs`, both ways: regrades, agent retries, slot
@@ -957,12 +972,11 @@ async def _advance_projection_maxima(
 
 async def project_changes(
     session: AsyncSession, changes: Sequence[tuple[str, str, UUID | None]]
-) -> dict[tuple[str, str], set[str]]:
+) -> dict[tuple[str, str], FamilyProjection]:
     """Project each family's changed lineages, or the whole family when a change names
-    no job, in key order so two transactions take family locks the same way; returns
-    the evaluation-config digests of the trials each family's projection rewrote."""
+    no job, in key order so two transactions take family locks the same way."""
     families: dict[tuple[str, str], set[UUID] | None] = {}
-    digests: dict[tuple[str, str], set[str]] = {}
+    projections: dict[tuple[str, str], FamilyProjection] = {}
     for org, name, job in changes:
         jobs = families.get((org, name), set())
         if job is None or jobs is None:
@@ -975,13 +989,8 @@ async def project_changes(
         previous = await _projection_maxima(session, org, name, scope)
         projection = await project_family(session, org, name, scope)
         await _advance_projection_maxima(session, org, name, previous)
-        # A trial re-keyed to another digest leaves its old configuration: both follow.
-        digests[(org, name)] = set(projection.replaced) | {
-            d
-            for o in projection.outcomes.values()
-            if (d := o["evaluation_config_digest"]) is not None
-        }
-    return digests
+        projections[(org, name)] = projection
+    return projections
 
 
 def _withdrawable(jobs: Collection[UUID]) -> sa.Select[Any]:
@@ -1609,12 +1618,23 @@ async def _project_and_mark(
     from ge_api.services.completed_rounds import mark_round_registry
     from ge_api.services.leaderboard_totals import store_task_totals
     from ge_api.services.publication_ranking import refresh_publication_run_counts
+    from ge_api.services.stored_dataset_rounds import ROUND_PROJECTED
 
     rows, jobs = plan.rows, plan.jobs
     with _lap(tally.laps, "projection"):
-        digests = await project_changes(
+        projections = await project_changes(
             session, [(org, name, row.job_id) for row in rows]
         )
+    projected = projections.get((org, name))
+    # Metric re-reads that moved no row the rounds are built from leave them alone where
+    # they store each eligible trial: an old row marked a re-read may have shown one.
+    settled = None
+    if (
+        projected
+        and not projected.moved & ROUND_PROJECTED
+        and all(row.drain_only for row in rows)
+    ):
+        settled = [t for t, row in projected.outcomes.items() if row["eligible"]]
     # The mark commits with the projection and the dequeue, so a family never leaves the
     # queue without its datasets marked for the round registry's next sweep.
     await mark_round_registry(session, {(org, name)})
@@ -1632,7 +1652,7 @@ async def _project_and_mark(
     # status change drains, a retry decision asks, a cancel asks at its commit, a
     # deletion asks as a removal, and a failed drain keeps its row for the next change.
     if plan.holds and plan.going and not plan.marks_family:
-        scored = sorted(digests.get((org, name), ()))
+        scored = sorted(projected.digests) if projected else []
         # Review (#1830, a private job's digests ride a shared mark) does not hold:
         # `changes` is outside Zero's publication, and the narrowed rebuild recalculates
         # those cells from what its builder reads, so a reader sees nothing of that job.
@@ -1640,7 +1660,12 @@ async def _project_and_mark(
         # files a fork's trial under the fork's own family (843 of 843 on the
         # 2026-11-10 copy), and those are the cells this recalculates.
         held = await mark_family_boards(
-            session, {(org, name)}, SCORE, [(org, name, scored)], jobs=jobs
+            session,
+            {(org, name)},
+            SCORE,
+            [(org, name, scored)],
+            jobs=jobs,
+            settled=settled,
         )
         note_held_scores(session, held)
     elif plan.holds or plan.closed:
@@ -1661,7 +1686,7 @@ async def _project_and_mark(
                 causes.setdefault(owner, set()).add("run_completion")
         else:
             owners = await mark_family_boards(
-                session, plan.marks, jobs=jobs | plan.finished
+                session, plan.marks, jobs=jobs | plan.finished, settled=settled
             )
             for owner in owners:
                 causes.setdefault(owner, set()).add(

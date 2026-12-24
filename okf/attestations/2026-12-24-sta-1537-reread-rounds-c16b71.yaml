@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1537-reread-rounds"
+  at: "2026-12-24T12:23:51.374342Z"
+  kind: reread
+  status: pass
+  method: "Read 'The rounds header (2026-11-23)', the leave_to_drain and drain_only lines of the drain section and the run_ends.py paragraph against _project_and_mark, project_family, mark_family_boards, _settled_headers and _rebuild_step at this change. The rest of the note was not re-read."
+  details: "A drain of metric re-reads leaves a dataset's rounds header unmarked when it moved nothing the rounds are built from."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "claude/sta-1537-reread-rounds"
+  at: "2026-12-24T12:23:52.938890Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR before the edit and Decision item 3 again after it. Compared item 3 with _settled_headers, _moved, clear_mark and the withdrawal_seq writers; the other items were read, not compared with the code."
+  details: "Decision item 3 says when a drain of metric re-reads leaves the header unmarked and why withdrawal_seq does not fence that."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1537-reread-rounds"
+  at: "2026-12-24T12:23:54.457009Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for drain, mark_family_boards, stored_dataset_rounds, project_family, score_projection, rounds header, dataset round, stored rounds and re-read, and read the start of each hit: none says when a dataset's rounds are marked. The rest of the body was not read."
+  details: "Named because analyze-board.md changed. No text change here."

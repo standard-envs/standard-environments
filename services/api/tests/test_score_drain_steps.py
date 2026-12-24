@@ -418,7 +418,9 @@ async def test_only_a_runs_end_asks_past_the_gap(
         session, *FAMILY, plan, sp._Tally(board=Mock(), line=Mock())
     )
 
-    patched.mark_family_boards.assert_awaited_once_with(session, families, jobs={JOB})
+    patched.mark_family_boards.assert_awaited_once_with(
+        session, families, jobs={JOB}, settled=None
+    )
     patched.request_rebuilds.assert_called_once_with(
         session, [owner], run_finished=at_once, causes={owner: {cause}}
     )
