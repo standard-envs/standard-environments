@@ -378,12 +378,13 @@ Existing directories keep their permissions.
 
 To send a finished run recorded elsewhere, run `se workflow push <folder> --run <name>`.
 It goes to the workflow, address and key that `se workflow done` would use, from a
-connected project or a CLI default. It takes folders or log files laid out as each CLI
-writes them (`--cli` names the agent of a file whose path doesn't say and, as for `done`,
-picks whose connection to use), keeps the date of the first step (a traced session doesn't
+connected project, a CLI default or `SE_WORKFLOW_ID`, `SE_WORKFLOW_URL` and
+`SE_WORKFLOW_KEY`. It takes folders or log files laid out as each CLI writes them
+(`--cli` names the agent of a file whose path doesn't say and, as for `done`, picks
+whose connection to use), keeps the date of the first step (a traced session doesn't
 count where tracing was ever switched off or a `standardenvs.json` applies), sends files
-whole, also what was said while tracing was off, and ends the run. It sends the run-ended event only
-with `--run-ended`; running it again stores nothing twice.
+whole, also what was said while tracing was off, and ends the run. It sends the
+run-ended event only with `--run-ended`; running it again stores nothing twice.
 A Claude Code sub-agent's log goes with its lead's: give the lead's log or the folder
 that holds it, or the push stops and names the sub-agent's. Without `--seat`, a session
 traced here keeps the seat tracing saved.
