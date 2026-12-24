@@ -112,7 +112,7 @@ def _job(
 
 def test_job_readable_to_matches_job_detail_acl_without_public_task_grant() -> None:
     """`job_readable_to` pairs ownership with `job_detail_granted_to` only."""
-    job_ids = uuid_array([uuid4()])
+    job_ids = sa.select(sa.func.unnest(uuid_array([uuid4()])))
     contributor_job = job_readable_to(CONTRIBUTOR, job_ids, board=True)
     expected = sa.or_(
         job_owned(CONTRIBUTOR),
@@ -142,7 +142,7 @@ def test_job_readable_to_matches_job_detail_acl_without_public_task_grant() -> N
 
 def test_every_grant_repeats_the_evidence_rule_an_admin_is_owned_by() -> None:
     """An admin's rule names no grant, so a grant that dropped the rule would show."""
-    job_ids = uuid_array([uuid4()])
+    job_ids = sa.select(sa.func.unnest(uuid_array([uuid4()])))
     evidence, grants = job_detail_granted_to(ADMIN, job_ids, board=True).clauses
     assert "custom_benchmark_shares" not in _compile_pg(evidence)
     assert "custom_benchmark_shares" in _compile_pg(grants)
@@ -162,9 +162,9 @@ def test_every_grant_repeats_the_evidence_rule_an_admin_is_owned_by() -> None:
         (trial_routes._detail_targets, (True, False)),
         (trial_routes._detail_targets, (False, True)),
         (human_review_results._openable_job, ()),
-        (visibility._workbench_rows, (True, True)),
-        (visibility._workbench_rows, (True, False)),
-        (visibility._workbench_rows, (False, True)),
+        (visibility._targets_query, (True, True)),
+        (visibility._targets_query, (True, False)),
+        (visibility._targets_query, (False, True)),
     ],
 )
 def test_a_kept_job_statement_is_each_roles_own(
@@ -296,7 +296,9 @@ async def test_get_trial_projects_navigation_task_and_readable_job_in_one_query(
         ),
         sa.select(sa.literal("job"), JobSubmission.job_id).where(
             JobSubmission.job_id == sa.any_(job_ids),
-            job_readable_to(CONTRIBUTOR, job_ids, board=True),
+            job_readable_to(
+                CONTRIBUTOR, sa.select(sa.func.unnest(job_ids)), board=True
+            ),
         ),
     )
     assert _compile_pg(stmt.params(values)) == _compile_pg(expected)

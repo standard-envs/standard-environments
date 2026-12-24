@@ -1024,7 +1024,8 @@ async def test_the_list_answers_job_status_by_the_job_routes_own_rule(
     )
     statement, values = session.execute.await_args_list[1].args
     ((when, then),) = statement.params(values).selected_columns[2].whens
-    rule = job_readable_to(viewer, uuid_array([trial.job_id]), board=True)
+    asked = sa.select(sa.func.unnest(uuid_array([trial.job_id])))
+    rule = job_readable_to(viewer, asked, board=True)
     assert _inlined(when.element) == _inlined(rule)
     assert str(then) == "job_submissions.status"
 

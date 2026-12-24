@@ -40,14 +40,14 @@ def _check_sibling_access(monkeypatch, group):
 
     # Isolate the organization grant on a job outside campaigns and benchmark shares.
     monkeypatch.setattr(visibility, "shared_job", lambda *args, **kwargs: sa.false())
-    sibling = uuid_array([uuid4()])
+    sibling = sa.select(sa.func.unnest(uuid_array([uuid4()])))
     detail = visibility.job_detail_granted_to(MEMBER, sibling, board=False)
     assert "run_groups.owner_only IS false" in sql(detail)
     assert sql(detail.clauses[-1]) == sql(
         visibility.organization_run(
             MEMBER,
             JobSubmission.job_id,
-            candidate_job_ids=sa.select(sa.func.unnest(sibling)),
+            candidate_job_ids=sibling,
         )
     )
     listed = run_visibility.job_visible_to(MEMBER)
