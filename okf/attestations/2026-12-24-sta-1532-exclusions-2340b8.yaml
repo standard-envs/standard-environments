@@ -48,3 +48,10 @@
   status: pass
   method: "After the local review's two fixes: read the paragraph on Evidence exclusions again beside _recount_groups, _recount_failed and _store_outside as committed. The rest of the note was not re-read."
   details: "No text change: each group is now written on its own, and the page id is derived from the runs the owner sees, as a rebuild derives it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1532-exclusions"
+  at: "2026-12-24T16:37:59.352405Z"
+  kind: reread
+  status: pass
+  method: "Read again after the last edit: the paragraph on Evidence exclusions, the named_run_group_ids sentence and the new passage 'Which runs a page names', against _named_runs, _benchmark_outside, _store_outside, visible_run_scope, shared_group, counted_private_group and viewer_may_read_stored_page. That the groups summary is read live too comes from reading _union_coverage, not from a run. The rest of the note was not re-read."
+  details: "A group over selected runs now names every run its owner sees, as an all-runs group did; the note says which readers therefore read live."

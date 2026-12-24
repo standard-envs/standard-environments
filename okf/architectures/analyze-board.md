@@ -352,8 +352,9 @@ the commit (see "Marks and the rebuild"). The writers:
   is refused the page ("Which runs a page names" under "Reading a board"). A page marked,
   replaced or deleted since the count is left alone, and one missing an evidence part is
   marked for a rebuild. `computed_at` stays. An owner whose groups are all marked,
-  unbuilt or legacy sends no such read, and an owner with no stored totals keeps its counts until a later pass. A creator's own private run outside their
-  dataset group may ask for no pass, so that group's count waits for the dataset's next one.
+  unbuilt or legacy sends no such read, and an owner with no stored totals keeps its counts
+  until a later pass. A creator's own private run outside their dataset group may ask for no
+  pass, so that group's count waits for the dataset's next one.
   A score mark's `changes` digests may name a job the board cannot count, which is harmless:
   `changes` is outside Zero's publication, and the narrowed rebuild recalculates those
   cells from what the builder reads. `skip_unscored` marks unfiltered because it only takes
