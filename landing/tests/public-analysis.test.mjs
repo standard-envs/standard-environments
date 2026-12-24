@@ -144,10 +144,10 @@ test("drawn through the real chart module, a hovered slice keeps its own colour 
   const chart = init(null, null, { renderer: "svg", ssr: true, width: 316, height: 316 });
   chart.setOption({ ...chartOf(charts, "pie").last, animation: false });
   const { data } = chartOf(charts, "pie").last.series[0];
-  /** Every fill drawn, sorted, as a highlighted slice is drawn last, and each slice's outline by its colour. */
+  /** Every fill drawn, sorted, as a highlighted slice is drawn last, and the slices' outlines, in the data's order at rest. */
   const drawn = () => {
     const svg = chart.renderToSVGString();
-    return { fills: (svg.match(/ fill="[^"]*"/g) ?? []).sort(), slices: Object.fromEntries([...svg.matchAll(/ d="([^"]*)" fill="(#[^"]*)"/g)].map(([, d, fill]) => [fill, d])) };
+    return { fills: (svg.match(/ fill="[^"]*"/g) ?? []).sort(), slices: [...svg.matchAll(/ d="([^"]*)" fill="#/g)].map(([, d]) => d) };
   };
   const still = drawn();
   chart.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: 0 });
@@ -156,8 +156,8 @@ test("drawn through the real chart module, a hovered slice keeps its own colour 
   const lit = drawn();
   chart.dispose();
   assert.deepEqual(lit.fills, still.fills);
-  assert.equal(Object.keys(still.slices).length, data.length);
-  assert.deepEqual(Object.keys(still.slices).filter(fill => lit.slices[fill] !== still.slices[fill]), [data[0].itemStyle.color]);
+  assert.equal(still.slices.length, data.length);
+  assert.deepEqual(still.slices.flatMap((outline, i) => lit.slices.includes(outline) ? [] : [i]), [0]);
 });
 
 test("a ring name is measured at the weight it prints, so no word breaks beside the ring", /** Fails if names are measured lighter than they are drawn. */ async () => {
