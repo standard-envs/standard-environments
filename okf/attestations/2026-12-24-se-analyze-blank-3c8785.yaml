@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/se-analyze-blank"
+  at: "2026-12-24T01:22:52.645239Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md gained a paragraph on SE Analyze keeping its rows while a rebuilt page loads. Searched the note with grep -i for SE Analyze, GE Analyze, evidence digest, evidence_digest, useKeptRows, keptRows and Loading: no match describes this tab. The body was not otherwise read."
