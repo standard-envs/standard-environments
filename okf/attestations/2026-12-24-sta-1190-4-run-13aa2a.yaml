@@ -1,0 +1,14 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T12:53:58.587416Z"
+  kind: reread
+  status: pass
+  method: "Read lines 136-183 of okf/architectures/repo-sources.md (manifest discovery and the sandbox passages) against this PR's diff of cli/src/ge_cli/_sandbox.py and cli/tests/test_sandbox.py. The rest of the note was not read."
+  details: "Added that build, create and run read [sandbox], what create and run send, the own-keys confirmation and that run --json needs --detach."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T12:54:00.162554Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md for sandbox (0 hits) and read its Live subjects section (lines 68-80); the rest of the note was not read."
+  details: "Named only because live-events.md changed: the sandboxes subject row now also names create and run."

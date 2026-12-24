@@ -153,6 +153,13 @@ the older `ge.toml` and the Dockerfile locally. A missing file, missing table
 or invalid configuration exits with code 2. A valid check prints the settings
 for `linux/amd64`. Rebuild ARM-only images for that platform.
 
+`se sandbox build`, `create` and `run` read the same table. `create` and `run`
+send the launch only the options given on the command line, so the uploaded file
+decides the rest, and `--secret` or `--static-mcp` replaces the file's list. In a
+shared organization, the caller's own keys that the file names are confirmed once
+before anything is built; with no terminal the command exits 2 and prints every
+`--secret` to add. `run --json` is refused without `--detach`.
+
 Set `name` and `size`. The disk default and minimum are 50 GB for `micro`,
 `small` and `medium`, or 100 GB for `large` and `xl`. The default Dockerfile
 is `Dockerfile`, `stop_after` defaults to `1h` and `privileged` defaults to
