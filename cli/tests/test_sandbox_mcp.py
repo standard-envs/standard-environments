@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -301,6 +303,10 @@ def test_mcp_ls_sandbox_joins_started_servers_and_marks_not_connected(
     assert res.exit_code == 0 and res.stdout == "No MCP servers.\n"
     res = CliRunner().invoke(app, ["sandbox", "mcp", "ls", "missing"])
     assert res.exit_code == 2 and "no sandbox named missing" in res.stderr
+    before = list(server.seen)
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "ls", FIRST, "--org", ORG])
+    assert res.exit_code == 2 and "--org cannot be used with a sandbox" in res.stderr
+    assert server.seen == before
 
 
 def test_mcp_auth_creates_once_then_reuses_and_prints_url(
@@ -665,6 +671,47 @@ def test_mcp_auth_rm_lost_answer_never_says_disconnected(
     assert "linear may be deleted" in res.stderr
     assert "se sandbox mcp auth status linear" in res.stderr
     assert "disconnected" not in res.stderr
+
+
+def test_sandbox_mcp_imports_before_sandbox(
+    sandbox_env: Path,
+) -> None:
+    """Importing the new module first does not hit a circular import."""
+    done = subprocess.run(
+        [sys.executable, "-c", "import ge_cli._sandbox_mcp"],
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+
+
+def test_mcp_rejects_a_non_object_connection_entry(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A malformed list entry is a refusal, not a traceback."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Return one null element in the connections list."""
+        return httpx.Response(200, json={"servers": SERVERS, "connections": [None]})
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(_push, "client", lambda: httpx.Client(transport=transport))
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "ls"])
+    assert res.exit_code == 2
+    assert "non-object entry" in res.stderr and "Traceback" not in res.stderr
+
+
+def test_mcp_auth_rm_checks_the_id_before_asking(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row without a connection id is refused before the confirmation prompt."""
+    row = _connection()
+    del row["connection_id"]
+    _StandIn([row]).install(monkeypatch)
+    monkeypatch.setattr(_sandbox, "_is_tty", lambda: True)
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "rm", "linear"])
+    assert res.exit_code == 2
+    assert "connection_id" in res.stderr and "[y/N]" not in res.stderr
 
 
 def test_mcp_auth_rm_no_row_and_wrong_owner(

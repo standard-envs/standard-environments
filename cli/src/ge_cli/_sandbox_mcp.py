@@ -10,11 +10,13 @@ from typing import Annotated, Any
 import httpx
 import typer
 
-from ge_cli import COMMAND, _push, _sandbox
+from ge_cli import COMMAND, _push
 
 mcp_app: typer.Typer = typer.Typer(
     help="Manage sandbox MCP connections.", no_args_is_help=True
 )
+
+from ge_cli import _sandbox  # noqa: E402
 
 _STATES = {
     "connecting": "Connecting",
@@ -22,11 +24,6 @@ _STATES = {
     "needs_sign_in": "Sign in again",
 }
 _BAD_URL = re.compile(r"[\x00-\x20\x7f-\x9f]")
-
-
-def _cell(value: object) -> str:
-    """Escape control characters in a server-supplied string."""
-    return _sandbox._cell(value)
 
 
 def _connections(login: _push.Login, client: httpx.Client) -> dict[str, Any]:
@@ -47,6 +44,11 @@ def _connections(login: _push.Login, client: httpx.Client) -> dict[str, Any]:
         raise _sandbox.InvalidResponse(
             "server response missing 'servers' or 'connections'", 200
         )
+    if not all(
+        isinstance(item, dict)
+        for item in [*payload["servers"], *payload["connections"]]
+    ):
+        raise _sandbox.InvalidResponse("server response has a non-object entry", 200)
     return payload
 
 
@@ -56,8 +58,10 @@ def _server_key(name: str, servers: list[Any]) -> str:
     for key in keys:
         if key.lower() == name.lower():
             return key
-    known = " ".join(_cell(key) for key in keys) or "none"
-    raise _push.PushRefused(f"{_cell(name)} is not an MCP server here; known: {known}")
+    known = " ".join(_sandbox._cell(key) for key in keys) or "none"
+    raise _push.PushRefused(
+        f"{_sandbox._cell(name)} is not an MCP server here; known: {known}"
+    )
 
 
 def _find_row(
@@ -88,26 +92,26 @@ def _connection_id(row: Any, status: int) -> str:
 def _status_command(server: str, organization: str | None) -> str:
     """The command that reads one connection's state in its owner."""
     suffix = f" --org {organization}" if organization else ""
-    return f"{COMMAND} sandbox mcp auth status {_cell(server)}{suffix}"
+    return f"{COMMAND} sandbox mcp auth status {_sandbox._cell(server)}{suffix}"
 
 
 def _auth_command(server: str, organization: str | None) -> str:
     """The command that starts this connection's sign-in again."""
     suffix = f" --org {organization}" if organization else ""
-    return f"{COMMAND} sandbox mcp auth {_cell(server)}{suffix}"
+    return f"{COMMAND} sandbox mcp auth {_sandbox._cell(server)}{suffix}"
 
 
 def _state_word(row: dict[str, Any]) -> str:
     """The page's word for a connection state."""
     state = str(row.get("state", ""))
-    return _STATES.get(state, _cell(state or "-"))
+    return _STATES.get(state, _sandbox._cell(state or "-"))
 
 
 def _owner_text(row: dict[str, Any]) -> str:
     """`you` or `organization <id>` for a connection row."""
     if str(row.get("owner_key", "")).startswith("user:"):
         return "you"
-    return f"organization {_cell(row.get('organization_id') or '-')}"
+    return f"organization {_sandbox._cell(row.get('organization_id') or '-')}"
 
 
 def _tools_text(row: dict[str, Any]) -> str:
@@ -123,17 +127,17 @@ def _tools_text(row: dict[str, Any]) -> str:
 
 def _server_text(row: dict[str, Any]) -> str:
     """The connection's server key."""
-    return _cell(row.get("server") or "-")
+    return _sandbox._cell(row.get("server") or "-")
 
 
 def _account_text(row: dict[str, Any]) -> str:
     """The connection's account label, or `-`."""
-    return _cell(row.get("account_label") or "-")
+    return _sandbox._cell(row.get("account_label") or "-")
 
 
 def _approved_text(row: dict[str, Any]) -> str:
     """Who approved the connection, or `-`."""
-    return _cell(row.get("approved_by_name") or row.get("approved_by") or "-")
+    return _sandbox._cell(row.get("approved_by_name") or row.get("approved_by") or "-")
 
 
 def _sandbox_detail(
@@ -169,6 +173,8 @@ def mcp_ls(
     organization: str | None = None
     rows: list[dict[str, Any]] = []
     with _sandbox._errors():
+        if sandbox is not None and org is not None:
+            raise _push.PushRefused("--org cannot be used with a sandbox")
         login = _push.load_login()
         with _push.client() as http:
             if sandbox is not None:
@@ -205,13 +211,13 @@ def mcp_ls(
             typer.echo("No MCP servers.")
         elif quiet:
             for name, _ in entries:
-                typer.echo(_cell(name))
+                typer.echo(_sandbox._cell(name))
         else:
             _sandbox._print_table(
                 ("SERVER", "STATE"),
                 [
                     (
-                        _cell(name),
+                        _sandbox._cell(name),
                         _state_word(row) if row is not None else "Not connected",
                     )
                     for name, row in entries
@@ -268,16 +274,17 @@ def _create_connection(
         )
     except httpx.TransportError:
         raise _push.PushRefused(
-            f"The connection was lost; {_cell(server)} may be connected now, "
+            f"The connection was lost; {_sandbox._cell(server)} may be connected now, "
             f"check `{status}`"
         ) from None
     except _sandbox.ServerError as exc:
         raise _push.PushRefused(
-            f"HTTP {exc.status}; {_cell(server)} may be connected now, check `{status}`"
+            f"HTTP {exc.status}; {_sandbox._cell(server)} may be connected now, "
+            f"check `{status}`"
         ) from None
     except _sandbox.InvalidResponse:
         raise _push.PushRefused(
-            f"The server's answer could not be read; {_cell(server)} may be "
+            f"The server's answer could not be read; {_sandbox._cell(server)} may be "
             f"connected now, check `{status}`"
         ) from None
     except _sandbox.Refused as exc:
@@ -314,7 +321,7 @@ def _sign_in(
         ) from None
     except _sandbox.ServerError as exc:
         raise _push.PushRefused(
-            f"HTTP {exc.status}: {_cell(str(exc))}; run `{again}` again"
+            f"HTTP {exc.status}: {_sandbox._cell(str(exc))}; run `{again}` again"
         ) from None
     except _sandbox.InvalidResponse:
         raise _push.PushRefused(
@@ -324,8 +331,9 @@ def _sign_in(
         raise
     except _sandbox.Refused as exc:
         if 400 <= exc.status < 500:
+            message = _sandbox._cell(str(exc))
             raise _push.PushRefused(
-                f"{_cell(str(exc))}; run `{again}` again to use the same connection"
+                f"{message}; run `{again}` again to use the same connection"
             ) from None
         raise
     url = answer.get("url") if isinstance(answer, dict) else None
@@ -466,10 +474,13 @@ def _run_rm(server: str, org: str | None, force: bool, as_json: bool) -> None:
             if row is None:
                 key = _server_key(server, payload["servers"])
                 holder = "the organization has" if organization else "you have"
-                raise _push.PushRefused(f"{holder} no MCP connection for {_cell(key)}")
+                raise _push.PushRefused(
+                    f"{holder} no MCP connection for {_sandbox._cell(key)}"
+                )
             key = str(row.get("server") or server)
+            connection_id = _connection_id(row, 200)
             used = [
-                _cell(item.get("name"))
+                _sandbox._cell(item.get("name"))
                 for item in (row.get("used_by") or [])
                 if isinstance(item, dict) and item.get("name")
             ]
@@ -481,13 +492,14 @@ def _run_rm(server: str, org: str | None, force: bool, as_json: bool) -> None:
             else:
                 consequence = "No setups use this server. Running sandboxes stay."
             whose = "the organization's" if organization else "your"
-            question = f"Disconnect {whose} {_cell(key)} connection? {consequence}"
+            question = (
+                f"Disconnect {whose} {_sandbox._cell(key)} connection? {consequence}"
+            )
             if not force and not _sandbox._confirm(question):
                 raise typer.Exit(1)
-            connection_id = _connection_id(row, 200)
             _sandbox._delete(
                 f"/sandbox-connections/{connection_id}",
-                _cell(key),
+                _sandbox._cell(key),
                 _status_command(key, organization),
                 login=login,
                 client=http,
@@ -503,7 +515,7 @@ def _run_rm(server: str, org: str | None, force: bool, as_json: bool) -> None:
             )
         )
     else:
-        typer.echo(f"disconnected {_cell(key)}")
+        typer.echo(f"disconnected {_sandbox._cell(key)}")
 
 
 @mcp_app.command(
