@@ -1435,23 +1435,17 @@ def test_api_keys_guide_names_live_session_runs_and_unavailable_usage():
     assert "run_summary_id" in reading
 
 
-def _where(table: str, need: str) -> tuple[str, set[str]]:
-    """One Upload requirements row's Where it goes cell: its text and code words."""
-    rows = _block("upload-requirements", f"upload-requirements-{table}-table")[
-        "content"
-    ]["rows"]
-    cell = next(
-        r["cells"][1]["content"]
-        for r in rows
-        if _inline(r["cells"][0]["content"]) == need
-    )
-    return _inline(cell), {i["text"] for i in cell if i.get("styles", {}).get("code")}
+def _detail(row: str) -> tuple[str, set[str]]:
+    """The Upload requirements bullet that explains *row*: its text and code words."""
+    spans = _block("upload-requirements", f"upload-requirements-{row}")["content"]
+    return _inline(spans), {s["text"] for s in spans if s.get("styles", {}).get("code")}
 
 
 def test_upload_requirements_names_the_files_a_push_packs(tmp_path):
     """The page names every file and folder a push packs, and a push packs no other."""
-    _, named = _where("every-task", "Every file a run needs, in a folder that uploads")
-    named -= {"start.sh", "task/"}  # the package exception, packed whole
+    _, named = _detail("every-task-files")
+    # The command that checks it, and the package exception, packed whole.
+    named -= {"se task pull org/name", "start.sh", "task/"}
     for name in (*named, "runner/"):
         path = tmp_path / name / "file" if name.endswith("/") else tmp_path / name
         path.parent.mkdir(exist_ok=True)
@@ -1462,21 +1456,19 @@ def test_upload_requirements_names_the_files_a_push_packs(tmp_path):
 
 def test_upload_requirements_states_the_limits_and_fields_the_checks_read():
     """The page's sizes, keys, archive kinds and member fields are the code's own."""
-    limits, _ = _where("every-task", "A folder that fits the limits")
+    limits, _ = _detail("every-task-limits")
     assert f"{MAX_BUNDLE_BYTES >> 20} MiB packed" in limits
     assert f"{MAX_BUNDLE_DECOMPRESSED_BYTES >> 30} GiB unpacked" in limits
     assert f"{MAX_BUNDLE_ENTRIES:,} files" in limits
-    settings, _ = _where("every-task", "A name and settings")
+    settings, _ = _detail("every-task-name")
     assert f"{MAX_TASK_TOML_BYTES >> 10} KiB" in settings
-    _, keys = _where("every-task", "The names of keys, never their values")
+    _, keys = _detail("every-task-keys")
     assert {key for key in keys if re.fullmatch("[A-Z_]+", key)} == set(
         TASK_SECRET_ENV_NAMES
     )
-    _, words = _where(
-        "every-task", "Your word that an archive or a test value holds no real key"
-    )
+    _, words = _detail("every-task-allow")
     assert {w for w in words if w.startswith(".")} == set(ARCHIVE_SUFFIXES)
-    _, fields = _where("team", "The members")
+    _, fields = _detail("team-members")
     assert fields - {"[[metadata.team.members]]", "name"} == set(
         FrozenSeat.model_fields
     )
