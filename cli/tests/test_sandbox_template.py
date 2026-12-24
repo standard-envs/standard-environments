@@ -176,10 +176,8 @@ def test_inspect_by_name_shows_why_the_build_failed(
     ]
 
 
-def test_inspect_by_id_says_which_organization(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An id is found in the list too, and an organization's setup says which one."""
+def test_inspect_by_id_reads_it_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An id needs no list, and an organization's setup says which one."""
     access = {
         "secrets": ["GITHUB"],
         "mcp": ["linear"],
@@ -198,10 +196,7 @@ def test_inspect_by_id_says_which_organization(
     assert shown["Network"] == "list (a.io, b.io)"
     assert (shown["Secrets"], shown["MCP"]) == ("GITHUB", "linear")
     assert shown["Build"] == "none" and "Build error" not in shown
-    assert [call[1] for call in seen] == [
-        "/sandbox-setups",
-        f"/sandbox-setups/{MINE}",
-    ]
+    assert [call[1] for call in seen] == [f"/sandbox-setups/{MINE}"]
     assert json.loads(_template("inspect", MINE, "--json").stdout) == {
         **row,
         "latest_image": None,
@@ -213,32 +208,10 @@ def test_inspect_names_the_build_field_a_server_lacks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A server from before setup builds answers the setup alone: no traceback."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        """The list, then the setup with no build fields."""
-        listed = request.url.path.endswith("/sandbox-setups")
-        return httpx.Response(200, json=[_row()] if listed else _row())
-
-    _mock_http(monkeypatch, handler)
+    _mock_http(monkeypatch, lambda request: httpx.Response(200, json=_row()))
     res = _template("inspect", MINE)
     assert res.exit_code == 2 and res.stdout == ""
     assert res.stderr == "error: server response missing 'ready_for_current_revision'\n"
-
-
-def test_a_name_that_reads_as_an_id_is_found_and_an_id_wins(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`inspect` and `rm` look for the id first, then for the name."""
-    odd, its_id = "44444444-4444-4444-8444-444444444444", THEIRS
-    shadow = "55555555-5555-4555-8555-555555555555"
-    rows = [_row(shadow, MINE), _row(), _row(its_id, odd)]
-    seen = _serve(monkeypatch, *rows)
-    for target, found in ((odd, its_id), (MINE, MINE)):
-        res = _template("inspect", target, "--json")
-        assert res.exit_code == 0, res.output
-        assert json.loads(res.stdout)["setup_id"] == found
-        assert _template("rm", target, "-f").exit_code == 0
-        assert seen[-1][:2] == ("DELETE", f"/sandbox-setups/{found}")
 
 
 @pytest.mark.parametrize("command", ["inspect", "rm"])
@@ -260,7 +233,7 @@ def test_a_shared_name_asks_for_an_id(
     ("target", "flags", "said"),
     [
         ("nope", [], "no template named nope"),
-        (THEIRS, [], f"no template named {THEIRS}"),
+        (THEIRS, [], f"no template with id {THEIRS}"),
         ("build", ["--org", ORG], "the organization has no template named build"),
     ],
 )
@@ -275,6 +248,16 @@ def test_rm_deletes_nothing_it_cannot_find(
     res = _template("rm", target, "-f", *flags)
     assert res.exit_code == 2
     assert res.stderr == f"error: {said}\n"
+    assert [call[0] for call in seen] == ["GET"]
+
+
+def test_rm_of_a_gone_id_spares_a_template_named_with_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An id-shaped word is never a name, so `rm -f` of a gone id deletes nothing."""
+    seen = _serve(monkeypatch, _row(MINE, THEIRS))
+    res = _template("rm", THEIRS, "-f")
+    assert res.exit_code == 2, res.output
     assert [call[0] for call in seen] == ["GET"]
 
 

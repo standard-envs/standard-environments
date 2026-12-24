@@ -32,12 +32,14 @@ def _pick(
     # Review (stored name compared as sent), invalid: the server saves only names
     # that pass `SandboxSection.name`, which allows no capital letter.
     wanted = target.lower()
-    # A name may read as an id, so the id is tried first and then the name.
-    matches = [row for row in rows if row["setup_id"] == wanted] or [
-        row for row in rows if row["name"] == wanted
-    ]
+    # Review (a name shaped like an id is out of reach), invalid: such a word is only
+    # an id, so `rm -f` of a template already gone deletes no other one carrying it as
+    # its name. That other one is reached by its own id, which `template ls` prints.
+    by_id = _sandbox._uuid_str(wanted) is not None
+    matches = [row for row in rows if row["setup_id" if by_id else "name"] == wanted]
     if not matches:
-        raise _push.PushRefused(f"{missing} named {_sandbox._cell(wanted)}")
+        how = "with id" if by_id else "named"
+        raise _push.PushRefused(f"{missing} {how} {_sandbox._cell(wanted)}")
     if len(matches) > 1:
         ids = " ".join(f"{row['setup_id']} ({_owner(row)})" for row in matches)
         raise _push.PushRefused(
@@ -92,8 +94,12 @@ def template_inspect(target: _TargetArgument, as_json: _JsonOption = False) -> N
     with _sandbox._errors():
         login = _push.load_login()
         with _push.client() as http:
-            rows = _sandbox.request("GET", "/sandbox-setups", login=login, client=http)
-            setup_id = _pick(target, rows)["setup_id"]
+            setup_id = _sandbox._uuid_str(target.lower())
+            if setup_id is None:
+                rows = _sandbox.request(
+                    "GET", "/sandbox-setups", login=login, client=http
+                )
+                setup_id = _pick(target, rows)["setup_id"]
             setup = _sandbox.request(
                 "GET", f"/sandbox-setups/{setup_id}", login=login, client=http
             )
