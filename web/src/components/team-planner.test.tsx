@@ -534,8 +534,8 @@ it("says a member with no level runs at the default effort, in the editor and th
 });
 
 const needsLevel = "vendor/model needs a reasoning effort; pick one of its tiers.";
-/** Seats whose task names no level, so each reads default effort until a line asks it for one. */
-const unlevelled = members.slice(0, 2).map((seat) => ({ ...seat, reasoning: null }));
+/** Seats whose task names no level where its command takes one, so each reads default effort until a line asks it for one. */
+const unlevelled = members.slice(0, 2).map((seat) => ({ ...seat, reasoning: null, reasoning_in_command: true }));
 
 /** `keyed` with a model that lists levels, on a harness that must be told one. */
 function tiered(): AgentRosterEntry {
@@ -739,7 +739,7 @@ it("shows the team machine, peak footprint, and unpriced seats in trial preview"
   expect(panel.getByText(/lead.*\$2.*\$8/)).toBeVisible();
 });
 
-const home = { id: "9d0f7a0e-1c55-4a43-9a2f-0f2a9a4b7c61", label: "home", provider: "anthropic", refusal: null };
+const home = { id: "9d0f7a0e-1c55-4a43-9a2f-0f2a9a4b7c61", label: "home", provider: "anthropic", effort: "high", refusal: null };
 const needsKey = "a model seat needs a saved credential, and none was picked or could be chosen for it";
 
 it("names the saved key each untouched seat will use, on its row and in the preview", async () => {
@@ -758,10 +758,40 @@ it("names the saved key each untouched seat will use, on its row and in the prev
   expect(lead).toHaveTextContent("Task default ›");
 });
 
+/** A seat as the preview sends agent9's: its command takes a model and no effort, so the one written is left out. */
+const levelInModel = { ...members[1], model: "two-high", reasoning: null };
+
+it("shows the effort the launch finds in a model's name, on the row, in the editor and in the preview", async () => {
+  setup([task], undefined, undefined, [members[0], levelInModel], { worker: home });
+  const worker = await screen.findByLabelText("Configure worker");
+  expect(worker).toHaveTextContent("cli-one · two-high · high");
+  fireEvent.click(worker);
+  expect(screen.getByText("Task default · cli-one · two-high · high")).toBeVisible();
+  fireEvent.click(screen.getByText("Preview trials"));
+  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  expect(within(preview).getByText("cli-one · two-high · high · home · Anthropic")).toBeVisible();
+  // A harness pick's key says nothing of the command it replaced.
+  fireEvent.click(screen.getByText("Pick unkeyed"));
+  fireEvent.click(screen.getByText("Preview trials"));
+  await waitFor(() => expect(worker).toHaveTextContent("home · Anthropic ›"));
+  expect(worker).toHaveTextContent("other · vendor/model · medium");
+  expect(screen.getByText("Task default · cli-one · two-high")).toBeVisible();
+});
+
+it("claims no effort for a seat whose command takes none until the launch's check has read it", async () => {
+  setup([task], undefined, undefined, [members[0], levelInModel]);
+  expect((await screen.findByText("cli-one · two-high")).textContent).toBe("cli-one · two-high");
+});
+
+it("says a level the harness cannot take runs at the default effort", async () => {
+  setup([task], undefined, undefined, members, { lead: { ...home, effort: null } });
+  expect(await screen.findByLabelText("Configure lead")).toHaveTextContent("cli-one · one · default effort");
+});
+
 it("shows the launch's reason for a seat it would refuse, and still submits", async () => {
   lanes.supported = true;
   setup([task], { kind: "custom", id: "benchmark" }, undefined, members,
-    { lead: { id: null, label: null, provider: null, refusal: needsKey } });
+    { lead: { id: null, label: null, provider: null, effort: null, refusal: needsKey } });
   const lead = await screen.findByLabelText("Configure lead");
   expect(lead).toHaveAccessibleDescription(expect.stringContaining(needsKey));
   expect(within(lead).getByText(needsKey)).toHaveClass("text-warn");

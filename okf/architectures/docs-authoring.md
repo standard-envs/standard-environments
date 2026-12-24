@@ -112,7 +112,8 @@ STA-958 adds the prepaid download and retry instructions to Task format, Harness
 Read a trial.
 Evaluations locates the tag list under Task metadata. Custom benchmarks covers
 seat defaults, catalog overrides, the shared judge and the trial preview.
-Its `custom-benchmarks-team-axes` paragraph says which options a replaced seat takes.
+Its `custom-benchmarks-team-axes` paragraph says which options a replaced seat takes, and which effort a
+seat on its task default runs with. Its `custom-benchmarks-team-selection` paragraph says how large a team can be.
 The CLI guide describes the judge fields in each downloaded experiment.
 It shows where to select a credential, how to identify it on a closed row
 and where to add one when the account has no usable credentials. The CLI guide specifies finite numeric options. The CLI also supports linked grids. The guide distinguishes counting trials

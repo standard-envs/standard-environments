@@ -1502,9 +1502,10 @@ not apply to it. Every new team launch is one ([ADR-0095](../adrs/adr-0095-a-hos
   [team preview](run-submission.md#team-workflow-preview-sta-1070).
 - **Secret size.** One secret holds every agent's sign-in, and Secret Manager
   takes 65,536 bytes. `SecretPayload.for_phase` leaves out the base64 copy of a
-  Codex login, which only a verifier reads. `SecretPayload.stored` compresses the
-  payload with zlib, and `read_secret_version` expands it on the VM. All other
-  jobs' secrets are stored as before.
+  Codex login, which only a verifier reads. `SecretPayload.stored` packs the
+  payload with lzma, and `read_secret_version` expands it on the VM, where it
+  still reads the zlib form stored before 2026-12-24. All other jobs' secrets are
+  stored as before.
 
 ## Hosted team image preparation
 

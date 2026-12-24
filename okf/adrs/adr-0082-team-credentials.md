@@ -144,18 +144,55 @@ Require one available match by full ID or canonical Harbor name.
 Keep the original request alongside the resolved ID. Reject self-hosted
 aliases even inside provider and judge routes.
 
-A listed set of tiers requires an explicit selection, unless the harness can take
-none of them on that route: Kimi CLI has no effort setting, so its seat names no
-tier. An ordinary run follows the same rule (`effort_option`, `takes_a_tier`). On
-any route the model can end in a listed tier, unless the list holds that full name
-as a model.
-A conflicting effort fails.
+For a catalog seat and the judge, a listed set of tiers requires an explicit
+selection, unless the harness can take none of them on that route: Kimi CLI has no
+effort setting, so its seat names no tier. An ordinary run follows the same rule
+(`effort_option`, `takes_a_tier`). On any route the model can end in a listed tier,
+unless the list holds that full name as a model. A conflicting effort fails.
+[A seat left on its task's default](#the-effort-of-a-seat-left-on-its-tasks-default)
+follows its own rule.
 Apply Harbor's option checks and intersect gateway and proxy choices with
 the model's tiers ([ADR-0068](adr-0068-reasoning-effort-on-every-gateway-route.md)).
 A catalog seat takes every option an ordinary run of its harness takes on that
 route, checked by the same `admit_launch_options`: a gateway key takes only
 `reasoning_effort`, and a sign-in, raw key or CLI proxy takes all of them.
 Compaction is refused on a seat ([ADR-0070](adr-0070-compaction-and-window-outside-scoring.md)).
+
+## The effort of a seat left on its task's default
+
+Decided for [STA-1072](https://linear.app/standard-environments/issue/STA-1072) on
+2026-12-24: a team task launches as its author wrote it, so no effort, or lack of
+one, refuses such a seat.
+
+| The task gives the agent | What it runs with |
+|---|---|
+| no effort | none: the CLI's own default |
+| an effort its own command has no place for | the level in the model's name, else none |
+| an effort its command or its model's name takes, listed or not | that effort |
+| one level in the model's name and another its command takes | the one the command takes |
+| a level Harbor's class for the CLI cannot take | the level in the model's name, else the one its own command passes, else none |
+
+A command has a place for an effort when it holds `{reasoning}`, or `{model}` and a
+model name that holds `{reasoning}` or ends in that effort (`used_reasoning`). An agent
+with no command of its own keeps the effort it names. `harbor_takes_effort` asks
+Harbor's class, because a level the class refuses ends the whole trial before the CLI
+starts. The model must still be on the credential's list.
+
+team-harness starts Claude, Codex, Antigravity and Gemini through Harbor's class even
+when the task gives them a command, so a command of theirs passes no level. Every other
+CLI runs its command. `launched_reasoning` holds this rule, and the seat row, the
+preview and the runner's log line all use it. A level that is only in the model's name
+counts too, but not on a gateway key, where the command gets the served name without it.
+
+Cursor lists one name per level (`grok-4.7-high`). An effort such a name already ends in
+is not passed to Harbor again (`name_says_effort`).
+
+A seat with no effort shows "default effort". When Harbor cannot take the level, the
+runner logs one line with the agent, the level written and that the CLI's default runs.
+For an agent whose own command passes the level, the line adds "unless the task's own
+command passes it": on a saved login team-harness may still start Harbor's class
+([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)), and only the trial's
+log says so.
 
 ## Judge and execution boundary
 
@@ -188,14 +225,23 @@ credential and list the API reads itself. Agreed at the plan stop on
   that keeps its own command may freeze none. This does not prove what the
   image contains.
 - The launch freezes each seat's model and effort once, for the seat row and
-  the team the VM runs. A tier in a model's name moves to the effort, unless
-  the seat's own command takes a model and no effort.
+  the team the VM runs. The row holds the model that was admitted, without a
+  level in its name (`admitted_model`), and the effort the seat launched with.
+  A retry has only that row, so it needs no level that the list may drop
+  later. A name the list holds whole (`grok-4.7-high`) stays whole. Rows from
+  before 2026-12-24 can still hold a level in the name. Such a row retries
+  when that level is its effort too, else while the list names the level.
+- The team keeps the name its author wrote where the seat's command needs the
+  level in it, and a level the command fills in that Harbor cannot take. Else
+  a level in the name that runs moves to the effort there too.
 - The result is frozen on `job_seat_credentials.binding`, beside the key.
   `job_team_seats.options` feeds the public evaluation digest, so a binding
   there would have cost every team trial its evaluation identity.
 - An agent retry resolves each seat again and refuses any difference from
   its binding. It keeps the frozen release. When that release has no Codex or
-  Antigravity list, the key's newest list decides.
+  Antigravity list, the key's newest list decides. The effort is resolved by the
+  task-default rule for a catalog seat too, so a level the list gains or loses
+  refuses no retry: it runs what ran.
 - A repeated launch compares the binding too, but counts a CLI's release only
   when that launch picked one. A newly listed release does not refuse it.
 - A regrade carries only the judge's credential.
@@ -231,8 +277,8 @@ protocol operations (including explicit native Gemini
 
 Team preview uses stored prices
 and leaves self-hosted seats and judges unpriced. It cannot prove access.
-It names the saved key each model seat that names none would run on, or the refusal,
-from the launch's own code over the stored lists
+It names the saved key each model seat would run on and the effort of a seat left on its
+task's command, or the refusal, from the launch's own code over the stored lists
 ([what the preview returns](../architectures/run-submission.md#team-workflow-preview-sta-1070)).
 [ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on) defines when a lane admits a team.
 A Spot replacement receives a new job ID and resolves its grants again.

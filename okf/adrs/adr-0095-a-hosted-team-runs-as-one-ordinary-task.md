@@ -5,7 +5,7 @@ description: "The ordinary runner starts a team task with one agent class, so a 
 resource: "services/api/src/ge_api/services/team_submission.py"
 tags: [adr, harbor, evaluations, teams]
 status: stable
-timestamp: "2026-12-23"
+timestamp: "2026-12-24"
 sources:
   - "services/api/src/ge_api/services/team_submission.py"
   - "services/api/src/ge_api/services/run_group_lanes.py"
@@ -92,6 +92,8 @@ Only the start of the CLI differs:
 
 For the second and third row, the class finds the launch by one rule: the command that carries the agent's prompt and has its program in command position. An agent whose launch is not found is marked failed, by name, and the others go on. Two of Harbor's classes are known cases, `nemo-agent` (`nat`) and `kimi-cli`, because Harbor starts them from Python. With only a CLI and a model they run as Harbor starts them.
 
+The platform copies one fact from team-harness (`group/spec.py`, `NATIVE`): the CLIs whose own command line never runs, which are Claude, Codex, Antigravity and Gemini. It needs it to say which effort a seat launched with ([ADR-0082](adr-0082-team-credentials.md#the-effort-of-a-seat-left-on-its-tasks-default)).
+
 An agent left on the task's default gets the CLI that its plugins install, else the one in the image, else the newest that Harbor installs. A swapped agent gets the picked version, installed as Harbor does. The trial's log names the source for each agent. Agy's installer always runs, since it keeps an agy that is already there and only it places agy's login.
 
 A plugin's `setup` can read the model address and key that Harbor's class found, as `TEAM_MODEL_PROXY` and `TEAM_MODEL_PROXY_KEY`. An agent on a saved login has neither.
@@ -120,17 +122,24 @@ When the task's end rule or its time limit ends the team, an agent that still ru
 
 One secret holds every agent's sign-in, and Secret Manager takes 65,536 bytes. A team's
 secret leaves out the agents' base64 copies of Codex logins, which only a grader reads, and
-is compressed. An ordinary run's secret is stored as before. The sizes below come from
-made-up logins of an assumed length. The length of a real login was not measured.
+is packed by lzma. An ordinary run's secret is stored as before. Until 2026-12-24 zlib packed
+it. Zlib looks back 32 KB, so a login shared by agents further apart than that went in again
+for each. The machine reads both forms.
 
-| Team | Login | Before both changes | As stored |
-|---|---|---|---|
-| Roll Call, 11 agents | 4,000 bytes | 67,951 | 29,042 |
-| Roll Call, 11 agents | 5,000 bytes | 80,279 | 35,286 |
-| 11 Codex agents, a login each | 4,000 bytes | 129,667 | 43,415 |
-| 11 Codex agents, a login each | 5,000 bytes | 157,651 | 53,645 |
+The sizes below come from made-up logins of an assumed length and a 400-byte prompt per agent
+(2026-12-24). The length of a real login was not measured.
 
-We check no size ourselves. Past the limit, Google's refusal reaches the launch.
+| Team | Login | Unpacked | By zlib | As stored |
+|---|---|---|---|---|
+| 11 agents, 11 logins | 4,000 bytes | 59,646 | 38,070 | 38,460 |
+| 11 agents, 11 logins | 5,000 bytes | 70,646 | 46,425 | 46,892 |
+| 40 agents, 12 logins | 4,000 bytes | 215,987 | 135,469 | 50,744 |
+| 40 agents, 12 logins | 5,000 bytes | 255,987 | 165,800 | 59,944 |
+| 40 agents, 40 logins | 4,000 bytes | 215,987 | 135,472 | 136,612 |
+| 40 agents, 40 logins | 5,000 bytes | 255,987 | 165,803 | 167,244 |
+
+So the number of agents hardly matters, and the number of different logins does: forty do not
+fit. We check no size ourselves. Past the limit, Google's refusal reaches the launch.
 
 ## One setup for one lineup
 
@@ -141,6 +150,7 @@ two ([run outcomes](../architectures/run-outcome-classification.md#hosted-team-h
 ## Limits
 
 - A gateway agent on the task's own command, with no place in it for the effort, runs the
-  bare model. The key does not serve a name that ends in an effort.
+  bare model. The key does not serve a name that ends in an effort. When Harbor's class
+  takes that effort, the seat row still names it.
 - One of our own harnesses on a raw OpenRouter key gets no prompt-cache marks from the
   platform, which an ordinary run sends (`GE_PROMPT_CACHE_MODELS`).

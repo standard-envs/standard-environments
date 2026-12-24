@@ -94,6 +94,20 @@ def _seat(cli, model, version, funding, effort=None):
     )
 
 
+def _pick(harness, model, version, funding, effort=None):
+    """Choose the seat's harness, model and effort in place of the task's own."""
+    target = SeatTarget(
+        harness=harness,
+        credential_id=SEAT,
+        provider_model_id=model,
+        gateway="litellm" if funding.route == "byok" else None,
+        options={"reasoning_effort": effort} if effort else {},
+    )
+    return support.resolve_team_seat(
+        {"cli": harness}, target, version=version, credential=funding
+    )
+
+
 @pytest.mark.parametrize(
     "cli,version,provider,kind,route,model,tiers,effort,harness,wire",
     [
@@ -232,7 +246,7 @@ def test_distinguish_native_gemini_from_aggregated_agy_tiers():
     with pytest.raises(ValueError, match="version"):
         _seat("agy", slug, "1.4.2", replace(login, catalog=unversioned))
     with pytest.raises(ValueError, match="effort"):
-        _seat("agy", slug, "1.4.2", login, "low")
+        _pick("antigravity-cli", slug, "1.4.2", login, "low")
     with pytest.raises(ValueError, match="Gemini"):
         _seat("agy", "gemini-api://" + slug, "1.4.2", login)
 
@@ -354,7 +368,65 @@ def test_effort_must_match_catalog_and_cli(effort):
     """Do not promote a catalog default or expose an unsupported CLI level."""
     key = _funding("openai", PROXY, "proxy", "gpt-5.6-sol", ("medium", "off"))
     with pytest.raises(ValueError, match="effort"):
-        _seat("codex", "gpt-5.6-sol", "0.178.0", key, effort)
+        _pick("codex", "gpt-5.6-sol", "0.178.0", key, effort)
+
+
+@pytest.mark.parametrize(
+    "cli, model, effort, runs",
+    [
+        ("codex", "sol", None, None),
+        ("codex", "sol", "low", "low"),
+        ("codex", "sol", "xhigh", "xhigh"),
+        ("codex", "sol", "ultra", None),
+        ("codex", "sol-low", None, "low"),
+        ("codex", "sol-low", "high", "high"),
+        ("pi", "sol", "bogus", None),
+        ("opencode", "sol", "high", "high"),
+        ("qwen-coder", "sol", "high", None),
+        ("codex", "sol-{reasoning}", "xhigh", "xhigh"),
+        ("pi", "sol-{reasoning}", "bogus", None),
+    ],
+    ids=[
+        "none named",
+        "listed",
+        "unlisted, taken by the CLI",
+        "listed, not taken by Harbor",
+        "in the name",
+        "in the name and the command",
+        "no level of the CLI",
+        "a free level",
+        "no effort setting",
+        "unlisted, filled into the name",
+        "no level of the CLI, filled into the name",
+    ],
+)
+def test_an_untouched_seats_effort_never_stops_its_launch(cli, model, effort, runs):
+    """The CLI gets the author's level when Harbor can pass it, else its own default."""
+    key = _funding("deepseek", KEY, "byok", "sol", ("low", "ultra"))
+    choice = _seat(cli, model, None, key, effort)
+    assert (choice.model, choice.effort) == ("deepseek/sol", runs)
+
+
+@pytest.mark.parametrize(
+    "listed, kwargs",
+    [("grok-4.7-high", {}), ("grok-4.7", {"reasoning_effort": "high"})],
+    ids=["the level is in the listed name", "it is not"],
+)
+def test_a_level_in_a_listed_name_is_not_passed_again(listed, kwargs):
+    """Cursor lists a name per level; Harbor would start `...-high[effort=high]`."""
+    key = _funding("cursor", LOGIN, "login", listed)
+    choice = _seat("cursor-agent", "grok-4.7-high", None, key, "high")
+    assert (choice.model, choice.effort) == (listed, "high")
+    route = support.team_cli_route("cursor-agent", CredentialProvider.CURSOR, LOGIN)
+    run = support.team_seat_run(route, choice.model, effort=choice.effort)
+    assert run.kwargs == kwargs
+
+
+def test_a_model_named_like_a_level_still_gets_its_effort():
+    """Codex lists levels beside its models, so a name's own ending says none."""
+    route = support.team_cli_route("codex", CredentialProvider.OPENAI, LOGIN)
+    run = support.team_seat_run(route, "gpt-codex-max", effort="max")
+    assert run.kwargs == {"reasoning_effort": "max"}
 
 
 def test_script_never_receives_a_model_or_grant():
@@ -735,7 +807,7 @@ def test_a_harness_with_no_effort_setting_runs_a_model_that_lists_tiers(
     key = _funding(provider, kind, route, model, TIERS)
     assert _seat(cli, model, None, key).effort is None
     with pytest.raises(ValueError, match="does not accept launch option"):
-        _seat(cli, model, None, key, "high")
+        _pick(cli, model, None, key, "high")
 
 
 @pytest.mark.parametrize(
@@ -749,11 +821,11 @@ def test_a_harness_with_no_effort_setting_runs_a_model_that_lists_tiers(
 def test_a_harness_with_an_effort_setting_still_needs_one_named(
     cli, provider, kind, route, model
 ):
-    """A listed tier is chosen, never left to the CLI."""
+    """A listed tier is chosen for a picked harness, never left to its CLI."""
     key = _funding(provider, kind, route, model, TIERS)
     with pytest.raises(ValueError, match="choose an explicit effort"):
-        _seat(cli, model, None, key)
-    assert _seat(cli, model, None, key, "high").effort == "high"
+        _pick(cli, model, None, key)
+    assert _pick(cli, model, None, key, "high").effort == "high"
 
 
 def test_a_direct_key_seat_names_openrouters_model_and_reaches_only_it():

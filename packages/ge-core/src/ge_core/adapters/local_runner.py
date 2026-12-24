@@ -71,6 +71,7 @@ from ge_cli_core.models.model_shapes import (
 from ge_cli_core.models.platform_gateway_providers import is_platform_gateway_model
 from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_cli_core.scrubber import SHAPES
+from ge_cli_core.team import admitted_model, launched_reasoning
 from ge_core.adapters.local_runner_waiters import (
     LocalSupervisorWaiters,
 )
@@ -1537,13 +1538,34 @@ class LocalHarborRunner:
         """Write the `0600` file a plain team's class reads: the roster, and for each
         agent with a model the entry an ordinary run of its pick gives Harbor."""
         from ge_core.harbor.custom_agent_loader import custom_agent_binding
+        from ge_core.harbor.launch_options import EFFORT_OPTION, name_says_effort
 
         secrets_dir = job_dir / _SECRETS_SUBDIR
         secrets_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(secrets_dir, 0o700)
+        assert roles.roster is not None
+        members = {m["name"]: m for m in roles.roster["members"]}
         seats = {}
         for index, (name, seat) in enumerate(roles.seats.items()):
             assert seat.run is not None
+            member, ran = members[name], seat.run.model_name
+            tier = admitted_model(member.get("model") or "", ran)[1]
+            written = member.get("reasoning") or tier
+            if (
+                written
+                and EFFORT_OPTION not in seat.run.kwargs
+                and not name_says_effort(seat.run.name, ran, written)
+            ):
+                logger.warning(
+                    "%s: Harbor cannot pass effort %r to %s, so it runs at the CLI's "
+                    "own default%s",
+                    name,
+                    written,
+                    seat.run.name,
+                    " unless the task's own command passes it"
+                    if launched_reasoning(member, ran, None)
+                    else "",
+                )
             key, base_url = _seat_route(seat)
             env: dict[str, str] = {}
             if seat.credential is not None and base_url is None:

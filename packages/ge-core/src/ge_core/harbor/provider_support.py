@@ -493,11 +493,17 @@ def _team_catalog_model(
     model: str,
     effort: str | None,
     harness: str | None = None,
+    *,
+    authored: bool = False,
 ) -> tuple[CatalogModel, str | None]:
-    """Match the complete catalog ID, else a listed model with one of its tiers. A tier
-    must be named, unless *harness* can take none of the model's on this route."""
+    """Match the complete catalog ID, else a listed model with one of its tiers, which
+    must be named unless *harness* takes none here or the seat is *authored*."""
     from ge_core.cli_listing import listing_provider_id, listing_row
-    from ge_core.harbor.launch_options import effort_option, takes_a_tier
+    from ge_core.harbor.launch_options import (
+        effort_option,
+        harbor_takes_effort,
+        takes_a_tier,
+    )
 
     listing = listing_row(listing_provider_id(provider))
     own_list = listing if funding.route != "proxy" else None
@@ -523,6 +529,9 @@ def _team_catalog_model(
         for level in item.efforts
         if model == f"{name}-{level}"
     ]
+    if authored and effort is not None and not matches:
+        # A level the list lacks, written into the name.
+        matches = [(i, effort) for i, name in names if model == f"{name}-{effort}"]
     if len(matches) != 1:
         raise ValueError("expected one exact team model in the credential catalog")
     ((item, tier),) = matches
@@ -543,6 +552,14 @@ def _team_catalog_model(
         or team_model_is_self_hosted(item.provider_model_id)
     ):
         raise ValueError("unavailable or inconsistent team model")
+    if authored:
+        # What the command says, then the name; one Harbor cannot pass stops neither.
+        # Review finding (an effort the command cannot take beats the name's) shown
+        # invalid: `used_reasoning` drops that effort before a seat gets here.
+        named = (level for level in (effort, tier) if level is not None)
+        return item, next(
+            (n for n in named if harness and harbor_takes_effort(harness, n)), None
+        )
     if tier is not None and effort is not None and tier != effort:
         raise ValueError("model suffix conflicts with the selected effort")
     effort = tier if tier is not None else effort
@@ -567,8 +584,11 @@ def _team_cli_choice(
     effort: str | None,
     funding: TeamCredential,
     options: Mapping[str, Any] = MappingProxyType({}),
+    *,
+    authored: bool = False,
 ) -> TeamModelChoice:
-    """Check a selected model, effort and options against this credential's own list."""
+    """Check a selected model, effort and options against this credential's own list. An
+    *authored* seat's effort is never refused: one Harbor cannot pass is left out."""
     from ge_core.harbor.launch_options import (
         EFFORT_OPTION,
         admit_launch_options,
@@ -597,7 +617,7 @@ def _team_cli_choice(
             raise ValueError("unsupported team model effort template")
         model = model.replace("{reasoning}", effort)
     item, effort = _team_catalog_model(
-        funding, provider, version, model, effort, route.harness
+        funding, provider, version, model, effort, route.harness, authored=authored
     )
     mediated = route.mode in ("proxy", "byok")
     channel = gateway_channel_for(route.harness) if mediated else None
@@ -607,7 +627,7 @@ def _team_cli_choice(
         for name in (item.provider_model_id, item.harbor_model_name)
     ):
         raise ValueError("model does not match the selected provider")
-    if effort is not None:
+    if effort is not None and not authored:
         admit_launch_options(
             route.harness,
             {EFFORT_OPTION: effort},
@@ -644,7 +664,8 @@ def resolve_team_seat(
     version: str | None,
     credential: TeamCredential | None,
 ) -> TeamModelChoice | None:
-    """Use the authored seat or its replacement. Scripts get no grant."""
+    """Use the authored seat, whose effort stops no launch, or its replacement. Scripts
+    get no grant."""
     if member.get("cli") == "script":
         if (
             selection is not None
@@ -672,6 +693,7 @@ def resolve_team_seat(
         member.get("reasoning"),
         funding,
         options,
+        authored=not isinstance(selection, SeatTarget),
     )
 
 
@@ -763,11 +785,11 @@ def team_seat_run(
     the hub relays this seat to, or None for a seat that signs in itself."""
     from ge_core.harbor.harness_hosts import provider_hosts, run_hosts
     from ge_core.harbor.harness_releases import harness_release
-    from ge_core.harbor.launch_options import EFFORT_OPTION
+    from ge_core.harbor.launch_options import EFFORT_OPTION, name_says_effort
     from ge_core.pinned_clis import UPDATE_OFF
 
     kwargs = dict(options)
-    if effort is not None:
+    if effort is not None and not name_says_effort(route.harness, model, effort):
         kwargs[EFFORT_OPTION] = effort
     release = harness_release(route.harness)
     if release is not None and version is not None:

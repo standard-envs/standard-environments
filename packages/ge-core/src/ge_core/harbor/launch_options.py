@@ -429,6 +429,22 @@ def _options_model_refuses(harness: str, name: str, value: Scalar) -> bool:
     return False
 
 
+def harbor_takes_effort(harness: str, effort: str) -> bool:
+    """Whether Harbor's own class for *harness* starts with this effort, listed or not;
+    one it refuses would end the trial before the CLI runs."""
+    capabilities = getattr(_agent_class(harness), "capabilities", None)
+    return bool(
+        getattr(capabilities, "reasoning_effort", False)
+    ) and not _options_model_refuses(harness, EFFORT_OPTION, effort)
+
+
+def name_says_effort(harness: str, model: str, effort: str) -> bool:
+    """Whether *model* already names this effort: a provider with no effort values of
+    its own (Cursor) lists a name per level, and Harbor would add it a second time."""
+    row = provider_row_for_harness(harness)
+    return row is not None and not row.effort_values and model.endswith(f"-{effort}")
+
+
 def catalog_choices_for(
     models: Sequence[CatalogModel],
 ) -> dict[str, tuple[Scalar, ...]]:

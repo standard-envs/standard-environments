@@ -96,7 +96,10 @@ from ge_cli_core.team import (
     LineupPlan,
     SeatCredential,
     SeatTarget,
+    admitted_model,
     command_inputs,
+    launched_reasoning,
+    used_reasoning,
     workflow,
 )
 from ge_cli_core.team import TeamJudge as JudgeSelection
@@ -260,7 +263,7 @@ def plan_lineups(
             role=member.get("role"),
             cli=member["cli"],
             model=member.get("model"),
-            reasoning=member.get("reasoning"),
+            reasoning=used_reasoning(member),
             command_bound_model=model_bound,
             command_bound_reasoning=reasoning_bound,
             is_scripted=label is None,
@@ -764,7 +767,7 @@ def _frozen_runtime(
     member: Mapping[str, Any], binding: Mapping[str, Any] | None
 ) -> dict[str, Any]:
     """The model and effort *member* runs as admitted. A tier in its model's name moves
-    to its effort, unless its own command line has no other place for one."""
+    to its effort, unless its own command has no place for one; one it needs stays."""
     if binding is None:
         return {}
     model, effort = member["model"], binding["effort"]
@@ -773,12 +776,27 @@ def _frozen_runtime(
         # to tell whose keys pay.
         return {"model": binding["model"], "reasoning": effort}
     if effort is None:
-        return {}
+        named = member.get("reasoning") is not None
+        return {"reasoning": used_reasoning(dict(member))} if named else {}
     if not member.get("command") or command_inputs(dict(member))[1]:
-        base = model.replace("{reasoning}", effort).removesuffix(f"-{effort}")
-        if base.rpartition("/")[2] == binding["model"].rpartition("/")[2]:
-            model = base
+        model = model.replace("{reasoning}", effort)
+        base, tier = admitted_model(model, binding["model"])
+        model = base if tier == effort else model
     return {"model": model, "reasoning": effort}
+
+
+def _frozen_seat(seat: TeamTargetSeat, member: dict[str, Any]) -> TeamTargetSeat:
+    """*seat* saying the model admitted for its frozen *member* and the effort it
+    launched with, so a retry, which has only the seat, needs no level in a name."""
+    if seat.binding is None:
+        return seat
+    ran = seat.binding["model"]
+    named = member["model"].replace("{reasoning}", member.get("reasoning") or "")
+    if seat.binding["route"] == "byok":
+        # The worker gives the task's command this name, which holds no level.
+        member = {**member, "model": ran}
+    effort = launched_reasoning(member, ran, seat.binding["effort"])
+    return replace(seat, model=admitted_model(named, ran)[0], reasoning=effort)
 
 
 def _freeze_seats(
@@ -789,12 +807,12 @@ def _freeze_seats(
     frozen_targets, frozen_teams = [], []
     for target, team in zip(targets, teams, strict=True):
         bindings = {seat.seat_name: seat.binding for seat in target.seats}
-        runs = {
-            m["name"]: _frozen_runtime(m, bindings[m["name"]]) for m in team["members"]
-        }
-        seats = tuple(replace(s, **runs[s.seat_name]) for s in target.seats)
+        members = [
+            {**m, **_frozen_runtime(m, bindings[m["name"]])} for m in team["members"]
+        ]
+        ran = {m["name"]: m for m in members}
+        seats = tuple(_frozen_seat(s, ran[s.seat_name]) for s in target.seats)
         frozen_targets.append(replace(target, seats=seats))
-        members = [{**member, **runs[member["name"]]} for member in team["members"]]
         frozen_teams.append({**team, "members": members})
     return tuple(frozen_targets), frozen_teams
 

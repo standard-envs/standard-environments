@@ -58,6 +58,7 @@ from ge_api.services.team_submission import (
     TeamLaunch,
     TeamTarget,
     TeamTargetSeat,
+    _freeze_seats,
     _seat_binding,
     plan_lineups,
 )
@@ -86,6 +87,7 @@ from ge_cli_core.team import (
     TeamJudge,
     command_inputs,
     team_model_is_self_hosted,
+    used_reasoning,
     workflow,
 )
 from ge_core.adapters.cheaperinference_catalog import current_price
@@ -189,7 +191,12 @@ class TeamSeat(BaseModel):
         """Describe editable fields without exposing the template."""
         model, reasoning = command_inputs(member)
         return cls.model_validate(
-            {**member, "model_in_command": model, "reasoning_in_command": reasoning}
+            {
+                **member,
+                "reasoning": used_reasoning(member),
+                "model_in_command": model,
+                "reasoning_in_command": reasoning,
+            }
         )
 
 
@@ -210,6 +217,8 @@ class SeatKey(BaseModel):
     id: UUID | None = None
     label: str | None = None
     provider: CredentialProvider | None = None
+    #: What the task's own command runs with on that key; none is the CLI's default.
+    effort: str | None = None
     refusal: str | None = None
 
 
@@ -241,7 +250,7 @@ class PlannedTask(BaseModel):
     trials: str
     compute: ComputePreview | None = None
     pricing: PricingPreview | None = None
-    #: Seat name -> the key the launch chooses, for seats that name none.
+    #: Seat name -> the key a launch uses, for all but a harness pick that names one.
     seat_keys: dict[str, SeatKey] = Field(default_factory=dict)
 
 
@@ -589,15 +598,17 @@ async def _seat_key(
     launch: JobSubmitRequest,
     target: TeamTarget,
     seat: TeamTargetSeat,
+    member: dict[str, Any],
     *,
     pick: SeatCredential | SeatTarget | None,
 ) -> SeatKey | None:
     """One seat's key or refusal from the launch's own check, or none when the launch
     takes no saved key or the read fails."""
+    effort = None
     try:
         # A savepoint: a failed read is undone without expiring the other seats' rows.
         async with context.session.begin_nested():
-            if pick:
+            if isinstance(pick, SeatTarget):
                 chosen = await context._own_key(seat, launch)
                 key = chosen.get(CredentialRole.AGENT)
                 # A gateway seat that names no key takes none, so has none to check.
@@ -621,12 +632,13 @@ async def _seat_key(
                         lists=context.lists,
                     )
             else:
-                [admitted] = await context.admit(
-                    launch, [replace(target, seats=(seat,))]
-                )
+                admitted = await context.admit(launch, [replace(target, seats=(seat,))])
+                [frozen_target], _ = _freeze_seats(admitted, [{"members": [member]}])
+                [admitted_seat] = frozen_target.seats
                 key = await context.session.get(
-                    UserCredential, admitted.seats[0].credential_id
+                    UserCredential, admitted_seat.credential_id
                 )
+                effort = admitted_seat.reasoning
     except RunGroupRefused as exc:
         # The cause is the refusal without the seat's name, which the row shows.
         return SeatKey(refusal=str(exc.__cause__))
@@ -641,7 +653,9 @@ async def _seat_key(
         return None
     if key is None:
         return None
-    return SeatKey(id=key.credential_id, label=key.label, provider=key.provider)
+    return SeatKey(
+        id=key.credential_id, label=key.label, provider=key.provider, effort=effort
+    )
 
 
 async def name_seat_keys(
@@ -650,8 +664,8 @@ async def name_seat_keys(
     body: TeamPlanRequest,
     context: TeamLaunch,
 ) -> None:
-    """Give each seat that names no saved key the one the launch would choose, or why
-    it would refuse the seat; one choice per distinct runtime and pick."""
+    """Give each seat the key and effort the launch would use, or why it would refuse
+    the seat; one choice per distinct runtime and pick."""
     env = body.judge.env if body.judge else {}
     judge_id = body.judge.credential_id if body.judge else None
     try:
@@ -665,7 +679,7 @@ async def name_seat_keys(
         )
     except (CredentialForbidden, CredentialNotFound, CredentialUnusable):
         return
-    keys: dict[tuple[str | None, ...], SeatKey | None] = {}
+    keys: dict[tuple[str | tuple[bool, bool] | None, ...], SeatKey | None] = {}
     for task_id, raw in sources.items():
         plan = output[task_id]
         assert plan is not None
@@ -680,21 +694,24 @@ async def name_seat_keys(
                     "env": env,
                 }
             )
-            [target], _ = await asyncio.to_thread(plan_lineups, raw, launch, {})
+            [target], [team] = await asyncio.to_thread(plan_lineups, raw, launch, {})
         except ValueError:
             # The launch refuses such a task whole, not one of its seats.
             # Review finding shown invalid: seat choices make exactly one lineup
             # (`LineupPlan`, no grid), so no task with several lineups ends here.
             continue
-        for seat in target.seats:
-            # A script runs no model, and a named key is already on the page.
-            if seat.is_scripted or seat.credential_id:
-                continue
+        for seat, member in zip(target.seats, team["members"], strict=True):
             pick = picks.get(seat.seat_name)
+            keyed = isinstance(pick, SeatTarget) and seat.credential_id
+            # A script runs no model; a harness pick's key and effort are on the page.
+            if seat.is_scripted or keyed:
+                continue
             runtime = (
                 seat.cli,
                 seat.model,
                 seat.reasoning,
+                # The effort shown also turns on which of these its command passes.
+                command_inputs(member) if member.get("command") else None,
                 pick.model_dump_json() if pick else None,
             )
             # Review (this can list a key live) does not hold: each team route's list is
@@ -704,7 +721,7 @@ async def name_seat_keys(
             # seat too; `context.lists` keeps one read per key, CLI and release.
             if runtime not in keys:
                 keys[runtime] = await _seat_key(
-                    context, launch, target, seat, pick=pick
+                    context, launch, target, seat, member, pick=pick
                 )
             if key := keys[runtime]:
                 plan.seat_keys[seat.seat_name] = key

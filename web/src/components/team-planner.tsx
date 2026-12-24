@@ -212,7 +212,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
                   const line = seatLine(refusals, pick, plan.seat_keys?.[member.name]?.refusal);
                   return <div key={member.name} className="contents">
                     <dt>{member.name}</dt><dd className="text-muted">
-                      {description(member, pick, line.asksLevel)}{seatKey?.label && ` · ${keyName(seatKey)}`}
+                      {description(member, pick, plan.seat_keys?.[member.name], line.asksLevel)}{seatKey?.label && ` · ${keyName(seatKey)}`}
                       <SeatRefusal text={line.text} />
                     </dd>
                   </div>;
@@ -239,13 +239,15 @@ function focusReview(node: HTMLElement | null) {
   node?.scrollIntoView?.({ block: "nearest" });
 }
 
-/** Display the actual selection or the member's task-defined command arguments. */
-function description(member: Seat, pick?: SeatPick, asksLevel?: boolean) {
+/** Display the actual selection, or the member's task-defined arguments with the effort the launch found on *key*. */
+function description(member: Seat, pick?: SeatPick, key?: SeatKey, asksLevel?: boolean) {
   if (member.cli === "script") return "Fixed script";
-  const [cli, model, effort] = pick && "harness" in pick
-    ? [pick.harness, pick.providerModelId, pick.options?.reasoning_effort?.toString()]
-    : [member.cli, member.model, member.reasoning];
-  return [cli, model, asksLevel ? null : seatEffortLabel(member.cli, effort)].filter(Boolean).join(" · ");
+  if (pick && "harness" in pick)
+    return [pick.harness, pick.providerModelId, !asksLevel && seatEffortLabel(member.cli, pick.options?.reasoning_effort?.toString())].filter(Boolean).join(" · ");
+  const effort = key?.id ? key.effort : member.reasoning;
+  // Only the launch's check finds a level written into the model's name, so none is claimed before it.
+  const unread = !key?.id && !effort && member.model_in_command && !member.reasoning_in_command;
+  return [member.cli, member.model, !unread && seatEffortLabel(member.cli, effort)].filter(Boolean).join(" · ");
 }
 
 /** A saved key as a seat's line names it. */
@@ -309,6 +311,7 @@ function Editor({ user, members, value, change, refusals, keys }: {
   const vault = useVault(user);
   const credentials = vault.resources.credentials;
   const saved = new Map(credentials?.map((item) => [item.id, item]));
+  const pickedHarness = active && Object.hasOwn(seats, active.name) && "harness" in seats[active.name];
 
   /** Only explicit picks travel with the plan. */
   function edit(name: string, pick?: SeatPick) {
@@ -331,7 +334,7 @@ function Editor({ user, members, value, change, refusals, keys }: {
           const labelId = credentialPrefix + index;
           const refusalId = `${labelId}-refusal`;
           const unavailable = pick?.credentialId && !credential?.usable;
-          const chosen = pick?.credentialId ? undefined : keys?.[member.name];
+          const chosen = keys?.[member.name];
           const line = seatLine(refusals, pick, chosen?.refusal);
           return <button type="button" key={member.name} disabled={fixed}
             className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-3 text-left enabled:cursor-pointer enabled:hover:bg-elev aria-pressed:bg-accent-dim"
@@ -342,7 +345,7 @@ function Editor({ user, members, value, change, refusals, keys }: {
             <span className="min-w-0 flex-1 break-words">
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
-              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick, line.asksLevel)}</span>
+              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick, chosen, line.asksLevel)}</span>
               <span id={refusalId}><SeatRefusal text={line.text} /></span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
@@ -362,7 +365,7 @@ function Editor({ user, members, value, change, refusals, keys }: {
           <Button size="sm" type="button" disabled={!Object.hasOwn(seats, active.name)}
             onClick={() => edit(active.name)}>Use task default</Button>
         </div>
-        <div className="break-all font-mono text-xs text-muted">Task default · {description(active)}</div>
+        <div className="break-all font-mono text-xs text-muted">Task default · {description(active, undefined, pickedHarness ? undefined : keys?.[active.name])}</div>
         <TeamSeatPicker key={active.name} user={user} credentials={credentials} vaultError={Boolean(vault.error)}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
           change={(pick) => edit(active.name, pick)} />

@@ -166,6 +166,9 @@ class Experiment(LineupChoices):
 
 _RUNTIME = ("cli", "model", "reasoning", "command", "image", "dockerfile")
 _PUBLIC = ("name", "role", "start", "cli", "model", "reasoning")
+# The CLIs that team-harness always starts headless, never on the task's own command
+# (its `group/spec.py` NATIVE).
+_HEADLESS = frozenset({"claude", "codex", "agy", "gemini", "script"})
 
 
 def _runtime(member: dict[str, Any]) -> dict[str, Any]:
@@ -181,6 +184,38 @@ def command_inputs(member: dict[str, Any]) -> tuple[bool, bool]:
     if not isinstance(command, str) or not command:
         return True, False
     return "{model}" in command, "{reasoning}" in command
+
+
+def used_reasoning(member: dict[str, Any]) -> str | None:
+    """The effort a member runs with: none when its own command has no place for the
+    one it names and its model's name does not end in it."""
+    binds_model, binds_effort = command_inputs(member)
+    model, effort = member.get("model") or "", member.get("reasoning")
+    named = "{reasoning}" in model or model.endswith(f"-{effort}")
+    if member.get("command") and not (binds_effort or (binds_model and named)):
+        return None
+    return effort
+
+
+def admitted_model(model: str, ran: str) -> tuple[str, str | None]:
+    """The model that *ran* as *model* writes it, provider prefix kept, and the level
+    written after it; a name listed whole has none."""
+    prefix, slash, name = model.rpartition("/")
+    ran = ran.rpartition("/")[2]
+    if not name.startswith(f"{ran}-"):
+        return model, None
+    return f"{prefix}{slash}{ran}", name.removeprefix(f"{ran}-")
+
+
+def launched_reasoning(
+    member: dict[str, Any], ran: str, passed: str | None
+) -> str | None:
+    """The effort a member's CLI starts with on the model that *ran*: the one Harbor's
+    class *passed*, else the one in its own command, for a CLI that runs it."""
+    if passed or not member.get("command") or member["cli"] in _HEADLESS:
+        return passed
+    level = member.get("reasoning") or admitted_model(member["model"], ran)[1]
+    return used_reasoning({**member, "reasoning": level})
 
 
 def _profile_key(runtime: dict[str, Any]) -> str:

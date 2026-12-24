@@ -89,6 +89,33 @@ cli = "codex"
 model = "sol"
 command = "codex -m {model}"
 """
+
+
+def roster(clis: Sequence[str], leads: Sequence[int] = (0,), plugin: str = "") -> bytes:
+    """A task.toml whose team has one agent per CLI and names no effort; those at
+    *leads* end the run, and each agent loads *plugin*."""
+    models = {"claude": "opus", "codex": "sol"}
+    lines = [f"ends_when = {json.dumps([f'bee-{n}' for n in leads])}"]
+    if plugin:
+        source = f"team/plugins/{plugin}"
+        lines += ["[[metadata.team.plugins]]", f'name = "{plugin}"']
+        lines += [f'source = "{source}"']
+    for n, cli in enumerate(clis):
+        lines += ["[[metadata.team.members]]", f'name = "bee-{n}"', f'cli = "{cli}"']
+        lines += [f'model = "{models[cli]}"', f'command = "{cli} --model {{model}}"']
+        lines += [f'plugins = ["{plugin}"]'] if plugin else []
+    return "\n".join(['[metadata.team]\nname = "hive"', *lines]).encode()
+
+
+#: Teams of other sizes, CLIs, leads and plugins than `TEAM`'s.
+ROSTERS = {
+    "1 agent": (["claude"], (0,), ""),
+    "2 agents, both lead": (["codex"] * 2, (0, 1), ""),
+    "11 agents, a plugin, another lead": (["claude", *["codex"] * 10], (7,), "hive"),
+    "40 agents, mixed, 3 leads": (["claude", "codex"] * 20, (3, 21, 39), "hive"),
+}
+
+
 GRID: dict[str, Any] = {
     "profiles": {
         "sonnet": {"source": "lead", "model": "sonnet"},
@@ -276,11 +303,12 @@ async def _launch(
     session: Recorder,
     body: RunGroupSubmitRequest,
     context: team_submission.TeamLaunch | None = None,
+    raw: bytes | None = None,
 ) -> tuple[RunGroup, list[JobSubmission]]:
-    """Plan `TEAM`, admit it when given a *context*, write its jobs and freeze the
-    group, as a launch does."""
+    """Plan *raw*'s team, else `TEAM`, admit it when given a *context*, write its jobs
+    and freeze the group, as a launch does."""
     prepared = _prepared()
-    targets, teams = team_submission.plan_lineups(TEAM, body.run, {})
+    targets, teams = team_submission.plan_lineups(raw or TEAM, body.run, {})
     if context is not None:
         targets = await context.admit(body.run, targets)
     db = cast(AsyncSession, session)
@@ -327,6 +355,29 @@ async def grid(
     body = _body(GRID, n_attempts=3, max_concurrency=3, profile_credentials=KEYS)
     group, jobs = await _launch(session, body, _keyed(monkeypatch))
     return session, group, jobs
+
+
+@pytest.mark.parametrize("clis, leads, plugin", ROSTERS.values(), ids=ROSTERS)
+async def test_a_run_group_takes_a_team_of_any_size(
+    monkeypatch: pytest.MonkeyPatch,
+    listed: Any,
+    clis: list[str],
+    leads: tuple[int, ...],
+    plugin: str,
+) -> None:
+    """Every agent gets its seat and its own runtime, with no effort named."""
+    session = Recorder()
+    keys = {"claude": str(LEAD_KEY), "codex": str(WORKER_KEY)}
+    named = {f"bee-{n}": keys[cli] for n, cli in enumerate(clis)}
+    body = _body({"authored": True}, n_attempts=2, profile_credentials=named)
+    raw = roster(clis, leads, plugin)
+    _group, jobs = await _launch(session, body, _keyed(monkeypatch), raw)
+    assert len(jobs) == 2
+    for job in jobs:
+        seats = [s for s in session.of(JobTeamSeat) if s.job_id == job.job_id]
+        assert {(s.seat_name, s.cli, s.reasoning) for s in seats} == {
+            (f"bee-{n}", cli, None) for n, cli in enumerate(clis)
+        }
 
 
 def _plan(lineup: dict[str, Any], raw: bytes = TEAM, **run: Any) -> tuple[Any, ...]:
