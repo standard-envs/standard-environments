@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from ge_cli_core import harbor_telemetry_env
 from ge_core.bundle import bundle_path
 from ge_core.gcp_batch.manifest import (
     SOURCE_PATH_PLACEHOLDER,
@@ -255,6 +256,8 @@ async def _create(
                 "--tmpfs",
                 "/tmp:rw,nosuid,nodev",
                 "--log-driver=none",
+                # The image's `harbor run` inherits nothing from this machine.
+                *(f"--env={k}={v}" for k, v in harbor_telemetry_env().items()),
                 "--workdir",
                 str(job),
                 *(arg for mount in mounts for arg in ("--mount", mount)),

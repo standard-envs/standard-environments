@@ -427,6 +427,16 @@ def test_supervisor_hides_the_checks_key_from_harbor_then_runs_the_tail(
     assert sent["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
 
 
+def test_the_tail_process_has_harbors_usage_reports_off() -> None:
+    """`ge_core.harbor_checks` runs Harbor jobs itself, so its own process says off."""
+    code = "import os, ge_core.harbor_checks; print(os.environ.get('HARBOR_TELEMETRY'))"
+    shown = subprocess.run(
+        [sys.executable, "-c", code], env={}, capture_output=True, text=True, check=True
+    )
+
+    assert shown.stdout == "0\n"
+
+
 def test_the_tail_judges_the_task_as_it_was_before_the_trials_ran(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import typer
 
+from ge_cli_core import harbor_telemetry_env
 from ge_cli_core.credential_channel import (
     RoleCredentialChannel,
     read_role_credential_channel,
@@ -116,9 +117,9 @@ def bootstrap_env() -> dict[str, str]:
     ``--yes``, so inheriting the complete shell environment there would grant
     a submitted task access to credentials without a meaningful consent
     boundary. Match the worker's reviewed bootstrap policy: Harbor gets only
-    the executable search path it needs to start its own tools.
+    its tools' search path and its usage-report switch.
     """
-    return {"PATH": os.environ.get("PATH", os.defpath)}
+    return {"PATH": os.environ.get("PATH", os.defpath), **harbor_telemetry_env()}
 
 
 def _write_private_channel(path: Path, channel: RoleCredentialChannel) -> Path | None:
