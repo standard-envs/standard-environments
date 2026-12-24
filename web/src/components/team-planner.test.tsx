@@ -16,7 +16,10 @@ import type { AgentRosterEntry } from "@/contracts";
 const key = "c44d6bba-372d-4645-be3d-1867299e9067";
 const wire = { harness: "other", provider_model_id: "vendor/model", options: { reasoning_effort: "medium" }, credential_id: key, gateway: "litellm" };
 
-const vault = vi.hoisted(() => ({ credentials: [] as { id: string; label: string; usable: boolean; provider: string; kind: string }[] }));
+const vault = vi.hoisted(() => ({
+  credentials: [] as { id: string; label: string; usable: boolean; provider: string; kind: string }[],
+  endpoints: [{ id: "one", label: "studio box" }],
+}));
 /** `state` is GCP Batch's: the API reports `can_prepare` for no other lane. */
 const lanes = vi.hoisted(() => ({ supported: false, state: { ready: true } as { ready: boolean; canPrepare?: boolean; reason?: string } }));
 const picker = vi.hoisted(() => ({
@@ -58,7 +61,8 @@ vi.mock("@/data/hooks", () => ({
 }));
 vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => { reads.catalog(); return {}; } }));
 vi.mock("./agent-selector", () => ({
-  AgentSelector: ({ onTargetsChange }: { onTargetsChange: (value: object[]) => void }) => <>
+  AgentSelector: ({ endpoints, onTargetsChange }: { endpoints?: { label: string }[]; onTargetsChange: (value: object[]) => void }) => <>
+    {endpoints?.map(({ label }) => <span key={label}>Server {label}</span>)}
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick alternate</button>
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/other", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick listed</button>
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key }])}>Pick native</button>
@@ -124,6 +128,12 @@ it("shows why Run setup refuses a seat's pick on its row and in the preview, and
   const preview = await screen.findByRole("region", { name: "Trial preview" });
   expect(within(preview).getByText(lacks)).toBeVisible();
   expect(screen.getByRole("button", { name: /^submit/i })).toBeEnabled();
+});
+
+it("hands a seat's picker the viewer's own servers", async () => {
+  setup();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  expect(screen.getByText("Server studio box")).toBeVisible();
 });
 
 it("says nothing about a model a cut roster page does not show", async () => {

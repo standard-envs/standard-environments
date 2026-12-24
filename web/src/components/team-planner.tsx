@@ -366,7 +366,8 @@ function Editor({ user, members, value, change, refusals, keys }: {
             onClick={() => edit(active.name)}>Use task default</Button>
         </div>
         <div className="break-all font-mono text-xs text-muted">Task default · {description(active, undefined, pickedHarness ? undefined : keys?.[active.name])}</div>
-        <TeamSeatPicker key={active.name} user={user} credentials={credentials} vaultError={Boolean(vault.error)}
+        <TeamSeatPicker key={active.name} user={user} credentials={credentials}
+          endpoints={vault.resources.endpoints} vaultError={Boolean(vault.error)}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
           change={(pick) => edit(active.name, pick)} />
       </div>}
