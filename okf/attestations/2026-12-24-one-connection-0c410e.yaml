@@ -91,8 +91,8 @@
   details: "The API reads a stored model list on the connection its request holds, and a key's own list shares that session's lock; which row is read, who may read it and the pool are unchanged, so no text change here."
 - note: "okf/runbooks/main-vm.md"
   by: "claude/one-connection"
-  at: "2026-12-24T16:02:42.189679Z"
+  at: "2026-12-24T16:17:08.868290Z"
   kind: reread
   status: pass
-  method: "Read the 'The cause found on 2026-10-27' paragraph of Lock pile-ups after its last edit, against ge_api/db/session.py (_note_backend, _end_dropped_backends, _end_backend), asyncpg 0.31.0's connection.py (close, terminate, _abort) and protocol.pyx (close, abort), and a local Postgres run of 100 cancelled requests with a working and a failing cancel. The rest of the note was not re-read."
-  details: "The pool's listener drops our end of a dropped connection before it ends the backend."
+  method: "Read the 'The cause found on 2026-10-27' paragraph of Lock pile-ups after its last edit, against ge_api/db/session.py (_note_backend, _end_dropped_backends, _end_backend), asyncpg 0.31.0's connection.py (close, terminate, _abort) and protocol.pyx (close, abort), and local Postgres runs of 100 cancelled requests with a working and a failing cancel. The rest of the note was not re-read."
+  details: "The pool's listener drops our end of a dropped connection before it ends the backend; where the hang was found and where not."
