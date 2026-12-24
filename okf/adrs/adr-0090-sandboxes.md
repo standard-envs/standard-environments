@@ -129,6 +129,14 @@ opening the connection. The service checks the person's current access both when
 issues the ticket and when the gateway redeems it. A certificate alone cannot open a new
 connection through the gateway.
 
+On the person's computer, `se sandbox ssh-connect` keeps one background `ssh-agent` per
+sandbox host name, loads each ephemeral key for four minutes (`-t 240`), and stops the
+agent once its sandbox is no longer listed. When the socket path in the configuration
+folder exceeds the OS Unix socket limit, the socket lives in a per-user `se-ssh-*` folder
+under `XDG_RUNTIME_DIR` or `/tmp`. An agent whose process number was never recorded may
+stay running without keys rather than being searched for by process list. If two logins
+share one `ssh` folder at the same moment, one setup may fail and the next try succeeds.
+
 ### Sidebar
 
 A server may add sections below the four Evaluations sections in

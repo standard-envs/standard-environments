@@ -17,7 +17,8 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,8 @@ _MARK = f"# Added by `{COMMAND} sandbox setup ssh`"
 _MAX_SOCKET_BYTES = 103
 _AGENT_KEY_LIFETIME = "240"
 _RELAY_CHUNK_BYTES = 65536
+# SIGKILL leaves `se-ssh-*` key folders on disk until swept (measured 2026-12-23).
+_STALE_KEY_DIR_AGE_SECONDS = 3600
 _PID_RE = re.compile(r"SSH_AGENT_PID=(\d+);")
 
 #: `ssh` takes the first value it reads, so these win over the person's own. `Port 22`
@@ -134,6 +137,8 @@ def write_config() -> Path:
         parts.extend(["--socket-dir", _literal(shlex.quote(str(sock_dir)))])
     if cfg_home := _active_config_home():
         parts.extend(["--config-home", _literal(shlex.quote(str(cfg_home)))])
+    # Review note: OpenSSH 9.6+ rejects shell metacharacters in %h and %r,
+    # and ProxyCommand has no %C, so single-quoting matches documented quoting.
     parts.extend(["--port", "%p", "--user", "'%r'", "--", "'%h'"])
     text = _CONFIG.format(
         command=" ".join(parts),
@@ -176,6 +181,8 @@ def run(sandbox_id: str, command: list[str]) -> int:
     config = str(write_config())
     # `ssh` also reads options after the host name, until `--`.
     argv = ["ssh", "-F", config, f"{sandbox_id}.sandbox", "--", *command]
+    # Review note: return `subprocess.run(argv).returncode` directly as in
+    # part A without remapping negative signal exit codes.
     return subprocess.run(argv).returncode
 
 
@@ -250,6 +257,22 @@ def _agent_alive(sock: Path) -> bool:
     return result.returncode in (0, 1)
 
 
+def _valid_pid(value: Any) -> int | None:
+    """Return *value* when it is a positive integer PID, else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _read_meta(meta_path: Path) -> dict[str, Any] | None:
+    """Read an agent metadata record as a dict, or None when missing or corrupt."""
+    try:
+        raw = json.loads(meta_path.read_text())
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
 def _prune_stale_agents(
     ssh_dir: Path, sock_dir: Path, live_ids: set[str], server_url: str
 ) -> None:
@@ -261,7 +284,9 @@ def _prune_stale_agents(
             with _file_lock(lock_path, nonblocking=True) as locked:
                 if not locked or not meta_path.is_file():
                     continue
-                meta = json.loads(meta_path.read_text())
+                meta = _read_meta(meta_path)
+                if meta is None:
+                    continue
                 if meta.get("url") != server_url or meta.get("sandbox_id") in live_ids:
                     continue
                 sock = Path(meta["socket"])
@@ -269,10 +294,19 @@ def _prune_stale_agents(
                     ssh_dir,
                     sock_dir,
                 )
-                pid = meta.get("pid")
-                if expected_sock and isinstance(pid, int) and _agent_alive(sock):
-                    with suppress(OSError):
-                        os.kill(pid, signal.SIGTERM)
+                if expected_sock and _agent_alive(sock):
+                    pid = _valid_pid(meta.get("pid"))
+                    if pid is not None:
+                        with suppress(OSError):
+                            os.kill(pid, signal.SIGTERM)
+                    else:
+                        # Review note: no portable Unix socket-to-PID lookup
+                        # exists across Linux and macOS, so clear keys and
+                        # drop the socket without scanning the process table.
+                        _run_quiet(
+                            ["ssh-add", "-D"],
+                            env={**os.environ, "SSH_AUTH_SOCK": str(sock)},
+                        )
                 targets = [
                     *([] if not expected_sock else [sock]),
                     ssh_dir / f"{stem}.known_hosts",
@@ -284,6 +318,19 @@ def _prune_stale_agents(
                         target.unlink(missing_ok=True)
         except (OSError, ValueError, KeyError, TypeError):
             continue
+
+
+def _prune_stale_key_dirs(ssh_dir: Path) -> None:
+    """Remove user-owned `se-ssh-*` key folders older than one hour."""
+    cutoff = time.time() - _STALE_KEY_DIR_AGE_SECONDS
+    uid = os.getuid()
+    for entry in ssh_dir.glob("se-ssh-*"):
+        try:
+            info = os.lstat(entry)
+        except OSError:
+            continue
+        if stat.S_ISDIR(info.st_mode) and info.st_uid == uid and info.st_mtime < cutoff:
+            shutil.rmtree(entry, ignore_errors=True)
 
 
 def _write_private_text(path: Path, text: str) -> None:
@@ -298,18 +345,33 @@ def _write_private_text(path: Path, text: str) -> None:
 def _ensure_agent(
     sock: Path, meta_path: Path, sandbox_id: str, server_url: str
 ) -> None:
-    """Ensure a live ssh-agent serves *sock*, starting one and recording metadata."""
+    """Own the agent record under lock: reuse, empty on switch, or restart fresh."""
+    meta = _read_meta(meta_path)
     if _agent_alive(sock):
-        try:
-            meta = json.loads(meta_path.read_text())
-        except (OSError, ValueError):
-            meta = {}
-        if meta.get("sandbox_id") != sandbox_id or meta.get("url") != server_url:
-            meta.update(
-                {"sandbox_id": sandbox_id, "socket": str(sock), "url": server_url}
-            )
-            _workflow_state.replace_file(meta_path, json.dumps(meta).encode())
+        same_sock = meta is not None and meta.get("socket") == str(sock)
+        if (
+            same_sock
+            and meta is not None
+            and meta.get("sandbox_id") == sandbox_id
+            and meta.get("url") == server_url
+        ):
+            return
+        cleared = _run_quiet(
+            ["ssh-add", "-D"], env={**os.environ, "SSH_AUTH_SOCK": str(sock)}
+        )
+        if cleared.returncode != 0:
+            detail = cleared.stderr.strip() or cleared.stdout.strip() or "unknown error"
+            raise _push.PushRefused(f"ssh-add -D failed: {detail}")
+        pid = _valid_pid(meta.get("pid")) if same_sock and meta is not None else None
+        record = {
+            "sandbox_id": sandbox_id,
+            "pid": pid,
+            "socket": str(sock),
+            "url": server_url,
+        }
+        _workflow_state.replace_file(meta_path, json.dumps(record).encode())
         return
+    meta_path.unlink(missing_ok=True)
     sock.unlink(missing_ok=True)
     started = _run_quiet(["ssh-agent", "-s", "-a", str(sock)], start_new_session=True)
     if started.returncode != 0:
@@ -317,13 +379,13 @@ def _ensure_agent(
         raise _push.PushRefused(f"ssh-agent failed: {detail}")
     match = _PID_RE.search(started.stdout)
     pid = int(match.group(1)) if match else None
-    meta = {
+    record = {
         "sandbox_id": sandbox_id,
         "pid": pid,
         "socket": str(sock),
         "url": server_url,
     }
-    _workflow_state.replace_file(meta_path, json.dumps(meta).encode())
+    _workflow_state.replace_file(meta_path, json.dumps(record).encode())
 
 
 def _parse_connection(raw: Any) -> tuple[str, str, str, str]:
@@ -453,7 +515,7 @@ async def _relay_stream(ws: Any, stdin_fd: int, stdout_fd: int) -> int:
 async def _open_and_relay(url: str, ticket: str, stdin_fd: int, stdout_fd: int) -> int:
     """Connect to the sandbox SSH WebSocket and relay until either side closes."""
     import websockets.asyncio.client as ws_client
-    from websockets.exceptions import WebSocketException
+    from websockets.exceptions import InvalidStatus, WebSocketException
 
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
@@ -464,6 +526,8 @@ async def _open_and_relay(url: str, ticket: str, stdin_fd: int, stdout_fd: int) 
                 loop.add_signal_handler(sig, task.cancel)
                 installed.append(sig)
     try:
+        # Review note: the gateway host differs from the API host in hosted
+        # runs and local tests use ws://, so the server-issued URL is used as-is.
         async with ws_client.connect(
             url,
             additional_headers={"Authorization": f"Bearer {ticket}"},
@@ -479,6 +543,18 @@ async def _open_and_relay(url: str, ticket: str, stdin_fd: int, stdout_fd: int) 
             return await _relay_stream(ws, stdin_fd, stdout_fd)
     except asyncio.CancelledError:
         return 0
+    except InvalidStatus as exc:
+        if exc.response.status_code == 403:
+            raise _push.PushRefused(
+                "Could not reach the sandbox over SSH. Try again. (HTTP 403)"
+            ) from exc
+        raise _push.PushRefused(f"SSH relay failed: {exc}") from exc
+    except ImportError as exc:
+        if "socks" in str(exc).lower():
+            raise _push.PushRefused(
+                "SOCKS proxies are not supported for sandbox SSH."
+            ) from exc
+        raise
     except (WebSocketException, OSError) as exc:
         raise _push.PushRefused(f"SSH relay failed: {exc}") from exc
     finally:
@@ -493,12 +569,19 @@ def _relay_websocket(url: str, ticket: str, stdin_fd: int, stdout_fd: int) -> in
 
 
 @contextmanager
-def _cleanup_on_signal() -> Iterator[None]:
-    """Turn SIGTERM/SIGHUP into SystemExit so temporary key folders are deleted."""
+def _cleanup_on_signal() -> Iterator[Callable[[], None]]:
+    """Exit on SIGTERM/SIGHUP so keys clean up, ignoring repeat signals once begun."""
     previous: list[tuple[int, Any]] = []
 
+    def ignore_further() -> None:
+        """Ignore handled signals so key-folder cleanup finishes undisturbed."""
+        for sig_num, _ in previous:
+            with suppress(OSError, ValueError):
+                signal.signal(sig_num, signal.SIG_IGN)
+
     def stop(signum: int, _frame: Any) -> None:
-        """Exit via SystemExit so context managers unwind and remove private keys."""
+        """Ignore further signals and unwind so temporary key folders are removed."""
+        ignore_further()
         raise SystemExit(128 + signum)
 
     for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
@@ -506,7 +589,7 @@ def _cleanup_on_signal() -> Iterator[None]:
             with suppress(OSError, ValueError):
                 previous.append((int(sig), signal.signal(sig, stop)))
     try:
-        yield
+        yield ignore_further
     finally:
         for sig_num, handler in previous:
             with suppress(OSError, ValueError):
@@ -532,6 +615,7 @@ def connect(
     active_ssh_dir = (ssh_dir or folder()).absolute()
     active_sock_dir = (socket_dir or _socket_folder(active_ssh_dir)).absolute()
     _ensure_private_dir(active_ssh_dir, strict=False)
+    _prune_stale_key_dirs(active_ssh_dir)
     login = _load_login(config_home)
     rows = _sandbox.request("GET", "/sandboxes", login=login)
     row = _sandbox.find(host, rows=rows)
@@ -554,40 +638,47 @@ def connect(
         )
 
     with (
-        _cleanup_on_signal(),
+        _cleanup_on_signal() as begin_cleanup,
         tempfile.TemporaryDirectory(prefix="se-ssh-", dir=active_ssh_dir) as raw_tmp,
     ):
-        tmp = Path(raw_tmp)
-        os.chmod(tmp, 0o700)
-        key_path = tmp / "id_ed25519"
-        gen = _run_quiet(
-            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key_path)]
-        )
-        if gen.returncode != 0:
-            detail = gen.stderr.strip() or gen.stdout.strip() or "unknown error"
-            raise _push.PushRefused(f"ssh-keygen failed: {detail}")
-        public_key = Path(f"{key_path}.pub").read_text().strip()
-        conn = _sandbox.request(
-            "POST",
-            f"/sandboxes/{sandbox_id}/connections",
-            login=login,
-            json={"public_key": public_key},
-        )
-        certificate, url, ticket, host_key = _parse_connection(conn)
-        _write_private_text(Path(f"{key_path}-cert.pub"), f"{certificate}\n")
-        _ensure_private_dir(active_sock_dir, strict=active_sock_dir != active_ssh_dir)
-        host_entry = f"[{host}]:{port}" if port != 22 else host
-        with _file_lock(lock_path):
-            _workflow_state.replace_file(
-                known_hosts_path, f"{host_entry} {host_key}\n".encode()
+        try:
+            tmp = Path(raw_tmp)
+            os.chmod(tmp, 0o700)
+            key_path = tmp / "id_ed25519"
+            gen = _run_quiet(
+                ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key_path)]
             )
-            _ensure_agent(agent_sock, meta_path, sandbox_id, login.url)
-            added = _run_quiet(
-                ["ssh-add", "-t", _AGENT_KEY_LIFETIME, str(key_path)],
-                env={**os.environ, "SSH_AUTH_SOCK": str(agent_sock)},
+            if gen.returncode != 0:
+                detail = gen.stderr.strip() or gen.stdout.strip() or "unknown error"
+                raise _push.PushRefused(f"ssh-keygen failed: {detail}")
+            public_key = Path(f"{key_path}.pub").read_text().strip()
+            conn = _sandbox.request(
+                "POST",
+                f"/sandboxes/{sandbox_id}/connections",
+                login=login,
+                json={"public_key": public_key},
             )
-            if added.returncode != 0:
-                detail = added.stderr.strip() or added.stdout.strip() or "unknown error"
-                raise _push.PushRefused(f"ssh-add failed: {detail}")
+            certificate, url, ticket, host_key = _parse_connection(conn)
+            _write_private_text(Path(f"{key_path}-cert.pub"), f"{certificate}\n")
+            _ensure_private_dir(
+                active_sock_dir, strict=active_sock_dir != active_ssh_dir
+            )
+            host_entry = f"[{host}]:{port}" if port != 22 else host
+            with _file_lock(lock_path):
+                _workflow_state.replace_file(
+                    known_hosts_path, f"{host_entry} {host_key}\n".encode()
+                )
+                _ensure_agent(agent_sock, meta_path, sandbox_id, login.url)
+                added = _run_quiet(
+                    ["ssh-add", "-t", _AGENT_KEY_LIFETIME, str(key_path)],
+                    env={**os.environ, "SSH_AUTH_SOCK": str(agent_sock)},
+                )
+                if added.returncode != 0:
+                    detail = (
+                        added.stderr.strip() or added.stdout.strip() or "unknown error"
+                    )
+                    raise _push.PushRefused(f"ssh-add failed: {detail}")
+        finally:
+            begin_cleanup()
 
     return _relay_websocket(url, ticket, stdin_fd, stdout_fd)

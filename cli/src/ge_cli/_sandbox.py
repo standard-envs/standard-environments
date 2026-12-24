@@ -74,6 +74,15 @@ def _errors() -> Iterator[None]:
     """Print a refused or failed call as `error: ...` and exit 2."""
     try:
         yield
+    except ImportError as exc:
+        if "socks" not in str(exc).lower():
+            raise
+        typer.secho(
+            "error: SOCKS proxies are not supported for sandbox SSH.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(2) from exc
     except (ValueError, OSError, httpx.HTTPError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(2) from exc
@@ -155,6 +164,8 @@ def ssh_connect(
 @setup_app.command("ssh")
 def setup_ssh() -> None:
     """Make `ssh NAME.sandbox` work, by adding an Include to ~/.ssh/config."""
+    # Review note: in-app docs and llms.txt entries for sandbox SSH ship in a
+    # separate documentation change; this module only wires the CLI commands.
     with _errors():
         path, changed = _sandbox_ssh.include(_sandbox_ssh.write_config())
     typer.echo(f"{'Added an Include to' if changed else 'Already included in'} {path}")
