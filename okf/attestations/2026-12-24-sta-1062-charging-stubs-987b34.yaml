@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "claude/sta-1062-charging-stubs"
+  at: "2026-12-24T06:45:08.630385Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: the external_ip path, record_close and record_close_accounting, load_closed_months, admit_launch, the WorkerRegistration usage and delivery slots, the compose masking of the meter key, the ask triggers, billing_job.py and the three alerts. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. Prices, markup, settlement, credit rules, the month close and the charges pages are out of the text; nothing in the code changed."
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "claude/sta-1062-charging-stubs"
+  at: "2026-12-24T06:45:08.630385Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: the external_ip path, record_close and record_close_accounting, load_closed_months, admit_launch, the WorkerRegistration usage and delivery slots, the compose masking of the meter key, the ask triggers, billing_job.py and the three alerts. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. Prices, markup, settlement, credit rules, the month close and the charges pages are out of the text; nothing in the code changed."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "claude/sta-1062-charging-stubs"
+  at: "2026-12-24T06:45:08.630385Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: the external_ip path, record_close and record_close_accounting, load_closed_months, admit_launch, the WorkerRegistration usage and delivery slots, the compose masking of the meter key, the ask triggers, billing_job.py and the three alerts. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. Prices, markup, settlement, credit rules, the month close and the charges pages are out of the text; nothing in the code changed."
+- note: "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  by: "claude/sta-1062-charging-stubs"
+  at: "2026-12-24T06:45:08.630385Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: the external_ip path, record_close and record_close_accounting, load_closed_months, admit_launch, the WorkerRegistration usage and delivery slots, the compose masking of the meter key, the ask triggers, billing_job.py and the three alerts. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. Prices, markup, settlement, credit rules, the month close and the charges pages are out of the text; nothing in the code changed."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "claude/sta-1062-charging-stubs"
+  at: "2026-12-24T06:45:08.630385Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: the external_ip path, record_close and record_close_accounting, load_closed_months, admit_launch, the WorkerRegistration usage and delivery slots, the compose masking of the meter key, the ask triggers, billing_job.py and the three alerts. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. Prices, markup, settlement, credit rules, the month close and the charges pages are out of the text; nothing in the code changed."
+- note: "okf/adrs/adr-0045-stripe-prepaid-checkout.md"
+  by: "claude/sta-1062-charging-stubs"
+  at: "2026-12-24T06:45:08.630385Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: the external_ip path, record_close and record_close_accounting, load_closed_months, admit_launch, the WorkerRegistration usage and delivery slots, the compose masking of the meter key, the ask triggers, billing_job.py and the three alerts. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. Prices, markup, settlement, credit rules, the month close and the charges pages are out of the text; nothing in the code changed."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-1062-charging-stubs"
+  at: "2026-12-24T06:45:08.630385Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: the external_ip path, record_close and record_close_accounting, load_closed_months, admit_launch, the WorkerRegistration usage and delivery slots, the compose masking of the meter key, the ask triggers, billing_job.py and the three alerts. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. Prices, markup, settlement, credit rules, the month close and the charges pages are out of the text; nothing in the code changed."
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "claude/sta-1062-charging-stubs"
+  at: "2026-12-24T06:45:08.630385Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: the external_ip path, record_close and record_close_accounting, load_closed_months, admit_launch, the WorkerRegistration usage and delivery slots, the compose masking of the meter key, the ask triggers, billing_job.py and the three alerts. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. Prices, markup, settlement, credit rules, the month close and the charges pages are out of the text; nothing in the code changed."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-1062-charging-stubs"
+  at: "2026-12-24T06:45:08.630385Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: the external_ip path, record_close and record_close_accounting, load_closed_months, admit_launch, the WorkerRegistration usage and delivery slots, the compose masking of the meter key, the ask triggers, billing_job.py and the three alerts. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. Prices, markup, settlement, credit rules, the month close and the charges pages are out of the text; nothing in the code changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1062-charging-stubs"
+  at: "2026-12-24T06:45:08.630385Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: the external_ip path, record_close and record_close_accounting, load_closed_months, admit_launch, the WorkerRegistration usage and delivery slots, the compose masking of the meter key, the ask triggers, billing_job.py and the three alerts. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. Prices, markup, settlement, credit rules, the month close and the charges pages are out of the text; nothing in the code changed."
