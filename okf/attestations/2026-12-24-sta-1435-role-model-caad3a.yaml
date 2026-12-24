@@ -1,0 +1,27 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/role-model"
+  at: "2026-12-24T08:23:33.896372Z"
+  kind: reread
+  status: pass
+  method: "Read decision 10 against refinement_roles.admit_roles and role_refusals, plugin_runs.admit_role and internal_refinement._REFUSAL_STATUS, and ran admit_roles on a scratch database for the names and the unread lists. The other decisions were not re-read."
+  details: "A role's model may have either name, and an unread list answers ask again."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/role-model"
+  at: "2026-12-24T08:23:35.369254Z"
+  kind: reread
+  status: pass
+  method: "Read the by_id paragraph against jobs.validate_models_for_selected_credential and plugin_runs.admit_role. The rest was not re-read."
+  details: "A refinement job's role is the second caller that sends by_id."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/role-model"
+  at: "2026-12-24T08:23:36.809426Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key retry sentence against jobs.admit_own_key_price and the classes it raises. The rest was not re-read."
+  details: "Names the class a key its provider rejects is refused with."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/role-model"
+  at: "2026-12-24T08:24:52.301439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for admit_role, by_id, picked_model, cli_model, ADR-0092 and 'Harbor name': no hits. A plugin run's admission is unchanged: only a refinement job's role sends by_id. The note was not re-read."
