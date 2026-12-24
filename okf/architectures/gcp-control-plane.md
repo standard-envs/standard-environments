@@ -389,8 +389,8 @@ wakes the queued analysis whose stored `execution` ends in the notice's `/jobs/<
 job id alone, since Batch's `JobName` names the project by number and the stored run names it by ID
 (until 2026-12-13 it compared whole names and woke no run). It has the same per-deployment
 subscriptions and grants as the other two; `plugin_batch.tf` also gives `ge-dev-plugin-run`
-`batch.agentReporter`, `logging.logWriter` and `artifactregistry.reader`, plus the same reader role on
-the `ge` repository alone, which replaces the project-wide one in a later release (2026-12-22), so it can be a Batch VM's
+`batch.agentReporter` and `logging.logWriter` on the project and `artifactregistry.reader` on
+the `ge` repository alone (STA-1424), so it can be a Batch VM's
 account, and lets the worker act as it (`iam.serviceAccountUser`). `ge-batch-events` (`infra/gcpbatch/batch_events.tf`) receives each Batch
 job's `JOB_STATE_CHANGED` notification; the Batch service agent holds the publisher grant.
 `ge-run-events` (`infra/control-plane/dev/plugin_run.tf`) receives, through the

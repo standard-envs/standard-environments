@@ -45,3 +45,31 @@ run "the_team_operator_image_has_its_own_repository_and_two_grants" {
     error_message = "The output is the operator repository's path, which the private build takes as --registry."
   }
 }
+
+# ADR-0036 rollout step 4: a hosted team job runs as its canary's account, whose VM pulls the operator image.
+run "each_canary_reads_the_team_operator_image" {
+  command = plan
+
+  variables {
+    job_identity_canaries = ["11111111-1111-4111-8111-111111111111"]
+  }
+
+  override_resource {
+    target          = google_service_account.canary_runner["11111111-1111-4111-8111-111111111111"]
+    override_during = plan
+    values = {
+      email = "first-runner@test-project.iam.gserviceaccount.com"
+      name  = "projects/test-project/serviceAccounts/first-runner@test-project.iam.gserviceaccount.com"
+    }
+  }
+
+  assert {
+    condition = [
+      for grant in google_artifact_registry_repository_iam_member.canary_team_operator_pull :
+      [grant.member, grant.location, grant.repository, grant.role]
+      ] == [[
+        "serviceAccount:first-runner@test-project.iam.gserviceaccount.com", "us-east1", "ge-team-operator", "roles/artifactregistry.reader",
+    ]]
+    error_message = "A canary's VM pulls the operator image itself, so its account reads that repository."
+  }
+}

@@ -108,4 +108,11 @@ run "the_jobs_account_reads_the_repository_that_holds_its_image" {
     )
     error_message = "On a Batch VM the plugin-run account pulls the release image itself, from the ge repository."
   }
+
+  assert {
+    condition = toset([for grant in google_project_iam_member.plugin_run_batch_vm : grant.role]) == toset([
+      "roles/batch.agentReporter", "roles/logging.logWriter",
+    ])
+    error_message = "The plugin-run account reads images in the ge repository only, never across the project."
+  }
 }

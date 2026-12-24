@@ -46,6 +46,19 @@ run "the_runner_and_worker_read_each_repository_a_trial_pulls_from" {
     error_message = "The worker resolves the runner image and sizes every image a job stages, mirrored ones included."
   }
 
+  # Exact sets: a role that reads every repository, under any name, fails here until it is listed.
+  assert {
+    condition = (
+      toset([for grant in google_project_iam_member.runner_roles : grant.role]) == toset([
+        "roles/batch.agentReporter", "roles/logging.logWriter", "roles/serviceusage.serviceUsageConsumer",
+      ])
+      && toset([for grant in google_project_iam_member.worker_roles : grant.role]) == toset([
+        "roles/batch.jobsEditor", "roles/logging.viewer", "roles/secretmanager.viewer", "roles/serviceusage.serviceUsageConsumer",
+      ])
+    )
+    error_message = "The runner and the worker read images by repository, never across the project."
+  }
+
   assert {
     condition     = length(google_artifact_registry_repository_iam_member.canary_runner_reads_images) == 0
     error_message = "With no canary there is no canary account to grant."

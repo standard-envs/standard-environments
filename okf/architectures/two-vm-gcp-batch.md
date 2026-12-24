@@ -1543,9 +1543,10 @@ digest cannot appear in the manifest's image map as a pin on either side.
 
 The operator image has an Artifact Registry repository of its own,
 `ge-team-operator` (`infra/gcpbatch/team_operator.tf`). On it, the trial VM's
-account (`ge-batch-runner`) is a reader and the member in
-`TF_VAR_operator_impersonator_member` is a writer. Project-wide Artifact Registry
-roles apply to it too, so these two grants do not limit who reads or pushes. The
+account (`ge-batch-runner`, or the job's canary account) is a reader and the member in
+`TF_VAR_operator_impersonator_member` is a writer. A project-wide role that covers
+images, such as `roles/editor`, applies to it too, so these grants alone do not limit
+who reads or pushes. The
 private build takes `infra/gcpbatch`'s `team_operator_registry` output as `--registry`.
 
 The VM stages the egress sidecar and pulls the operator separately.

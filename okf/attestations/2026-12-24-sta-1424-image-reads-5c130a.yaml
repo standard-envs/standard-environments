@@ -1,0 +1,60 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1424-image-reads"
+  at: "2026-12-24T05:50:22.746748Z"
+  kind: reread
+  status: pass
+  method: "Read only the plugin_batch.tf sentence against infra/control-plane/dev/plugin_batch.tf after the edit. The rest of the note was not re-read."
+  details: "The plugin-run account reads images in the ge repository only; its project-wide reader role is gone."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1424-image-reads"
+  at: "2026-12-24T05:50:24.349347Z"
+  kind: reread
+  status: pass
+  method: "Read only the ge-team-operator paragraph against infra/gcpbatch/team_operator.tf after the edit. The rest of the note was not re-read."
+  details: "A canary's account is a reader of the operator repository too."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "claude/sta-1424-image-reads"
+  at: "2026-12-24T05:50:25.825338Z"
+  kind: reread
+  status: pass
+  method: "Read rollout steps 1 to 4 and the first paragraph of the Phase 2 question against infra/gcpbatch/job_identities.tf, main.tf and team_operator.tf after the edit. The rest of the note was not re-read."
+  details: "A job account reads images by repository only, ge-team-operator included for a hosted team job."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1424-image-reads"
+  at: "2026-12-24T05:50:27.340236Z"
+  kind: reread
+  status: pass
+  method: "Read only the TM-27 list of deployed grants. The canary, image-read, default compute and ge-skill2env lines were read against the live project's IAM on 2026-12-24, read-only; the bucket and secret lines were not checked again. The rest of the note was not re-read."
+  details: "Corrects the line that said no canary exists, and says who can still read every image."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1424-image-reads"
+  at: "2026-12-24T05:50:28.903721Z"
+  kind: reread
+  status: pass
+  method: "Read only the registry-write bullet against the live project's IAM on 2026-12-24: every project role in use was checked for artifactregistry.repositories.uploadArtifacts. The rest of the note was not re-read."
+  details: "Names the legacy Cloud Build account and Google's service agents as registry writers."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/sta-1424-image-reads"
+  at: "2026-12-24T05:50:30.488248Z"
+  kind: reread
+  status: pass
+  method: "Read Prerequisites and Steps 1 to 4 against trial_image_repositories in infra/gcpbatch/main.tf and the README's source mirror section. The note keeps every benchmark image in the ge repository and bakes as ge-batch-runner, which holds a reader grant there. The rest of the note was not re-read."
+  details: "No text change: the images it names stay readable without the project-wide role."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/sta-1424-image-reads"
+  at: "2026-12-24T05:50:32.098466Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for infra/gcpbatch/README.md or gcp-control-plane.md. Searched each note for artifactregistry, artifact registry, image repositor, reader role, reader access, project role, project-wide, the runner, worker and plugin-run accounts, canary, service account and pull: no hit says which account may read which repository. The notes were not read against the code."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1424-image-reads"
+  at: "2026-12-24T05:50:32.098466Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for infra/gcpbatch/README.md or gcp-control-plane.md. Searched each note for artifactregistry, artifact registry, image repositor, reader role, reader access, project role, project-wide, the runner, worker and plugin-run accounts, canary, service account and pull: no hit says which account may read which repository. The notes were not read against the code."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1424-image-reads"
+  at: "2026-12-24T05:50:32.098466Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for infra/gcpbatch/README.md or gcp-control-plane.md. Searched each note for artifactregistry, artifact registry, image repositor, reader role, reader access, project role, project-wide, the runner, worker and plugin-run accounts, canary, service account and pull: no hit says which account may read which repository. The notes were not read against the code."

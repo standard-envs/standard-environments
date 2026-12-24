@@ -133,7 +133,9 @@ commands:
   `gcloud artifacts repositories get-iam-policy ge --location us-east1 --project general-envs-poc-20260824`.
 - Registry write comes only through the project's `roles/owner` (the project owner's user account)
   and `roles/editor` (the Compute Engine default service account):
-  `gcloud projects get-iam-policy general-envs-poc-20260824`.
+  `gcloud projects get-iam-policy general-envs-poc-20260824`. Read again on 2026-12-24, it also comes
+  through Google's own service agents and `roles/cloudbuild.builds.builder` (the legacy Cloud Build
+  account), and that last role can write the release bucket too.
 - Owners and editors write the release bucket through its legacy bindings:
   `gcloud storage buckets get-iam-policy gs://general-envs-poc-20260824-main-vm-release`.
 - Build images runs on `beast` as the project owner's user account: `gcloud auth list` there.

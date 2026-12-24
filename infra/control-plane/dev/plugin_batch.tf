@@ -35,13 +35,12 @@ resource "google_pubsub_subscription_iam_member" "worker_consumes_plugin_batch_e
   member       = local.batch_worker
 }
 
-# On a Batch VM the plugin-run account is the VM's: it reports to Batch, writes logs and
-# pulls the release image, as the trial runner's account does (infra/gcpbatch).
+# On a Batch VM the plugin-run account is the VM's: it reports to Batch and writes logs,
+# as the trial runner's account does (infra/gcpbatch).
 resource "google_project_iam_member" "plugin_run_batch_vm" {
   for_each = toset([
     "roles/batch.agentReporter",
     "roles/logging.logWriter",
-    "roles/artifactregistry.reader",
   ])
   project = var.project_id
   role    = each.value
@@ -54,8 +53,6 @@ locals {
 }
 
 # The VM pulls the release's plugin-run image from this repository.
-# Review note: this does not narrow the account yet. Its project-wide reader (plugin_run_batch_vm)
-# stays until STA-1424 removes it in a later release, since an IAM change takes minutes to spread.
 resource "google_artifact_registry_repository_iam_member" "plugin_run_reads_images" {
   location   = var.region
   repository = local.image_repository

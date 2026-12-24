@@ -132,7 +132,6 @@ locals {
   runner_project_roles = toset([
     "roles/batch.agentReporter",
     "roles/logging.logWriter",
-    "roles/artifactregistry.reader",
     # The storage client bills API calls to the project as quota project.
     "roles/serviceusage.serviceUsageConsumer",
   ])
@@ -159,8 +158,6 @@ resource "google_project_iam_member" "worker_roles" {
     "roles/secretmanager.viewer",
     "roles/logging.viewer",
     "roles/serviceusage.serviceUsageConsumer",
-    # Resolves the runner image tag to its digest at launch (166).
-    "roles/artifactregistry.reader",
   ])
   project = var.project_id
   role    = each.value
@@ -174,7 +171,8 @@ variable "runner_image_repositories" {
   default     = []
 }
 
-# This project's repositories that hold a trial's images.
+# This project's repositories that hold a trial's images. No account here reads the whole
+# project's images (STA-1424), so an image in a repository left out fails to pull.
 locals {
   trial_image_repositories = setunion(var.runner_image_repositories, [
     google_artifact_registry_repository.ge.repository_id,
@@ -182,8 +180,6 @@ locals {
   ])
 }
 
-# Review note: this does not narrow the runner yet. Its project-wide reader (runner_project_roles)
-# stays until STA-1424 removes it in a later release, since an IAM change takes minutes to spread.
 resource "google_artifact_registry_repository_iam_member" "runner_reads_images" {
   for_each   = local.trial_image_repositories
   location   = var.region
@@ -194,8 +190,6 @@ resource "google_artifact_registry_repository_iam_member" "runner_reads_images" 
 
 # The worker resolves the runner image and sizes each image a job stages. A size it
 # cannot read refuses a hosted team; any other job only warns and may get too small a disk.
-# Review note: this does not narrow the worker yet. Its project-wide reader (worker_roles) stays
-# until STA-1424 removes it in a later release, since an IAM change takes minutes to spread.
 resource "google_artifact_registry_repository_iam_member" "worker_reads_images" {
   for_each   = local.trial_image_repositories
   location   = var.region

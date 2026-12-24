@@ -516,11 +516,11 @@ so the bucket policy cannot isolate them from one another.
 
 A read-only audit of deployed IAM on 2026-12-15 found:
 
-- No canary has been provisioned: there is no `ge-bj-*` account, no managed
-  folder in the Batch bucket and no `geBatchJobObjects` role. The shared runner
+- One canary has existed since later that day, the one ADR-0036 rollout
+  step 1 records: its `ge-bj-*` account, its managed folder in the Batch bucket and
+  the `geBatchJobObjects` role (read back on 2026-12-24). The shared runner
   still holds `objectAdmin` on `jobs/`, so any of its VMs can rewrite any job's
-  run files. ADR-0036 rollout step 1 records the step-2 canary reserved later
-  that day.
+  run files.
 - The shared runner also holds unconditional `objectViewer` on the Batch
   bucket, and the worker binds each in-flight job's secret to it. A service
   that controls its VM (a task's `privileged_environment`, or a privileged
@@ -541,6 +541,12 @@ A read-only audit of deployed IAM on 2026-12-15 found:
   or the worker's `secretmanager.admin` under `ge-skill2env-secrets-only`.
   `google_*_iam_member` resources own only their own member, so Deploy's
   drift check cannot see these.
+- Terraform gives the runner, the worker, each canary and the plugin-run
+  account image reads by repository only (STA-1424). On 2026-12-24,
+  besides the owner and Google's own service agents, these could still read
+  every image through grants Terraform does not hold: the two
+  `ge-skill2env-*` accounts, the default compute account, and Google's legacy
+  Cloud Build account through `roles/cloudbuild.builds.builder`.
 
 Each removal deletes IAM and waits for the principal's yes.
 
