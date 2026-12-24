@@ -21,7 +21,9 @@ from ge_cli_core.credential_channel import (
     agent_model_key,
 )
 
-PROCESS_GROUP_GRACE_SECONDS = 60.0  # PROVISIONAL, not yet measured
+# Longest clean-up measured, beast 2026-12-24: 32.5 s for 2 jobs at once at load 21;
+# an 11-agent team was gone in 19.8 s. 60 s leaves margin.
+PROCESS_GROUP_GRACE_SECONDS = 60.0
 _PROCESS_WAIT_POLL_SECONDS = 0.1
 # `se` imports this module, and Windows has no SIGHUP.
 _FORWARDED_SIGNALS = tuple(
