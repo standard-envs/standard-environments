@@ -539,15 +539,16 @@ either spelling. It refuses links below that root. When an enabled hook using a 
 finds no saved login it records an error asking the user to run `se auth`.
 `status` displays that saved error separately from the current login address.
 
-The session also reports a 401 or 403 answer to a batch or an end (STA-1275).
-`Destination.post` writes the status to `workflows/notices/<digest of CLI and session>.pending`
-unless that session's `.shown` file already holds it, and a 200 removes both files. The file
-is named for the lead's CLI session, so that session reports a sub-agent's refused batch; a
-Grok sub-agent is a session of its own. Each hook of a CLI with a row in `_entry.NOTICE_ROWS` lists the folder, and
-reads the event for this only when some `.pending` file is there. At that session's own prompt or turn
-end (Pi: turn end) it renames the file to `.shown` and, if the status differs from the one
-shown before, prints `{"systemMessage": ...}` with fixed words: no key, address or server text.
-Antigravity has no row, and `se workflow push` writes no marker.
+The session also reports a 401 or 403 answer to a batch or an end (STA-1275). `Destination.post`
+writes the status to `workflows/notices/<digest of CLI and session>.pending` unless that session's
+`.shown` file already holds it, and a 200 removes both files. The file is named for the session the
+sender posts under, which for a Claude Code or Codex sub-agent is the lead's; a Grok hook names its
+own session, and the adapter links it to no lead. Each hook of a CLI with a row in
+`_entry.NOTICE_ROWS` lists the folder, and reads the event for this only when some `.pending` file
+is there. At that session's own prompt or turn end (Pi: turn end) it renames the file to `.shown`
+and, if the status differs from the one shown before, prints `{"systemMessage": ...}` with fixed
+words: no key, address or server text. Antigravity has no row, and `se workflow push` writes no
+marker.
 
 The uploader masks known credential shapes and uses the same login key,
 provider environment values, other environment secrets and nested tokens as

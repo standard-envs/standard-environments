@@ -56,11 +56,13 @@ class Sender:
     def __init__(self) -> None:
         """Start with nothing launched."""
         self.piped: list[Any] = []
+        self.args: list[str] = []
         self.data = b""
         self.stdin = self
 
     def __call__(self, args: list[str], **options: Any) -> Sender:
         """Note whether the hook pipes the event or leaves it to the sender."""
+        self.args = args
         self.piped.append(options["stdin"])
         return self
 
@@ -221,6 +223,16 @@ def test_each_cli_shows_at_its_own_events(
     pending.parent.mkdir(parents=True)
     pending.write_text("403")
     assert hook(event, cli)[0] == _notice(403)
+
+
+def test_reading_for_a_notice_captures_no_position(hook: Any, tmp_path: Path) -> None:
+    """Only a --capture-pos hook measures the log, notice waiting or not."""
+    pending = Path(f"{_entry.notice_marker('grok', 's')}.pending")
+    pending.parent.mkdir(parents=True)
+    pending.write_text("403")
+    event = {"hookEventName": "stop", "sessionId": "s", "cwd": str(tmp_path)}
+    printed, sender = hook(event, "grok")
+    assert printed == _notice(403) and "--pos" not in sender.args
 
 
 def test_antigravity_has_no_notice(hook: Any) -> None:
