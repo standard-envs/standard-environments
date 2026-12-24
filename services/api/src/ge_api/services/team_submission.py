@@ -772,6 +772,9 @@ def _self_hosted_record(intent: PlatformGatewayIntent) -> dict[str, Any]:
     if intent.deployment_alias is None:
         return {}
     settings = configuration_settings(intent.model_load_settings)
+    # Review finding (cap what a large team copies of this) declined: true, but no
+    # incident asks for a cap (Code rule 12). A seat's binding is 490 bytes with four
+    # extra arguments and 33 kB at `MAX_COPIED_SETTINGS_BYTES`, stored once per job.
     return {
         "self_hosted": {
             "entry": intent.deployment_alias,
