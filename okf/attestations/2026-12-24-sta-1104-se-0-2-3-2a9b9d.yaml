@@ -1,0 +1,63 @@
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-1104-se-0-2-3"
+  at: "2026-12-24T09:07:43.876575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.2 to 0.2.3. Not re-read. Searched the eight notes for standardenvs, 0.2.2 and 0.2.3: one line matches, dependabot-2026-12-22.md line 162 (what the published 0.4.7 and 0.4.8 manifests differ in, which names standardenvs-core 0.2.0: history, not the source version). Lines 158-164 of that note were read; no other lines."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/sta-1104-se-0-2-3"
+  at: "2026-12-24T09:07:43.876575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.2 to 0.2.3. Not re-read. Searched the eight notes for standardenvs, 0.2.2 and 0.2.3: one line matches, dependabot-2026-12-22.md line 162 (what the published 0.4.7 and 0.4.8 manifests differ in, which names standardenvs-core 0.2.0: history, not the source version). Lines 158-164 of that note were read; no other lines."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-1104-se-0-2-3"
+  at: "2026-12-24T09:07:43.876575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.2 to 0.2.3. Not re-read. Searched the eight notes for standardenvs, 0.2.2 and 0.2.3: one line matches, dependabot-2026-12-22.md line 162 (what the published 0.4.7 and 0.4.8 manifests differ in, which names standardenvs-core 0.2.0: history, not the source version). Lines 158-164 of that note were read; no other lines."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sta-1104-se-0-2-3"
+  at: "2026-12-24T09:07:43.876575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.2 to 0.2.3. Not re-read. Searched the eight notes for standardenvs, 0.2.2 and 0.2.3: one line matches, dependabot-2026-12-22.md line 162 (what the published 0.4.7 and 0.4.8 manifests differ in, which names standardenvs-core 0.2.0: history, not the source version). Lines 158-164 of that note were read; no other lines."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/sta-1104-se-0-2-3"
+  at: "2026-12-24T09:07:43.876575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.2 to 0.2.3. Not re-read. Searched the eight notes for standardenvs, 0.2.2 and 0.2.3: one line matches, dependabot-2026-12-22.md line 162 (what the published 0.4.7 and 0.4.8 manifests differ in, which names standardenvs-core 0.2.0: history, not the source version). Lines 158-164 of that note were read; no other lines."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/sta-1104-se-0-2-3"
+  at: "2026-12-24T09:07:43.876575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.2 to 0.2.3. Not re-read. Searched the eight notes for standardenvs, 0.2.2 and 0.2.3: one line matches, dependabot-2026-12-22.md line 162 (what the published 0.4.7 and 0.4.8 manifests differ in, which names standardenvs-core 0.2.0: history, not the source version). Lines 158-164 of that note were read; no other lines."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/sta-1104-se-0-2-3"
+  at: "2026-12-24T09:07:43.876575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.2 to 0.2.3. Not re-read. Searched the eight notes for standardenvs, 0.2.2 and 0.2.3: one line matches, dependabot-2026-12-22.md line 162 (what the published 0.4.7 and 0.4.8 manifests differ in, which names standardenvs-core 0.2.0: history, not the source version). Lines 158-164 of that note were read; no other lines."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-1104-se-0-2-3"
+  at: "2026-12-24T09:07:43.876575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because uv.lock moved: the standardenvs and standardenvs-core version lines went from 0.2.2 to 0.2.3. Not re-read. Searched the eight notes for standardenvs, 0.2.2 and 0.2.3: one line matches, dependabot-2026-12-22.md line 162 (what the published 0.4.7 and 0.4.8 manifests differ in, which names standardenvs-core 0.2.0: history, not the source version). Lines 158-164 of that note were read; no other lines."
+  details: "No content change; the stamp records that the impact check named the notes."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1104-se-0-2-3"
+  at: "2026-12-24T09:25:42.703157Z"
+  kind: reread
+  status: pass
+  method: "Read lines 96-106 at the head rebased on eb9dda970: cli/pyproject.toml lines 3, 23 and 25, packages/ge-cli-core/pyproject.toml line 3, cli/src/ge_cli/__init__.py line 3 and uv.lock lines 4973 and 5000 read 0.2.3 (pin 0.2.3); websockets==15.0.1 is pinned at line 23 and imported in cli/src/ge_cli/_sandbox_ssh.py; README.md line 26, landing/src/pages/docs/cli.astro lines 20 and 22 and docs_seed/cli.json lines 10 and 12 name 0.2.1. The dates and smoke-check results in the 2026-12-22, 0.2.1 and 0.2.2 sentences are history and were not re-checked. Lines 1-95 and 107 onward were not checked against code."
+  details: "Added one dated sentence: both distributions 0.2.3 in source, the CLI pins standardenvs-core==0.2.3, and this change leaves the install commands on 0.2.1."
