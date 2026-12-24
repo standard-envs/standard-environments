@@ -992,6 +992,40 @@ def test_tasks_guide_says_the_hourly_key_limit():
     )
 
 
+def test_tasks_guide_describes_workflow_owner_actions_and_share_api():
+    """The guide names the owner actions, delete wording and share API answers."""
+    text = _inline(_block("tasks", "tasks-agent-traces-p")["content"])
+    for words in (
+        "Actions menu",
+        "Rename…",
+        "Share…",
+        "Delete…",
+        "Workflow name",
+        "Share workflow",
+        "Account email",
+        "The person can read its groups, lanes and runs, and its repository, "
+        "settings and refinement results if it has them. They cannot change anything.",
+        "your own email and an admin's or dev's email are refused",
+        "Stored files are removed later by cleanup.",
+        "keys stay active until they expire or you revoke them",
+        "Shared workflows show no Actions menu",
+    ):
+        assert words in text, words
+    api = _inline(_block("tasks", "tasks-agent-traces-folders-p")["content"])
+    for words in (
+        "Actions menu on a workflow you own",
+        "these requests do the same",
+        "GET /trace-folders/{id}/shares",
+        "exact email",
+        "read access to the workflow's groups, lanes and runs, and to its repository, "
+        "settings and refinement results if it has them, never the right to change "
+        "anything",
+        "The workflow owner already has access.",
+        "Stored files are removed later in a background cleanup",
+    ):
+        assert words in api, words
+
+
 def test_plugins_guide_names_the_open_code_review_traces_artifact():
     """Its name, days and name words match the workflow and keep_traces.py."""
     import yaml

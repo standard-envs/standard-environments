@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -411,6 +412,212 @@ async def test_share_and_unshare_target_the_exact_folder_and_user() -> None:
     assert f"trace_folder_shares.user_id = '{SHAREE.user_id}'" in revoke
 
 
+def _sharee() -> SimpleNamespace:
+    """A sharee account row with the public fields the share list returns."""
+    return SimpleNamespace(
+        user_id=SHAREE.user_id,
+        email="sharee@example.com",
+        display_name="Sharee",
+    )
+
+
+async def test_list_trace_folder_shares_returns_owner_only_sharees() -> None:
+    """A folder's owner reads its sharees; the lookup does not lock the folder."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = FOLDER_ID
+    session.scalars.return_value = [_sharee()]
+    app = FastAPI()
+    app.include_router(traces.router)
+    app.dependency_overrides[deps.get_current_user] = lambda: OWNER
+    app.dependency_overrides[deps.get_session] = lambda: session
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get(f"/trace-folders/{FOLDER_ID}/shares")
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "user_id": SHAREE.user_id,
+            "email": "sharee@example.com",
+            "display_name": "Sharee",
+        }
+    ]
+    owner_lookup = _sql(session.scalar.await_args.args[0])
+    assert f"trace_folders.folder_id = '{FOLDER_ID}'" in owner_lookup
+    assert f"trace_folders.owner_id = '{OWNER.user_id}'" in owner_lookup
+    assert "FOR UPDATE" not in owner_lookup
+    assert "trace_folder_shares" not in owner_lookup
+    share_query = _sql(session.scalars.await_args.args[0])
+    assert f"trace_folder_shares.folder_id = '{FOLDER_ID}'" in share_query
+    assert "ORDER BY users.email, users.user_id" in share_query
+
+
+@pytest.mark.parametrize(
+    "principal",
+    [
+        SHAREE,
+        Principal(user_id="operator", role=Role.ADMIN),
+        Principal(user_id="stranger", role=Role.CONTRIBUTOR),
+    ],
+)
+async def test_list_trace_folder_shares_refuses_non_owners(
+    principal: Principal,
+) -> None:
+    """A sharee, operator or stranger gets the same 404 as the other owner routes."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = None
+
+    with pytest.raises(HTTPException) as refused:
+        await traces.list_trace_folder_shares(principal, session, FOLDER_ID)
+
+    assert refused.value.status_code == 404
+    assert refused.value.detail == "Trace not found"
+    session.scalars.assert_not_awaited()
+
+
+@pytest.mark.parametrize("email", ["sharee@example.com", " Sharee@Example.com "])
+async def test_share_folder_by_email_resolves_recipient_and_grants(
+    email: str,
+) -> None:
+    """A trimmed exact email is resolved through the benchmark sharing lookup."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [_folder(), Role.CONTRIBUTOR]
+    session.scalars.return_value = [_sharee()]
+    app = FastAPI()
+    app.include_router(traces.router)
+    app.dependency_overrides[deps.get_current_user] = lambda: OWNER
+    app.dependency_overrides[deps.get_session] = lambda: session
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            f"/trace-folders/{FOLDER_ID}/shares", json={"email": email}
+        )
+
+    assert response.status_code == 204
+    lookup = _sql(session.scalars.await_args.args[0])
+    assert f"lower(users.email) = '{email.strip().lower()}'" in lookup
+    assert "users.is_active IS true" in lookup
+    (grant,) = [
+        sql
+        for sql in _writes(session)
+        if sql.startswith("INSERT INTO trace_folder_shares")
+    ]
+    assert f"VALUES ('{FOLDER_ID}', '{SHAREE.user_id}')" in grant
+
+
+@pytest.mark.parametrize(
+    "accounts",
+    [
+        [],
+        [
+            SimpleNamespace(
+                user_id="one", email="reader@example.com", display_name=None
+            ),
+            SimpleNamespace(
+                user_id="two", email="reader@example.com", display_name=None
+            ),
+        ],
+    ],
+)
+async def test_share_folder_by_email_refuses_unresolved_email(
+    accounts: list[SimpleNamespace],
+) -> None:
+    """An unknown or duplicate email answers like benchmark sharing's 422."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _folder()
+    session.scalars.return_value = accounts
+
+    with pytest.raises(HTTPException) as refused:
+        await traces.share_trace_folder(
+            OWNER,
+            session,
+            FOLDER_ID,
+            traces.TraceFolderShareWrite(email="reader@example.com"),
+        )
+
+    assert refused.value.status_code == 422
+    assert refused.value.detail == (
+        "Use the exact email of one active GE account. The recipient must sign in "
+        "first; duplicate emails need an administrator to resolve them."
+    )
+    assert not [
+        sql
+        for sql in _writes(session)
+        if sql.startswith("INSERT INTO trace_folder_shares")
+    ]
+
+
+async def test_share_folder_by_email_refuses_the_owners_own_address() -> None:
+    """Sharing by the owner's own email answers the benchmark's owner 422."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _folder()
+    session.scalars.return_value = [
+        SimpleNamespace(
+            user_id=OWNER.user_id, email="owner@example.com", display_name="Owner"
+        )
+    ]
+
+    with pytest.raises(HTTPException) as refused:
+        await traces.share_trace_folder(
+            OWNER,
+            session,
+            FOLDER_ID,
+            traces.TraceFolderShareWrite(email="owner@example.com"),
+        )
+
+    assert refused.value.status_code == 422
+    assert refused.value.detail == "The workflow owner already has access."
+    assert not [
+        sql
+        for sql in _writes(session)
+        if sql.startswith("INSERT INTO trace_folder_shares")
+    ]
+
+
+@pytest.mark.parametrize("role", [Role.ADMIN, Role.DEV])
+async def test_share_folder_by_email_refuses_operators_with_trace_conflict(
+    role: Role,
+) -> None:
+    """An operator email still gets the trace route's owner/operator refusal."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [_folder(), role]
+    session.scalars.return_value = [
+        SimpleNamespace(
+            user_id="operator", email="operator@example.com", display_name=None
+        )
+    ]
+
+    with pytest.raises(HTTPException) as refused:
+        await traces.share_trace_folder(
+            OWNER,
+            session,
+            FOLDER_ID,
+            traces.TraceFolderShareWrite(email="operator@example.com"),
+        )
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail == (
+        "workflows cannot be shared with their owner or operators"
+    )
+
+
+@pytest.mark.parametrize(
+    "body", [{}, {"user_id": SHAREE.user_id, "email": "sharee@example.com"}]
+)
+def test_trace_folder_share_write_requires_one_recipient(
+    body: dict[str, str],
+) -> None:
+    """The request names exactly one account, by user_id or exact email."""
+    with pytest.raises(ValidationError) as refused:
+        traces.TraceFolderShareWrite.model_validate(body)
+
+    assert "provide exactly one of user_id or email" in str(refused.value)
+
+
 @pytest.mark.parametrize("recipient_role", [Role.CONTRIBUTOR, Role.LAB, None])
 async def test_share_known_reader_and_unknown_recipient_have_empty_204(
     recipient_role: Role | None,
@@ -479,7 +686,7 @@ async def test_share_refuses_owner_and_operators_with_a_stable_conflict(
 
     assert refused.value.status_code == 409
     assert refused.value.detail == (
-        "trace folders cannot be shared with their owner or operators"
+        "workflows cannot be shared with their owner or operators"
     )
     lookup = _sql(session.scalar.await_args_list[0].args[0])
     assert f"trace_folders.owner_id = '{OWNER.user_id}'" in lookup

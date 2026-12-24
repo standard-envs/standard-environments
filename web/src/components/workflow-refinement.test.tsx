@@ -6,7 +6,7 @@ import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import * as identityStore from "@/lib/identity-store";
-import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { AgentTraces } from "./agent-traces";
 import { hideable } from "./workflow-lane-controls";
@@ -200,6 +200,32 @@ it("never calls the service where refinement is not set up", async () => {
 
   await laneSection("mac");
   expect(made.calls).toEqual([]);
+});
+
+it("leaves out a workflow's refinement and stops hearing its changes while a delete runs, and brings both back on a refusal", async () => {
+  folders();
+  answering({ workflows: [workflow({ lanes_on: 1, runs: 3 })] });
+  let refuse: (cause: Error) => void = () => undefined;
+  vi.spyOn(tracesApi, "deleteTraceFolder").mockReturnValue(new Promise((_resolve, reject) => { refuse = reject; }));
+
+  renderSection();
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  expect(await within(row).findByText("1 lane on · 3 runs")).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${FIRST}`));
+  act(markReady);
+
+  await userEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  await userEvent.click(within(row).getByRole("button", { name: "Delete" }));
+
+  expect(await within(row).findByText("Deleting…")).toBeInTheDocument();
+  expect(within(row).queryByText("1 lane on · 3 runs")).not.toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).not.toContain(`refinement:${FIRST}`));
+
+  await act(async () => refuse(new Error("Refused.")));
+
+  expect(await within(row).findByText("1 lane on · 3 runs")).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${FIRST}`));
 });
 
 it("gives someone the workflow is shared with the same words and no control", async () => {

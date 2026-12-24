@@ -23,6 +23,7 @@ from ge_api.services.human_review_access import lock_benchmark_reviews
 from ge_api.services.identity import can_sign_in
 from ge_api.services.organization_access import own_organizations
 from ge_api.services.prompt_discovery import lock_source
+from ge_api.services.share_accounts import ShareAccountInvalid, resolve_share_account
 from ge_core.ports.identity import Principal
 
 
@@ -130,29 +131,21 @@ async def grant_benchmark(
 ) -> None:
     """Resolve one active account, then upsert its grant without changing GE roles."""
     benchmark = await require_grant_change(session, principal, benchmark_id)
-    users = list(
-        await session.scalars(
-            sa.select(User)
-            .where(
-                sa.func.lower(User.email) == email.strip().lower(),
-                can_sign_in(),
-            )
-            .limit(2)
+    try:
+        recipient = await resolve_share_account(
+            session,
+            email,
+            owner_id=benchmark.owner_id,
+            owner_label="benchmark",
         )
-    )
-    if len(users) != 1:
-        raise CustomBenchmarkInvalid(
-            "Use the exact email of one active GE account. The recipient must sign in "
-            "first; duplicate emails need an administrator to resolve them."
-        )
-    if users[0].user_id == benchmark.owner_id:
-        raise CustomBenchmarkInvalid("The benchmark owner already has access.")
+    except ShareAccountInvalid as exc:
+        raise CustomBenchmarkInvalid(str(exc)) from exc
     await require_approved_members(session, benchmark_id)
     change = (
         insert(CustomBenchmarkShare)
         .values(
             benchmark_id=benchmark_id,
-            user_id=users[0].user_id,
+            user_id=recipient.user_id,
             can_edit=can_edit,
             granted_by=principal.user_id,
         )
