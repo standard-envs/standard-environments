@@ -379,9 +379,6 @@ class Session:
                 self.save(pending={**request, "count": count // 2})
                 continue
             batch, step, stored = self._receipt(response, body)
-            if status == 200:
-                row.update(last_sent_at=datetime.now(UTC).isoformat(), last_error=None)
-                row["run_id"] = response.json().get("run_id")
             if stored and request["reopen"]:
                 row["reopen"] = False
             row.update(last_batch=batch, last_step_id=step, pending=None)
@@ -409,7 +406,7 @@ class Session:
     def _receipt(
         self, response: httpx.Response, body: dict[str, Any]
     ) -> tuple[int, int, bool]:
-        """Read the authoritative position, including gap and lost-reply recovery."""
+        """Read the authoritative position (gap or lost reply) and note a 200."""
         status = response.status_code
         row = self.row
         if status == 413 and len(body["steps"]) == 1:
@@ -441,6 +438,9 @@ class Session:
         except (KeyError, TypeError, ValueError) as exc:
             raise UploadFailed("invalid batch receipt") from exc
 
+        if status == 200:
+            row.update(last_sent_at=datetime.now(UTC).isoformat(), last_error=None)
+            row["run_id"] = receipt.get("run_id")
         return batch, step, stored
 
     def _advance(self, piece: SessionPiece) -> None:

@@ -53,7 +53,7 @@ def _page(run: str) -> str:
 @pytest.fixture
 def server(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Answer the check with `status`, and each batch with its run's own ID."""
-    seen = SimpleNamespace(status=200, requests=[])
+    seen = SimpleNamespace(status=200, requests=[], lost=False, held=None)
 
     def handle(request: httpx.Request) -> httpx.Response:
         """Acknowledge what the CLI sent."""
@@ -62,13 +62,17 @@ def server(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
             body = {"workflow_id": WORKFLOW, "name": "Nightly"}
             return httpx.Response(seen.status, json=body)
         sent = json.loads(request.content)
+        if seen.lost:
+            raise httpx.ReadError("reply lost")
+        step = sent["steps"][-1]["step_id"] if sent["steps"] else 0
+        batch, step = seen.held or (sent.get("batch", 0), step)
         return httpx.Response(
             200,
             json={
                 "run_id": _run_id(sent["run"]),
-                "stored": True,
-                "last_batch": sent.get("batch", 0),
-                "last_step_id": sent["steps"][-1]["step_id"] if sent["steps"] else 0,
+                "stored": not seen.held,
+                "last_batch": batch,
+                "last_step_id": step,
             },
         )
 
@@ -101,12 +105,14 @@ def _status(*extra: str, cli: str | None = "claude-code"):
     return CliRunner().invoke(app, ["workflow", "status", *chosen, *extra])
 
 
-def _send(settings: Path, session: str) -> None:
+def _send(settings: Path, session: str) -> dict[str, str]:
     """Send one turn of a Claude *session* through the real hook path."""
     path = settings.parent / "projects" / "-project" / f"{session}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(_message("hello", settings.stat().st_ctime + 1))
-    upload(dict(session_id=session, hook_event_name="Stop", transcript_path=str(path)))
+    event = dict(session_id=session, hook_event_name="Stop", transcript_path=str(path))
+    upload(event)
+    return event
 
 
 def test_status_check_reports_a_refused_key(
@@ -361,3 +367,27 @@ def test_run_page_of_a_shared_codex_session(
     monkeypatch.delenv("CODEX_THREAD_ID")
     result = _status(cli="codex")
     assert "Run page: none yet\n" in result.output, result.output
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_status_links_a_run_whose_only_reply_was_to_a_recovery(
+    settings: Path,
+    server: SimpleNamespace,
+    claude: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    named: bool,
+) -> None:
+    """A history reset asks after a lost batch, and no later batch may follow."""
+    if named:
+        monkeypatch.setenv("SE_WORKFLOW_RUN", "lost")
+    server.lost = True
+    event = _send(settings, "lost")
+    server.lost, server.held = False, (1, 1)
+    settings.chmod(0o600)  # any edit of the file resets the history, as `status` asks
+    upload(event)
+    asked = json.loads(server.requests[-1].content)
+    assert (asked["batch"], asked["steps"]) == (1, [])
+    output = _status().output
+    assert _page("lost") in output
+    assert "Last batch: 1 at " in output
+    assert "Last error: none" in output
