@@ -1,7 +1,5 @@
 """Sandbox MCP connection commands."""
 
-# In-app CLI guide is out of scope here (STA-1211); the PR body names the reason.
-
 from __future__ import annotations
 
 import json
@@ -55,7 +53,9 @@ mcp_app: typer.Typer = typer.Typer(
     help="Manage sandbox MCP connections.", no_args_is_help=True
 )
 auth_app = typer.Typer(
-    cls=_ServerFirst, help="Authorize MCP servers.", no_args_is_help=True
+    cls=_ServerFirst,
+    help="Authorize MCP servers; `auth start SERVER` handles reserved names.",
+    no_args_is_help=True,
 )
 mcp_app.add_typer(auth_app, name="auth")
 
@@ -146,19 +146,19 @@ def _ls_sandbox(
         ]
         typer.echo(json.dumps(out, indent=2))
         return
-    if not entries:
-        typer.echo("No MCP servers.")
-        return
     if quiet:
         for server, _ in entries:
             typer.echo(_sandbox._cell(server))
         return
-    table: list[tuple[str, ...]] = [
-        (_cells(row)[0], _cells(row)[2])
-        if row
-        else (_sandbox._cell(server), "Not connected")
-        for server, row in entries
-    ]
+    if not entries:
+        typer.echo("No MCP servers.")
+        return
+    table: list[tuple[str, ...]] = []
+    for server, row in entries:
+        cells = _cells(row) if row else None
+        table.append(
+            (cells[0], cells[2]) if cells else (_sandbox._cell(server), "Not connected")
+        )
     _sandbox._print_table(("SERVER", "STATE"), table)
 
 
@@ -188,11 +188,11 @@ def mcp_ls(
     ordered = sorted(
         rows, key=lambda row: (row["server"], row["organization_id"] or "")
     )
-    if not ordered:
-        typer.echo("No connections.")
-    elif quiet:
+    if quiet:
         for name in dict.fromkeys(_sandbox._cell(row["server"]) for row in ordered):
             typer.echo(name)
+    elif not ordered:
+        typer.echo("No connections.")
     else:
         _sandbox._print_table(
             ("SERVER", "OWNER", "STATE", "ACCOUNT", "APPROVED_BY", "TOOLS"),
@@ -243,6 +243,8 @@ def auth_start(server: _Server, org: _Org = None, as_json: _Json = False) -> Non
                         login=login,
                         client=http,
                     )
+            except _sandbox.CreditRefused:
+                raise
             except _sandbox.Refused as exc:
                 if 400 <= exc.status < 500:
                     suffix = "" if exc.status == 404 else " to use the same connection"
@@ -250,8 +252,12 @@ def auth_start(server: _Server, org: _Org = None, as_json: _Json = False) -> Non
                         f"{_sandbox._cell(str(exc))}; run `{again}` again{suffix}"
                     ) from None
                 raise
-            url = answer["url"]
-            if not url.startswith("https://") or _BAD_URL.search(url):
+            url = answer.get("url") if isinstance(answer, dict) else None
+            if (
+                not isinstance(url, str)
+                or not url.startswith("https://")
+                or _BAD_URL.search(url)
+            ):
                 raise _push.PushRefused(
                     "the server returned an unusable sign-in address"
                 )

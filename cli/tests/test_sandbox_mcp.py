@@ -156,6 +156,8 @@ class _StandIn:
                 return httpx.Response(200, content=b"not json")
             if kind == "raw":
                 return httpx.Response(detail, content=b"<html>bad gateway</html>")
+            if kind == "empty":
+                return httpx.Response(200, json={})
             if kind == 204:
                 return httpx.Response(204)
             return httpx.Response(kind, json={"detail": detail})
@@ -302,6 +304,8 @@ def test_mcp_ls_sandbox_joins_started_servers_and_marks_not_connected(
     server.sandboxes.append(empty)
     res = CliRunner().invoke(app, ["sandbox", "mcp", "ls", SECOND])
     assert res.exit_code == 0 and res.stdout == "No MCP servers.\n"
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "ls", SECOND, "-q"])
+    assert res.exit_code == 0 and res.stdout == ""
     res = CliRunner().invoke(app, ["sandbox", "mcp", "ls", "missing"])
     assert res.exit_code == 2 and "no sandbox named missing" in res.stderr
     before = list(server.seen)
@@ -551,12 +555,37 @@ def test_mcp_auth_refuses_a_non_https_or_control_sign_in_address(
 ) -> None:
     """An unusable sign-in address is refused without echoing it."""
     server = _StandIn().install(monkeypatch)
-    for bad in ("http://auth.example/linear?state=secret-state", f"{URL}\n"):
+    for bad in ("http://auth.example/linear?state=secret-state", f"{URL}\n", None):
         server.browser_url = bad
         res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear"])
         assert res.exit_code == 2
         assert "unusable sign-in address" in res.stderr
-        assert "secret-state" not in res.stderr and bad.strip() not in res.stderr
+        assert "secret-state" not in res.stderr
+        assert bad is None or bad.strip() not in res.stderr
+    row = _connection(connection_id=FIRST)
+    server = _StandIn([row]).install(monkeypatch)
+    server.faults[("POST", f"/sandbox-connections/{FIRST}/sign-in")] = (
+        "empty",
+        None,
+    )
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear"])
+    assert res.exit_code == 2
+    assert "unusable sign-in address" in res.stderr and "Traceback" not in res.stderr
+
+
+def test_mcp_auth_sign_in_402_keeps_credit_exit(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 402 from sign-in reaches `_errors` as CreditRefused and exits 3."""
+    row = _connection(connection_id=FIRST)
+    server = _StandIn([row]).install(monkeypatch)
+    server.faults[("POST", f"/sandbox-connections/{FIRST}/sign-in")] = (
+        402,
+        "no credit",
+    )
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear"])
+    assert res.exit_code == 3
+    assert "no credit" in res.stderr
 
 
 def test_mcp_auth_status_reads_only_the_list_and_prints_states(
