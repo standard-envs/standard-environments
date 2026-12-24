@@ -361,7 +361,7 @@ function belowLegend(labels: string[]): Option[] {
 /** One segment of a stacked bar: a stored metric's mean, or values a caller supplies. */
 export interface Part { key: string; label: string; color: string; get?: (id: string) => number | null }
 /** Parts of a whole per run group; `share` draws each part as its share of the row's total, which prints at the bar's end. `after` is a span that follows the whole, outside it: named at the bar's end and in its tooltip, never in the shares. */
-export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: string; unit: string; infoKey?: string; share?: boolean; after?: Part }): Built {
+export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: string; unit: string; infoKey?: string; share?: boolean; after?: Part; xName?: string }): Built {
   /** A part's value for run group *id*: its own getter's, else the stored metric's mean, since medians do not add up. */
   const val = (p: Part, id: string) => (p.get ? p.get(id) : v.m.row(p.key, id)?.mean ?? null);
   /** Run group *id*'s total over the parts it has a value for. */
@@ -406,13 +406,13 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   const endLabel = (id: string) => fmt(o.unit, total(id)) + (later(id) ? `  then ${later(id)} grading` : "");
   // The margin holds the longest end label: a fixed 150 px cut "10.6 min  then 75 s grading" (2026-11-03).
   const right = o.share ? Math.max(0, ...ids.map((id) => endLabel(id).length)) * CHAR_PX + 16 : 30;
-  return { h: rowsHeight(ids.length) + 20, missing, thin, note: note || undefined, opt: { ...base(v),
-    grid: { left: 18, right, top: LEGEND_TOP, bottom: 28, containLabel: true },
+  return { h: rowsHeight(ids.length) + (o.xName ? 26 : 20), missing, thin, note: note || undefined, opt: { ...base(v),
+    grid: { left: 18, right, top: LEGEND_TOP, bottom: o.xName ? 34 : 28, containLabel: true },
     media: belowLegend(parts.map((p) => p.label)),
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
     // Quarter steps end on 100% or on 1; four automatic splits put 90% against it, or ticked 0.3, 0.6 and 0.9.
-    xAxis: o.share ? { ...valueAxis(v, "fraction", { min: 0, max: 1, fmt: pct }), interval: 0.25 }
-      : o.unit === "fraction" ? { ...valueAxis(v, o.unit, { min: 0, max: 1 }), interval: 0.25 } : valueAxis(v, o.unit, { min: 0, splitNumber: 4 }),
+    xAxis: { ...(o.share ? { ...valueAxis(v, "fraction", { min: 0, max: 1, fmt: pct }), interval: 0.25 }
+      : o.unit === "fraction" ? { ...valueAxis(v, o.unit, { min: 0, max: 1 }), interval: 0.25 } : valueAxis(v, o.unit, { min: 0, splitNumber: 4 })), name: o.xName },
     yAxis: configAxis(v, ids),
     tooltip: tooltip(v, { trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: alpha(v.T.muted, 0.08) } },
       formatter: (ps: Params[]) => {
@@ -551,12 +551,12 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
 
 /** Each lineup run group's stored share of tasks whose mean reward reaches line *tau*, as upright bars sized by *fit*. */
 export function coverBars(v: View, tau: string, fit: Fit): Built {
-  if (!v.lineup.length) return empty(v, "Add a run group to see its coverage");
+  if (!v.lineup.length) return empty(v, "Add a run group to see its share of tasks");
   const rows = v.lineup.flatMap((id) => {
     const x = v.m.d.stats.config[id]?.cover[tau];
     return bad(x) ? [] : [{ config: id, value: x }];
   });
-  return ranked(v, rows, "cover", { upright: fit, unit: "fraction", dir: "higher", label: `Share of tasks reaching ${Number(tau).toFixed(2)}` });
+  return ranked(v, rows, "cover", { upright: fit, unit: "fraction", dir: "higher", label: `Share of tasks at or above ${Number(tau).toFixed(2)}` });
 }
 
 /** Each lineup run group's stored pass@k, or pass^k with *hat*, at line *tau* and *k* attempts, as upright bars sized by
@@ -678,15 +678,23 @@ export function rankChart(v: View): Built {
 const NOT_SIGNIFICANT = "#b9c0c8";
 /** Whether a task's discrimination is significant for this many run groups; a board stored before the test has none. */
 const significant = (t: { discrimination_significant?: boolean }) => t.discrimination_significant !== false;
+/** A task's place in Task discrimination's opening order, higher first: significant and positive ones, then by value. */
+export const clarity = (t: { discrimination?: number | null; discrimination_significant?: boolean }) =>
+  t.discrimination! + (significant(t) && t.discrimination! > 0 ? 2 : 0);
+/** Why a task has no discrimination. */
+const undiscriminated = (v: View) => `saturated, scored alike by every ${setName(v.m, "compared run group", true)}, or ranked against other tasks that do not vary`;
+/** What a task chart says with no task to draw. */
+const noTask = (v: View) => empty(v, v.m.d.stats.tasks.some((t) => bad(t.discrimination)) ? `Every task is ${undiscriminated(v)}, so no task discriminates`
+  : `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
 
 /** How well each task agrees with the rest at ranking run groups. */
 export function taskQuality(v: View): Built {
-  const rows = v.m.d.stats.tasks.filter((t) => !bad(t.discrimination)).sort((a, b) => a.discrimination! - b.discrimination!);
+  const rows = v.m.d.stats.tasks.filter((t) => !bad(t.discrimination)).sort((a, b) => clarity(b) - clarity(a));
   // A task with no discrimination is named, not dropped: saturated, scored alike, or ranked against a flat rest.
   const noDiscrimination = v.m.d.stats.tasks.filter((t) => bad(t.discrimination)).map((t) => v.m.taskName(t.task));
   const groups = `${v.m.d.stats.omnibus?.configs ?? v.m.compared.length} ${setName(v.m, "run groups")}`;
-  if (!rows.length) return empty(v, noDiscrimination.length ? `Every task is saturated, scored alike by every ${setName(v.m, "compared run group", true)}, or ranked against other tasks that do not vary, so no task discriminates` : `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
-  return { h: rowsHeight(Math.min(rows.length, TASK_WINDOW)), listed: noDiscrimination.length ? { summary: `${noDiscrimination.length} task${noDiscrimination.length === 1 ? "" : "s"} with no discrimination: saturated, scored alike by every ${setName(v.m, "compared run group", true)}, or ranked against other tasks that do not vary`, items: noDiscrimination } : undefined, opt: { ...base(v),
+  if (!rows.length) return noTask(v);
+  return { h: rowsHeight(Math.min(rows.length, TASK_WINDOW)), listed: noDiscrimination.length ? { summary: `${noDiscrimination.length} task${noDiscrimination.length === 1 ? "" : "s"} with no discrimination: ${undiscriminated(v)}`, items: noDiscrimination } : undefined, opt: { ...base(v),
     // The right margin holds a bar's "-0.75  saturated" label, about 106 px, and the slider beside it.
     grid: { left: 18, right: rows.length > TASK_WINDOW ? 130 : 110, top: 8, bottom: 30, containLabel: true }, dataZoom: taskSlider(v, rows.length, "y"),
     xAxis: valueAxis(v, "plain", { min: -1, max: 1, fmt: (n) => n.toFixed(1), name: rows.some((r) => !significant(r)) ? `Item-rest correlation (grey: not significant for ${groups})` : "Item-rest correlation", nameGap: 26 }),
@@ -707,10 +715,18 @@ export function outliers(values: number[]): Set<number> {
   return new Set(values.filter((x) => x < q1 - reach || x > q3 + reach));
 }
 
+/** The tasks Difficulty against discrimination draws a dot for. */
+const dotted = (v: View) => v.m.d.stats.tasks.filter((t) => !bad(t.discrimination) && !bad(t.field_mean));
+/** How many tasks Difficulty against discrimination draws no dot for and why, for its (i); empty when it draws every one. */
+export function undrawnTasks(v: View): string {
+  const all = v.m.d.stats.tasks.length, out = all - dotted(v).length;
+  return out ? `${out} of ${all} tasks ${out === 1 ? "is" : "are"} not drawn, having no discrimination: ${undiscriminated(v)}.` : "";
+}
+
 /** Each task's field mean reward against its discrimination; only the outliers are named. */
 export function taskDifficulty(v: View): Built {
-  const rows = v.m.d.stats.tasks.filter((t) => !bad(t.discrimination) && !bad(t.field_mean));
-  if (!rows.length) return empty(v, `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
+  const rows = dotted(v);
+  if (!rows.length) return noTask(v);
   const named = outliers(rows.map((r) => r.discrimination!));
   return { h: 360, opt: { ...base(v),
     grid: { left: 20, right: 70, top: 30, bottom: 40, containLabel: true },
@@ -742,7 +758,7 @@ export function outcomes(v: View, scope: string): Built {
     return rows.length ? rows.reduce((s, o) => s + o.trials, 0) : null;
   };
   const used = classes.filter((c) => v.m.ids.some((id) => count(id, c.test) !== null));
-  return stacked(v, used.map((c) => ({ key: "trials", label: c.label, color: c.color, get: (id) => count(id, c.test) })), { scope, unit: "count", infoKey: "trial_outcomes" });
+  return stacked(v, used.map((c) => ({ key: "trials", label: c.label, color: c.color, get: (id) => count(id, c.test) })), { scope, unit: "count", infoKey: "trial_outcomes", xName: "Attempts" });
 }
 
 // Review finding (PR 1175, a grader name holding " vs " makes two pairs collide) does not apply:

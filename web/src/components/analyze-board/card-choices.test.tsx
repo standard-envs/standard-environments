@@ -86,13 +86,13 @@ function TasksBoard({ metric }: { metric: string }) {
   return <HeldChoices place={place}><ChoiceCard id="by-task"><TaskTable v={v} metric={metric} ids={v.m.order} /></ChoiceCard></HeldChoices>;
 }
 
-/** The stored fixture's three tasks named `twin` in three orgs, so each reads as its key, with the fixture's tools; `rows`
-    picks the stored task rows and `cells` reshapes the cells. */
+/** The stored fixture's three tasks named `twin` in three orgs, so each reads as its key, with the fixture's two tools and no
+    server, so Tools called opens on them; `rows` picks the stored task rows and `cells` reshapes the cells. */
 function twins(rows: (key: string) => boolean = () => true, cells: (c: Board["cells"][number]) => Board["cells"][number] = (c) => c) {
   const base = stored as unknown as Board, keys = ["alpha/twin", "beta/twin", "gamma/twin"], [a, b] = buildModel(base).order;
   const key = (task: string) => keys[base.tasks.findIndex((t) => t.task === task)];
   return { ...base, tasks: base.tasks.map((t) => ({ ...t, task: key(t.task), org: key(t.task).split("/")[0], name: "twin" })).filter((t) => rows(t.task)),
-    cells: base.cells.map((c) => cells({ ...c, task: key(c.task) })), tool_names: TOOLS(a, b) } as Board;
+    cells: base.cells.map((c) => cells({ ...c, task: key(c.task) })), tool_names: TOOLS(a, b).filter((r) => r.kind === "tool") } as Board;
 }
 
 /** Twin boards by what changed: as stored, `beta/twin`'s row gone with its cells kept, or every cell's mean moved. */
@@ -268,6 +268,7 @@ describe("card choices", () => {
 
   it("keeps Tools called's kind, never its searches, and clears a search only when a name of its own kind is gone", () => {
     const { rerender } = render(<ToolsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Tools" }));
     type("Search tools", "exec");
     for (const view of ["reversed", "serverCopied", "valueOnly", "taskRenamed", "serverRenamed"] as const) {
       rerender(<ToolsPage view={view} />);
@@ -291,7 +292,7 @@ describe("card choices", () => {
     expect(box("Search tools")).toBe("");
     rerender(<ToolsPage mounted={false} />);
     rerender(<ToolsPage scope="viewer-b" />);
-    expect(pressed("Tools")).toBe(true);
+    expect(pressed("MCP servers")).toBe(true);
   });
 
   it("shows the first order while a measure lacks the kept one, the kept one once it is back, and an order pressed meanwhile instead", () => {

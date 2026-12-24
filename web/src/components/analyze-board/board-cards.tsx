@@ -3,7 +3,7 @@ import type { BoardJudge } from "@/data/analyze-board";
 import type { DocsTargetKey } from "@/lib/docs-targets";
 import {
   frontierScatter, headToHead, isMedian, judgeCases, judgeDumbbell, metricRows, outcomes,
-  pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, stacked, taskDifficulty, taskQuality, tenthRow, thinRow, typicalLabel,
+  pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, stacked, taskDifficulty, taskQuality, undrawnTasks, tenthRow, thinRow, typicalLabel,
 } from "./board-charts";
 import { stackFills } from "./board-theme";
 import { printed, tellsApart, type Built, type Fit, type View } from "./chart-primitives";
@@ -202,7 +202,7 @@ export const CARDS: Card[] = [
       const p = v.m.d.stats.config[id].pass[c.tau];
       return { config: id, value: p?.pass1, low: p?.ci_low, high: p?.ci_high, extra: [["Interval", p?.ci_method ?? "–"]] as [string, string][] };
     }), "pass1", { ci: true, unit: "fraction" }) },
-  { sector: "outcome", id: "q-cover", scope: true, widens: true, info: "cover", title: "Coverage (Cover@τ)",
+  { sector: "outcome", id: "q-cover", scope: true, widens: true, info: "cover", title: "Share of tasks at or above τ",
     chart: (v, _c, _j, draw) => <CoverBars v={v} draw={draw} /> },
   { sector: "outcome", id: "q-irt", scope: true, info: "ability", title: "Rasch ability",
     build: (v, c) => ranked(v, scopeIds(v, c.scope).flatMap((id) => {
@@ -319,7 +319,7 @@ export const CARDS: Card[] = [
     detail: (v) => overSet(v) || undefined, build: (v) => taskQuality(v) },
   { sector: "tasks", id: "k-diff", info: "difficulty", title: "Difficulty against discrimination",
     detail: (v) => [overSet(v), v.m.d.stats.tasks.some((t) => !bad(t.discrimination)) && v.m.d.stats.tasks.every((t) => bad(t.discrimination) || t.discrimination_significant === false)
-      ? `With ${v.m.d.stats.omnibus?.configs ?? v.m.compared.length} ${setName(v.m, "run groups")} no task is significant, so every dot is grey; hover one for its name.` : ""].filter(Boolean).join(" ") || undefined,
+      ? `With ${v.m.d.stats.omnibus?.configs ?? v.m.compared.length} ${setName(v.m, "run groups")} no task is significant, so every dot is grey; hover one for its name.` : "", undrawnTasks(v)].filter(Boolean).join(" ") || undefined,
     build: (v) => taskDifficulty(v) },
 ];
 

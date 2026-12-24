@@ -469,10 +469,53 @@ it("names the saturated tasks no discrimination is defined for, opened from a co
   expect(taskQuality(patched({ stats: { ...stored.stats, tasks: [rows[1]] } })).empty).toContain("no task discriminates");
 });
 
-it("draws the weakest discriminating task at the top", () => {
+it("draws the best discriminating task at the top on a board stored before the significance test", () => {
   const rows = stored.tasks.map((t, i) => ({ task: t.task, field_mean: 0.5, spread: 0.1, discrimination: i / 10, saturated: false }));
-  const axis = taskQuality(patched({ stats: { ...stored.stats, tasks: rows } })).opt.yAxis as { data: string[]; inverse?: boolean };
+  const v = patched({ stats: { ...stored.stats, tasks: rows } });
+  const axis = taskQuality(v).opt.yAxis as { data: string[]; inverse?: boolean };
   expect(axis.inverse).toBe(true);
+  expect(axis.data).toEqual([...stored.tasks].reverse().map((t) => v.m.taskShort(t.task)));
+});
+
+it("says in Difficulty against discrimination's help how many tasks it draws no dot for and why, from the board drawn", () => {
+  const card = CARDS.find((c) => c.id === "k-diff")!;
+  const why = "not drawn, having no discrimination: saturated, scored alike by every compared run group, or ranked against other tasks that do not vary.";
+  /** The card's help over tasks with these discrimination values. */
+  const help = (...values: (number | null)[]) => card.detail!(withTasks(values.map((discrimination) => ({ discrimination }))), "", "0.5") ?? "";
+  expect(help(0.5, null, null)).toContain(`2 of 3 tasks are ${why}`);
+  expect(help(0.5, null)).toContain(`1 of 2 tasks is ${why}`);
+  expect(help(0.5, 0.4)).not.toContain("not drawn");
+});
+
+it("says why an empty Difficulty card is empty, as Task discrimination does", () => {
+  const flat = withTasks([{ discrimination: null }, { discrimination: null }]);
+  expect(taskDifficulty(flat).empty).toBe(taskQuality(flat).empty);
+  expect(taskDifficulty(flat).empty).toMatch(/so no task discriminates/);
+  expect(taskDifficulty(withTasks([])).empty).toMatch(/^Needs three or more run groups/);
+});
+
+it("names Trial outcomes' axis Attempts, and leaves another stacked chart's axis unnamed", () => {
+  const v = patched({});
+  /** A built stacked chart's x axis name. */
+  const axisName = (built: Built) => (built.opt.xAxis as { name?: string }).name;
+  expect(axisName(outcomes(v, "all"))).toBe("Attempts");
+  const part = [{ key: "x", label: "X", color: "#000", get: () => 1 }];
+  for (const share of [true, false]) expect(axisName(stacked(v, part, { scope: "all", unit: "seconds", share }))).toBeUndefined();
+});
+
+it("names the share of tasks at or above τ in its title, its (i), its bars' hover and its empty card", () => {
+  const v = patched({});
+  expect([CARDS.find((c) => c.id === "q-cover")!.title, whatWhy(v.m, "cover").label]).toEqual(["Share of tasks at or above τ", "Share of tasks at or above τ"]);
+  expect(tooltipHtml(coverBars(v, "0.5", wide).opt)).toContain("Share of tasks at or above 0.50");
+  expect(coverBars({ ...v, lineup: [] }, "0.5", wide).empty).toBe("Add a run group to see its share of tasks");
+});
+
+it("opens Task discrimination on the clearest separating tasks: significant and positive first, then high to low", () => {
+  // A high correlation that ties hold at insignificance, and a significant negative one, both on production's shape.
+  const v = withTasks([{ discrimination: -0.7, discrimination_significant: true }, { discrimination: 1, discrimination_significant: false },
+    { discrimination: 0.3, discrimination_significant: false }, { discrimination: 0.8, discrimination_significant: true }]);
+  const bars = (taskQuality(v).opt.series as { data: { value: number }[] }[])[0].data;
+  expect(bars.map((b) => b.value)).toEqual([0.8, 1, 0.3, -0.7]);
 });
 
 /** The stored board with c0 rerunning every task three times and c1 twice, each with its pass@k and pass^k at line 0.5. */

@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { displayModelName } from "@/lib/self-hosted";
-import { hasTask, taskGaps } from "./board-charts";
+import { clarity, hasTask, taskGaps } from "./board-charts";
 import { bad, coversHalf, fmt, meta, say, setName, signed } from "./board-model";
 import { cellClass, chip, headClass, headText, NoValue, OutsideLineup, Swatch, Table, type Head } from "./board-ui";
 import type { View } from "./chart-primitives";
@@ -82,7 +82,7 @@ export function TaskTable({ v, metric, ids }: { v: View; metric: string; ids: re
     sorts={[["gap", "Where they differ most"], ...(direction === "neutral" ? [] : [["worst", worst] as [string, string]]), ["median", "Field median"]]} />;
 }
 
-/** The tasks by how well each agrees with the rest at ranking run groups, weakest first. */
+/** The tasks by how well each agrees with the rest at ranking run groups, the clearest separating first. */
 export function WeakTasks({ v }: { v: View }) {
   const stats = v.m.d.stats.tasks;
   const scored = stats.filter((t) => !bad(t.discrimination));
@@ -92,21 +92,21 @@ export function WeakTasks({ v }: { v: View }) {
   // A saturated task has no discrimination, so it is counted among those with none, not beside them.
   const flat = stats.filter((t) => bad(t.discrimination) && t.saturated).length;
   const without = none ? `; ${none} ${none === 1 ? "has" : "have"} none${!flat ? "" : flat < none ? `, ${flat} of them saturated` : none === 1 ? ", saturated" : ", every one saturated"}` : "";
-  const rows = scored.map((t): TaskRow => ({ key: t.task, search: v.m.taskName(t.task), sort: { weak: -t.discrimination!, mean: t.field_mean ?? null },
+  const rows = scored.map((t): TaskRow => ({ key: t.task, search: v.m.taskName(t.task), sort: { clear: clarity(t), weak: -t.discrimination!, mean: t.field_mean ?? null },
     cells: [v.m.taskShort(t.task), fmt("fraction", t.discrimination), fmt("fraction", t.field_mean), t.saturated ? "saturated" : t.discrimination! < 0.2 ? "below 0.2" : "",
       t.discrimination_significant === false ? "no" : "yes"] }));
   return <div className="space-y-2">
     <p className="text-sm">{say(v.m, `${scored.length} of ${stats.length} tasks discriminate, ${low} of them below 0.2${without}.`)}{" "}
       {signif === 0 && scored.length ? <span className="text-muted">{say(v.m, `None is significant: with ${groups} ${setName(v.m, "run groups")} a task's correlation with the rest needs to be very high to clear chance.`)}</span> : null}</p>
     <PagedTable v={v} noun="tasks" headers={["Task", "Discrimination", "Field mean", { words: "Flag" }, { words: "Significant" }]} rows={rows} empty="No task discriminates."
-      sorts={[["weak", "Weakest first"], ["mean", "Easiest first"]]} />
+      sorts={[["clear", "Clearest first"], ["weak", "Weakest first"], ["mean", "Easiest first"]]} />
   </div>;
 }
 
 /** Each tool name or MCP server the run groups *lineup* called, as mean calls per read trace, busiest first; a run group with
     under half of its scored attempts' traces read has no column and is named under the table. */
 export function ToolTable({ v, ids: lineup }: { v: View; ids: readonly string[] }) {
-  const [kind, setKind] = useCardChoice<"tool" | "server">("kind", "tool");
+  const [picked, setKind] = useCardChoice<"tool" | "server" | null>("kind", null);
   // Review finding (PR 4292, name a lineup group with no row as 0 traces read) does not hold: `TOOL_NAMES` rows are per tool called, so
   // a group whose traces were read but called no tool has none either, and its column of dashes is true of both.
   const thin = useMemo(() => Object.fromEntries((v.m.d.tool_names ?? []).flatMap((r) => {
@@ -115,6 +115,8 @@ export function ToolTable({ v, ids: lineup }: { v: View; ids: readonly string[] 
   })), [v.m]);
   const all = useMemo(() => (v.m.d.tool_names ?? []).filter((r) => !thin[r.config]), [v.m, thin]);
   const ids = useMemo(() => lineup.filter((id) => !thin[id]), [lineup, thin]);
+  // Until a press, MCP servers where a run group drawn called one, else Tools.
+  const kind = picked ?? (all.some((r) => r.kind === "server" && ids.includes(r.config)) ? "server" : "tool");
   const rows = useMemo(() => {
     const by = new Map<string, Map<string, (typeof all)[number]>>();
     for (const r of all) if (r.kind === kind && ids.includes(r.config)) by.set(r.name, (by.get(r.name) ?? new Map()).set(r.config, r));

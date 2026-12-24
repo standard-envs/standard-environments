@@ -1095,7 +1095,7 @@ fit. Since 2026-11-03 a task's discrimination is stored as none when
 it is saturated or its scores do not vary (sd under 1e-9) and carries `discrimination_significant`
 (Benjamini-Hochberg across tasks over `_correlation_p`).
 Since 2026-12-23 (STA-1513) a score that misses a line by float rounding, up to 1e-9 (`FLAT`), counts as on it
-(`reaches`): on Coverage, on the pass lines of the pass rate, pass@k and pass^k, and on a saturated task's
+(`reaches`): on Share of tasks at or above τ, on the pass lines of the pass rate, pass@k and pass^k, and on a saturated task's
 mean (0.9 and 0.1) and spread (0.05). Two scores that close are a tie: `pair` counts neither a win
 nor a loss, and the Friedman test, the rank intervals, the ranks and tier order, two graders' Spearman
 and Kendall, and a sector's `tau` rank them as one level (`levels`). A task whose repeats spread that little stores no `snr`.
@@ -1599,7 +1599,9 @@ The board build adds three sections to the document, and the status read adds on
   call counting as 0. Until then it was calls over `traced`. Antigravity calls
   MCP tools through `call_mcp_tool`, so its servers come only from `mcp_servers`; Codex names
   `mcp__<server>__<tool>` in `inner_tools`. A call written in a script counts once, however
-  often a loop runs it. The web's "Tools called" card shows the table. Since 2026-12-22
+  often a loop runs it. The web's "Tools called" card shows the table. Since 2026-12-23 (STA-1514)
+  it opens on MCP servers when a run group it draws has a server row, else on Tools, until the
+  viewer presses one (`ToolTable`); a run group left without a column does not count. Since 2026-12-22
   (STA-1232) the trial measures `tool_calls` and `mcp_calls` sum these same maps for every
   harness, so Tool calls and MCP calls count what Tool mix splits and this table lists.
   One MCP server is one name (`_server_spellings`): a name that equals exactly one other on
@@ -1831,6 +1833,11 @@ The web board opens each per-task card (`t-task`, `b-task`) and the Tasks sectio
 card (`k-disc`) on the chart view (`useState<"chart" | "table">("chart")`, STA-795, 2026-12-11),
 with the searchable table behind the Table switch; before STA-795 those three cards opened on the
 table.
+Since 2026-12-23 (STA-1514) `k-disc`'s chart and table open on the clearest separating tasks
+(`clarity` in `board-charts.ts`): those with a significant positive discrimination first, then the
+rest from the highest value down. Before, they opened on the lowest values; the table still offers
+Weakest first. Difficulty against discrimination's (i) says how many tasks it draws no dot for and
+why (`undrawnTasks`), and both cards give one reason when they have no task to draw (`noTask`).
 
 ## Stored as parts
 
@@ -3470,7 +3477,8 @@ tasks whose bars print two or more different values (`tellsApart`, 2026-12-22, S
 group: on RandomBench most groups' median is 0 skill calls, so the nearest task drew every bar at 0.00. A search
 opens on its first match, unless the task the reader picked is still listed.
 The task of largest gap, where it opened before, is an outlier by construction: on RandomBench its longest wall time bar was 172
-times the middle one, against 3.5 times on the typical task. The table still opens on that order, which its pressed button names. Coverage (`CoverBars`) is a Line τ select of every
+times the middle one, against 3.5 times on the typical task. The table still opens on that order, which its pressed button names. Share of tasks at or above τ
+(`CoverBars`; named Coverage (Cover@τ) until STA-1514) is a Line τ select of every
 stored line, opening at 0.50, over each lineup run group's share of tasks reaching it (`coverBars`).
 pass@k (`PassBars`) is a pass@k / pass^k switch and a chip per stored k over each lineup run group's
 rate at the board's pass line (`passBars`), opening on the largest k every lineup run group that reran
