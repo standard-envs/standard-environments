@@ -147,6 +147,21 @@ it("re-reads the seats' rows on a listings change with no picker open", async ()
   await waitFor(() => expect(client.getQueryState(seatRow)?.isInvalidated).toBe(true));
 });
 
+it.each(["credentials:owner", "listings:owner"])("reads the preview again on a %s change", async (subject) => {
+  installFakeEventSource();
+  const client = new QueryClient();
+  const fetch = setup([task], undefined, client);
+  await screen.findByLabelText("Configure lead");
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+  act(() => markReady());
+  // The newly ready stream's own catch-up settles first, so the change's read is counted alone.
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const before = fetch.mock.calls.length;
+  act(() => emitChange([subject]));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(before + 1));
+  expect(fetch.mock.calls.at(-1)?.[0]).toContain("/team-plans");
+});
+
 it("points each seat row's description only at elements on the page", async () => {
   setup();
   const described = (await screen.findByLabelText("Configure lead")).getAttribute("aria-describedby")!.split(" ");

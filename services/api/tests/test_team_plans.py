@@ -17,7 +17,7 @@ from test_team_run_groups import (
 
 from ge_api.deps import get_current_user, get_harness_registry
 from ge_api.routers import team_plans
-from ge_api.services import credentials, task_tree, team_submission
+from ge_api.services import credentials, harness_releases, task_tree, team_submission
 from ge_api.services import jobs as jobs_service
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.jobs import DraftRunSubject
@@ -58,7 +58,8 @@ async def plan_tasks_without_prices(body, principal, session, storage):
     """Exercise the original planner contract with pricing isolated."""
     # A savepoint is entered with `async with`, which a bare `AsyncMock` cannot answer.
     session.begin_nested = MagicMock()
-    services = _services(settings=SimpleNamespace(gcpbatch=BATCH))
+    settings = SimpleNamespace(gcpbatch=BATCH, harness_versions_enabled=True)
+    services = _services(settings=settings)
     with patch.object(team_plans, "price_plans", AsyncMock()):
         return await team_plans.plan_tasks(
             body,
@@ -1838,22 +1839,32 @@ def _refused(reason):
 
 
 async def _keyed_preview(
-    monkeypatch, bundle_storage, lists, *, seats=None, judge=None, tasks=1
+    monkeypatch,
+    bundle_storage,
+    lists,
+    *,
+    seats=None,
+    judge=None,
+    tasks=1,
+    team=KEYED_TEAM,
+    releases=None,
 ):
-    """Each `KEYED_TEAM` task's plan with *lists*' keys saved, one list per key, plus
+    """Each task's plan of *team* with *lists*' keys saved, one list per key, plus
     the keys whose list was read and the session."""
     rows = {key.credential_id: key for key in lists}
     models = {key.credential_id: names for key, names in lists.items()}
     reads = []
 
-    async def read(_session, _source, key, **_):
+    async def read(_session, source, key, **asked):
         """The list this key stored, or the error it raises; codex lists by release."""
         reads.append(key.credential_id)
+        if releases is not None:
+            releases.append(asked.get("version"))
         names = models[key.credential_id]
         if isinstance(names, Exception):
             raise names
-        codex = key.provider is CredentialProvider.OPENAI
-        release = LISTED_RELEASE if codex else None
+        # Only the codex row's list names a release; an API key's account list has none.
+        release = LISTED_RELEASE if getattr(source, "id", None) == "codex" else None
         return listing(key, dict.fromkeys(names, ()), release)
 
     async def usable(_session, *, credential_id, **_):
@@ -1868,6 +1879,8 @@ async def _keyed_preview(
     }
     monkeypatch.setattr(team_submission, "user_listed_catalog", read)
     monkeypatch.setattr(team_submission, "credential_models_catalog", read)
+    newest = AsyncMock(return_value=SimpleNamespace(version=NEWEST_RELEASE))
+    monkeypatch.setattr(harness_releases, "newest_release", newest)
     stored_keys = AsyncMock(return_value=list(lists))
     monkeypatch.setattr(jobs_service, "list_credentials", stored_keys)
     monkeypatch.setattr(credentials, "list_credentials", stored_keys)
@@ -1879,7 +1892,7 @@ async def _keyed_preview(
         lambda agents: [needs.get(agent) for agent in agents],
     )
     ids = [uuid4() for _ in range(tasks)]
-    digest = await stored(bundle_storage, KEYED_TEAM)
+    digest = await stored(bundle_storage, team)
     monkeypatch.setattr(
         team_plans,
         "read_visible_task_digests",
@@ -1895,6 +1908,30 @@ async def _keyed_preview(
     session.get = AsyncMock(side_effect=lambda _model, key: rows[key])
     result = await plan_tasks_without_prices(body, ALICE, session, bundle_storage)
     return [result.tasks[task] for task in ids], reads, session
+
+
+#: The release a launch would freeze for a picked harness.
+NEWEST_RELEASE = "0.179.0"
+#: Two models on one CLI, so two seats are checked against one key.
+MIXED_TEAM = b"""
+[[metadata.team.members]]
+name="lead"
+cli="claude-code"
+model="opus"
+[[metadata.team.members]]
+name="worker"
+cli="claude-code"
+model="sonnet"
+"""
+
+
+#: The same two seats on a harness that takes any saved key that can run it.
+ANY_KEY_TEAM = (
+    MIXED_TEAM.replace(b'"claude-code"', b'"pi"')
+    .replace(b'"opus"', b'"openai/sol"')
+    .replace(b'"sonnet"', b'"openai/luna"')
+)
+API_KEY = saved(UUID(int=65), "openai", CredentialKind.API_KEY, label="api")
 
 
 def _keys(plan):
@@ -1966,16 +2003,61 @@ async def test_preview_gives_the_launchs_reason_for_a_pick_no_saved_key_can_run(
     assert "worker" not in _keys(plan)
 
 
+async def test_preview_refuses_a_pick_its_chosen_key_cannot_run(
+    monkeypatch, bundle_storage
+):
+    """A key is chosen for the pick, yet its list lacks the picked model."""
+    [plan], _, _ = await _keyed_preview(
+        monkeypatch, bundle_storage, {OPENAI: ("luna",)}, seats={"lead": CODEX_PICK}
+    )
+    assert _keys(plan)["lead"] == _refused(UNLISTED)
+
+
+async def test_preview_reads_a_picks_list_at_the_release_the_launch_freezes(
+    monkeypatch, bundle_storage
+):
+    """An untouched seat takes its list's own release, so only the pick is frozen."""
+    releases: list[str | None] = []
+    await _keyed_preview(
+        monkeypatch,
+        bundle_storage,
+        {OPENAI: ("sol",)},
+        seats={"lead": CODEX_PICK},
+        releases=releases,
+    )
+    # `lead` picked codex; `reviewer` is the task's own codex seat.
+    assert releases == [NEWEST_RELEASE, None]
+
+
+@pytest.mark.parametrize(
+    "team, key, models",
+    [
+        (MIXED_TEAM, HOME, ("opus", "sonnet")),
+        (ANY_KEY_TEAM, API_KEY, ("sol", "luna")),
+    ],
+    ids=["a harness with its own provider", "a harness that takes any key"],
+)
+async def test_preview_reads_a_keys_list_once_however_many_seats_differ(
+    monkeypatch, bundle_storage, team, key, models
+):
+    """Each distinct seat is still checked; the list they share is read once."""
+    plans, reads, _ = await _keyed_preview(
+        monkeypatch, bundle_storage, {key: models}, team=team, tasks=2
+    )
+    for plan in plans:
+        assert _keys(plan) == {"lead": _named(key), "worker": _named(key)}
+    assert reads == [key.credential_id]
+
+
 async def test_preview_answers_with_a_judge_key_that_is_not_the_callers(
     monkeypatch, bundle_storage
 ):
     """The launch refuses such a judge before any seat, so no seat key is named."""
     # `pi` chooses from the lists without reading the judge key: the case to hide.
-    api_key = saved(UUID(int=65), "openai", CredentialKind.API_KEY, label="api")
     [plan], reads, _ = await _keyed_preview(
         monkeypatch,
         bundle_storage,
-        {**LISTS, api_key: ("sol",)},
+        {**LISTS, API_KEY: ("sol",)},
         judge=UUID(int=99),
         seats={"lead": {**CODEX_PICK, "harness": "pi"}},
     )

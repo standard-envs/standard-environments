@@ -35,6 +35,7 @@ from ge_api.services.credentials import (
     credential_health,
     list_credentials,
 )
+from ge_api.services.harness_releases import freeze_launch_versions, target_harnesses
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     ModelAdmission,
@@ -80,6 +81,7 @@ from ge_cli_core.team import (
     LineupChoices,
     LineupPlan,
     SeatChoices,
+    SeatCredential,
     SeatTarget,
     TeamJudge,
     command_inputs,
@@ -588,25 +590,35 @@ async def _seat_key(
     target: TeamTarget,
     seat: TeamTargetSeat,
     *,
-    picked: bool,
+    pick: SeatCredential | SeatTarget | None,
 ) -> SeatKey | None:
     """One seat's key or refusal from the launch's own check, or none when the launch
     takes no saved key or the read fails."""
     try:
         # A savepoint: a failed read is undone without expiring the other seats' rows.
         async with context.session.begin_nested():
-            if picked:
-                # A pick's other checks need the launch's frozen releases; only choose.
+            if pick:
                 chosen = await context._own_key(seat, launch)
                 key = chosen.get(CredentialRole.AGENT)
-                if key is None and not seat.gateway:
-                    # Nothing to run it on: the launch's own check says so.
+                # A gateway seat that names no key takes none, so has none to check.
+                if not seat.gateway:
+                    frozen = await freeze_launch_versions(
+                        context.session,
+                        targets=target_harnesses(launch),
+                        agents=launch.agents,
+                        requested=launch.harness_versions,
+                        enabled=context.services.settings.harness_versions_enabled,
+                        refusal=JobSubmissionRefused,
+                    )
                     await _seat_binding(
                         context.session,
                         context.catalogs,
                         seat,
-                        None,
+                        key,
                         versions=launch.harness_versions,
+                        frozen=frozen,
+                        selection=pick,
+                        lists=context.lists,
                     )
             else:
                 [admitted] = await context.admit(
@@ -687,9 +699,12 @@ async def name_seat_keys(
             )
             # Review (this can list a key live) does not hold: each team route's list is
             # read from storage (`reads_stored_account`, or a user-listed row).
+            # Review finding (cap the seats before these checks) shown invalid: no
+            # incident asks for a cap (Code rule 12), and a launch checks every distinct
+            # seat too; `context.lists` keeps one read per key, CLI and release.
             if runtime not in keys:
                 keys[runtime] = await _seat_key(
-                    context, launch, target, seat, picked=pick is not None
+                    context, launch, target, seat, pick=pick
                 )
             if key := keys[runtime]:
                 plan.seat_keys[seat.seat_name] = key
@@ -728,6 +743,7 @@ async def plan_tasks(
             # Only a gateway route reads it, and no seat here gets one.
             HarnessRegistryView.unavailable("the team preview routes no seat"),
             ModelAdmission(),
+            lists={},
         )
         try:
             await name_seat_keys(output, sources, body, context)

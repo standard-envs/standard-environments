@@ -58,6 +58,8 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const [launchLocked, setLaunchLocked] = useState(false);
   // A sweep or Refresh models is heard with no picker open too: re-read the seats' rows.
   useLiveSubjects([liveSubject.listings(user)], ["agents", user, "models"]);
+  // The preview names each seat's key, which a saved key, its default or a model list can change.
+  useLiveSubjects([liveSubject.credentials(user), liveSubject.listings(user)], ["team-plans", user]);
   // The draft's picks judge rows and preview alike: a preview shows only a plan that matches the draft.
   const picks = useMemo(() => harnessPicks(draft), [draft]);
   const [refusals, setRefusals] = useState<Refusals>({});

@@ -89,3 +89,17 @@
   status: pass
   method: "Reread after cutting a clause: read the closing team preview paragraph and checked its added sentence against routers/team_plans.py name_seat_keys and _seat_key. The rest of the note was not re-read."
   details: "Dropped the claim that the preview has no rule of its own."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T05:05:38.517837Z"
+  kind: reread
+  status: pass
+  method: "Reread the seat_keys paragraph of Team workflow preview against routers/team_plans.py _seat_key, name_seat_keys and plan_tasks, services/team_submission.py _team_credential, _seat_binding, TeamLaunch._own_key, _listed_key, _catalog_options and admit, and web/src/components/team-planner.tsx's live subjects. The rest of the note was not re-read."
+  details: "A harness pick off the gateway now gets the launch's binding check at the frozen release; a key's list is read once per catalog and release; the planner reads the preview again on credential and listing events."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T05:05:43.806775Z"
+  kind: reread
+  status: pass
+  method: "Reread the roster paragraph against team-planner.tsx's two useLiveSubjects calls. The rest of the note was not re-read."
+  details: "The planner reads the preview again on a credentials or listings live event."
