@@ -1948,6 +1948,12 @@ marks each benchmark holding a board stored before pages, `backfill_stored_pages
 Its three repairs (`queue_stale_sentinels`, `queue_unstarted_receipts`,
 `queue_lineage_retained`) queue each family in its own transaction, as `--requeue` does,
 whose commit projects it; on 2026-11-03 one transaction holding 70 families ran 7 minutes.
+Two more start-up passes, `queue_missing_ttft` and `queue_published_nonpublic_benchmarks`, queue
+many families in one commit. That commit sets `STARTUP_DEFER_KEY` and projects none of them unless
+one of its rows removes or hides data (`_removes`), and `_project_families`, later in the same run,
+takes them one family per commit. On 2026-12-17 the second pass, before it set the key, held one
+transaction for about 112 minutes over 513 families; a transaction open that long can stop a
+release that changes Zero.
 The pass marks Analyze boards and rebuilds none, and a family's queue rows leave in that
 family's commit, so a pass a shutdown stops projects the rest at the next start: a migration's changes, writes an older release made between Migrate
 and Deploy, and failed projections, which a release with a fix then projects. The

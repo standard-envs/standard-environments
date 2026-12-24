@@ -203,7 +203,7 @@ async def test_missing_ttft_marks_one_scope_for_placed_trials(
     )
     reader = AsyncMock(return_value={A: (250.0, 475.0), B: (500.0, 500.0)})
     monkeypatch.setattr(score_projection, "trial_ttft", reader)
-    session = Mock(execute=AsyncMock(return_value=candidates))
+    session = Mock(info={}, execute=AsyncMock(return_value=candidates))
 
     @asynccontextmanager
     async def transaction() -> AsyncIterator[None]:
@@ -221,6 +221,62 @@ async def test_missing_ttft_marks_one_scope_for_placed_trials(
     [row] = session.add_all.call_args.args[0]
     assert (row.task_org, row.task_name, row.job_id) == ("org", "one", C)
     assert row.queued_by_insert and row.drain_only
+
+
+async def test_missing_ttft_leaves_its_families_for_the_start_up_family_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no drain starter, as in the score worker, the commit that queues several
+    families projects none: 513 in one commit ran 112 minutes on 2026-12-17."""
+    found = [
+        SimpleNamespace(trial_id=A, job_id=C, task_org="org", task_name="one"),
+        SimpleNamespace(trial_id=B, job_id=D, task_org="org", task_name="two"),
+    ]
+    placed = AsyncMock(return_value={A: (250.0, 475.0), B: (500.0, 500.0)})
+    drain = AsyncMock()
+    monkeypatch.setattr(score_projection, "trial_ttft", placed)
+    monkeypatch.setattr(score_projection, "can_drain", lambda: False)
+    monkeypatch.setattr(score_projection, "drain", drain)
+    queued: Rows = Rows()
+
+    def add_all(rows: Any) -> None:
+        """Hold the pass's rows as the commit hook reads them back."""
+        for number, row in enumerate(rows):
+            queued.append(
+                SimpleNamespace(
+                    queue_id=number,
+                    task_org=row.task_org,
+                    task_name=row.task_name,
+                    job_id=row.job_id,
+                    queued_by_insert=row.queued_by_insert,
+                    drain_only=row.drain_only,
+                    in_commit=True,
+                )
+            )
+
+    session = Mock(
+        info={},
+        flush=AsyncMock(),
+        execute=AsyncMock(side_effect=[Rows(found), queued]),
+        scalars=AsyncMock(return_value=[C, D]),
+        add_all=add_all,
+    )
+
+    @asynccontextmanager
+    async def transaction() -> AsyncIterator[None]:
+        """Commit as the session does, through the projection's own hook."""
+        yield
+        await score_projection.project_pending(session)
+
+    @asynccontextmanager
+    async def sessions() -> AsyncIterator[Any]:
+        """Supply the startup pass with its test session."""
+        yield session
+
+    session.begin.side_effect = transaction
+    assert await score_projection.queue_missing_ttft(sessions) == 2
+    assert [row.task_name for row in queued] == ["one", "two"]
+    drain.assert_not_awaited()
 
 
 async def test_a_job_with_no_count_row_counts_one_trial(
