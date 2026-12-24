@@ -64,17 +64,24 @@ function keep(userId: string, roundId: string, item: string, typed: Typed | null
   }
 }
 
+/** Whether the kept copy for *item* is *words* or nothing: anything else was typed in another tab. */
+function keeps(userId: string, roundId: string, item: string, words: string | undefined): boolean {
+  const kept = readKept(userId, roundId, item);
+  return !kept || kept.text === words;
+}
+
 /** The unsaved comments of one person on one round, held by the page and kept in the browser until saved. */
 export function useTypedComments(userId: string, roundId: string) {
   const [held, setHeld] = useState(() => readRound(userId, roundId));
   // What this page has sent: a saved comment that reads so is its own, not a change made since.
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
 
-  /** Replace what is held for *item* with what *next* makes of it. */
-  const update = (item: string, next: (now: Typed | undefined) => Typed | null) => {
+  /** Replace what is held for *item* with what *next* makes of it; only *typing* writes over another tab. */
+  const update = (item: string, next: (now: Typed | undefined) => Typed | null, typing = false) => {
     setHeld((now) => {
-      const typed = next(now.get(item));
-      keep(userId, roundId, item, typed);
+      const mine = now.get(item);
+      const typed = next(mine);
+      if (typing || keeps(userId, roundId, item, mine?.text)) keep(userId, roundId, item, typed);
       const map = new Map(now);
       if (typed) map.set(item, typed);
       else map.delete(item);
@@ -88,11 +95,14 @@ export function useTypedComments(userId: string, roundId: string) {
     /** What is typed on *item*, if anything. */
     of: (item: string) => held.get(item),
     /** Hold *text* for *item*; *saved* is what typing started from. */
-    type: (item: string, text: string, saved: string) => update(item, (now) => ({ text, base: now?.base ?? saved })),
+    type: (item: string, text: string, saved: string) =>
+      update(item, (now) => ({ text, base: now?.base ?? saved }), true),
     /** Let go of what is typed on *item*, on the page and in the browser. */
     drop: (item: string) => update(item, () => null),
     /** Remove the copy kept in the browser; the page goes on showing the text. */
-    forget: (item: string) => keep(userId, roundId, item, null),
+    forget: (item: string) => {
+      if (keeps(userId, roundId, item, held.get(item)?.text)) keep(userId, roundId, item, null);
+    },
     /** Take what another tab has kept for this point since. */
     // Review finding shown invalid: two tabs with different words on one point share one slot, and
     // the last typed wins on purpose, so a tab doesn't write older words over newer ones.
