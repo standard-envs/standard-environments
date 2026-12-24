@@ -342,13 +342,14 @@ def _send(
         # Sent into one of its runs, a split session would repeat the other's part.
         split = set()
         for cli, name in found:
-            above, walked = name, set()
-            while above and above not in walked:
-                walked.add(above)
-                if _split(workflow, run, cli, above):
+            up: str | None = name
+            walked: set[str] = set()
+            while up and up not in walked:
+                walked.add(up)
+                if _split(workflow, run, cli, up):
                     split.add((cli, name))
                     break
-                above = parents.get((cli, above))
+                up = parents.get((cli, up))
         # `starts` was read with no off periods, so where tracing had some, a session's
         # first time may be private: it orders the sessions here and is never sent.
         known = [
