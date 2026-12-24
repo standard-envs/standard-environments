@@ -35,9 +35,7 @@ def _state_path(cli: str, workflow: str, run: dict[str, str], name: str) -> Path
     """Where this machine keeps a session's state for one workflow, lane and run."""
     from ge_cli import _workflow_state as state
 
-    identity = state.digest(
-        workflow, run.get("lane", "default"), run["run"], cli, name
-    )
+    identity = state.digest(workflow, run.get("lane", "default"), run["run"], cli, name)
     return state.home() / "sessions" / f"{identity}.json"
 
 
