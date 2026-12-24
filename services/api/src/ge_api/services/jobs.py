@@ -2866,8 +2866,10 @@ async def retry_grading_job(
     if not inherits:
         # The skill overlay record is an owner-only read; a grading runs no agent.
         config.pop(SKILL_OVERLAY_CONFIG_KEY, None)
-    # Harbor grades the recorded trial again; the launcher only ever starts a new one.
-    config.pop(START_SH_KEY, None)
+    # Harbor grades the recorded trial again; the launcher only ever starts a new one,
+    # and its agent name without the key would read as a team run with seats.
+    if config.pop(START_SH_KEY, None) is not None:
+        config.pop("agents", None)
     # Harbor matches a recorded trial to the task by name and steps, never digest,
     # so any version of the same task can grade it; ingest files it under that one.
     config["tasks"] = [{"path": task_reference(task.archive_digest or "")}]
