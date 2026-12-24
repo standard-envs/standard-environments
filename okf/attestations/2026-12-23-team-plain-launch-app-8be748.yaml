@@ -119,3 +119,10 @@
   status: pass
   method: "Read the preview's paging paragraph against team_plans.plan_tasks: a page's 2 MiB counts task.toml and the Compose files read. The rest was not re-read."
   details: "Local review finding: Compose bytes now count toward a preview page."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-plain-launch-app"
+  at: "2026-12-24T02:43:46.557524Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against evaluation_config's _safe_options, _safe_environment and ROUND_EXCLUDED_PATHS. The rest was not re-read."
+  details: "A plain team's record says whether the task's image was built."

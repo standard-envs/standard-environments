@@ -684,7 +684,10 @@ def test_a_plain_teams_trial_stores_its_lineups_setup(
     assert environment["extra_allowed_hosts"]
     local = evaluate_configuration(_team_payload(), team_seats=TEAM_SEATS, **evidence)
     assert not isinstance(local, UnrecordedReason)
-    assert evaluate_configuration(payload, team_seats=TEAM_SEATS, **evidence) == local
+    stored = evaluate_configuration(payload, team_seats=TEAM_SEATS, **evidence)
+    # How the image was made is recorded, and splits no setup, as in an ordinary run.
+    environment = {"type": "team", "source_build": builds}
+    assert stored == ({**local[0], "environment": environment}, local[1])
     other = {**TEAM_SEATS, "agent1": {**TEAM_SEATS["agent1"], "model": "gpt-6-luna"}}
     changed = evaluate_configuration(payload, team_seats=other, **evidence)
     assert not isinstance(changed, UnrecordedReason)

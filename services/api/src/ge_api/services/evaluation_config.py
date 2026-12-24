@@ -185,7 +185,8 @@ _LOCAL_TEAM_CLASSES = TeamClasses(
 )
 #: A team the ordinary runner starts, in the task's own environment.
 _PLAIN_TEAM_CLASSES = TeamClasses(PLAIN_TEAM_CLASS)
-#: Every team's environment: one lineup is one setup, whichever classes ran it.
+#: What a team's own classes record; a plain team shares the type, so one lineup is
+#: one setup whichever classes ran it.
 _TEAM_ENVIRONMENT: dict[str, object] = {"type": "team", "source_build": False}
 #: The runner's Docker SSH request: `stream` in Harbor 0.25, `enable_ssh` in 0.28.
 _DOCKER_STREAM_KWARGS = (
@@ -1034,7 +1035,10 @@ def _safe_options(
     if environment_identity is None:
         return None
     if plain_team:
-        environment_identity = dict(_TEAM_ENVIRONMENT)
+        # Review finding shown invalid (PR 4594: built and pulled images share a
+        # digest): they do for every run (`ROUND_EXCLUDED_PATHS`). The type names a
+        # team, so one lineup is one setup whichever classes ran it (ADR-0095).
+        environment_identity["type"] = _TEAM_ENVIRONMENT["type"]
     agent_channel: GatewayChannel | None = None
     verifier_channel: GatewayChannel | None = None
     # A regrade's agent ran under its source job's route, its grader under its own.

@@ -220,6 +220,9 @@ def _agent_machine(
         return None
     files = {} if compose is None else {ENVIRONMENT_COMPOSE: compose}
     in_place = bool(config_regrade_reasons(tomllib.loads(raw.decode())))
+    # Review finding shown invalid (PR 4594: a launch sizes every seat and the hub):
+    # only a job with a stored operator contract reaches `hosted_team_shape`. New
+    # launches store none and take this ordinary sum (ADR-0095).
     need = agent_phase_need(with_compose(task, files), in_place=in_place)
     return launch_type(need, batch.machine_type)
 
