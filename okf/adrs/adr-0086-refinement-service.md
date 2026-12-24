@@ -38,7 +38,8 @@ drawn from the records' actions, and so are the comment box of a round's plan pa
 and its buttons and editor (STA-1422).
 STA-1394 adds the list of evals and one eval's page. An eval belongs to no workflow, so the
 claim for it names the person looking as the owner and no workflow. Both pages read again when
-the person's `refinement_evals` notice arrives.
+the person's `refinement_evals` notice arrives. STA-1397 draws each gate round's checks, scores
+and team run on that page, from the same read.
 
 ## Context
 

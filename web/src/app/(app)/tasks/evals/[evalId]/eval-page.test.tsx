@@ -8,7 +8,7 @@ import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 import {
-  cancelAction, EVAL, evalDocument, gateRecord, note, stage, stages, TASK, taskRecord,
+  cancelAction, EVAL, evalDocument, gateRecord, note, seatRecord, stage, stages, TASK, taskRecord, trialRecord,
 } from "../eval-records.test-support";
 import { EvalPageView } from "./eval-page";
 
@@ -91,7 +91,8 @@ it("reads a held team eval as held for the reader, never as done or passed", asy
       [gateRecord(1, "held", "A person has to judge this round.")],
     ),
   });
-  expect(screen.getByText("Held for you")).toBeInTheDocument();
+  // The head of the page, the task and its round.
+  expect(screen.getAllByText("Held for you")).toHaveLength(3);
   expect(screen.getByText("A team eval never passes by itself: it waits for your decision.")).toBeInTheDocument();
   expect(within(task()).getByText("A person has to judge this round.")).toBeInTheDocument();
   expect(screen.queryByText("Passed")).not.toBeInTheDocument();
@@ -172,14 +173,14 @@ it("shows the round being run under its task, after the ones that ended", async 
   running[4] = stage("gates", "running", { task: TASK, round: 2, of: 3 });
   await open({ body: evalDocument({ stages: running }, [taskRecord()], [gateRecord(1, "rejected", "A check failed.")]) });
   const rounds = within(task()).getAllByRole("listitem").map((item) => item.textContent);
-  expect(rounds).toEqual(["Round 1 of 3 rejected A check failed.", "Round 2 of 3 running"]);
+  expect(rounds).toEqual(["Round 1 of 3 Rejected A check failed. made_up", "Round 2 of 3 running"]);
 });
 
 it("shows a round's verdict once, when the stage still says it runs", async () => {
   const running = [stage("gates", "running", { task: TASK, round: 1, of: 3 })];
   await open({ body: evalDocument({ stages: running }, [taskRecord()], [gateRecord(1, "accepted")]) });
   const rounds = within(task()).getAllByRole("listitem").map((item) => item.textContent);
-  expect(rounds).toEqual(["Round 1 of 3 accepted"]);
+  expect(rounds).toEqual(["Round 1 of 3 Accepted"]);
 });
 
 it("counts what a draft stopped for setup lacks", async () => {
@@ -303,4 +304,99 @@ it("keeps what it showed when a later read fails, and says so", async () => {
   act(() => emitChange([NOTICE]));
   expect(await screen.findByText("Could not refresh this eval.", {}, { timeout: 5000 })).toBeInTheDocument();
   expect(screen.getByRole("list", { name: "Stages" })).toBeInTheDocument();
+});
+
+/** A round's checks: nothing linted or reviewed, but for *over*. */
+function checks(over: Record<string, unknown> = {}) {
+  return { lint: { status: "not_run", count: 0, rules: [] }, check: [], analyze: [], report: [], ...over };
+}
+
+/** The cells of the scores table, a row at a time. */
+function scoreRows() {
+  const rows = within(screen.getByRole("table", { name: "Scores" })).getAllByRole("row");
+  return rows.map((row) => Array.from(row.querySelectorAll("th, td"), (cell) => cell.textContent));
+}
+
+it("opens a held round with its results, and never reads it as accepted", async () => {
+  const held = gateRecord(1, "held", "The team's trial run did not finish cleanly.", {
+    checks: checks({
+      lint: { status: "clean", count: 0, rules: [] },
+      check: [{ id: "scope", outcome: "pass" }, { id: "typos", outcome: "fail" }],
+    }),
+    trials: [
+      trialRecord("team", { done: 0.5 }, {
+        seats: [seatRecord("planner", 0), seatRecord("coder", "not_started", false)], seconds: 720, cost: 1.2,
+      }),
+    ],
+  });
+  await open({ body: evalDocument({ status: "held" }, [taskRecord({ status: "held" })], [held]) });
+  const block = task();
+  expect(within(block).getAllByText("Held for you")).toHaveLength(2);
+  expect(within(block).queryByText("Accepted")).not.toBeInTheDocument();
+  expect(within(block).getByText("made_up")).toBeInTheDocument();
+  expect(within(block).getByText("Clean")).toBeInTheDocument();
+  expect(within(block).getByText("1 pass, 1 fail: typos")).toBeInTheDocument();
+  expect(within(block).getByText("12:00 · cost $1.20 · 1 of 2 agents ran")).toBeInTheDocument();
+  expect(within(block).getByText("planner: ran, saved its run")).toBeInTheDocument();
+  expect(within(block).getByText("coder: did not start")).toBeInTheDocument();
+});
+
+it("says a team run that stopped with no score did so, and never shows a zero for it", async () => {
+  const held = gateRecord(1, "held", "The team's trial run did not finish cleanly.", {
+    trials: [trialRecord("team", {}, { status: "exception" })],
+  });
+  await open({ body: evalDocument({ status: "held" }, [taskRecord({ status: "held" })], [held]) });
+  expect(scoreRows()).toEqual([
+    ["Score", "NOP", "Oracle", "Team"],
+    ["Result", "Not run", "Not run", "Stopped with an error"],
+  ]);
+  expect(screen.getByText("Stopped with an error · no score")).toBeInTheDocument();
+  expect(screen.queryByText("0.00")).not.toBeInTheDocument();
+});
+
+it("lines each score up by its dimension's name, and says how a run with scores ended", async () => {
+  const held = gateRecord(1, "held", "A person has to judge this round.", {
+    trials: [
+      trialRecord("nop", { done: 0, quality: 0 }),
+      trialRecord("oracle", { quality: 0.5, done: 1 }),
+      trialRecord("team", { reward: 0.25, done: 0.5 }, { status: "timed_out" }),
+    ],
+  });
+  await open({ body: evalDocument({ status: "held" }, [taskRecord({ status: "held" })], [held]) });
+  expect(scoreRows()).toEqual([
+    ["Score", "NOP", "Oracle", "Team"],
+    ["reward", "—", "—", "0.25"],
+    ["done", "0.00", "1.00", "0.50"],
+    ["quality", "0.00", "0.50", "—"],
+    ["Result", "Scored", "Scored", "Timed out"],
+  ]);
+});
+
+it("opens another round on a press, with fields and words it does not know", async () => {
+  const newer = gateRecord(1, "rejected", "A check failed.", {
+    newer_step: [],
+    checks: checks({ newer_check: [], lint: { status: "findings", count: 2, rules: ["long_file"] } }),
+    trials: [{ ...trialRecord("nop", {}, { status: "half_done" }), newer: true }],
+  });
+  await open({ body: evalDocument({ type: "single" }, [taskRecord()], [newer]) });
+  const line = within(task()).getByRole("button", { name: "Round 1" });
+  expect(line).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  await userEvent.click(line);
+  expect(screen.getByText("2 findings: long_file")).toBeInTheDocument();
+  expect(scoreRows()).toEqual([["Score", "NOP", "Oracle"], ["Result", "half done", "Not run"]]);
+});
+
+it("says how a team run ended when nothing else of it was recorded", async () => {
+  const held = gateRecord(1, "held", "A person has to judge this round.", { trials: [trialRecord("team", { done: 1 })] });
+  await open({ body: evalDocument({ status: "held" }, [taskRecord({ status: "held" })], [held]) });
+  expect(screen.getByText("Team run").nextElementSibling).toHaveTextContent("Scored");
+});
+
+it("counts lint findings that come with no rule name, with no colon left over", async () => {
+  const held = gateRecord(1, "held", "A person has to judge this round.", {
+    checks: checks({ lint: { status: "findings", count: 1, rules: [] } }),
+  });
+  await open({ body: evalDocument({ status: "held" }, [taskRecord({ status: "held" })], [held]) });
+  expect(screen.getByText("Lint").nextElementSibling).toHaveTextContent(/^1 finding$/);
 });

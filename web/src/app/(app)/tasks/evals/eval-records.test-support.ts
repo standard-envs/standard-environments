@@ -56,6 +56,20 @@ export function gateRecord(number: number, status: string, summary: string | nul
   };
 }
 
+/** One trial of a round: a control's or the team's, with its score in each dimension. */
+export function trialRecord(agent: string, scores: Record<string, number> = {}, over: Record<string, unknown> = {}) {
+  return {
+    agent, status: "scored", steps: [], seats: [], model: null, seconds: null, cost: null, criteria: [],
+    scores: Object.entries(scores).map(([dimension, value]) => ({ dimension, value })),
+    ...over,
+  };
+}
+
+/** One agent of a team's trial: its exit and whether it saved its run. */
+export function seatRecord(seat: string, exit: number | string | null, trajectory = true) {
+  return { seat, cli: "claude", model: "model-a", exit, trajectory };
+}
+
 /** One eval's document: the record, its tasks and their gate rounds. */
 export function evalDocument(over: Record<string, unknown> = {}, tasks: unknown[] = [], gates: unknown[] = []) {
   return { format: 1, evals: [evalRecord(over)], tasks, gates };
