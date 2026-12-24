@@ -1,6 +1,8 @@
 import { z } from "zod";
 
-import { datasetJson } from "./dataset-client";
+import { API_BASE_URL } from "@/lib/api-base";
+
+import { DatasetRequestError, datasetJson } from "./dataset-client";
 
 // The refinement service's records become front-end types here and nowhere else (ADR-0086).
 // A field a page doesn't read is dropped, and a status it doesn't know stays as its word.
@@ -352,6 +354,8 @@ export const refinementKeys = {
   settings: (userId: string, workflowId: string) => ["refinement-settings", userId, workflowId] as const,
   /** Every search of one workflow's event log, so one notice re-reads whichever is shown. */
   events: (userId: string, workflowId: string) => ["refinement-events", userId, workflowId] as const,
+  /** Every level's saved sign-ins and keys, since a lane shows the workflow's choice too. */
+  credentials: (userId: string, workflowId: string) => ["refinement-credentials", userId, workflowId] as const,
 };
 
 /** The first and last instants the events read takes: `services/workflow_events.py` refuses a time outside UTC's dates. */
@@ -385,6 +389,67 @@ export async function fetchWorkflowEvents(
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/events`;
   const asked = query.toString();
   return eventsSchema.parse(await datasetJson(asked ? `${path}?${asked}` : path, signal));
+}
+
+// Which saved sign-in or key each agent role runs on is the app's own record, not the service's (ADR-0092).
+
+/** The app's name for each agent CLI the service's records name. */
+const APP_CLIS = new Map([["claude", "claude-code"], ["codex", "codex"], ["agy", "antigravity-cli"]]);
+
+const credentialSchema = z.object({ credential_id: z.string(), label: z.string(), kind: z.string() });
+const credentialsSchema = z.object({
+  clis: z.array(
+    z.object({
+      cli: z.string(),
+      credentials: z.array(credentialSchema),
+      default_id: z.string().nullable(),
+      default_problem: z.string().nullable(),
+    }),
+  ),
+  choices: z.array(
+    z.object({
+      lane: z.string(),
+      role: z.string(),
+      cli: z.string(),
+      credential: credentialSchema.nullable(),
+      problem: z.string().nullable(),
+    }),
+  ),
+});
+const refusalSchema = z.object({ detail: z.object({ message: z.string() }) });
+
+export type RefinementCredentials = z.infer<typeof credentialsSchema>;
+export type CredentialChoice = RefinementCredentials["choices"][number];
+
+/** The app's name for the CLI a record calls *name*; undefined for one the app can't name. */
+export function appCli(name: string): string | undefined {
+  return APP_CLIS.get(name);
+}
+
+/** What the owner chose for a workflow, and for *lane* when one is named, and what there is to choose from. */
+export async function fetchRefinementCredentials(workflowId: string, lane?: string, signal?: AbortSignal): Promise<RefinementCredentials> {
+  const query = lane ? `?lane=${encodeURIComponent(lane)}` : "";
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/credentials${query}`;
+  return credentialsSchema.parse(await datasetJson(path, signal));
+}
+
+/** Save what one role runs on for a CLI, with an empty lane for the workflow; a null credential clears it. */
+export async function saveRefinementCredential(
+  workflowId: string,
+  role: string,
+  choice: { lane: string; cli: string; credential_id: string | null },
+): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/refinement/workflows/${encodeURIComponent(workflowId)}/credentials/${role}`,
+    { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(choice) },
+  );
+  if (response.ok) return;
+  // This route's refusal is an object whose sentence says why, which `datasetJson` would drop.
+  const refusal = refusalSchema.safeParse(await response.json().catch(() => null));
+  throw new DatasetRequestError(
+    refusal.success ? refusal.data.detail.message : `Request failed with HTTP ${response.status}`,
+    response.status,
+  );
 }
 
 /** The settings of *workflowId*, and those of *lane* when one is asked for. */

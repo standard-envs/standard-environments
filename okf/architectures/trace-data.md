@@ -596,6 +596,13 @@ saves one at a time through the settings route above; someone who may only read 
 control. It leaves the repository to the app's own row, and a lane's grouping and the hiding
 of lanes that are off to the list of workflows. It re-reads on `refinement:<id>`.
 
+Under an agent setting the owner also gets **Sign-in or key** (STA-1441), which is the app's own
+record and not the service's (ADR-0092). The page reads
+`GET /refinement/workflows/{id}/credentials` with the lane, saves one role's pick through
+`PUT /refinement/workflows/{id}/credentials/{role}`, re-reads on `credentials:<owner>` and on
+`refinement:<id>`, which a saved or cleared choice queues, and draws
+no row where that read answers 404.
+
 Creation and rename trim surrounding whitespace and reject an empty name.
 Sharing returns an empty 204 for an eligible recipient or an unknown account.
 An unknown account creates no grant. Sharing with the folder's owner, an admin

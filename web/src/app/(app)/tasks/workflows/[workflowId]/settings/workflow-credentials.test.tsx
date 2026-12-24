@@ -1,0 +1,322 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import * as tracesApi from "@/data/traces-client";
+import * as identityStore from "@/lib/identity-store";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+
+import { WorkflowSettingsView } from "./workflow-settings";
+
+const USER = identityStore.PRESETS.contributor.userId;
+const WF = "f0000000-0000-4000-8000-000000000001";
+const CREDENTIALS = `/refinement/workflows/${WF}/credentials`;
+
+const saved = (n: number, label: string, kind: string) => ({
+  credential_id: `c0000000-0000-4000-8000-00000000000${n}`,
+  label,
+  kind,
+});
+type Saved = ReturnType<typeof saved>;
+const WORK = saved(1, "work_account", "oauth_subscription");
+const TEAM = saved(2, "team_key", "api_key");
+const CODEX = saved(3, "codex_account", "oauth_subscription");
+
+/** The agent setting's record as the service writes it, its CLI by the service's own name. */
+function agent(cli: string, lane: string | null = null) {
+  return {
+    workflow: WF, lane, name: "agent", type: "agent", label: "Agent", help: "Made up.",
+    choices: ["claude", "codex", "new-cli"].map((value) => ({ value, label: `Name of ${value}`, models: [] })),
+    value: { cli, model: "", effort: "" }, set: true, inherited_from: "workflow", withheld: null,
+  };
+}
+
+/** What the app's route says one CLI, by the app's name, can run on. */
+function canRun(cli: string, credentials: Saved[], over: Record<string, unknown> = {}) {
+  return {
+    cli, credentials,
+    default_id: credentials[0]?.credential_id ?? null,
+    default_problem: credentials.length ? null : "no_credential",
+    ...over,
+  };
+}
+
+/** A saved choice as the app's route answers it. */
+function choice(lane: string, role: string, credential: Saved | null, problem: string | null = null) {
+  return { lane, role, cli: "claude-code", credential, problem };
+}
+
+/** Stand in for the app: the service's settings records and the app's own two credential routes. */
+function app({
+  owner = USER,
+  settings = [agent("claude")],
+  clis = [canRun("claude-code", [WORK, TEAM])],
+  choices = [] as ReturnType<typeof choice>[],
+} = {}) {
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
+    folder_id: WF, owner_id: owner, name: "Refactors", created_at: "2026-12-04T10:00:00Z", groups: [],
+    refinement: { repository: null },
+  });
+  const made = {
+    clis,
+    choices,
+    /** Every read of the credential route. */
+    reads: [] as string[],
+    saves: [] as { path: string; body: unknown }[],
+    /** What a read of the credential route answers. */
+    status: 200,
+    /** What every save is refused with, when set. */
+    refusal: null as { code: string; message: string } | null,
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+    if (path.startsWith(`/refinement/workflows/${WF}/settings`)) {
+      return new Response(JSON.stringify({ format: 1, settings, setting_texts: [] }));
+    }
+    if (!path.startsWith(CREDENTIALS)) throw new Error(`unexpected fetch ${String(input)}`);
+    if (init?.method === "PUT") {
+      made.saves.push({ path, body: JSON.parse(String(init.body)) });
+      if (made.refusal) return new Response(JSON.stringify({ detail: made.refusal }), { status: 409 });
+    } else {
+      made.reads.push(path);
+      if (made.status !== 200) return new Response(JSON.stringify({ detail: "Made up." }), { status: made.status });
+    }
+    return new Response(JSON.stringify({ clis: made.clis, choices: made.choices }));
+  }));
+  return made;
+}
+
+function renderPage(lane?: string) {
+  const { Wrapper } = liveWrapper();
+  return render(<WorkflowSettingsView workflowId={WF} lane={lane} />, { wrapper: Wrapper });
+}
+
+async function signIns() {
+  return within(await screen.findByRole("group", { name: "Sign-in or key" }));
+}
+
+/** A role's select, with the words of its options and of the one it shows. */
+async function select(role: "Planner" | "Builder") {
+  const box = (await signIns()).getByRole("combobox", { name: role }) as HTMLSelectElement;
+  return { box, options: [...box.options].map((option) => option.textContent), shows: box.selectedOptions[0]?.textContent };
+}
+
+beforeEach(() => {
+  installFakeEventSource();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("offers a lane the workflow's choice, and saves the lane's own under the app's CLI name", async () => {
+  const user = userEvent.setup();
+  const made = app({
+    settings: [agent("claude"), agent("claude", "mac")],
+    choices: [choice("", "planner", TEAM)],
+  });
+  renderPage("mac");
+
+  const planner = await select("Planner");
+  expect(planner.shows).toBe("Same as Refactors: team_key");
+  expect(planner.options).toEqual(["Same as Refactors: team_key", "work_account · OAuth subscription", "team_key · API key"]);
+  expect((await select("Builder")).shows).toBe("Your default: work_account");
+  expect(made.reads).toEqual([`${CREDENTIALS}?lane=mac`]);
+
+  await user.selectOptions(planner.box, WORK.credential_id);
+
+  await waitFor(() => expect(made.saves).toEqual([
+    { path: `${CREDENTIALS}/planner`, body: { lane: "mac", cli: "claude-code", credential_id: WORK.credential_id } },
+  ]));
+});
+
+it("clears a choice with no credential, for the whole workflow with an empty lane", async () => {
+  const user = userEvent.setup();
+  const made = app({ choices: [choice("", "builder", TEAM)] });
+  renderPage();
+  const builder = await select("Builder");
+  expect(builder.shows).toBe("team_key · API key");
+
+  await user.selectOptions(builder.box, "");
+
+  await waitFor(() => expect(made.saves).toEqual([
+    { path: `${CREDENTIALS}/builder`, body: { lane: "", cli: "claude-code", credential_id: null } },
+  ]));
+});
+
+it("follows the agent the lane runs with, not the workflow's", async () => {
+  app({
+    settings: [agent("claude"), agent("codex", "mac")],
+    clis: [canRun("claude-code", [WORK]), canRun("codex", [CODEX])],
+    choices: [choice("", "planner", WORK)],
+  });
+  renderPage("mac");
+
+  const planner = await select("Planner");
+  expect(planner.options).toEqual(["Your default: codex_account", "codex_account · OAuth subscription"]);
+});
+
+it("keeps a removed choice selected, and says what it stops", async () => {
+  app({
+    clis: [canRun("claude-code", [WORK])],
+    choices: [
+      choice("", "planner", TEAM, "choice_removed"),
+      choice("", "builder", TEAM, "choice_unusable"),
+    ],
+  });
+  renderPage();
+
+  expect((await select("Planner")).shows).toBe("team_key (removed)");
+  expect((await select("Builder")).shows).toBe("team_key (can't be used)");
+  const row = await signIns();
+  expect(row.getByText("This one was removed. The next refinement won't start until you choose another.")).toBeInTheDocument();
+  expect(row.getByText("This one has expired or can't run Name of claude. The next refinement won't start until you choose another.")).toBeInTheDocument();
+});
+
+it("shows a lane the workflow's removed choice, with the same line", async () => {
+  app({
+    settings: [agent("claude"), agent("claude", "mac")],
+    clis: [canRun("claude-code", [WORK])],
+    choices: [choice("", "planner", TEAM, "choice_removed")],
+  });
+  renderPage("mac");
+
+  expect((await select("Planner")).shows).toBe("Same as Refactors: team_key (removed)");
+  expect((await signIns()).getByText("This one was removed. The next refinement won't start until you choose another.")).toBeInTheDocument();
+});
+
+it("lets a removed choice be cleared when there is nothing left to choose", async () => {
+  const user = userEvent.setup();
+  const made = app({
+    clis: [canRun("claude-code", [])],
+    choices: [choice("", "planner", null, "choice_removed")],
+  });
+  renderPage();
+  const planner = await select("Planner");
+  expect(planner.shows).toBe("A removed sign-in or key");
+
+  await user.selectOptions(planner.box, "");
+
+  await waitFor(() => expect(made.saves.map((save) => save.body)).toEqual([
+    { lane: "", cli: "claude-code", credential_id: null },
+  ]));
+});
+
+it("says there is no sign-in or key, with no empty select", async () => {
+  app({ clis: [canRun("claude-code", [])] });
+  renderPage();
+
+  const row = await signIns();
+  expect(row.getByText("No sign-in or key for Name of claude. Add one in Settings.")).toBeInTheDocument();
+  expect(row.queryByRole("combobox")).toBeNull();
+});
+
+it.each([
+  ["nothing saved", [] as ReturnType<typeof choice>[]],
+  ["the planner's saved one removed", [choice("", "planner", TEAM, "choice_removed")]],
+])("does not say to choose one where none is listed, with %s", async (_, choices) => {
+  // What the route answers an owner whose only one is a CLI API proxy: it lists none and refuses that default.
+  app({ clis: [canRun("claude-code", [], { default_problem: "proxy_not_offered" })], choices });
+  renderPage();
+
+  const row = await signIns();
+  expect(row.getByText("No sign-in or key for Name of claude. Add one in Settings.")).toBeInTheDocument();
+  expect(row.queryByText(/Choose one here/)).toBeNull();
+});
+
+it("says to choose one when there are several and none is the default", async () => {
+  app({
+    clis: [canRun("claude-code", [WORK, TEAM], { default_id: null, default_problem: "credential_ambiguous" })],
+  });
+  renderPage();
+
+  expect((await select("Planner")).shows).toBe("Your default (none set)");
+  expect((await signIns()).getAllByText("You have more than one for Name of claude. Choose one here, or set a default in Settings."))
+    .toHaveLength(2);
+});
+
+it("puts the saved one back and shows the route's sentence when a save is refused", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  made.refusal = { code: "choice_not_offered", message: "this one can't run this CLI" };
+  renderPage();
+  const planner = await select("Planner");
+
+  await user.selectOptions(planner.box, TEAM.credential_id);
+
+  expect(await (await signIns()).findByRole("alert")).toHaveTextContent("this one can't run this CLI");
+  expect((await select("Planner")).shows).toBe("Your default: work_account");
+  expect((await signIns()).queryByText("Saved.")).toBeNull();
+});
+
+it("draws no row, and asks for nothing, for someone the workflow is shared with", async () => {
+  const made = app({ owner: "someone-else" });
+  renderPage();
+
+  expect(await screen.findByRole("group", { name: "Agent" })).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  expect(made.reads).toEqual([]);
+});
+
+it("draws no row, and asks for nothing, for a CLI it has no name for", async () => {
+  const made = app({ settings: [agent("new-cli")] });
+  renderPage();
+
+  expect(await screen.findByRole("group", { name: "Agent" })).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  expect(made.reads).toEqual([]);
+});
+
+it("draws nothing, and no error, where the route answers 404", async () => {
+  const made = app();
+  made.status = 404;
+  renderPage();
+
+  expect(await screen.findByRole("group", { name: "Agent" })).toBeInTheDocument();
+  await waitFor(() => expect(made.reads).toHaveLength(1));
+  await act(() => new Promise((settled) => setTimeout(settled, 0)));
+  expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("offers Retry when the read fails for another reason", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  made.status = 500;
+  renderPage();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load your sign-ins and keys.");
+
+  made.status = 200;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+
+  expect((await select("Planner")).shows).toBe("Your default: work_account");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("reads again when a notice says a credential changed", async () => {
+  const made = app({ choices: [choice("", "planner", TEAM)] });
+  renderPage();
+  expect((await select("Planner")).shows).toBe("team_key · API key");
+
+  made.clis = [canRun("claude-code", [WORK])];
+  made.choices = [choice("", "planner", TEAM, "choice_removed")];
+  await waitFor(() => expect(streamSubjects()).toContain(`credentials:${USER}`));
+  act(() => emitChange([`credentials:${USER}`]));
+
+  await waitFor(async () => expect((await select("Planner")).shows).toBe("team_key (removed)"));
+});
+
+it("reads again when another tab saves a choice", async () => {
+  const made = app({ choices: [choice("", "planner", TEAM)] });
+  renderPage();
+  expect((await select("Planner")).shows).toBe("team_key · API key");
+
+  made.choices = [choice("", "planner", WORK)];
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => emitChange([`refinement:${WF}`]));
+
+  await waitFor(async () => expect((await select("Planner")).shows).toContain("work_account"));
+});

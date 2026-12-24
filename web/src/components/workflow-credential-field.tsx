@@ -1,0 +1,178 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId } from "react";
+
+import { refusalOf } from "@/components/workflow-refinement";
+import type { SettingPlace } from "@/components/workflow-setting-field";
+import { FieldHelp } from "@/components/ui/field-help";
+import { DatasetRequestError } from "@/data/dataset-client";
+import {
+  appCli,
+  fetchRefinementCredentials,
+  refinementKeys,
+  saveRefinementCredential,
+  type AgentPick,
+  type CredentialChoice,
+  type RefinementCredentials,
+  type RefinementSetting,
+} from "@/data/refinement-client";
+import type { CredentialKind } from "@/contracts";
+import { KIND_LABEL } from "@/lib/credential-catalog";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+
+const LABEL = "Sign-in or key";
+const ROLES = [["planner", "Planner"], ["builder", "Builder"]] as const;
+/** The select's value for a saved choice of which nothing is left. */
+const GONE = "gone";
+
+type CliCredentials = RefinementCredentials["clis"][number];
+
+/** A saved choice by its name, with why it runs nothing. */
+function choiceName(choice: CredentialChoice): string {
+  if (!choice.credential) return "A removed sign-in or key";
+  if (choice.problem === "choice_removed") return `${choice.credential.label} (removed)`;
+  return choice.problem ? `${choice.credential.label} (can't be used)` : choice.credential.label;
+}
+
+/** Why the next refinement would not start with what is shown, or null when it would. */
+function noticeOf(choice: CredentialChoice | undefined, offered: CliCredentials, cliName: string): string | null {
+  if (choice) {
+    if (!choice.problem) return null;
+    const why = choice.problem === "choice_removed" ? "was removed" : `has expired or can't run ${cliName}`;
+    return `This one ${why}. The next refinement won't start until you choose another.`;
+  }
+  // With none listed there is nothing to choose, whatever the route says of the default (a CLI API proxy is not listed).
+  if (!offered.credentials.length) return `No sign-in or key for ${cliName}. Add one in Settings.`;
+  switch (offered.default_problem) {
+    case null:
+      return null;
+    case "credential_ambiguous":
+      return `You have more than one for ${cliName}. Choose one here, or set a default in Settings.`;
+    default:
+      return `Your default can't run ${cliName} here. Choose one here.`;
+  }
+}
+
+/** Which of the owner's sign-ins and keys the planner and the builder run on, under the agent they run. */
+export function WorkflowCredentialField({ agent, place }: { agent: RefinementSetting; place: SettingPlace }) {
+  const { workflowId, userId, lane, owned } = place;
+  // The service's format makes an agent's value an object, never null.
+  const service = (agent.value as AgentPick).cli;
+  const cli = appCli(service);
+  const asked = owned && cli !== undefined;
+  const key = refinementKeys.credentials(userId, workflowId);
+  const credentials = useQuery({
+    queryKey: [...key, lane ?? ""],
+    queryFn: ({ signal }) => fetchRefinementCredentials(workflowId, lane, signal),
+    enabled: asked,
+  });
+  // A choice saved in another tab is announced for the workflow, not as a credential.
+  useLiveSubjects([asked && liveSubject.credentials(userId), asked && liveSubject.refinement(workflowId)], key);
+  // Where refinement is not set up the route is not there, and there is nothing to say.
+  const absent = credentials.error instanceof DatasetRequestError && credentials.error.status === 404;
+  if (!asked || absent) return null;
+  const offered = credentials.data?.clis.find((each) => each.cli === cli);
+  if (!offered && !credentials.isError) return null;
+  const choices = credentials.data?.choices.filter((choice) => choice.cli === cli) ?? [];
+  const cliName = agent.choices.find((choice) => choice.value === service)?.label ?? service;
+  // With nothing listed and nothing saved there is no select to draw.
+  const nothing = offered?.credentials.length === 0 && choices.length === 0;
+
+  return (
+    <div role="group" aria-label={LABEL} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
+      <div className="flex items-center gap-1.5 self-start text-[12px] text-muted">
+        <span>{LABEL}</span>
+        <FieldHelp label={LABEL} what="Which of your saved sign-ins or keys the planner and the builder run on." />
+      </div>
+      <div className="min-w-0 space-y-2">
+        {credentials.isError ? (
+          <p role="alert" className="flex flex-wrap items-center gap-2 text-[11.5px] text-err">
+            Could not load your sign-ins and keys.
+            <button type="button" className="button-secondary" onClick={() => void credentials.refetch()}>
+              Retry
+            </button>
+          </p>
+        ) : null}
+        {offered && nothing ? <p className="text-[11.5px] text-warn">{noticeOf(undefined, offered, cliName)}</p> : null}
+        {offered && !nothing
+          ? ROLES.map(([role, label]) => (
+              <RoleSelect
+                // What one CLI's save said is not said about another.
+                key={`${cli} ${role}`}
+                role={role}
+                label={label}
+                offered={offered}
+                cliName={cliName}
+                choices={choices.filter((choice) => choice.role === role)}
+                place={place}
+              />
+            ))
+          : null}
+      </div>
+    </div>
+  );
+}
+
+/** One role's select: what it falls back to, each usable sign-in and key, and a saved one that can't be used. */
+function RoleSelect({ role, label, offered, cliName, choices, place }: {
+  role: string;
+  label: string;
+  offered: CliCredentials;
+  cliName: string;
+  /** This role's saved choices for this CLI: the workflow's, and the lane's on a lane. */
+  choices: readonly CredentialChoice[];
+  place: SettingPlace;
+}) {
+  const { workflowId, userId, workflowName, lane = "" } = place;
+  const id = useId();
+  const client = useQueryClient();
+  const save = useMutation({
+    // One select's changes go one after another, so an older pick never lands last.
+    scope: { id: `refinement-credential ${workflowId} ${lane} ${role}` },
+    mutationFn: (value: string) =>
+      saveRefinementCredential(workflowId, role, { lane, cli: offered.cli, credential_id: value || null }),
+    /** Stays "Saving…" until the choices are read again. */
+    onSuccess: () => client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) }),
+  });
+  const own = choices.find((choice) => choice.lane === lane);
+  const inherited = lane ? choices.find((choice) => choice.lane === "") : undefined;
+  const fallback = offered.credentials.find((each) => each.credential_id === offered.default_id);
+  let first = "Your default";
+  if (inherited) first = `Same as ${workflowName}: ${choiceName(inherited)}`;
+  else if (fallback) first = `Your default: ${fallback.label}`;
+  else if (offered.default_problem === "credential_ambiguous") first = "Your default (none set)";
+  const chosen = own ? (own.credential?.credential_id ?? GONE) : "";
+  const notice = noticeOf(own ?? inherited, offered, cliName);
+
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="block font-mono text-[10.5px] text-faint">
+        {label}
+      </label>
+      <select
+        id={id}
+        className="input max-w-full text-[12px]"
+        value={save.isPending ? save.variables : chosen}
+        onChange={(event) => save.mutate(event.target.value)}
+      >
+        <option value="">{first}</option>
+        {offered.credentials.map((each) => (
+          <option key={each.credential_id} value={each.credential_id}>
+            {each.label} · {KIND_LABEL[each.kind as CredentialKind] ?? each.kind}
+          </option>
+        ))}
+        {/* A saved one that is no longer usable would otherwise show as another. */}
+        {own && !offered.credentials.some((each) => each.credential_id === chosen) ? (
+          <option value={chosen} disabled>
+            {choiceName(own)}
+          </option>
+        ) : null}
+      </select>
+      {notice ? <p className="text-[11.5px] text-warn">{notice}</p> : null}
+      {save.isPending ? <p role="status" className="text-[11px] text-muted">Saving…</p> : null}
+      {save.isSuccess ? <p role="status" className="text-[11px] text-ok">Saved.</p> : null}
+      {save.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(save.error)}</p> : null}
+    </div>
+  );
+}

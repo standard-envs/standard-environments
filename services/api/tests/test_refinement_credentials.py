@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from credential_vault_support import ROSTER, stored_key
 from fastapi import FastAPI
 from selected_reads_support import passes, selected_rows
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoUpdate
 
 from ge_api import deps
@@ -51,6 +52,8 @@ class Store:
             ),
             TraceFolderShare(folder_id=WORKFLOW, user_id=SHAREE.user_id),
         ]
+        #: Each notice queued and each commit, in order.
+        self.log: list[str] = []
 
     def choices(self) -> list[RefinementCredentialChoice]:
         """Each stored choice."""
@@ -74,6 +77,12 @@ class Store:
     async def execute(self, statement: Any) -> None:
         """Delete the rows a statement matches, or store one over the row its conflict
         target finds, where an empty value equals another."""
+        if isinstance(statement, sa.sql.Select):
+            compiled = statement.compile(dialect=postgresql.dialect())
+            assert "pg_notify" in str(compiled)
+            (subjects,) = (v for v in compiled.params.values() if isinstance(v, list))
+            self.log.append(f"notify {' '.join(subjects)}")
+            return
         if isinstance(statement, sa.sql.dml.Delete):
             for row in self.choices():
                 if passes(row, statement):
@@ -94,6 +103,7 @@ class Store:
 
     async def commit(self) -> None:
         """Every row is stored as it is written."""
+        self.log.append("commit")
 
 
 class Page:
@@ -227,6 +237,20 @@ async def test_clearing_a_choice_leaves_no_row_behind(page: Page) -> None:
     await page.choose(None)
     assert [row.eval_id for row in page.store.choices()] == [None, None, EVAL]
     assert (await page.choose(None)).status_code == 200
+
+
+async def test_a_saved_or_cleared_choice_is_announced_as_it_commits(page: Page) -> None:
+    """The owner's other tabs read the choice again; a refused save says nothing."""
+    saved = [f"notify refinement:{WORKFLOW}", "commit"]
+    work = page.save("Work")
+    assert (await page.choose(work)).status_code == 200
+    assert page.store.log == saved
+    assert (await page.choose(None)).status_code == 200
+    assert page.store.log == saved * 2
+    codex = page.save("Codex", OPENAI)
+    assert (await page.choose(codex)).status_code == 409
+    assert (await page.choose(work, who=STRANGER)).status_code == 404
+    assert page.store.log == saved * 2
 
 
 @pytest.mark.parametrize("who", [SHAREE, STRANGER, ADMIN], ids=lambda who: who.user_id)

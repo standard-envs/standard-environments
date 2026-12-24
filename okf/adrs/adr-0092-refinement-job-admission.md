@@ -60,9 +60,9 @@ job's machine time, on 2026-12-23 for
 same day for [STA-1485](https://linear.app/standard-environments/issue/STA-1485): a job is
 charged for the machine Google says it had, not for the one the service named.
 Decision 16, the owner's saved choice of a credential, was added on 2026-12-23 for
-[STA-1441](https://linear.app/standard-environments/issue/STA-1441); no page shows it yet.
-The routes are built and off: both account settings are empty by default, and nothing
-calls them yet.
+[STA-1441](https://linear.app/standard-environments/issue/STA-1441); a workflow's and a
+lane's settings pages show it since the same day. The routes are built and off: both account
+settings are empty by default.
 
 ## Context
 
@@ -332,6 +332,10 @@ another: every job's machine runs as the same Google account.
     owner reads which chosen one was removed. Saving takes only a credential of theirs that
     could run the CLI now, and answers the same for another person's as for one that does not
     exist. A new choice counts from the next job; a running job keeps what it was admitted with.
+
+    The settings page shows the choice under the agent, for the CLI that level's agent runs.
+    The service's records name a CLI as it does itself (`claude`, `codex`, `agy`), so the page
+    maps each to the app's name, and draws nothing for one it can't name.
 
 ## Alternatives considered
 

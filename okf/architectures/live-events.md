@@ -612,8 +612,9 @@ sends nothing; the pass's upsert always names it, so a rewrite with the same dig
 too (Postgres's `UPDATE OF` rule, read from the migration and not tested).
 
 Credential inserts, deletes and supported changes to displayed metadata send
-`credentials:<owner id>` at commit. The owner's Vault REST fallback, agent roster
-and judge catalog re-read, and other users cannot subscribe. The credential PATCH
+`credentials:<owner id>` at commit. The owner's Vault REST fallback, agent roster,
+judge catalog and a workflow's settings page (STA-1441) re-read, and other users cannot
+subscribe. The credential PATCH
 keeps provider and kind fixed. Direct SQL changes to those two columns send only the
 internal `queue:credential-display` wake for display repair. A legacy insert or
 change to a health input schedules the same repair. Last-used-only and unchanged
@@ -630,7 +631,7 @@ writes send neither subject.
 | `harbor_checks` | task id or draft id | the REST read from `REST_READS` (2026-11-11): `visible_to` for a task version, the draft read rule for a draft (`authoring.readable_drafts`): one set-based query on `task_drafts` drops unknown ids and admits the viewer's own drafts (any, for an operator), so only another author's draft takes the per-draft base-task check. `harbor_check_runs` sends it when a run is queued or deleted and when its `passed` or `recorded_at` moves; a draft's subject is its draft id, so one subscription covers every revision |
 | `trace_folder` | trace folder id | the REST read from `REST_READS` (2026-12-04, STA-284): `readable_trace_folders`, which checks access at subscription time for owners in every role and shared readers who are neither admins nor devs. Sent by `notify_trace_folder` when the owner creates, renames, shares, unshares or deletes the folder, deletes a group in it, or links or unlinks its repository, and when a linked repository is removed (2026-12-22, STA-1419). Upload finalize and the conversion worker also send it when they add a group or change its status. See `trace-data.md` |
 | `trace_run` | live workflow run id | the REST read from `REST_READS` (2026-12-22, STA-1139): `readable_trace_runs`, the `trace_folder` rule applied to the run's workflow. Sent by `notify_trace_run` when a run or one of its sessions starts, ends or reopens and on each stored batch. See `trace-data.md` |
-| `refinement` | workflow id, optionally followed by a round id | whoever may read the workflow, by `readable_trace_folders` (`guarded` kind; `PARTED` in `live_changes.py` reads the workflow out of a round's key). The first form changes with anything in the workflow's refinement, the second with that round. Sent by `notify_refinement` when the refinement service or one of its jobs says so through `/internal/refinement` (2026-12-22, STA-1390, [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)), and by the control worker for each answer to a [run-ended event](trace-data.md#the-run-ended-event-sta-1364); no page subscribes yet |
+| `refinement` | workflow id, optionally followed by a round id | whoever may read the workflow, by `readable_trace_folders` (`guarded` kind; `PARTED` in `live_changes.py` reads the workflow out of a round's key). The first form changes with anything in the workflow's refinement, the second with that round. Sent by `notify_refinement` when the refinement service or one of its jobs says so through `/internal/refinement` (2026-12-22, STA-1390, [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)), by the control worker for each answer to a [run-ended event](trace-data.md#the-run-ended-event-sta-1364), and by the app for an owner's press, a logged event call, and a saved or cleared sign-in or key choice (STA-1441); the workflow list, its runs and its settings page re-read on it |
 | `refinement_evals` | user id | that user (`self` kind): one of their evals changed, without saying which; sent like `refinement` |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
