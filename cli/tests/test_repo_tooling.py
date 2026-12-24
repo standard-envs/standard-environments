@@ -3335,7 +3335,7 @@ def test_a_pull_checkout_or_rebase_rebuilds_the_ignored_okf_graph(
     so the shared hooks rebuild each checkout's copy after its notes change."""
     ran = _run_graph_hook(tmp_path, hook, *args)
 
-    # Codex: the tool runs from the hooks' own checkout, never the checked-out branch.
+    # Codex: the tool runs from the hooks' own checkout.
     hooks_checkout = Path(__file__).parents[2]
     repo = (tmp_path / "repo").resolve()
     assert ran.split()[1:] == [
