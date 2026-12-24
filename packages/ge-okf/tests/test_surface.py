@@ -2,7 +2,10 @@
 
 import shutil
 import subprocess
+import sys
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from typer.testing import CliRunner
@@ -66,12 +69,33 @@ def test_a_checkout_without_the_script_has_no_code_layer(tmp_path: Path) -> None
 
 
 def test_the_map_runs_from_this_tool_never_from_the_checkout(repo: Path) -> None:
-    """The graph hook runs on any branch, so a branch's script must not be imported."""
+    """The map comes from the tool's own install, so a script planted in the repository
+    passed to it is not run."""
     planted = "import pathlib\npathlib.Path(__file__).with_name('ran').touch()\n"
     (repo / "scripts/surface_map.py").write_text(planted)
     module = load_surface_map(repo)
     assert module is not None and hasattr(module, "read_facts")
     assert not (repo / "scripts/ran").exists()
+
+
+def test_the_map_loads_without_the_repository_root_on_the_path(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ge-okf command runs with the repository root off sys.path, so the map still
+    imports its sibling `repo_scans`; a map that fails to load restores sys.path."""
+    entries = [entry for entry in sys.path if Path(entry or ".").resolve() != ROOT]
+    monkeypatch.setattr(sys, "path", entries)
+    for name in ("repo_scans", "scripts"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    before = list(entries)
+    module = load_surface_map(repo)
+    assert module is not None and hasattr(module, "read_facts")
+    assert sys.path is entries and sys.path == before
+    failing = mock.Mock(side_effect=RuntimeError("map broke"))
+    monkeypatch.setattr(SourceFileLoader, "exec_module", failing)
+    with pytest.raises(RuntimeError, match="map broke"):
+        load_surface_map(repo)
+    assert sys.path is entries and sys.path == before
 
 
 def test_the_graph_links_each_test_to_the_code_it_is_aimed_at(repo: Path) -> None:

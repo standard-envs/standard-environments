@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-1549-okf-graph-import"
+  at: "2026-12-24T16:10:40.291503Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because packages/ge-okf/src/ge_okf/surface.py is among its sources (line 27), not re-read in full. Read lines 483-500 (ge-okf surface and graph layer, selection) against the change; those lines still hold. Not read: the rest of the note, including its other mentions of surface_map.py."
+  details: "No line of this note changed; the loader now puts the map folder on the import path while it loads."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/sta-1549-okf-graph-import"
+  at: "2026-12-24T16:58:44.552014Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 180-200 (the graph export item and the code-layer paragraph). Checked lines 184-186 against .githooks/okf-graph-refresh lines 2-3, 7 and 20-21, and against each of the five post hooks, each one exec line of that script (post-commit, post-rewrite, post-checkout, post-merge and post-applypatch, all read this session). Verdict covers lines 180-200 only. Not read: lines 1-179 and 201 to the end."
+  details: "Lines 185-186 read: with the hooks' own checkout's ge-okf, never the checked-out branch's code. Now: with the ge-okf of the checkout that holds the hook. The never-clause was false with a relative core.hooksPath, measured in this worktree. Nothing else in the note changed."

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Rebuilds the git-ignored OKF graph in the background with the hooks' own checkout's
-# ge-okf (never the checked-out branch's code), one run at a time per worktree.
+# Rebuilds the git-ignored OKF graph in the background with the ge-okf of the checkout
+# that holds this hook, one run at a time per worktree.
 repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 [ -d "$repo_root/okf" ] && [ ! -L "$repo_root/okf" ] || exit 0
 git_dir=$(git rev-parse --absolute-git-dir) || exit 0
