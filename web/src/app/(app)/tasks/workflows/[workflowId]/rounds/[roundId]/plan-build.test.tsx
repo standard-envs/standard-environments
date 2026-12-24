@@ -68,6 +68,7 @@ function evalForm(offered: boolean) {
       counts: { findings: 0, causes: 0, worked: 0, sessions: 1 },
       fields: [],
       roles: [],
+      runs: [{ needs_time_limit: false }],
       running: [],
       newer_round: null,
       refused: offered ? null : { summary: "The refinement is being revised." },
