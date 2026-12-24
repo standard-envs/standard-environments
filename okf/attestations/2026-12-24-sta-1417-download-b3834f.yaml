@@ -61,3 +61,24 @@
   status: unknown
   method: "Dependency-only: Named because web/src/data/dataset-client.ts exports errorDetail, unchanged. Searched the note for errorDetail, error detail and refusal text; no hit describes that function. The note was not re-read."
   details: "Attestation only: no behavior of dataset-client.ts changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T23:15:37.123332Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because errorDetail in web/src/data/dataset-client.ts is exported and takes an optional fallback sentence; without one it says what it said before. Searched the note for errorDetail, 'request failed' and dataset-client; no hit describes that function. The note was not re-read."
+  details: "Attestation only: datasetJson, its one caller in dataset-client.ts, shows the same words as before."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T23:15:38.516647Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because errorDetail in web/src/data/dataset-client.ts is exported and takes an optional fallback sentence; without one it says what it said before. Searched the note for errorDetail, 'request failed' and dataset-client; no hit describes that function. The note was not re-read."
+  details: "Attestation only: datasetJson, its one caller in dataset-client.ts, shows the same words as before."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T23:15:39.871459Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because errorDetail in web/src/data/dataset-client.ts is exported and takes an optional fallback sentence; without one it says what it said before. Searched the note for errorDetail, 'request failed' and dataset-client; no hit describes that function. The note was not re-read."
+  details: "Attestation only: datasetJson, its one caller in dataset-client.ts, shows the same words as before."

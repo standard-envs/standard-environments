@@ -155,7 +155,11 @@ export async function fetchWorkflowArchive(folderId: string): Promise<Blob> {
   const response = await fetch(path, { cache: "no-store" }).catch(broke);
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
-    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+    const { status } = response;
+    throw new DatasetRequestError(
+      errorDetail(payload, status, `The download failed with HTTP ${status}.`),
+      status,
+    );
   }
   return response.blob().catch(broke);
 }
