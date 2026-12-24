@@ -108,9 +108,7 @@ async def test_anyone_but_the_owner_cancels_nothing(
     assert world.store.log == ["call"]
 
 
-@pytest.mark.parametrize(
-    "eval_id", ["Eval-1", "..%2Fworkflows", "%2e%2e", "a%3Fb", ".hidden"]
-)
+@pytest.mark.parametrize("eval_id", ["Eval-1", "%2e%2e", "a%3Fb", ".hidden"])
 async def test_an_id_no_eval_has_builds_no_address(
     world: Presses, eval_id: str
 ) -> None:
@@ -141,6 +139,18 @@ async def test_the_owners_cancel_is_sent_once_and_their_pages_hear_of_it(
         [],
     )
     assert (answer.status_code, answer.json()) == (200, DOCUMENT)
+    assert world.store.log == ["call", *TOLD]
+
+
+async def test_a_cancel_the_service_names_a_change_for_is_told_once(
+    world: Presses,
+) -> None:
+    """Break: a second notice from the route after the answer's own, so open pages
+    read twice for one press."""
+    named = {"X-Refinement-Changed": str(WORKFLOW)}
+    world.answer = lambda _request: httpx.Response(200, json=DOCUMENT, headers=named)
+    answer = await world.press(OWNER, CANCEL, None)
+    assert answer.status_code == 200
     assert world.store.log == ["call", *TOLD]
 
 

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -205,6 +207,18 @@ it("asks again before cancelling, sends one press and then reads Cancelling", as
   expect(screen.getByText("Stopping the job and its containers.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Cancel|Sending/ })).not.toBeInTheDocument();
   expect(made.presses).toBe(1);
+});
+
+it("draws the confirm's two buttons with styles the stylesheet has", async () => {
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: "Cancel eval" }));
+  // Relative to web/, where vitest.config.mts runs every suite.
+  const styles = readFileSync("src/app/globals.css", "utf8");
+  for (const name of ["Keep running", "Cancel eval"]) {
+    const kinds = [...screen.getByRole("button", { name }).classList].filter((each) => each.startsWith("button-"));
+    expect(kinds).not.toEqual([]);
+    for (const kind of kinds) expect(styles).toMatch(new RegExp(`\\.${kind}(?![\\w-])`));
+  }
 });
 
 it("offers nothing to press while a press is out", async () => {
