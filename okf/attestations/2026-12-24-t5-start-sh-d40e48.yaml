@@ -75,3 +75,17 @@
   status: pass
   method: "Re-read the start.sh subsection after the review fixes against JobSubmitRequest's validator, runs.runs_team, service._require_job_compose and results.py's use of the trial's own agent name. The rest of the note was not re-read."
   details: "A launch from the package's own start.sh (STA-1565): only sandbox and estimated_usd go beside it, the worker skips the Compose policy, and runs_team does not count it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:23:12.356843Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on _project_team_run against runs.runs_team and results.py's team_run argument. The rest of the note was not re-read."
+  details: "runs_team leaves out a launch from a package's own start.sh (STA-1565); such a run counts as a team's through its trials."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:23:15.734996Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for runs_team, start_sh, start.sh and lineup row: none. The new test in test_team_gateway_routes.py covers a job with no seat credential. Not re-read."
+  details: "Named because its test file gained a launch from a package's start.sh, which binds no team credential."

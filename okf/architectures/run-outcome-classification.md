@@ -3211,7 +3211,7 @@ regrade of a team trial follows the same rule on every lane.
 `task_history.read_attempt` hands ingest no hub usage, so a history import's Harbor cost for a team
 trial is a known amount too.
 
-`_project_team_run` settles a run's cost, for a job whose config names the team harness (`runs_team`) or
+`_project_team_run` settles a run's cost, for a job whose config names the team harness (`runs_team`, which leaves out a launch from a package's own `start.sh`) or
 whose ingest read a team trial. It compares the gateway's reading (left out when a grader's copy or no
 trial was read), the job's previous cost, its stored trials' costs and Harbor's sum. The gateway's
 reading, a previous gateway cost with no partial marker, and the trials' sum when every trial was read
