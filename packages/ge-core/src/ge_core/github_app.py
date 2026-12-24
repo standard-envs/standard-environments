@@ -31,6 +31,8 @@ READ_PERMISSIONS = {"contents": "read", "metadata": "read"}
 WRITE_PERMISSIONS = {"contents": "write", "pull_requests": "write", "metadata": "read"}
 #: A read token that also lists pull requests, to see whether one was merged.
 PULLS_PERMISSIONS = {**READ_PERMISSIONS, "pull_requests": "read"}
+#: To say how one pull request stands: it reads no file and writes nothing.
+PULL_ONLY_PERMISSIONS = {"pull_requests": "read"}
 #: How long an install URL's `state` stays good: the round trip through GitHub.
 STATE_SECONDS = 15 * 60
 
@@ -394,6 +396,10 @@ class GithubApp:
                 "Pull requests: read permission; its permissions are at {url}",
             )
             raise
+
+    async def pull_only_token(self, installation_id: int, github_repo_id: int) -> str:
+        """A token that reads the repository's pull requests and nothing else of it."""
+        return await self._mint(installation_id, github_repo_id, PULL_ONLY_PERMISSIONS)
 
     async def write_token(
         self, installation_id: int, github_repo_id: int

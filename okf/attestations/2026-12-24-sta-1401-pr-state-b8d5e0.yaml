@@ -1,0 +1,18 @@
+- note: "okf/adrs/adr-0085-app-write-token.md"
+  by: "claude/sta-1401-pr-state"
+  at: "2026-12-24T03:11:38.015095Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only for github_app.py. Read its Decision section and searched it for token, permission and pull request: write_token and installation_token are unchanged; a new read-only token is added beside them. The other sections were not re-read."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1401-pr-state"
+  at: "2026-12-24T03:11:39.546351Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only for routers/refinement.py. Searched it for that file, pull request and the workflow routes, and read its table of internal routes: the new public read is not one of them and hands out no token. The rest was not re-read."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1401-pr-state"
+  at: "2026-12-24T03:11:41.016693Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only for routers/refinement.py. Searched it for route, GET, POST and /refinement: it lists no app route, and the new read needs no setting it does not name. The rest was not re-read."

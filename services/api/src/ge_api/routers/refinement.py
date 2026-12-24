@@ -16,6 +16,7 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
+    OptionalGithub,
     Refinement,
     SessionUser,
     require_refinement,
@@ -31,6 +32,7 @@ from ge_api.services.refinement_credentials import (
     save_choice,
 )
 from ge_api.services.refinement_jobs import NamedRun, named_run
+from ge_api.services.refinement_pull_request import PullState, pull_request_state
 from ge_api.services.refinement_roles import RefinementRefused, Text
 from ge_api.services.traces import (
     TraceNotFound,
@@ -211,6 +213,34 @@ async def list_refinement_events(
     lane or name, with that *outcome*, `from` one time on and before another."""
     search = EventSearch(before, run, outcome, since, until)
     return await read_events(session, refinement, principal.user_id, workflow, search)
+
+
+class PullStanding(BaseModel):
+    """How a round's pull request stands."""
+
+    state: PullState
+
+
+@router.get(
+    "/workflows/{workflow_id}/rounds/{round_id}/pull-request",
+    summary="Whether a round's pull request is open, merged or closed",
+)
+async def get_refinement_pull_request(
+    workflow_id: UUID,
+    workflow: OneWorkflow,
+    # The shape of the service's ids, so nothing that could name another address.
+    round_id: Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9_.-]*$")],
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+    github: OptionalGithub,
+) -> PullStanding:
+    """What GitHub says now of the pull request the round's record names."""
+    document = await refinement.read(
+        principal.user_id, workflow, f"/v1/rounds/{round_id}"
+    )
+    state = await pull_request_state(session, github, workflow_id, document, round_id)
+    return PullStanding(state=state)
 
 
 @router.get(

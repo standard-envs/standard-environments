@@ -129,6 +129,12 @@ read token. An installation that does not hold that permission gets
 `GithubPermissionsNotApproved` there, naming the permission and the installation's page
 ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)).
 
+`GithubApp.pull_only_token` mints a token with `pull_requests: read` and no other
+permission asked for. The app uses it to say how a refinement round's pull request stands,
+after the read checks passed on a plain read token, and hands it to nobody
+([ADR-0086](../adrs/adr-0086-refinement-service.md)). Where GitHub gives none, the state
+reads as not known.
+
 During set discovery, only integer schema 2 manifests containing a `[team]` table describe
 plugin workflows. A `[sandbox]` table without `[tasks]`, `[generate]` or
 `[pipeline]` also puts a file outside eval discovery. The team check runs first.

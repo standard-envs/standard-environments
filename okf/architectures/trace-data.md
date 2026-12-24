@@ -794,6 +794,15 @@ their call, as for Refine; saving the plan keeps the ten seconds. After a press 
 the round again. An unsaved edit of the plan stays in the browser's storage under the user and
 the round until it is saved or discarded, or the plan is approved.
 
+Another read, `GET /refinement/workflows/{id}/rounds/{round_id}/pull-request` (STA-1401),
+says how the pull request a round's record names stands: `open`, `merged`, `closed` or
+`unknown`, for the same people and with the same 404 and 503 as the other reads. The link is
+the service's record's, never the browser's, and GitHub is asked only about a repository
+that a round of this workflow worked on, while the person who connected it can still read
+it, with a token that reads pull requests and nothing else. Whatever GitHub refuses or
+leaves unanswered is `unknown`, a 200. The answer is stored nowhere and no timer asks
+again.
+
 Creation and rename trim surrounding whitespace and reject an empty name.
 
 Group and folder responses omit all CAS digests. Group reads build and encode the
