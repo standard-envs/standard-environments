@@ -2207,6 +2207,9 @@ def test_create_builds_launches_once_and_prints_ssh(
             },
         ),
         ("--no-privileged", {"privileged": False}),
+        # Taken by the server, though the file itself could not say either.
+        ("--name My_Team", {"name": "My_Team"}),
+        ("--branch ghp_" + "a1B2" * 9, {"branch": "ghp_" + "a1B2" * 9}),
     ],
 )
 def test_create_sends_only_the_options_given(
@@ -2359,11 +2362,12 @@ def test_create_prints_commands_that_pick_out_the_new_sandbox(
     _picks_new(CliRunner().invoke(app, create).stderr, rm)
 
 
-def test_create_type_is_not_held_to_a_disk_the_file_never_wrote(
-    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("disk", ["", "disk_gb=60\n"])
+def test_create_type_is_not_held_to_the_disk_of_the_files_size(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch, disk: str
 ) -> None:
-    """The file's smaller size has a smaller default disk; `--type` replaces both."""
-    small = '[sandbox]\nname="my-team"\nsize="small"\n'
+    """No disk is sent, so the file's, written or default, cannot refuse `--type`."""
+    small = '[sandbox]\nname="my-team"\nsize="small"\n' + disk
     folder, server = _launch_setup(tmp_path, monkeypatch, small)
     res = CliRunner().invoke(app, ["sandbox", "create", str(folder), "--type", "large"])
     assert res.exit_code == 0, res.output

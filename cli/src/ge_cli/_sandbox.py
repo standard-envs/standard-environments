@@ -17,6 +17,7 @@ from uuid import UUID
 
 import httpx
 import typer
+from pydantic import ValidationError
 
 from ge_cli import COMMAND, _gateway_trace, _push, _sandbox_ssh
 from ge_cli_core.harness_package import local_files, pack
@@ -361,7 +362,7 @@ def _confirm_own_keys(
     """Ask once before the caller's own keys go where an organization can use them."""
     # Review (consent for a file's keys in one's own workspace), invalid: running a
     # folder runs its file, as it runs its Dockerfile, and `create` names the keys.
-    # A stand-in key works only against its saved hosts; a `plain` one is the value.
+    # Most keys go in as a made-up value, a plain one as itself.
     preview = request(
         "GET",
         "/sandbox-secrets",
@@ -403,14 +404,21 @@ def _launch_fields(**given: Any) -> dict[str, Any]:
 
 
 def _check_options(section: SandboxSection, fields: dict[str, Any]) -> None:
-    """Refuse, as the file would be, an option that takes the file's place."""
+    """Refuse, in the file's words, an option value the launch would refuse."""
     table = section.model_dump(exclude_unset=True)
+    # No disk is sent, and the launch holds only a sent one to the size.
+    table.pop("disk_gb", None)
     for key, value in fields.items():
         if key in SandboxAccess.model_fields:
             table.setdefault("access", {})[key] = value
-        elif key in SandboxSection.model_fields:
+        # The server makes a name out of any text, so `--name` is not checked.
+        elif key != "name" and key in SandboxSection.model_fields:
             table[key] = value
-    validate_sandbox(table)
+    try:
+        SandboxSection.model_validate(table)
+    except ValidationError:
+        # Only for the words: its scan for keys is no rule of the launch.
+        validate_sandbox(table)
 
 
 def _print_summary(row: dict[str, Any], *, err: bool) -> None:

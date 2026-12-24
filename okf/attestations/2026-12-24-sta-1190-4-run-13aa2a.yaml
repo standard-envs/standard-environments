@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read lines 156-176 of okf/architectures/repo-sources.md against _check_options, _create, _named_running and run_sandbox in cli/src/ge_cli/_sandbox.py, and against the secret kinds in the hosted service's model. The rest of the note was not read."
   details: "Added the option checks, the secrets line, the unasked file secrets and the run NAME states."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T13:50:25.808610Z"
+  kind: reread
+  status: pass
+  method: "read the sandbox paragraph against cli/src/ge_cli/_sandbox.py and the launch route's rules, then ran the CLI tests"
+  details: "options are checked by the file's rules except --name, the key scan and the file's disk; secrets named before the build; run NAME while starting or with a start error"
