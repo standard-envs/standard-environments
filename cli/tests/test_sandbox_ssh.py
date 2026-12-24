@@ -1,12 +1,29 @@
-"""`se sandbox setup ssh` and `se sandbox ssh`, on a temporary home and without ssh."""
+"""`se sandbox setup ssh`, `se sandbox ssh` and `ssh-connect`, on a temporary home."""
 
+import asyncio
+import fcntl
+import json
 import os
+import shlex
+import signal
 import subprocess
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
+import websockets.asyncio.client as ws_client
 from typer.testing import CliRunner
+from websockets.datastructures import Headers
+from websockets.exceptions import (
+    ConnectionClosedError,
+    ConnectionClosedOK,
+    InvalidStatus,
+)
+from websockets.frames import Close
+from websockets.http11 import Response as WsResponse
 
 from ge_cli import _push, _sandbox_ssh, _workflow_state
 from ge_cli.main import app
@@ -22,6 +39,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder.mkdir()
     monkeypatch.setenv("HOME", str(folder))
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "se config"))
+    monkeypatch.delenv("GE_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     program = tmp_path / "bin dir" / "se"
     program.parent.mkdir()
     program.touch(mode=0o755)
@@ -115,13 +134,46 @@ def test_our_config_is_private_and_keeps_the_persons_agent_out(tmp_path: Path) -
         path = _sandbox_ssh.write_config()
     finally:
         os.umask(before)
-    assert path == tmp_path / "se config" / "ssh" / "config"
+    ssh_dir = tmp_path / "se config" / "ssh"
+    sock_dir = _sandbox_ssh._socket_folder(ssh_dir)
+    assert path == ssh_dir / "config"
     assert path.stat().st_mode & 0o777 == 0o600
+    assert len(str(sock_dir / f"{'0' * 40}.agent").encode()) <= 103
     lines = path.read_text().splitlines()
-    for option in ("ForwardAgent no", "ForwardX11 no", "Port 22", "IdentityFile none"):
+    for option in (
+        "ForwardAgent no",
+        "ForwardX11 no",
+        "Port 22",
+        "ProxyJump none",
+        "IdentityFile none",
+    ):
         assert f"    {option}" in lines
-    assert f"    ProxyCommand '{tmp_path}/bin dir/se' sandbox ssh-connect %h" in lines
-    assert f'    IdentityAgent "{tmp_path}/se config/ssh/%h.agent"' in lines
+    assert f'    IdentityAgent "{sock_dir}/%C.agent"' in lines
+    assert f'    UserKnownHostsFile "{ssh_dir}/%C.known_hosts"' in lines
+    proxy = next(line for line in lines if line.startswith("    ProxyCommand "))
+    assert f"'{tmp_path}/bin dir/se' sandbox ssh-connect" in proxy
+    assert f"--dir {shlex.quote(str(ssh_dir))}" in proxy
+    assert f"--config-home {shlex.quote(str(tmp_path / 'se config'))}" in proxy
+    assert proxy.endswith("--port %p --user '%r' -- '%h'")
+
+
+def test_socket_folder_uses_ssh_dir_when_short_and_falls_back_when_long(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Normal `~/.config/se/ssh` keeps sockets inline; long folders stay <= 103 B."""
+    short_dir = Path("/Users/a/.config/se/ssh")
+    assert _sandbox_ssh._socket_folder(short_dir) == short_dir
+
+    long_dir = Path("/a" * 40 + "/ssh")
+    fallback = _sandbox_ssh._socket_folder(long_dir)
+    assert fallback != long_dir
+    assert len(str(fallback / f"{'0' * 40}.agent").encode()) <= 103
+    assert str(fallback).startswith(f"/tmp/se-ssh-{os.getuid()}-")
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/u")
+    xdg_dir = _sandbox_ssh._socket_folder(long_dir)
+    assert str(xdg_dir).startswith("/run/u/se-ssh-")
+    assert len(str(xdg_dir / f"{'0' * 40}.agent").encode()) <= 103
 
 
 def test_a_percent_in_the_folder_is_not_read_as_a_token(
@@ -133,8 +185,9 @@ def test_a_percent_in_the_folder_is_not_read_as_a_token(
     written = f"{tmp_path}/100%%/ssh"
     assert f'Include "{written}/config"' in (home / ".ssh" / "config").read_text()
     ours = (tmp_path / "100%" / "ssh" / "config").read_text()
-    assert f'    IdentityAgent "{written}/%h.agent"' in ours
-    assert f'    UserKnownHostsFile "{written}/%h.known_hosts"' in ours
+    assert f'    UserKnownHostsFile "{written}/%C.known_hosts"' in ours
+    assert f"--dir {written}" in ours
+    assert f"--config-home {tmp_path}/100%%" in ours
 
 
 def _server(
@@ -210,3 +263,485 @@ def test_replace_file_writes_the_same_bytes_for_text_and_bytes(
     assert (tmp_path / "new" / "file").read_bytes() == b"a\r\nb\n"
     assert (tmp_path / "new" / "file").stat().st_mode & 0o777 == 0o640
     assert list((tmp_path / "new").iterdir()) == [tmp_path / "new" / "file"]
+
+
+class _FakeWebSocket:
+    """In-memory WebSocket stand-in recording sent frames, close calls and replies."""
+
+    def __init__(
+        self,
+        incoming: list[bytes | str],
+        *,
+        close_exc: BaseException | None = None,
+        wait_for_close: bool = False,
+    ) -> None:
+        """Queue *incoming* frames and optional close error or hang-until-close."""
+        self.incoming = list(incoming)
+        self.close_exc = close_exc
+        self.wait_for_close = wait_for_close
+        self.sent: list[bytes] = []
+        self.closed: list[tuple[int, str]] = []
+        self._closed_event: asyncio.Event | None = None
+
+    async def send(self, data: bytes) -> None:
+        """Record an outgoing binary frame."""
+        assert isinstance(data, bytes)
+        self.sent.append(data)
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        """Record a close frame and unblock any waiting iterator."""
+        self.closed.append((code, reason))
+        if self._closed_event is not None:
+            self._closed_event.set()
+
+    def __aiter__(self) -> AsyncIterator[bytes | str]:
+        """Yield queued incoming frames, then close or raise."""
+        return self._iterate()
+
+    async def _iterate(self) -> AsyncIterator[bytes | str]:
+        """Deliver queued frames and terminate according to the test's close mode."""
+        for frame in self.incoming:
+            yield frame
+        if self.wait_for_close:
+            self._closed_event = asyncio.Event()
+            await self._closed_event.wait()
+            return
+        if self.close_exc is not None:
+            raise self.close_exc
+
+
+def _open_pipes(payload: bytes = b"") -> tuple[int, int, int, int]:
+    """Create stdin and stdout pipes, optionally prewriting *payload* without EOF."""
+    in_r, in_w = os.pipe()
+    out_r, out_w = os.pipe()
+    if payload:
+        os.write(in_w, payload)
+    return in_r, in_w, out_w, out_r
+
+
+def _read_all_and_close(fd: int) -> bytes:
+    """Drain *fd* until EOF and close it."""
+    chunks: list[bytes] = []
+    try:
+        while chunk := os.read(fd, 65536):
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    return b"".join(chunks)
+
+
+def _mock_connect_server(
+    monkeypatch: pytest.MonkeyPatch,
+    rows: list[dict[str, Any]],
+    *,
+    conn_status: int = 200,
+    conn_body: dict[str, Any] | None = None,
+) -> list[tuple[str, str, Any]]:
+    """Sign in and mock `/sandboxes` and `/sandboxes/{id}/connections`."""
+    _push.save_login(_push.Login(url="https://se.example/api/ge", key="secret-key"))
+    calls: list[tuple[str, str, Any]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Serve the sandbox list and the SSH connection ticket route."""
+        assert request.headers["Authorization"] == "Bearer secret-key"
+        body = json.loads(request.content) if request.content else None
+        calls.append((request.method, request.url.path, body))
+        if request.method == "GET" and request.url.path == "/api/ge/sandboxes":
+            return httpx.Response(200, json=rows)
+        if request.method == "POST" and request.url.path.endswith("/connections"):
+            payload = conn_body or {
+                "certificate": "ssh-ed25519-cert-v01@openssh.com CERTDATA",
+                "url": f"wss://gw.example/v1/ssh/{FIRST}",
+                "ticket": "one-use-ticket",
+                "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST",
+                "expires_at": "2026-12-24T00:01:00Z",
+            }
+            return httpx.Response(conn_status, json=payload)
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    transport = httpx.MockTransport(answer)
+    monkeypatch.setattr(_push, "client", lambda: httpx.Client(transport=transport))
+    return calls
+
+
+def test_ssh_connect_prepares_known_hosts_agent_and_cleans_keys_before_ws(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Host key and agent cert are ready and temp keys are gone before the WS opens."""
+    api_calls = _mock_connect_server(
+        monkeypatch, [{"sandbox_id": FIRST, "name": "box"}]
+    )
+    ssh_dir = tmp_path / "se config" / "ssh"
+    sock_dir = Path("/tmp") / f"se-t-{os.getpid()}-a"
+    events: list[str] = []
+    ws_kwargs: dict[str, Any] = {}
+    fake_ws = _FakeWebSocket([b"SSH-2.0-OpenSSH\r\n", b"banner"])
+
+    def fake_run(
+        argv: list[str],
+        *,
+        env: dict[str, str] | None = None,
+        start_new_session: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        """Stand in for ssh-keygen, ssh-add and ssh-agent, checking lock and output."""
+        cmd = argv[0]
+        if cmd == "ssh-keygen":
+            key_path = Path(argv[argv.index("-f") + 1])
+            key_path.write_text("PRIVATE-KEY")
+            Path(f"{key_path}.pub").write_text("ssh-ed25519 AAAAPUB test@local\n")
+            events.append("keygen")
+            return subprocess.CompletedProcess(argv, 0, "noisy keygen stdout\n", "")
+        if cmd == "ssh-add" and argv[1] == "-l":
+            events.append("agent-check")
+            return subprocess.CompletedProcess(argv, 2, "", "no agent\n")
+        if cmd == "ssh-agent":
+            assert start_new_session is True
+            sock = Path(argv[argv.index("-a") + 1])
+            sock.write_text("")
+            events.append("agent-start")
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                (
+                    f"SSH_AUTH_SOCK={sock}; export SSH_AUTH_SOCK;\n"
+                    "SSH_AGENT_PID=43210; export SSH_AGENT_PID;\n"
+                ),
+                "",
+            )
+        if cmd == "ssh-add" and argv[1] == "-t":
+            assert argv[2] == "240"
+            key_path = Path(argv[3])
+            assert (
+                Path(f"{key_path}-cert.pub")
+                .read_text()
+                .strip()
+                .startswith("ssh-ed25519-cert-v01")
+            )
+            assert (Path(f"{key_path}-cert.pub").stat().st_mode & 0o777) == 0o600
+            events.append("agent-add")
+            return subprocess.CompletedProcess(argv, 0, "Identity added\n", "")
+        raise AssertionError(argv)
+
+    @asynccontextmanager
+    async def fake_ws_connect(url: str, **kwargs: Any) -> AsyncIterator[_FakeWebSocket]:
+        """Verify known_hosts, agent meta and deleted key temp dir before WS opens."""
+        key = _sandbox_ssh._token_hash("box.sandbox", 22, "sandbox")
+        assert (ssh_dir / f"{key}.known_hosts").read_text() == (
+            "box.sandbox ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST\n"
+        )
+        meta = json.loads((ssh_dir / f"{key}.json").read_text())
+        assert meta["sandbox_id"] == FIRST and meta["pid"] == 43210
+        assert list(ssh_dir.glob("se-ssh-*")) == []
+        events.append("ws-open")
+        ws_kwargs.update(url=url, **kwargs)
+        yield fake_ws
+
+    monkeypatch.setattr(_sandbox_ssh, "_run_quiet", fake_run)
+    monkeypatch.setattr(ws_client, "connect", fake_ws_connect)
+
+    in_r, in_w, out_w, out_r = _open_pipes(b"client-hello")
+    try:
+        code = _sandbox_ssh.connect(
+            "box.sandbox",
+            ssh_dir=ssh_dir,
+            socket_dir=sock_dir,
+            stdin_fd=in_r,
+            stdout_fd=out_w,
+        )
+    finally:
+        os.close(in_w)
+        os.close(in_r)
+        os.close(out_w)
+        if sock_dir.exists():
+            for child in sock_dir.iterdir():
+                child.unlink()
+            sock_dir.rmdir()
+
+    relayed = _read_all_and_close(out_r)
+    assert code == 0
+    assert events == ["keygen", "agent-check", "agent-start", "agent-add", "ws-open"]
+    assert relayed == b"SSH-2.0-OpenSSH\r\nbanner"
+    assert capsys.readouterr().out == ""
+    assert ws_kwargs["url"] == f"wss://gw.example/v1/ssh/{FIRST}"
+    assert ws_kwargs["additional_headers"] == {"Authorization": "Bearer one-use-ticket"}
+    assert ws_kwargs["compression"] is None
+    assert ws_kwargs["ping_interval"] == 20
+    assert ws_kwargs["ping_timeout"] == 300
+    assert ws_kwargs["open_timeout"] == 60
+    assert ws_kwargs["max_size"] is None
+    assert ws_kwargs["proxy"] is True
+    assert api_calls == [
+        ("GET", "/api/ge/sandboxes", None),
+        (
+            "POST",
+            f"/api/ge/sandboxes/{FIRST}/connections",
+            {"public_key": "ssh-ed25519 AAAAPUB test@local"},
+        ),
+    ]
+
+
+def test_ssh_connect_lock_covers_agent_steps_and_reuses_empty_live_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exit 1 from `ssh-add -l` means an alive empty agent; never restart it."""
+    _mock_connect_server(monkeypatch, [{"sandbox_id": FIRST, "name": "box"}])
+    ssh_dir = tmp_path / "se config" / "ssh"
+    sock_dir = Path("/tmp") / f"se-t-{os.getpid()}-b"
+    key = _sandbox_ssh._token_hash("box.sandbox", 22, "sandbox")
+    lock_path = ssh_dir / f"{key}.lock"
+    locked_during: list[str] = []
+
+    def assert_locked(step: str) -> None:
+        """Confirm another descriptor cannot take a non-blocking flock right now."""
+        probe = os.open(lock_path, os.O_RDWR)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked_during.append(step)
+        finally:
+            os.close(probe)
+
+    def fake_run(
+        argv: list[str],
+        *,
+        env: dict[str, str] | None = None,
+        start_new_session: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        """Return exit 1 for ssh-add -l (empty live agent) and verify lock held."""
+        if argv[0] == "ssh-keygen":
+            key_path = Path(argv[argv.index("-f") + 1])
+            key_path.write_text("PRIV")
+            Path(f"{key_path}.pub").write_text("ssh-ed25519 AAAAPUB\n")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[0] == "ssh-add" and argv[1] == "-l":
+            assert_locked("agent-check")
+            return subprocess.CompletedProcess(
+                argv, 1, "The agent has no identities.\n", ""
+            )
+        if argv[0] == "ssh-agent":
+            raise AssertionError("live empty agent must not be restarted")
+        if argv[0] == "ssh-add" and argv[1] == "-t":
+            assert_locked("agent-add")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        raise AssertionError(argv)
+
+    @asynccontextmanager
+    async def fake_ws_connect(url: str, **kwargs: Any) -> AsyncIterator[_FakeWebSocket]:
+        """Close immediately after the lock is released."""
+        yield _FakeWebSocket([])
+
+    monkeypatch.setattr(_sandbox_ssh, "_run_quiet", fake_run)
+    monkeypatch.setattr(ws_client, "connect", fake_ws_connect)
+
+    in_r, in_w, out_w, out_r = _open_pipes()
+    try:
+        code = _sandbox_ssh.connect(
+            "box.sandbox",
+            ssh_dir=ssh_dir,
+            socket_dir=sock_dir,
+            stdin_fd=in_r,
+            stdout_fd=out_w,
+        )
+    finally:
+        os.close(in_w)
+        os.close(in_r)
+        os.close(out_w)
+        _read_all_and_close(out_r)
+        if sock_dir.exists():
+            for child in sock_dir.iterdir():
+                child.unlink()
+            sock_dir.rmdir()
+
+    assert code == 0
+    assert locked_during == ["agent-check", "agent-add"]
+
+
+def test_prune_stale_agents_stops_only_stale_unlocked_live_same_server_agents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pruning stops gone sandboxes on this server, skipping active or dead PIDs."""
+    ssh_dir = tmp_path / "ssh"
+    ssh_dir.mkdir()
+    url = "https://se.example/api/ge"
+
+    def write_entry(stem: str, sandbox_id: str, pid: int, entry_url: str) -> Path:
+        """Create metadata, known_hosts, lock and socket stub for one agent."""
+        sock = ssh_dir / f"{stem}.agent"
+        sock.write_text("")
+        (ssh_dir / f"{stem}.known_hosts").write_text("h ssh-ed25519 AAAA\n")
+        (ssh_dir / f"{stem}.lock").write_text("")
+        (ssh_dir / f"{stem}.json").write_text(
+            json.dumps(
+                {
+                    "sandbox_id": sandbox_id,
+                    "pid": pid,
+                    "socket": str(sock),
+                    "url": entry_url,
+                }
+            )
+        )
+        return sock
+
+    live_sock = write_entry("live", FIRST, 1001, url)
+    other_sock = write_entry("other", SECOND, 1002, "https://other.example/api/ge")
+    busy_sock = write_entry("busy", SECOND, 1003, url)
+    dead_sock = write_entry("dead", SECOND, 1004, url)
+    stale_sock = write_entry("stale", SECOND, 1005, url)
+
+    killed: list[tuple[int, int]] = []
+    monkeypatch.setattr(os, "kill", lambda pid, sig: killed.append((pid, int(sig))))
+    monkeypatch.setattr(_sandbox_ssh, "_agent_alive", lambda sock: sock != dead_sock)
+
+    busy_fd = os.open(ssh_dir / "busy.lock", os.O_RDWR)
+    fcntl.flock(busy_fd, fcntl.LOCK_EX)
+    try:
+        _sandbox_ssh._prune_stale_agents(ssh_dir, {FIRST}, url)
+    finally:
+        os.close(busy_fd)
+
+    assert killed == [(1005, int(signal.SIGTERM))]
+    assert live_sock.exists() and (ssh_dir / "live.json").exists()
+    assert other_sock.exists() and (ssh_dir / "other.json").exists()
+    assert busy_sock.exists() and (ssh_dir / "busy.json").exists()
+    assert not dead_sock.exists() and not (ssh_dir / "dead.json").exists()
+    assert not stale_sock.exists() and not (ssh_dir / "stale.known_hosts").exists()
+    assert (
+        not (ssh_dir / "stale.json").exists() and not (ssh_dir / "stale.lock").exists()
+    )
+
+
+def test_relay_stream_rejects_text_frame_and_closes_on_stdin_eof() -> None:
+    """Text frames fail with code 1003; stdin EOF sends a WebSocket Close."""
+    text_ws = _FakeWebSocket(["not-binary"])
+    in_r, in_w, out_w, out_r = _open_pipes()
+    try:
+        with pytest.raises(_push.PushRefused, match="non-binary"):
+            asyncio.run(_sandbox_ssh._relay_stream(text_ws, in_r, out_w))
+    finally:
+        os.close(in_w)
+        os.close(in_r)
+        os.close(out_w)
+    assert _read_all_and_close(out_r) == b""
+    assert text_ws.closed[0][0] == 1003
+
+    eof_ws = _FakeWebSocket([], wait_for_close=True)
+    in_r, in_w, out_w, out_r = _open_pipes(b"from-ssh")
+    os.close(in_w)
+    try:
+        code = asyncio.run(_sandbox_ssh._relay_stream(eof_ws, in_r, out_w))
+    finally:
+        os.close(in_r)
+        os.close(out_w)
+    assert code == 0
+    assert _read_all_and_close(out_r) == b""
+    assert eof_ws.sent == [b"from-ssh"]
+    assert any(code == 1000 for code, _ in eof_ws.closed)
+
+
+def test_relay_stream_closes_cleanly_on_ok_and_errors_on_abnormal_close() -> None:
+    """Normal close exits 0 after flushing stdout; abnormal close raises PushRefused."""
+    ok_ws = _FakeWebSocket(
+        [b"tail"], close_exc=ConnectionClosedOK(Close(1000, ""), None)
+    )
+    in_r, in_w, out_w, out_r = _open_pipes()
+    try:
+        assert asyncio.run(_sandbox_ssh._relay_stream(ok_ws, in_r, out_w)) == 0
+    finally:
+        os.close(in_w)
+        os.close(in_r)
+        os.close(out_w)
+    assert _read_all_and_close(out_r) == b"tail"
+
+    err_ws = _FakeWebSocket(
+        [], close_exc=ConnectionClosedError(Close(1006, "dropped"), None)
+    )
+    in_r, in_w, out_w, out_r = _open_pipes()
+    try:
+        with pytest.raises(_push.PushRefused, match="SSH relay closed"):
+            asyncio.run(_sandbox_ssh._relay_stream(err_ws, in_r, out_w))
+    finally:
+        os.close(in_w)
+        os.close(in_r)
+        os.close(out_w)
+    assert _read_all_and_close(out_r) == b""
+
+
+def test_ssh_connect_cli_reports_refused_handshake_on_stderr_and_deletes_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rejected ticket exits 2 with stderr only and leaves no key files behind."""
+    _mock_connect_server(monkeypatch, [{"sandbox_id": FIRST, "name": "box"}])
+    ssh_dir = tmp_path / "se config" / "ssh"
+    sock_dir = Path("/tmp") / f"se-t-{os.getpid()}-c"
+
+    def fake_run(
+        argv: list[str],
+        *,
+        env: dict[str, str] | None = None,
+        start_new_session: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        """Stand in for local OpenSSH helpers."""
+        if argv[0] == "ssh-keygen":
+            key_path = Path(argv[argv.index("-f") + 1])
+            key_path.write_text("PRIV")
+            Path(f"{key_path}.pub").write_text("ssh-ed25519 AAAAPUB\n")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[0] == "ssh-add" and argv[1] == "-l":
+            return subprocess.CompletedProcess(argv, 1, "", "")
+        if argv[0] == "ssh-add" and argv[1] == "-t":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        raise AssertionError(argv)
+
+    @asynccontextmanager
+    async def refused_ws(url: str, **kwargs: Any) -> AsyncIterator[_FakeWebSocket]:
+        """Simulate the gateway refusing a bad or spent ticket with HTTP 403."""
+        raise InvalidStatus(WsResponse(403, "Forbidden", Headers()))
+        yield _FakeWebSocket([])  # pragma: no cover
+
+    monkeypatch.setattr(_sandbox_ssh, "_run_quiet", fake_run)
+    monkeypatch.setattr(ws_client, "connect", refused_ws)
+
+    try:
+        result = CliRunner().invoke(
+            app,
+            [
+                "sandbox",
+                "ssh-connect",
+                "--dir",
+                str(ssh_dir),
+                "--socket-dir",
+                str(sock_dir),
+                "box.sandbox",
+            ],
+        )
+    finally:
+        if sock_dir.exists():
+            for child in sock_dir.iterdir():
+                child.unlink()
+            sock_dir.rmdir()
+
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "error: SSH relay failed" in result.stderr
+    assert list(ssh_dir.glob("se-ssh-*")) == []
+
+
+def test_load_login_uses_config_home_when_env_unset_and_refuses_symlink_sock_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--config-home` works with env unset, and symlinked socket dirs are refused."""
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    (custom / _push.CONFIG_NAME).write_text(
+        json.dumps({"url": "https://custom.example/api/ge", "key": "k"})
+    )
+    monkeypatch.delenv("SE_CONFIG_HOME", raising=False)
+    login = _sandbox_ssh._load_login(custom)
+    assert login == _push.Login(url="https://custom.example/api/ge", key="k")
+
+    real = tmp_path / "real"
+    real.mkdir(mode=0o700)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    with pytest.raises(_push.PushRefused, match="unsafe SSH directory"):
+        _sandbox_ssh._ensure_private_dir(link, strict=True)

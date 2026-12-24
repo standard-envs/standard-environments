@@ -123,6 +123,12 @@ connects through `se sandbox ssh-connect`. `se sandbox ssh NAME [-- command]` ru
 system `ssh` with that configuration alone, so it works before setup. When several
 sandboxes carry the name, it prints their ids and connects to none.
 
+Each SSH connection uses a short-lived certificate signed through Cloud KMS for one
+sandbox and a one-use ticket for the gateway. The gateway redeems the ticket before
+opening the connection. The service checks the person's current access both when it
+issues the ticket and when the gateway redeems it. A certificate alone cannot open a new
+connection through the gateway.
+
 ### Sidebar
 
 A server may add sections below the four Evaluations sections in

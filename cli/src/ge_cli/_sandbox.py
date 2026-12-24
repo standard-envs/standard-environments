@@ -79,12 +79,18 @@ def _errors() -> Iterator[None]:
         raise typer.Exit(2) from exc
 
 
-def request(method: str, path: str, **kwargs: Any) -> Any:
+def request(
+    method: str,
+    path: str,
+    *,
+    login: _push.Login | None = None,
+    **kwargs: Any,
+) -> Any:
     """Call the server with the stored login; return its JSON or raise `PushRefused`."""
-    login = _push.load_login()
+    active = login or _push.load_login()
     with _push.client() as client:
         response = client.request(
-            method, f"{login.url}{path}", headers=login.headers, **kwargs
+            method, f"{active.url}{path}", headers=active.headers, **kwargs
         )
     if response.status_code == 404 and path == "/sandboxes":
         raise _push.PushRefused("This server does not run sandboxes.")
@@ -93,12 +99,12 @@ def request(method: str, path: str, **kwargs: Any) -> Any:
     return response.json()
 
 
-def find(name: str) -> dict[str, Any]:
+def find(name: str, *, rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The live sandbox with this id, else this name, ignoring case and `.sandbox`."""
     wanted = name.lower().removesuffix(".sandbox")
-    rows = request("GET", "/sandboxes")
-    matches = [row for row in rows if row["sandbox_id"] == wanted] or [
-        row for row in rows if row["name"].lower() == wanted
+    items = request("GET", "/sandboxes") if rows is None else rows
+    matches = [row for row in items if row["sandbox_id"] == wanted] or [
+        row for row in items if row["name"].lower() == wanted
     ]
     if not matches:
         raise _push.PushRefused(f"no sandbox named {wanted}")
@@ -121,6 +127,28 @@ def ssh(
     """Open a shell in a sandbox, or run one command in it."""
     with _errors():
         code = _sandbox_ssh.run(find(name)["sandbox_id"], command or [])
+    raise typer.Exit(code)
+
+
+@app.command("ssh-connect", hidden=True)
+def ssh_connect(
+    host: Annotated[str, typer.Argument(help="Target sandbox host (`%h`).")],
+    ssh_dir: Annotated[Path | None, typer.Option("--dir")] = None,
+    socket_dir: Annotated[Path | None, typer.Option("--socket-dir")] = None,
+    config_home: Annotated[Path | None, typer.Option("--config-home")] = None,
+    port: Annotated[int, typer.Option("--port")] = 22,
+    user: Annotated[str, typer.Option("--user")] = "sandbox",
+) -> None:
+    """Open an SSH WebSocket relay for OpenSSH `ProxyCommand`."""
+    with _errors():
+        code = _sandbox_ssh.connect(
+            host,
+            ssh_dir=ssh_dir,
+            socket_dir=socket_dir,
+            config_home=config_home,
+            port=port,
+            user=user,
+        )
     raise typer.Exit(code)
 
 
