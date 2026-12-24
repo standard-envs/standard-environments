@@ -823,6 +823,15 @@ def test_cli_guide_says_how_to_make_a_workflow_its_key_and_add_the_plugin():
     assert "copy the ID with Copy id, create the key with Create key" in text
 
 
+def test_cli_guide_says_which_release_the_workflow_check_needs():
+    """0.2.2 has neither `status --check` nor the run page, so the guide says so."""
+    text = _inline(_block("cli", "cli-workflow-check")["content"])
+    assert (
+        "status --check and the Run page line need standardenvs newer than 0.2.2."
+        in text
+    )
+
+
 def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
     """Check both PyPI install commands and the checkout setup."""
     declared = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text())

@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
@@ -591,8 +591,12 @@ def select_run_to_end(
     *,
     cli: str | None = None,
     clis: Mapping[str, WorkflowCli],
+    own: bool = False,
 ) -> EndTarget:
-    """Pick the run to end by name, calling session, or sole open run."""
+    """Pick the run to end by name, calling session, or sole open run.
+    With *own*, only a run of the session this shell names is picked."""
+    from ge_cli import _push
+
     wanted_lane = lane_name()
     routes = leads(project, workflow_id)
     routed = {path.name for path, _ in routes}
@@ -617,7 +621,7 @@ def select_run_to_end(
         ]
         return EndTarget(run, lane, matched)
 
-    if named_run := run_name():
+    if not own and (named_run := run_name()):
         return target(named_run, wanted_lane or None)
 
     lead_rows = [
@@ -661,6 +665,8 @@ def select_run_to_end(
         if len(env_matches) == 1 and not unknown:
             return target(env_matches[0][1], wanted_lane or None)
 
+    if own:
+        raise _push.PushRefused("no run of this session")
     open_groups: dict[tuple[str, str], _EndRows] = {}
     for path, meta in lead_rows:
         run = meta.get("run")
@@ -674,6 +680,45 @@ def select_run_to_end(
                 (path, meta)
             )
     return target(*_pick_group(open_groups, wanted_lane, unknown=unknown))
+
+
+def page_run(
+    project: Path,
+    workflow_id: str,
+    *,
+    cli: str | None,
+    clis: Mapping[str, WorkflowCli],
+) -> tuple[str, str] | None:
+    """The run and server ID `status` links: this shell's session's, else
+    `SE_WORKFLOW_RUN`'s, else the last batch's. None until a batch stored an ID."""
+    from ge_cli import _push
+
+    rows = [row for _, row in sessions(project, workflow_id)]
+    chosen = [clis[cli]] if cli else clis.values()
+    run, lane = run_name(), lane_name()
+    if any(os.environ.get(v, "").strip() for c in chosen for v in c.session_env_vars):
+        # Not by name first: a shared process's hooks drop that variable.
+        try:
+            own = select_run_to_end(project, workflow_id, cli=cli, clis=clis, own=True)
+        except _push.PushRefused:
+            return None
+        run, lane = own.run, own.lane or ""
+    elif not run:
+        # Review, shown invalid: "raw `lane` here". `_lane_key` keeps a non-empty lane.
+        sent = [
+            r
+            for r in rows
+            if r.get("last_sent_at")
+            and (not cli or r.get("cli") == cli)
+            and (not lane or _lane_key(r.get("lane")) == lane)
+        ]
+        last = max(sent, key=lambda r: str(r["last_sent_at"]), default={})
+        run, lane = str(last.get("run")), str(last.get("lane") or "")
+    for r in rows:
+        if r.get("run") == run and _lane_key(r.get("lane")) == _lane_key(lane):
+            with suppress(ValueError):
+                return run, str(UUID(str(r.get("run_id"))))
+    return None
 
 
 @contextmanager

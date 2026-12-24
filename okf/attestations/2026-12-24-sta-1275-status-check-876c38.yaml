@@ -1,0 +1,41 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1275-status-check"
+  at: "2026-12-24T03:28:15.453083Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:129-135 and 218-249 against status, _status, _connection_target, _verify_workflow, Session.send and _receipt, _file_hooks_state, _claude_check_hooks, _antigravity_check_hooks, page_run, select_run_to_end, Login.page_link and _entry.py:301-307 on this branch. The rest of the note, the done paragraph included, was not read."
+  details: "status --check asks the server and checks hooks; status prints the run page from the run_id the uploader keeps."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1275-status-check"
+  at: "2026-12-24T03:28:17.634905Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0079:108-125 against status, _status, _verify_workflow, page_run, Session.send and _entry.py:301-307 on this branch. The rest of the ADR was not read."
+  details: "status --check and the run page line added to the CLI decision."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1275-status-check"
+  at: "2026-12-24T03:28:19.953887Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against the one llms.txt sentence this branch adds, which names two commands, no limit and no internal host; landing/tests/landing-build.test.mjs passed 55 of 55."
+  details: "llms.txt says status prints the run page and --check tests the setup."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1275-status-check"
+  at: "2026-12-24T03:28:22.190976Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md:126-170 and added the sentence for cli-workflow-check and cli-workflow-run-page, checked against those two blocks in docs_seed/cli.json. The rest of the note, and the other blocks it describes, were not re-checked."
+  details: "Names the two new CLI guide blocks."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1275-status-check"
+  at: "2026-12-24T03:28:25.835139Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched main-vm.md for llms: line 390 describes llms.txt as the hand-written site file, which one added sentence leaves true. The rest of the runbook was not read."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1275-status-check"
+  at: "2026-12-24T03:40:00.830420Z"
+  kind: reread
+  status: pass
+  method: "Re-read adr-0079:116-121 after changing its 'changes nothing' clause, against _status, _file_hooks_state, _claude_check_hooks and page_run: se writes no file in the check, while Claude Code writes its own first-run files in a config folder never used. The rest of the ADR was not read."
+  details: "se saves nothing from status --check."
