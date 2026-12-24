@@ -1839,8 +1839,8 @@ const GRANT_STATUS = { board_id: STATUS.board_id, judge_board_id: null, computed
 /** One replicated grant row: its stored status and the board's parts. */
 const grant = (status: Record<string, unknown> = GRANT_STATUS) => ({ status, parts: [{ part: '["board"]', digest: "g1", content: stored }], judgeParts: [] });
 /** The shared Standard board under *client*, rendered again on each call so a changed replica answer shows. */
-const sharedBoard = (client: QueryClient, source: Parameters<typeof AnalyzeBoard>[0]["source"] = SHARED) =>
-  <QueryClientProvider client={client}><AnalyzeBoard source={source} userId="reader" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>;
+const sharedBoard = (client: QueryClient, source: Parameters<typeof AnalyzeBoard>[0]["source"] = SHARED, rows?: Parameters<typeof AnalyzeBoard>[0]["rows"]) =>
+  <QueryClientProvider client={client}><AnalyzeBoard source={source} rows={rows} userId="reader" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>;
 /** A fresh query client that does not retry. */
 const freshClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 /** Answer every request with *body* at *status*. */
@@ -1931,6 +1931,23 @@ it("hides a withdrawn grant at once, asks once per withdrawal, and draws a resto
   rerender(sharedBoard(client));
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
   expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("asks once for a shared answer withdrawn by a rebuild, though the rows show the new build while it is prepared", async () => {
+  const fetchMock = serve();
+  answer(fetchMock, { kind: "pending" });
+  zero.shared = { grant: grant(), state: undefined };
+  const client = freshClient();
+  const { rerender } = render(sharedBoard(client, SHARED, { at: "old build", updating: false }));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  zero.shared = { grant: { zeroReadRevokedAt: 1 }, state: undefined };
+  rerender(sharedBoard(client, SHARED, { at: "old build", updating: false }));
+  await screen.findByText(/Building this board/);
+  await act(async () => { rerender(sharedBoard(client, SHARED, { at: "new build", updating: false })); });
+  zero.shared = { grant: grant(), state: undefined };
+  rerender(sharedBoard(client, SHARED, { at: "new build", updating: false }));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(urls(fetchMock)).toEqual([SHARED_STATUS]);
 });
 
 it("lets a delivered grant win over a status read still in flight", async () => {

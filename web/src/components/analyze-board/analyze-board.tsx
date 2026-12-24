@@ -418,10 +418,10 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
     // A grant's status moves with its parts, in the same row.
     if (!grant && (landed || (last?.boardId === boardId && last.digest !== digest))) void refetchStatus();
   }, [boardId, digest, landed, refetchStatus, grant]);
-  // Over REST the rows, read again on every rebuild event of the benchmark, say which one was this board's: they
-  // name another build, or stop saying scores are updating where the rebuild changed no figure.
+  // Over REST the rows, read again on every rebuild event, tell this board's rebuild: they name another build or stop
+  // saying scores are updating. A shared answer still being prepared is stored after that event, so it is not asked for again.
   const { at: builtAt, updating = false } = rows ?? {};
-  const overRest = !Array.isArray(parts);
+  const overRest = !Array.isArray(parts) && !status.pending;
   const statusUpdating = !!ids && (ids.scores_updating || !!ids.run_in_progress);
   const seenRows = useRef<{ key: string; builtAt: string | number; updating: boolean }>(undefined);
   useEffect(() => {

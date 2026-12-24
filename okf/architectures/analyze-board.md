@@ -2208,7 +2208,8 @@ benchmark or dataset and not the board. `AnalyzeBoard` gets their calculation ti
 `scores_updating` (`rowsBuild`), and reads the status once when the time changes, or when the rows
 stop updating while the status still says scores are updating or a run is in progress (a rebuild
 that changed no figure keeps its time). So one rebuild costs each open page one status read, and
-another board's rebuild none. Rows scored live for the reader carry no time, so every re-read of
+another board's rebuild none. A published benchmark's shared answer that is still being prepared is
+not asked for again at that event, since it is stored after it. Rows scored live for the reader carry no time, so every re-read of
 them asks once. A Standard custom board does not use this: its rows' read time is part of its
 status key (`revision`), so it asks once per event.
 
