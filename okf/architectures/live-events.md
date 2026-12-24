@@ -98,12 +98,8 @@ covers:
   - "services/worker/src/ge_worker/schedules.py"
   - "services/worker/src/ge_worker/workflows/dispatcher.py"
   - "infra/main-vm/compose.yaml"
-  - "services/api/scripts/reconcile_workos_identities.py"
   - "services/api/src/ge_api/services/identity_lifecycle.py"
   - "services/api/src/ge_api/services/identity.py"
-  - "services/api/src/ge_api/services/identity_sync.py"
-  - "services/api/src/ge_api/services/workos_webhook.py"
-  - "services/api/src/ge_api/routers/workos_webhook.py"
   - "infra/main-vm/ge-release.sh"
   - "infra/main-vm/set-release.sh"
   - "infra/zero/ge-zero-release.sh"
@@ -1628,9 +1624,9 @@ authorization and durable evidence rules.
   starts the registry rows whose periods it crossed as `HousekeepingWorkflow` children
   without awaiting them. The registry has one unconditional row and no settings-gated row.
   `remote-lane-reconcile` is unconditional (default every 300 s) and runs `gateway-sync-asks`
-  via `wake_gateway_sync_asks` first, followed sequentially by `workos_deletions` via
-  `reconcile_workos_deletions`, `workos_revocations` via `reconcile_workos_revocations`
-  (both no-op when WorkOS credentials are unset), `local-recovery`,
+  via `wake_gateway_sync_asks` first, followed sequentially by the `identity_recovery` steps
+  a build that signs people in registers (`workos_deletions` and `workos_revocations`; this
+  repository has none since STA-1061 slice 1.15), `local-recovery`,
   `image-build-progress` via `recover_image_build_progress`,
   `campaign-reconcile` via `reconcile_campaigns_residual` (one read-only 7-arm `EXISTS` check
   when idle across live/unpublished campaigns, stale cells, deleted-trial/lost carries, missing
@@ -1651,8 +1647,9 @@ authorization and durable evidence rules.
   after checking current job routes. A conflict leaves work for the next finish or
   reconcile. Private recovery writes add no Zero event or timer.
   Control workers also run one
-  full `reconcile_campaigns`, `sync_workos_identities` and harness release sync passes asynchronously
-  at startup (with failure-only backoff), and supervise a registration's
+  full `reconcile_campaigns` and harness release sync pass asynchronously
+  at startup (with failure-only backoff), start a registration's `identity_startup` passes
+  beside them, and supervise its
   `invitation_expiries` (STA-1057), which a build sets to delete expired
   `people_invitations` at their stored `expires_at`; this repository registers none since
   STA-1061 slice 1.12.
@@ -1682,7 +1679,7 @@ authorization and durable evidence rules.
   long, plus the run's own time; a run still open at a tick is not started again until it
   ends, within its activity's 30-minute limit and heartbeat timeout. The legacy
   `recover_local`, `sweep_batch_status`, `reconcile_relay_lapses`, `reconcile_orphans`,
-  `relaunch_review_runners`, `close_usage_attempts`, and `sync_workos_identities` sweep
+  `relaunch_review_runners` and `close_usage_attempts` sweep
   entry points remain callable for histories already open at deploy.
   Analysis and custom-benchmark delete routes wake every exact workflow concurrently after
   commit; `remote-lane-reconcile`'s local-recovery step signals a deleted row's still-open
@@ -1694,15 +1691,15 @@ authorization and durable evidence rules.
   (`wake_dispatcher` starts a dispatcher that is gone).
 - WorkOS identity sync no longer has a standalone schedule row or timer (the `identity-sync`
   compose service was deleted earlier and the `workos-identity` row was retired in STA-577).
-  Signed `user.deleted`, `session.revoked`, `user.updated`, and `invitation.{created,accepted,resent,revoked}`
-  webhooks (a build that signs people in relays them from its web's `/api/workos/webhook` to
-  `services/api/src/ge_api/routers/workos_webhook.py`) act as hints that read authoritative
-  WorkOS APIs (`IdentityLifecycle.drain`, `drain_revocations`, `WorkOSUsers.get`,
-  `WorkOSInvitations.pending`). Missed deletion and revocation webhooks are recovered by
-  `remote-lane-reconcile`'s `workos_deletions` and `workos_revocations` steps; profiles and
-  pending invitations also sync once at control-worker startup (`sync_workos_identities`), and
-  a build that registers `invitation_expiries` deletes expired invitations at their stored
-  `expires_at`.
+  Since STA-1061 slice 1.15 this repository has no part of it; the rest of this item
+  describes a build that signs people in. Signed `user.deleted`, `session.revoked`,
+  `user.updated`, and `invitation.{created,accepted,resent,revoked}` webhooks, relayed from
+  that build's web `/api/workos/webhook` to its API route, act as hints that read
+  authoritative WorkOS APIs. Missed deletion and revocation webhooks are recovered by the
+  `workos_deletions` and `workos_revocations` steps it registers in `remote-lane-reconcile`.
+  Profiles and pending invitations also sync once at control-worker startup, as its
+  `identity_startup` pass, and its `invitation_expiries` consumer deletes expired
+  invitations at their stored `expires_at`.
   The CLI follow-up service runs `scripts/cli-run-followup.sh` when started explicitly
   to find publication candidates and retained runs; it has no timer.
   On the dataset build host, before updating the checkout that held the old timer,

@@ -130,8 +130,8 @@ running product or its data.
    lifespan. On OIDC deployments the factory receives core settings, API settings
    and the session factory. Its async context supplies an `IdentityProvider` and
    closes before engine disposal. The API still checks durable keys first.
-   With OIDC and a WorkOS API key, invitation acceptance and decline use the
-   WorkOS profile client even when the application supplies its own provider.
+   This repository has no WorkOS profile or invitation client since STA-1061 slice
+   1.15, so a build that accepts invitations brings its own.
    Development keeps its header provider.
 
    Account storage fills missing names and emails from a profile source
@@ -140,19 +140,19 @@ running product or its data.
    up one subject at a time. It answers None for another provider's subject, and
    raises `ProfileUnavailable` for a failed lookup when the caller asks for errors.
    `DatabasePrincipalRepository(sessions, profiles=...)` takes any source and fills
-   nothing without one. It also accepts the older argument name `workos_users`, for
-   builds that have not changed over.
+   nothing without one. This repository passes none since slice 1.15.
 
    `ge_worker.main.main(factory=..., oidc_factory=...)` accepts the same identity
    factory for job workers and a [worker registration](../runbooks/worker-loop.md#start-and-inspect)
    for the scopes the process serves. Omitting these arguments keeps the built-in
    registrations. `identity_startup` and `identity_recovery` on that registration
-   replace the built-in identity startup pass and its two recovery steps; leaving
-   either unset keeps it (STA-1056). `invitation_expiries` on that registration
+   run identity passes at the control worker's start and identity steps in the
+   shared reconcile (STA-1056). `invitation_expiries` on that registration
    runs an invitation expiry consumer on the control queue (STA-1057), and
    `usage_delivery_consumers` and `usage_delivery_recovery` run a usage delivery
    drain and its reconcile wake there (STA-1053). This repository has no built-in
-   one of either since STA-1061 slices 1.12 and 1.5, so leaving them unset runs none. STA-1044 owns the private repository and its
+   one of any of them since STA-1061 slices 1.15, 1.12 and 1.5, so leaving them unset
+   runs none. STA-1044 owns the private repository and its
    release-pair record, and STA-1046 owns web and Zero composition.
 
    Pass the same `launch_admission=`, `compute_accounting=` and

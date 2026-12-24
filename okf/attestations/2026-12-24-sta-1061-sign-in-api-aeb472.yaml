@@ -1,0 +1,147 @@
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:02.597779Z"
+  kind: reread
+  status: pass
+  method: "Dropped the source line of the removed invitation client. Read the invitation and People paragraphs of item 2: each already says which build has them. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:04.063460Z"
+  kind: reread
+  status: pass
+  method: "Read the registration, profile source and worker registration paragraphs against ge_api/main.py, ge_core/ports/identity.py, services/identity.py and ge_worker/{main,registration,activities}.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:05.583982Z"
+  kind: reread
+  status: pass
+  method: "Read the board key paragraph that names a deleted identity's page against services/user_roles.py and services/identity_lifecycle.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:06.933259Z"
+  kind: reread
+  status: pass
+  method: "Read the shared reconcile item, the startup pass list, the open-history list and the identity sync item against ge_worker/{main,activities,schedules,service}.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:08.262545Z"
+  kind: reread
+  status: pass
+  method: "Dropped the source line of the removed profile client. Read the accepting, declining and inviting paragraphs: they describe a build with the invitation routes, as the note says. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:09.551451Z"
+  kind: reread
+  status: pass
+  method: "Read rows TM-31 and TM-32 and the WorkOS webhook bullet against ge_api/main.py, services/identity.py and ge_worker/{main,activities}.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:10.793631Z"
+  kind: reread
+  status: pass
+  method: "Read the housekeeping rows paragraph and the retired identity row sentence against ge_worker/{schedules,activities,main}.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:12.025963Z"
+  kind: reread
+  status: pass
+  method: "Read the account key paragraph, the deleted owner bullet and the people queries paragraph against db/tables/identity.py, services/user_roles.py and ge_worker/main.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:13.311537Z"
+  kind: reread
+  status: pass
+  method: "Read the handler registration section against ge_worker/{registration,main,activities}.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:14.624575Z"
+  kind: reread
+  status: pass
+  method: "Read the opening scope paragraphs, the signing-key and revocation paragraph, the invitations section and the profiles section against adapters/oidc_identity.py, services/identity.py and ge_api/main.py. WorkOS dashboard settings were not checked. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:16.010868Z"
+  kind: reread
+  status: pass
+  method: "Read the whole body against services/identity.py, services/identity_lifecycle.py, db/tables/identity.py, adapters/oidc_identity.py and ge_worker/{main,activities}.py. WorkOS itself and the database were not queried for this check."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:17.435769Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for workos, identity sync, identity_startup, identity_recovery, tombstone and people_: the only startup pass it names is reconcile_campaigns, which does not change. The rest was not read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:18.776749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three notes for workos, identity sync, identity_startup, identity_recovery, tombstone and people_: no passage names them. The rest was not read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:18.776749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three notes for workos, identity sync, identity_startup, identity_recovery, tombstone and people_: no passage names them. The rest was not read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:18.776749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three notes for workos, identity sync, identity_startup, identity_recovery, tombstone and people_: no passage names them. The rest was not read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:20.055161Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the table classes that left (PeopleDirectoryRow, PeopleInvitation, PeopleDirectoryState, IdentityEventCursor, SessionRevocationCursor), their tables and workos: neither names them, and run-submission.md's tombstones are job tombstones. The rest was not read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:20.055161Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the table classes that left (PeopleDirectoryRow, PeopleInvitation, PeopleDirectoryState, IdentityEventCursor, SessionRevocationCursor), their tables and workos: neither names them, and run-submission.md's tombstones are job tombstones. The rest was not read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:21.348978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the two passages that name tombstones. The auth hint comes from a database trigger on identity_deletions, which stays. The look_at mark is set by whoever writes the tombstone, through services/access_looks.py, which stays; the writer is now only in a build that signs people in. None of the five table classes that left is named. The rest was not read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:22.673329Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The only change behind this note is a reworded comment in routers/review_runners.py. Searched the note for workos: no passage names it. The rest was not read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/adrs/adr-0085-app-write-token.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:23.995454Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The only change behind these notes is a reworded comment in services/repo_sources.py. Searched both for workos_http and workos: no passage names either. The rest was not read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1061-sign-in-api"
+  at: "2026-12-24T02:40:23.995454Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The only change behind these notes is a reworded comment in services/repo_sources.py. Searched both for workos_http and workos: no passage names either. The rest was not read."
+  details: "STA-1061 slice 1.15, API and worker step: the WorkOS webhook route, identity sync, profile and invitation clients, the two identity commands and five table classes leave this repository. Token checks, account storage, identity locks and every database table stay."
