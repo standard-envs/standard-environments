@@ -1224,7 +1224,7 @@ export async function decideEvalTask(evalId: string, taskId: string, action: Dec
 }
 
 const formNoteSchema = z.object({ summary: z.string() }).nullable();
-// Version 1's record `form`; the runs it lists are for a team's eval, which this app can't start.
+// Version 1's record `form`. `team` is for a team's eval, and a service from before teams sends none.
 const evalFormSchema = z.object({
   form: z.object({
     source: z.object({ repository: z.string().nullable(), commit: z.string().nullable() }),
@@ -1260,6 +1260,16 @@ const evalFormSchema = z.object({
         ),
       }),
     ),
+    team: z
+      .object({
+        folder: z.string().nullable(),
+        members: z.array(z.object({ name: z.string(), cli: z.string(), model: z.string(), effort: z.string(), role: z.string(), start: z.string() })),
+        map_only: z.boolean(),
+        reason: formNoteSchema,
+      })
+      .optional(),
+    /** The runs the round learned from; one that took over a day needs a team time limit. */
+    runs: z.array(z.object({ needs_time_limit: z.boolean() })),
     running: z.array(z.string()),
     newer_round: z.string().nullable(),
     refused: formNoteSchema,
@@ -1270,6 +1280,7 @@ const evalFormSchema = z.object({
 export type EvalForm = z.infer<typeof evalFormSchema>["form"];
 export type EvalField = EvalForm["fields"][number];
 export type EvalFormRole = EvalForm["roles"][number];
+export type EvalTeam = NonNullable<EvalForm["team"]>;
 
 /** What the form that starts an eval of one round shows. */
 export async function fetchEvalForm(workflowId: string, roundId: string, signal?: AbortSignal): Promise<EvalForm> {
@@ -1285,6 +1296,8 @@ export interface EvalStartRequest {
   /** A role's `credential_id` is the sign-in or key picked for this eval alone. */
   readonly roles: Readonly<Record<string, { cli: string; model: string; effort: string; credential_id?: string }>>;
   readonly use_refinement_rubric: boolean;
+  /** Sent for a team's eval that only maps its workflow. */
+  readonly map_only?: boolean;
   /** The form's other fields that were changed, by name. */
   readonly values: Readonly<Record<string, string | number | boolean>>;
 }

@@ -23,10 +23,21 @@ function role(name: string, label: string, preset: string | null) {
   return { role: name, label, default: preset, clis: [cli("codex", "Codex", "made-up-codex"), cli("claude-code", "Claude Code", "made-up-claude")] };
 }
 
+/** A refinement's team as the service lists it, or why it has none. */
+function teamDoc(why: string | null = null) {
+  return {
+    folder: why ? null : "plugins/shop",
+    members: why ? [] : [{ name: "build", cli: "codex", model: "made-up-member", effort: "high", role: "builder", start: "on_message" }],
+    map_only: true,
+    reason: why ? { code: "team_not_recorded", summary: why } : null,
+  };
+}
+
 /** The form of a refinement that changed one skill, in the service's record format. */
-function formDoc({ folders = ["skills/deploy"], rubric = true } = {}) {
+function formDoc({ folders = ["skills/deploy"], rubric = true, team = undefined as ReturnType<typeof teamDoc> | undefined } = {}) {
   /** One field as the service lists it. */
   const field = (name: string, type: string, label: string, fallback: unknown, extra: object = {}) => ({ name, type, label, help: "", choices: null, default: fallback, ...extra });
+  const mac = team && !team.reason;
   return {
     format: 1,
     form: {
@@ -38,17 +49,19 @@ function formDoc({ folders = ["skills/deploy"], rubric = true } = {}) {
       counts: { findings: 6, causes: 2, worked: 4, sessions: 1 },
       fields: [
         field("scenarios", "long_text", "Scenarios", null),
-        field("type", "choice", "Task type", "single", { choices: [{ value: "single", label: "Single" }] }),
+        field("type", "choice", "Task type", "single", { choices: [{ value: "single", label: "Single" }, ...(mac ? [{ value: "mac", label: "MAC team" }] : [])] }),
+        ...(mac ? [field("team_timeout_minutes", "number", "Team time limit", null, { minimum: 1, only_with: { field: "type", value: "mac" } })] : []),
         field("max_tasks", "number", "Tasks per source", null, { minimum: 1 }),
         field("check", "boolean", "Check", true),
         field("analyze", "boolean", "Analyze", true),
       ],
       roles: [role("builder", "Builder", "codex"), role("solver", "Solver", "codex"), role("judge", "Judge", null), role("review", "Review", "claude-code")],
-      runs: [],
+      runs: [{ lane: "web", run: "run-1", seconds: 90_000, needs_time_limit: true }],
       running: [],
       newer_round: null,
       refused: null,
       actions: [{ id: "start", label: "Start eval", enabled: true, why_not: null, input: [] }],
+      ...(team ? { team } : {}),
     },
   };
 }
@@ -154,6 +167,29 @@ it("keeps Start off, with why, until the judge has a CLI", async () => {
   await chooseJudge();
   expect(await startButton()).toBeEnabled();
   expect(made.sent).toEqual([]);
+});
+
+it("maps a team's workflow with the builder alone, once the time limit the run needs is typed", async () => {
+  const made = app(formDoc({ folders: [], team: teamDoc() }));
+  renderForm();
+  const map = await screen.findByRole("button", { name: "Map the workflow" });
+  expect(screen.getByText("made-up-member", { exact: false })).toBeVisible();
+  expect(screen.queryAllByRole("group", { name: /^(Solver|Judge|Review)$/ })).toEqual([]);
+  expect(map).toBeDisabled();
+  expect(screen.getByText("Choose a team time limit.")).toBeVisible();
+  await userEvent.type(screen.getByLabelText("Team time limit"), "240");
+  await userEvent.click(map);
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0]).toMatchObject({ folder: "plugins/shop", map_only: true, values: { type: "mac", team_timeout_minutes: 240 } });
+  expect(Object.keys(made.sent[0].roles as object)).toEqual(["builder"]);
+});
+
+it("shows only the service's reason when the refinement has no team", async () => {
+  app(formDoc({ team: teamDoc("This refinement was made before teams were recorded.") }));
+  renderForm();
+  await startButton();
+  expect(screen.getByText("This refinement was made before teams were recorded.")).toBeVisible();
+  expect(screen.queryByRole("option", { name: "MAC team" })).toBeNull();
 });
 
 it("picks none of two changed skills, and sends the one picked", async () => {

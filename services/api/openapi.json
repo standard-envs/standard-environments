@@ -11587,6 +11587,11 @@
             "title": "Id",
             "type": "string"
           },
+          "map_only": {
+            "default": false,
+            "title": "Map Only",
+            "type": "boolean"
+          },
           "roles": {
             "patternProperties": {
               "^[a-z0-9_-]+$": {

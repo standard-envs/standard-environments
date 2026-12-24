@@ -466,6 +466,23 @@ async def test_a_start_keeps_each_pick_under_the_form_and_sends_none_of_them(
     ]
 
 
+async def test_a_team_s_start_asks_to_map_it_with_the_builder_alone(
+    form: Presses,
+) -> None:
+    """Break: the app refuses or drops `map_only`, so no team's eval can start."""
+    sent = _sent(builder=_role("codex")) | {"map_only": True, "values": {"type": "mac"}}
+
+    answer = await form.press(OWNER, START, sent)
+
+    assert answer.status_code == 200, answer.text
+    body = json.loads(form.calls[0].content)
+    assert (body["map_only"], body["type"], list(body["roles"])) == (
+        True,
+        "mac",
+        ["builder"],
+    )
+
+
 @pytest.mark.parametrize(
     ("status", "answered", "kept"), [(409, 409, 0), (422, 422, 0), (500, 503, 1)]
 )

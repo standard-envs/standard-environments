@@ -845,7 +845,11 @@ may. The page makes `id` when the form opens and sends the same one until a star
 so pressing again after a lost answer starts no second eval. A role's `credential_id` stays in
 the app, kept under that id (ADR-0092); the service gets the rest. The page reads the form again
 on `refinement:<id>:<round>` and the person's `refinement_evals`, and keeps what was changed on
-it in the tab's storage until Start over or the tab closes.
+it in the tab's storage until Start over or the tab closes. Where the service's form has a team,
+the type "MAC team" shows its members and asks for the builder alone, and the start sends
+`map_only` with the team's folder: the eval maps the workflow. Start waits for a team time limit
+only when the round learned from one run and that run has `needs_time_limit`. Where the form has
+a `team.reason`, the page shows that sentence and nothing else of a team.
 
 Creation and rename trim surrounding whitespace and reject an empty name.
 

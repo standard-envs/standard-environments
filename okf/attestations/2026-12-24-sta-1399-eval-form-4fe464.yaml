@@ -19,3 +19,59 @@
   status: pass
   method: "The added paragraph was read after the last edit and checked against routers/refinement.py and the form page's code. The rest was not read."
   details: "STA-1399: the eval form page and its two routes."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1399-eval-form"
+  at: "2026-12-24T07:59:53.737351Z"
+  kind: reread
+  status: pass
+  method: "The added STA-1399 entry was read after the edit and checked against web/rest-inventory.json. The rest of the note was not read."
+  details: "STA-1399: two refinement operations, the eval form's read and its start."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1399-eval-form"
+  at: "2026-12-24T07:59:55.337520Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through services/api/openapi.json, where this branch adds only the two eval routes and their schemas. Searched each note for eval-form, /evals, rounds/{round, EvalStart and map_only: hits only in run-outcome-classification, about the run-analysis /rounds routes. The notes were not re-read."
+  details: "STA-1399 adds two refinement routes; no claim in these notes is about them."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1399-eval-form"
+  at: "2026-12-24T07:59:55.337520Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through services/api/openapi.json, where this branch adds only the two eval routes and their schemas. Searched each note for eval-form, /evals, rounds/{round, EvalStart and map_only: hits only in run-outcome-classification, about the run-analysis /rounds routes. The notes were not re-read."
+  details: "STA-1399 adds two refinement routes; no claim in these notes is about them."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1399-eval-form"
+  at: "2026-12-24T07:59:55.337520Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through services/api/openapi.json, where this branch adds only the two eval routes and their schemas. Searched each note for eval-form, /evals, rounds/{round, EvalStart and map_only: hits only in run-outcome-classification, about the run-analysis /rounds routes. The notes were not re-read."
+  details: "STA-1399 adds two refinement routes; no claim in these notes is about them."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1399-eval-form"
+  at: "2026-12-24T07:59:55.337520Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through services/api/openapi.json, where this branch adds only the two eval routes and their schemas. Searched each note for eval-form, /evals, rounds/{round, EvalStart and map_only: hits only in run-outcome-classification, about the run-analysis /rounds routes. The notes were not re-read."
+  details: "STA-1399 adds two refinement routes; no claim in these notes is about them."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1399-eval-form"
+  at: "2026-12-24T07:59:55.337520Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through services/api/openapi.json, where this branch adds only the two eval routes and their schemas. Searched each note for eval-form, /evals, rounds/{round, EvalStart and map_only: hits only in run-outcome-classification, about the run-analysis /rounds routes. The notes were not re-read."
+  details: "STA-1399 adds two refinement routes; no claim in these notes is about them."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1399-eval-form"
+  at: "2026-12-24T07:59:57.298101Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through web/src/components/docs/docs-editor-visual.tsx, whose leave warning moved to lib/use-leave-guard.ts with the same behavior. Searched the note for editor lines about leaving, unsaved or discarding: none describes the warning. The note was not re-read."
+  details: "STA-1399: the editor's leave warning is now a shared hook."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1399-eval-form"
+  at: "2026-12-24T08:00:12.310844Z"
+  kind: reread
+  status: pass
+  method: "The eval form paragraph, with its team sentences, was read after the last edit and checked against the form page's code and routers/refinement.py. The rest was not read."
+  details: "STA-1399: what a team changes on the eval form and in its start."

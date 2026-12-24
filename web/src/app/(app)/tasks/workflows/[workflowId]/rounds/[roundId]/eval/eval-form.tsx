@@ -21,6 +21,7 @@ import {
   type EvalForm,
   type EvalFormRole,
   type EvalStartRequest,
+  type EvalTeam,
   type RefinementCredentials,
   type RefinementSetting,
 } from "@/data/refinement-client";
@@ -34,7 +35,9 @@ import { pressFailure } from "../../../workflow-run-actions";
 import { EvalRoleField, signInOf, type RoleAgent } from "./eval-role-field";
 
 const LEAVE = "What you typed stays in this tab until you close it. Leave the form?";
-const UNCONFIRMED = "We couldn't confirm the start. Press Start again: it won't start a second eval.";
+const MAP = "Map the workflow";
+/** What the form says when a start had no answer, by what its button is called. */
+const unconfirmed = (maps: boolean) => `We couldn't confirm the start. Press ${maps ? MAP : "Start"} again: it won't start a second eval.`;
 const JUDGE_HELP =
   "The judge runs in the grader's container. If a task's check runs the agent's code, that code can read the judge's login. A key ends with the eval; a sign-in stays valid.";
 /** The gates that are each a run of the review role. */
@@ -233,18 +236,26 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
     onError: () => void client.invalidateQueries({ queryKey: refinementKeys.evalForm(userId, workflowId, roundId) }),
   });
 
+  const hasTeam = Boolean(form.team && !form.team.reason);
+  // With no skill folder to test, only a team's eval can be started, so the form starts on it.
+  const teamOnly = hasTeam && !form.folders.length && !form.cut;
   /** What a field holds: what was typed or picked, else what the form offers. */
-  const valueOf = (name: string) => kept.values[name] ?? form.fields.find((field) => field.name === name)?.default ?? "";
+  const valueOf = (name: string) =>
+    kept.values[name] ?? (name === "type" && teamOnly ? "mac" : (form.fields.find((field) => field.name === name)?.default ?? ""));
   const visible = form.fields.filter((field) => !field.only_with || valueOf(field.only_with.field) === field.only_with.value);
   const reviewed = REVIEWED.some((name) => valueOf(name) !== false);
   const only = form.folders.length === 1 && !form.cut ? form.folders[0] : "";
   const picked = form.folders.includes(kept.folder) ? kept.folder : only;
-  const folder = (form.cut && kept.extra.trim()) || picked;
+  /** The team, when the type picked is a team's eval, which is started with the team's folder. */
+  const team = hasTeam && valueOf("type") === "mac" ? form.team : undefined;
+  const maps = Boolean(team?.map_only);
+  const needsLimit = Boolean(team) && form.runs.length === 1 && form.runs[0].needs_time_limit;
+  const folder = team ? (team.folder ?? "") : (form.cut && kept.extra.trim()) || picked;
   const rubric = form.rubric.available && (kept.rubric ?? form.rubric.default);
 
   const builder = form.roles.find((role) => role.role === "builder");
   const roles = form.roles
-    .filter((role) => role.role !== "review" || reviewed)
+    .filter((role) => (maps ? role.role === "builder" : role.role !== "review" || reviewed))
     .map((role) => {
       /** What a role holds: what was picked here, else what it starts with. */
       const own = (each: EvalFormRole) => kept.agents[each.role] ?? firstAgent(each, agentSetting);
@@ -277,6 +288,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
       if (!agent.cli || !agent.model) return [`a CLI and a model for the ${named}`];
       return !credential && signIn?.problem ? [`a key or sign-in for the ${named}`] : [];
     }),
+    ...(needsLimit && !valueOf("team_timeout_minutes") ? ["a team time limit"] : []),
   ];
   const typed = Boolean(kept.extra.trim()) || form.fields.some((field) => (field.type === "long_text" || field.type === "number") && Boolean(kept.values[field.name]));
   useLeaveGuard(typed, LEAVE);
@@ -289,6 +301,8 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
       if (value === undefined || value === "") continue;
       values[field.name] = field.type === "number" ? Number(value) : value;
     }
+    // The form may stand on the team without anyone having picked it.
+    if (team) values.type = "mac";
     return {
       id: kept.id,
       commit: form.source.commit ?? "",
@@ -300,6 +314,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
         ]),
       ),
       use_refinement_rubric: rubric,
+      ...(maps ? { map_only: true } : {}),
       values,
     };
   }
@@ -314,7 +329,8 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
     />
   );
   const texts = visible.filter((field) => field.type === "long_text");
-  const limits = visible.filter((field) => field.name.endsWith("_timeout_minutes"));
+  // A limit the start needs is shown with the other fields, not under "Time limits".
+  const limits = visible.filter((field) => field.name.endsWith("_timeout_minutes") && !(needsLimit && field.name === "team_timeout_minutes"));
   const gates = visible.filter((field) => field.type === "boolean");
   const rest = visible.filter((field) => !texts.includes(field) && !limits.includes(field) && !gates.includes(field));
   const startable = form.actions.some((action) => action.id === "start");
@@ -324,7 +340,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
     const status = error instanceof DatasetRequestError ? error.status : undefined;
     if (status === 404) failed = "This refinement was not found.";
     // A press the app says it never sent has its own words; past that, no answer may mean it was made.
-    else failed = pressFailure(error, "eval").startsWith("No answer") ? UNCONFIRMED : pressFailure(error, "eval");
+    else failed = pressFailure(error, "eval").startsWith("No answer") ? unconfirmed(maps) : pressFailure(error, "eval");
   }
 
   return (
@@ -363,7 +379,9 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
             <Link className="underline" href={workflowRoundHref(workflowId, form.newer_round)}>Open its plan</Link>. This form starts the one you opened.
           </p>
         ) : null}
-        <Skills form={form} folder={picked} extra={kept.extra} onFolder={(next) => change({ folder: next, extra: "" })} onExtra={(extra) => change({ extra, folder: "" })} />
+        {team ? null : (
+          <Skills form={form} folder={picked} extra={kept.extra} onFolder={(next) => change({ folder: next, extra: "" })} onExtra={(extra) => change({ extra, folder: "" })} />
+        )}
         {form.running.length ? (
           <p className="text-[12px] text-warn">
             An eval of this refinement is running. <Link className="underline" href={evalHref(form.running[0])}>Open it</Link>
@@ -406,9 +424,8 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           {rest.map(control)}
-          {form.fields.some((field) => field.name === "type") ? (
-            <p className="text-[11.5px] text-muted sm:col-span-2">Team evals can&apos;t be started here yet.</p>
-          ) : null}
+          {team ? <Team team={team} clis={form.roles.flatMap((role) => role.clis)} /> : null}
+          {form.team?.reason ? <p className="text-[11.5px] text-muted sm:col-span-2">{form.team.reason.summary}</p> : null}
         </div>
         <fieldset className="flex flex-wrap gap-4">
           <legend className="mb-1 text-[12px] text-muted">Gates</legend>
@@ -426,7 +443,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
             {failed ? <p role="alert" className="text-[12px] text-err">{failed}</p> : null}
             <div className="flex flex-wrap items-center gap-3">
               <button type="submit" className="button-primary" disabled={missing.length > 0 || start.isPending} aria-describedby="eval-cost">
-                {start.isPending ? "Starting…" : "Start eval"}
+                {start.isPending ? "Starting…" : maps ? MAP : "Start eval"}
               </button>
               {missing.length ? <p className="text-[11.5px] text-warn">Choose {listed(missing)}.</p> : null}
             </div>
@@ -434,6 +451,29 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
         ) : null}
       </div>
     </form>
+  );
+}
+
+/** Who is in the team whose workflow the eval maps. */
+function Team({ team, clis }: { team: EvalTeam; clis: EvalFormRole["clis"] }) {
+  return (
+    <fieldset className="space-y-1 sm:col-span-2">
+      <legend className="text-[12.5px]">
+        Team
+        {team.folder && team.folder !== "." ? <> in <span className="font-mono">{team.folder}</span></> : null}
+      </legend>
+      <ul className="space-y-0.5 text-[12px]">
+        {team.members.map((member, place) => (
+          <li key={place} className="break-words">
+            <span className="font-mono">{member.name}</span>
+            {[clis.find((cli) => cli.value === member.cli)?.label ?? member.cli, member.model, member.effort, member.role, member.start === "now" ? "starts at once" : "starts on a message"]
+              .filter(Boolean)
+              .map((part) => ` · ${part}`)
+              .join("")}
+          </li>
+        ))}
+      </ul>
+    </fieldset>
   );
 }
 
@@ -503,7 +543,6 @@ function FieldControl({ field, value, onValue }: { field: EvalField; value: stri
         {field.choices?.map((choice) => (
           <option key={choice.value} value={choice.value}>{choice.label}</option>
         ))}
-        {field.name === "type" ? <option value="mac" disabled>MAC team</option> : null}
       </select>
     );
   } else {
