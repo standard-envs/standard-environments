@@ -265,7 +265,8 @@ per-lane conversion, D4 credential masking, ATIF-optional native retention, raw 
 deletion, and failed-group reasons.
 Its first paragraph also covers the owner's Actions menu (STA-1244): the rename form, the
 Share dialog, what a person it is shared with can read and which emails are refused, and the
-delete confirmation with what stays afterwards.
+delete confirmation with what stays afterwards. Since STA-1417 it also says what Download
+saves, what is left out and what a download that breaks off shows.
 Its Linked repository subsection (`tasks-agent-traces-repository`, STA-1419) says the link
 shows only where the refinement service is turned on and that only the workflow's owner
 changes it. It covers picking a folder or the whole repository, a file list GitHub cuts

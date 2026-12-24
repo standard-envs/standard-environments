@@ -21,9 +21,13 @@ from starlette.concurrency import iterate_in_threadpool
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import TraceFolder
 from ge_api.deps import (
+    ApiConfig,
     CoreServices,
     CurrentUser,
     DbSession,
+    Refinement,
+    SessionUser,
+    Storage,
     WorkflowTraceStore,
     get_services,
     presented_api_key,
@@ -36,6 +40,7 @@ from ge_api.services.local_transfer import (
     LocalTransfer,
     paid_download,
 )
+from ge_api.services.refinement_claim import OwnedWorkflows
 from ge_api.services.repo_sources import RepoSourceNotFound
 from ge_api.services.run_end_calls import (
     EventRefused,
@@ -58,11 +63,16 @@ from ge_api.services.trace_reads import (
     WorkflowRunsRead,
     WorkflowSessionRead,
 )
-from ge_api.services.traces import TraceNotFound
+from ge_api.services.traces import TraceNotFound, require_owned_folder
 from ge_api.services.transfer_metering import MeteredStreamingResponse
 from ge_api.services.trial_stream import (
     open_trial_stream_wakes,
     reauthenticate_stream,
+)
+from ge_api.services.workflow_archive import (
+    WorkflowArchive,
+    WorkflowArchiveResponse,
+    read_uploads,
 )
 from ge_api.services.workflow_repositories import (
     WorkflowRepositoryRead,
@@ -71,7 +81,7 @@ from ge_api.services.workflow_repositories import (
     unlink_workflow_repository,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing, WorkflowSaveStore
-from ge_core.live_relay import LiveRelayReader, workflow_run_prefix
+from ge_core.live_relay import LiveRelayReader, workflow_prefix, workflow_run_prefix
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES
 from ge_core.ports.identity import Principal
 
@@ -511,6 +521,55 @@ async def download_workflow_run_file(
         media_type="application/octet-stream",
         headers={"Cache-Control": "private, no-store", "Vary": "X-Dev-User"},
     )
+
+
+@router.get(
+    "/{workflow_id}/archive",
+    response_class=StreamingResponse,
+    responses={
+        404: {"description": "Not a workflow of the caller's own"},
+        503: {"description": "Refinement is unavailable"},
+    },
+    summary="Download everything kept of a workflow, as one .zip",
+)
+async def download_workflow(
+    workflow_id: UUID,
+    principal: SessionUser,
+    session: DbSession,
+    store: WorkflowTraceStore,
+    storage: Storage,
+    config: ApiConfig,
+    refinement: Refinement,
+) -> StreamingResponse:
+    """Its owner only: the runs' traces, the uploads and what the refinement service
+    holds, zipped as it is sent. Free, stored nowhere, and whole or broken off."""
+    try:
+        folder = await require_owned_folder(session, principal, workflow_id)
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    owner, name = folder.owner_id, folder.name
+    uploads = await read_uploads(session, workflow_id)
+    # Authorized: release the pooled connection before opening a long download.
+    await session.commit()
+    await session.close()
+    prefix = workflow_prefix(owner, workflow_id)
+    # Review note: every name is read before the first byte on purpose, so a bucket that
+    # can't be read is a plain error, not a zip that breaks off. No credit is asked and
+    # no bytes are counted: the product's owner decided it is free (ADR-0048).
+    traces = [path.removeprefix(prefix) async for path in store.names(prefix)]
+    refined = bool(config.refinement_service_url)
+    archive = WorkflowArchive(
+        workflow_id,
+        name,
+        prefix,
+        traces,
+        uploads,
+        refined,
+        await refinement.archive(OwnedWorkflows(owner, (workflow_id,)))
+        if refined
+        else None,
+    )
+    return WorkflowArchiveResponse(archive, cast(WorkflowSaveStore, store), storage)
 
 
 @router.get(

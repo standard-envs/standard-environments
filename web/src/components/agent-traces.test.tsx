@@ -10,6 +10,7 @@ import * as qaApi from "@/data/task-qa-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { TraceFolderDetail, TraceFolderShare, TraceGroup } from "@/data/traces-client";
+import * as downloads from "@/lib/download";
 import * as identityStore from "@/lib/identity-store";
 import { loads, loadsSent, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
@@ -1089,7 +1090,7 @@ it("keeps the typed name and its error when creating the workflow fails, and fre
 });
 
 
-it("offers rename, share and delete actions to the workflow owner", async () => {
+it("offers rename, share, download and delete actions to the workflow owner", async () => {
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
 
@@ -1100,8 +1101,42 @@ it("offers rename, share and delete actions to the workflow owner", async () => 
   expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
     "Rename…",
     "Share…",
+    "Download",
     "Delete…",
   ]);
+});
+
+it("saves a workflow's zip from its row only once all of it came", async () => {
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  const saved = vi.spyOn(downloads, "saveBlob").mockImplementation(/** Keep the browser out of it. */ () => {});
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  const fetched = vi.fn(
+    async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => { body = controller; } })),
+  );
+  vi.stubGlobal("fetch", fetched);
+  renderSection();
+  const row = await screen.findByRole("listitem", { name: FOLDER.name });
+  /** Choose Download in the row's menu, and let the first piece arrive. */
+  const choose = async () => {
+    fireEvent.click(within(row).getByRole("button", { name: `Actions for ${FOLDER.name}` }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Download" }));
+    expect(await within(row).findByText("Downloading…")).toBeInTheDocument();
+    body.enqueue(new Uint8Array([80, 75]));
+  };
+
+  await choose();
+  expect(fetched).toHaveBeenCalledWith(`/api/ge/workflows/${FOLDER.folder_id}/archive`, { cache: "no-store" });
+  body.error(new TypeError("network error"));
+  expect(await within(row).findByRole("alert")).toHaveTextContent("The download broke off. Try again.");
+  expect(within(row).queryByText("Downloading…")).toBeNull();
+  expect(saved).not.toHaveBeenCalled();
+
+  await choose();
+  expect(within(row).queryByRole("alert")).toBeNull();
+  body.close();
+  await waitFor(() => expect(saved).toHaveBeenCalledWith(`${FOLDER.name}.zip`, expect.any(Blob)));
+  expect((saved.mock.calls[0][1] as Blob).size).toBe(2);
 });
 
 it("renames an owned workflow from its row with the trimmed name", async () => {

@@ -5,6 +5,7 @@ import {
   deleteTraceFolder,
   fetchTraceFolderShares,
   fetchTraceLaneTrajectory,
+  fetchWorkflowArchive,
   normalizeTraceUploadFiles,
   renameTraceFolder,
   shareTraceFolder,
@@ -854,4 +855,10 @@ it("deletes, shares by email and unshares a workflow with encoded paths and 204 
     },
     { url: "/api/ge/trace-folders/f%2Fone/shares/u%2F2", method: "DELETE", body: undefined },
   ]);
+});
+
+it("says that the download failed when a proxy answers in the API's place", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Bad Gateway</html>", { status: 502 })));
+
+  await expect(fetchWorkflowArchive("folder-1")).rejects.toThrow("The download failed with HTTP 502.");
 });

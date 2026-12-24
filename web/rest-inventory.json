@@ -492,6 +492,7 @@
     {"method":"POST","path":"/uploads/{session_id}/finalize","tag":"bundles","summary":"Verify the upload's files and index the task or create the trace group","kind":"write","files":["src/data/traces-client.ts"]},
     {"method":"GET","path":"/uploads/{session_id}/targets","tag":"bundles","summary":"Where to send the upload's missing files","kind":"page-read","files":["src/data/traces-client.ts"]},
     {"method":"GET","path":"/workflows/{workflow_id}","tag":"workflows","summary":"Verify a workflow API key and return its workflow's id and name","kind":"api-read","files":[]},
+    {"method":"GET","path":"/workflows/{workflow_id}/archive","tag":"workflows","summary":"Download everything kept of a workflow, as one .zip","kind":"file-or-stream","files":["src/data/traces-client.ts"]},
     {"method":"POST","path":"/workflows/{workflow_id}/batches","tag":"workflows","summary":"Send one numbered batch of a live session's steps","kind":"write","files":[]},
     {"method":"POST","path":"/workflows/{workflow_id}/end","tag":"workflows","summary":"End a live run, or one session of it, or say that a run has ended","kind":"write","files":["src/data/workflow-runs-client.ts"]},
     {"method":"PUT","path":"/workflows/{workflow_id}/repository","tag":"workflows","summary":"Link the caller's workflow to a repository they connected, and a folder","kind":"write","files":["src/data/workflow-runs-client.ts"]},

@@ -21,15 +21,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import io
 import logging
-import zipfile
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import PurePosixPath
-from typing import IO, Annotated
+from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
 from weakref import WeakValueDictionary
@@ -186,6 +184,7 @@ from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.tailnets import check_tailnet, tailnet_key
 from ge_api.services.task_qa import artifact_download, conversational_plugin
 from ge_api.services.user_cli_models import listing_groups, request_sign_in_listings
+from ge_api.services.zip_stream import inside_folder, zipped
 from ge_cli_core.models.model_providers import (
     gateway_only_credential_providers,
 )
@@ -1709,7 +1708,7 @@ async def download_plugin_run_file(
 ) -> StreamingResponse:
     """Admins only: the file streamed as an attachment, never read whole."""
     await _plugin_run(session, analysis_id, principal)
-    if files is None or not _inside_folder(path):
+    if files is None or not inside_folder(path):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")
     # Authorized: release the pooled connection before opening a long download.
     await session.commit()
@@ -1732,75 +1731,11 @@ async def download_plugin_run_file(
     )
 
 
-def _inside_folder(path: str) -> bool:
-    """Whether *path* names a file inside a run's folder on every OS: relative, with no
-    `..` part and no backslash, which Windows unzip tools read as a separator."""
-    parts = PurePosixPath(path).parts
-    return (
-        bool(parts)
-        and not path.startswith("/")
-        and ".." not in parts
-        and "\\" not in path
-    )
-
-
-class _Drain(io.RawIOBase):
-    """A write-only sink the archive writes into and the response takes from."""
-
-    def __init__(self) -> None:
-        """Start empty."""
-        super().__init__()
-        self._parts: list[bytes] = []
-
-    def writable(self) -> bool:
-        """Always: it only takes writes."""
-        return True
-
-    def write(self, data: bytes | bytearray | memoryview) -> int:  # type: ignore[override]
-        """Hold *data* until the response takes it."""
-        self._parts.append(bytes(data))
-        return len(data)
-
-    def take(self) -> bytes:
-        """Everything written since the last take."""
-        out = b"".join(self._parts)
-        self._parts.clear()
-        return out
-
-
-def _zipped(
-    members: Iterable[tuple[str, Callable[[], IO[bytes]]]], root: str
-) -> Iterator[bytes]:
-    """A `.zip` of *members* (a path and what opens it), each under *root*/, yielded as
-    it is written; each file is copied 1 MiB at a time, never read whole."""
-    sink = _Drain()
-    with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path, opened in members:
-            if not _inside_folder(path):
-                continue  # a name that could leave the folder when unzipped
-            try:
-                handle = opened()
-            except NamedObjectMissing:
-                continue  # removed since the listing: the rest still downloads
-            with (
-                contextlib.closing(handle),
-                archive.open(f"{root}/{path}", "w", force_zip64=True) as member,
-            ):
-                while chunk := handle.read(1024 * 1024):
-                    member.write(chunk)
-                    if out := sink.take():
-                        yield out
-            if out := sink.take():
-                yield out
-    if out := sink.take():
-        yield out
-
-
 def zipped_run_files(
     files: RunFiles, folder: str, paths: list[str], root: str
 ) -> Iterator[bytes]:
-    """A `.zip` of *paths* under *folder*, each under *root*/, streamed by `_zipped`."""
-    return _zipped(
+    """A `.zip` of *paths* under *folder*, each under *root*/, streamed by `zipped`."""
+    return zipped(
         ((path, partial(files.open_read, folder + path)) for path in paths), root
     )
 
@@ -1961,7 +1896,7 @@ async def download_plugin_conversation_archive(
     )
     filename = quote(f"conversation-{session_id}.zip")
     return StreamingResponse(
-        iterate_in_threadpool(_zipped(members, f"conversation-{session_id}")),
+        iterate_in_threadpool(zipped(members, f"conversation-{session_id}")),
         media_type="application/zip",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
     )

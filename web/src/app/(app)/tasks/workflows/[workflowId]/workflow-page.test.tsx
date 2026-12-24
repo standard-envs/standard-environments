@@ -176,6 +176,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("offers its owner the download, and shows why none started", async () => {
+  app();
+  service();
+  renderPage();
+  const button = await screen.findByRole("button", { name: "Download" });
+  const others = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) =>
+    url.endsWith("/archive")
+      ? Response.json({ detail: "Refinement is unavailable. Try again later." }, { status: 503 })
+      : others(url, init)));
+  await userEvent.click(button);
+  expect(await screen.findByText("Refinement is unavailable. Try again later.")).toHaveAttribute("role", "alert");
+  expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+});
+
+it("offers no download to someone the workflow is shared with", async () => {
+  app({ owner: "someone-else" });
+  service();
+  renderPage();
+  await row("nightly");
+  expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+});
+
 it("shows a building round's three steps, and the opened PR after a notice, without a remount", async () => {
   app();
   const made = service(doc(refinedBy("building", {
