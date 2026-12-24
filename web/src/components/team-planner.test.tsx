@@ -18,7 +18,7 @@ const wire = { harness: "other", provider_model_id: "vendor/model", options: { r
 
 const vault = vi.hoisted(() => ({
   credentials: [] as { id: string; label: string; usable: boolean; provider: string; kind: string }[],
-  endpoints: [{ id: "one", label: "studio box" }],
+  endpoints: [{ id: "one", label: "studio box", models: [{ gatewayAlias: "sh-1a2b3c4d-qwen3-8b-gguf", modelId: "unsloth/Qwen3-8B-GGUF" }] }],
 }));
 /** `state` is GCP Batch's: the API reports `can_prepare` for no other lane. */
 const lanes = vi.hoisted(() => ({ supported: false, state: { ready: true } as { ready: boolean; canPrepare?: boolean; reason?: string } }));
@@ -69,6 +69,7 @@ vi.mock("./agent-selector", () => ({
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", options: { reasoning_effort: "medium" } }])}>Pick unkeyed</button>
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm" }])}>Pick unlevelled</button>
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model" }])}>Pick unlevelled unkeyed</button>
+    <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "sh-1a2b3c4d-qwen3-8b-gguf", gateway: "litellm" }])}>Pick self-hosted</button>
   </>,
 }));
 
@@ -134,6 +135,17 @@ it("hands a seat's picker the viewer's own servers", async () => {
   setup();
   fireEvent.click(await screen.findByLabelText("Configure lead"));
   expect(screen.getByText("Server studio box")).toBeVisible();
+});
+
+it("names a self-hosted seat's own model on its row and in the preview", async () => {
+  const fetch = setup();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick self-hosted"));
+  expect(within(screen.getByLabelText("Configure lead")).getByText("other · Qwen3-8B-GGUF · default effort")).toBeVisible();
+  fireEvent.click(screen.getByText("Preview trials"));
+  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  expect(within(preview).getByText("other · Qwen3-8B-GGUF · default effort")).toBeVisible();
+  expect(fetch.mock.lastCall?.[1].body).toContain('"provider_model_id":"sh-1a2b3c4d-qwen3-8b-gguf"');
 });
 
 it("says nothing about a model a cut roster page does not show", async () => {
