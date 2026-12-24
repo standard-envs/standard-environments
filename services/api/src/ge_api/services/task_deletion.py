@@ -510,8 +510,11 @@ async def _hidden_beside(
 ) -> set[tuple[str, str]]:
     """The other tasks of the runs that only the unapproved versions among *task_ids*
     hide (`unapproved_group`), whose counts change once those versions go."""
-    pinned, version = aliased(RunGroupTask), aliased(Task)
-    kept, hiding = aliased(RunGroupTask), aliased(Task)
+    pinned, version = (
+        aliased(RunGroupTask, name="pinned"),
+        aliased(Task, name="version"),
+    )
+    kept, hiding = aliased(RunGroupTask, name="kept"), aliased(Task, name="hiding")
     still_hidden = (
         sa.exists()
         .where(

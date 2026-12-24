@@ -983,8 +983,8 @@ async def lock_canonical_members(
     dataset_ids: Iterable[UUID] = (),
     follow_runs: bool = True,
 ) -> list[Family]:
-    """Lock canonical and custom member rows before `lock_families`: `lock_task_writes`
-    for a path that writes no task row."""
+    """`lock_task_writes` for a path that writes no task row. Without *follow_runs* it
+    leaves out the runs' other tasks, and no later lock here adopts a queued job."""
     return await lock_task_writes(
         session,
         families=families,

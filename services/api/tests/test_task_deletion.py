@@ -338,12 +338,12 @@ async def test_only_an_unapproved_version_hides_the_tasks_beside_it() -> None:
             dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
         )
     )
-    assert "run_group_tasks_1.group_id = run_group_tasks.group_id" in sql
-    assert "tasks_1.task_id = run_group_tasks_1.task_id" in sql
-    assert "tasks_1.generated_origin = 'unapproved'" in sql
-    assert f"tasks_1.task_id IN ('{gone}')" in sql
+    assert "pinned.group_id = run_group_tasks.group_id" in sql
+    assert "version.task_id = pinned.task_id" in sql
+    assert "version.generated_origin = 'unapproved'" in sql
+    assert f"version.task_id IN ('{gone}')" in sql
     assert f"(tasks.task_id NOT IN ('{gone}'))" in sql
     still = sql[sql.index("NOT (EXISTS") :]
-    assert "run_group_tasks_2.group_id = run_group_tasks_1.group_id" in still
-    assert f"(run_group_tasks_2.task_id NOT IN ('{gone}'))" in still
-    assert "tasks_2.generated_origin = 'unapproved'" in still
+    assert "kept.group_id = pinned.group_id" in still
+    assert f"(kept.task_id NOT IN ('{gone}'))" in still
+    assert "hiding.generated_origin = 'unapproved'" in still

@@ -474,6 +474,18 @@ async def test_a_drain_locks_every_publication_it_recounts_before_its_first_reco
     assert stages.names.index("lock_owners") < held < stages.names.index("mark_skipped")
 
 
+async def test_a_family_whose_decision_failed_keeps_its_publications_unlocked(
+    monkeypatch,
+) -> None:
+    """A failed family recounts nothing in this commit, so its publications stay free
+    for others."""
+    stages = _Stages(monkeypatch, ROWS, skipped={S: [9]}, decide_fails=[B])
+
+    assert await stages.drain() == 1
+
+    assert stages.args("lock_publications") == [({A, S},)]
+
+
 async def test_a_drain_of_one_family_leaves_its_publications_to_the_recount(
     monkeypatch,
 ) -> None:

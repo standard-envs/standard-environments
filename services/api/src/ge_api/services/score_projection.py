@@ -1618,10 +1618,10 @@ async def _project_and_mark(
     # The mark commits with the projection and the dequeue, so a family never leaves the
     # queue without its datasets marked for the round registry's next sweep.
     await mark_round_registry(session, {(org, name)})
-    # A run's end moves no count of its other tasks: each job counts on its own task,
-    # and every change to a job queues that task (`queue_score_refresh`). Review
-    # (STA-1533, recount an ended run's tasks) does not hold: readiness reads the
-    # version's own rows, and a full recount after whole-run ends changed nothing.
+    # Review (STA-1533, recount an ended run's other tasks) does not hold: a job counts
+    # on its own task alone, every change to a job queues that task
+    # (`queue_score_refresh`), readiness reads the version's own rows, and a full
+    # recount after whole-run ends changed nothing.
     await refresh_publication_run_counts(session, families={(org, name)})
     await refresh_canonical_task_counts(session, families={(org, name)})
     _note_projection(session.sync_session, tally.line)
@@ -1824,7 +1824,7 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     # The loop recounts task by task, so two commits could each hold a publication the
     # other needs; after a failure here each recount locks again and stamps its own.
     recounted = session.info.get(PLAN_RECOUNTS, ())
-    if len(planned := {*plans, *skipped, *recounted}) > 1:
+    if len(planned := {*(plans.keys() - errors), *skipped, *recounted}) > 1:
         early = partial(lock_publications, session, planned)
         if error := await _isolated(session, early):
             logger.warning(
