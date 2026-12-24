@@ -246,7 +246,9 @@ function description(member: Seat, pick?: SeatPick, key?: SeatKey, endpoints: re
   if (member.cli === "script") return "Fixed script";
   if (pick && "harness" in pick) {
     const served = findSelfHostedModel(endpoints, pick.providerModelId);
-    return [pick.harness, served ? configurationModelLabel("self-hosted", served.model.modelId) : pick.providerModelId, !asksLevel && seatEffortLabel(member.cli, pick.options?.reasoning_effort?.toString())].filter(Boolean).join(" · ");
+    const servedLabel = served && configurationModelLabel("self-hosted", served.model.modelId);
+    const level = asksLevel ? null : seatEffortLabel(member.cli, pick.options?.reasoning_effort?.toString());
+    return [pick.harness, servedLabel ?? pick.providerModelId, level].filter(Boolean).join(" · ");
   }
   const effort = key?.id ? key.effort : member.reasoning;
   // Only the launch's check finds a level written into the model's name, so none is claimed before it.
