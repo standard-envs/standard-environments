@@ -1,5 +1,7 @@
 """Sandbox MCP connection commands."""
 
+# In-app CLI guide is out of scope here (STA-1211); the PR body names the reason.
+
 from __future__ import annotations
 
 import json
@@ -11,13 +13,9 @@ from typing import Annotated, Any
 
 import httpx
 import typer
+from typer.core import TyperCommand, TyperGroup
 
 from ge_cli import COMMAND, _push, _sandbox
-
-mcp_app: typer.Typer = typer.Typer(
-    help="Manage sandbox MCP connections.", no_args_is_help=True
-)
-
 
 _STATES = {
     "connecting": "Connecting",
@@ -25,18 +23,41 @@ _STATES = {
     "needs_sign_in": "Sign in again",
 }
 _BAD_URL = re.compile(r"[\x00-\x20\x7f-\x9f]")
+_Org = Annotated[str | None, typer.Option("--org", help="Organization id.")]
+_Json = Annotated[bool, typer.Option("--json", help="Emit JSON.")]
+_Server = Annotated[str, typer.Argument(help="MCP server key.")]
+_AnyServer = Annotated[str | None, typer.Argument(help="MCP server key; all without.")]
+_SandboxArg = Annotated[str | None, typer.Argument(help="Sandbox name or id.")]
+_Quiet = Annotated[bool, typer.Option("-q", "--quiet", help="Server names only.")]
+_Force = Annotated[bool, typer.Option("--force", "-f", help="Do not ask.")]
 
 
-def _open_browser(url: str) -> None:
-    """Open *url* only where a terminal has a local graphical browser."""
-    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
-        return
-    if (
-        sys.platform in ("darwin", "win32")
-        or os.environ.get("DISPLAY")
-        or os.environ.get("WAYLAND_DISPLAY")
-    ):
-        webbrowser.open(url)
+class _StartCommand(TyperCommand):
+    """Show the hidden start command as `auth SERVER`."""
+
+    def format_usage(self, ctx: Any, formatter: Any) -> None:
+        """Write the parent auth path with SERVER instead of `start`."""
+        parent = ctx.parent.command_path if ctx.parent else ctx.command_path
+        formatter.write_usage(parent, "SERVER [OPTIONS]")
+
+
+class _ServerFirst(TyperGroup):
+    """`auth SERVER` beside `auth status` and `auth rm`."""
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        """Send anything that is not a subcommand to the hidden `start`."""
+        if args and args[0] not in {*self.commands, "--help"}:
+            args = ["start", *args]
+        return super().parse_args(ctx, args)
+
+
+mcp_app: typer.Typer = typer.Typer(
+    help="Manage sandbox MCP connections.", no_args_is_help=True
+)
+auth_app = typer.Typer(
+    cls=_ServerFirst, help="Authorize MCP servers.", no_args_is_help=True
+)
+mcp_app.add_typer(auth_app, name="auth")
 
 
 def _stdout_is_tty() -> bool:
@@ -45,38 +66,13 @@ def _stdout_is_tty() -> bool:
 
 
 def _connections(login: _push.Login, client: httpx.Client) -> dict[str, Any]:
-    """Read the registry and connections once, or name a server without sandboxes."""
-    try:
-        payload = _sandbox.request(
-            "GET", "/sandbox-connections", login=login, client=client
-        )
-    except _sandbox.Refused as exc:
-        if exc.status == 404 and str(exc) in ("Not Found", "HTTP 404"):
-            raise _sandbox.Refused("This server does not run sandboxes.", 404) from None
-        raise
-    if (
-        not isinstance(payload, dict)
-        or not isinstance(payload.get("servers"), list)
-        or not isinstance(payload.get("connections"), list)
-    ):
-        raise _sandbox.InvalidResponse(
-            "server response missing 'servers' or 'connections'", 200
-        )
-    if not all(
-        isinstance(item, dict)
-        for item in [*payload["servers"], *payload["connections"]]
-    ):
-        raise _sandbox.InvalidResponse("server response has a non-object entry", 200)
-    return payload
+    """Read the registry and connections once."""
+    return _sandbox.request("GET", "/sandbox-connections", login=login, client=client)
 
 
 def _server_key(name: str, servers: list[Any]) -> str:
     """The registry key matching *name*, or a refusal naming the registry."""
-    keys = sorted(
-        spec["key"]
-        for spec in servers
-        if isinstance(spec, dict) and isinstance(spec.get("key"), str) and spec["key"]
-    )
+    keys = sorted(spec["key"] for spec in servers)
     for key in keys:
         if key.lower() == name.lower():
             return key
@@ -92,345 +88,120 @@ def _find_row(
     """The connection of one owner and server, ignoring case."""
     wanted = server.lower()
     for row in rows:
-        if (
-            row.get("organization_id") == organization
-            and str(row.get("server", "")).lower() == wanted
-        ):
+        if row["organization_id"] == organization and row["server"].lower() == wanted:
             return row
     return None
 
 
-def _connection_id(row: Any, status: int) -> str:
-    """The canonical connection id from *row*, or an unreadable-answer refusal."""
-    value = row.get("connection_id") if isinstance(row, dict) else None
-    canonical = _sandbox._uuid_str(str(value)) if value is not None else None
-    if canonical is None:
-        raise _sandbox.InvalidResponse(
-            "server response missing 'connection_id'", status
-        )
-    return canonical
-
-
-def _status_command(server: str, organization: str | None) -> str:
-    """The command that reads one connection's state in its owner."""
+def _command(server: str, organization: str | None, *, status: bool = False) -> str:
+    """The auth or auth status command for *server* in its owner."""
     suffix = f" --org {organization}" if organization else ""
-    return f"{COMMAND} sandbox mcp auth status {_sandbox._cell(server)}{suffix}"
+    verb = "auth status" if status else "auth"
+    return f"{COMMAND} sandbox mcp {verb} {_sandbox._cell(server)}{suffix}"
 
 
-def _auth_command(server: str, organization: str | None) -> str:
-    """The command that starts this connection's sign-in again."""
-    suffix = f" --org {organization}" if organization else ""
-    return f"{COMMAND} sandbox mcp auth {_sandbox._cell(server)}{suffix}"
+def _cells(row: dict[str, Any]) -> tuple[str, str, str, str, str, str]:
+    """The table cells for one connection row."""
+    org = row["organization_id"]
+    owner = "you" if org is None else f"organization {_sandbox._cell(org)}"
+    tools = row["allowed_tools"]
+    count = None if tools is None else len(tools)
+    label = "none" if count == 0 else f"{count} tool" + ("" if count == 1 else "s")
+    approved = row["approved_by_name"] or row["approved_by"] or "-"
+    return (
+        _sandbox._cell(row["server"]),
+        owner,
+        _STATES.get(row["state"], _sandbox._cell(row["state"])),
+        _sandbox._cell(row["account_label"] or "-"),
+        _sandbox._cell(approved),
+        "all" if count is None else label,
+    )
 
 
-def _state_word(row: dict[str, Any]) -> str:
-    """The page's word for a connection state."""
-    state = str(row.get("state", ""))
-    return _STATES.get(state, _sandbox._cell(state or "-"))
-
-
-def _owner_text(row: dict[str, Any]) -> str:
-    """`you` or `organization <id>` for a connection row."""
-    organization = row.get("organization_id")
-    if organization is None:
-        return "you"
-    return f"organization {_sandbox._cell(organization)}"
-
-
-def _tools_text(row: dict[str, Any]) -> str:
-    """`all`, `none`, or how many tools the connection permits."""
-    tools = row.get("allowed_tools")
-    if tools is None:
-        return "all"
-    if not tools:
-        return "none"
-    count = len(tools)
-    return f"{count} tool" if count == 1 else f"{count} tools"
-
-
-def _server_text(row: dict[str, Any]) -> str:
-    """The connection's server key."""
-    return _sandbox._cell(row.get("server") or "-")
-
-
-def _account_text(row: dict[str, Any]) -> str:
-    """The connection's account label, or `-`."""
-    return _sandbox._cell(row.get("account_label") or "-")
-
-
-def _approved_text(row: dict[str, Any]) -> str:
-    """Who approved the connection, or `-`."""
-    return _sandbox._cell(row.get("approved_by_name") or row.get("approved_by") or "-")
-
-
-def _sandbox_detail(
-    name: str, *, login: _push.Login, client: httpx.Client
-) -> dict[str, Any]:
-    """Resolve a sandbox name or id to its detail row."""
+def _ls_sandbox(
+    name: str, quiet: bool, as_json: bool, login: _push.Login, client: httpx.Client
+) -> None:
+    """List one sandbox's servers and their connection state."""
     target = name.lower().removesuffix(".sandbox")
     sandbox_id = _sandbox._uuid_str(target)
     if sandbox_id is None:
         rows = _sandbox.request("GET", "/sandboxes", login=login, client=client)
         sandbox_id = str(_sandbox.find(name, rows=rows)["sandbox_id"])
-    return _sandbox.request(
+    detail = _sandbox.request(
         "GET", f"/sandboxes/{sandbox_id}", login=login, client=client
     )
+    rows = _connections(login, client)["connections"]
+    owner = detail["organization_id"]
+    entries = [
+        (server, _find_row(rows, server, owner)) for server in (detail["mcp"] or [])
+    ]
+    if as_json:
+        out = [
+            {
+                "server": server,
+                "state": row["state"] if row else "not_connected",
+                "connection": row,
+            }
+            for server, row in entries
+        ]
+        typer.echo(json.dumps(out, indent=2))
+        return
+    if not entries:
+        typer.echo("No MCP servers.")
+        return
+    if quiet:
+        for server, _ in entries:
+            typer.echo(_sandbox._cell(server))
+        return
+    table: list[tuple[str, ...]] = [
+        (_cells(row)[0], _cells(row)[2])
+        if row
+        else (_sandbox._cell(server), "Not connected")
+        for server, row in entries
+    ]
+    _sandbox._print_table(("SERVER", "STATE"), table)
 
 
 @mcp_app.command("ls")
 def mcp_ls(
-    sandbox: Annotated[
-        str | None, typer.Argument(help="Sandbox name or id; all connections without.")
-    ] = None,
-    quiet: Annotated[
-        bool, typer.Option("-q", "--quiet", help="Show server names only.")
-    ] = False,
-    org: Annotated[
-        str | None,
-        typer.Option("--org", help="Organization id; all yours and theirs without."),
-    ] = None,
-    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+    sandbox: _SandboxArg = None,
+    quiet: _Quiet = False,
+    org: _Org = None,
+    as_json: _Json = False,
 ) -> None:
     """List MCP connections, or one sandbox's servers and their connection state."""
-    entries: list[tuple[str, dict[str, Any] | None]] = []
-    organization: str | None = None
-    rows: list[dict[str, Any]] = []
     with _sandbox._errors():
         if sandbox is not None and org is not None:
             raise _push.PushRefused("--org cannot be used with a sandbox")
         login = _push.load_login()
         with _push.client() as http:
             if sandbox is not None:
-                detail = _sandbox_detail(sandbox, login=login, client=http)
-                rows = _connections(login, http)["connections"]
-                if "organization_id" not in detail:
-                    raise _sandbox.InvalidResponse(
-                        "server response missing 'organization_id'", 200
-                    )
-                raw_owner = detail["organization_id"]
-                if raw_owner is None:
-                    owner = None
-                else:
-                    owner = _sandbox._uuid_str(str(raw_owner))
-                    if owner is None:
-                        raise _sandbox.InvalidResponse(
-                            "server response has an invalid 'organization_id'", 200
-                        )
-                entries = [
-                    (str(name), _find_row(rows, str(name), owner))
-                    for name in (detail.get("mcp") or [])
-                ]
-            else:
-                organization = _sandbox._organization(org)
-                rows = _connections(login, http)["connections"]
-    if sandbox is not None:
-        if as_json:
-            typer.echo(
-                json.dumps(
-                    [
-                        {
-                            "server": name,
-                            "state": (
-                                str(row.get("state", ""))
-                                if row is not None
-                                else "not_connected"
-                            ),
-                            "connection": row,
-                        }
-                        for name, row in entries
-                    ],
-                    indent=2,
-                )
-            )
-        elif not entries:
-            typer.echo("No MCP servers.")
-        elif quiet:
-            for name, _ in entries:
-                typer.echo(_sandbox._cell(name))
-        else:
-            _sandbox._print_table(
-                ("SERVER", "STATE"),
-                [
-                    (
-                        _sandbox._cell(name),
-                        _state_word(row) if row is not None else "Not connected",
-                    )
-                    for name, row in entries
-                ],
-            )
-        return
+                _ls_sandbox(sandbox, quiet, as_json, login, http)
+                return
+            organization = _sandbox._organization(org)
+            rows = _connections(login, http)["connections"]
     if organization is not None:
-        rows = [row for row in rows if row.get("organization_id") == organization]
+        rows = [row for row in rows if row["organization_id"] == organization]
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
         return
     ordered = sorted(
-        rows,
-        key=lambda row: (
-            str(row.get("server", "")),
-            str(row.get("organization_id") or ""),
-        ),
+        rows, key=lambda row: (row["server"], row["organization_id"] or "")
     )
     if not ordered:
         typer.echo("No connections.")
     elif quiet:
-        seen: set[str] = set()
-        for row in ordered:
-            name = _server_text(row)
-            if name not in seen:
-                seen.add(name)
-                typer.echo(name)
+        for name in dict.fromkeys(_sandbox._cell(row["server"]) for row in ordered):
+            typer.echo(name)
     else:
         _sandbox._print_table(
             ("SERVER", "OWNER", "STATE", "ACCOUNT", "APPROVED_BY", "TOOLS"),
-            [
-                (
-                    _server_text(row),
-                    _owner_text(row),
-                    _state_word(row),
-                    _account_text(row),
-                    _approved_text(row),
-                    _tools_text(row),
-                )
-                for row in ordered
-            ],
+            [_cells(row) for row in ordered],
         )
 
 
-def _create_lost(message: str, server: str, organization: str | None) -> str:
-    """Say a create may have made a row and how to reuse or check it."""
-    return (
-        f"{message}; {_sandbox._cell(server)} may have been created. Run "
-        f"`{_auth_command(server, organization)}` again to reuse it, or check "
-        f"`{_status_command(server, organization)}`"
-    )
-
-
-def _create_connection(
-    server: str,
-    organization: str | None,
-    *,
-    login: _push.Login,
-    client: httpx.Client,
-) -> dict[str, Any]:
-    """Create this owner's connecting row, or reuse one made meanwhile."""
-    body: dict[str, Any] = {"server": server, "organization_id": organization}
-    try:
-        row = _sandbox.request(
-            "POST", "/sandbox-connections", login=login, client=client, json=body
-        )
-    except httpx.TransportError:
-        raise _push.PushRefused(
-            _create_lost("The connection was lost", server, organization)
-        ) from None
-    except _sandbox.ServerError as exc:
-        raise _push.PushRefused(
-            _create_lost(f"HTTP {exc.status}", server, organization)
-        ) from None
-    except _sandbox.InvalidResponse:
-        raise _push.PushRefused(
-            _create_lost("The server's answer could not be read", server, organization)
-        ) from None
-    except _sandbox.Refused as exc:
-        if exc.status == 409:
-            rows = _connections(login, client)["connections"]
-            found = _find_row(rows, server, organization)
-            if found is not None:
-                return found
-        raise
-    _connection_id(row, 201)
-    return row
-
-
-def _sign_in(
-    connection_id: str,
-    server: str,
-    organization: str | None,
-    *,
-    login: _push.Login,
-    client: httpx.Client,
-) -> str:
-    """Start one sign-in and return its https address, never echoing it on errors."""
-    again = _auth_command(server, organization)
-    try:
-        answer = _sandbox.request(
-            "POST",
-            f"/sandbox-connections/{connection_id}/sign-in",
-            login=login,
-            client=client,
-        )
-    except httpx.TransportError:
-        raise _push.PushRefused(
-            f"The connection was lost; run `{again}` again"
-        ) from None
-    except _sandbox.ServerError as exc:
-        message = _sandbox._cell(str(exc))
-        if not message.startswith("HTTP "):
-            message = f"HTTP {exc.status}: {message}"
-        raise _push.PushRefused(f"{message}; run `{again}` again") from None
-    except _sandbox.InvalidResponse:
-        raise _push.PushRefused(
-            f"The server's answer could not be read; run `{again}` again"
-        ) from None
-    except _sandbox.CreditRefused:
-        raise
-    except _sandbox.Refused as exc:
-        if 400 <= exc.status < 500:
-            message = _sandbox._cell(str(exc))
-            if exc.status == 404:
-                raise _push.PushRefused(f"{message}; run `{again}` again") from None
-            raise _push.PushRefused(
-                f"{message}; run `{again}` again to use the same connection"
-            ) from None
-        raise
-    url = answer.get("url") if isinstance(answer, dict) else None
-    if (
-        not isinstance(url, str)
-        or not url.startswith("https://")
-        or _BAD_URL.search(url)
-    ):
-        raise _push.PushRefused("the server returned an unusable sign-in address")
-    return url
-
-
-_AUTH_USAGE = (
-    f"use `{COMMAND} sandbox mcp auth SERVER`, "
-    f"`{COMMAND} sandbox mcp auth status [SERVER]` or "
-    f"`{COMMAND} sandbox mcp auth rm SERVER`"
-)
-
-
-def _parse_args(
-    args: list[str], *, force: bool = False
-) -> tuple[list[str], str | None, bool, bool]:
-    """Split MCP auth arguments into positionals, --org, --json and -f."""
-    positional: list[str] = []
-    org: str | None = None
-    as_json = False
-    forced = False
-    index = 0
-    while index < len(args):
-        token = args[index]
-        if token == "--json":
-            as_json = True
-        elif token == "--org":
-            index += 1
-            if index >= len(args):
-                raise _push.PushRefused("--org takes the organization's id")
-            org = args[index]
-        elif token.startswith("--org="):
-            org = token.split("=", 1)[1]
-        elif force and token in ("-f", "--force"):
-            forced = True
-        elif token.startswith("-"):
-            raise _push.PushRefused(f"no such option: {token}")
-        else:
-            positional.append(token)
-        index += 1
-    return positional, org, as_json, forced
-
-
-def _run_auth(server: str, org: str | None, as_json: bool) -> None:
+@auth_app.command("start", hidden=True, cls=_StartCommand)
+def auth_start(server: _Server, org: _Org = None, as_json: _Json = False) -> None:
     """Start sign-in for one registry server and print its address once."""
     with _sandbox._errors():
         organization = _sandbox._organization(org)
@@ -439,34 +210,76 @@ def _run_auth(server: str, org: str | None, as_json: bool) -> None:
             payload = _connections(login, http)
             key = _server_key(server, payload["servers"])
             row = _find_row(payload["connections"], key, organization)
-            created = row is None
             if row is None:
-                row = _create_connection(key, organization, login=login, client=http)
-            connection_id = _connection_id(row, 201 if created else 200)
-            url = _sign_in(connection_id, key, organization, login=login, client=http)
+                advice = (
+                    f"{_sandbox._cell(key)} may have been created. Run "
+                    f"`{_command(key, organization)}` again to reuse it, or check "
+                    f"`{_command(key, organization, status=True)}`"
+                )
+                try:
+                    with _sandbox._unsure(advice):
+                        row = _sandbox.request(
+                            "POST",
+                            "/sandbox-connections",
+                            login=login,
+                            client=http,
+                            json={"server": key, "organization_id": organization},
+                        )
+                except _sandbox.Refused as exc:
+                    if exc.status != 409:
+                        raise
+                    row = _find_row(
+                        _connections(login, http)["connections"], key, organization
+                    )
+                    if row is None:
+                        raise
+            assert row is not None
+            again = _command(key, organization)
+            try:
+                with _sandbox._unsure(f"run `{again}` again"):
+                    answer = _sandbox.request(
+                        "POST",
+                        f"/sandbox-connections/{row['connection_id']}/sign-in",
+                        login=login,
+                        client=http,
+                    )
+            except _sandbox.Refused as exc:
+                if 400 <= exc.status < 500:
+                    suffix = "" if exc.status == 404 else " to use the same connection"
+                    raise _push.PushRefused(
+                        f"{_sandbox._cell(str(exc))}; run `{again}` again{suffix}"
+                    ) from None
+                raise
+            url = answer["url"]
+            if not url.startswith("https://") or _BAD_URL.search(url):
+                raise _push.PushRefused(
+                    "the server returned an unusable sign-in address"
+                )
+    follow = _command(key, organization, status=True)
     if as_json:
-        typer.echo(
-            json.dumps(
-                {
-                    "server": key,
-                    "connection_id": connection_id,
-                    "url": url,
-                }
-            )
-        )
-        typer.echo(
-            f"Finish there, then run: {_status_command(key, organization)}",
-            err=True,
-        )
+        data = {"server": key, "connection_id": row["connection_id"], "url": url}
+        typer.echo(json.dumps(data))
+        typer.echo(f"Finish there, then run: {follow}", err=True)
     else:
         typer.echo(f"Open this address to sign in to {_sandbox._cell(key)}:")
         typer.echo(url)
-        typer.echo(f"Finish there, then run: {_status_command(key, organization)}")
+        typer.echo(f"Finish there, then run: {follow}")
     if not as_json and _sandbox._is_tty() and _stdout_is_tty():
-        _open_browser(url)
+        local = (
+            sys.platform in ("darwin", "win32")
+            or os.environ.get("DISPLAY")
+            or os.environ.get("WAYLAND_DISPLAY")
+        )
+        if local and not (
+            os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY")
+        ):
+            webbrowser.open(url)
 
 
-def _run_status(server: str | None, org: str | None, as_json: bool) -> None:
+@auth_app.command("status")
+def auth_status(
+    server: _AnyServer = None, org: _Org = None, as_json: _Json = False
+) -> None:
     """Show MCP sign-in state from one list read, without starting sign-in."""
     with _sandbox._errors():
         organization = _sandbox._organization(org)
@@ -477,25 +290,15 @@ def _run_status(server: str | None, org: str | None, as_json: bool) -> None:
             rows = [
                 row
                 for row in payload["connections"]
-                if row.get("organization_id") == organization
+                if row["organization_id"] == organization
             ]
             if server is not None:
                 wanted = server.lower()
-                rows = [
-                    row for row in rows if str(row.get("server", "")).lower() == wanted
-                ]
+                rows = [row for row in rows if row["server"].lower() == wanted]
                 if not rows:
                     missing = _server_key(server, payload["servers"])
     if as_json:
-        if missing is not None:
-            typer.echo(
-                json.dumps(
-                    [{"server": missing, "state": "not_connected"}],
-                    indent=2,
-                )
-            )
-        else:
-            typer.echo(json.dumps(rows, indent=2))
+        typer.echo(json.dumps(rows, indent=2))
         return
     if missing is not None:
         _sandbox._print_table(
@@ -506,22 +309,17 @@ def _run_status(server: str | None, org: str | None, as_json: bool) -> None:
     if not rows:
         typer.echo("No connections.")
         return
-    ordered = sorted(rows, key=lambda row: str(row.get("server", "")))
+    ordered = sorted(rows, key=lambda row: row["server"])
     _sandbox._print_table(
         ("SERVER", "STATE", "ACCOUNT", "APPROVED_BY"),
-        [
-            (
-                _server_text(row),
-                _state_word(row),
-                _account_text(row),
-                _approved_text(row),
-            )
-            for row in ordered
-        ],
+        [(cells[0], cells[2], cells[3], cells[4]) for cells in map(_cells, ordered)],
     )
 
 
-def _run_rm(server: str, org: str | None, force: bool, as_json: bool) -> None:
+@auth_app.command("rm")
+def auth_rm(
+    server: _Server, org: _Org = None, force: _Force = False, as_json: _Json = False
+) -> None:
     """Disconnect one MCP server after naming the setups that use it."""
     with _sandbox._errors():
         if not force and not _sandbox._is_tty():
@@ -539,20 +337,14 @@ def _run_rm(server: str, org: str | None, force: bool, as_json: bool) -> None:
                 raise _push.PushRefused(
                     f"{holder} no MCP connection for {_sandbox._cell(key)}"
                 )
-            key = str(row.get("server") or server)
-            connection_id = _connection_id(row, 200)
-            used = [
-                _sandbox._cell(item.get("name"))
-                for item in (row.get("used_by") or [])
-                if isinstance(item, dict) and item.get("name")
-            ]
-            if used:
-                consequence = (
-                    f"Used by: {', '.join(used)}. Those setups then start "
-                    "without this server's tools. Running sandboxes stay."
-                )
-            else:
-                consequence = "No setups use this server. Running sandboxes stay."
+            key = row["server"]
+            used = ", ".join(_sandbox._cell(item["name"]) for item in row["used_by"])
+            consequence = (
+                f"Used by: {used}. Those setups then start without this server's "
+                "tools. Running sandboxes stay."
+                if used
+                else "No setups use this server. Running sandboxes stay."
+            )
             whose = "the organization's" if organization else "your"
             question = (
                 f"Disconnect {whose} {_sandbox._cell(key)} connection? {consequence}"
@@ -560,53 +352,18 @@ def _run_rm(server: str, org: str | None, force: bool, as_json: bool) -> None:
             if not force and not _sandbox._confirm(question):
                 raise typer.Exit(1)
             _sandbox._delete(
-                f"/sandbox-connections/{connection_id}",
+                f"/sandbox-connections/{row['connection_id']}",
                 _sandbox._cell(key),
-                _status_command(key, organization),
+                _command(key, organization, status=True),
                 login=login,
                 client=http,
             )
     if as_json:
-        typer.echo(
-            json.dumps(
-                {
-                    "server": key,
-                    "action": "disconnected",
-                    "organization_id": organization,
-                }
-            )
-        )
+        data = {
+            "server": key,
+            "action": "disconnected",
+            "organization_id": organization,
+        }
+        typer.echo(json.dumps(data))
     else:
         typer.echo(f"disconnected {_sandbox._cell(key)}")
-
-
-@mcp_app.command(
-    "auth", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
-)
-def mcp_auth(ctx: typer.Context) -> None:
-    """Authorize a server, show `status`, or `rm` it with `--org`, `--json` or `-f`."""
-    with _sandbox._errors():
-        args = list(ctx.args)
-        if not args:
-            raise _push.PushRefused(_AUTH_USAGE)
-        positional, org, as_json, forced = _parse_args(args, force=True)
-        if not positional:
-            raise _push.PushRefused(_AUTH_USAGE)
-        # `status` and `rm` are reserved subcommands, not server keys.
-        command, rest = positional[0], positional[1:]
-        if command == "status":
-            if forced:
-                raise _push.PushRefused("only auth rm takes --force")
-            if len(rest) > 1:
-                raise _push.PushRefused("auth status takes at most one server")
-            _run_status(rest[0] if rest else None, org, as_json)
-        elif command == "rm":
-            if len(rest) != 1:
-                raise _push.PushRefused("auth rm takes one server")
-            _run_rm(rest[0], org, forced, as_json)
-        else:
-            if forced:
-                raise _push.PushRefused("only auth rm takes --force")
-            if rest:
-                raise _push.PushRefused("auth takes one server")
-            _run_auth(command, org, as_json)

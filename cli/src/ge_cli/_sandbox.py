@@ -45,7 +45,9 @@ app.add_typer(setup_app, name="setup")
 secret_app = typer.Typer(help="Manage sandbox secrets.", no_args_is_help=True)
 app.add_typer(secret_app, name="secret")
 
-_COLLECTION_PATHS = frozenset({"/sandboxes", "/sandbox-setups", "/sandbox-sizes"})
+_COLLECTION_PATHS = frozenset(
+    {"/sandboxes", "/sandbox-setups", "/sandbox-sizes", "/sandbox-connections"}
+)
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SIZES = get_args(SandboxSection.model_fields["size"].annotation)
 
@@ -1395,6 +1397,21 @@ def _entry_to_delete(
     raise _push.PushRefused(f"{holder} no sandbox secret named {_cell(name)}")
 
 
+@contextmanager
+def _unsure(advice: str) -> Iterator[None]:
+    """Turn a lost, 5xx or unreadable answer into one sentence plus *advice*."""
+    try:
+        yield
+    except httpx.TransportError:
+        raise _push.PushRefused(f"The connection was lost; {advice}") from None
+    except ServerError as exc:
+        raise _push.PushRefused(f"HTTP {exc.status}; {advice}") from None
+    except InvalidResponse:
+        raise _push.PushRefused(
+            f"The server's answer could not be read; {advice}"
+        ) from None
+
+
 def _delete(
     path: str,
     name: str,
@@ -1406,15 +1423,8 @@ def _delete(
     """DELETE *path*, never calling *name* deleted unless the server said so."""
     check = f"{name} may be deleted, check `{listing}`"
     try:
-        request("DELETE", path, login=login, client=client)
-    except httpx.TransportError:
-        raise _push.PushRefused(f"The connection was lost; {check}") from None
-    except ServerError as exc:
-        raise _push.PushRefused(f"HTTP {exc.status}; {check}") from None
-    except InvalidResponse:
-        raise _push.PushRefused(
-            f"The server's answer could not be read; {check}"
-        ) from None
+        with _unsure(check):
+            request("DELETE", path, login=login, client=client)
     except Refused as exc:
         if exc.status == 404:
             raise _push.PushRefused(f"{name} was already gone") from None
