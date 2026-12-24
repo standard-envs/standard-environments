@@ -405,12 +405,12 @@ def _launch_fields(**given: Any) -> dict[str, Any]:
 
 def _check_options(section: SandboxSection, fields: dict[str, Any]) -> None:
     """Refuse, in the file's words, an option value the launch would refuse."""
-    table = section.model_dump(exclude_unset=True)
+    table = section.model_dump()
     # No disk is sent, and the launch holds only a sent one to the size.
-    table.pop("disk_gb", None)
+    del table["disk_gb"]
     for key, value in fields.items():
         if key in SandboxAccess.model_fields:
-            table.setdefault("access", {})[key] = value
+            table["access"][key] = value
         # The server makes a name out of any text, so `--name` is not checked.
         elif key != "name" and key in SandboxSection.model_fields:
             table[key] = value
