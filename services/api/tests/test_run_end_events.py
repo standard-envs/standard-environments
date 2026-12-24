@@ -523,6 +523,8 @@ def test_with_no_service_named_nothing_is_sent() -> None:
     [
         ("prod", "p:r:i", "ge", True),
         ("local", "p:r:i", "ge", False),
+        ("local", "p:r:i", "ge_test_dev_ann", False),
+        ("local", "", "ge", False),
         ("local", "", "ge_test_dev_ann", True),
     ],
 )
