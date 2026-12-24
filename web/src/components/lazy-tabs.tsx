@@ -44,6 +44,8 @@ function onUse<P extends object>(load: () => Promise<ComponentType<P>>, Lazy: Co
   return { Tab, ask };
 }
 
+// Each import() stands twice on purpose: only one written inside dynamic() is preloaded by a direct link's server
+// render. The two are built apart, so a tab drawn before its early request lands can fetch up to 10 kB twice.
 const analyze = onUse(
   () => import("./benchmark-analyze").then((m) => m.BenchmarkAnalyze),
   dynamic(() => import("./benchmark-analyze").then((m) => m.BenchmarkAnalyze).catch(notLoaded), { loading: TabLoading }),
