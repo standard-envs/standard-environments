@@ -102,7 +102,7 @@ async def test_idle_usage_close_reads_only_pending_jobs() -> None:
         cast(Any, recorder), cast(Any, None), datetime.now(UTC)
     )
 
-    assert closed == 0
+    assert closed == (0, 0)
     (read,) = recorder.statements
     assert {
         element.name

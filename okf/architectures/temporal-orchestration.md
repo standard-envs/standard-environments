@@ -666,7 +666,11 @@ keeps, and every other row's line is unchanged.
   idle), `live` (this stack's running Batch rows looked at), `listed` (Batch jobs read, one
   by name for each of those rows whose handle names a live job; a job Batch no longer has is
   not counted) and `due` (rows marked for a look) from `mark_batch_looks()`, which also
-  counts a job that ended or is gone, then `revoked_ms`, `exited_ms`, `deleted_ms`,
+  counts a job that ended or is gone, `usage_closed` (since 2026-12-24, STA-858: job attempts
+  the `usage_close` step closed and committed in this pass, 0 when it closed none, also while
+  `GE_WORKER_USAGE_CLOSE_ENABLED` is false; the terminal ack's closes are not counted, nor is
+  any attempt whose close row another writer wrote first), then `revoked_ms`, `exited_ms`,
+  `deleted_ms`,
   `held_ms`, `wake_ms`, `publish_ms`, `lane_rows_ms`, `lane_reconcile_ms` (each lane's own
   `reconcile`, which for GCP Batch lists only `LIVE_STATES` jobs across candidate regions
   concurrently and prefix-filters reservations and secrets), `batch_rows_ms`,
