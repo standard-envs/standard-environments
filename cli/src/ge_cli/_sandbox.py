@@ -26,10 +26,12 @@ from ge_cli_core.repo_manifest import (
     manifest_candidates,
 )
 from ge_cli_core.sandbox_manifest import (
+    SandboxAccess,
     SandboxInvalid,
     SandboxSection,
     duration,
     read_sandbox,
+    validate_sandbox,
 )
 
 app = typer.Typer(
@@ -152,7 +154,7 @@ class InvalidResponse(Refused):
     """Server answered with non-JSON bytes."""
 
 
-def _load(folder: Path) -> SandboxSection:
+def _load(folder: Path) -> tuple[SandboxSection, str]:
     """Read the newest manifest name present and check its build file."""
     for name in manifest_candidates(DEFAULT_MANIFEST_PATH):
         try:
@@ -174,7 +176,7 @@ def _load(folder: Path) -> SandboxSection:
             exists = False
         if not exists:
             raise SandboxInvalid("sandbox.dockerfile must name an existing file")
-        return section
+        return section, name
     raise SandboxInvalid(f"missing {DEFAULT_MANIFEST_PATH}")
 
 
@@ -302,7 +304,7 @@ def build(
 ) -> None:
     """Save a sandbox setup folder and build its image."""
     with _errors():
-        section = _load(path)
+        section, _ = _load(path)
         files = local_files(path)
         # Only [sandbox] text fields are scanned (_load); the owner's setup
         # archive is not published to others, and local_files skips .git,
@@ -357,6 +359,9 @@ def _confirm_own_keys(
     client: httpx.Client,
 ) -> None:
     """Ask once before the caller's own keys go where an organization can use them."""
+    # Review (consent for a file's keys in one's own workspace), invalid: running a
+    # folder runs its file, as it runs its Dockerfile, and `create` names the keys.
+    # A stand-in key works only against its saved hosts; a `plain` one is the value.
     preview = request(
         "GET",
         "/sandbox-secrets",
@@ -393,13 +398,19 @@ def _confirm_own_keys(
 
 
 def _launch_fields(**given: Any) -> dict[str, Any]:
-    """The options given, under the launch body's keys, checked before any call."""
-    fields = {key: value for key, value in given.items() if value not in (None, [])}
-    if "stop_after" in fields:
-        duration(fields["stop_after"])
-    if "size" in fields and fields["size"] not in _SIZES:
-        raise _push.PushRefused(f"--type must be one of: {', '.join(_SIZES)}")
-    return fields
+    """The options given, under the launch body's keys."""
+    return {key: value for key, value in given.items() if value not in (None, [])}
+
+
+def _check_options(section: SandboxSection, fields: dict[str, Any]) -> None:
+    """Refuse, as the file would be, an option that takes the file's place."""
+    table = section.model_dump(exclude_unset=True)
+    for key, value in fields.items():
+        if key in SandboxAccess.model_fields:
+            table.setdefault("access", {})[key] = value
+        elif key in SandboxSection.model_fields:
+            table[key] = value
+    validate_sandbox(table)
 
 
 def _print_summary(row: dict[str, Any], *, err: bool) -> None:
@@ -483,7 +494,8 @@ def _create(
     folder: Path, fields: dict[str, Any], *, as_json: bool
 ) -> tuple[dict[str, Any], int]:
     """Build the folder's image, launch it once and follow it to a start or an end."""
-    section = _load(folder)
+    section, manifest = _load(folder)
+    _check_options(section, fields)
     files = local_files(folder)
     archive = pack(files)
     login = _push.load_login()
@@ -502,6 +514,9 @@ def _create(
                     login=login,
                     client=http,
                 )
+            if keys := fields.get("secrets", section.access.secrets):
+                source = "" if "secrets" in fields else f" (from {manifest})"
+                typer.echo(f"Secrets  {_cell(', '.join(keys))}{source}", err=as_json)
             setup_id, revision_id, image = _upload_and_build(
                 section,
                 archive,
@@ -620,19 +635,27 @@ def create(
     raise typer.Exit(code)
 
 
-def _named_running(target: str) -> str | None:
-    """The id of the running sandbox *target* names, or None to create from a folder."""
+def _named_running(target: str) -> dict[str, Any] | None:
+    """The sandbox *target* names that a shell opens on, or None to create one."""
     if Path(target).name != target or target == "..":
         return None
     # Review (a failed list stops `run NAME`), invalid: taking that for "not running"
     # would start a second paid sandbox, and `./NAME` asks for no list.
     rows = request("GET", "/sandboxes")
     named = _matches(target, rows)
-    running = [row for row in named if row["state"] == "running"]
+    # The server lets the owner in once it is ready, or to look at its error.
+    running = [
+        row
+        for row in named
+        if row["state"] == "running" and (row.get("ready_at") or row.get("error"))
+    ]
     if running:
-        return str(find(target, rows=running)["sandbox_id"])
+        return find(target, rows=running)
     if named and not Path(target).is_dir():
-        raise _push.PushRefused(f"{_cell(target)} is {_cell(named[0]['state'])}")
+        state = named[0]["state"]
+        # Running with neither is still starting.
+        said = "starting" if state == "running" else state
+        raise _push.PushRefused(f"{_cell(target)} is {_cell(said)}")
     return None
 
 
@@ -690,7 +713,9 @@ def run_sandbox(
             )
         if not detach and (running := _named_running(target)):
             _note_running(target, fields)
-            code = _sandbox_ssh.run(running, [])
+            if running.get("error"):
+                _print_error(_cell(running["error"]))
+            code = _sandbox_ssh.run(running["sandbox_id"], [])
         else:
             row, code = _create(Path(target), fields, as_json=as_json)
             if not detach and _connectable(row):
@@ -704,7 +729,7 @@ def check(
 ) -> None:
     """Check the sandbox in se.toml locally and show the effective settings."""
     try:
-        section = _load(path)
+        section, _ = _load(path)
     except SandboxInvalid as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(2) from None

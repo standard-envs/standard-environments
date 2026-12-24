@@ -2172,6 +2172,7 @@ def test_create_builds_launches_once_and_prints_ssh(
     ]
     assert server.paths.count(f"GET /sandboxes/{SANDBOX}") == 3
     said = res.stdout.splitlines()
+    assert "Secrets" not in res.stdout
     assert said[1].startswith("A blank start.command opens an idle shell")
     assert said[3:] == [
         f"Image    ready ({server.image_id})",
@@ -2223,7 +2224,9 @@ def test_create_sends_only_the_options_given(
     assert server.launch_calls == [ids | sent]
 
 
-@pytest.mark.parametrize("flags", ["--ttl 1d", "--type huge"])
+@pytest.mark.parametrize(
+    "flags", ["--ttl 1d", "--type huge", "--network invalid", "--repo nodir"]
+)
 def test_create_refuses_a_bad_option_before_any_call(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch, flags: str
 ) -> None:
@@ -2356,6 +2359,44 @@ def test_create_prints_commands_that_pick_out_the_new_sandbox(
     _picks_new(CliRunner().invoke(app, create).stderr, rm)
 
 
+def test_create_type_is_not_held_to_a_disk_the_file_never_wrote(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file's smaller size has a smaller default disk; `--type` replaces both."""
+    small = '[sandbox]\nname="my-team"\nsize="small"\n'
+    folder, server = _launch_setup(tmp_path, monkeypatch, small)
+    res = CliRunner().invoke(app, ["sandbox", "create", str(folder), "--type", "large"])
+    assert res.exit_code == 0, res.output
+    assert server.launch_calls[0]["size"] == "large"
+
+
+@pytest.mark.parametrize(
+    ("manifest", "flags", "line"),
+    [
+        ("se.toml", [], "Secrets  OPENAI_API_KEY, GH_TOKEN (from se.toml)"),
+        ("ge.toml", [], "Secrets  OPENAI_API_KEY, GH_TOKEN (from ge.toml)"),
+        ("se.toml", ["--secret", "A"], "Secrets  A"),
+    ],
+)
+def test_create_names_the_secrets_before_the_build(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    manifest: str,
+    flags: list[str],
+    line: str,
+) -> None:
+    """The person sees which keys the sandbox gets, and where the list came from."""
+    folder, _server = _launch_setup(tmp_path, monkeypatch, KEYED)
+    (folder / "se.toml").rename(folder / manifest)
+    create = ["sandbox", "create", str(folder), *flags]
+    said = CliRunner().invoke(app, create).stdout.splitlines()
+    assert line in said, said
+    assert said.index(line) < min(i for i, s in enumerate(said) if "Setup" in s)
+    res = CliRunner().invoke(app, [*create, "--json"])
+    assert line in res.stderr.splitlines() and "Secrets" not in res.stdout
+
+
 def test_create_failed_build_launches_nothing(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2466,6 +2507,33 @@ def test_run_running_name_opens_its_shell_and_launches_nothing(
     assert res.exit_code == 2, res.output
     assert "my-team is starting" in res.stderr
     assert server.launch_calls == []
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "said", "shells"),
+    [
+        (None, 2, "my-team is starting", []),
+        ("The start command failed.", 0, "The start command failed.", [SANDBOX]),
+    ],
+)
+def test_run_running_name_that_is_not_ready(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: str | None,
+    code: int,
+    said: str,
+    shells: list[str],
+) -> None:
+    """Still starting opens nothing; an error is printed and the owner is let in."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    server.rows = [server.row("running", error=error)]
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "run", "my-team"])
+    assert res.exit_code == code, res.output
+    assert said in res.stderr
+    assert opened == shells and server.launch_calls == []
 
 
 def test_run_path_creates_then_opens_the_shell_unless_detached(

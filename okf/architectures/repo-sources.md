@@ -164,6 +164,11 @@ nothing, and says so when that leaves options or a folder of that name unused.
 `run --json` is refused without `--detach`. The `ssh` and `rm` commands they
 print for a new sandbox carry its id, never its name: your own and your
 organization's sandbox can share a name, and `ssh` and `rm` refuse such a name.
+`create` and `run` check the options they are given against the file's own rules
+before anything is sent, and name the secrets the sandbox gets before the build.
+The file's secrets are not asked about in your own workspace; a `plain` secret
+reaches the sandbox as its value. `run NAME` of a sandbox still starting exits 2,
+and one with a start error prints it and opens the shell.
 
 Set `name` and `size`. The disk default and minimum are 50 GB for `micro`,
 `small` and `medium`, or 100 GB for `large` and `xl`. The default Dockerfile
