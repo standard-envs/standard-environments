@@ -22,6 +22,7 @@ from ge_api.services.compute_accounting import (
     PayerDecision,
     compute_accounting_scope,
 )
+from ge_api.services.pass_timing import timed_row
 from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.metering.usage import PriceSource, UsageSource
 from ge_core.ports.runner import RunStatus
@@ -32,6 +33,8 @@ from ge_worker.metering import (
     record_close,
     record_launch,
 )
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
 
 PG = postgresql.dialect()
 AUG = date(2026, 8, 1)
@@ -121,6 +124,7 @@ class _FakeSession:
     )
     selects: list[str] = field(default_factory=list)
     select_params: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    commit: AsyncMock = field(default_factory=AsyncMock)
 
     @asynccontextmanager
     async def begin_nested(self):  # noqa: ANN201
@@ -344,14 +348,11 @@ async def test_close_sweep_queries_closed_months_once() -> None:
         closed_months=["2026-10"],
     )
     with compute_accounting_scope(policy):
-        assert (
-            await close_terminal_attempts(
-                sweep_session,  # type: ignore[arg-type]
-                no_report,
-                end,
-            )
-            == 2
-        )
+        assert await close_terminal_attempts(
+            sweep_session,  # type: ignore[arg-type]
+            no_report,
+            end,
+        ) == (2, 4)
     assert sum("compute_month_closes" in s for s in sweep_session.selects) == 1
     assert months_given() == [frozenset({"2026-10"})] * 4
 
@@ -399,15 +400,98 @@ async def test_usage_close_retries_a_failed_job_without_losing_its_mark(
     with monkeypatch.context() as patches:
         close = AsyncMock(side_effect=RuntimeError("storage failed"))
         patches.setattr("ge_worker.metering.record_close", close)
-        assert await close_terminal_attempts(session, no_report, end) == 2  # type: ignore[arg-type]
+        assert await close_terminal_attempts(session, no_report, end) == (2, 0)  # type: ignore[arg-type]
 
     close.assert_awaited_once()
     assert job.usage_close_pending is True
     assert stale.usage_close_pending is False
     session.jobs = [job]
-    assert await close_terminal_attempts(session, no_report, end) == 1  # type: ignore[arg-type]
+    assert await close_terminal_attempts(session, no_report, end) == (1, 1)  # type: ignore[arg-type]
     assert session.closed_ids == {attempt.attempt_id}
     assert job.usage_close_pending is False
+
+
+def _sweeper(session: _FakeSession) -> JobService:
+    """A `JobService` whose usage sweep reads *session* and finds no phase report."""
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """Hand the sweep the fake session."""
+        yield session
+
+    service = JobService.__new__(JobService)
+    service._settings = WorkerSettings(usage_close_enabled=True)
+    service._sessionmaker = sessions  # type: ignore[assignment]
+    service._phase_report = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    return service
+
+
+def _marked_job(open_count: int) -> tuple[JobSubmission, _FakeSession]:
+    """A finished job marked for recovery with *open_count* open attempts."""
+    job = JobSubmission(
+        job_id=uuid4(),
+        status=RunStatus.SUCCEEDED,
+        finished_at=LAUNCH_AT + timedelta(seconds=120),
+        usage_close_pending=True,
+    )
+    attempts = [
+        _attempt_orm(attempt_key=f"ge-{n}", subject_id=str(job.job_id))
+        for n in range(open_count)
+    ]
+    return job, _FakeSession(
+        jobs=[job],
+        attempts={a.attempt_key: a for a in attempts},
+        open_attempts_by_job={str(job.job_id): attempts},
+    )
+
+
+@pytest.mark.parametrize("still_open", [2, 0])
+async def test_the_reconcile_line_counts_the_attempts_the_sweep_closed(
+    still_open: int,
+) -> None:
+    """The field counts closes, not jobs looked at; the row's result stays jobs."""
+    _job, session = _marked_job(still_open)
+    with timed_row("reconcile_remote_lanes") as fields:
+        assert await _sweeper(session).close_usage_attempts() == 1
+        assert f" usage_closed={still_open} " in fields()
+
+
+async def test_a_close_rolled_back_with_its_job_counts_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second close fails, so the job's savepoint drops the first one too."""
+    _job, session = _marked_job(2)
+    close = AsyncMock(side_effect=[True, RuntimeError("storage failed")])
+    monkeypatch.setattr("ge_worker.metering.record_close", close)
+    with timed_row("reconcile_remote_lanes") as fields:
+        await _sweeper(session).close_usage_attempts()
+        assert " usage_closed=0 " in fields()
+    assert close.await_count == 2
+
+
+async def test_a_sweep_whose_commit_fails_counts_nothing() -> None:
+    """Closes that were never committed are not reported as recovered."""
+    _job, session = _marked_job(2)
+    session.commit.side_effect = ConnectionError("commit lost")
+    with timed_row("reconcile_remote_lanes") as fields:
+        with pytest.raises(ConnectionError):
+            await _sweeper(session).close_usage_attempts()
+        assert " usage_closed=0 " in fields()
+
+
+async def test_the_routine_close_is_not_counted_as_a_recovery() -> None:
+    """A close made by the terminal ack leaves the field at 0."""
+    job, session = _marked_job(2)
+    with timed_row("reconcile_remote_lanes") as fields:
+        await close_job_attempts(
+            session,  # type: ignore[arg-type]
+            job,
+            RunStatus.SUCCEEDED,
+            AsyncMock(return_value=None),
+            LAUNCH_AT + timedelta(seconds=120),
+        )
+        assert " usage_closed=0 " in fields()
+    assert len(session.closed_ids) == 2
 
 
 async def test_bound_accounting_policy_drives_launch_and_close_and_unwinds() -> None:

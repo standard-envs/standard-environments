@@ -147,7 +147,7 @@ async def test_close_usage_attempts_noop_when_disabled_or_idle(
 ) -> None:
     """Disabled skips DB entirely; enabled idle does one read and commits nothing."""
     sessions_called = 0
-    close_mock = AsyncMock(return_value=0)
+    close_mock = AsyncMock(return_value=(0, 0))
     monkeypatch.setattr(worker_service, "close_terminal_attempts", close_mock)
 
     @asynccontextmanager
@@ -173,7 +173,7 @@ async def test_close_usage_attempts_noop_when_disabled_or_idle(
     close_mock.assert_awaited_once()
     session.commit.assert_not_awaited()
 
-    close_mock.return_value = 2
+    close_mock.return_value = (2, 3)
     assert await service.close_usage_attempts() == 2
     assert sessions_called == 2
     session.commit.assert_awaited_once_with()

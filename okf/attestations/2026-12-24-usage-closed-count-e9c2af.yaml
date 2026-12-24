@@ -1,0 +1,27 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/usage-closed-count"
+  at: "2026-12-24T01:27:55.477792Z"
+  kind: reread
+  status: pass
+  method: "Read the housekeeping-line paragraph, the reconcile_remote_lanes bullet and the paragraph after it against close_usage_attempts, close_terminal_attempts, pass_timing.py (LaneCount, ROW_FIELDS, timed_row) and activities.housekeeping. The rest of the note was not re-read."
+  details: "The reconcile line gains usage_closed, the job attempts the usage_close step closed and committed in the pass (STA-858)."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/usage-closed-count"
+  at: "2026-12-24T01:27:57.469088Z"
+  kind: reread
+  status: pass
+  method: "Read the close-at-terminal, usage_close_pending and rollout paragraphs against close_job_attempts, _close_job_attempts, close_terminal_attempts and close_usage_attempts. The rest of the note was not re-read."
+  details: "Says the reconcile line shows usage_closed; what is closed or charged did not change."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/usage-closed-count"
+  at: "2026-12-24T01:28:00.357973Z"
+  kind: reread
+  status: pass
+  method: "Read the last paragraph of The pass's timing line (labels, Counted, timed_row, lap) against pass_timing.py after LaneCount gained usage_closed; searched the note for pass_timing, ROW_FIELDS, LaneCount, pass_count, reconcile_remote_lanes and usage_close. The rest of the note was not re-read."
+  details: "Counted is still Count plus the housekeeping rows' count labels; no text changed."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/usage-closed-count"
+  at: "2026-12-24T01:28:02.679411Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md changed. Searched capacity-model.md for temporal-orchestration, housekeeping, reconcile, timing, usage, pass_timing and ROW_FIELDS: only the sources entry and lines on bill and model usage matched, none on the reconcile line. The note was not re-read."

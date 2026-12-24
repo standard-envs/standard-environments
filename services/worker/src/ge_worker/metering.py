@@ -433,12 +433,12 @@ async def close_job_attempts(
     *,
     final: bool = False,
     closed_months: Container[str] | None = None,
-) -> None:
-    """`_close_job_attempts` in a savepoint; a failure is logged and rolled back to it,
-    never raised into the job's terminal ack (the books never fail a job)."""
+) -> int:
+    """`_close_job_attempts` in a savepoint; returns the attempts closed. A failure is
+    logged, rolled back and counts 0, never raised (the books never fail a job)."""
     try:
         async with session.begin_nested():
-            await _close_job_attempts(
+            closed = await _close_job_attempts(
                 session,
                 job,
                 status,
@@ -451,6 +451,8 @@ async def close_job_attempts(
                 job.usage_close_pending = False
     except Exception:  # noqa: BLE001 -- the sweep retries what this pass could not close
         logger.warning("usage close failed for %s", job.job_id, exc_info=True)
+        return 0
+    return closed
 
 
 async def _close_job_attempts(
@@ -462,8 +464,8 @@ async def _close_job_attempts(
     *,
     final: bool = False,
     closed_months: Container[str] | None = None,
-) -> None:
-    """At job terminal, close every attempt of *job* still open (KTD4).
+) -> int:
+    """At job terminal, close every attempt of *job* still open (KTD4); return how many.
 
     An attempt the runner's phase report names keeps its own times; one it does not
     name never started, unless the lane has no report (None), when its launch is the
@@ -481,7 +483,7 @@ async def _close_job_attempts(
         )
     )
     if not open_attempts:
-        return
+        return 0
     unavailable: tuple[str, ...] = ()
     # Review note (PR 1048): no provider I/O inside the transaction; the one lane
     # with a report (Batch) builds it from its `runner_handles` row in this database.
@@ -490,7 +492,7 @@ async def _close_job_attempts(
     except Exception:  # noqa: BLE001 -- metering must not fail a finished job
         if not final:
             logger.warning("phase report unavailable for %s; sweep closes", job.job_id)
-            return
+            return 0
         report, unavailable = None, ("report_unavailable",)
     if closed_months is None:
         priced = [a for a in open_attempts if a.cost_micros_per_second is not None]
@@ -532,14 +534,16 @@ async def _close_job_attempts(
             usage=record.get("usage") if record else None,
             closed_months=closed_months,
         )
+    return len(open_attempts)
 
 
 async def close_terminal_attempts(
     session: AsyncSession,
     metadata: Callable[[JobSubmission], Awaitable[Mapping[str, Any] | None]],
     now: datetime,
-) -> int:
-    """Recover marked terminal jobs, locking each against a concurrent late attempt."""
+) -> tuple[int, int]:
+    """Recover marked terminal jobs, locking each against a concurrent late attempt;
+    return the jobs visited and the attempts closed."""
     jobs = (
         await session.scalars(
             sa.select(JobSubmission)
@@ -549,10 +553,11 @@ async def close_terminal_attempts(
         )
     ).all()
     if not jobs:
-        return 0
+        return 0, 0
     closed_months = await load_closed_months(session)
+    closed = 0
     for job in jobs:
-        await close_job_attempts(
+        closed += await close_job_attempts(
             session,
             job,
             job.status,
@@ -561,7 +566,7 @@ async def close_terminal_attempts(
             final=True,
             closed_months=closed_months,
         )
-    return len(jobs)
+    return len(jobs), closed
 
 
 def _phase_records(metadata: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:

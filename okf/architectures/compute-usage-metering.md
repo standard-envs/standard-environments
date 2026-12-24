@@ -319,6 +319,8 @@ folded `usage_close` step (`close_usage_attempts`) runs `close_terminal_attempts
 open attempt of a finished job at the job's `finished_at`. The step is disabled when
 `GE_WORKER_USAGE_CLOSE_ENABLED` is false (the default, enabled on the main VM). When
 enabled and idle it reads the partial pending-job index once and commits nothing.
+The reconcile pass's log line shows the attempts this step closed as `usage_closed`
+([temporal orchestration](temporal-orchestration.md)).
 
 The job's `usage_close_pending` flag is set when its status becomes terminal with
 an open attempt, or when a late job-attempt insert commits while the job is terminal.

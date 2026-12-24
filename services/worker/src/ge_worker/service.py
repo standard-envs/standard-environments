@@ -9739,12 +9739,13 @@ class JobService:
         if not self._settings.usage_close_enabled:
             return 0
         async with self._sessionmaker() as session:
-            closed = await close_terminal_attempts(
+            jobs, attempts = await close_terminal_attempts(
                 session, self._phase_report, datetime.now(UTC)
             )
-            if closed:
+            if jobs:
                 await session.commit()
-        return closed
+            pass_count("usage_closed", attempts)
+        return jobs
 
     async def close_refinement_jobs(self) -> None:
         """Book each refinement job whose usage line is open, for an end no message

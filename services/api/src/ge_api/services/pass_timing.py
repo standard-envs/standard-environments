@@ -85,7 +85,7 @@ RecoveryCount = Literal["held", "deleted", "woken"]
 RoundCount = Literal["datasets", "rounds"]
 RoundStep = Literal["datasets", "lock", "rounds", "stored", "apply", "flush", "commit"]
 #: The remote-lane reconcile's counts and steps, in its line's order.
-LaneCount = Literal["lanes", "active", "known", "live", "listed", "due"]
+LaneCount = Literal["lanes", "active", "known", "live", "listed", "due", "usage_closed"]
 LaneStep = Literal[
     "publish",
     "lane_rows",
