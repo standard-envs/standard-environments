@@ -195,6 +195,11 @@ def _replay_trigger_chain() -> tuple[
                 return raw_defs.get((tbl.group(1), str(trg_name)))
         return None
 
+    def _driver_sql(stmt: object) -> SimpleNamespace:
+        """Record a statement sent straight to the driver; it changed no row here."""
+        _record_sql(stmt)
+        return SimpleNamespace(rowcount=0)
+
     for rev in chain:
         path = Path(rev.path)
         source = path.read_text()
@@ -214,6 +219,7 @@ def _replay_trigger_chain() -> tuple[
         fake_op.get_bind.return_value = SimpleNamespace(
             scalar=_scalar,
             execute=lambda s, *_a, **_k: SimpleNamespace(scalar=lambda: _scalar(s)),
+            exec_driver_sql=_driver_sql,
         )
         fake_op.get_context.return_value = MagicMock()
         with (
