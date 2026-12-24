@@ -832,6 +832,7 @@ it("names a picked seat's saved key, and the launch's choice for a pick that nam
   fireEvent.click(screen.getByText("Pick alternate"));
   fireEvent.click(screen.getByLabelText("Configure worker"));
   fireEvent.click(screen.getByText("Pick unkeyed"));
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent("Harness default ›");
   fireEvent.click(screen.getByText("Preview trials"));
   const preview = await screen.findByRole("region", { name: "Trial preview" });
   expect(within(preview).getByText("other · vendor/model · medium · Lab key · OpenAI")).toBeVisible();

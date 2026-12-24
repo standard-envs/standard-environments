@@ -348,6 +348,8 @@ function Editor({ user, members, value, change, refusals, keys }: {
           const unavailable = pick?.credentialId && !credential?.usable;
           const chosen = keys?.[member.name];
           const line = seatLine(refusals, pick, chosen?.refusal);
+          const unnamed = pick ? "Harness default" : "Task default";
+          const runsOn = serverName(pick, vault.resources.endpoints) ?? unnamed;
           return <button type="button" key={member.name} disabled={fixed}
             className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-3 text-left enabled:cursor-pointer enabled:hover:bg-elev aria-pressed:bg-accent-dim"
             aria-label={fixed ? member.name : `Configure ${member.name}`}
@@ -365,8 +367,7 @@ function Editor({ user, members, value, change, refusals, keys }: {
               <span className={unavailable ? "break-words text-warn" : "break-words text-accent"}>
                 {credential && <>{credential.label} · {providerLabel(credential.provider)}{!credential.usable && " · Unavailable"}</>}
                 {!credential && pick?.credentialId && (vault.isLoading ? "Loading…" : "Unavailable")}
-                {!pick?.credentialId && (chosen?.label ? keyName(chosen)
-                  : serverName(pick, vault.resources.endpoints) ?? (pick ? "Harness default" : "Task default"))} ›
+                {!pick?.credentialId && (chosen?.label ? keyName(chosen) : runsOn)} ›
               </span>
             </span>}
           </button>;
