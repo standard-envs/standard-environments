@@ -203,8 +203,6 @@ def call(
         who *leaves* hangs up once the request is sent."""
         store.expire_all()
         app = FastAPI()
-        # The app has middleware of this kind, which changes how a hang-up is heard.
-        app.middleware("http")(lambda request, answered: answered(request))
         app.include_router(internal_refinement.router)
         app.dependency_overrides[deps.get_session] = lambda: store
         app.dependency_overrides[deps.get_github_app] = github.app

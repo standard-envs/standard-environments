@@ -466,6 +466,12 @@ The web bridge forwards those timings and adds its fetch-to-headers interval as
 `upstream`; that interval excludes WorkOS processing before the bridge.
 A controlled-clock bridge test checks the exact elapsed upstream interval.
 
+Since 2026-12-24 an answer that fails after its first bytes ends as a broken connection,
+so a browser or the CLI reports a cut download instead of keeping part of a file as a whole
+one. Middleware that sees answers is written as a plain ASGI wrapper for this reason:
+`app.middleware("http")` closes a failed answer as a finished one, and a route behind it
+never hears from `request.is_disconnected()` that its reader left.
+
 Each completed request logs an `api_request` record through Uvicorn's configured
 error logger at INFO level, with the route template,
 method, status, header and total duration, SQL count and those intervals, and,

@@ -116,8 +116,7 @@ async def _job_key(
 
 
 async def _caller_left(request: Request) -> AsyncIterator[Callable[[], bool]]:
-    """Whether the caller has hung up by now. A task hears it, since behind this app's
-    middleware `is_disconnected` never does."""
+    """Whether the caller has hung up by now, as a plain call: a task listens for it."""
 
     async def hung_up() -> None:
         """Wait for the message that follows the request once its caller is gone."""
