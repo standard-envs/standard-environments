@@ -73,6 +73,9 @@ def template_ls(
         where = f" for organization {organization}" if organization else ""
         typer.echo(f"No templates{where}. Save one with `{COMMAND} sandbox build`.")
     else:
+        # Review (bare row reads), invalid: the list route has sent every field read
+        # here since it was added. OWNER names no id, as STA-1190-6 asks;
+        # `--json` carries `organization_id`.
         cells: list[tuple[str, ...]] = [
             (
                 _sandbox._cell(row["name"]),
