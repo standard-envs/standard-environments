@@ -235,3 +235,78 @@ async def test_running_phase_retries_start_on_subsequent_handle_write(
     await h.ship_done(spec.job_id, BatchPhase.AGENT)
     await h.runner.status(handle)
     assert len(meter.starts) == 2
+
+
+async def test_a_phase_is_metered_from_when_its_machine_started(
+    tmp_path: Path,
+) -> None:
+    """Google bills the boot too; placement still goes by when the job ran."""
+    h, meter = _metered(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    ran = h.now
+    booted = h.batch.machine_starts[agent] = ran - timedelta(seconds=59)
+    h.batch.set_state(agent, RUNNING, at=ran)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(agent, SUCCEEDED, at=ran + timedelta(minutes=30))
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+
+    key = batch_job_id(spec.job_id, BatchPhase.AGENT)
+    assert meter.starts == [(key, booted)]
+    (ending,) = meter.endings
+    assert ending.running_at == booted
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None and typed.agent is not None
+    assert typed.agent.running_at == ran
+    # Read once: the machine's start never changes.
+    assert h.batch.machine_reads == [f"{agent}/taskGroups/group0"]
+
+
+async def test_a_start_unread_while_the_phase_ran_is_read_at_its_end(
+    tmp_path: Path,
+) -> None:
+    """A refused read holds nothing back, and the close still has the real start."""
+    h, meter = _metered(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.machine_read_error = PermissionError("compute.zoneOperations.list")
+    h.batch.set_state(agent, RUNNING, at=h.now)
+    handle = await h.runner.status(handle)
+    assert [started for _, started in meter.starts] == [h.now]
+
+    h.batch.machine_read_error = None
+    booted = h.batch.machine_starts[agent] = h.now - timedelta(seconds=59)
+    h.batch.set_state(agent, SUCCEEDED, at=h.now + timedelta(minutes=30))
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    await h.runner.status(handle)
+    assert [ending.running_at for ending in meter.endings] == [booted]
+
+
+async def test_a_cancelled_phase_reports_when_its_machine_started(
+    tmp_path: Path,
+) -> None:
+    """Cancelled before any look saw it run, it is closed from the phase report."""
+    h, _ = _metered(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    booted = h.batch.machine_starts[agent] = h.now - timedelta(seconds=59)
+    h.batch.set_state(agent, RUNNING, at=h.now)
+    await h.runner.cancel(handle)
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None
+    report = h.runner._phases_payload(typed)["phases"]["agent"]
+    assert datetime.fromisoformat(report["machine_started_at"]) == booted
+
+
+async def test_a_phase_that_never_ran_asks_for_no_machine(tmp_path: Path) -> None:
+    """A job still waiting for capacity has none."""
+    h, _ = _metered(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SCHEDULED, at=h.now)
+    await h.runner.status(handle)
+    assert h.batch.machine_reads == []

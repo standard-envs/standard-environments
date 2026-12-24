@@ -28,6 +28,7 @@ from ge_core.gcp_batch.client import (
     TERMINAL_STATES,
     BatchJobMissing,
     BatchJobView,
+    billed_start,
     event_times,
 )
 from ge_core.metering.payer import AttemptOutcome
@@ -48,6 +49,7 @@ _OUTCOMES = {
 }
 
 GetJob = Callable[[str], Awaitable[BatchJobView]]
+MachineStarted = Callable[[str], Awaitable[datetime | None]]
 
 
 class RefinementEnds:
@@ -57,12 +59,14 @@ class RefinementEnds:
         self,
         sessions: async_sessionmaker[AsyncSession],
         get_job: GetJob,
+        machine_started: MachineStarted,
         project: str,
         pass_seconds: int,
     ) -> None:
         """*pass_seconds* is the time between two reconciles: a job admitted since the
         last one may not be created yet, so Batch not knowing it says nothing."""
         self._sessions, self._get_job = sessions, get_job
+        self._machine_started = machine_started
         self._project, self._pass = project, timedelta(seconds=pass_seconds)
 
     async def settle_named(self, batch_jobs: set[str]) -> None:
@@ -106,7 +110,7 @@ class RefinementEnds:
                 if isinstance(view, BaseException):
                     raise view
                 async with self._sessions() as session:
-                    await self._book(session, job_id, view)
+                    await self._book(session, job_id, *view)
                     await session.commit()
             except Exception as exc:  # noqa: BLE001 -- raised once the others are booked
                 logger.warning(
@@ -117,24 +121,34 @@ class RefinementEnds:
             raise failed
         return {batch_job for _, batch_job, _ in jobs}
 
-    async def _read(self, region: str, batch_job: str) -> BatchJobView | None:
-        """The job as Batch has it now, or None when Batch does not know it."""
+    async def _read(
+        self, region: str, batch_job: str
+    ) -> tuple[BatchJobView | None, datetime | None]:
+        """The job as Batch has it now, or None when Batch does not know it, and when it
+        ran: from its machine's start once it ended, as the check repeats until then."""
         try:
-            return await self._get_job(
+            view = await self._get_job(
                 f"projects/{self._project}/locations/{region}/jobs/{batch_job}"
             )
         except BatchJobMissing:
-            return None
+            return None, None
+        ran_at, _ = event_times(view)
+        if ran_at is None or view.state not in TERMINAL_STATES:
+            return view, ran_at
+        return view, await billed_start(view, self._machine_started) or ran_at
 
     async def _book(
-        self, session: AsyncSession, job_id: UUID, view: BatchJobView | None
+        self,
+        session: AsyncSession,
+        job_id: UUID,
+        view: BatchJobView | None,
+        running_at: datetime | None,
     ) -> None:
         """Write the job's usage line and start, or its close, its charge and the end of
         its access. A job that has not run yet has no line: its machine may change."""
         known = await job_for(session, job_id, None)
         key = known.job.batch_job
         now = datetime.now(UTC)
-        running_at: datetime | None
         if view is None:
             if known.job.admitted_at > now - self._pass:
                 return
@@ -142,7 +156,7 @@ class RefinementEnds:
             outcome = AttemptOutcome.PREEMPTED
         else:
             # Batch may leave out a state's message, so its own history is what counts.
-            running_at, ended = event_times(view)
+            _, ended = event_times(view)
             if view.state not in TERMINAL_STATES:
                 if running_at is not None and view.machine is not None:
                     await record_machine(session, known, view.machine)
@@ -199,7 +213,11 @@ async def build_refinement_ends(
         credentials=await gcp_worker_credentials(core_settings),
     )
     return RefinementEnds(
-        sessions, client.get_job, batch.project, worker.reconcile_interval_seconds
+        sessions,
+        client.get_job,
+        client.machine_started,
+        batch.project,
+        worker.reconcile_interval_seconds,
     )
 
 

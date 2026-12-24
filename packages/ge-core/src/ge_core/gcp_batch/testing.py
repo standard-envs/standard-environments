@@ -139,6 +139,11 @@ class FakeBatch:
         self._gets_in_flight = 0
         self.cancel_error: Exception | None = None
         self.cancel_attempts = 0
+        #: When Google began billing each job's machine, by job name; else unknown.
+        self.machine_starts: dict[str, datetime] = {}
+        #: Every task group `machine_started` was asked for, in call order.
+        self.machine_reads: list[str] = []
+        self.machine_read_error: Exception | None = None
         self.reservations = reservations
         #: Opt in: a new job is RUNNING only when bound to a held reservation in
         #: its zone, else SCHEDULED. Off, jobs start QUEUED and tests set states.
@@ -207,6 +212,13 @@ class FakeBatch:
     async def spot_preempted(self, name: str) -> bool:
         """Default to an ordinary failure unless the test supplies a task event."""
         return False
+
+    async def machine_started(self, name: str) -> datetime | None:
+        """The start the test gave the job of task group *name*, or its refusal."""
+        self.machine_reads.append(name)
+        if self.machine_read_error is not None:
+            raise self.machine_read_error
+        return self.machine_starts.get(name.partition("/taskGroups/")[0])
 
     async def cancel_job(self, name: str) -> None:
         self.cancel_attempts += 1

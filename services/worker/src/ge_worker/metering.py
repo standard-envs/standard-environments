@@ -505,7 +505,9 @@ async def _close_job_attempts(
         record = phases.get(attempt.attempt_key)
         approximations: tuple[str, ...] = ()
         if record is not None:
-            running_at = _when(record.get("running_at"))
+            running_at = _when(record.get("machine_started_at")) or _when(
+                record.get("running_at")
+            )
             ended_at = _when(record.get("ended_at")) or now
         elif report is None:
             running_at, ended_at = attempt.started_at, now

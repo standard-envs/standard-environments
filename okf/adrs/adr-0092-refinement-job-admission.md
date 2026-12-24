@@ -318,6 +318,8 @@ another: every job's machine runs as the same Google account.
     | Somebody called finish first | as above | as above: finish ends the access and writes no charge |
     | Nobody finished it in 16 days, and its line is still open | as above | the check; the access is over by then, the line is not |
 
+    A job is charged from when Google began billing its machine, or from when Batch says it ran
+    if Google does not say (STA-1559).
     When the history has no start, the one the worker wrote while the job ran is taken. When
     it has no end, the job's last update is taken, so hours in which the worker was down are
     not charged. When Google doesn't answer, nothing is closed. The message comes again, and

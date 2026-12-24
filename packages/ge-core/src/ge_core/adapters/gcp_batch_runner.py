@@ -48,6 +48,7 @@ from ge_core.gcp_batch.client import (
     ReservationClient,
     ReservationHold,
     SecretClient,
+    billed_start,
     event_times,
 )
 from ge_core.gcp_batch.egress import canonical_image_name, sidecar_local_name
@@ -1003,6 +1004,21 @@ class GcpBatchRunner:
         return await self._provider_read(
             "batch.get", lambda clients: clients.batch.get_job(name)
         )
+
+    async def _looked(self, record: PhaseRecord, view: BatchJobView) -> PhaseRecord:
+        """*record* with what *view* says, and once the phase ran, when Google began
+        billing its machine; a read that failed is made again at the next look."""
+        record = _merge_view(record, view)
+        if record.running_at is None or record.machine_started_at is not None:
+            return record
+        started = await billed_start(
+            view,
+            lambda group: self._provider_read(
+                "batch.machine_started",
+                lambda clients: clients.batch.machine_started(group),
+            ),
+        )
+        return record.model_copy(update={"machine_started_at": started})
 
     async def _list_jobs(
         self, label_filter: str, *, regions: list[str]
@@ -4268,7 +4284,7 @@ class GcpBatchRunner:
             return await self._terminal(
                 typed, RunStatus.FAILED, f"batch job {job_name} no longer exists"
             )
-        record = _merge_view(record, view)
+        record = await self._looked(record, view)
         typed = _with_record(typed, record)
 
         if cancel_at is not None:
@@ -4330,7 +4346,7 @@ class GcpBatchRunner:
                 await self._write_handle(typed)
                 try:
                     view = await self._get_job(job_name)
-                    typed = _with_record(typed, _merge_view(record, view))
+                    typed = _with_record(typed, await self._looked(record, view))
                     typed = await self._note_consumed(typed)
                     record = typed.live()
                     if (
@@ -4622,7 +4638,7 @@ class GcpBatchRunner:
         if view.state != CANCELLATION_IN_PROGRESS:
             await self._cancel_job(job_name)
             view = await self._get_job(job_name)
-        typed = _with_record(typed, _merge_view(record, view))
+        typed = _with_record(typed, await self._looked(record, view))
         if view.state == CANCELLED:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         await self._write_handle(typed)
@@ -5242,7 +5258,8 @@ def _phase_starts(current: GcpBatchHandle) -> list[tuple[str, datetime]]:
             and record.ended_at is None
             and record.state not in TERMINAL_STATES
         ):
-            starts.append((record.job_name.rsplit("/", 1)[-1], record.running_at))
+            started = record.machine_started_at or record.running_at
+            starts.append((record.job_name.rsplit("/", 1)[-1], started))
     return starts
 
 
@@ -5281,7 +5298,7 @@ def _ending(record: PhaseRecord, now: datetime, *, completed: bool) -> PhaseEndi
     assert record.job_name is not None
     return PhaseEnding(
         attempt_key=record.job_name.rsplit("/", 1)[-1],
-        running_at=record.running_at,
+        running_at=record.machine_started_at or record.running_at,
         ended_at=record.ended_at or now,
         completed=completed,
         machine_type=record.machine_type,

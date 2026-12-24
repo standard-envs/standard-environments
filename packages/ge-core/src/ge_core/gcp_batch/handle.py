@@ -73,6 +73,11 @@ class PhaseRecord(BaseModel):
     created_at: datetime | None = None
     scheduled_at: datetime | None = None
     running_at: datetime | None = None
+    #: When Google began billing the VM, its boot included. Usage is metered from it;
+    #: placement goes by `running_at`. None when Google did not say.
+    machine_started_at: datetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     #: A VM was secured (reservation held, or Batch's own RUNNING as the
     #: fallback signal) — distinct from `running_at`'s container boot (183).
     capacity_acquired_at: datetime | None = None

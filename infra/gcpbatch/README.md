@@ -227,7 +227,8 @@ before each phase the worker creates a one-VM on-demand reservation
 attempt answers in ~15 s with READY or `ZONE_RESOURCE_POOL_EXHAUSTED`. The Batch job is
 then pinned to that zone and consumes the reservation; it is released when the phase ends
 (or by the reconciler for terminal jobs). No capacity anywhere -> the job queues unpinned as
-before. Requires the `geBatchReserver` custom role on the worker SA (Terraform).
+before. Requires the `geBatchReserver` custom role on the worker SA (Terraform). The same role
+lets the worker list Compute operations, to read when Google began billing a job's machine.
 Measured facts behind this: ticket 121 finding (m).
 
 ## Placement candidates and lifecycle budgets (ticket 164)
