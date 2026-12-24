@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
 import json
 import os
 import shutil
@@ -9,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -32,6 +35,14 @@ from ge_core.ports.runner import RuntimeState
 FIXTURE_TASK = (
     Path(__file__).resolve().parent / "fixtures/task-bundles/q3-ledger-reconcile"
 )
+
+
+@pytest.fixture(autouse=True)
+def _keep_sigterm() -> Iterator[None]:
+    """`harbor_checks.main` takes SIGTERM for its own process; give pytest's back."""
+    previous = signal.getsignal(signal.SIGTERM)
+    yield
+    signal.signal(signal.SIGTERM, previous)
 
 
 def _check(outcome: str) -> dict[str, Any]:
@@ -593,6 +604,34 @@ def test_a_cancel_while_the_tail_starts_stops_it_before_the_wait(
     assert (tmp_path / "exit_code").read_text().strip() == str(128 + signal.SIGTERM)
 
 
+def test_a_cancel_kills_a_running_tail_that_ignores_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tail's wait has no deadline: a stop it ignores must still end in SIGKILL."""
+    grace = "ge_cli_core.harbor.supervisor._PROCESS_GROUP_GRACE_SECONDS"
+    monkeypatch.setattr(grace, 0.2)
+    stubborn = (
+        "import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "os.kill(os.getppid(), signal.SIGTERM); time.sleep(5)"
+    )
+
+    def tail(command: list[str], real_popen: Any, **kwargs: Any) -> Any:
+        """Start a tail that asks its supervisor to stop, then ignores the stop."""
+        return real_popen([sys.executable, "-c", stubborn], **kwargs)
+
+    previous = [signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGALRM)]
+    began = time.monotonic()
+    try:
+        _run_supervisor(tmp_path, monkeypatch, tail)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGTERM, previous[0])
+        signal.signal(signal.SIGALRM, previous[1])
+
+    assert time.monotonic() - began < 4
+    assert (tmp_path / "exit_code").read_text().strip() == str(128 + signal.SIGTERM)
+
+
 def test_the_running_tail_is_the_runtime_record_the_worker_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -686,3 +725,29 @@ def test_tail_cli_writes_the_report_and_reads_env_only_from_stdin(
 
     assert seen["agent_env"] == {"K": "v"}
     assert json.loads(report.read_text()) == _report()
+
+
+def test_a_stop_unwinds_the_tails_harbor_job_as_harbor_run_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SIGTERM used to kill the tail outright, leaving its job's containers behind."""
+    cleaned: list[str] = []
+
+    async def job() -> None:
+        """A Harbor job stopped mid-trial, whose `finally` is its container teardown."""
+        try:
+            os.kill(os.getpid(), signal.SIGTERM)
+            await asyncio.sleep(0.5)
+        finally:
+            cleaned.append("torn down")
+
+    monkeypatch.setattr(harbor_checks, "run_tail", lambda **_: asyncio.run(job()))
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    args = ["--task", "--trials", "--jobs-dir", "--report"]
+    argv = [part for flag in args for part in (flag, str(tmp_path / flag[2:]))]
+    # A handler that does nothing, so a tail with none fails here and not in pytest.
+    signal.signal(signal.SIGTERM, lambda *_: None)
+    with pytest.raises(KeyboardInterrupt):
+        harbor_checks.main([*argv, "--agent", "claude-code", "--model", "m"])
+
+    assert cleaned == ["torn down"]

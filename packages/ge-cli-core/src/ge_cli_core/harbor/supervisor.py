@@ -179,13 +179,15 @@ def _signal_process_group(process: subprocess.Popen[bytes], signum: int) -> None
         os.killpg(process.pid, signum)
 
 
-def _ask_to_stop(process: subprocess.Popen[bytes], signum: int) -> None:
-    """Send a group its one stop signal: a second one ends Harbor's clean-up early,
-    so after it only `_terminate_process_group`'s SIGKILL follows."""
+def _ask_to_stop(process: subprocess.Popen[bytes], signum: int) -> bool:
+    """Send a group its one stop signal, True if sent now: a second one ends Harbor's
+    clean-up early, so after it only the SIGKILL at the end of the grace follows."""
     with hold_forwarded_signals():
-        if process not in _asked_to_stop:
-            _asked_to_stop.add(process)
-            _signal_process_group(process, signum)
+        if process in _asked_to_stop:
+            return False
+        _asked_to_stop.add(process)
+        _signal_process_group(process, signum)
+    return True
 
 
 def _process_group_exists(process: subprocess.Popen[bytes]) -> bool:
@@ -233,8 +235,14 @@ def main(platform: Platform | None = None) -> int:
             received_signal = signum
         if process is not None:
             _ask_to_stop(process, signum)
-        if tail is not None:
-            _ask_to_stop(tail, signum)
+        if tail is not None and _ask_to_stop(tail, signum):
+            # The wait on the tail has no deadline, so its stop arms a one-shot kill.
+            stopped = tail
+            signal.signal(
+                signal.SIGALRM,
+                lambda *_: _signal_process_group(stopped, signal.SIGKILL),
+            )
+            signal.setitimer(signal.ITIMER_REAL, _PROCESS_GROUP_GRACE_SECONDS)
 
     for forwarded in _FORWARDED_SIGNALS:
         signal.signal(forwarded, forward_signal)
@@ -439,8 +447,9 @@ def main(platform: Platform | None = None) -> int:
                 _terminate_process_group(tail)
             # No deadline of its own, by design (review finding): Harbor's analyze and
             # check tasks carry agent (1800 s) and verifier (120 s) timeouts, lint is
-            # static, and a cancel signals this process group, so the wait ends.
+            # static, and a cancel ends in SIGKILL after the grace, so the wait ends.
             tail.wait()
+            signal.setitimer(signal.ITIMER_REAL, 0)
             if received_signal is not None:
                 # Cancelled during the tail: Harbor's exit no longer describes the job.
                 _terminate_process_group(tail)
