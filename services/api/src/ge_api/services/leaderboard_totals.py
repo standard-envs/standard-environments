@@ -115,14 +115,16 @@ def family_key(org: str, name: str) -> str:
     return f"{org}/{name}"
 
 
-def family_slots(scope: RoundScope, family: Family) -> RoundScope:
-    """*scope* kept to the slots of *family*'s tasks before its rounds are numbered, so
-    a drain numbers that family's history and not the owner's whole."""
-    slots = sa.select(Task.task_id).where(Task.org == family[0], Task.name == family[1])
+def family_slots(scope: RoundScope, families: Collection[Family]) -> RoundScope:
+    """*scope* kept to the slots of *families*' tasks before its rounds are numbered, so
+    a drain numbers those families' history and not the owner's whole."""
+    named = sorted(families)
+    orgs, names = text_array(o for o, _ in named), text_array(n for _, n in named)
+    slots = sa.select(Task.task_id).where(in_arrays((Task.org, Task.name), orgs, names))
     slot = scope.slot_task_id
 
     def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
-        """*scope*'s rounds in *family*'s slots."""
+        """*scope*'s rounds in *families*' slots."""
         return scope.restrict_rounds(statement, root_agent_job).where(slot.in_(slots))
 
     return replace(scope, restrict_rounds=rounds)
@@ -557,18 +559,14 @@ async def store_owner_totals(
 def scope_totals(
     scope: RoundScope, owner: Owner, families: Collection[Family] | None
 ) -> list[sa.Select[Any]]:
-    """*owner*'s totals over *scope*: one select per family of *families*, its rounds
-    numbered in that family's slots, or one over every family when it is None."""
-    slots: list[Family | None] = [None] if families is None else [*sorted(families)]
-    return [
-        totals_select(
-            keyed_evidence(
-                group_evidence(scope if slot is None else family_slots(scope, slot))
-            ),
-            owner,
-        )
-        for slot in slots
-    ]
+    """*owner*'s totals over *scope*: one select over *families*, its rounds numbered
+    in their slots, or over every family when it is None; no select for no family."""
+    if families is not None:
+        if not families:
+            return []
+        # One select each held a benchmark's owner lock 859 s for 177 (2026-12-24).
+        scope = family_slots(scope, families)
+    return [totals_select(keyed_evidence(group_evidence(scope)), owner)]
 
 
 async def store_task_totals(
