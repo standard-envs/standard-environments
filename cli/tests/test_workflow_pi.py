@@ -951,7 +951,8 @@ def test_extension_asks_for_the_start_rule_until_the_hook_answers(
     log.write_text("")
     stub = tmp_path / "stub.sh"
     stub.write_text(
-        f"pwd >> {shlex.quote(str(log))}\n"
+        # Read stdin as the real hook does, or Node can report a broken pipe.
+        f"cat > /dev/null; pwd >> {shlex.quote(str(log))}\n"
         f"case $(wc -l < {shlex.quote(str(log))} | tr -d ' ') in\n"
         + "".join(f"{n}) {bodies[a]};;\n" for n, a in enumerate(answers, 1))
         + "esac\n"
