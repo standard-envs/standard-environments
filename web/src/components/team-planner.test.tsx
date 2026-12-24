@@ -61,6 +61,7 @@ vi.mock("./agent-selector", () => ({
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick alternate</button>
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/other", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick listed</button>
     <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key }])}>Pick native</button>
+    <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", options: { reasoning_effort: "medium" } }])}>Pick unkeyed</button>
   </>,
 }));
 
@@ -70,7 +71,8 @@ const task = { id: "first", title: "Alpha", version: 2, tags: ["team-harness"] }
 const second = { ...task, id: "second", title: "Beta" };
 
 /** Capture every request, including any accidental job submission. */
-function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: QueryClient, team: readonly object[] = members) {
+function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: QueryClient, team: readonly object[] = members,
+  seatKeys: Record<string, object> = {}) {
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   const fetch = vi.fn<(path: string, opts: RequestInit) => Promise<Response>>(async () => {
     const entry = { members: team, lineups: "1", trials: "1", experiment: "authored = true",
@@ -79,7 +81,7 @@ function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: Q
         { name: "lead", model: "gpt", input_usd_per_million: "2", output_usd_per_million: "8" },
         { name: "worker", model: "unknown", input_usd_per_million: null, output_usd_per_million: null },
         { name: "fixed", model: null, input_usd_per_million: null, output_usd_per_million: null },
-      ], judge: null },
+      ], judge: null }, seat_keys: seatKeys,
     };
     const planned = Object.fromEntries([...tasks, task, second].map(({ id }) => [id, entry]));
     return Response.json({ tasks: planned, trials: String(tasks.length) });
@@ -631,4 +633,52 @@ it("shows the team machine, peak footprint, and unpriced seats in trial preview"
   expect(panel.getByText(/2 VMs.*32 vCPUs.*128 GiB/)).toBeVisible();
   expect(panel.getByText(/1 priced.*2 unpriced/)).toBeVisible();
   expect(panel.getByText(/lead.*\$2.*\$8/)).toBeVisible();
+});
+
+const home = { id: "9d0f7a0e-1c55-4a43-9a2f-0f2a9a4b7c61", label: "home", provider: "anthropic", refusal: null };
+const needsKey = "a model seat needs a saved credential, and none was picked or could be chosen for it";
+
+it("names the saved key each untouched seat will use, on its row and in the preview", async () => {
+  setup([task], undefined, undefined, members, { lead: home });
+  const lead = await screen.findByLabelText("Configure lead");
+  expect(lead).toHaveTextContent("home · Anthropic ›");
+  expect(lead).not.toHaveTextContent("Task default");
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent("Task default ›");
+  fireEvent.click(screen.getByText("Preview trials"));
+  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  expect(within(preview).getByText("cli-one · one · high · home · Anthropic")).toBeVisible();
+  expect(within(preview).getByText("cli-one · two · high")).toBeVisible();
+  // An edit leaves the preview behind the draft: nothing of it is shown until the next one.
+  fireEvent.click(screen.getByLabelText("Configure worker"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  expect(lead).toHaveTextContent("Task default ›");
+});
+
+it("shows the launch's reason for a seat it would refuse, and still submits", async () => {
+  lanes.supported = true;
+  setup([task], { kind: "custom", id: "benchmark" }, undefined, members,
+    { lead: { id: null, label: null, provider: null, refusal: needsKey } });
+  const lead = await screen.findByLabelText("Configure lead");
+  expect(lead).toHaveAccessibleDescription(expect.stringContaining(needsKey));
+  expect(within(lead).getByText(needsKey)).toHaveClass("text-warn");
+  expect(lead).toHaveTextContent("Task default ›");
+  fireEvent.click(screen.getByText("Preview trials"));
+  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  expect(within(preview).getByText(needsKey)).toBeVisible();
+  expect(screen.getByRole("button", { name: /^submit/i })).toBeEnabled();
+});
+
+it("names a picked seat's saved key, and the launch's choice for a pick that names none", async () => {
+  setup([task], undefined, undefined, members, { worker: home });
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  fireEvent.click(screen.getByLabelText("Configure worker"));
+  fireEvent.click(screen.getByText("Pick unkeyed"));
+  fireEvent.click(screen.getByText("Preview trials"));
+  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  expect(within(preview).getByText("other · vendor/model · medium · Lab key · OpenAI")).toBeVisible();
+  expect(within(preview).getByText("other · vendor/model · medium · home · Anthropic")).toBeVisible();
+  const worker = screen.getByLabelText("Configure worker");
+  expect(worker).toHaveTextContent("home · Anthropic ›");
+  expect(worker).not.toHaveTextContent("Harness default");
 });

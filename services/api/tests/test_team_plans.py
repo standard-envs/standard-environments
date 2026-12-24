@@ -6,9 +6,18 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
+from test_team_run_groups import (
+    ALICE,
+    JUDGE_ENV,
+    LISTED_RELEASE,
+    LOGIN,
+    listing,
+    saved,
+)
 
 from ge_api.routers import team_plans
-from ge_api.services import task_tree
+from ge_api.services import credentials, task_tree, team_submission
+from ge_api.services import jobs as jobs_service
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.jobs import DraftRunSubject
 from ge_api.services.task_tree import TaskTreeNotFound
@@ -19,6 +28,7 @@ from ge_core.gcp_batch.gpus import task_gpu_requests
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.gcp_batch.testing import DIGEST, Harness
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import TeamRolePayload
 from ge_core.runner_code import RunnerCode
@@ -48,7 +58,14 @@ async def plan_tasks_without_prices(body, principal, session, storage):
     services = _services(settings=SimpleNamespace(gcpbatch=BATCH))
     with patch.object(team_plans, "price_plans", AsyncMock()):
         return await team_plans.plan_tasks(
-            body, principal, session, storage, services, Mock(spec_set=[])
+            body,
+            principal,
+            session,
+            storage,
+            services,
+            Mock(spec_set=[]),
+            Mock(spec_set=[]),
+            Mock(spec_set=[]),
         )
 
 
@@ -95,7 +112,7 @@ async def test_plan_exact_versions_and_seat_overrides(monkeypatch, bundle_storag
         }
     )
     session = AsyncMock()
-    principal = object()
+    principal = ALICE
     result = await plan_tasks_without_prices(plan, principal, session, bundle_storage)
     access.assert_awaited_once_with(session, principal, [task, second, ordinary])
     session.close.assert_awaited_once()
@@ -118,7 +135,7 @@ async def test_invisible_task_stops_before_storage(monkeypatch):
     plan = team_plans.TeamPlanRequest.model_validate({"tasks": {str(uuid4()): {}}})
     storage = AsyncMock()
     with pytest.raises(HTTPException) as error:
-        await plan_tasks_without_prices(plan, object(), AsyncMock(), storage)
+        await plan_tasks_without_prices(plan, ALICE, AsyncMock(), storage)
     assert error.value.status_code == 404
     assert not storage.mock_calls
 
@@ -132,7 +149,7 @@ async def test_scripted_seat_is_fixed(monkeypatch, bundle_storage):
         {"tasks": {str(task): {"seats": {"clock": {"harness": "new"}}}}}
     )
     with pytest.raises(HTTPException) as error:
-        await plan_tasks_without_prices(plan, object(), AsyncMock(), bundle_storage)
+        await plan_tasks_without_prices(plan, ALICE, AsyncMock(), bundle_storage)
     assert error.value.status_code == 422
 
 
@@ -201,9 +218,7 @@ async def test_plan_version_runs_outside_the_event_loop(monkeypatch, bundle_stor
 
     monkeypatch.setattr(team_plans, "plan_version", checked)
     plan = team_plans.TeamPlanRequest.model_validate({"tasks": {str(task): {}}})
-    result = await plan_tasks_without_prices(
-        plan, object(), AsyncMock(), bundle_storage
-    )
+    result = await plan_tasks_without_prices(plan, ALICE, AsyncMock(), bundle_storage)
     assert result.trials == "1"
 
 
@@ -317,9 +332,7 @@ async def test_preview_large_rosters_continue_in_request_order(
     body = team_plans.TeamPlanRequest.model_validate(
         {"tasks": {str(k): {} for k in ids}, "rounds": 2}
     )
-    result = await plan_tasks_without_prices(
-        body, object(), AsyncMock(), bundle_storage
-    )
+    result = await plan_tasks_without_prices(body, ALICE, AsyncMock(), bundle_storage)
     assert list(result.tasks) == ids[:1]
     assert result.next_offset == 1 and result.trials == "2"
 
@@ -344,9 +357,7 @@ async def test_preview_pages_by_total_task_bytes(
     body = team_plans.TeamPlanRequest.model_validate(
         {"tasks": {str(k): {} for k in ids}}
     )
-    result = await plan_tasks_without_prices(
-        body, object(), AsyncMock(), bundle_storage
-    )
+    result = await plan_tasks_without_prices(body, ALICE, AsyncMock(), bundle_storage)
     assert list(result.tasks) == ids[:1]
     assert result.next_offset == 1 and result.trials == "1"
 
@@ -429,7 +440,7 @@ async def test_team_judge_export(monkeypatch, bundle_storage):
         {"tasks": {str(i): {} for i in ids}, "judge": judge}
     )
     response = await plan_tasks_without_prices(
-        request, object(), AsyncMock(), bundle_storage
+        request, ALICE, AsyncMock(), bundle_storage
     )
     assert response.trials == "2"
     for task in ids:
@@ -646,6 +657,8 @@ async def test_preview_prices_only_identified_gateway_models(
         session,
         bundle_storage,
         services,
+        Mock(spec_set=[]),
+        Mock(spec_set=[]),
         Mock(spec_set=[]),
     )
     plan = result.tasks[task]
@@ -1766,3 +1779,213 @@ async def test_seat_prices_do_not_rescan_the_snapshot(monkeypatch, provider):
     assert second is not None and second.pricing is not None
     assert second.pricing.seats[0].input_usd_per_million == "1.000000"
     assert second.pricing.seats[1].input_usd_per_million is None
+
+
+#: Two seats of one runtime, a seat of another CLI, and a script.
+KEYED_TEAM = b"""
+[[metadata.team.members]]
+name="lead"
+cli="claude-code"
+model="opus"
+[[metadata.team.members]]
+name="worker"
+cli="claude-code"
+model="opus"
+[[metadata.team.members]]
+name="reviewer"
+cli="codex"
+model="sol"
+[[metadata.team.members]]
+name="clock"
+cli="script"
+command="private-script"
+"""
+HOME = saved(UUID(int=61), "anthropic", label="home", is_default=True)
+WORK = saved(UUID(int=62), "anthropic", label="work")
+OPENAI = saved(UUID(int=63), "openai", label="codex sign-in")
+LISTS = {HOME: ("opus",), WORK: ("opus",), OPENAI: ("sol",)}
+#: A second sign-in beside `WORK`, with neither marked the default.
+PLAIN = saved(UUID(int=64), "anthropic", label="home")
+#: The launch's own words for each seat it would refuse.
+NO_KEY = (
+    "a model seat needs a saved credential, and none was picked or could be chosen "
+    "for it"
+)
+TWO_KEYS = (
+    "more than one stored credential could run this job ('home', 'work'); name one "
+    "explicitly with credential_id"
+)
+UNLISTED = "expected one exact team model in the credential catalog"
+#: A harness pick as the picker sends it when the harness's row names no key.
+CODEX_PICK = {"harness": "codex", "provider_model_id": "openai/sol"}
+
+
+def _named(key):
+    """A seat's key as the preview answers it."""
+    return {
+        "id": str(key.credential_id),
+        "label": key.label,
+        "provider": key.provider.value,
+        "refusal": None,
+    }
+
+
+def _refused(reason):
+    """A seat the launch would refuse, as the preview answers it."""
+    return {"id": None, "label": None, "provider": None, "refusal": reason}
+
+
+async def _keyed_preview(
+    monkeypatch, bundle_storage, lists, *, seats=None, judge=None, tasks=1
+):
+    """Each `KEYED_TEAM` task's plan with *lists*' keys saved, one list per key, plus
+    the keys whose list was read and the session."""
+    rows = {key.credential_id: key for key in lists}
+    models = {key.credential_id: names for key, names in lists.items()}
+    reads = []
+
+    async def read(_session, _source, key, **_):
+        """The list this key stored, or the error it raises; codex lists by release."""
+        reads.append(key.credential_id)
+        names = models[key.credential_id]
+        if isinstance(names, Exception):
+            raise names
+        codex = key.provider is CredentialProvider.OPENAI
+        release = LISTED_RELEASE if codex else None
+        return listing(key, dict.fromkeys(names, ()), release)
+
+    async def usable(_session, *, credential_id, **_):
+        """The caller's saved key of that id."""
+        if credential_id not in rows:
+            raise credentials.CredentialNotFound("no such credential")
+        return rows[credential_id]
+
+    needs = {
+        "claude-code": (CredentialProvider.ANTHROPIC, frozenset({LOGIN})),
+        "codex": (CredentialProvider.OPENAI, frozenset({LOGIN})),
+    }
+    monkeypatch.setattr(team_submission, "user_listed_catalog", read)
+    monkeypatch.setattr(team_submission, "credential_models_catalog", read)
+    stored_keys = AsyncMock(return_value=list(lists))
+    monkeypatch.setattr(jobs_service, "list_credentials", stored_keys)
+    monkeypatch.setattr(credentials, "list_credentials", stored_keys)
+    monkeypatch.setattr(credentials, "assert_usable_for_run", usable)
+    # What Harbor's roster answers; loading it takes seconds.
+    monkeypatch.setattr(
+        credentials,
+        "credential_requirements_for_agents",
+        lambda agents: [needs.get(agent) for agent in agents],
+    )
+    ids = [uuid4() for _ in range(tasks)]
+    digest = await stored(bundle_storage, KEYED_TEAM)
+    monkeypatch.setattr(
+        team_plans,
+        "read_visible_task_digests",
+        AsyncMock(return_value=dict.fromkeys(ids, digest)),
+    )
+    body = team_plans.TeamPlanRequest.model_validate(
+        {
+            "tasks": {str(task): {"seats": seats or {}} for task in ids},
+            **({"judge": {"env": JUDGE_ENV, "credential_id": judge}} if judge else {}),
+        }
+    )
+    session = AsyncMock()
+    session.get = AsyncMock(side_effect=lambda _model, key: rows[key])
+    result = await plan_tasks_without_prices(body, ALICE, session, bundle_storage)
+    return [result.tasks[task] for task in ids], reads, session
+
+
+def _keys(plan):
+    """A plan's seat keys as the response carries them."""
+    return plan.model_dump(mode="json")["seat_keys"]
+
+
+async def test_preview_names_the_key_the_launch_gives_an_untouched_seat(
+    monkeypatch, bundle_storage
+):
+    """The default key of each seat's CLI, read once however many seats share it."""
+    plans, reads, session = await _keyed_preview(
+        monkeypatch, bundle_storage, LISTS, tasks=2
+    )
+    claude = _named(HOME)
+    for plan in plans:
+        assert _keys(plan) == {
+            "lead": claude,
+            "worker": claude,
+            "reviewer": _named(OPENAI),
+        }
+    assert reads == [HOME.credential_id, OPENAI.credential_id]
+    # No seat failed to read: the script seat is not asked for a key.
+    session.rollback.assert_not_awaited()
+    session.add.assert_not_called()
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "lists, reason",
+    [
+        ({}, NO_KEY),
+        ({PLAIN: ("opus",), WORK: ("opus",)}, TWO_KEYS),
+        ({HOME: ("sonnet",)}, UNLISTED),
+    ],
+    ids=["no saved key", "two and no default", "a list without the model"],
+)
+async def test_preview_gives_the_launchs_reason_for_a_seat_it_would_refuse(
+    monkeypatch, bundle_storage, lists, reason
+):
+    """The seat shows what the launch would say, without the seat's name."""
+    [plan], _, _ = await _keyed_preview(monkeypatch, bundle_storage, lists)
+    assert _keys(plan)["lead"] == _refused(reason)
+    assert (plan.trials, len(plan.members)) == ("1", 4)
+
+
+async def test_preview_names_the_key_of_a_harness_pick_that_carries_none(
+    monkeypatch, bundle_storage
+):
+    """The launch chooses for it too; a gateway or keyed pick has nothing to add."""
+    seats = {
+        "lead": CODEX_PICK,
+        "worker": {**CODEX_PICK, "gateway": "litellm"},
+        "reviewer": {"credential_id": str(OPENAI.credential_id)},
+    }
+    [plan], _, _ = await _keyed_preview(monkeypatch, bundle_storage, LISTS, seats=seats)
+    assert _keys(plan) == {"lead": _named(OPENAI)}
+
+
+async def test_preview_gives_the_launchs_reason_for_a_pick_no_saved_key_can_run(
+    monkeypatch, bundle_storage
+):
+    """A harness pick with no key and none to choose; a gateway pick needs none."""
+    seats = {"lead": CODEX_PICK, "worker": {**CODEX_PICK, "gateway": "litellm"}}
+    [plan], _, _ = await _keyed_preview(
+        monkeypatch, bundle_storage, {HOME: ("opus",)}, seats=seats
+    )
+    assert _keys(plan).get("lead") == _refused(NO_KEY)
+    assert "worker" not in _keys(plan)
+
+
+async def test_preview_answers_with_a_judge_key_that_is_not_the_callers(
+    monkeypatch, bundle_storage
+):
+    """The launch refuses such a judge before any seat, so no seat key is named."""
+    # `pi` chooses from the lists without reading the judge key: the case to hide.
+    api_key = saved(UUID(int=65), "openai", CredentialKind.API_KEY, label="api")
+    [plan], reads, _ = await _keyed_preview(
+        monkeypatch,
+        bundle_storage,
+        {**LISTS, api_key: ("sol",)},
+        judge=UUID(int=99),
+        seats={"lead": {**CODEX_PICK, "harness": "pi"}},
+    )
+    assert (_keys(plan), reads, plan.trials) == ({}, [], "1")
+
+
+async def test_preview_keeps_its_page_when_one_seats_key_cannot_be_read(
+    monkeypatch, bundle_storage
+):
+    """The seats that read are still named, and the lineups are as they were."""
+    lists = {HOME: ("opus",), OPENAI: RuntimeError("stored list is unreadable")}
+    [plan], _, session = await _keyed_preview(monkeypatch, bundle_storage, lists)
+    assert _keys(plan) == {"lead": _named(HOME), "worker": _named(HOME)}
+    assert (plan.lineups, plan.trials, len(plan.members)) == ("1", "1", 4)
+    session.rollback.assert_awaited()

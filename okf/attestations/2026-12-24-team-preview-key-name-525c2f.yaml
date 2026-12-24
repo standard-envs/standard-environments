@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:18:23.286513Z"
+  kind: reread
+  status: pass
+  method: "Read the Team workflow preview section (STA-1070) against routers/team_plans.py name_seat_keys, _seat_key and plan_tasks and services/team_submission.py plan_lineups, TeamLaunch._own_key, _listed_key, admit and _seat_binding. The rest of the note was not re-read."
+  details: "The preview returns seat_keys; the resolver sentence now speaks of pricing only, since admit reaches the resolver."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:18:25.955765Z"
+  kind: reread
+  status: pass
+  method: "Read lines 58-135 and the closing preview paragraph; checked the added sentence against routers/team_plans.py name_seat_keys and _seat_key. The rest of the note was not re-read."
+  details: "Team preview names the key or refusal each seat without a named key would get, from the launch's own code."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:18:28.641294Z"
+  kind: reread
+  status: pass
+  method: "Read lines 52-106; checked the added sentence against web/src/components/team-planner.tsx Editor, the trial preview list and SeatRefusal. The rest of the note was not re-read."
+  details: "The planner shows the launch's choice or refusal for a model seat with no credential picked."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:18:31.328552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for team-plans, team preview, workflow preview, trial preview, team planner, team_plans, team-planner, seat_keys, task default, credential resolver, preview trials and number of unpriced. Matches: campaigns line 65 (task default, of a campaign's selectors), task-qa line 1640 (live trial previews) and docs-authoring line 112 (the guide covers the trial preview), each read in place; adr-0033 lines 39-52 read for the llms.txt rules. The rest of each note was not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:18:31.328552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for team-plans, team preview, workflow preview, trial preview, team planner, team_plans, team-planner, seat_keys, task default, credential resolver, preview trials and number of unpriced. Matches: campaigns line 65 (task default, of a campaign's selectors), task-qa line 1640 (live trial previews) and docs-authoring line 112 (the guide covers the trial preview), each read in place; adr-0033 lines 39-52 read for the llms.txt rules. The rest of each note was not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:18:31.328552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for team-plans, team preview, workflow preview, trial preview, team planner, team_plans, team-planner, seat_keys, task default, credential resolver, preview trials and number of unpriced. Matches: campaigns line 65 (task default, of a campaign's selectors), task-qa line 1640 (live trial previews) and docs-authoring line 112 (the guide covers the trial preview), each read in place; adr-0033 lines 39-52 read for the llms.txt rules. The rest of each note was not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:18:31.328552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for team-plans, team preview, workflow preview, trial preview, team planner, team_plans, team-planner, seat_keys, task default, credential resolver, preview trials and number of unpriced. Matches: campaigns line 65 (task default, of a campaign's selectors), task-qa line 1640 (live trial previews) and docs-authoring line 112 (the guide covers the trial preview), each read in place; adr-0033 lines 39-52 read for the llms.txt rules. The rest of each note was not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:18:31.328552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for team-plans, team preview, workflow preview, trial preview, team planner, team_plans, team-planner, seat_keys, task default, credential resolver, preview trials and number of unpriced. Matches: campaigns line 65 (task default, of a campaign's selectors), task-qa line 1640 (live trial previews) and docs-authoring line 112 (the guide covers the trial preview), each read in place; adr-0033 lines 39-52 read for the llms.txt rules. The rest of each note was not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:18:31.328552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for team-plans, team preview, workflow preview, trial preview, team planner, team_plans, team-planner, seat_keys, task default, credential resolver, preview trials and number of unpriced. Matches: campaigns line 65 (task default, of a campaign's selectors), task-qa line 1640 (live trial previews) and docs-authoring line 112 (the guide covers the trial preview), each read in place; adr-0033 lines 39-52 read for the llms.txt rules. The rest of each note was not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:18:31.328552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for team-plans, team preview, workflow preview, trial preview, team planner, team_plans, team-planner, seat_keys, task default, credential resolver, preview trials and number of unpriced. Matches: campaigns line 65 (task default, of a campaign's selectors), task-qa line 1640 (live trial previews) and docs-authoring line 112 (the guide covers the trial preview), each read in place; adr-0033 lines 39-52 read for the llms.txt rules. The rest of each note was not read."
+  details: "Named only because a source or note they depend on changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:18:31.328552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for team-plans, team preview, workflow preview, trial preview, team planner, team_plans, team-planner, seat_keys, task default, credential resolver, preview trials and number of unpriced. Matches: campaigns line 65 (task default, of a campaign's selectors), task-qa line 1640 (live trial previews) and docs-authoring line 112 (the guide covers the trial preview), each read in place; adr-0033 lines 39-52 read for the llms.txt rules. The rest of each note was not read."
+  details: "Named only because a source or note they depend on changed."

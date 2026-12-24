@@ -5,7 +5,7 @@ description: "Match a role's harness, saved credential, model and reasoning leve
 resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
 tags: [adr, harbor, teams, credentials]
 status: stable
-timestamp: "2026-12-23"
+timestamp: "2026-12-24"
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
   - "packages/ge-cli-core/src/ge_cli_core/models/job_env.py"
@@ -229,6 +229,9 @@ protocol operations (including explicit native Gemini
 
 Team preview uses stored prices
 and leaves self-hosted seats and judges unpriced. It cannot prove access.
+It names the saved key each model seat that names none would run on, or the refusal,
+from the launch's own code over the stored lists, so it has no rule of its own to drift
+([what the preview returns](../architectures/run-submission.md#team-workflow-preview-sta-1070)).
 [ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on) defines when a lane admits a team.
 A Spot replacement receives a new job ID and resolves its grants again.
 Regrading retained output uses the judge alone.
