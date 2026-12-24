@@ -3506,6 +3506,9 @@ class GcpBatchRunner:
             known = "is smaller" if machine_shape(base) else "has no known size"
             raise GcpBatchRefused(f"{asked}; the named {floor} {known}")
 
+        # Review finding shown invalid (PR 4594: a plain team is sized here, without its
+        # sidecars): `team_job` means the older `team-agent` alone. A plain team's
+        # `team-harness` config takes the ordinary sum below, sidecars counted.
         if team_job:
             n_agents, hub_cpus, hub_memory_mb = team_sizing_inputs(
                 spec.harbor_job_config

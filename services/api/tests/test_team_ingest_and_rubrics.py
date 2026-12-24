@@ -679,7 +679,8 @@ def test_a_plain_teams_trial_stores_its_lineups_setup(
     )
     [agent, environment] = [payload["config"][k] for k in ("agent", "environment")]
     assert agent["import_path"] == "team_harness.harbor:PlainTeam"
-    assert "api.anthropic.com" in agent["extra_allowed_hosts"]
+    model_hosts = {"api.anthropic.com", "gateway.example.org"}
+    assert model_hosts <= set(agent["extra_allowed_hosts"])
     assert environment["extra_allowed_hosts"]
     local = evaluate_configuration(_team_payload(), team_seats=TEAM_SEATS, **evidence)
     assert not isinstance(local, UnrecordedReason)

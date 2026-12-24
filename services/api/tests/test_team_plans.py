@@ -9,14 +9,18 @@ from fastapi import HTTPException
 
 from ge_api.routers import team_plans
 from ge_api.services.authoring import MAX_FILE_BYTES
+from ge_api.services.jobs import DraftRunSubject
 from ge_api.services.task_tree import TaskTreeNotFound
+from ge_api.services.team_submission import team_job_config
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.gpus import task_gpu_requests
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
-from ge_core.gcp_batch.testing import Harness
+from ge_core.gcp_batch.testing import DIGEST, Harness
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import TeamRolePayload
+from ge_core.runner_code import RunnerCode
 
 BATCH = GcpBatchSettings(machine_type="e2-standard-4")
 
@@ -467,7 +471,7 @@ STEPPED = BIG_GRADER + b'[[steps]]\nname="one"\n'
 async def test_the_preview_shows_the_machine_an_ordinary_launch_takes(
     tmp_path, monkeypatch, bundle_storage, limits, compose, machine
 ):
-    """A team's preview and the Batch runner size the same task files alike."""
+    """A team's preview, its launch and an ordinary run of the task get one machine."""
 
     toml = b'[task]\nname="a/b"\n' + limits + b"[[metadata.team.members]]\n"
     toml += b'name="lead"\ncli="agent"\n'
@@ -490,18 +494,36 @@ async def test_the_preview_shows_the_machine_an_ordinary_launch_takes(
         return {path: data for path, data in files.items() if path in patterns}
 
     monkeypatch.setattr("ge_core.adapters.gcp_batch_runner.read_bundle_files", read)
-    harness = Harness(tmp_path)
     gpus = task_gpu_requests(toml.decode())
     kwargs = {"gpus": {k: v.model_dump(mode="json") for k, v in gpus.items()}}
     if limits == STEPPED:
         kwargs[GRADED_IN_PLACE] = True
-    spec = harness.spec(**kwargs)
-    config = {**spec.harbor_job_config, "n_attempts": 1}
-    await harness.launch(spec.model_copy(update={"harbor_job_config": config}))
+    monkeypatch.setattr(RunnerCode, "carries", AsyncMock(return_value=True))
+    subject = DraftRunSubject(None, uuid4(), uuid4(), DIGEST, DIGEST, "a")
+    launched = []
+    for name, agents in (
+        ("ordinary", [{"name": "oracle"}]),
+        ("team", team_job_config(subject)["agents"]),
+    ):
+        harness = Harness(tmp_path / name)
+        spec = harness.spec(**kwargs)
+        fields = {
+            "harbor_job_config": {
+                **spec.harbor_job_config,
+                "n_attempts": 1,
+                "agents": agents,
+            }
+        }
+        if name == "team":
+            fields["credential"] = None
+            fields["team_roles"] = TeamRolePayload(
+                schema_version=1, job_id=spec.job_id, roster={"members": []}, seats={}
+            )
+        await harness.launch(spec.model_copy(update=fields))
+        launched.append(harness.batch.requests[0].machine_type)
     shown = plan.tasks[task].compute
     assert shown is not None
-    assert shown.machine_type == machine
-    assert harness.batch.requests[0].machine_type == machine
+    assert [shown.machine_type, *launched] == [machine] * 3
 
 
 async def test_a_compose_file_too_large_to_read_leaves_the_tasks_own_size(
