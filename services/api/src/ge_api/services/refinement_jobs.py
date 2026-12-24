@@ -428,11 +428,12 @@ async def run_names(
 
 
 async def _check_owned(session: AsyncSession, workflow_id: UUID, user_id: str) -> None:
-    """Refuse a workflow that is not this account's own."""
+    """Refuse a workflow that is not this account's own, and keep it so until the
+    caller commits: its deletion waits, or is seen here."""
     owned = await session.scalar(
-        sa.select(TraceFolder.folder_id).where(
-            TraceFolder.folder_id == workflow_id, TraceFolder.owner_id == user_id
-        )
+        sa.select(TraceFolder.folder_id)
+        .where(TraceFolder.folder_id == workflow_id, TraceFolder.owner_id == user_id)
+        .with_for_update(read=True, key_share=True)
     )
     if owned is None:
         raise RefinementRefused("workflow_missing", "this account has no such workflow")

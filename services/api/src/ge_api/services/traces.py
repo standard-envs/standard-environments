@@ -13,11 +13,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    RefinementJob,
+    RefinementRound,
     TraceFolder,
     TraceFolderShare,
     TraceGroup,
     TraceLane,
     TraceRun,
+    UploadSession,
     User,
     WorkflowDatabase,
 )
@@ -335,14 +338,60 @@ async def _remember_group_roots(
 async def delete_trace_folder(
     session: AsyncSession, principal: Principal, folder_id: UUID
 ) -> None:
-    """Retain roots and cascade a locked owner's folder in the caller's transaction."""
+    """Close an owner's folder and date its removal, in the caller's transaction."""
     folder = await _owned_folder(session, principal, folder_id)
-    # While the keys' rows still name the workflow, which the cascade empties.
-    await revoke_workflow_keys(session, folder_id)
     await date_removals(
         session,
         [{"owner_id": folder.owner_id, "workflow_id": folder_id, "name": folder.name}],
     )
+    await close_trace_folder(session, folder)
+
+
+async def close_trace_folder(session: AsyncSession, folder: TraceFolder) -> None:
+    """Take a locked folder from its owner and everyone it was shared with, and keep its
+    traces for `remove_trace_folder`. All else is as if it was deleted (ADR-0096)."""
+    folder_id = folder.folder_id
+    # First, since the notice reads the owner and sharees from the rows changed below.
+    # Review note: an open group page still hears it. `routers/live.py` admits `rest`
+    # subjects once, at subscribe, and re-checks only owner and operator subjects on
+    # events, so its `trace_folder:<id>` stays subscribed and its re-read answers 404.
+    await notify_trace_folder(session, folder_id)
+    await revoke_workflow_keys(session, folder_id)
+    # Its database passwords go now, and with them the rows that name them.
+    for ref in await session.scalars(
+        sa.delete(WorkflowDatabase)
+        .where(WorkflowDatabase.workflow_id == folder_id)
+        .returning(WorkflowDatabase.secret_ref)
+    ):
+        discard_secret(session, ref)
+    await session.execute(
+        sa.delete(TraceFolderShare).where(TraceFolderShare.folder_id == folder_id)
+    )
+    runs = sa.select(TraceRun.run_id).where(TraceRun.workflow_id == folder_id)
+    groups = sa.select(TraceGroup.group_id).where(TraceGroup.folder_id == folder_id)
+    # What outlives a workflow names it no more, as after `remove_trace_folder`.
+    for link, gone in (
+        (RefinementRound.workflow_id, RefinementRound.workflow_id == folder_id),
+        (RefinementJob.trace_run_id, RefinementJob.trace_run_id.in_(runs)),
+        (UploadSession.folder_id, UploadSession.folder_id == folder_id),
+        (UploadSession.trace_group_id, UploadSession.trace_group_id.in_(groups)),
+    ):
+        await session.execute(
+            sa.update(link.class_)
+            .where(gone)
+            .values({link: None})
+            .execution_options(synchronize_session=False)
+        )
+    await session.execute(
+        sa.update(TraceFolder)
+        .where(TraceFolder.folder_id == folder_id)
+        .values(owner_id=None, former_owner_id=TraceFolder.owner_id)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def remove_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
+    """Retain a locked folder's roots and cascade it in the caller's transaction."""
     groups = list(
         await session.scalars(
             sa.select(TraceGroup)
@@ -353,22 +402,9 @@ async def delete_trace_folder(
         )
     )
     await _remember_group_roots(session, groups)
-    # Before the cascade, since the notice reads the owner and sharees from these rows.
-    # Review note: an open group page still hears it. `routers/live.py` admits `rest`
-    # subjects once, at subscribe, and re-checks only owner and operator subjects on
-    # events, so its `trace_folder:<id>` stays subscribed and its re-read answers 404.
-    await notify_trace_folder(session, folder_id)
-    # Its database passwords, which the cascade would leave in the vault.
-    for ref in await session.scalars(
-        sa.delete(WorkflowDatabase)
-        .where(WorkflowDatabase.workflow_id == folder_id)
-        .returning(WorkflowDatabase.secret_ref)
-    ):
-        discard_secret(session, ref)
     await session.execute(
         sa.delete(TraceFolder).where(TraceFolder.folder_id == folder_id)
     )
-    await session.flush()
 
 
 async def delete_trace_group(

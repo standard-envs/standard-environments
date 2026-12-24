@@ -674,7 +674,7 @@ async def test_workflow_deleted_mid_save_leaves_nothing_behind(
 
 
 async def test_save_locks_folder_then_run_then_sessions(world: World) -> None:
-    """Lock order matches `delete_trace_folder` so concurrent deletes never deadlock."""
+    """Lock order matches `remove_trace_folder` so concurrent deletes never deadlock."""
     await world.session("s1", [_step(1, source="user")])
 
     await world.save()

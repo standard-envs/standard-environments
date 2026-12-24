@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.schema import CreateIndex, CreateTable
 
 from ge_api import deps
+from ge_api.db.base import Base
 from ge_api.db.tables import (
     TraceFolder,
     TraceGroup,
@@ -364,13 +365,12 @@ async def test_rename_folder_updates_the_owned_row_and_flushes() -> None:
 async def test_delete_records_cas_roots_before_the_database_cascade(
     delete_folder: bool,
 ) -> None:
-    """Both delete paths atomically retain the one manifest and each lane format."""
+    """Both ways to remove a group atomically retain its manifest and lane formats."""
     session = AsyncMock(spec=AsyncSession)
     lane_rows = [_lane(), _lane(CHILD_ID, LEAD_ID, 1, atif_digest=None)]
     if delete_folder:
-        session.scalar.return_value = _folder()
-        session.scalars.side_effect = [[_group()], lane_rows, []]
-        await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
+        session.scalars.side_effect = [[_group()], lane_rows]
+        await trace_service.remove_trace_folder(session, FOLDER_ID)
         table, key, row_id = "trace_folders", "folder_id", FOLDER_ID
     else:
         session.scalar.side_effect = [FOLDER_ID, _folder(), _group()]
@@ -397,12 +397,54 @@ async def test_delete_records_cas_roots_before_the_database_cascade(
     session.commit.assert_not_awaited()
 
 
-async def test_deleting_a_workflow_stops_its_keys_first() -> None:
-    """Each live key of the workflow is revoked, with its owner's event, while its row
-    still names the workflow: afterwards it would be a key like any other."""
+def _links_that_deleting_empties() -> set[str]:
+    """The columns outside a workflow's own rows that its deletion sets to NULL."""
+    own = {"trace_folders"}
+    links: set[tuple[str, str]] = set()
+    while True:
+        into = {
+            (table.name, key.parent.name, key.ondelete)
+            for table in Base.metadata.tables.values()
+            for key in table.foreign_keys
+            if key.column.table.name in own
+        }
+        grown = own | {table for table, _, how in into if how == "CASCADE"}
+        links = {(table, column) for table, column, how in into if how == "SET NULL"}
+        if grown == own:
+            return {f"{t}.{column}" for t, column in links if t not in own}
+        own = grown
+
+
+async def test_closing_empties_every_link_that_deleting_empties() -> None:
+    """A kept workflow has to look deleted to every row that outlives it, so a new link
+    has to be emptied as well. A key is revoked, and keeps the name of its workflow."""
     session = AsyncMock(spec=AsyncSession)
     session.scalar.return_value = _folder()
-    session.scalars.side_effect = [[], []]
+    session.scalars.return_value = []
+
+    await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
+
+    writes = _writes(session)
+    emptied = {
+        f"{found[1]}.{found[2]}": sql
+        for sql in writes
+        if (found := re.match(r"UPDATE (\w+) SET (\w+)=NULL WHERE", sql))
+    }
+    assert emptied.keys() == _links_that_deleting_empties() - {"api_keys.workflow_id"}
+    assert all(f"'{FOLDER_ID}'" in sql for sql in emptied.values())
+    assert not [sql for sql in writes if sql.startswith("DELETE FROM trace_folders ")]
+    assert writes[-1] == (
+        "UPDATE trace_folders SET owner_id=NULL, "
+        "former_owner_id=trace_folders.owner_id "
+        f"WHERE trace_folders.folder_id = '{FOLDER_ID}'"
+    )
+
+
+async def test_deleting_a_workflow_stops_its_keys() -> None:
+    """Each live key of the workflow is revoked, with its owner's event."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = _folder()
+    session.scalars.return_value = []
     session.execute.side_effect = lambda statement: (
         [("abc123", OWNER.user_id), ("def456", OWNER.user_id)]
         if statement.is_update
@@ -411,13 +453,12 @@ async def test_deleting_a_workflow_stops_its_keys_first() -> None:
 
     await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
 
-    (stop, *_, delete) = _writes(session)
+    (stop,) = [sql for sql in _writes(session) if sql.startswith("UPDATE api_keys ")]
     assert stop == (
         "UPDATE api_keys SET revoked_at=now() "
         f"WHERE api_keys.workflow_id = '{FOLDER_ID}' AND api_keys.revoked_at IS NULL "
         "RETURNING api_keys.prefix, api_keys.user_id"
     )
-    assert delete.startswith("DELETE FROM trace_folders ")
     (events,) = session.add_all.call_args.args
     assert [(e.prefix, e.user_id, e.action, e.actor) for e in events] == [
         ("abc123", OWNER.user_id, "revoked", "owner"),
@@ -430,7 +471,7 @@ async def test_deleting_a_workflow_dates_its_removal_and_wakes_the_worker() -> N
     refinement service holds goes 30 days on, and its jobs are stopped now."""
     session = AsyncMock(spec=AsyncSession)
     session.scalar.return_value = _folder()
-    session.scalars.side_effect = [[], []]
+    session.scalars.return_value = []
 
     await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
 
@@ -453,12 +494,11 @@ async def test_deleting_a_workflow_dates_its_removal_and_wakes_the_worker() -> N
 
 
 async def test_a_deleted_workflows_database_passwords_leave_the_vault() -> None:
-    """The rows are deleted here, naming their secrets: the folder's cascade would take
-    the rows and leave the passwords stored."""
+    """At once, though its traces are kept, and with the rows that name them."""
     session = AsyncMock(spec=AsyncSession)
     session.sync_session = SimpleNamespace(info={})
     session.scalar.return_value = _folder()
-    session.scalars.side_effect = [[], ["file:whole", "file:lane"]]
+    session.scalars.return_value = ["file:whole", "file:lane"]
 
     await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
 
@@ -1006,9 +1046,9 @@ async def _rename(session: AsyncMock) -> None:
 
 
 async def _delete_folder(session: AsyncMock) -> None:
-    """Delete the owner's folder with one group and its lane."""
+    """Delete the owner's folder."""
     session.scalar.return_value = _folder()
-    session.scalars.side_effect = [[_group()], [_lane()], []]
+    session.scalars.return_value = []
     await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
 
 
@@ -1036,7 +1076,7 @@ async def _unshare(session: AsyncMock) -> None:
     [
         (_create, None, None),
         (_rename, None, None),
-        (_delete_folder, "DELETE FROM trace_folders ", True),
+        (_delete_folder, "DELETE FROM trace_folder_shares ", True),
         (_delete_group, "DELETE FROM trace_groups ", True),
         (_share, "INSERT INTO trace_folder_shares ", False),
         (_unshare, "DELETE FROM trace_folder_shares ", True),
@@ -1057,7 +1097,8 @@ async def test_each_owner_write_notifies_the_folder_and_every_reader(
     (notice,) = [sql for sql in executed if f"'trace_folder:{FOLDER_ID}'" in sql]
     readers = (
         "SELECT trace_folders.owner_id AS user_id FROM trace_folders "
-        f"WHERE trace_folders.folder_id = '{FOLDER_ID}' UNION "
+        f"WHERE trace_folders.folder_id = '{FOLDER_ID}' "
+        "AND trace_folders.owner_id IS NOT NULL UNION "
         "SELECT trace_folder_shares.user_id AS user_id FROM trace_folder_shares "
         f"WHERE trace_folder_shares.folder_id = '{FOLDER_ID}'"
     )

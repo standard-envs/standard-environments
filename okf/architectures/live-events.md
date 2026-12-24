@@ -1086,10 +1086,10 @@ ask waits, and that ends it; a consumer with nothing failing wakes on either not
 other timer. The listing and display consumers, and a registered compute-usage one, still end a failure wait on any
 notice, as they did before, which is why the gateway sync wake ends its backoff.
 
-The same wake reaches `run_record_work` on control workers. A trace folder delete
-queues a 2-element `workflow` row `[owner_id, folder_id]` in `gateway_call_work`,
-whose insert sends the notice; ending a workflow run or storing a late batch after
-its end queues a 3-element `workflow` row `[owner_id, folder_id, run_id]` for
+The same wake reaches `run_record_work` on control workers. Removing a deleted trace folder,
+[on its date](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md), queues a 2-element
+`workflow` row `[owner_id, folder_id]` in `gateway_call_work`, whose insert sends the
+notice; ending a workflow run or storing a late batch after its end queues a 3-element `workflow` row `[owner_id, folder_id, run_id]` for
 [the run's ATIF save](trace-data.md) (STA-1144).
 The worker drains these requests on startup and wake (`drain_record_work`), settling
 non-save asks first and re-checking for newly queued non-save asks before each run
@@ -1654,9 +1654,10 @@ authorization and durable evidence rules.
   `campaign_expiries` lost `LISTEN`), `orphans` via `reconcile_orphans` (one read when idle),
   `usage_close` via `close_usage_attempts` (returns `0` immediately when `usage_close_enabled`
   is false, else one indexed read of pending terminal jobs with zero commits when idle),
-  `closed_accounts` via `date_closed_accounts` (one delete that finds nothing and one read when
+  `closed_accounts` via `date_closed_accounts` (one delete that finds nothing and two reads when
   idle), `data_removals` via `wake_data_removals` (returns `0` immediately when
-  `sends_to_refinement` is false, else one read when idle), remote provider scans,
+  `sends_to_refinement` is false, else one read when idle), `kept_workflows` via
+  `remove_kept_workflows` (one read when idle), remote provider scans,
   `review_runners` via `relaunch_review_runners` (returns `0` immediately when review-runner
   settings are unset), and
   `human-review-repair` via `prepare_human_reviews` as isolated steps so tenant-amplifiable

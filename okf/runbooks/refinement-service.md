@@ -107,8 +107,11 @@ refinement is off at the service starts no round for them. To see how many will 
 
 ```sql
 SELECT count(*), min(at) FROM workflow_run_events
+JOIN trace_folders ON folder_id = workflow_id AND owner_id IS NOT NULL
 WHERE delivered_at IS NULL AND refused_at IS NULL;
 ```
+
+The events of a deleted workflow are kept with it and never sent.
 
 The control worker reads the address and the audience from the same file as the API. It
 calls as the Batch worker's account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`), which needs
@@ -176,7 +179,9 @@ SELECT pg_notify('ge_worker_queues', 'queue:run-end-events');
 ## When a removal doesn't go through
 
 `data_removals` has one row for each deleted workflow and each closed account
-([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)). This lists what is late:
+([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)). It follows the service's
+part. The app's own part doesn't wait for it: on the date the reconcile's `kept_workflows`
+step deletes the traces, and a failure there is in the worker's log. This lists what is late:
 
 ```sql
 SELECT removal_id, owner_id, workflow_id, remove_at, stopped_at, attempts, next_attempt_at, last_error
@@ -202,3 +207,7 @@ After a wrong setting is put right, send them now:
 UPDATE data_removals SET next_attempt_at = NULL WHERE removed_at IS NULL;
 SELECT pg_notify('ge_worker_queues', 'queue:data-removals');
 ```
+
+The migration `d7b2f04c9e61` is not undone while a deleted workflow is kept: without
+`former_owner_id` its row would have no owner, so the downgrade refuses. Fix forward, and
+never delete kept workflows to get past it.

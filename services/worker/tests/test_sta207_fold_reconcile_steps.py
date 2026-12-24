@@ -557,6 +557,7 @@ async def test_reconcile_steps_order_and_failure_isolation(
     service.wake_run_end_events.side_effect = _step("run_end_events", 0)
     service.date_closed_accounts.side_effect = _step("closed_accounts", 0)
     service.wake_data_removals.side_effect = _step("data_removals", 0)
+    service.remove_kept_workflows.side_effect = _step("kept_workflows", 0)
     service.reconcile_remote_lanes.side_effect = _step("remote_lanes", 7)
     service.relaunch_review_runners.side_effect = _step("review_runners", 11)
     service.prepare_human_reviews.side_effect = _step("human_reviews", 13)
@@ -580,6 +581,7 @@ async def test_reconcile_steps_order_and_failure_isolation(
         "run_end_events",
         "closed_accounts",
         "data_removals",
+        "kept_workflows",
         "activity_counts",
         "remote_lanes",
         "review_runners",

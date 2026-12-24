@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
@@ -1400,8 +1401,10 @@ it("hides an owned workflow's body, stops its reads and removes its row at once 
   const row = screen.getByRole("listitem", { name: "Refactors" });
   fireEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  const service = readFileSync("../services/api/src/ge_api/services/data_removals.py", "utf8");
+  const days = /^KEPT_DAYS = (\d+)$/m.exec(service)![1];
   expect(within(row).getByText(/Delete "Refactors"\?/)).toHaveTextContent(
-    'Its runs and saved traces will be deleted. Stored files are removed later by cleanup. Its keys stop working at once.',
+    `It leaves the list now for you and everyone you shared it with. Its runs and saved traces are deleted ${days} days later. Stored files of uploaded traces are removed later by cleanup. Its keys stop working at once.`,
   );
   fireEvent.click(within(row).getByRole("button", { name: "Keep" }));
   expect(remove).not.toHaveBeenCalled();

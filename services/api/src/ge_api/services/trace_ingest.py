@@ -483,7 +483,7 @@ async def _place(db: AsyncSession, workflow_id: UUID, batch: SessionBatch) -> _P
             .where(TraceFolder.folder_id == workflow_id)
         )
     ).one_or_none()
-    if row is None:
+    if row is None or row[0] is None:  # Removed, or deleted and kept for a while.
         raise WorkflowGone
     return _Place(*row)
 

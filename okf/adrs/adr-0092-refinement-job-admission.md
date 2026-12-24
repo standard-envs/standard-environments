@@ -276,8 +276,10 @@ another: every job's machine runs as the same Google account.
     that folder. A job whose token ended hears 401 from the bucket and asks again. Since
     nothing ends the token, the app looks at its rows before it asks Google and again
     after the answer, as in decision 6: the job runs, its key fits, the account is active and
-    the workflow is there. When a workflow is deleted, the control worker deletes its files
-    soon after, and from then on a token given earlier finds nothing.
+    the workflow is there. A deleted workflow's files are kept for 30 days
+    ([ADR-0096](adr-0096-deleted-data-is-removed-on-a-date.md)), so a token given before the
+    deletion reads that one run until it ends, within the hour. The service is told to stop
+    the job at once.
 
     The rule Google gets holds the run's lane, a name a person chose. It is written there
     as quoted text. Without that, a lane with a quote mark in it, such as

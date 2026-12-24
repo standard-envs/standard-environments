@@ -342,7 +342,7 @@ export function WorkflowManage({
           {deletion.confirming ? (
             <div className="flex w-full flex-wrap items-center gap-2 border-t border-border-soft pt-1.5">
               <span className="font-mono text-[11px] text-muted">
-                {`Delete "${folder.name}"? Its runs and saved traces will be deleted. Stored files are removed later by cleanup. Its keys stop working at once.`}
+                {`Delete "${folder.name}"? It leaves the list now for you and everyone you shared it with. Its runs and saved traces are deleted 30 days later. Stored files of uploaded traces are removed later by cleanup. Its keys stop working at once.`}
               </span>
               <Button size="sm" variant="danger" onClick={() => void deletion.confirm()}>
                 Delete

@@ -69279,7 +69279,7 @@
     },
     "/workflows/{workflow_id}/kept": {
       "delete": {
-        "description": "It goes as soon as its jobs have ended, at least an hour after they stopped.",
+        "description": "Its traces go within minutes. What the refinement service holds goes once its\njobs have ended, at least an hour after they stopped.",
         "operationId": "removeKeptWorkflow",
         "parameters": [
           {

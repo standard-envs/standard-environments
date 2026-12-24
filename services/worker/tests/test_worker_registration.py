@@ -197,6 +197,7 @@ async def test_usage_delivery_steps_run_before_remote_lanes_and_are_isolated(
         "wake_run_end_events",
         "date_closed_accounts",
         "wake_data_removals",
+        "remove_kept_workflows",
         "maintain_activity_counts",
         "relaunch_review_runners",
         "prepare_human_reviews",

@@ -7,6 +7,7 @@ import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import httpx
@@ -33,6 +34,7 @@ from repo_sources_api_support import (
     TREE_ROUTE,
     recorded,
 )
+from sqlalchemy.dialects import postgresql
 
 from ge_api import deps
 from ge_api.db.tables import (
@@ -602,6 +604,13 @@ def _deleted(store: Store, _inactive: set[str]) -> None:
         round_.workflow_id = None
 
 
+def _closed(store: Store, _inactive: set[str]) -> None:
+    """The same, as the app does it: the workflow's own rows are kept for a while."""
+    _rewrite(store, TraceFolder, owner_id=None, former_owner_id=OWNER)
+    for round_ in store.of(RefinementRound):
+        round_.workflow_id = None
+
+
 def _unlinked(store: Store, _inactive: set[str]) -> None:
     """The owner unlinks the workflow from its repository."""
     store.rows.remove(store.of(WorkflowRepository)[0])
@@ -675,6 +684,14 @@ def _other_key(store: Store, _inactive: set[str]) -> None:
     _rewrite(store, RefinementJob, key_sha256=_sha256(OTHER_KEY))
 
 
+async def test_an_admission_holds_its_workflow_against_a_deletion() -> None:
+    """The deletion keeps the row, so a job's foreign key no longer notices it."""
+    session = AsyncMock()
+    await refinement_jobs._check_owned(session, WORKFLOW, OWNER)
+    (read,) = session.scalar.await_args.args
+    assert str(read.compile(dialect=postgresql.dialect())).endswith("FOR KEY SHARE")
+
+
 SECOND_JOB = _asked(job_id=str(SECOND), key_sha256=_sha256(OTHER_KEY))
 JOB_TOKEN, FLOW_TOKEN = (
     f"/jobs/{FIRST}/github-token",
@@ -688,6 +705,7 @@ READ, WRITE = {"access": "read"}, {"access": "write"}
     [
         ("/jobs", _asked(), _suspended, (403, "user_inactive")),
         ("/jobs", _asked(), _deleted, (404, "workflow_missing")),
+        ("/jobs", _asked(), _closed, (404, "workflow_missing")),
         ("/jobs", _asked(), _disconnected, (409, "no_repository")),
         ("/jobs", _asked(), _relinked, (409, "disconnected")),
         ("/jobs", _asked(), _relinked_and_disconnected, (409, "disconnected")),
@@ -698,6 +716,7 @@ READ, WRITE = {"access": "read"}, {"access": "write"}
         ("/jobs", _asked(), _another_repository, (409, "disconnected")),
         ("/jobs", SECOND_JOB, _suspended, (403, "user_inactive")),
         ("/jobs", SECOND_JOB, _deleted, (404, "workflow_missing")),
+        ("/jobs", SECOND_JOB, _closed, (404, "workflow_missing")),
         ("/jobs", SECOND_JOB, _disconnected, (409, "disconnected")),
         ("/jobs", SECOND_JOB, _reinstalled, (409, "disconnected")),
         ("/jobs", SECOND_JOB, _other_github_account, (409, "disconnected")),
@@ -709,10 +728,12 @@ READ, WRITE = {"access": "read"}, {"access": "write"}
         (JOB_TOKEN, WRITE, _suspended, (403, "user_inactive")),
         (JOB_TOKEN, WRITE, _disconnected, (409, "disconnected")),
         (JOB_TOKEN, WRITE, _deleted, (409, "workflow_deleted")),
+        (JOB_TOKEN, WRITE, _closed, (409, "workflow_deleted")),
         (FLOW_TOKEN, None, _suspended, (403, "user_inactive")),
         (FLOW_TOKEN, None, _unlinked, (409, "no_repository")),
         (FLOW_TOKEN, None, _disconnected, (409, "no_repository")),
         (FLOW_TOKEN, None, _deleted, (409, "no_repository")),
+        (FLOW_TOKEN, None, _closed, (403, "user_inactive")),
         (FLOW_TOKEN, None, _relinked, (409, "disconnected")),
         (FLOW_TOKEN, None, _relinked_and_disconnected, (409, "disconnected")),
         (FLOW_TOKEN, None, _reinstalled, (409, "disconnected")),

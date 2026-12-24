@@ -817,6 +817,7 @@ class JobActivities:
             ("run_end_events", self._service.wake_run_end_events),
             ("closed_accounts", self._service.date_closed_accounts),
             ("data_removals", self._service.wake_data_removals),
+            ("kept_workflows", self._service.remove_kept_workflows),
             ("activity_counts", self._service.maintain_activity_counts),
             *(self._usage_delivery_recovery or ()),
             ("remote_lanes", self._service.reconcile_remote_lanes),

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -51,7 +52,7 @@ class ProfileRefreshOutcome(StrEnum):
     STALE_EMAIL = "stale_email"
 
 
-def tombstoned(user_id: sa.ColumnExpressionArgument[str]) -> sa.Exists:
+def tombstoned(user_id: sa.ColumnExpressionArgument[Any]) -> sa.Exists:
     """Whether a provider deletion has tombstoned any identity of that user."""
     return sa.exists().where(
         Identity.user_id == user_id,

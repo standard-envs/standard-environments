@@ -108,12 +108,45 @@ missing one without writing. It reads the identity and its account in one transa
 and leaves `users.email` and the profile-lookup claim as stored, so a changed email
 reaches the account on the next ordinary sign-in or identity-sync pass.
 Any tombstoned linked identity denies that GE account;
-recovery/linking requires a separate reviewed procedure. Once no linked identity is tombstoned
-any more, the next reconcile takes away the date on which the account's data was to be removed
-([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)). GE's `is_active`, roles,
-capabilities, owned data and mappings remain unchanged; its stored `users.permissions`
-is emptied ("Stored permissions" below). Ordinary logout is unrelated
-to deletion and does not change existing run authority.
+recovery/linking requires a separate reviewed procedure. GE's `is_active`, roles,
+capabilities and mappings remain unchanged; its stored `users.permissions`
+is emptied ("Stored permissions" below). The next reconcile shuts the account's workflows
+and dates their removal, 30 days on
+([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)). An account closed before
+`ACCOUNTS_SINCE` (`services/data_removals.py`) keeps its workflows and shares. Ordinary logout is
+unrelated to deletion and does not change existing run authority.
+
+Once no linked identity is tombstoned any more, the reviewed procedure gives the account its
+workflows back. First its date goes, by itself, so that nothing below can keep it. The next
+reconcile takes it away too, so this may find none:
+
+```sql
+DELETE FROM data_removals WHERE owner_id = '<user_id>' AND workflow_id IS NULL;
+```
+
+Then its workflows come back, except those its person had deleted. One whose name was used
+again since gets the start of its ID behind the name:
+
+```sql
+WITH back AS (
+    SELECT folder_id FROM trace_folders WHERE former_owner_id = '<user_id>'
+    EXCEPT SELECT workflow_id FROM data_removals
+)
+UPDATE trace_folders AS mine
+SET owner_id = former_owner_id, former_owner_id = NULL,
+    name = CASE WHEN EXISTS (
+        SELECT FROM trace_folders AS other
+        WHERE other.name = mine.name AND other.folder_id <> mine.folder_id
+        AND (other.owner_id = '<user_id>' OR other.folder_id IN (SELECT folder_id FROM back))
+    ) THEN mine.name || ' ' || left(mine.folder_id::text, 8) ELSE mine.name END
+WHERE folder_id IN (SELECT folder_id FROM back)
+RETURNING folder_id, name;
+```
+
+The workflows' shares, keys and database connections don't come back. To give back a workflow
+its person had deleted, delete its own `data_removals` row as well. Otherwise the service
+still removes its part on the old date, and the workflow gets no new date when it is deleted
+again.
 
 The additive migration is `a04d1e7e9100`, following inspected head `191a1b2c3d4e`.
 Apply schema before new API/worker code. Downgrade refuses to erase existing tombstones.

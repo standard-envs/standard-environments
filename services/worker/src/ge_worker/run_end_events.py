@@ -251,7 +251,8 @@ class RunEndEvents(Outbox[str]):
         self._failures: dict[str, tuple[int, datetime]] = {}
 
     async def _waiting(self) -> Sequence[tuple[str, datetime | None]]:
-        """One row for each owner, however many wait: a new event, else the first."""
+        """One row for each owner, however many wait: a new event, else the first. A
+        deleted workflow has no owner, and its events stay unsent."""
         async with self._sessions() as session:
             found = await session.execute(
                 sa.select(TraceFolder.owner_id, WorkflowRunEvent.next_attempt_at)
@@ -260,7 +261,7 @@ class RunEndEvents(Outbox[str]):
                     WorkflowRunEvent,
                     WorkflowRunEvent.workflow_id == TraceFolder.folder_id,
                 )
-                .where(_TO_SEND)
+                .where(_TO_SEND, TraceFolder.owner_id.is_not(None))
                 .order_by(
                     TraceFolder.owner_id,
                     WorkflowRunEvent.next_attempt_at.nulls_first(),
@@ -385,8 +386,10 @@ async def wake_due_run_end_events(sessions: async_sessionmaker[AsyncSession]) ->
     async with sessions() as session, session.begin():
         due = await session.scalar(
             sa.select(WorkflowRunEvent.event_id)
+            .join(TraceFolder, TraceFolder.folder_id == WorkflowRunEvent.workflow_id)
             .where(
                 _TO_SEND,
+                TraceFolder.owner_id.is_not(None),
                 sa.or_(
                     WorkflowRunEvent.next_attempt_at.is_(None),
                     WorkflowRunEvent.next_attempt_at <= sa.func.now(),

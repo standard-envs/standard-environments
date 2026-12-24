@@ -1,5 +1,5 @@
-"""Have the refinement service stop, and on its date remove, what it holds for a deleted
-workflow or a closed account (ADR-0096)."""
+"""Stop a deleted workflow or a closed account, and on its date remove what this app
+and the refinement service hold for it (ADR-0096)."""
 
 from __future__ import annotations
 
@@ -12,9 +12,10 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import DataRemoval, IdentityDeletion, User
+from ge_api.db.tables import DataRemoval, IdentityDeletion, TraceFolder, User
 from ge_api.services.data_removals import ACCOUNTS_SINCE, date_removals, wake
 from ge_api.services.identity import tombstoned
+from ge_api.services.traces import close_trace_folder, remove_trace_folder
 from ge_api.services.worker_wakes import DATA_REMOVALS_SUBJECT, DELIVERY_BACKOFF_SECONDS
 from ge_api.settings import ApiSettings
 from ge_worker.run_end_events import Answer, Outbox, RefinementSender, worker_identity
@@ -110,6 +111,9 @@ class DataRemovals(Outbox[UUID]):
             error = _ERRORS.get(answer.status, answer.error)
             if error == "not_stopped":
                 row.stopped_at = None
+            # Review, shown invalid: "the wait needs a ceiling". It is as long as the
+            # calls have been failing, so none is given up, and a ceiling is a cap (Code
+            # rule 12). Once the cause is mended the runbook's SQL sends them at once.
             wait = DELIVERY_BACKOFF_SECONDS * 2**row.attempts
             row.next_attempt_at = now + timedelta(seconds=wait)
             row.attempts += 1
@@ -143,13 +147,16 @@ async def wake_due_data_removals(
 
 
 async def date_closed_accounts(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Date the removal of each closed account that has no date yet, after taking away
-    the date of each one opened again; how many were dated."""
+    """Date the removal of each closed account that has no date yet and close its
+    workflows, after taking away the date of each one opened again; how many dated."""
     dated = sa.exists().where(
         DataRemoval.owner_id == User.user_id, DataRemoval.workflow_id.is_(None)
     )
     closed = sa.select(User.user_id).where(_closed(User.user_id), ~dated)
     async with sessions() as session, session.begin():
+        # Review, shown invalid: "an account opened again keeps its workflows shut".
+        # They are a live account's then, so they must not go, and the operator who
+        # opens it gives them back (`okf/runbooks/workos-identity-lifecycle.md`).
         await session.execute(
             sa.delete(DataRemoval)
             .where(~_stands())
@@ -163,4 +170,42 @@ async def date_closed_accounts(sessions: async_sessionmaker[AsyncSession]) -> in
                 for owner in owners
             ],
         )
+        for folder in await session.scalars(
+            sa.select(TraceFolder)
+            .where(_closed(TraceFolder.owner_id))
+            .order_by(TraceFolder.folder_id)
+            .with_for_update()
+        ):
+            await close_trace_folder(session, folder)
     return len(owners)
+
+
+async def remove_kept_workflows(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Remove the traces of each deleted workflow whose date has come, or its closed
+    account's, each on its own; how many. The service is asked separately."""
+    its_own = DataRemoval.workflow_id == TraceFolder.folder_id
+    its_row = sa.and_(
+        DataRemoval.owner_id == TraceFolder.former_owner_id,
+        sa.or_(its_own, DataRemoval.workflow_id.is_(None)),
+    )
+    late = (
+        sa.select(TraceFolder.folder_id)
+        .join(DataRemoval, its_row)
+        .where(DataRemoval.remove_at <= sa.func.now(), _stands())
+    )
+    async with sessions() as session:
+        folder_ids = list(await session.scalars(late.order_by(TraceFolder.folder_id)))
+    removed = 0
+    for folder_id in folder_ids:
+        # Asked again under its lock: its account may have been opened since.
+        still = late.where(TraceFolder.folder_id == folder_id)
+        try:
+            async with sessions() as session, session.begin():
+                if await session.scalar(still.with_for_update(of=TraceFolder)) is None:
+                    continue
+                await remove_trace_folder(session, folder_id)
+        except Exception:  # noqa: BLE001 -- one workflow never holds up the next
+            logger.exception("the traces of workflow %s were not removed", folder_id)
+            continue
+        removed += 1
+    return removed

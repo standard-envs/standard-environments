@@ -1801,8 +1801,11 @@ account](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)
 (`ge_worker/data_removals.py`). It wakes on `queue:data-removals`, at start and at the next
 row's own time in `data_removals`. A local worker runs it only on a database that `dev:db`
 made, never on production's. The reconcile's `closed_accounts` step dates each account closed
-since the last one, which wakes it, and takes the date of one opened again away. Its
-`data_removals` step sends a lost wake again.
+since the last one and shuts its workflows, which wakes it, and takes the date of one opened
+again away. Its `data_removals` step sends a lost wake again.
+
+The app's own part needs no service: the reconcile's `kept_workflows` step deletes the traces
+of each workflow whose date has come, one workflow in one transaction.
 
 ## Prepared display queue (2026-10-18)
 

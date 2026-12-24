@@ -334,7 +334,7 @@ async def notify_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
     # (`okf/architectures/trace-data.md`).
     readers = sa.union(
         sa.select(TraceFolder.owner_id.label("user_id")).where(
-            TraceFolder.folder_id == folder_id
+            TraceFolder.folder_id == folder_id, TraceFolder.owner_id.is_not(None)
         ),
         sa.select(TraceFolderShare.user_id).where(
             TraceFolderShare.folder_id == folder_id

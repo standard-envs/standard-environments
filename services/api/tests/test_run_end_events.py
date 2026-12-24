@@ -449,6 +449,17 @@ async def test_an_event_deleted_during_its_call_is_let_go(world: World) -> None:
     assert world.ids() == [1, 2]
 
 
+async def test_a_deleted_workflows_event_is_kept_and_not_sent(world: World) -> None:
+    """Sent, it would have the service make rows again for data it is to remove."""
+    event = world.event(1)
+    folder = next(row for row in world.rows if isinstance(row, TraceFolder))
+    folder.owner_id, folder.former_owner_id = None, "ann"
+    assert await wake_due_run_end_events(world.session) == 0  # type: ignore[arg-type]
+    async with _running(world):
+        await world.wake()
+    assert (world.ids(), event.attempts) == ([], 0)
+
+
 async def test_a_service_that_never_answers_is_given_up_and_tried_again(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

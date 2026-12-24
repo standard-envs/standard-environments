@@ -33,14 +33,29 @@ class TraceGroupStatus(StrEnum):
 
 
 class TraceFolder(Base):
-    """An owner's named collection of uploaded trace groups."""
+    """An owner's named collection of uploaded trace groups. A deleted one has no owner,
+    so nobody can open it, and is kept until its removal (ADR-0096)."""
 
     __tablename__ = "trace_folders"
-    __table_args__ = (sa.UniqueConstraint("owner_id", "name"),)
+    __table_args__ = (
+        sa.UniqueConstraint("owner_id", "name"),
+        sa.CheckConstraint(
+            "num_nonnulls(owner_id, former_owner_id) = 1", name="one_owner"
+        ),
+        sa.Index(
+            "ix_trace_folders_former_owner_id",
+            "former_owner_id",
+            postgresql_where=sa.text("former_owner_id IS NOT NULL"),
+        ),
+    )
 
     folder_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
-    owner_id: Mapped[str] = mapped_column(
-        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
+    owner_id: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE")
+    )
+    #: Whose it was, once it is deleted or its owner's account closed.
+    former_owner_id: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()

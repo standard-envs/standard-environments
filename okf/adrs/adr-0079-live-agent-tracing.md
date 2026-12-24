@@ -272,12 +272,13 @@ and trace-to-skill without slowing the single-process API.
    - Per ADR-0048, accepted batch bytes accumulate in `trace_sessions.byte_count`, and
      each end of a session records the bytes since its last end as one zero-cost
      `LocalTransfer.TRACE_PUSH` ingress event (`metered_bytes` holds how far they got).
-   - Deleting a trace folder directly or by deleting its owner’s `users` row cascades
-     its runs and sessions. A folder trigger queues deletion of the private prefix
-     `users/<owner_id>/workflows/<workflow_id>/` in the same transaction. The control
-     worker retries failures through `gateway_call_work` (STA-1207). A WorkOS
-     tombstone requests removal of recorded gateway calls and keeps trace folders and
-     their files.
+   - A deleted workflow keeps its runs and files for 30 days, with nobody able to open them
+     ([ADR-0096](adr-0096-deleted-data-is-removed-on-a-date.md)). Deleting its row then, or
+     its owner’s `users` row, cascades its runs and sessions. A folder trigger queues
+     deletion of the private prefix `users/<owner_id>/workflows/<workflow_id>/` in the same
+     transaction. The control worker retries failures through `gateway_call_work` (STA-1207). A WorkOS
+     tombstone requests removal of recorded gateway calls, and the account's workflows are
+     then treated as deleted.
 7. **Live reading and streaming without polling (routes implemented in STA-1209; pages
    decided for STA-1142 and STA-1143).**
    - Workflow owners and sharees read `GET /workflows/{workflow_id}/runs` (optional

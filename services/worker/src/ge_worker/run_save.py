@@ -296,7 +296,7 @@ async def _stream_session_atif(
 async def _read(
     db: AsyncSession, workflow_id: UUID, run_id: UUID, *, lock: bool = False
 ) -> _Seen | None:
-    """Read the run and its sessions; *lock* matches `delete_trace_folder` order."""
+    """Read the run and its sessions; *lock* matches `remove_trace_folder` order."""
     runs = (
         sa.select(
             TraceFolder.name.label("workflow"),

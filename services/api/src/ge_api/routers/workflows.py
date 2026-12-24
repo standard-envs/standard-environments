@@ -190,7 +190,8 @@ async def list_kept_workflows(
 async def remove_kept_workflow(
     workflow_id: UUID, principal: CurrentUser, session: DbSession
 ) -> None:
-    """It goes as soon as its jobs have ended, at least an hour after they stopped."""
+    """Its traces go within minutes. What the refinement service holds goes once its
+    jobs have ended, at least an hour after they stopped."""
     if not await remove_now(session, principal.user_id, workflow_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found")
     await session.commit()
@@ -590,7 +591,7 @@ async def download_workflow(
         folder = await require_owned_folder(session, principal, workflow_id)
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
-    owner, name = folder.owner_id, folder.name
+    owner, name = principal.user_id, folder.name
     uploads = await read_uploads(session, workflow_id)
     # Authorized: release the pooled connection before opening a long download.
     await session.commit()

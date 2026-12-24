@@ -19,7 +19,13 @@ from selected_reads_support import passes, selected_rows
 from sqlalchemy.dialects import postgresql
 
 from ge_api import deps
-from ge_api.db.tables import DataRemoval, Identity, IdentityDeletion, User
+from ge_api.db.tables import (
+    DataRemoval,
+    Identity,
+    IdentityDeletion,
+    TraceFolder,
+    User,
+)
 from ge_api.routers import workflows
 from ge_api.services.data_removals import ACCOUNTS_SINCE, KEPT_DAYS
 from ge_api.services.worker_wakes import (
@@ -30,11 +36,12 @@ from ge_api.services.worker_wakes import (
 from ge_api.settings import ApiSettings
 from ge_core.config import Settings
 from ge_core.ports.identity import Principal, Role
-from ge_worker import run_end_events
+from ge_worker import data_removals, run_end_events
 from ge_worker.data_removals import (
     DataRemovals,
     build_data_removals,
     date_closed_accounts,
+    remove_kept_workflows,
     wake_due_data_removals,
 )
 from ge_worker.run_end_events import RefinementSender
@@ -103,8 +110,10 @@ class World:
         return list(dict.fromkeys(found)) if once else found
 
     async def scalar(self, statement: Any) -> Any:
-        """Bring the rows an update picks forward to now; the first one's id."""
-        assert isinstance(statement, sa.Update)
+        """The first value a read finds, or bring the rows an update picks forward to
+        now and give the first one's id."""
+        if not isinstance(statement, sa.Update):
+            return next(iter(await self.scalars(statement)), None)
         (sooner,) = statement._values.values()
         assert str(sooner.compile(dialect=postgresql.dialect())) == (
             "least(data_removals.remove_at, now())"
@@ -282,9 +291,34 @@ def _account(who: str, *deleted: datetime | None) -> list[Any]:
     return rows
 
 
-async def test_each_closed_account_is_dated_once(world: World) -> None:
-    """Also one whose person deleted a workflow before that. Who closed theirs before
-    the guide said what goes with it is left alone, also when a second sign-in goes."""
+@pytest.fixture
+def traces(world: World, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[int]]:
+    """The workflows closed and removed, by number; what either writes is tested with
+    the deletion."""
+    done: dict[str, list[int]] = {"closed": [], "removed": []}
+
+    async def close(_session: Any, folder: TraceFolder) -> None:
+        """Take the workflow from its owner."""
+        done["closed"].append(folder.folder_id.int)
+        folder.owner_id, folder.former_owner_id = None, folder.owner_id
+
+    async def remove(_session: Any, folder_id: UUID) -> None:
+        """Delete the workflow's row."""
+        done["removed"].append(folder_id.int)
+        world.rows = [
+            row for row in world.rows if getattr(row, "folder_id", None) != folder_id
+        ]
+
+    monkeypatch.setattr(data_removals, "close_trace_folder", close)
+    monkeypatch.setattr(data_removals, "remove_trace_folder", remove)
+    return done
+
+
+async def test_each_closed_account_is_dated_once(
+    world: World, traces: dict[str, list[int]]
+) -> None:
+    """With the date nobody can open its workflows. An account closed before the guide
+    said so keeps its own open, also when a second sign-in goes."""
     world.now, early = ACCOUNTS_SINCE, ACCOUNTS_SINCE - timedelta(seconds=1)
     world.rows = [
         *_account("ann", None, ACCOUNTS_SINCE),
@@ -295,6 +329,14 @@ async def test_each_closed_account_is_dated_once(world: World) -> None:
     ]
     world.removal()
     world.removal(owner_id="bob", workflow_id=None)
+    world.rows += [
+        TraceFolder(folder_id=WORKFLOW, former_owner_id="ann"),
+        TraceFolder(folder_id=UUID(int=8), owner_id="ann"),
+        TraceFolder(folder_id=UUID(int=9), owner_id="ann"),
+        TraceFolder(folder_id=UUID(int=10), owner_id="cleo"),
+        TraceFolder(folder_id=UUID(int=11), owner_id="dan"),
+        TraceFolder(folder_id=UUID(int=12), owner_id="eve"),
+    ]
 
     assert await date_closed_accounts(world.session) == 1  # type: ignore[arg-type]
     assert await date_closed_accounts(world.session) == 0  # type: ignore[arg-type]
@@ -302,6 +344,56 @@ async def test_each_closed_account_is_dated_once(world: World) -> None:
     dated = [row for row in world.rows if isinstance(row, DataRemoval)]
     assert [row.owner_id for row in dated if row.workflow_id is None] == ["bob", "ann"]
     assert world.wakes == 1
+    assert traces["closed"] == [8, 9]
+
+
+async def test_the_traces_of_deleted_data_go_on_its_date(
+    world: World, traces: dict[str, list[int]]
+) -> None:
+    """The app's own part, which waits for no answer of the service's; an account opened
+    again keeps its workflows, closed again or not, but not one deleted before."""
+    owners = ("ann", "ann", "bob", "bob", "cleo", "cleo", "eve")
+    for number, owner in enumerate(owners, 1):
+        world.rows.append(
+            TraceFolder(folder_id=UUID(int=number), former_owner_id=owner)
+        )
+    world.rows.append(TraceFolder(folder_id=UUID(int=8), owner_id="dan"))
+    for person in (("bob", NOW), ("cleo", None), ("eve", NOW + HOUR)):
+        world.rows += _account(*person)
+    world.removal(workflow_id=UUID(int=1))
+    world.removal(workflow_id=UUID(int=2), remove_at=DATE + timedelta(seconds=1))
+    for who in ("bob", "cleo", "eve"):
+        world.removal(owner_id=who, workflow_id=None)
+    world.removal(owner_id="bob", workflow_id=UUID(int=3))
+    world.removal(owner_id="cleo", workflow_id=UUID(int=6))
+    world.now = DATE
+
+    assert await remove_kept_workflows(world.session) == 4  # type: ignore[arg-type]
+
+    assert traces["removed"] == [1, 3, 4, 6]
+
+
+async def test_a_workflow_that_cannot_be_removed_holds_up_no_other(
+    world: World, traces: dict[str, list[int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is tried again with the next reconcile; the ones after it go now."""
+    world.now, remove = DATE, data_removals.remove_trace_folder
+    for number in (1, 2, 3):
+        workflow = UUID(int=number)
+        world.rows.append(TraceFolder(folder_id=workflow, former_owner_id="ann"))
+        world.removal(workflow_id=workflow)
+
+    async def refuse_first(session: Any, folder_id: UUID) -> None:
+        """Fail for the first workflow only."""
+        if folder_id.int == 1:
+            raise RuntimeError("refused")
+        await remove(session, folder_id)
+
+    monkeypatch.setattr(data_removals, "remove_trace_folder", refuse_first)
+
+    assert await remove_kept_workflows(world.session) == 2  # type: ignore[arg-type]
+
+    assert traces["removed"] == [2, 3]
 
 
 @pytest.mark.parametrize("removed_at", [None, ACCOUNTS_SINCE])

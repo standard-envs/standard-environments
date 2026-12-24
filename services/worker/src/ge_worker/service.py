@@ -9820,6 +9820,12 @@ class JobService:
 
         return await date_closed_accounts(self._sessionmaker)
 
+    async def remove_kept_workflows(self) -> int:
+        """Remove the traces of each deleted workflow whose date has come."""
+        from ge_worker.data_removals import remove_kept_workflows
+
+        return await remove_kept_workflows(self._sessionmaker)
+
     async def reconcile_gateway_call_records(self) -> int:
         """Recover tombstoned owners and expire records when policy and bucket exist."""
         from ge_worker.call_record_config import bucket_name_for_subscription

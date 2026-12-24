@@ -1091,6 +1091,21 @@ async def test_a_workflow_deleted_during_the_write_leaves_no_object(
     assert await _names(store) == []
 
 
+async def test_a_deleted_workflow_takes_no_batch_and_keeps_those_it_has(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """Its rows and objects stay until its removal, for whoever had it."""
+    await _add(database, store, _batch(1, 1))
+    (folder,) = database.rows["trace_folders"]
+    folder.owner_id, folder.former_owner_id = None, OWNER
+
+    with pytest.raises(WorkflowGone):
+        await _add(database, store, _batch(2, 2))
+
+    assert await _names(store) == ["00000001.jsonl"]
+    assert database.work == []
+
+
 async def test_late_batch_queues_cleanup_when_the_bucket_refuses_delete(
     database: Database, store: LocalNamedObjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
