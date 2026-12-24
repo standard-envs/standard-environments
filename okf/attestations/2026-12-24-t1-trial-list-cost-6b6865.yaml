@@ -1,0 +1,84 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:08.183382Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders: no match. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:08.183382Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders: no match. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:08.183382Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders: no match. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:08.183382Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders: no match. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/architectures/live-events.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:08.183382Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders: no match. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/architectures/organizations.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:08.183382Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders: no match. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:08.183382Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders: no match. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:08.183382Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders: no match. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:10.095444Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders and read each matching passage: the rule it states is unchanged. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:10.095444Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders and read each matching passage: the rule it states is unchanged. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:10.095444Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders and read each matching passage: the rule it states is unchanged. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:13:10.095444Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders and read each matching passage: the rule it states is unchanged. The rest of each body was not read."
+  details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
