@@ -1489,6 +1489,7 @@ describe("saved own-key gateway names", () => {
     ]);
     expect(agentOffersAnyByokModel(row, "vendor/m")).toBe(false);
     expect(agentOffersByokModel(row, "vendor/m", "other")).toBe(false);
+    expect(agentOffersByokModel(original, "vendor/m", credentialId)).toBe(true);
     expect(agentOffersByokModel(original, "vendor/m", credentialId, { listedOnly: true })).toBe(false);
     expect(items[200].providerModelId).toBe("vendor/m");
     expect(rosterWithListings([row], listings(items))).toEqual([row]);

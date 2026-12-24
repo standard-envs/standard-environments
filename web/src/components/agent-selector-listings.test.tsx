@@ -493,6 +493,14 @@ describe("AgentSelector with a saved pick its card list cannot judge (STA-872)",
     },
   );
 
+  it("keeps a listed pick's own reason on the card beside the failed read", async () => {
+    const models = [model("vendor/a"), model(PICK, { available: false, reason: "provider_unavailable" })];
+    show({ ...CUT, models }, vi.fn<LoadCredentialModels>().mockRejectedValue(new Error("offline")));
+
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    expect(screen.getByText(catalogUnavailableText("provider_unavailable"))).toBeInTheDocument();
+  });
+
   it("adds no note when the read fails behind a card list that is already whole", async () => {
     const load = vi.fn<LoadCredentialModels>().mockRejectedValue(new Error("offline"));
     show({ choices: ["vendor/a"] }, load);

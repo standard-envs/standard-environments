@@ -1610,6 +1610,8 @@ export function AgentSelector({
           const listingStalled =
             listedCatalog?.reason === "listing" && Boolean(rosterAgent.listingWait?.stalled);
           // A rejected read of the picked key's list leaves a card list that cannot judge: say so (STA-872).
+          // Review (shown invalid): a listed pick's own reason keeps its own line on the card, and the
+          // read did fail, so it is said even when the cut page names the pick.
           const listRead = activeByokRoute?.credentialId ? listingRecords.get(activeByokRoute.credentialId) : undefined;
           const unreadList = listRead && !listRead.listing && !listRead.rosterRecovered && activeByokRoute &&
             (activeByokRoute.catalog.truncated || ownKeyRouteUnread(activeByokRoute))

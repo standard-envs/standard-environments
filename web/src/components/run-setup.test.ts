@@ -1663,6 +1663,17 @@ describe("a plugin card's whole own-key list (STA-872)", () => {
     expect(resolveRunTargets(card, [target])).toEqual([target]);
   });
 
+  it("leaves a pick past a cut list unrefused by a delisted lookup until the whole list lacks it", () => {
+    const platform = { state: "gateway_proven" as const, choices: ["vendor/b"], freshness: "fresh" as const, truncated: true };
+    const cut = { ...row({ choices: choices.slice(0, 1), truncated: true }), gatewayModels: platform };
+    const target = pick("anthropic/not-listed");
+    const delisted = new Set(["langgraph::anthropic/not-listed"]);
+
+    expect(runTargetRefusal([cut], [target], delisted)).toBeNull();
+    const whole = rosterWithListings([cut], new Map([[KEY, GET]]));
+    expect(runTargetRefusal(whole, [target], delisted)).toBe("no longer offered");
+  });
+
   it("refuses a pick the whole list lacks once that list replaces a cut page", () => {
     const [whole] = rosterWithListings([row({ choices: choices.slice(0, 1), truncated: true })], new Map([[KEY, GET]]));
 
