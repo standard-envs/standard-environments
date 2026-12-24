@@ -235,7 +235,9 @@ default (2026-11-02). A stage cut anyway retries: `plugin_run_stage` has no atte
 **The API's early builds** (2026-12-24, STA-1573, [ADR-0060](../adrs/adr-0060-api-startup-gc-freeze.md)).
 Before it takes its port, a new `api` container logs one line for each of two builds:
 `early build step=routes built=<n> seconds=<s>` and `early build step=agents built=<n> seconds=<s>`.
-`early build failed step=<name>` stops nothing: the first request builds that part instead.
+`early build failed step=<name>` stops nothing: the first request builds that part instead. An
+agent class that cannot be imported gives no such line: it keeps its row, with its error, and counts
+in `built`.
 They use up part of the 120 s. The slowest of 389 API starts from 2026-12-11 to 2026-12-24 took
 57 s from container to serving (median 25 s); with the builds about 90 s is expected for such a
 start and 37 s for a normal one, both estimates. Past 120 s the release recreates the container,

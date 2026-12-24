@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import logging
+import runpy
 import socket
 from collections.abc import Callable
 from typing import Any
@@ -110,7 +111,7 @@ def test_a_build_that_fails_is_logged_and_the_port_is_still_taken(
         raise ImportError("no such module")
 
     if broken == "routes":
-        monkeypatch.setattr(serve, "iter_route_contexts", fail)
+        monkeypatch.setattr(fastapi.routing, "iter_route_contexts", fail)
     else:
         monkeypatch.setattr(harbor_roster, "native_agent_definitions", fail)
     with caplog.at_level(logging.INFO):
@@ -121,6 +122,16 @@ def test_a_build_that_fails_is_logged_and_the_port_is_still_taken(
     lines = [r.getMessage().split(" seconds=")[0] for r in caplog.records]
     failed = f"early build failed step={broken}"
     assert failed in lines and len([x for x in lines if "early build" in x]) == 2
+
+
+def test_a_fastapi_without_the_route_walk_still_starts_this_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The module loads without that name: compose answers a failed import of it with
+    plain uvicorn, whose port the next release cannot share."""
+    monkeypatch.delattr(fastapi.routing, "iter_route_contexts")
+    runpy.run_path(serve.__file__, run_name="loaded_again")
+    assert _served(monkeypatch, _routed_app(), lambda: None) == ["bind", "run"]
 
 
 def test_two_copies_listen_on_one_port_at_once() -> None:

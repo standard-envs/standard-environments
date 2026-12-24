@@ -11,7 +11,6 @@ import time
 from collections.abc import Iterator
 
 import uvicorn
-from fastapi.routing import iter_route_contexts
 
 from ge_core.process_logging import info_line
 
@@ -43,6 +42,9 @@ def _stream_shutdown(loaded_app: object) -> asyncio.Event | None:
 def _build_routes(config: uvicorn.Config) -> int:
     """Build the included routers' routes, which FastAPI leaves to the first request
     that walks past them; returns how many there are."""
+    # Imported here, so a release of FastAPI without it fails this build alone.
+    from fastapi.routing import iter_route_contexts
+
     layers = _layers(config.loaded_app)
     routes = next(layer.routes for layer in layers if hasattr(layer, "routes"))
     return sum(1 for _ in iter_route_contexts(routes))

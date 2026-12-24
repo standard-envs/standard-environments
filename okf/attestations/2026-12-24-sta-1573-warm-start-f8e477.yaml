@@ -31,3 +31,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because gcp-control-plane.md changed. Searched both for serve.py, ge_api.serve, early build, startup, gc.freeze, agent class and first request: no match; each only lists gcp-control-plane.md as a source. Neither note was read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:23:07.960564Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the early builds again after its last edit against serve._build_early, _build_routes and _build_agents and harbor_roster._load_native_agent_definitions. The rest of the note was not read."
+  details: "A class that cannot be imported counts in built and gives no failed line."
