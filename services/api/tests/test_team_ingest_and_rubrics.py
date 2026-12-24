@@ -1278,6 +1278,7 @@ class _MockIngestSession:
                 harbor_step_costs=None,
                 harbor_step_count=0,
                 harbor_root_cost=None,
+                known_cost=None,
                 ledger_trial_id=tid if tid in self.costs else None,
             )
             return SimpleNamespace(one_or_none=lambda: prev)
@@ -1703,7 +1704,13 @@ async def test_incomplete_trajectory_coverage_retains_hub_tokens_and_cost(
                         "usd": 0.25,
                         "unpriced": 0,
                         "tokens": {"input": 50, "cache_read": 100, "output": 20},
-                    }
+                    },
+                    "agent1": {
+                        "requests": 3,
+                        "usd": 0.17,
+                        "unpriced": 0,
+                        "tokens": {"input": 50, "cache_read": 100, "output": 30},
+                    },
                 },
             }
         )
@@ -1804,7 +1811,21 @@ async def test_harbor_placeholder_zero_cost_cleared_before_hub_cost_fallback(
                     "usd": 0.53,
                     "unpriced": 0,
                     "tokens": {"input": 200, "cache_read": 300, "output": 40},
-                }
+                },
+                "agents": {
+                    "orchestrator": {
+                        "requests": 6,
+                        "usd": 0.33,
+                        "unpriced": 0,
+                        "tokens": {"input": 120, "cache_read": 180, "output": 25},
+                    },
+                    "agent1": {
+                        "requests": 4,
+                        "usd": 0.2,
+                        "unpriced": 0,
+                        "tokens": {"input": 80, "cache_read": 120, "output": 15},
+                    },
+                },
             }
         )
     )

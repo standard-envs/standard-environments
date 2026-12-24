@@ -12,13 +12,14 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from ge_api.services import results
+from ge_api.services import cli_run_import, results
 from ge_api.services.cli_run_import import _set_one_trial_stats
 from ge_api.services.retained_job_metrics import (
     project_retained_job_metrics,
     summed_cost_source,
 )
 from ge_core.harbor.trajectory_metrics import (
+    RETAINED_METRICS_KEY,
     summarize_trajectories,
     trajectory_metrics,
 )
@@ -245,6 +246,37 @@ async def test_an_imported_job_takes_its_trials_cost_source(
     assert (job.cost_usd, job.cost_measurement_source) == (trial_cost, trial_source)
 
 
+async def test_an_imported_job_takes_its_trials_partial_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A trial only some seats priced has no cost; its summary shows what is known."""
+    patch = AsyncMock()
+    monkeypatch.setattr(cli_run_import, "patch_payload", patch)
+    summary = {"total_trajectories": 3, "known_cost_usd": 0.3}
+    job = SimpleNamespace(cost_usd=9.0, cost_measurement_source=_HARNESS)
+    trial = SimpleNamespace(
+        n_input_tokens=None,
+        n_cache_tokens=None,
+        n_output_tokens=None,
+        cost_usd=None,
+        cost_measurement_source=None,
+        retained_metrics=summary,
+        started_at=None,
+        finished_at=None,
+    )
+    session = SimpleNamespace(get=AsyncMock(side_effect=[job, trial]))
+
+    await _set_one_trial_stats(
+        session,  # type: ignore[arg-type]
+        uuid4(),
+        RunStatus.SUCCEEDED,
+        uuid4(),
+    )
+
+    assert job.cost_usd is None
+    patch.assert_awaited_once_with(session, job, {RETAINED_METRICS_KEY: summary})
+
+
 class _Upserted(Exception):
     """Stops `ingest_job_result` once its job upsert is captured."""
 
@@ -365,3 +397,28 @@ async def test_upsert_keeps_gateway_source_when_candidates_prove_a_copied_cost(
         "cost_usd": 1.5 if source is _GATEWAY else reported,
         "cost_measurement_source": source,
     }
+
+
+@pytest.mark.parametrize("reported", [1.5, 1.5000000000000002, 2.0])
+async def test_upsert_keeps_a_teams_gateway_source_on_an_equal_cost(
+    monkeypatch: pytest.MonkeyPatch, reported: float
+) -> None:
+    """The gateway metered every seat; Harbor's sum may not hold them all, so only a
+    higher one replaces it."""
+    team = {
+        "id": str(uuid4()),
+        "agent_info": {"name": "team-harness"},
+        "agent_result": {"cost_usd": reported},
+    }
+    written = await _upserted(
+        monkeypatch,
+        previous_source=_GATEWAY,
+        reported=reported,
+        candidates=[results._TrialCandidate(team, results._TrialEvidence())],
+    )
+
+    assert written == (
+        {"cost_usd": 2.0, "cost_measurement_source": _HARNESS}
+        if reported == 2.0
+        else {"cost_usd": 1.5, "cost_measurement_source": _GATEWAY}
+    )

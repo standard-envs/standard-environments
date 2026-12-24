@@ -74,6 +74,10 @@ class TeamUsageSummary:
     cost_usd: float | None = None
     unpriced_requests: int | None = None
     requests: int | None = None
+    #: The hub priced every call, and no seat that worked is outside its count.
+    covers_trial: bool = False
+    #: Seats that worked but neither left nor declared a trace.
+    untraced_seats: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +242,19 @@ def _classify(
     return "unknown"
 
 
+def _worked(
+    life: Mapping[str, Any], res: Mapping[str, Any], status: LifecycleStatus
+) -> bool:
+    """Whether a seat may have called a model, by its record alone: a script, a seat
+    never started or assigned, and a failed start did not."""
+    return (
+        _text(life.get("cli"), res.get("cli")) != "script"
+        and status not in ("unassigned", "startup_failed")
+        and life.get("exit", res.get("exit")) not in ("not_started", "not_installed")
+        and life.get("assigned", res.get("assigned")) is not False
+    )
+
+
 def _trajectory_facts(path: TaskPath, root: TaskPath) -> dict[str, Any] | None:
     """Extract bounded identity, step count, metrics, and digest from one seat trace."""
     loaded = _read_json(path, root)
@@ -324,6 +341,7 @@ def parse_team_evidence(
     res_seats = result_team_seats(result_payload)
     planned = {n: s for k, s in (planned_seats or {}).items() if (n := _text(k))}
     members: list[TeamMemberEvidence] = []
+    worked: set[str] = set()
     for seat in sorted({*planned, *life_seats, *usage_map, *res_seats, *traj_facts}):
         plan = planned.get(seat) or PlannedSeatSpec()
         life = life_seats.get(seat, {})
@@ -341,6 +359,8 @@ def parse_team_evidence(
         )
         active = bool(cnt or seat in senders or n_steps or us.requests or t)
         status = _classify(life, res, startup_err, ended, active, has_hub)
+        if (life or res) and _worked(life, res, status):
+            worked.add(seat)
         if isinstance(raw_asgn, bool):
             assigned: bool | None = raw_asgn
         elif status in ("unassigned", "startup_failed"):
@@ -376,6 +396,25 @@ def parse_team_evidence(
             )
         )
     total_usage = _parse_usage(usage_doc.get("total"))
+    # The hub counts a call it refused for want of a seat's token under `(unknown)`.
+    called = {
+        seat
+        for seat, usage in usage_map.items()
+        if usage.requests and SEAT_PATH.fullmatch(f"agent/{seat}/trajectory.json")
+    }
+    declared = {seat for seat, res in res_seats.items() if res.get("trajectory")}
+    untraced = (called | worked) - trajs.keys() - declared
+    if total_usage is None and (called or untraced):
+        total_usage = TeamUsageSummary()
+    if total_usage is not None:
+        total_usage = replace(
+            total_usage,
+            covers_trial=bool(total_usage.requests and called)
+            and total_usage.cost_usd is not None
+            and total_usage.unpriced_requests == 0
+            and worked | trajs.keys() <= called,
+            untraced_seats=len(untraced),
+        )
     has_artifact_evidence = bool(life_seats or usage_map or msg_present or traj_facts)
     return TeamEvidence(
         members=tuple(members),

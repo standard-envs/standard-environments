@@ -1,0 +1,126 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T14:05:33.429169Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Hosted team-harness evidence, rubric revisions, and withheld grades' section in full. Checked its trace-seat, hub-usage and team-cost paragraphs against team_evidence.py, results.py (ingest_trial_result, _backfill_replayed_usage), retained_job_metrics.py, run_group_retries._retained_group_spend and test_team_trial_cost.py. Its grade-status, configuration and lineage paragraphs were read but not checked against code, and the rest of the note was not re-read."
+  details: "A team trial's Harbor sum or partly priced hub total is kept as a known amount, not stored as cost_usd; the run keeps it under _ge_partial_trial_cost so the retry limit still counts it (STA-1077)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T14:05:36.024001Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for read-a-trial, cost and partial. The note body was not re-read."
+  details: "The first paragraph of read-a-trial.json gains four sentences on when a team trial's cost is a total; no block, target, slug or authoring rule changed (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T14:47:36.154591Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Hosted team-harness evidence, rubric revisions, and withheld grades' section in full again. Checked its team-cost paragraphs against _worked and parse_team_evidence in team_evidence.py, ingest_trial_result in results.py, backfill_cost_metrics in cost_metrics_backfill.py and the harness's lifecycle record (team-harness ead3b14, harbor/agent.py). Its other paragraphs were read but not checked against code, and the rest of the note was not re-read."
+  details: "A seat that worked outside the hub and left no trace keeps a team trial's cost partial, the hub's amount counts toward the known cost, and the cost backfill skips such a trial (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T15:02:04.501855Z"
+  kind: reread
+  status: pass
+  method: "Read the team-cost and project_retained_job_metrics paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again. Checked the metered-run sentences against keep_gateway_source in results.py (ingest_job_result) and the at_least, gateway_cost and metered conditions in retained_job_metrics.py (project_retained_job_metrics). The section's other paragraphs and the rest of the note were not re-read this time."
+  details: "A team job's whole gateway cost is kept over an equal Harbor sum, and an equal gateway reading becomes the job's cost (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T16:24:57.456426Z"
+  kind: reread
+  status: pass
+  method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades', rewritten in this change, against settled_cost, _project_team_run and project_retained_job_metrics in retained_job_metrics.py, ingest_trial_result and _backfill_replayed_usage in results.py, backfill_cost_metrics, with_known_trial_cost, parse_team_evidence and _worked in team_evidence.py, and task_history.read_attempt. The section's other paragraphs and the rest of the note were not re-read."
+  details: "One rule, settled_cost, now decides when a team trial's or run's cost is whole: the largest amount any source found, when a source that counted everything reports as much (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T17:33:03.771576Z"
+  kind: reread
+  status: pass
+  method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against ingest_trial_result in results.py (copied_previous_partial, preserve_previous_cost and both settled_cost calls) and _project_team_run in retained_job_metrics.py (the gateway reading and the recorded condition). The section's other paragraphs and the rest of the note were not re-read."
+  details: "A replay no longer takes over a stored harbor_context total of a team trial as whole, keeps the larger amount its own transcripts show, and a run counts a gateway reading as a reported cost; a $0.00 gateway reading is no total (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T18:31:36.670145Z"
+  kind: reread
+  status: pass
+  method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against with_known_trial_cost in trajectory_metrics.py, ingest_trial_result, _beside_row_cost and _backfill_replayed_usage in results.py, _project_team_run in retained_job_metrics.py, and formatRetainedCost in web/src/lib/retained-metrics.ts. The section's other paragraphs and the rest of the note were not re-read."
+  details: "An estimate below a team trial's or run's known amount is dropped, and the usage backfill weighs a team trial's traces, hub amount and row cost by the shared rule, counting a seat that left no trace (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T19:29:52.142356Z"
+  kind: reread
+  status: pass
+  method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against ingest_trial_result in results.py (the silent-seat count when files are withheld, copied_previous_partial, the known amount), and project_retained_job_metrics, _project_team_run and copied_harness_estimate_cost in retained_job_metrics.py. The section's other paragraphs and the rest of the note were not re-read."
+  details: "A run's previous cost gets the checks a fresh one gets: a copy of the seats' estimates and a gateway zero beside a trial with no cost are left out. A replay without the trial's files still counts a silent seat (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T21:11:31.891782Z"
+  kind: reread
+  status: pass
+  method: "Reread the team-cost paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against _beside_row_cost and _backfill_replayed_usage in results.py, and copied_row_cost and project_retained_job_metrics in retained_job_metrics.py. The section's other paragraphs and the rest of the note were not re-read."
+  details: "One check, copied_row_cost, now says whether a stored cost copies the seats' estimates, for a run and for the usage backfill. In that backfill a self-hosted trial keeps its metered cost, and a whole cost of zero counts as a total (STA-1077)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:21:11.006798Z"
+  kind: reread
+  status: pass
+  method: "Reread the retained-spend sentences of the retry ceiling item (from 'A slot's automatic retry is refused' to 'read by an outer join in the same query') against _retained_group_spend, _paid_judge_spend and _judge_above_share in run_group_retries.py. The rest of the note was not re-read."
+  details: "A retry whose cost is marked partial counts the larger of its cost and its estimate, on every harness, so the limit is stricter when the estimate is larger (STA-1077)."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:21:13.627476Z"
+  kind: reread
+  status: pass
+  method: "Reread the three sentences on what the automatic retry's spend ceiling counts for a judge key against _retained_group_spend, _paid_judge_spend and _judge_above_share in run_group_retries.py. The rest of the note was not re-read."
+  details: "A retry whose cost is marked partial counts at least what one with no cost counts (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:21:16.432750Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph on _project_team_run in 'Hosted team-harness evidence, rubric revisions, and withheld grades' against _project_team_run and project_retained_job_metrics in retained_job_metrics.py and _retained_group_spend in run_group_retries.py. The section's other paragraphs and the rest of the note were not re-read."
+  details: "A team run stores the largest amount found, marked partial unless whole, also when Harbor reported none; a gateway total stays whole when a trial was not read; the retry limit counts a marked retry's estimate when that is larger (STA-1077)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:22:50.499867Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for retry spend, spend ceiling, retained spend, a partial cost, _retained_group_spend and retry_spend_ceiling. temporal-orchestration names the spend ceiling once as something a retry checks, and campaigns names the account ceiling; neither says what a retry counts. The bodies were not re-read."
+  details: "run-submission.md now says that a retry whose cost is marked partial counts at least its estimate; no text of these notes changes (STA-1077)."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:22:50.499867Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for retry spend, spend ceiling, retained spend, a partial cost, _retained_group_spend and retry_spend_ceiling. temporal-orchestration names the spend ceiling once as something a retry checks, and campaigns names the account ceiling; neither says what a retry counts. The bodies were not re-read."
+  details: "run-submission.md now says that a retry whose cost is marked partial counts at least its estimate; no text of these notes changes (STA-1077)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:22:50.499867Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for retry spend, spend ceiling, retained spend, a partial cost, _retained_group_spend and retry_spend_ceiling. temporal-orchestration names the spend ceiling once as something a retry checks, and campaigns names the account ceiling; neither says what a retry counts. The bodies were not re-read."
+  details: "run-submission.md now says that a retry whose cost is marked partial counts at least its estimate; no text of these notes changes (STA-1077)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:22:50.499867Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for retry spend, spend ceiling, retained spend, a partial cost, _retained_group_spend and retry_spend_ceiling. temporal-orchestration names the spend ceiling once as something a retry checks, and campaigns names the account ceiling; neither says what a retry counts. The bodies were not re-read."
+  details: "run-submission.md now says that a retry whose cost is marked partial counts at least its estimate; no text of these notes changes (STA-1077)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T22:22:50.499867Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for retry spend, spend ceiling, retained spend, a partial cost, _retained_group_spend and retry_spend_ceiling. temporal-orchestration names the spend ceiling once as something a retry checks, and campaigns names the account ceiling; neither says what a retry counts. The bodies were not re-read."
+  details: "run-submission.md now says that a retry whose cost is marked partial counts at least its estimate; no text of these notes changes (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-cost-unpriced"
+  at: "2026-12-23T23:45:44.067026Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph on _backfill_replayed_usage and the settled_cost sentence of 'Hosted team-harness evidence, rubric revisions, and withheld grades' against _receipt_replay_outcome (from its per-candidate checks to its return) and _backfill_replayed_usage in results.py, and with_known_trial_cost in trajectory_metrics.py. The section's other paragraphs were read but not checked again against the code, and the rest of the note was not re-read."
+  details: "The usage backfill of a replayed receipt is main's again and does not follow settled_cost yet; a team trial whose first read had no files now gets its traces on the replay, with the larger known amount as partial (STA-1077)."

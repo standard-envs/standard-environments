@@ -16,6 +16,13 @@ WRITE_TOTAL_KEYS = (
     "total_cache_creation_input_tokens",
 )
 
+#: The summary of a trial or job none of whose trajectories were read.
+MISSING_INVENTORY: Mapping[str, Any] = {
+    "total_trajectories": 0,
+    "observed_trajectories": 0,
+    "missing_trajectory_inventory": True,
+}
+
 METRIC_FIELDS = (
     ("total_prompt_tokens", "prompt_tokens"),
     ("total_cached_tokens", "cached_tokens"),
@@ -322,6 +329,27 @@ def with_measured_trial_cost(
         estimated_trajectories=0,
         pricing_basis=None,
     )
+    return result
+
+
+def with_known_trial_cost(
+    summary: Mapping[str, Any] | None, cost: int | float
+) -> dict[str, Any]:
+    """`summary` with *cost* known but not whole, so one trajectory at least is short
+    and an estimate below *cost* is none; with no summary, one that says so."""
+    result = dict(MISSING_INVENTORY if summary is None else summary)
+    covered = result.get("cost_usd_covered_trajectories", 0)
+    short = max(result.get("total_trajectories", 0) - 1, 0)
+    result.update(
+        known_cost_usd=cost, cost_usd_covered_trajectories=min(covered, short)
+    )
+    result.pop("recorded_cost_scope", None)
+    estimate = metric_number(result.get("estimated_cost_usd"))
+    if estimate is not None and estimate * (1 + 1e-12) < cost:
+        result.update(
+            estimated_cost_usd=None, estimated_trajectories=0, pricing_basis=None
+        )
+        result.pop("pricing_sources", None)
     return result
 
 

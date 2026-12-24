@@ -23,6 +23,7 @@ from ge_core.harbor.trajectory_metrics import (
     harness_estimate_total,
     metric_number,
     metric_sum,
+    with_known_trial_cost,
     with_recorded_job_cost,
 )
 from ge_core.models.trial import CostMeasurementSource
@@ -129,6 +130,20 @@ def copied_harness_estimate_cost(
     )
 
 
+def copied_row_cost(
+    cost: float | None,
+    source: CostMeasurementSource | None,
+    candidates: Sequence[_TrialCandidate],
+    expected: int,
+) -> bool:
+    """Whether a cost read from *source* copies the harness's estimates: never one the
+    gateway charged, though it may equal them."""
+    return (
+        source is not CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        and copied_harness_estimate_cost(cost, candidates, expected)
+    )
+
+
 def _harbor_cost_evidence(
     record: Mapping[str, Any], retained: Mapping[str, Any] | None
 ) -> tuple[float | None, bool]:
@@ -205,6 +220,21 @@ def _known_trial_cost(
     return None
 
 
+def settled_cost(
+    *readings: tuple[float | None, CostMeasurementSource | None, bool],
+) -> tuple[float | None, CostMeasurementSource | None, bool]:
+    """The largest amount read, and whether it is the whole cost: only when a reading
+    that counted everything is no lower, rounding aside."""
+    known = [
+        (cost, source, whole) for cost, source, whole in readings if cost is not None
+    ]
+    most = max(known, key=lambda reading: reading[0], default=None)
+    for cost, source, whole in known:
+        if whole and most and cost * (1 + 1e-12) >= most[0]:
+            return cost, source, True
+    return (most[0], most[1], False) if most else (None, None, False)
+
+
 def _partial_trial_cost_values(
     rows: Sequence[tuple[Any, float | None, CostMeasurementSource | None]],
     expected_trials: int,
@@ -235,6 +265,76 @@ def _partial_trial_cost_values(
     }
 
 
+async def _project_team_run(
+    session: AsyncSession,
+    job_id: UUID,
+    *,
+    expected_trials: int,
+    every_trial_read: bool,
+    gateway_cost: float | None,
+    reported_cost: float | None,
+    previous: tuple[float | None, CostMeasurementSource | None, bool],
+) -> None:
+    """Store the largest cost found for a team run, marked partial unless a source that
+    counted every seat of every trial found it."""
+    rows = (
+        await session.execute(
+            sa.select(
+                Trial.harbor_payload[RETAINED_METRICS_KEY],
+                Trial.n_input_tokens,
+                Trial.n_cache_tokens,
+                Trial.n_output_tokens,
+                Trial.cost_usd,
+                Trial.cost_measurement_source,
+            ).where(Trial.job_id == job_id)
+        )
+    ).all()
+    every_trial_costed = len(rows) == expected_trials and all(
+        row[4] is not None for row in rows
+    )
+    # An unread trial's stored row may hold a sum of some seats from an older read.
+    every_trial_read = every_trial_read and len(rows) == expected_trials
+    known = [_known_trial_cost(row[0], row[4], row[5]) for row in rows]
+    # Review finding shown invalid: a $0 gateway reading is dropped on purpose, since
+    # the gateway also logs $0 for a call it has no price for. A self-hosted trial
+    # stores its metered $0 itself, and the trials' sum below carries it. A stored $0
+    # stays only beside a cost for every trial.
+    cost, source, whole = settled_cost(
+        (gateway_cost or None, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT, True),
+        previous if previous[0] or every_trial_costed else (None, None, False),
+        (
+            metric_sum([amount for amount, _ in filter(None, known)]),
+            summed_cost_source(source for _, source in filter(None, known)),
+            every_trial_read and every_trial_costed,
+        ),
+        (reported_cost, CostMeasurementSource.HARBOR_CONTEXT, False),
+    )
+    partial = bool(cost and not whole)
+    summary = combine_trial_summaries([row[0] for row in rows], expected_trials)
+    if whole:
+        summary = with_recorded_job_cost(summary, cost)
+    elif cost:
+        summary = with_known_trial_cost(summary, cost)
+    # Review finding shown invalid: an earlier read's partial marker is never left here.
+    # `ingest_job_result`, the only caller, has just written the whole payload anew from
+    # Harbor's result, without any `_ge_*` key.
+    owned = {RETAINED_METRICS_KEY: summary, PARTIAL_TRIAL_COST_KEY: partial or None}
+    values: dict[str, Any] = {
+        "cost_usd": cost if whole or partial else None,
+        "cost_measurement_source": source if whole or partial else None,
+        "harbor_payload": patched(
+            Job.harbor_payload, {key: value for key, value in owned.items() if value}
+        ),
+    }
+    if every_trial_read and all(isinstance(row[0], Mapping) for row in rows):
+        for index, field in enumerate(
+            ("n_input_tokens", "n_cache_tokens", "n_output_tokens"), start=1
+        ):
+            counts = [row[index] for row in rows]
+            values[field] = None if None in counts else metric_sum(counts, count=True)
+    await session.execute(sa.update(Job).where(Job.job_id == job_id).values(**values))
+
+
 async def project_retained_job_metrics(
     session: AsyncSession,
     job_id: UUID,
@@ -255,6 +355,7 @@ async def project_retained_job_metrics(
     gateway_usage: GatewayUsage | None,
     harbor_replay_costs: Mapping[UUID, tuple[float, bool] | None],
     previous_partial_trial_cost: bool = False,
+    team_run: bool = False,
 ) -> None:
     """Reconcile retained Job projections while preserving recorded currency."""
     previous_metered_zero = (
@@ -267,12 +368,44 @@ async def project_retained_job_metrics(
         if gateway_usage is not None
         else None
     )
-    if (
+    every_trial_read = bool(
         n_trials == expected_trials
         and n_trials
         and not n_unreadable
         and not quarantined
-    ):
+    )
+    if team_run:
+        # A regrade's gateway key metered its judge, not the seats.
+        seats_metered = trial_candidates and not any(
+            candidate.evidence.agent_record is not None
+            for candidate in trial_candidates
+        )
+        previous_metered = (
+            previous_source is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+            and not previous_partial_trial_cost
+        )
+        # A sum that copies the seats' token-price estimates is not a recorded cost, nor
+        # is one stored before, unless the gateway charged it.
+        copied, stored_copy = (
+            copied_row_cost(cost, source, trial_candidates, expected_trials)
+            for cost, source in (
+                (reported_cost, CostMeasurementSource.HARBOR_CONTEXT),
+                (previous_cost, previous_source),
+            )
+        )
+        await _project_team_run(
+            session,
+            job_id,
+            expected_trials=expected_trials,
+            every_trial_read=every_trial_read,
+            gateway_cost=gateway_cost if seats_metered else None,
+            reported_cost=None if copied else reported_cost,
+            previous=(None, None, False)
+            if stored_copy
+            else (previous_cost, previous_source, previous_metered),
+        )
+        return
+    if every_trial_read:
         retained_trials = (
             await session.execute(
                 sa.select(

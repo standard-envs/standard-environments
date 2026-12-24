@@ -1710,8 +1710,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   counts the larger of its `judge_cost_usd` and that share (`_paid_judge_spend`), since
   the worker reads the judge key once and that read can return nothing or less than the
   judge spent. A retry with no `cost_usd` counts its estimate, which holds that share,
-  plus any `judge_cost_usd` past it (`_judge_above_share`). This overage requires a
-  judge-only key minted for the job (`job_gateway_routes.judge_token_id`, read by an
+  plus any `judge_cost_usd` past it (`_judge_above_share`). Since STA-1077 a retry whose
+  `cost_usd` is marked `_ge_partial_trial_cost`, a run of any harness whose whole cost is
+  not known, counts the larger of these two sums; before, it counted its partial cost
+  alone, so the limit is now stricter when the estimate is larger. A launch's partial
+  cost still counts as it is, in the retained sum and in the baseline. A judge overage
+  requires a judge-only key minted for the job (`job_gateway_routes.judge_token_id`, read by an
   outer join in the same query). A judge that rides the agent's key has none: a route
   whose judge model is its model, a regrade's route serving only its judge, a route from
   before STA-101, or a route a worker from before STA-101 claimed mid-deploy, which has a

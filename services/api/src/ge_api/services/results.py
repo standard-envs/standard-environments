@@ -51,7 +51,7 @@ import logging
 import math
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -206,6 +206,7 @@ from ge_api.services.retained_job_metrics import (
     copied_harness_estimate_cost,
     harbor_inventory_matches,
     project_retained_job_metrics,
+    settled_cost,
 )
 from ge_api.services.retained_job_metrics import (
     _harbor_cost_evidence as _harbor_cost_evidence,
@@ -218,6 +219,7 @@ from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     estimate_retained_cost,
 )
+from ge_api.services.runs import runs_team
 from ge_api.services.trial_policy import agent_step_count, timeout_grade_evidence
 from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_cli_core.harbor.reward_errors import (
@@ -315,11 +317,13 @@ from ge_core.harbor.team_evidence import (
     parse_team_evidence,
 )
 from ge_core.harbor.trajectory_metrics import (
+    MISSING_INVENTORY,
     RETAINED_METRICS_KEY,
     checked_cache_writes,
     complete_metrics,
     cost_is_estimated,
     harness_estimate_total,
+    with_known_trial_cost,
     with_measured_trial_cost,
     with_recorded_job_cost,
 )
@@ -1079,6 +1083,14 @@ def _is_team_payload(payload: Mapping[str, Any] | None) -> bool:
     return isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS
 
 
+def _any_team_trial(candidates: Sequence[_TrialCandidate]) -> bool:
+    """Whether a readable trial is a team's, whose Harbor sum may miss seats."""
+    return any(
+        isinstance(candidate.result, dict) and _is_team_payload(candidate.result)
+        for candidate in candidates
+    )
+
+
 def _clean_rubric_revision(value: object) -> str | None:
     """Return a stripped non-empty rubric revision string, else None."""
     if not isinstance(value, str):
@@ -1340,7 +1352,14 @@ async def _backfill_replayed_usage(
         if retained is None or not isinstance(candidate.result, dict):
             continue
         trial = await session.get(Trial, _uuid(candidate.result.get("id")))
-        if trial is None or RETAINED_METRICS_KEY in trial.harbor_payload:
+        if trial is None:
+            continue
+        stored = trial.harbor_payload.get(RETAINED_METRICS_KEY) or {}
+        # A team trial first read without its files stored only the amount it knew.
+        unread = stored.get("missing_trajectory_inventory") and _any_team_trial(
+            [candidate]
+        )
+        if RETAINED_METRICS_KEY in trial.harbor_payload and not unread:
             continue
         summary = await estimate_retained_cost(
             session,
@@ -1352,6 +1371,10 @@ async def _backfill_replayed_usage(
             catalog_cache=catalog_cache,
             provider=trial.model_provider,
         )
+        if unread:
+            # Its row holds no total, so the most either read knew stays a known part.
+            known = [atif_number(s or {}, "known_cost_usd") for s in (stored, summary)]
+            summary = with_known_trial_cost(summary, max(k or 0 for k in known))
         owned: dict[str, Any] = {RETAINED_METRICS_KEY: summary}
         # A trial that already has metrics skips this; the effort backfill reads its
         # logs, since it selects on the missing levels alone.
@@ -1674,8 +1697,11 @@ async def ingest_job_result(
         and previous_cost > 0
         and reported_cost is not None
         and math.isclose(previous_cost, reported_cost, rel_tol=1e-12, abs_tol=1e-12)
-        and copied_harness_estimate_cost(
-            reported_cost, trial_candidates, values["n_total_trials"]
+        and (
+            _any_team_trial(trial_candidates)
+            or copied_harness_estimate_cost(
+                reported_cost, trial_candidates, values["n_total_trials"]
+            )
         )
     )
     if keep_gateway_source or (
@@ -1928,6 +1954,8 @@ async def ingest_job_result(
         gateway_usage=gateway_usage,
         harbor_replay_costs=harbor_replay_costs,
         previous_partial_trial_cost=previous_partial_trial_cost,
+        team_run=_any_team_trial(trial_candidates)
+        or runs_team(locked_job.harbor_job_config),
     )
     await session.flush()
     # Store the per-provider calls direct-lane trials counted, beside gateway rows.
@@ -2612,25 +2640,42 @@ async def ingest_trial_result(
     n_input, n_cache, n_output, hub_tokens_adopted = _adopt_hub_tokens(
         n_input, n_cache, n_output, hub_usage
     )
-    hub_cost_adopted = False
-    if hub_usage is not None and cost is None and hub_usage.cost_usd is not None:
-        cost, cost_source = hub_usage.cost_usd, CostMeasurementSource.HARBOR_CONTEXT
-        hub_cost_adopted = True
-    n_input, n_output, cost, cost_source = _merge_gateway_usage(
-        n_input,
-        n_output,
-        cost,
-        cost_source,
-        _per_trial_gateway_usage(
-            _agent_gateway_usage(
-                _gateway_usage, evidence.agent_record, grading_only=grading_only
-            ),
-            _trials_in_job,
+    trial_gateway = _per_trial_gateway_usage(
+        _agent_gateway_usage(
+            _gateway_usage, evidence.agent_record, grading_only=grading_only
         ),
+        _trials_in_job,
     )
-    if _gateway_meters_agent_cost(
+    n_input, n_output, cost, cost_source = _merge_gateway_usage(
+        n_input, n_output, cost, cost_source, trial_gateway
+    )
+    hub = hub_usage or TeamUsageSummary()
+    if harness == TEAM_HARNESS and hub_usage is None:
+        # `result.json` names a seat that left no trace, even with the files withheld.
+        seats = evidence.team_usage
+        if evidence.retained_metrics is None:
+            seats = parse_team_evidence(None, usage_record).usage
+        hub = replace(hub, untraced_seats=seats.untraced_seats if seats else 0)
+    team_known: float | None = None
+    if harness == TEAM_HARNESS:
+        # Harbor adds up only the seats that report it a cost, and the hub skips calls
+        # it has no price for, so a total needs every trace or every call priced.
+        traces = atif_number(evidence.atif_final_metrics or {}, "total_cost_usd")
+        traced = atif_number(evidence.retained_metrics or {}, "known_cost_usd")
+        *_, metered, _ = _merge_gateway_usage(None, None, None, None, trial_gateway)
+        team_known, cost_source, whole = settled_cost(
+            (traces, CostMeasurementSource.ATIF_FINAL_METRICS, not hub.untraced_seats),
+            (hub.cost_usd, CostMeasurementSource.HARBOR_CONTEXT, hub.covers_trial),
+            (metered, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT, True),
+            (cost, None, False),
+            (traced, None, False),
+        )
+        cost, cost_source = (team_known, cost_source) if whole else (None, None)
+    self_hosted = _gateway_meters_agent_cost(
         _canonical_model_provider, evidence.agent_record, grading_only=grading_only
-    ):
+    )
+    if self_hosted:
+        team_known = None
         cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
@@ -3004,6 +3049,9 @@ async def ingest_trial_result(
                     ),
                     else_=None,
                 ).label("harbor_root_cost"),
+                Trial.harbor_payload[RETAINED_METRICS_KEY]["known_cost_usd"].label(
+                    "known_cost"
+                ),
                 CostAttribution.trial_id.label("ledger_trial_id"),
             )
             .outerjoin(CostAttribution, CostAttribution.trial_id == Trial.trial_id)
@@ -3105,16 +3153,10 @@ async def ingest_trial_result(
         retained is not None
         and cost == 0
         and cost_source is CostMeasurementSource.HARBOR_CONTEXT
-        and not hub_cost_adopted
+        and harness != TEAM_HARNESS
         and not retained.get("cost_usd_covered_trajectories")
     ):
         cost, cost_source = None, None
-        if hub_usage is not None and hub_usage.cost_usd is not None:
-            cost, cost_source = (
-                hub_usage.cost_usd,
-                CostMeasurementSource.HARBOR_CONTEXT,
-            )
-            hub_cost_adopted = True
     if context.harbor_replay_costs is not None:
         context.harbor_replay_costs[trial_id] = None
     if previous_trial is not None:
@@ -3162,7 +3204,18 @@ async def ingest_trial_result(
                 previous_trial_cost, previous_harbor, rel_tol=1e-12, abs_tol=1e-12
             )
         )
-        copied_previous_partial = copied_previous_harbor and previous_placeholder
+        # Review finding shown invalid: a replay with only `result.json` cannot tell
+        # a whole stored total from one that missed seats, so it reads partial.
+        copied_previous_partial = (copied_previous_harbor and previous_placeholder) or (
+            harness == TEAM_HARNESS
+            and (
+                previous_trial_source == CostMeasurementSource.HARBOR_CONTEXT
+                or (
+                    previous_trial_source == CostMeasurementSource.ATIF_FINAL_METRICS
+                    and hub.untraced_seats > 0
+                )
+            )
+        )
         if (
             context.harbor_replay_costs is not None
             and copied_previous_harbor
@@ -3176,6 +3229,9 @@ async def ingest_trial_result(
             not copied_previous_partial
             and not copied_previous_estimate
             and previous_trial_cost is not None
+            and settled_cost(
+                (previous_trial_cost, None, True), (team_known, None, False)
+            )[2]
             and (
                 previous_trial_cost > 0
                 or previous_trial_source == CostMeasurementSource.ATIF_FINAL_METRICS
@@ -3195,6 +3251,20 @@ async def ingest_trial_result(
         )
         if preserve_previous_cost:
             cost, cost_source = previous_trial_cost, previous_trial_source
+    if (
+        harness == TEAM_HARNESS
+        and previous_trial is not None
+        and not (self_hosted or copied_previous_estimate)
+    ):
+        # A replay with fewer files still knows what an earlier one read.
+        team_known, cost_source, whole = settled_cost(
+            (cost, cost_source, True),
+            (team_known, None, False),
+            (atif_number({"k": previous_trial.known_cost}, "k"), None, False),
+        )
+        cost, cost_source = (team_known, cost_source) if whole else (None, None)
+    if retained is None and cost is None and team_known:
+        retained = dict(MISSING_INVENTORY)
     if retained is not None:
         harbor_totals = _token_cost_totals(usage_record)
         if retained.get("total_trajectories", 0) > 1 and not hub_tokens_adopted:
@@ -3216,6 +3286,10 @@ async def ingest_trial_result(
             n_input, n_cache, n_output, hub_tokens_adopted = _adopt_hub_tokens(
                 n_input, n_cache, n_output, hub_usage
             )
+        # Review finding shown invalid: every summary here is made by
+        # `summarize_trajectories` or from `MISSING_INVENTORY`, and both set this key.
+        if hub.untraced_seats:
+            retained["total_trajectories"] += hub.untraced_seats
         if cost is not None:
             retained = with_measured_trial_cost(retained, cost)
         for field, value in (
@@ -3228,7 +3302,7 @@ async def ingest_trial_result(
                 retained[f"{field}_covered_trajectories"] = retained[
                     "total_trajectories"
                 ]
-        harbor_payload[RETAINED_METRICS_KEY] = await estimate_retained_cost(
+        retained = await estimate_retained_cost(
             session,
             source_agent_job_id or job_id,
             agent_info.get("name", ""),
@@ -3238,6 +3312,12 @@ async def ingest_trial_result(
             catalog_cache=context.catalog_cache,
             provider=model_info.get("provider"),
         )
+        # Review finding shown invalid: a known $0 is left out on purpose. The hub logs
+        # $0 for a call it refused, so beside unpriced calls it is no cost.
+        if cost is None and team_known:
+            # After the estimate, which adds up the traces alone and can fall below it.
+            retained = with_known_trial_cost(retained, team_known)
+        harbor_payload[RETAINED_METRICS_KEY] = retained
 
     from ge_api.services.visibility import job_evidence_allowed
 

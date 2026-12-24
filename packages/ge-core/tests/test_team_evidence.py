@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from ge_core.harbor.team_evidence import (
     PlannedSeatSpec,
     TeamMemberEvidence,
@@ -669,3 +671,132 @@ def test_parse_team_evidence_sets_has_artifact_evidence_only_for_hub_or_traces(
         "{truncated json", encoding="utf-8"
     )
     assert parse_team_evidence(bad_trace_dir, payload).has_artifact_evidence is False
+
+
+@pytest.mark.parametrize(
+    ("unpriced", "calls", "covers", "untraced"),
+    [
+        (0, {"orchestrator": 2}, True, 0),
+        (0, {}, False, 0),
+        (1, {"orchestrator": 2}, False, 0),
+        (None, {"orchestrator": 2}, False, 0),
+        (0, {"orchestrator": 0, "agent1": 2}, False, 1),
+        (0, {"agent1": 2}, False, 1),
+        (0, {"orchestrator": 2, "(unknown)": 1}, True, 0),
+    ],
+    ids=[
+        "priced",
+        "no-seats",
+        "unpriced",
+        "unsaid",
+        "uncounted-seat",
+        "absent-seat",
+        "refused-call",
+    ],
+)
+def test_a_hub_total_covers_a_trial_only_when_every_call_is_priced(
+    tmp_path: Path,
+    unpriced: int | None,
+    calls: dict[str, int],
+    covers: bool,
+    untraced: int,
+) -> None:
+    """A seat that signs in by itself never passes the hub, so its calls are missing."""
+    total = {"requests": 2, "usd": 0.1, "unpriced": unpriced}
+    agents = {seat: {"requests": n, "usd": 0.1} for seat, n in calls.items()}
+    _write_json(
+        tmp_path / "agent" / "hub" / "usage.json", {"total": total, "agents": agents}
+    )
+    _write_json(
+        tmp_path / "agent" / "orchestrator" / "trajectory.json",
+        _trajectory("orchestrator", cli="claude-code", model="claude-opus-5-5"),
+    )
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert usage.covers_trial is covers
+    assert usage.untraced_seats == untraced
+
+
+def test_a_hub_file_without_a_total_still_names_its_silent_seats(
+    tmp_path: Path,
+) -> None:
+    """A seat that made calls and left no trace is missing, with or without a total."""
+    _write_json(
+        tmp_path / "agent" / "hub" / "usage.json",
+        {"agents": {"agent1": {"requests": 2, "usd": 0.1, "unpriced": 0}}},
+    )
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert (usage.untraced_seats, usage.covers_trial, usage.cost_usd) == (
+        1,
+        False,
+        None,
+    )
+
+
+_LAUNCH = "2026-12-16T12:44:02+00:00"
+
+
+@pytest.mark.parametrize(
+    ("record", "worked"),
+    [
+        ({"cli": "claude", "launch_utc": _LAUNCH, "exit": 0}, True),
+        ({"cli": "claude", "launch_utc": _LAUNCH, "exit": None}, True),
+        ({"cli": "claude", "launch_utc": _LAUNCH, "exit": "failed"}, True),
+        ({"cli": "script", "launch_utc": _LAUNCH, "exit": 0}, False),
+        ({"cli": "claude", "exit": "not_started"}, False),
+        ({"cli": "claude", "exit": "not_installed"}, False),
+        ({"cli": "claude", "launch_utc": _LAUNCH, "startup_error": "no key"}, False),
+        ({"cli": "claude", "launch_utc": _LAUNCH, "assigned": False}, False),
+    ],
+    ids=[
+        "finished",
+        "cut-off",
+        "failed-after-launch",
+        "scripted",
+        "not-started",
+        "not-installed",
+        "startup-error",
+        "never-assigned",
+    ],
+)
+def test_a_seat_that_worked_outside_the_hub_and_left_no_trace_is_missing(
+    tmp_path: Path, record: dict[str, Any], worked: bool
+) -> None:
+    """A CLI login's calls never reach the hub, so its launch record is all there is."""
+    hub = tmp_path / "agent" / "hub"
+    counted = {"requests": 2, "usd": 0.1, "unpriced": 0}
+    _write_json(
+        hub / "usage.json", {"total": counted, "agents": {"orchestrator": counted}}
+    )
+    seats = {
+        "orchestrator": {"cli": "claude", "launch_utc": _LAUNCH, "exit": 0},
+        "agent1": record,
+    }
+    _write_json(hub / "lifecycle.json", {"ended": "all finished", "seats": seats})
+    _write_json(
+        hub / "messages.json",
+        {"messages": [{"from": "orchestrator", "to": ["agent1"], "text": "hi"}]},
+    )
+    _write_json(
+        tmp_path / "agent" / "orchestrator" / "trajectory.json",
+        _trajectory("orchestrator", cli="claude-code", model="claude-opus-5-5"),
+    )
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert (usage.covers_trial, usage.untraced_seats) == (not worked, int(worked))
+
+
+@pytest.mark.parametrize("caller", ["(unknown)", None], ids=["refused", "nobody"])
+def test_a_hub_total_that_names_no_seat_never_covers_a_trial(
+    tmp_path: Path, caller: str | None
+) -> None:
+    """With no other record of a seat, nothing shows that $0 is the whole cost."""
+    counted = {"requests": 3, "usd": 0.0, "unpriced": 0}
+    agents = {caller: counted} if caller else {}
+    _write_json(
+        tmp_path / "agent" / "hub" / "usage.json", {"total": counted, "agents": agents}
+    )
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert usage.covers_trial is False

@@ -128,6 +128,7 @@ from ge_api.services.regrade import (
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
 )
+from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
 from ge_api.services.run_group_settlement import (
     _RETAINED_SYSTEM_FAILURES,
     _ran_for_one_slot,
@@ -2471,8 +2472,8 @@ def _slot_spend_or_zero(source: JobSubmission) -> Decimal:
 async def _retained_group_spend(
     session: AsyncSession, group_id: UUID, *, initial_only: bool = False
 ) -> Decimal:
-    """Retained spend: actuals, plus estimates for retries; `initial_only` is the
-    launch's own attempts, the baseline an automatic (extra) ceiling sits on (194)."""
+    """Retained spend: actuals, but at least its estimate for a retry whose cost is
+    partial or missing; `initial_only`: the launch's own, the ceiling's base (194)."""
     lineage_jobs = (
         sa.select(
             RunGroupAttemptExecution.job_id,
@@ -2498,6 +2499,9 @@ async def _retained_group_spend(
                     # read apart from the agent's.
                     JobGatewayRoute.judge_token_id.is_not(None).label("judge_key"),
                     Job.cost_measurement_source,
+                    Job.harbor_payload[PARTIAL_TRIAL_COST_KEY]
+                    .as_boolean()
+                    .label("partial_trial_cost"),
                 )
                 .select_from(JobSubmission)
                 .join(lineage_jobs, lineage_jobs.c.job_id == JobSubmission.job_id)
@@ -2516,28 +2520,30 @@ async def _retained_group_spend(
     # Review finding shown invalid: a launch job with judge but no agent spend drops out
     # of this sum and its `initial_only` baseline alike, so the extra ceiling still
     # holds; an unmeasured retry counts its estimate plus judge spend past its share.
-    return sum(
-        (
-            Decimal(str(actual))
-            + _paid_judge_spend(judge, share, selector, judge_key, cost_source)
-            if actual is not None
-            else Decimal(str(estimate))
-            + _judge_above_share(judge, share, estimate, selector, judge_key)
-            for (
-                actual,
-                judge,
-                estimate,
-                share,
-                attempt_number,
-                selector,
-                judge_key,
-                cost_source,
-            ) in retained
-            if (not initial_only or attempt_number == 0)
-            and (actual is not None or (estimate is not None and attempt_number > 0))
-        ),
-        start=Decimal(0),
-    )
+    spent = Decimal(0)
+    for (
+        actual,
+        judge,
+        estimate,
+        share,
+        attempt_number,
+        selector,
+        judge_key,
+        cost_source,
+        partial,
+    ) in retained:
+        if initial_only and attempt_number > 0:
+            continue
+        counted = Decimal(0)
+        if actual is not None:
+            counted = Decimal(str(actual)) + _paid_judge_spend(
+                judge, share, selector, judge_key, cost_source
+            )
+        if (actual is None or partial) and estimate is not None and attempt_number > 0:
+            held = _judge_above_share(judge, share, estimate, selector, judge_key)
+            counted = max(counted, Decimal(str(estimate)) + held)
+        spent += counted
+    return spent
 
 
 def _paid_judge_spend(

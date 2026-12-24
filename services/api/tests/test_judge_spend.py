@@ -1162,10 +1162,11 @@ def _lineage(
     ],
     judge_key: bool = True,
     cost_source: CostMeasurementSource | None = None,
+    partial: bool | None = None,
 ) -> Any:
     """A lineage read of (cost, judge cost, estimate, share, attempt, selector) rows,
-    each route keyed to a judge or not and each cost from one source."""
-    keyed = tuple((*row, judge_key, cost_source) for row in rows)
+    each route keyed to a judge or not, each cost from one source and *partial*."""
+    keyed = tuple((*row, judge_key, cost_source, partial) for row in rows)
     return SimpleNamespace(
         execute=AsyncMock(return_value=SimpleNamespace(tuples=lambda: keyed))
     )
@@ -1372,6 +1373,58 @@ async def test_the_ceiling_reads_the_jobs_cost_source() -> None:
         if column.name == "cost_measurement_source"
     ]
     assert source.table.name == "jobs"
+
+
+@pytest.mark.parametrize(
+    ("cost", "estimate", "attempt", "partial", "expected"),
+    [
+        (0.3, Decimal("1"), 1, True, "1"),
+        (1.4, Decimal("1"), 1, True, "1.4"),
+        (0.3, None, 1, True, "0.3"),
+        (0.3, Decimal("1"), 0, True, "0.3"),
+        (0.3, Decimal("1"), 1, None, "0.3"),
+    ],
+    ids=["below-estimate", "above-estimate", "no-estimate", "launch", "whole"],
+)
+async def test_a_partial_cost_counts_at_least_the_retrys_estimate(
+    cost: float,
+    estimate: Decimal | None,
+    attempt: int,
+    partial: bool | None,
+    expected: str,
+) -> None:
+    """Calls with no price must not free budget for one more retry; a whole cost and a
+    launch's part, which is on both sides of the ceiling, count as they are."""
+    rows = ((cost, None, estimate, None, attempt, None),)
+
+    spent = await _retained_group_spend(_lineage(*rows, partial=partial), uuid4())
+    assert spent == Decimal(expected)
+    baseline = await _retained_group_spend(
+        _lineage(*rows, partial=partial), uuid4(), initial_only=True
+    )
+    assert baseline == (spent if attempt == 0 else 0)
+
+
+@pytest.mark.parametrize(("cost", "expected"), [(0.3, "1.3"), (1.2, "1.9")])
+async def test_a_partial_cost_and_its_estimate_each_count_their_judge(
+    cost: float, expected: str
+) -> None:
+    """The estimate holds the judge's 0.4 share, so only the 0.3 it read past that share
+    is added there, and all 0.7 to the cost; the larger sum counts, never both."""
+    rows = ((cost, 0.7, Decimal("1"), 0.4, 1, _PAID_JUDGE),)
+    session = _lineage(*rows, partial=True)
+    assert await _retained_group_spend(session, uuid4()) == Decimal(expected)
+
+
+async def test_the_ceiling_reads_the_partial_mark_the_projection_writes() -> None:
+    """The mark is the one a run page reads, from the job's own stored row."""
+    session = _lineage((1.0, None, Decimal("2"), None, 0, _PAID_JUDGE))
+
+    await _retained_group_spend(session, uuid4())
+
+    compiled = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "AS partial_trial_cost" in str(compiled)
+    assert retained_job_metrics.PARTIAL_TRIAL_COST_KEY in compiled.params.values()
 
 
 async def test_the_share_floor_needs_a_minted_judge_key() -> None:
