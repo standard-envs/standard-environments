@@ -36,7 +36,9 @@ ordinary task. Read its jobs separately. Store evidence in shared CAS
 and project private external submissions through Harbor ingestion. Scope
 source IDs to the owner and family. Preserve the execution and grader digests
 independently of the commit that supplied the files. Attach a regrade to
-the source execution and omit copied agent usage from its grade.
+the source execution and omit copied agent usage from its grade. Where Harbor marked an attempt's
+recorded rewards invalid, the import hands them to ingest, which withholds them and writes no reward
+row (2026-12-24, STA-1572).
 
 A team run's import also reads the trial's `agent/hub` lifecycle, usage and message files and its
 seat trajectories, with hosted ingest's parser and read bound, for its seat rows and hub usage

@@ -314,11 +314,13 @@ async def read_attempt(
         )
         if key in result
     }
+    # Ingest withholds a reward Harbor marked invalid, so it must see that reward.
+    handed = values if result.get("reward_valid") is False else rewards
     payload.update(
         trial_name=name,
         _lock_task_digest=executed,
         agent_result=None if parent else agent_result,
-        verifier_result={"rewards": rewards} if rewards else None,
+        verifier_result={"rewards": handed} if handed else None,
     )
     if parent and isinstance(payload.get("step_results"), list):
         for step in payload["step_results"]:

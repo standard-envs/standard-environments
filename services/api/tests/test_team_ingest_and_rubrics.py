@@ -2503,6 +2503,41 @@ async def test_withheld_grade_vs_genuine_zero_vs_incomplete_and_errored(
     assert session.trials[tid_err]["grade_status"] == "errored"
 
 
+async def test_a_team_run_out_of_time_with_no_reward_scores_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """STA-1572: the `reward_valid: false` Harbor writes there withholds nothing."""
+    session = _MockIngestSession()
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+    tid = uuid4()
+    phase = {"started_at": "2026-12-22T04:56:00Z", "finished_at": FINISHED.isoformat()}
+    payload = _team_payload(trial_id=tid) | {
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "agent_execution": phase,
+        "verifier": phase,
+        "verifier_result": {"rewards": {}},
+        "reward_valid": False,
+    }
+
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        payload,
+        job_id=uuid4(),
+        _evidence=results._TrialEvidence(),
+        **_direct_ingest_kwargs(),
+    )
+
+    assert session.trials[tid]["grade_status"] == "complete"
+    assert [(r["dimension"], r["value"]) for r in session.rewards[tid]] == [
+        ("reward", 0.0)
+    ]
+
+
 async def test_team_member_scrubbing_and_collision_rejection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

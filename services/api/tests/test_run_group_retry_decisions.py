@@ -426,6 +426,8 @@ def test_a_retry_request_digest_refuses_a_negative_or_non_finite_ceiling(
         ({"exception_type": "TaskImageBuildError"}, True),
         ({"exception_type": None}, True),
         ({"grade_status": "complete"}, True),
+        ({"grade_status": "errored"}, False),
+        ({"grade_status": None}, True),
         ({"setup_started": False}, True),
         ({"setup_started": None}, True),
         ({"has_work": True}, True),
@@ -443,6 +445,29 @@ def test_retry_requires_one_empty_image_setup_record(change, blocked):
         source.job_id, 1, 1, "TaskImageBuildSetupError", "withheld", True, False
     )
     assert evidence._replace(**change).blocks_retry(source) is blocked
+
+
+@pytest.mark.parametrize(
+    ("reason", "stage", "exception_type", "has_work"),
+    [
+        ("verifier_not_scored", "grader", None, True),
+        ("agent_environment_error", "agent", "NonZeroAgentExitCodeError", True),
+        ("rate_limit", "agent", "ApiRateLimitError", False),
+        ("task_image_build_setup_failed", "agent", None, True),
+    ],
+    ids=["judge-refused", "agent-exit", "rate-limit", "graded-under-setup-reason"],
+)
+def test_an_errored_trial_that_is_no_empty_setup_error_is_not_retried(
+    reason, stage, exception_type, has_work
+):
+    """An `errored` grade alone never allows the image setup retry."""
+    source = failed_batch_run(
+        failure_reason=reason, failure_stage=stage, failure_retryable=True
+    )
+    evidence = _RetainedTrial(
+        source.job_id, 1, 1, exception_type, "errored", True, has_work
+    )
+    assert evidence.blocks_retry(source)
 
 
 @pytest.mark.parametrize(

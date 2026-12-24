@@ -3138,10 +3138,15 @@ In `results.py`, `_read_lock_metadata` reads lock-first `task.digest`, `grader_t
 explicit `rubric_revision` from `lock.json`; `_resolve_rubric_metadata` prefers lock metadata over
 `verifier_result` metadata (used when `_sidecars_allowed` holds) and leaves `rubric_revision` `null`
 without an explicit revision. `_grade_status_and_authority` shares `_ingest_rewards`'s authority
-contract (`absent`, `reward_valid is False` on trial/verifier/step, explicit reward map,
+contract (`absent`, a withheld grade, explicit reward map,
 `reward_errors`, `attempt_failure`, or fatal egress): non-authoritative replays exclude
 `grade_status`, `grader_task_digest`, and `rubric_revision` from `Trial` `on_conflict_do_update` so
-stored grade and rubric columns stay intact. Withheld grades (`reward_valid is False`) set
+stored grade and rubric columns stay intact. On every lane a grade is withheld (`_reward_withheld`)
+where the trial or a step holds rewards and `reward_valid` is `False` on that record or its
+`verifier_result`. Harbor computes the trial's flag as `False` whenever the trial has no rewards, so
+there it says nothing and the other rules here decide (STA-1572). No writer is known for the flag on a
+step or on a verifier result. History import hands ingest the rewards Harbor marked invalid, so that
+ingest can withhold them. Withheld grades set
 `Trial.grade_status = "withheld"`, clear scored `TrialReward` and `TrialCriterionResult` rows, keep
 `reward_errors`, and suppress `error_zero`/`scored_error`, while genuine `reward = 0.0` persists as
 `grade_status = "complete"`. For `team-harness` trials, `TeamEvidence.has_artifact_evidence`

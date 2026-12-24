@@ -1165,10 +1165,11 @@ since in production they were mostly quotas that reset hours later.
     Docker run classifies no agent record. A multi-step Docker run can match this rule
     through `classify_step_failures`. Quota, credit and sign-in failures stay manual.
   - The `empty_setup_exception` rule covers an agent-stage `task_image_build_setup_failed`
-    with exactly one withheld `TaskImageBuildSetupError`. Environment setup must have
-    started. Any agent setup, execution, result, step record, verifier work, reward,
-    gateway request, token usage or model cost prevents this exception. It excludes
-    grading replacements. Dockerfile failures retain their separate classification.
+    with exactly one `TaskImageBuildSetupError` trial whose grade status is unscored
+    (`grade_status_unscored`). Environment setup must have started. Any agent setup, execution,
+    result, step record, verifier work, reward, gateway request, token usage or model cost
+    prevents this exception. It excludes grading replacements. Dockerfile failures retain their
+    separate classification.
     This changes new retry decisions only. Previously refused attempts stay settled.
 
 - **A decision a lock skipped is reported, never dropped.** A batch over every due source takes
