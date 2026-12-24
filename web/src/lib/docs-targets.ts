@@ -71,8 +71,8 @@ const TARGETS = [
   { key: "settings-plugins", label: "Settings: Plugins", href: "/settings?section=plugins", hostPaths: ["/settings"], slug: "settings-plugins" },
   { key: "settings-dataset-imports", label: "Settings: Dataset imports", href: "/settings?section=dataset-imports", hostPaths: ["/settings"], slug: "settings-admin", audience: "admin" },
   { key: "settings-failed-runs", label: "Settings: Failed runs", href: "/settings?section=failed-runs", hostPaths: ["/settings"], slug: "settings-admin", audience: "admin" },
-  { key: "settings-people", label: "Settings: People", href: "/settings?section=people", hostPaths: ["/settings"], slug: "settings-admin", audience: "owner" },
-  { key: "settings-compute-usage", label: "Settings: Compute usage", href: "/settings?section=compute-usage", hostPaths: ["/settings"], slug: "settings-admin", audience: "owner" },
+  { key: "settings-people", label: "Settings: People", href: "/settings?section=people", hostPaths: ["/settings"], slug: "settings-people-usage", audience: "owner" },
+  { key: "settings-compute-usage", label: "Settings: Compute usage", href: "/settings?section=compute-usage", hostPaths: ["/settings"], slug: "settings-people-usage", audience: "owner" },
   { key: "settings-activity", label: "Settings: Activity", href: "/settings?section=activity", hostPaths: ["/settings"], slug: "settings-admin", audience: "owner" },
   { key: "task-qa", label: "Task QA conversation", href: "/benchmarks", hostExactPaths: ["/benchmarks"], hostPaths: ["/benchmarks/custom"], view: "qa", slug: "benchmarks", audience: "admin", contextNotice: "Choose a custom benchmark and open its Task QA conversation to see this control." },
   // Review finding shown invalid: the library list hosts these rows on purpose; a reveal there waits with

@@ -24,7 +24,6 @@
   "docs_seed/settings-api-keys.json",
   "docs_seed/settings-repositories.json",
   "docs_seed/settings-organizations.json",
-  "docs_seed/settings-billing-organizations.json",
   "docs_seed/settings-plugins.json",
   "docs_seed/settings-admin.json",
   "docs_seed/cli.json"
