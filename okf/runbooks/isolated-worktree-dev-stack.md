@@ -11,6 +11,9 @@ tags:
   - dev-identity
   - litellm-gateway
   - worker-lanes
+covers:
+  - "mise.toml"
+  - "services/api/src/ge_api/settings.py"
 timestamp: "2026-10-07T17:08:00Z"
 verified:
   by: "claude/dev-identity-per-port"
@@ -75,14 +78,15 @@ credentials outside the temporary data directory. Keep the test's temporary
 
 Dev-header authentication requires an explicit `GE_ENVIRONMENT_NAME=local`.
 Keep it in the copied `.env` block or supply it to direct launch commands. This
-repository's web serves only that identity and answers 503 under `oidc` (STA-1061 slice
-1.13); the rest of this section is for a build that signs people in. With
+repository serves only that identity: under `oidc` its web answers 503 (STA-1061 slice
+1.13) and its API and worker refuse to start (slice 1.17). The rest of this section is
+for a build that signs people in. With
 `GE_IDENTITY__BACKEND=oidc`, `next.config.ts` embeds the auth mode at build time
 and browser clients use the authenticated `/api/ge` bridge. Rebuild after changing
 the mode; a browser dev-identity switch cannot select a WorkOS account. Follow the
 [WorkOS foundation runbook](workos-auth-foundation.md) with explicit web/API origins;
 the staging application has callbacks registered for web ports 3000 and 3028 only
-([local setup](local-workos-setup.md)). Its route, return-path and proxy checks run in Vitest
+([Contributing](../../CONTRIBUTING.md#4-configure-local-workos-sign-in)). Its route, return-path and proxy checks run in Vitest
 (Playwright was retired on 2026-09-10); a real
 WorkOS login and production run authorization remain separate release gates.
 

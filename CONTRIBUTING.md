@@ -68,8 +68,8 @@ Pick one of the three blocks in [.env.local.example](.env.local.example):
   stays on Cloud SQL ([ADR-0011](okf/adrs/adr-0011-main-vm-hosting.md)).
 - **Developer mode** (invited contributors): your own WorkOS sign-in against the
   shared Cloud SQL database, GCS bucket and KMS vault, through a developer identity
-  the owner provisions. It needs a build that signs people in: the web app in this
-  repository has no sign-in pages and answers 503 in this mode. With this repository
+  the owner provisions. It needs a build that signs people in: in this mode the API in
+  this repository refuses to start and its web app answers 503. With this repository
   alone, use Isolated mode. The rest of this section sets Developer mode up.
 - **Shared mode** (the owner): the Cloud SQL instance, the GCS bucket and the KMS
   vault under a deployment name of your own, opened in-process
@@ -95,13 +95,12 @@ chmod 600 .env
 ```
 
 Python services load the root `.env`; exported shell variables override it.
-Use the documented uppercase variable names; the helper refuses differently
-cased API and auth settings that can override the values it checks.
-Next.js runs from `web/` and loads `web/.env.local` separately. The setup helper
-refuses other development env files (`web/.env.development.local`,
-`web/.env.development` and `web/.env`); review and consolidate their values into
-`web/.env.local` before setup. Do not copy the entire Beast environment: it
-includes operator secrets and host-specific paths.
+Use the documented uppercase variable names: Python settings ignore case, so a
+differently cased name can override one of them.
+Next.js runs from `web/` and loads `web/.env.local` separately. It also loads
+`web/.env.development.local`, which overrides that file, and `web/.env.development`
+and `web/.env`, which add to it; keep every value in `web/.env.local`. Do not copy the
+entire Beast environment: it includes operator secrets and host-specific paths.
 
 | Variables | Value and source |
 | --- | --- |
@@ -120,8 +119,8 @@ freezing, BYOK routing, GCP reserve-first placement, image liveness checks and
 worker launch capacity. They follow `deployment_switches.py`; they do not supply
 GCP Batch credentials or enable an unconfigured lane.
 
-Use a literal `GE_API_DATABASE_URL`; the helper refuses dotenv interpolation
-such as `${DATABASE_USER}` because an unset reference can empty the URL.
+Use a literal `GE_API_DATABASE_URL`: with dotenv interpolation such as
+`${DATABASE_USER}`, an unset reference can empty the URL.
 
 The application opens Cloud SQL in-process. An application database proxy,
 socket URL, Terraform apply and migrator credentials are not onboarding steps.
@@ -200,8 +199,8 @@ salt when writing to the shared database.
 
 ## 4. Configure local WorkOS sign-in
 
-Skip this section in Isolated mode. It needs a build that signs people in, because the
-web app in this repository has no sign-in pages.
+Skip this section in Isolated mode. It needs a build that signs people in, because this
+repository has no sign-in pages and checks no sign-in token.
 
 Use the same WorkOS staging client as the hosted app, so signing in as yourself
 resolves to the same GE account in the shared database. WorkOS staging permits
@@ -224,27 +223,12 @@ you do not need the shared WorkOS administration API key. Hosted invitation and
 identity administration stay with the owner. Never import that server key from
 the owner's or Beast's environment.
 
-After filling the root backend configuration, use the local setup helper:
+Set the backend issuer to the client-specific value in the table above. The API base
+URL `https://api.workos.com/` is not that issuer; a mismatch causes successful
+callbacks to fail GE account verification.
 
-```bash
-mise run dev:workos -- --client-id <owner-supplied-staging-client-id>
-mise run dev:workos -- --check
-```
-
-The helper generates a cookie password, leaves `WORKOS_API_KEY` empty and sets
-auth fields in both files with mode 0600. It preserves unrelated infrastructure
-settings and refuses symlinks, mismatched client IDs or an administrative key
-present in the public setup's files or shell. Remove that key privately before
-converting an existing owner checkout. Run the helper in the intended developer
-checkout: it switches that checkout from dev-header identity to WorkOS. Its check
-is static; verify sign-in in the browser. See the
-[local WorkOS setup runbook](okf/runbooks/local-workos-setup.md).
-
-The helper sets the backend issuer to the client-specific value used by the
-hosted app. The API base URL `https://api.workos.com/` is not that issuer; a
-mismatch causes successful callbacks to fail GE account verification.
-
-The resulting `web/.env.local` settings are:
+After filling the root backend configuration, write `web/.env.local` and restrict it
+with `chmod 600 web/.env.local`:
 
 ```dotenv
 GE_ENVIRONMENT_NAME=local
@@ -258,15 +242,16 @@ WORKOS_COOKIE_MAX_AGE=28800
 NEXT_PUBLIC_WORKOS_REDIRECT_URI=http://localhost:3000/auth/callback
 ```
 
-Use the generated cookie password. Existing passwords must use the helper's
-documented ASCII/base64 alphabet so Python and Next.js read the same literal
-value; dollar signs, quotes, backslashes and control characters are refused.
-The helper defaults cookie lifetime to eight hours and preserves valid shorter
-overrides. WorkOS session policy is managed separately by the owner. Restart the
+Make the cookie password with `openssl rand -hex 32`. Next.js expands `$` references in
+env files, so a password with dollar signs, quotes or backslashes can reach it changed.
+`WORKOS_COOKIE_MAX_AGE=28800` is eight hours; AuthKit keeps the cookie 400 days when it
+is unset. WorkOS session policy is managed separately by the owner. Restart the
 web dev server after changing auth settings. Rebuild a production web build when
 the auth mode changes.
 Use `localhost` consistently for the browser, callback and sign-out URLs.
-The owner's existing dev-header setup is not the new-developer login workflow.
+These settings switch the checkout from dev-header identity to WorkOS; to go back, set
+`GE_IDENTITY__BACKEND=dev_header` in both files. The owner's existing dev-header setup
+is not the new-developer login workflow.
 
 ## 5. Start and verify the stack
 

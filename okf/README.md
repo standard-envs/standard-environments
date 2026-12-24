@@ -178,7 +178,6 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Cloud SQL Migrations on Release](runbooks/approved-database-migrations.md)
 - [Runbook: Controlled Taxonomy Rollout](runbooks/controlled-taxonomy-rollout.md)
 - [Runbook: Dataset Image Readiness and Pre-Publish](runbooks/dataset-image-readiness.md)
-- [Runbook: Local WorkOS Setup](runbooks/local-workos-setup.md)
 - [Runbook: WorkOS Identity Lifecycle Preparation](runbooks/workos-identity-lifecycle.md)
 - [Hosted Temporal Server](runbooks/temporal-server.md)
 - [Temporal host outage, 2026-10-07](runbooks/temporal-host-outage-2026-10-07.md)

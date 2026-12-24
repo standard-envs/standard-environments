@@ -349,18 +349,14 @@ def test_cloud_backends_fail_loudly(tmp_path: Path) -> None:
             build(settings)
 
 
-def test_oidc_requires_a_durable_repository(tmp_path: Path) -> None:
+@pytest.mark.parametrize("keys", [False, True])
+def test_oidc_refuses_a_build_without_a_sign_in_provider(
+    tmp_path: Path, keys: bool
+) -> None:
+    """Nothing here checks a session token, so a key check alone cannot start it."""
     settings = Settings(data_dir=tmp_path, identity={"backend": "oidc"})
-    with pytest.raises(ValueError, match="durable principal repository"):
-        build_identity_provider(settings)
-
-
-class _FakeRepository:
-    async def resolve(self, provider, subject, *, email=None):
-        return None
-
-    async def principal_for(self, user_id):
-        return None
+    with pytest.raises(ValueError, match="a build that signs people in"):
+        build_identity_provider(settings, _FakeApiKeys() if keys else None)
 
 
 class _FakeApiKeys:
@@ -371,23 +367,16 @@ class _FakeApiKeys:
 def test_oidc_wraps_with_api_key_auth_when_a_key_authenticator_is_supplied(
     tmp_path: Path,
 ) -> None:
-    """402: durable keys layer onto OIDC without a second provider class."""
+    """402: durable keys layer onto the supplied provider without a second class."""
     from ge_core.adapters.api_key_identity import ApiKeyIdentity
-    from ge_core.adapters.oidc_identity import OidcIdentity
 
-    settings = Settings(
-        data_dir=tmp_path,
-        identity={
-            "backend": "oidc",
-            "oidc_issuer": "https://example.workos.com",
-            "workos_client_id": "client_123",
-        },
-    )
-    bare = build_identity_provider(settings, _FakeRepository())
-    assert isinstance(bare, OidcIdentity)
+    settings = Settings(data_dir=tmp_path, identity={"backend": "oidc"})
+    supplied = DevHeaderIdentity(settings.identity)
+    assert build_identity_provider(settings, oidc_provider=supplied) is supplied
 
-    wrapped = build_identity_provider(settings, _FakeRepository(), _FakeApiKeys())
+    wrapped = build_identity_provider(settings, _FakeApiKeys(), oidc_provider=supplied)
     assert isinstance(wrapped, ApiKeyIdentity)
+    assert wrapped._delegate is supplied
 
 
 def test_dev_header_ignores_a_key_authenticator(tmp_path: Path) -> None:

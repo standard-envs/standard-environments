@@ -52,7 +52,6 @@ async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
     monkeypatch.setattr(
         main_module, "get_sessionmaker", Mock(return_value=sessionmaker)
     )
-    monkeypatch.setattr(main_module, "DatabasePrincipalRepository", Mock())
     monkeypatch.setattr(main_module, "ApiKeyRepository", Mock())
     monkeypatch.setattr(main_module, "PostgresHandleStore", Mock())
     monkeypatch.setattr(main_module, "build_services", Mock(return_value=services))

@@ -164,7 +164,6 @@ from ge_api.services.harness_releases import (
     HarnessCatalogUnavailable,
     cancel_inflight_harness_syncs,
 )
-from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.launch_admission import LaunchAdmission, admission_scope
 from ge_api.services.live_changes import (
     LIVE_CHANNEL,
@@ -267,17 +266,15 @@ async def _ports_lifespan(
     app.state.sessionmaker = get_sessionmaker(api_settings)
     oidc_factory: OidcFactory | None = getattr(app.state, "oidc_factory", None)
     provider = None
-    principal_repository = None
-    if core_settings.identity.backend is IdentityBackend.OIDC:
-        if oidc_factory is not None:
-            provider = await resources.enter_async_context(
-                oidc_factory(core_settings, api_settings, app.state.sessionmaker)
-            )
-        else:
-            principal_repository = DatabasePrincipalRepository(app.state.sessionmaker)
+    if (
+        oidc_factory is not None
+        and core_settings.identity.backend is IdentityBackend.OIDC
+    ):
+        provider = await resources.enter_async_context(
+            oidc_factory(core_settings, api_settings, app.state.sessionmaker)
+        )
     app.state.services = build_services(
         core_settings,
-        principal_repository=principal_repository,
         oidc_provider=provider,
         api_key_authenticator=ApiKeyRepository(
             app.state.sessionmaker,

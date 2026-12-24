@@ -17,7 +17,6 @@ sources:
   - "services/api/src/ge_api/schemas.py"
   - "web/src/app/(app)/settings/api-keys.tsx"
   - "web/src/lib/api-transport.ts"
-  - "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - "packages/ge-core/src/ge_core/adapters/factory.py"
   - "infra/main-vm/compose.yaml"
 verified:
@@ -73,8 +72,9 @@ operator could issue one, with `ge-ingest users api-key issue` on the host. User
 make, see and revoke their own keys, and a key can do much of what its owner can, so a key
 made too freely is the easiest way into an account. Three facts bound the design:
 
-- WorkOS access tokens carry `sub`, `sid`, `iat` and `exp` only (`oidc_identity.py` requires
-  exactly those). `iat` is when the token was last refreshed, not when the user signed in, so
+- WorkOS access tokens carry `sub`, `sid`, `iat` and `exp` only (the token check, which
+  STA-1061 slice 1.17 left to a build that signs people in, requires exactly those).
+  `iat` is when the token was last refreshed, not when the user signed in, so
   the API cannot tell a fresh sign-in from a long-lived or replayed session.
 - The `dev_header` identity backend (local development) keeps its own guessable
   `<prefix><user>` keys and never reads the `api_keys` table (`factory.build_identity_provider`).

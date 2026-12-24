@@ -12,8 +12,8 @@ provider reads `X-Dev-User`, a real one reads `Authorization`, and the CLI path
 reads an API key -- none of which the calling route should know about. Swapping
 providers must not touch a single route (SPEC 7).
 
-    DevHeaderIdentity  -> X-Dev-User / fixture principals   (POC)
-    OidcIdentity       -> bearer token verification         (P3)
+    DevHeaderIdentity  -> X-Dev-User / fixture principals
+    bearer tokens      -> a provider the build supplies
 """
 
 from __future__ import annotations

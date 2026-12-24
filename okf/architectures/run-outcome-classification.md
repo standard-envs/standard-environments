@@ -2670,7 +2670,7 @@ tree, so both backfills read it (`retained_evidence_validator`;
 `test_a_stored_host_attested_trial_reads_its_retained_evidence`). A worker-local tree is still
 re-attested under its own authority. Both commands resolve trials through one admin resolver
 in `cli._admin_trial_resolver`, built from settings alone (no identity services, which an OIDC
-deployment cannot build without a principal repository) and wired with the object,
+deployment cannot build without its sign-in provider) and wired with the object,
 private-evidence and lane-output stores; each resolve opens its own session, because resolving
 closes it before object I/O. So `attempt-outcome-backfill --include-score-reasons` opens stored
 trees too (`test_the_outcome_backfill_command_opens_stored_trees`); without that flag it builds

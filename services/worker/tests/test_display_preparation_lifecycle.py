@@ -1914,7 +1914,6 @@ async def test_failed_worker_construction_unwinds_factory_and_identity(
     with pytest.raises(ValueError, match="duplicate activity"):
         await main.run(factory=bind, oidc_factory=identity)
     assert build.call_args.kwargs["oidc_provider"] is delegate
-    assert build.call_args.kwargs["principal_repository"] is None
     lifecycle.listener.close.assert_awaited_once()
     assert events == [
         "factory closed",

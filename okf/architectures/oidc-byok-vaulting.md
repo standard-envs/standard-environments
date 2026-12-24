@@ -60,9 +60,9 @@ The API uses a provider-independent `Principal` and authorization checks. Identi
 backend selection and credential storage are separate concerns; the presence of
 OIDC contracts is not proof that a deployment authenticates public users.
 
-The WorkOS foundation now supplies an RS256 identity adapter, database-backed GE
-principal mapping and an authenticated current-account endpoint. The browser uses
-AuthKit sessions and a fixed-upstream server bridge when OIDC is selected. See the
+The WorkOS foundation supplies database-backed GE principal mapping and an authenticated
+current-account endpoint. The RS256 token check, the AuthKit sessions and the browser's
+server bridge under OIDC come from a build that signs people in (STA-1061). See the
 [foundation runbook](../runbooks/workos-auth-foundation.md) for configuration and the
 boundary between local test evidence and still-unverified real WorkOS onboarding.
 The main VM's environment template, `infra/main-vm/env.example`, sets

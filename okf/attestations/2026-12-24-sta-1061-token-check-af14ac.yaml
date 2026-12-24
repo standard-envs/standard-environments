@@ -1,0 +1,105 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:55:50.446034Z"
+  kind: reread
+  status: pass
+  method: "Read the three facts in Context against adapters/factory.py and the removed token check. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:55:52.678220Z"
+  kind: reread
+  status: pass
+  method: "Read the Implemented list's token validation item and the baseline table's identity factory row against adapters/factory.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:55:54.176072Z"
+  kind: reread
+  status: pass
+  method: "Read the stream re-check paragraph and the paragraph on OIDC, revocation and unavailable signing keys against ports/identity.py, adapters/api_key_identity.py and adapters/factory.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:55:55.833681Z"
+  kind: reread
+  status: pass
+  method: "Read the identity paragraphs that open the note against adapters/factory.py and services/identity.py. The deployed configuration was not read. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:55:57.305913Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the admin trial resolver against ge_api/cli.py and adapters/factory.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:55:58.823755Z"
+  kind: reread
+  status: pass
+  method: "Read the OIDC and API key control row and rows TM-01 and TM-31 against adapters/factory.py. WorkOS dashboard settings were not checked. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:56:00.138410Z"
+  kind: reread
+  status: pass
+  method: "Read the mode list, the Authentication mode section and the opening of section 2a against CONTRIBUTING.md, .env.local.example, mise.toml and ge_api/settings.py. It now covers the last two files, which the removed setup runbook covered. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:56:01.569122Z"
+  kind: reread
+  status: pass
+  method: "Read the scope paragraphs, Backend configuration, the web variable table, the backend suites and the email paragraph against adapters/factory.py, ge_api/main.py and ge_worker/main.py. WorkOS dashboard settings were not checked. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:56:03.106577Z"
+  kind: reread
+  status: pass
+  method: "Read the two paragraphs on what this repository has and every sentence naming OidcIdentity or WORKOS_API_KEY against services/identity.py, ge_api/settings.py and adapters/factory.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:56:04.673116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only a comment above the client ID in .env.local.example changed. Searched both notes for env.local.example, dev:workos and local-workos: main-vm.md names the template only as held to the deployment switch rows, which are unchanged, and refinement-service.md only lists it as a source. The rest was not read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:56:04.673116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only a comment above the client ID in .env.local.example changed. Searched both notes for env.local.example, dev:workos and local-workos: main-vm.md names the template only as held to the deployment switch rows, which are unchanged, and refinement-service.md only lists it as a source. The rest was not read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:56:06.181876Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for oidc_identity, OidcIdentity, JWKS and token validation: neither names them. The rest was not read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:56:06.181876Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for oidc_identity, OidcIdentity, JWKS and token validation: neither names them. The rest was not read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:56:07.636925Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for oidc_identity, OidcIdentity, JWKS and signing key: no passage names them. The rest was not read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T02:56:09.094552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The only change behind this note is two reworded comments in services/google_callers.py. Read decision 9 on Google's keys, which still holds. The rest was not read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."

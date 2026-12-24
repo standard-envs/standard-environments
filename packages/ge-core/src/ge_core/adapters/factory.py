@@ -37,7 +37,6 @@ from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.memory_queue import InMemoryQueue
 from ge_core.adapters.noop_meter import NoopCostMeter
-from ge_core.adapters.oidc_identity import OidcIdentity
 from ge_core.config import (
     IdentityBackend,
     MeterBackend,
@@ -51,11 +50,7 @@ from ge_core.config import (
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.gcs_http import gcs_client
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
-from ge_core.ports.identity import (
-    ApiKeyAuthenticator,
-    IdentityProvider,
-    PrincipalRepository,
-)
+from ge_core.ports.identity import ApiKeyAuthenticator, IdentityProvider
 from ge_core.ports.meter import CostMeter
 from ge_core.ports.model_gateway import ModelGateway
 from ge_core.ports.queue import JobQueue
@@ -99,12 +94,11 @@ def build_object_storage(settings: Settings) -> ObjectStorage:
 
 def build_identity_provider(
     settings: Settings,
-    repository: PrincipalRepository | None = None,
     api_keys: ApiKeyAuthenticator | None = None,
     *,
     oidc_provider: IdentityProvider | None = None,
 ) -> IdentityProvider:
-    """Keep durable keys in front of the deployment's OIDC provider."""
+    """Keep durable keys in front of the OIDC provider the build supplies."""
     match settings.identity.backend:
         case IdentityBackend.DEV_HEADER:
             # `dev_identity.py` owns its own guessable local key scheme
@@ -112,9 +106,7 @@ def build_identity_provider(
             return DevHeaderIdentity(settings.identity)
         case IdentityBackend.OIDC:
             if oidc_provider is None:
-                if repository is None:
-                    raise ValueError("OIDC requires a durable principal repository")
-                oidc_provider = OidcIdentity(settings.identity, repository)
+                raise ValueError("OIDC requires a build that signs people in")
             if api_keys is None:
                 return oidc_provider
             return ApiKeyIdentity(
@@ -377,7 +369,6 @@ class Services:
 def build_services(
     settings: Settings | None = None,
     *,
-    principal_repository: PrincipalRepository | None = None,
     api_key_authenticator: ApiKeyAuthenticator | None = None,
     oidc_provider: IdentityProvider | None = None,
     handle_store: HandleStore | None = None,
@@ -435,10 +426,7 @@ def build_services(
         settings=resolved,
         storage=storage,
         identity=build_identity_provider(
-            resolved,
-            principal_repository,
-            api_key_authenticator,
-            oidc_provider=oidc_provider,
+            resolved, api_key_authenticator, oidc_provider=oidc_provider
         ),
         runner=build_job_runner(resolved),
         queue=build_job_queue(resolved),

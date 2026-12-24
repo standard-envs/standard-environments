@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import io
 import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -99,38 +96,6 @@ def test_copying_the_example_defaults_to_personal_workos_identity(
     assert settings.secrets.backend.value == "kms"
     assert settings.storage.backend.value == "gcs"
     assert settings.temporal.endpoint == "localhost:7233"
-
-
-def test_documented_web_configuration_matches_setup_output(tmp_path: Path) -> None:
-    """The helper produces every key shown as its resulting web configuration."""
-    guide = (EXAMPLE.parent / "CONTRIBUTING.md").read_text()
-    block = guide.split("The resulting `web/.env.local` settings are:", 1)[1]
-    documented = dotenv_values(
-        stream=io.StringIO(block.split("```dotenv\n", 1)[1].split("```", 1)[0])
-    )
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    helper = scripts / "setup_local_workos.py"
-    helper.write_bytes((EXAMPLE.parent / "scripts/setup_local_workos.py").read_bytes())
-    (tmp_path / "web").mkdir()
-    (tmp_path / ".env").write_text(
-        "GE_ENVIRONMENT_NAME=local\nGE_API_DATABASE_URL=postgresql+asyncpg://iam%40p.iam@/ge\n"
-    )
-    result = subprocess.run(
-        [sys.executable, str(helper), "--client-id", "client_synthetic123"],
-        env={},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    generated = dotenv_values(tmp_path / "web/.env.local")
-    assert generated["WORKOS_API_KEY"] == ""
-    password = generated["WORKOS_COOKIE_PASSWORD"]
-    assert password and password not in result.stdout + result.stderr
-    assert documented.keys() <= generated.keys()
-    for key, value in documented.items():
-        if value and not re.search(r"<[^>]+>", value):
-            assert generated[key] == value
 
 
 def test_contributor_setup_requests_a_distinct_developer_identity() -> None:
