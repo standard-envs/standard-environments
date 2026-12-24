@@ -237,7 +237,7 @@ async def get_refinement_pull_request(
 ) -> PullStanding:
     """What GitHub says now of the pull request the round's record names."""
     document = await refinement.read(
-        principal.user_id, workflow, f"/v1/rounds/{round_id}"
+        principal.user_id, workflow, f"/v1/rounds/{round_id}", missing=NO_SUCH_PLAN
     )
     state = await pull_request_state(session, github, workflow_id, document, round_id)
     return PullStanding(state=state)

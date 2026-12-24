@@ -367,3 +367,14 @@ async def test_a_name_that_has_been_two_repositories_is_not_known(
 
     assert (answer.status_code, answer.json()) == (200, {"state": "unknown"})
     assert world.sent == []
+
+
+async def test_a_round_the_service_does_not_know_is_not_found() -> None:
+    """Break: a mistyped or purged round reported as the service being down."""
+    world = World()
+    world._service = lambda request: httpx.Response(404, json={"error": "not_found"})
+
+    answer = await world.get()
+
+    assert (answer.status_code, answer.json()) == (404, {"detail": "Plan not found"})
+    assert world.sent == []
