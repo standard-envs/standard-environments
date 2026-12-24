@@ -134,8 +134,8 @@ function renderForm(owner = USER) {
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
     folder_id: WF, owner_id: owner, name: "shop", created_at: AT, groups: [], refinement: { repository: null },
   });
-  const { Wrapper } = liveWrapper();
-  return render(<EvalFormView workflowId={WF} roundId={ROUND} />, { wrapper: Wrapper });
+  const { client, Wrapper } = liveWrapper();
+  return { ...render(<EvalFormView workflowId={WF} roundId={ROUND} />, { wrapper: Wrapper }), client };
 }
 
 /** One role's part of the form. */
@@ -304,6 +304,9 @@ it("makes a new id once a start is accepted, and keeps what was typed until Star
   await waitFor(() => expect(made.sent).toHaveLength(2));
   expect(made.sent[1].id).not.toBe(made.sent[0].id);
   expect(made.sent[1].values).toEqual({ scenarios: "a rollback" });
+  cleanup();
+  renderForm();
+  await startButton();
   await userEvent.click(screen.getByRole("button", { name: "Start over" }));
   expect(screen.getByLabelText("Scenarios")).toHaveValue("");
 });
@@ -384,6 +387,64 @@ it("keeps what a form opened again was given while the first start was being ans
   renderForm();
   await startButton();
   expect(screen.getByLabelText("Scenarios")).toHaveValue("a rollback");
+});
+
+it("keeps Start off after the answer until the eval's page has opened", async () => {
+  const made = app();
+  const first = renderForm();
+  await startButton();
+  await chooseJudge();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+  // The press has settled and its answer is drawn. The mocked router opens no page, as a slow one does for a while.
+  await waitFor(() => expect(first.client.isMutating()).toBe(0));
+  await act(() => new Promise<void>((done) => setTimeout(done, 0)));
+  const button = screen.getByRole("button", { name: "Starting…" });
+  expect(button).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Start over" })).toBeDisabled();
+  fireEvent.submit(button.closest("form")!);
+  await act(() => new Promise<void>((done) => setTimeout(done, 0)));
+  expect(made.sent).toHaveLength(1);
+  // The browser's Back mounts the form anew, which takes a start again.
+  first.unmount();
+  renderForm();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(2));
+});
+
+it("shows and sends a team's map only what a map uses", async () => {
+  const doc = formDoc({ team: teamDoc() });
+  const number = (name: string, label: string) => ({ name, type: "number", label, help: "", choices: null, default: null });
+  doc.form.fields.push(
+    number("builder_timeout_minutes", "Builder and review calls"),
+    number("solver_timeout_minutes", "Solver limit"),
+    number("repair_rounds", "Repair rounds per task"),
+    { name: "lint", type: "boolean", label: "Harbor lint", help: "", choices: null, default: true },
+    { name: "network", type: "choice", label: "Network", help: "", choices: [{ value: "open", label: "Open" }], default: null },
+  );
+  const made = app(doc);
+  renderForm();
+  await startButton();
+  // Typed and unticked while the eval was of one task, then left behind by the pick of the team.
+  await userEvent.type(screen.getByLabelText("Tasks per source"), "3");
+  await userEvent.type(screen.getByLabelText("Repair rounds per task"), "1");
+  await userEvent.type(screen.getByLabelText("Solver limit"), "30");
+  await userEvent.type(screen.getByLabelText("Builder and review calls"), "20");
+  await userEvent.click(screen.getByLabelText("Check"));
+  await userEvent.selectOptions(screen.getByLabelText("Network"), "open");
+  await userEvent.selectOptions(screen.getByLabelText("Task type"), "mac");
+  for (const unused of ["Tasks per source", "Repair rounds per task", "Harbor lint", "Check", "Analyze", "Solver limit"]) {
+    expect(screen.queryByLabelText(unused)).toBeNull();
+  }
+  expect(screen.queryByRole("group", { name: "Gates" })).toBeNull();
+  // A map reads the rubric, and a later build from it has to match the map's rubric and network.
+  expect(screen.getByLabelText("Use the approved refinement as the rubric")).toBeChecked();
+  expect(screen.getByLabelText("Network")).toHaveValue("open");
+  await userEvent.type(screen.getByLabelText("Team time limit"), "240");
+  await userEvent.click(screen.getByRole("button", { name: "Map the workflow" }));
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0].values).toEqual({ type: "mac", team_timeout_minutes: 240, builder_timeout_minutes: 20, network: "open" });
+  expect(made.sent[0].use_refinement_rubric).toBe(true);
 });
 
 it("asks before a link takes a person away from typed text", async () => {

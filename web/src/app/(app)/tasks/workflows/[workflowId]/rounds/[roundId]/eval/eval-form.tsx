@@ -42,6 +42,11 @@ const JUDGE_HELP =
   "The judge runs in the grader's container. If a task's check runs the agent's code, that code can read the judge's login. A key ends with the eval; a sign-in stays valid.";
 /** The gates that are each a run of the review role. */
 const REVIEWED = ["check", "analyze"];
+/** What only a task has: a map reads the team and writes none. */
+const TASK_ONLY = ["max_tasks", "repair_rounds", "lint", "check", "analyze"];
+/** Whether a map takes this field; of the time limits it takes the builder's and the team's. */
+const mapUses = (name: string) =>
+  name.endsWith("_timeout_minutes") ? name === "builder_timeout_minutes" || name === "team_timeout_minutes" : !TASK_ONLY.includes(name);
 
 /** What a person changed on the form, kept for one browser tab so it is there again. */
 interface Kept {
@@ -224,6 +229,8 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
 }) {
   const slot = `ge.eval-form.v1:${userId}:${workflowId}:${roundId}`;
   const [kept, setKept] = useState(() => restore(slot));
+  // Review note: React may run this updater twice, and `restore` as an initializer. The updater writes the
+  // same text to the same key again, and a second `restore` reads what the first one stored.
   /** Change what is kept. */
   const change = (patch: Partial<Kept>) => setKept((was) => store(slot, { ...was, ...patch }));
   const router = useRouter();
@@ -242,6 +249,8 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
     },
     onError: () => void client.invalidateQueries({ queryKey: refinementKeys.evalForm(userId, workflowId, roundId) }),
   });
+  // A start is under way until the eval's page has opened, which takes this form down; Back mounts a new one.
+  const starting = start.isPending || start.isSuccess;
 
   const hasTeam = Boolean(form.team && !form.team.reason);
   // With no skill folder to test, only a team's eval can be started, so the form starts on it.
@@ -249,7 +258,6 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
   /** What a field holds: what was typed or picked, else what the form offers. */
   const valueOf = (name: string) =>
     kept.values[name] ?? (name === "type" && teamOnly ? "mac" : (form.fields.find((field) => field.name === name)?.default ?? ""));
-  const visible = form.fields.filter((field) => !field.only_with || valueOf(field.only_with.field) === field.only_with.value);
   // Review note: the service sends both gate fields with every form, so a missing one can't hold the review on.
   const reviewed = REVIEWED.some((name) => valueOf(name) !== false);
   const only = form.folders.length === 1 && !form.cut ? form.folders[0] : "";
@@ -257,6 +265,9 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
   /** The team, when the type picked is a team's eval, which is started with the team's folder. */
   const team = hasTeam && valueOf("type") === "mac" ? form.team : undefined;
   const maps = Boolean(team?.map_only);
+  const visible = form.fields.filter(
+    (field) => (!field.only_with || valueOf(field.only_with.field) === field.only_with.value) && (!maps || mapUses(field.name)),
+  );
   const needsLimit = Boolean(team) && form.runs.length === 1 && form.runs[0].needs_time_limit;
   const folder = team ? (team.folder ?? "") : (form.cut && kept.extra.trim()) || picked;
   const rubric = form.rubric.available && (kept.rubric ?? form.rubric.default);
@@ -358,7 +369,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (startable && !missing.length && !start.isPending) start.mutate(sent());
+        if (startable && !missing.length && !starting) start.mutate(sent());
       }}
     >
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
@@ -369,7 +380,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
         <button
           type="button"
           className="button-secondary"
-          disabled={start.isPending}
+          disabled={starting}
           onClick={() => {
             start.reset();
             setKept(store(slot, untouched()));
@@ -439,10 +450,12 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
           {rest.map(control)}
           {form.team?.reason ? <p className="text-[11.5px] text-muted sm:col-span-2">{form.team.reason.summary}</p> : null}
         </div>
-        <fieldset className="flex flex-wrap gap-4">
-          <legend className="mb-1 text-[12px] text-muted">Gates</legend>
-          {gates.map(control)}
-        </fieldset>
+        {gates.length ? (
+          <fieldset className="flex flex-wrap gap-4">
+            <legend className="mb-1 text-[12px] text-muted">Gates</legend>
+            {gates.map(control)}
+          </fieldset>
+        ) : null}
         {/* Review note: the page's notes are kept on purpose. The ticket asks why a switch is off, and the
             4 hours is a limit a person would otherwise meet by surprise. */}
         <details>
@@ -456,8 +469,8 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
             <MachineCost id="eval-cost" what="This eval" />
             {failed ? <p role="alert" className="text-[12px] text-err">{failed}</p> : null}
             <div className="flex flex-wrap items-center gap-3">
-              <button type="submit" className="button-primary" disabled={missing.length > 0 || start.isPending} aria-describedby="eval-cost">
-                {start.isPending ? "Starting…" : maps ? MAP : "Start eval"}
+              <button type="submit" className="button-primary" disabled={missing.length > 0 || starting} aria-describedby="eval-cost">
+                {starting ? "Starting…" : maps ? MAP : "Start eval"}
               </button>
               {missing.length ? <p className="text-[11.5px] text-warn">Choose {listed(missing)}.</p> : null}
             </div>
