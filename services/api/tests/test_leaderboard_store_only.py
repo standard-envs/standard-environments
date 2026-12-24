@@ -44,12 +44,14 @@ def _session(current: object) -> SimpleNamespace:
     return SimpleNamespace(execute=AsyncMock(return_value=result))
 
 
-async def _answer(session: object, stored: object) -> BenchmarkLeaderboardPage | None:
-    """`answer_from_store` for a reader who may read the page."""
+async def _answer(
+    session: object, stored: object, readable: bool = True
+) -> BenchmarkLeaderboardPage | None:
+    """`answer_from_store` for a reader who may read the page, or may not."""
     return await stored_leaderboard.answer_from_store(
         session,
         stored,
-        True,
+        readable,
         BenchmarkLeaderboardPage,
         OWNER,
         (False, False),
@@ -66,8 +68,10 @@ def unmarked(monkeypatch):
     monkeypatch.setattr(stored_leaderboard, "marks_of", AsyncMock(return_value={}))
 
 
-async def test_moved_coverage_is_building_not_live(unmarked):
-    """A rebuild that replaced the page between the two reads answers Building."""
+async def test_moved_coverage_is_building_not_live(unmarked, caplog):
+    """A rebuild that replaced the page between the two reads answers Building, logged
+    as that alone."""
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
     page = await _answer(_session(None), _stored(_identity()))
     # The newer coverage was never authorized for this reader: none of it is served.
     assert page is not None and page.building and page.items == []
@@ -76,6 +80,9 @@ async def test_moved_coverage_is_building_not_live(unmarked):
         GROUP,
         "p",
     )
+    assert caplog.messages == [
+        f"leaderboard_building kind=benchmark owner={BENCHMARK} reason=coverage"
+    ]
 
 
 async def test_a_moved_row_without_a_page_is_building_for_its_owner(unmarked):
@@ -105,19 +112,37 @@ async def test_an_unreadable_schema_falls_to_the_fold(unmarked, monkeypatch):
 
 async def test_a_narrower_viewer_falls_to_the_callers_read(unmarked):
     """A viewer the stored page does not serve gets None for the caller's read."""
-    page = await stored_leaderboard.answer_from_store(
-        _session(None),
-        _stored(_identity()),
-        False,
-        BenchmarkLeaderboardPage,
-        OWNER,
-        (False, False),
-        sort=(),
-        offset=0,
-        limit=50,
-        table=AnalyzeGroupStats,
+    assert await _answer(_session(None), _stored(_identity()), readable=False) is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "readable", "restored", "items"),
+    [
+        ("stored", True, True, []),
+        ("viewer", False, True, []),
+        ("evidence", True, False, []),
+        ("schema", True, True, "not rows"),
+    ],
+)
+async def test_the_store_logs_its_answer_once(
+    unmarked, monkeypatch, caplog, answer, readable, restored, items
+):
+    """A served page and each reason one is not served log their own `answer`."""
+    monkeypatch.setattr(
+        stored_leaderboard, "restore_evidence", AsyncMock(return_value=restored)
     )
-    assert page is None
+    lists = {"incomplete": [], "revisions": [], "unresolved_group_ids": []}
+    window = {"total": 0, "revision": "", "limit": 50, "offset": 0}
+    page = {**_identity(), **lists, **window, "items": items}
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.logger.name)
+    session = _session((page, datetime.now(UTC), {}))
+
+    got = await _answer(session, _stored(_identity()), readable)
+
+    assert (got is not None) is (answer == "stored")
+    assert caplog.messages == [
+        f"leaderboard_store_read kind=benchmark owner={BENCHMARK} answer={answer}"
+    ]
 
 
 def _revision_of(where, column: str = "revision") -> str | None:

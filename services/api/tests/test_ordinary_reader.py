@@ -110,16 +110,21 @@ def _context(owner_id: str = "owner", principal: Any = READER, dataset: bool = F
     )
 
 
-async def _dispatch(monkeypatch: pytest.MonkeyPatch, context: Any, reader: AsyncMock):
+async def _dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+    context: Any,
+    reader: AsyncMock,
+    built: bool = True,
+):
     """`_stored_model_page` with the readers' read replaced by *reader*; returns the
-    answer and the owner-path gate, which answers no."""
+    answer and the owner-path gate, which answers no. Without *built*, no owner page."""
     gate = AsyncMock(return_value=False)
     monkeypatch.setattr(leaderboard_model_groups, "reader_stored_page", reader)
     monkeypatch.setattr(leaderboard_model_groups, "reads_stored_setup", gate)
     monkeypatch.setattr(
         leaderboard_model_groups, "scores_state", AsyncMock(return_value=(False, False))
     )
-    row = SimpleNamespace(board_id=None, page={}, page_id=None)
+    row = SimpleNamespace(board_id=None, page={}, page_id=None) if built else None
     session = SimpleNamespace(
         execute=AsyncMock(return_value=Mock(first=Mock(return_value=row)))
     )
@@ -133,7 +138,7 @@ async def test_a_covered_reader_is_served_the_stored_page_with_no_trial_check(
     stored: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, caplog
 ) -> None:
     """A reader the ordinary audience covers gets its page from the readers' row, and
-    today's trial-set gate never runs, so no `reason=viewer` is logged."""
+    today's trial-set gate never runs, so `answer=readers` is the only line."""
     monkeypatch.setattr(
         leaderboard_model_groups, "scores_state", AsyncMock(return_value=(False, False))
     )
@@ -153,7 +158,34 @@ async def test_a_covered_reader_is_served_the_stored_page_with_no_trial_check(
     assert page is not None and not page.building
     assert len(page.items[0].evidence) == 5
     gate.assert_not_awaited()
-    assert "leaderboard_live_read" not in caplog.text
+    assert caplog.messages == [
+        f"leaderboard_store_read kind=benchmark owner={BENCHMARK_ID} answer=readers"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("built", "principal", "answer"),
+    [(False, READER, "unstored"), (True, None, "viewer")],
+)
+async def test_a_setup_the_owners_page_cannot_answer_logs_why(
+    monkeypatch: pytest.MonkeyPatch, caplog, built: bool, principal: Any, answer: str
+) -> None:
+    """No built page, or a read that names no reader, is logged before the caller
+    reads elsewhere; the gate is never asked."""
+    caplog.set_level(logging.INFO)
+
+    page, gate = await _dispatch(
+        monkeypatch,
+        _context(principal=principal, dataset=True),
+        AsyncMock(),
+        built=built,
+    )
+
+    assert page is None
+    gate.assert_not_awaited()
+    assert caplog.messages == [
+        f"leaderboard_store_read kind=dataset owner={BENCHMARK_ID} answer={answer}"
+    ]
 
 
 @pytest.mark.parametrize(

@@ -259,7 +259,9 @@ record holds the parts later PRs build on.
     validates (`:178-195`). A page that is absent, moved or damaged returns none and the read
     goes on as before, so this branch never answers Building or an empty board itself
     (`analyze_reader_model_stats` has no notify); until the owner's own page is rebuilt after a
-    definition save, that older read is Building, as it was. On a published and live benchmark
+    definition save, that older read is Building, as it was. Since 2026-12-24 `_stored_model_page`
+    also logs which stored page answered, or why none did (`leaderboard_store_read answer=`), so a
+    miss that the owner's page then served can be counted. On a published and live benchmark
     (`public_benchmark`, `task_access.py:60-67`) the older read counts the shared scope for
     every account: groups (`visible_benchmark_runs`, `leaderboard_groups.py:143-144`, and the
     round scope's `live` branch, `:233-245`), trials and jobs (`trial_evidence_allowed(None)`
