@@ -419,7 +419,10 @@ platform's `/api/cli-proxy/<credential id>` and a key signed for this job
 (`ProxyUse("job", ...)`) with no model named, which works while the job runs. Resolved
 values join `task_secrets`, so they travel, are masked and are fenced against a late
 revoke as the saved token above is. A plain value stays out of `task_secrets`: masking
-a word such as `claude-code` would blank it everywhere in the run's logs.
+a word such as `claude-code` would blank it everywhere in the run's logs. No agent or
+judge role names these logins, so the live preview and the ingest ask
+`_takes_unbound_logins` and mask such a run by the submitter's saved secrets, not by
+shape alone.
 
 ## Provider allowance (2026-11-05)
 

@@ -92,3 +92,30 @@ async def test_picked_logins_need_a_submitter() -> None:
     """A job nobody submitted has no vault to read a pick from."""
     with pytest.raises(TaskSecretMissing, match="no submitter"):
         await _secrets(_job({"start_sh": {"env": {"KEY": PICK}}}, None), set())
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("config", "masked"),
+    [({"start_sh": {"args": []}}, True), ({}, False)],
+    ids=["start-sh", "ordinary"],
+)
+async def test_what_a_start_sh_run_prints_is_masked_by_its_logins_exact_text(
+    config: dict[str, Any], masked: bool
+) -> None:
+    """No role names a start.sh run's logins, so both the live preview and the ingest
+    read the vault for it; a job with no login still reads none and masks by shape."""
+    login = "made-up-login-of-no-known-shape"
+    vault = AsyncMock(return_value=[login])
+    service: Any = SimpleNamespace(_run_redaction_secrets=vault)
+    job = _job(config)
+    job.credential_for = lambda role: None
+    job.gateway_route = job.credential_source = None
+
+    preview = await JobService._live_preview_scrubber(service, None, job)  # type: ignore[arg-type]
+    _, ingest, _ = await JobService._credential_provenance(service, None, job)  # type: ignore[arg-type]
+
+    assert preview is not None
+    for scrub in (preview, ingest):
+        assert (login not in scrub(f"proxy key: {login}")) is masked
+    assert vault.await_count == (2 if masked else 0)

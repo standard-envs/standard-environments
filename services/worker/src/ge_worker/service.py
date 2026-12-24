@@ -777,6 +777,12 @@ def _judge_selector(job: JobSubmission) -> str | None:
     return next((row.value for row in job.env if row.name == "REWARDKIT_JUDGE"), None)
 
 
+def _takes_unbound_logins(config: dict[str, Any]) -> bool:
+    """Whether a job's machine gets saved logins no agent or judge role names: a team's
+    seats, or what a package's own `start.sh` was given."""
+    return runs_team(config) or start_sh_args(config) is not None
+
+
 def _persisted_model_route(job: JobSubmission) -> ModelRoute | None:
     row = job.model_route
     if row is None:
@@ -5750,7 +5756,7 @@ class JobService:
         if (
             secret_owner_id is None
             and job.gateway_route is None
-            and not runs_team(job.harbor_job_config)
+            and not _takes_unbound_logins(job.harbor_job_config)
         ):
             return source, shape_scrub, None
 
@@ -7149,7 +7155,7 @@ class JobService:
         if (
             not has_bound
             and job.gateway_route is None
-            and not runs_team(job.harbor_job_config)
+            and not _takes_unbound_logins(job.harbor_job_config)
         ):
             return shape_scrub
         try:
