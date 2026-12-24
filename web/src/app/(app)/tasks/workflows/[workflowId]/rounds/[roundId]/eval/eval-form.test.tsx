@@ -102,8 +102,9 @@ function app(form = formDoc(), settings: object[] = []) {
     settings,
     /** What each next start answers, in order; the last one stays. */
     answers: [STARTED] as Answer[],
-    /** What the sign-ins read answers. */
+    /** What the sign-ins read answers, and what it waits for first. */
     keys: KEYS as object,
+    unanswered: undefined as Promise<void> | undefined,
     /** A read that answers 503, by the end of its path. */
     down: "",
     /** What a start waits for before it is answered. */
@@ -118,7 +119,10 @@ function app(form = formDoc(), settings: object[] = []) {
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}`)) {
       answer = { body: { format: 1, rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-1", status: "done", failure: null, actions: [] }], plans: [], plan_texts: [], comments: [], comment_texts: [], pull_requests: [] } };
     } else if (pathname.endsWith(`${workflow}/settings`)) answer = { body: { settings: made.settings, setting_texts: [] } };
-    else if (pathname.endsWith(`${workflow}/credentials`)) answer = { body: made.keys };
+    else if (pathname.endsWith(`${workflow}/credentials`)) {
+      await made.unanswered;
+      answer = { body: made.keys };
+    }
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/evals`) && init?.method === "POST") {
       made.sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
       await made.hold;
@@ -514,7 +518,24 @@ it("sends no picked sign-in that has since gone", async () => {
   expect([roles.builder, roles.solver].filter((role) => "credential_id" in role)).toEqual([]);
 });
 
-it.each([`rounds/${ROUND}`, "settings"])("shows no form while the %s read fails, as it would start from other defaults", async (down) => {
+it("shows no form until the sign-ins are read, so the solver is never sent without the builder's saved one", async () => {
+  const made = app();
+  const saved = { credential_id: "codex-other", label: "Other", kind: "api_key" };
+  made.keys = { ...KEYS, choices: [{ lane: "", role: "builder", cli: "codex", credential: saved, problem: null }] };
+  let release = () => {};
+  made.unanswered = new Promise<void>((done) => { release = done; });
+  renderForm();
+  // Every other read answers at once; the sign-ins are held.
+  await expect(screen.findByRole("button", { name: "Start eval" }, { timeout: 500 })).rejects.toThrow();
+  release();
+  await startButton();
+  await chooseJudge();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0].roles).toMatchObject({ solver: { credential_id: "codex-other" } });
+});
+
+it.each([`rounds/${ROUND}`, "settings", "credentials"])("shows no form while the %s read fails, as it would start from other defaults", async (down) => {
   const made = app();
   made.down = down;
   renderForm();

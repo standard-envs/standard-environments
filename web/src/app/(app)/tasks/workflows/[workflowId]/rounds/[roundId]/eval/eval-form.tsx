@@ -145,8 +145,8 @@ function EvalLoad(place: Place) {
   const status = form.error instanceof DatasetRequestError ? form.error.status : undefined;
   if (status === 404) return <div className="p-4"><Failure text="This refinement was not found." /></div>;
   // Without any one of these the form would start from other defaults than the person's.
-  if (!form.data || !round.data || !settings.data) {
-    const failed = [form, round, settings].find((read) => read.isError);
+  if (!form.data || !round.data || !settings.data || !credentials.data) {
+    const failed = [form, round, settings, credentials].find((read) => read.isError);
     const why = failed?.error instanceof DatasetRequestError ? failed.error.status : undefined;
     return (
       <div className="p-4">
@@ -169,7 +169,6 @@ function EvalLoad(place: Place) {
       form={form.data}
       agentSetting={level?.find((setting) => setting.name === "agent" && setting.type === "agent")}
       credentials={credentials.data}
-      unread={credentials.isError ? () => void credentials.refetch() : null}
     />
   );
 }
@@ -218,14 +217,12 @@ function listed(items: readonly string[]): string {
 }
 
 /** The form: what is picked and typed, what is still missing, and the start. */
-function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSetting, credentials, unread }: Place & {
+function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSetting, credentials }: Place & {
   lane: string;
   form: EvalForm;
   /** The workflow's agent setting, at the round's level. */
   agentSetting: RefinementSetting | undefined;
-  credentials: RefinementCredentials | undefined;
-  /** Read the sign-ins again, when that read failed. */
-  unread: (() => void) | null;
+  credentials: RefinementCredentials;
 }) {
   const slot = `ge.eval-form.v1:${userId}:${workflowId}:${roundId}`;
   const [kept, setKept] = useState(() => restore(slot));
@@ -285,7 +282,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
       const key = `${role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      /** A pick kept in the tab, unless the sign-ins are read and it is no longer one of them. */
+      /** A pick kept in the tab, unless it is no longer one of the sign-ins offered. */
       const still = (id = "") => (signIn && !signIn.offered.some((each) => each.credential_id === id) ? "" : id);
       let credential = still(kept.picks[key]);
       if (same) {
@@ -421,7 +418,6 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
           )}
         </div>
         <div className="divide-y divide-border">
-          {unread ? <Failure text="Could not load your sign-ins and keys." onRetry={unread} /> : null}
           {roles.map(({ role, sameable, same, agent, key, signIn, credential }) => (
             <div key={role.role}>
               {sameable ? (
