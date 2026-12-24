@@ -3600,7 +3600,7 @@ async def _hold_route_admission(
 ) -> None:
     """Hold the key's admission lock to enqueue, refusing one edited since admission."""
     await lock_credential_admission_scope(
-        session, credential_id=credential.credential_id
+        session, credential_id=credential.credential_id, shared=True
     )
     await session.refresh(credential)
     if (
@@ -5669,7 +5669,9 @@ async def submit_task_job(
         if route_admission is not None:
             await _hold_route_admission(session, *route_admission)
         if byok_selected and credential_id is not None:
-            await lock_credential_admission_scope(session, credential_id=credential_id)
+            await lock_credential_admission_scope(
+                session, credential_id=credential_id, shared=True
+            )
             route_credential = await read_credential(
                 session,
                 credential_id=credential_id,

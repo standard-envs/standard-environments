@@ -821,7 +821,9 @@ async def test_owned_alias_facts_scopes_joined_rows_and_locks_snapshot(
         assert item.has_lanes and item.worker_loadable
         assert item.load_settings == {"cache_type_kv": "q8_0"}
     hold.assert_awaited_once_with(
-        session, [ep.endpoint_id for row, ep in pairs if named_owned(row, ep)]
+        session,
+        [ep.endpoint_id for row, ep in pairs if named_owned(row, ep)],
+        shared=True,
     )
     assert [item[0] for item in trace.mock_calls] == ["scalars", "hold", "execute"]
 

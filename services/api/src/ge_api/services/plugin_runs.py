@@ -1212,7 +1212,9 @@ async def launch_plugin_run(
     # As `submit_task_job`: the network checks run unlocked, then a revoke and this
     # queueing serialize; each row is read again under the lock, in id order.
     for item in sorted(distinct.values(), key=lambda item: item.credential_id):
-        await lock_credential_admission_scope(session, credential_id=item.credential_id)
+        await lock_credential_admission_scope(
+            session, credential_id=item.credential_id, shared=True
+        )
         await session.refresh(item)
         if (health := credential_health(item)) not in RUNNABLE_HEALTH:
             raise PluginRunRefused(

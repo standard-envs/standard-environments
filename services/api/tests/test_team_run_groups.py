@@ -1169,8 +1169,9 @@ async def test_group_jobs_and_retries_keep_separate_byok_routes(
     )
     held: list[tuple[UUID, int]] = []
 
-    async def lock(session: Any, *, credential_id: UUID) -> None:
-        """Record one admission lock and how many rows were written before it."""
+    async def lock(session: Any, *, credential_id: UUID, shared: bool = False) -> None:
+        """Record one shared admission lock and how many rows were written before it."""
+        assert shared
         held.append((credential_id, len(session.rows)))
 
     monkeypatch.setattr(team_submission, "lock_credential_admission_scope", lock)

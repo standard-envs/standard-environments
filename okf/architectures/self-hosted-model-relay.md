@@ -785,7 +785,10 @@ Three rules keep the recorded value the one that ran:
 - A submission, a retry and a regrade read the model's values under the same
   per-endpoint advisory lock a change takes (`_hold_sampling`, held until the
   transaction ends), so a job cannot freeze values a concurrent change replaces,
-  and the change sees the job when it counts unfinished runs.
+  and the change sees the job when it counts unfinished runs. They take it shared
+  and the change takes it alone, so a launch waits for a change and never for another
+  launch. A team or a group retry can use several endpoints in any order: with the
+  exclusive lock, two of them in opposite order could deadlock (PR 4645).
 - A ported agent that sends its own sampling is handed the run's instead. Its
   `CustomAgentBinding.run_sampling_fields` row (EnterpriseBench and APEX SWE,
   both a built-in temperature of 0.1) makes submission write

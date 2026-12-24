@@ -863,7 +863,7 @@ async def hold_seat_keys(
     """Hold each own-key seat's admission lock to commit, refusing a key revoked since
     it was checked, so a revoke never misses the routes these jobs are about to get."""
     # Before the first write: a row naming the key makes revoke's row lock wait, while
-    # revoke already holds this lock. In id order, as a plugin run's roles take theirs.
+    # revoke already holds this lock. Shared, so no launch or retry waits for another.
     named = {
         key: name
         for name, (key, binding) in grants
@@ -875,7 +875,9 @@ async def hold_seat_keys(
         and binding.get("route") == "byok"
     }
     for credential_id in sorted(named):
-        await lock_credential_admission_scope(session, credential_id=credential_id)
+        await lock_credential_admission_scope(
+            session, credential_id=credential_id, shared=True
+        )
         key = await session.get(UserCredential, credential_id)
         if key is not None:
             await session.refresh(key)

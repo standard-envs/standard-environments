@@ -1476,8 +1476,9 @@ def held(monkeypatch: pytest.MonkeyPatch) -> list[tuple[UUID, int]]:
     """Each admission lock taken, with how many rows its session had written by then."""
     locks: list[tuple[UUID, int]] = []
 
-    async def lock(session: Any, *, credential_id: UUID) -> None:
-        """Record one lock."""
+    async def lock(session: Any, *, credential_id: UUID, shared: bool = False) -> None:
+        """Record one lock; a launch that took it alone would wait on another."""
+        assert shared
         locks.append((credential_id, len(session.rows)))
 
     monkeypatch.setattr(team_submission, "lock_credential_admission_scope", lock)
@@ -1527,8 +1528,8 @@ async def test_a_key_revoked_while_its_seat_waits_is_refused(
 
 
 async def test_seat_keys_are_held_in_id_order(held: list[tuple[UUID, int]]) -> None:
-    """Two launches naming the same keys by other seats cannot deadlock; a proxy, a
-    sign-in and a key with no binding freeze no route, so take no lock."""
+    """The keys' locks are taken in one order; a proxy, a sign-in and a key with no
+    binding freeze no route, so take no lock."""
     session: Any = Recorder()
     session.get = AsyncMock(side_effect=lambda _kind, key: SAVED[key])
     await team_submission.hold_seat_keys(
@@ -2291,6 +2292,55 @@ async def test_a_retry_refuses_a_self_hosted_model_that_changed(
         await _retry(owner_launch, session, source)
     assert refused.value.status_code == 409
     assert session.rows == []
+
+
+async def test_a_launch_and_its_retry_share_each_seats_endpoint_lock(
+    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
+) -> None:
+    """Seats on endpoints B then A take both locks shared, so a team that takes them
+    as A then B never waits for this one: exclusive, the two deadlock."""
+    second = "sh-1b2c3d4e-llama-3.2-3b"
+    boxes = {SELF_HOSTED: UUID(int=70), second: UUID(int=71)}
+    locks: list[tuple[str, str]] = []
+    read_facts = endpoints.owned_alias_facts
+
+    async def lock(statement: Any, params: Any = None) -> Any:
+        """Record a lock by its function; the facts read finds no row."""
+        if params is not None:
+            locks.append((statement.text.partition("(")[0], params["key"]))
+        return SimpleNamespace(all=lambda: [])
+
+    async def facts(_session: Any, *, aliases: Any, **asked: Any) -> dict[str, Any]:
+        """Take the locks the real read takes, then list each model asked for."""
+        aliases = list(aliases)
+        reader: Any = SimpleNamespace(
+            scalars=AsyncMock(return_value=[boxes[alias] for alias in aliases]),
+            execute=lock,
+        )
+        await read_facts(reader, aliases=aliases, **asked)
+        return {
+            alias: _alias_facts(alias=alias, endpoint_id=boxes[alias])
+            for alias in aliases
+        }
+
+    monkeypatch.setattr(team_submission, "owned_alias_facts", facts)
+    monkeypatch.setattr(endpoints, "owned_alias_facts", facts)
+    seat = {"harness": "codex", "gateway": "litellm"}
+    seats = {
+        "lead": {**seat, "provider_model_id": second},
+        "worker-1": {**seat, "provider_model_id": SELF_HOSTED},
+        "worker-2": {"credential_id": str(WORKER_KEY)},
+    }
+    in_seat_order = [
+        ("SELECT pg_advisory_xact_lock_shared", f"endpoint-sampling:{boxes[alias]}")
+        for alias in (second, SELF_HOSTED)
+    ]
+    source = await owner_launch.submit(_body({"seats": seats}))
+    assert locks == in_seat_order
+    session = _retried(monkeypatch, owner_launch, source)
+    locks.clear()
+    await _retry(owner_launch, session, source)
+    assert locks == in_seat_order
 
 
 async def test_a_speed_only_setting_does_not_stop_a_retry(

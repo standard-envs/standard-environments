@@ -2180,8 +2180,10 @@ role, the order activation uses. While the job runs, a seat's key goes only if
 its activation fails or it expires.
 
 A team launch or agent retry holds the admission lock of each saved key its
-BYOK seats use, in ID order and before its first write, and refuses a key that
-is no longer usable. Revoking the key later asks the active job to cancel.
+BYOK seats use, shared and before its first write, and refuses a key that is no
+longer usable. A group retry takes its jobs' keys in job order, so with the
+exclusive lock two retries on the same two keys could deadlock (PR 4645). Revoking
+the key later asks the active job to cancel.
 The other seats' keys and the judge's stay live until the job settles.
 
 At settlement `_terminal_usage` adds up the seat keys' spend logs. The sum fills

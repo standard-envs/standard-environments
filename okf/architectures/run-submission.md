@@ -739,7 +739,10 @@ An edit takes the credential's admission lock as revoke does, and a submission
 whose key changed after its catalog or price admission is refused rather than
 launched on a key it never admitted. OpenRouter submissions and model-route
 retries hold that lock through enqueue (`_hold_route_admission`), so an edit
-committed after admission is seen before the job row exists. A plugin-run or
+committed after admission is seen before the job row exists. An own-key gateway
+submission, a team's BYOK seats and a plugin run's queueing hold it too. All of
+these take it shared: they wait for an edit or a revoke, which take it alone, and
+never for another launch or retry. A plugin-run or
 conversation launch takes the same lock shared before it reads the vault
 (`claim_credential_use`), so it waits for a revoke or edit in flight, not for another launch,
 then reads the credential's current `secret_ref` and health, as the launch's own check does.
@@ -3252,7 +3255,7 @@ return them, and `self_hosted_route_refusal` refuses a retry or a queued job who
 frozen values differ from the model's current ones. A self-hosted judge's values
 are frozen the same way in `judge_model_sampling_*` and returned as
 `JobSubmissionRead.judge_model_sampling`. The facts are read under the endpoint's sampling
-lock (`hold_sampling`), which a sampling change also takes. `task_job_config` also writes
+lock (`hold_sampling`), shared, which a sampling change takes alone. `task_job_config` also writes
 the values as `sampling_<field>` kwargs for an agent whose `CustomAgentBinding`
 row declares `run_sampling_fields`, because a value the agent sends itself beats
 the gateway deployment's. `execution_snapshot` strips those kwargs like

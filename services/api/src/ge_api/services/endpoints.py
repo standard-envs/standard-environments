@@ -1951,12 +1951,15 @@ async def set_model_sampling(
     return row
 
 
-async def _hold_sampling(session: AsyncSession, endpoint_ids: Iterable[UUID]) -> None:
-    """Until this transaction ends, serialize a run's sampling snapshot with a
-    sampling change on the same endpoints; sorted, so two holders cannot deadlock."""
+async def _hold_sampling(
+    session: AsyncSession, endpoint_ids: Iterable[UUID], *, shared: bool = False
+) -> None:
+    """Until this transaction ends, serialize a run's sampling snapshot with a change;
+    a run takes it `shared`, so runs on two endpoints in any order cannot deadlock."""
+    function = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
     for endpoint_id in sorted(set(endpoint_ids), key=str):
         await session.execute(
-            sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            sa.text(f"SELECT {function}(hashtext(:key))"),
             {"key": f"endpoint-sampling:{endpoint_id}"},
         )
 
@@ -2069,6 +2072,7 @@ async def owned_alias_facts(
                 )
                 .where(named, ModelEndpoint.user_id == user_id)
             ),
+            shared=True,
         )
     query = (
         sa.select(EndpointModel, ModelEndpoint)
