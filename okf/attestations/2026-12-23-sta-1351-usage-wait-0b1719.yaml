@@ -103,3 +103,10 @@
   status: pass
   method: "Read the regrades and judging paragraph on visible_grades and its STA-894/STA-949 timing history against analyze_judging.visible_grades; the rest of the note was not re-read."
   details: "The candidate jobs are one CTE, grade_candidates, which every access rule reads (STA-1351)."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/sta-1351-usage-wait"
+  at: "2026-12-24T00:29:28.056852Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR; compared its judge-metrics and delivery sections with visible_grades and board_judging in analyze_judging.py. Its agent-metric, hallucination and other source files were not compared with code."
+  details: "visible_grades names its candidate jobs as one CTE; it still requires both the grading job and the grade trial to be visible (STA-1351)."
