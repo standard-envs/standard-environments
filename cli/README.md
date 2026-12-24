@@ -403,6 +403,9 @@ steps can be lost and others sent twice.
 A session that `se workflow done` split over more than one run is not pushed into any of
 those runs, since that could store part of it twice; the command names it.
 
+A log with no step to send makes no session, so a wrong `.jsonl` does not make a run.
+The command names it.
+
 `se workflow off` stops tracing for this project for your user, even
 if a CLI settings file is broken. Tracing never sends work done while it is off;
 `se workflow push` sends the files you name whole, unless

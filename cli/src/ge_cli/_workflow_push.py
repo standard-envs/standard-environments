@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 from uuid import uuid4
 
 import httpx
@@ -30,6 +30,8 @@ from ge_cli_core.harbor.safe_read import open_confined_bytes
 class _Target(Destination):
     """A destination that keeps whether each batch it sent made the run."""
 
+    # A wrong or empty file must not make a session, or a run.
+    starts_empty: ClassVar[bool] = False
     made: list[bool] = field(default_factory=list)
     traced: bool = False
 
@@ -361,6 +363,7 @@ def _send(
                 target.run["started_at"] = min(known).astimezone(UTC).isoformat()
         sent: dict[tuple[str, str], Session] = {}
         held: list[str] = []
+        empty: list[str] = []
         for one in _in_order(starts, parents):
             cli = one[0]
             if one in split:
@@ -404,10 +407,15 @@ def _send(
                 except UploadFailed as exc:
                     raise _push.PushRefused(f"{session.file}: {exc}") from exc
                 sent[cli, session.row["session"]] = session
-                counts[cli] = counts.get(cli, 0) + 1
+                if session.started:
+                    counts[cli] = counts.get(cli, 0) + 1
+                else:
+                    empty.append(
+                        f"{session.file}: no step to send, so nothing of it was sent."
+                    )
     if held and not counts:
         raise _push.PushRefused("\n".join(held))
-    return counts, made, lost, held
+    return counts, made, lost, held + empty
 
 
 def push(
@@ -475,7 +483,7 @@ def push(
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     sent = ", ".join(f"{name} {count}" for name, count in counts.items())
-    typer.echo(f"Pushed {sum(counts.values())} sessions to run {run}: {sent}")
+    typer.echo(f"Pushed {sum(counts.values())} sessions to run {run}: {sent or 'none'}")
     for line in held:
         typer.echo(line)
     for agent, name in lost:

@@ -67,7 +67,8 @@ run of a workflow and starts nothing.
    counted, and if nothing else was sent the push ends with that as its error. So is a
    session this machine's tracing recorded as split over more than one run by
    `se workflow done` (STA-1140), and what it started, when the push names one of those
-   runs: it would store another run's part there again. The periods
+   runs: it would store another run's part there again. A session with no step to send is
+   named too and never posted, so a wrong or empty file makes no run. The periods
    are the ones tracing counts (STA-1272): the project's switches and that CLI's
    `standardenvs.json`, where a change discards what came before it and `enabled: false`
    stops everything. A session sent whole is bounded by neither, since the file's switch is

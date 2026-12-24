@@ -347,6 +347,24 @@ def test_a_copied_file_is_pushed_once_the_agent_is_named(saved, server, tmp_path
     assert list(server.steps) == [("claude-code", "copied")]
 
 
+def test_a_file_with_no_step_is_named_and_makes_no_session(saved, server, tmp_path):
+    """A wrong .jsonl makes no run of its own, and no session beside the real ones."""
+    wrong = tmp_path / "metrics.jsonl"
+    _write(wrong, {"metric": "loss", "value": 0.1})
+    given = (wrong, "--cli", "claude-code", "--run", "old run")
+
+    alone = _push_run(*given)
+
+    assert alone.exit_code == 1 and "nothing to send" in alone.output
+    assert server.sent == [] and server.ends == []
+
+    beside = _push_run(saved, *given)
+
+    assert beside.exit_code == 0, beside.output
+    assert "metrics.jsonl: no step to send" in beside.output
+    assert server.steps == EVERY_STEP_ONCE
+
+
 def test_two_files_of_one_session_are_refused_and_nothing_is_sent(saved, server):
     """Neither file is picked for the person, so neither is sent."""
     lead = next((saved / ".claude").rglob(f"{LEAD}.jsonl"))

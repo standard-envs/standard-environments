@@ -35,6 +35,8 @@ class UploadFailed(Exception):
 class Destination:
     """A single hook's private transport and workflow identity."""
 
+    # Whether a session not yet stored may be posted with no step in it.
+    starts_empty: ClassVar[bool] = True
     client: httpx.Client
     url: str
     key: str
@@ -319,7 +321,10 @@ class Session:
                 and not unsent
                 and (
                     (row["last_batch"] and not row.get("reopen"))
-                    or (target.periods.boundaries and not self.started)
+                    or (
+                        not self.started
+                        and (target.periods.boundaries or not target.starts_empty)
+                    )
                 )
                 and not pending
             ):
