@@ -748,7 +748,7 @@ def test_a_trim_no_plan_can_be_laid_out_from_leaves_the_case_as_it_was(tmp_path:
     assert not generate.inputs_current(case)
 
 
-def test_a_fetch_needs_no_sign_in_provider(tmp_path: Path, monkeypatch) -> None:
+def test_a_fetch_needs_no_sign_in_provider(tmp_path: Path, monkeypatch, request) -> None:
     """Fetching a case's staged files reads storage alone, so OIDC settings do not stop it."""
     from ge_core.adapters.factory import build_object_storage
     from ge_core.config import get_settings
@@ -757,6 +757,7 @@ def test_a_fetch_needs_no_sign_in_provider(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
     monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
     get_settings.cache_clear()
+    request.addfinalizer(get_settings.cache_clear)
     storage = build_object_storage(get_settings())
     staged, case = tmp_path / "staged", tmp_path / "case"
     staged.mkdir()
@@ -769,7 +770,6 @@ def test_a_fetch_needs_no_sign_in_provider(tmp_path: Path, monkeypatch) -> None:
     asyncio.run(snapshot.fetch_inputs(case))
 
     assert (case / generate.LOCAL_INPUTS / "run.json").read_text() == "{}"
-    get_settings.cache_clear()
 
 
 def test_a_trim_stores_the_kept_members_and_points_the_case_and_its_plan_at_them(tmp_path: Path, monkeypatch) -> None:
