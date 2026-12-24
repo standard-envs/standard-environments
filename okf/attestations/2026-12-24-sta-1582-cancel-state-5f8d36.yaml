@@ -1,0 +1,56 @@
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1582-cancel-state"
+  at: "2026-12-24T22:08:44.501574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json. Searched these notes for authored run, author_run, AuthoredRunStatus, AuthorRunChip and run_status: the only hits are grading_run_status lines in run-outcome-classification, another field. The notes were not otherwise re-read."
+  details: "openapi.json gains one value, cancelled, in the AuthoredRunStatus enum; no operation, field or route changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1582-cancel-state"
+  at: "2026-12-24T22:08:44.501574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json. Searched these notes for authored run, author_run, AuthoredRunStatus, AuthorRunChip and run_status: the only hits are grading_run_status lines in run-outcome-classification, another field. The notes were not otherwise re-read."
+  details: "openapi.json gains one value, cancelled, in the AuthoredRunStatus enum; no operation, field or route changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1582-cancel-state"
+  at: "2026-12-24T22:08:44.501574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json. Searched these notes for authored run, author_run, AuthoredRunStatus, AuthorRunChip and run_status: the only hits are grading_run_status lines in run-outcome-classification, another field. The notes were not otherwise re-read."
+  details: "openapi.json gains one value, cancelled, in the AuthoredRunStatus enum; no operation, field or route changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1582-cancel-state"
+  at: "2026-12-24T22:08:44.501574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json. Searched these notes for authored run, author_run, AuthoredRunStatus, AuthorRunChip and run_status: the only hits are grading_run_status lines in run-outcome-classification, another field. The notes were not otherwise re-read."
+  details: "openapi.json gains one value, cancelled, in the AuthoredRunStatus enum; no operation, field or route changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1582-cancel-state"
+  at: "2026-12-24T22:08:44.501574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json. Searched these notes for authored run, author_run, AuthoredRunStatus, AuthorRunChip and run_status: the only hits are grading_run_status lines in run-outcome-classification, another field. The notes were not otherwise re-read."
+  details: "openapi.json gains one value, cancelled, in the AuthoredRunStatus enum; no operation, field or route changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1582-cancel-state"
+  at: "2026-12-24T22:08:44.501574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for openapi.json. Searched these notes for authored run, author_run, AuthoredRunStatus, AuthorRunChip and run_status: the only hits are grading_run_status lines in run-outcome-classification, another field. The notes were not otherwise re-read."
+  details: "openapi.json gains one value, cancelled, in the AuthoredRunStatus enum; no operation, field or route changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1582-cancel-state"
+  at: "2026-12-24T22:08:46.522563Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for docs_seed/tasks.json. Searched the note for docs_seed, seed, block id, authored run and tasks.json; the hits are about how guides are stored and about other guides. The rest of the note was not re-read; test_docs_seed_content and test_docs_seed_guides were run."
+  details: "One paragraph added to the Tasks guide (tasks.json): which runs count before submitting for review."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "claude/sta-1582-cancel-state"
+  at: "2026-12-24T22:08:48.463903Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for the draft workbench and authoring-client.ts. Read the body from Context to Alternative: it is about the retired catalog selector. Did not re-check it against the code."
+  details: "The draft workbench's status chip and the authoring client's status list gain cancelled; nothing about the app catalog selector changed."
