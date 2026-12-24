@@ -407,6 +407,28 @@ def test_an_untouched_seats_effort_never_stops_its_launch(cli, model, effort, ru
     assert (choice.model, choice.effort) == ("deepseek/sol", runs)
 
 
+@pytest.mark.parametrize(
+    "listed, kwargs",
+    [("grok-4.7-high", {}), ("grok-4.7", {"reasoning_effort": "high"})],
+    ids=["the level is in the listed name", "it is not"],
+)
+def test_a_level_in_a_listed_name_is_not_passed_again(listed, kwargs):
+    """Cursor lists a name per level; Harbor would start `...-high[effort=high]`."""
+    key = _funding("cursor", LOGIN, "login", listed)
+    choice = _seat("cursor-agent", "grok-4.7-high", None, key, "high")
+    assert (choice.model, choice.effort) == (listed, "high")
+    route = support.team_cli_route("cursor-agent", CredentialProvider.CURSOR, LOGIN)
+    run = support.team_seat_run(route, choice.model, effort=choice.effort)
+    assert run.kwargs == kwargs
+
+
+def test_a_model_named_like_a_level_still_gets_its_effort():
+    """Codex lists levels beside its models, so a name's own ending says none."""
+    route = support.team_cli_route("codex", CredentialProvider.OPENAI, LOGIN)
+    run = support.team_seat_run(route, "gpt-codex-max", effort="max")
+    assert run.kwargs == {"reasoning_effort": "max"}
+
+
 def test_script_never_receives_a_model_or_grant():
     """A script needs neither a version nor a credential."""
     member = {"name": "observer", "cli": "script", "command": "observe"}

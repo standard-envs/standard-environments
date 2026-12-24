@@ -783,11 +783,11 @@ def team_seat_run(
     the hub relays this seat to, or None for a seat that signs in itself."""
     from ge_core.harbor.harness_hosts import provider_hosts, run_hosts
     from ge_core.harbor.harness_releases import harness_release
-    from ge_core.harbor.launch_options import EFFORT_OPTION
+    from ge_core.harbor.launch_options import EFFORT_OPTION, name_says_effort
     from ge_core.pinned_clis import UPDATE_OFF
 
     kwargs = dict(options)
-    if effort is not None:
+    if effort is not None and not name_says_effort(route.harness, model, effort):
         kwargs[EFFORT_OPTION] = effort
     release = harness_release(route.harness)
     if release is not None and version is not None:

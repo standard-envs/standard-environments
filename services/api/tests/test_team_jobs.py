@@ -1038,6 +1038,7 @@ PASSES = "codex -m {model} -c effort={reasoning}"
         (PASSES, "sol-low", "high", ("sol-low", "high"), ("sol-low", "high"), "high"),
         ("codex -m {model}", "sol", "high", ("sol", None), ("sol", None), None),
         ("x {model}", "sol-low", "high", ("sol-low", "low"), ("sol-low", "low"), "low"),
+        ("x {model}", "sol-high", "high", *[("sol-high", "high")] * 2, "high"),
         (
             "x {model}",
             "sol-{reasoning}",
@@ -1053,6 +1054,7 @@ PASSES = "codex -m {model} -c effort={reasoning}"
         "in the name and the command",
         "no place in the command",
         "no place, one in the name",
+        "no place, the same one in the name and unlisted",
         "not taken, filled into the name",
     ],
 )

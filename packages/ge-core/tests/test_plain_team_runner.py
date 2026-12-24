@@ -255,12 +255,29 @@ def test_a_level_harbor_cannot_pass_is_logged_once_for_its_agent(
         name: {**login, "run": support.team_seat_run(route, "sol", effort=effort)}
         for name, effort in (("refused", None), ("passed", "high"), ("silent", None))
     }
+    # Its own command fills the level in, and Harbor's class is not asked to.
+    seats["filled"] = seats["refused"]
+    seats["named"] = {
+        **login,
+        "run": support.team_seat_run(
+            support.team_cli_route("cursor-agent", CredentialProvider.CURSOR, LOGIN),
+            "grok-4.7-high",
+            effort="high",
+        ),
+    }
     levels = {"refused": "ultra", "passed": "high", "silent": None}
     members = [{"name": n, "cli": "codex", "reasoning": r} for n, r in levels.items()]
+    command = "codex -m {model} -c effort={reasoning}"
+    members += [
+        {"name": "filled", "cli": "codex", "reasoning": "ultra", "command": command},
+        {"name": "named", "cli": "cursor-agent", "reasoning": "high"},
+    ]
     _written(_runner(tmp_path), _spec(_roles(seats, members=members)))
     assert [r.getMessage() for r in caplog.records if "effort" in r.getMessage()] == [
         "refused: Harbor cannot pass effort 'ultra' to codex, so it runs at the CLI's "
-        "own default"
+        "own default",
+        "filled: Harbor cannot pass effort 'ultra' to codex, so it runs at the CLI's "
+        "own default unless the task's own command passes it",
     ]
 
 

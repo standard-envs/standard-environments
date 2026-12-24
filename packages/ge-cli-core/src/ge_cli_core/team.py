@@ -185,12 +185,13 @@ def command_inputs(member: dict[str, Any]) -> tuple[bool, bool]:
 
 def used_reasoning(member: dict[str, Any]) -> str | None:
     """The effort a member runs with: none when its own command has no place for the
-    one it names, which leaves its model's name to say one."""
-    model, reasoning = command_inputs(member)
-    template = model and "{reasoning}" in (member.get("model") or "")
-    if member.get("command") and not (reasoning or template):
+    one it names and its model's name does not end in it."""
+    binds_model, binds_effort = command_inputs(member)
+    model, effort = member.get("model") or "", member.get("reasoning")
+    named = "{reasoning}" in model or model.endswith(f"-{effort}")
+    if member.get("command") and not (binds_effort or (binds_model and named)):
         return None
-    return member.get("reasoning")
+    return effort
 
 
 def _profile_key(runtime: dict[str, Any]) -> str:

@@ -172,14 +172,19 @@ one, refuses such a seat.
 | one level in the model's name and another its command takes | the one the command takes |
 | a level Harbor's class for the CLI cannot take | the level in the model's name, else none |
 
-A command has a place for an effort when it holds `{reasoning}`, or `{model}` and the
-model holds `{reasoning}` (`used_reasoning`). An agent with no command of its own keeps
-the effort it names. `harbor_takes_effort` asks Harbor's class, because a level the class
-refuses ends the whole trial before the CLI starts. The model must still be on the
-credential's list.
+A command has a place for an effort when it holds `{reasoning}`, or `{model}` and a
+model name that holds `{reasoning}` or ends in that effort (`used_reasoning`). An agent
+with no command of its own keeps the effort it names. `harbor_takes_effort` asks
+Harbor's class, because a level the class refuses ends the whole trial before the CLI
+starts. The model must still be on the credential's list.
+
+Cursor lists one name per level (`grok-4.7-high`). An effort such a name already ends in
+is not passed to Harbor again (`name_says_effort`).
 
 A seat with no effort shows "default effort". When Harbor cannot take the level, the
 runner logs one line with the agent, the level written and that the CLI's default runs.
+For an agent with a command of its own the line adds "unless the task's own command
+passes it".
 
 ## Judge and execution boundary
 

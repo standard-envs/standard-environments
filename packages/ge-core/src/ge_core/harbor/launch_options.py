@@ -438,6 +438,13 @@ def harbor_takes_effort(harness: str, effort: str) -> bool:
     ) and not _options_model_refuses(harness, EFFORT_OPTION, effort)
 
 
+def name_says_effort(harness: str, model: str, effort: str) -> bool:
+    """Whether *model* already names this effort: a provider with no effort values of
+    its own (Cursor) lists a name per level, and Harbor would add it a second time."""
+    row = provider_row_for_harness(harness)
+    return row is not None and not row.effort_values and model.endswith(f"-{effort}")
+
+
 def catalog_choices_for(
     models: Sequence[CatalogModel],
 ) -> dict[str, tuple[Scalar, ...]]:

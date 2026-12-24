@@ -138,3 +138,10 @@
   status: pass
   method: "Read lines 48-60 against description, SeatRefusal and Editor in team-planner.tsx and _seat_key in team_plans.py. The rest of the note was not read."
   details: "The planner shows the effort a seat on its task's command runs at, and the launch's refusal of a credential picked for it."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T06:44:23.176389Z"
+  kind: reread
+  status: pass
+  method: "Read lines 125-200 (tiers and the effort section) against _team_catalog_model, used_reasoning, harbor_takes_effort, name_says_effort, team_seat_run and _write_team_seats. The rest of the note was not read."
+  details: "A level that ends the model's name counts as passed, Cursor's names are not given it twice, and the log line names the task's own command (2026-12-24)."
