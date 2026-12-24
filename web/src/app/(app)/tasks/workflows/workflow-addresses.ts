@@ -18,6 +18,11 @@ export function workflowRoundHref(workflowId: string, roundId: string): string {
   return `${workflowHref(workflowId)}/rounds/${roundId}`;
 }
 
+/** Where a custom refinement of a workflow is started. */
+export function workflowRefineHref(workflowId: string): string {
+  return `${workflowHref(workflowId)}/refine`;
+}
+
 /** Where a workflow's settings are, or those of one of its lanes. */
 export function workflowSettingsHref(workflowId: string, lane?: string): string {
   const path = `${workflowHref(workflowId)}/settings`;

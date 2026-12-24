@@ -116,6 +116,10 @@ function service(answer: Answer = doc()) {
       if (status === 0) throw new TypeError("Failed to fetch");
       return new Response(JSON.stringify(body), { status });
     }
+    // The custom refinements card reads its own list; these tests ask nothing of it.
+    if (path.endsWith("/refinements")) {
+      return new Response(JSON.stringify({ format: 1, refinements: [], refinement_texts: [], rounds: [], pull_requests: [], earlier: 0 }));
+    }
     made.calls.push(path);
     return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
   }));

@@ -15,6 +15,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 import { tasksSectionHref } from "../../tasks-sections";
 import { workflowHref, workflowLogHref, workflowSettingsHref } from "../workflow-addresses";
+import { CustomRefinements } from "./custom-refinements";
 import { WorkflowEvents } from "./workflow-events";
 import { WorkflowPageRun } from "./workflow-page-run";
 
@@ -112,6 +113,7 @@ function WorkflowLanes({ workflowId, userId, owned, linked }: {
       ) : records.isError ? (
         <Failure text={UNAVAILABLE} onRetry={retry} />
       ) : null}
+      <CustomRefinements workflowId={workflowId} userId={userId} owned={owned} linked={linked} />
       {/* Records the list card cached hold no runs or rounds, so no run's status is read from them. */}
       <Lanes
         workflowId={workflowId}

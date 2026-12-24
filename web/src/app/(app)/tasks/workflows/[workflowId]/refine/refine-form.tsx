@@ -1,0 +1,178 @@
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { MachineCost } from "@/components/machine-cost";
+import { Failure, refusalOf } from "@/components/workflow-refinement";
+import { lanesOf, useRunPages } from "@/components/workflow-runs";
+import { DatasetRequestError } from "@/data/dataset-client";
+import { refinementKeys, startCustomRefinement } from "@/data/refinement-client";
+import type { TraceFolderDetail } from "@/data/traces-client";
+import { useLeaveGuard } from "@/lib/use-leave-guard";
+import { formatRelative } from "@/lib/utils";
+
+import { workflowHref } from "../../workflow-addresses";
+import { WorkflowFolder } from "../workflow-page";
+import { keepDraft, type RefinementDraft, restoreDraft } from "./refine-draft";
+
+const LEAVE = "What you typed stays in this tab until you close it. Leave the form?";
+
+/** The typed fields, in the order the form shows them. */
+const FIELDS = [["wrong", "What went wrong"], ["goal", "Goal"], ["notes", "Notes"]] as const;
+
+type Repository = NonNullable<TraceFolderDetail["refinement"]>["repository"];
+
+/** The page that starts a custom refinement of one workflow, for its owner. */
+export function RefineFormView({ workflowId }: { workflowId: string }) {
+  return (
+    <WorkflowFolder workflowId={workflowId}>
+      {(folder, userId, failed) => (
+        <div className="mx-auto w-full max-w-3xl">
+          <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+            <Link className="button-secondary" href={workflowHref(workflowId)}>
+              {folder.name}
+            </Link>
+            <h1 className="text-[15px] font-medium">Start a refinement</h1>
+          </header>
+          <div className="space-y-3 p-4">
+            {failed}
+            {folder.owner_id === userId ? (
+              <Form key={`${userId} ${workflowId}`} userId={userId} workflowId={workflowId} repository={folder.refinement?.repository ?? null} />
+            ) : (
+              <Failure text="Only the workflow's owner can start a refinement." />
+            )}
+          </div>
+        </div>
+      )}
+    </WorkflowFolder>
+  );
+}
+
+/** What a refused or unanswered start says. */
+function failureOf(error: unknown): string {
+  if (error instanceof DatasetRequestError && error.status === 404) return "This run was not found.";
+  const said = refusalOf(error);
+  return said.charAt(0).toUpperCase() + said.slice(1);
+}
+
+/** The picker's value for one run: its lane and folder, whatever they hold. */
+function runValue(lane: string, folder: string): string {
+  return JSON.stringify([lane, folder]);
+}
+
+/** The run, the typed words and Start. */
+function Form({ userId, workflowId, repository }: { userId: string; workflowId: string; repository: Repository }) {
+  const [draft, setDraft] = useState(() => restoreDraft(userId, workflowId));
+  /** Change what is kept. */
+  const change = (patch: Partial<RefinementDraft>) => setDraft((was) => keepDraft(userId, workflowId, { ...was, ...patch }));
+  const list = useRunPages(workflowId, userId, true);
+  const router = useRouter();
+  const client = useQueryClient();
+  const picked = draft.run;
+  const start = useMutation({
+    mutationFn: () => {
+      const { id, goal, wrong, notes } = draft;
+      return startCustomRefinement(workflowId, { id, lane: picked?.lane ?? "", run: picked?.folder ?? "", goal, wrong, notes });
+    },
+    onSuccess: () => {
+      // The next start is another refinement; what was typed stays.
+      change({ id: crypto.randomUUID() });
+      void client.invalidateQueries({ queryKey: refinementKeys.custom(userId, workflowId) });
+      router.push(workflowHref(workflowId));
+    },
+  });
+  const typed = FIELDS.some(([field]) => draft[field] !== "");
+  useLeaveGuard(typed && !start.isSuccess, LEAVE);
+
+  const runs = (list.data?.pages.flatMap((page) => page.runs) ?? []).filter((run) => run.ended_at !== null);
+  // A run picked from a row of the list may be on a page not read yet.
+  const listed = runs.some((run) => run.lane === picked?.lane && run.folder === picked.folder);
+  const asked = draft.wrong.trim() !== "" || draft.goal.trim() !== "";
+  const ready = repository !== null && picked !== null && asked;
+
+  return (
+    <form
+      className="surface-card space-y-3 p-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (ready && !start.isPending) start.mutate();
+      }}
+    >
+      <label className="block space-y-1 text-[12px] text-muted">
+        <span className="block">Run</span>
+        <select
+          className="input max-w-full text-[12px]"
+          value={picked ? runValue(picked.lane, picked.folder) : ""}
+          onChange={(event) => {
+            const run = runs.find((each) => runValue(each.lane, each.folder) === event.target.value);
+            if (run) change({ run: { lane: run.lane, folder: run.folder, name: run.name } });
+          }}
+        >
+          <option value="" disabled>
+            Choose a run
+          </option>
+          {picked && !listed ? (
+            <option value={runValue(picked.lane, picked.folder)}>
+              {picked.lane} · {picked.name}
+            </option>
+          ) : null}
+          {lanesOf(runs).map((lane) => (
+            <optgroup key={lane.name} label={lane.name}>
+              {lane.runs.map((run) => (
+                <option key={run.run_id} value={runValue(run.lane, run.folder)}>
+                  {lane.name} · {run.name}
+                  {run.ended_at ? ` · ${formatRelative(run.ended_at)}` : ""}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </label>
+      {!list.data ? (
+        list.isError ? (
+          <Failure text="Could not load this workflow's runs." onRetry={() => void list.refetch()} />
+        ) : (
+          <p className="font-mono text-[11px] text-faint">Loading runs…</p>
+        )
+      ) : runs.length === 0 && !list.hasNextPage ? (
+        <p className="font-mono text-[11px] text-faint">No finished runs yet.</p>
+      ) : null}
+      {list.hasNextPage ? (
+        <button type="button" className="button-secondary" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+          Show more runs
+        </button>
+      ) : null}
+      <dl className="text-[12px]">
+        <dt className="text-muted">Repository</dt>
+        <dd className="break-words font-mono">
+          {repository ? `${repository.full_name} · ${repository.folder || "whole repository"}` : "None linked"}
+        </dd>
+      </dl>
+      {FIELDS.map(([field, label]) => (
+        <label key={field} className="block space-y-1 text-[12px] text-muted">
+          <span className="block">{label}</span>
+          <textarea className="input min-h-20 w-full text-[12px]" value={draft[field]} onChange={(event) => change({ [field]: event.target.value })} />
+        </label>
+      ))}
+      <MachineCost id="refine-cost" what="Starting a refinement" />
+      {start.isError ? <p role="alert" className="text-[12px] text-err">{failureOf(start.error)}</p> : null}
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="submit" className="button-primary" disabled={!ready || start.isPending} aria-describedby="refine-cost">
+          {start.isPending ? "Starting…" : "Start"}
+        </button>
+        {repository === null ? (
+          <p className="text-[11.5px] text-warn">
+            <Link className="underline" href={workflowHref(workflowId)}>
+              Link a repository to this workflow first.
+            </Link>
+          </p>
+        ) : asked ? null : (
+          <p className="text-[11.5px] text-warn">Say what went wrong, or give a goal.</p>
+        )}
+      </div>
+    </form>
+  );
+}

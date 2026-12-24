@@ -1,0 +1,172 @@
+"use client";
+
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { MachineCost } from "@/components/machine-cost";
+import { Chip } from "@/components/ui/chip";
+import { counted, Failure } from "@/components/workflow-refinement";
+import { reasonText, RoundChip } from "@/components/workflow-round";
+import { type CustomRefinement, fetchCustomRefinements, refinementKeys, startCustomRefinement } from "@/data/refinement-client";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { formatRelative } from "@/lib/utils";
+
+import { workflowRefineHref, workflowRoundHref } from "../workflow-addresses";
+import { keepDraft, untouched } from "./refine/refine-draft";
+import { pressFailure } from "./workflow-run-actions";
+
+interface Place {
+  readonly workflowId: string;
+  readonly userId: string;
+  readonly owned: boolean;
+  /** Whether the workflow has a linked repository. */
+  readonly linked: boolean;
+}
+
+/** The refinements a person asked for in one workflow, newest first. */
+export function CustomRefinements(place: Place) {
+  const { workflowId, userId, owned } = place;
+  const key = refinementKeys.custom(userId, workflowId);
+  const list = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchCustomRefinements(workflowId, undefined, signal) });
+  useLiveSubjects([liveSubject.refinement(workflowId)], key);
+  const [opened, setOpened] = useState(false);
+  const shown = list.data?.rows ?? [];
+  // The older ones are read only once asked for, a page at a time, from before the newest.
+  const newest = shown[0]?.id;
+  const older = useInfiniteQuery({
+    queryKey: [...key, "earlier", newest],
+    enabled: opened && newest !== undefined,
+    initialPageParam: newest,
+    queryFn: ({ pageParam, signal }) => fetchCustomRefinements(workflowId, pageParam, signal),
+    getNextPageParam: (page) => (page.earlier > 0 ? page.rows.at(-1)?.id : undefined),
+  });
+  const rest = (older.data?.pages.flatMap((page) => page.rows) ?? []).filter((row) => !shown.some((each) => each.id === row.id));
+  const earlier = list.data?.earlier ?? 0;
+
+  return (
+    <section aria-label="Custom refinements" className="surface-card overflow-hidden">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+        <h2 className="font-mono text-[11.5px] font-medium">Custom refinements</h2>
+        {owned ? (
+          <Link className="button-secondary ml-auto" href={workflowRefineHref(workflowId)}>
+            Start a refinement
+          </Link>
+        ) : null}
+      </div>
+      <div className="space-y-2 px-4 py-2">
+        {list.isError ? (
+          <Failure text={list.data ? "Could not refresh refinements." : "Could not load refinements."} onRetry={() => void list.refetch()} />
+        ) : null}
+        {!list.data ? (
+          list.isError ? null : <p className="font-mono text-[11px] text-faint">Loading refinements…</p>
+        ) : shown.length === 0 ? (
+          <p className="font-mono text-[11px] text-faint">No custom refinements yet.</p>
+        ) : (
+          <ul aria-label="Refinements" className="divide-y divide-border-soft">
+            {[...shown, ...(opened ? rest : [])].map((row) => (
+              <Row key={row.id} row={row} {...place} />
+            ))}
+          </ul>
+        )}
+        {earlier > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="button-secondary" aria-expanded={opened} onClick={() => setOpened(!opened)}>
+              {counted(earlier, "earlier refinement")}
+            </button>
+            {opened && older.isFetching ? <p className="font-mono text-[11px] text-faint">Loading refinements…</p> : null}
+            {opened && older.isError ? <Failure text="Could not load earlier refinements." onRetry={() => void older.refetch()} /> : null}
+            {opened && older.hasNextPage ? (
+              <button type="button" className="button-secondary" disabled={older.isFetchingNextPage} onClick={() => void older.fetchNextPage()}>
+                Show more
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+/** A round's status once it has one, else how far asking for it got. */
+function Status({ row }: { row: CustomRefinement }) {
+  if (row.roundStatus) return <RoundChip status={row.roundStatus} />;
+  if (row.status === "starting") return <Chip tone="accent">Starting</Chip>;
+  if (row.status === "not_started") return <Chip tone="warn">Not started yet</Chip>;
+  return <Chip>{row.status}</Chip>;
+}
+
+/** What was typed, under the names the form gives it. */
+const TYPED = [["wrong", "What went wrong"], ["goal", "Goal"], ["notes", "Notes"]] as const;
+
+/** One refinement: how it stands, what was asked, and what can be done with it. */
+function Row({ row, workflowId, userId, owned, linked }: Place & { row: CustomRefinement }) {
+  const router = useRouter();
+  const number = row.pullRequest?.split("/").at(-1);
+  /** Open the form filled from this row: a new refinement, under an id of its own. */
+  function again() {
+    const run = { lane: row.lane, folder: row.run, name: row.runName };
+    keepDraft(userId, workflowId, { ...untouched(), run, wrong: row.wrong, goal: row.goal, notes: row.notes });
+    router.push(workflowRefineHref(workflowId));
+  }
+  return (
+    <li className="space-y-1 py-2.5">
+      <p className="flex flex-wrap items-center gap-2">
+        <Status row={row} />
+        <span className="min-w-0 break-words text-[13px] font-medium">{(row.wrong.trim() || row.goal.trim()).split("\n")[0]}</span>
+      </p>
+      <p className="font-mono text-[10.5px] text-faint">
+        {row.runName} · {row.lane} · {formatRelative(row.requestedAt)}
+      </p>
+      {row.waiting ? <p className="text-[11.5px] text-warn">{reasonText(row.waiting, linked)}</p> : null}
+      <details>
+        <summary className="cursor-pointer text-[12px] text-muted">{owned ? "What you asked" : "What was asked"}</summary>
+        <dl className="space-y-1 py-1 text-[12px]">
+          {TYPED.filter(([field]) => row[field]).map(([field, label]) => (
+            <div key={field}>
+              <dt className="text-faint">{label}</dt>
+              <dd className="whitespace-pre-wrap break-words">{row[field]}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+      <div className="flex flex-wrap items-center gap-2">
+        {row.round ? (
+          <Link className="button-secondary" href={workflowRoundHref(workflowId, row.round)}>
+            Open plan
+          </Link>
+        ) : null}
+        {owned && row.roundStatus === "plan_failed" ? (
+          <button type="button" className="button-secondary" onClick={again}>
+            Start again
+          </button>
+        ) : null}
+        {row.pullRequest ? (
+          <a className="text-[12px] underline" href={row.pullRequest} target="_blank" rel="noreferrer">
+            Pull request #{number}
+          </a>
+        ) : null}
+      </div>
+      {row.tryAgain ? <TryAgain row={row} workflowId={workflowId} userId={userId} /> : null}
+    </li>
+  );
+}
+
+/** Ask again for a refinement that has not started, under its own id so it starts once. */
+function TryAgain({ row, workflowId, userId }: { row: CustomRefinement; workflowId: string; userId: string }) {
+  const client = useQueryClient();
+  const press = useMutation({
+    mutationFn: () => startCustomRefinement(workflowId, row),
+    onSettled: () => client.invalidateQueries({ queryKey: refinementKeys.custom(userId, workflowId) }),
+  });
+  return (
+    <div className="space-y-1">
+      <MachineCost what="Starting a refinement" />
+      <button type="button" className="button-secondary" disabled={press.isPending || !row.tryAgain?.enabled} onClick={() => press.mutate()}>
+        {press.isPending ? "Sending…" : row.tryAgain?.label}
+      </button>
+      {press.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(press.error, "run")}</p> : null}
+    </div>
+  );
+}
