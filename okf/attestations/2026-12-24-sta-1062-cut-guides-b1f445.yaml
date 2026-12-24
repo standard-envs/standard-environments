@@ -1,0 +1,21 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1062-cut-guides"
+  at: "2026-12-24T06:51:10.072028Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against docs_seed.json, the docs_seed files and web/src/lib/docs-targets.ts on this branch, and compared every removed guide block with the guides the registering build adds. Passages not changed here were not re-verified."
+  details: "STA-1062: the Organizations, Charges, People and Compute usage guides leave this repository; a build that registers those sections adds them through guide_folders."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/sta-1062-cut-guides"
+  at: "2026-12-24T06:51:10.072028Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against docs_seed.json, the docs_seed files and web/src/lib/docs-targets.ts on this branch, and compared every removed guide block with the guides the registering build adds. Passages not changed here were not re-verified."
+  details: "STA-1062: the Organizations, Charges, People and Compute usage guides leave this repository; a build that registers those sections adds them through guide_folders."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1062-cut-guides"
+  at: "2026-12-24T06:51:10.072028Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against docs_seed.json, the docs_seed files and web/src/lib/docs-targets.ts on this branch, and compared every removed guide block with the guides the registering build adds. Passages not changed here were not re-verified."
+  details: "STA-1062: the Organizations, Charges, People and Compute usage guides leave this repository; a build that registers those sections adds them through guide_folders."

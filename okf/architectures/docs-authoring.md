@@ -108,8 +108,8 @@ Its `analyze-metrics-shared` paragraph (STA-1034-P2) says which selections of a 
 Its `analyze-metrics-opening-group` paragraph (STA-1240) says which group Standard opens on when neither the link nor an earlier visit names one, which groups it passes over, when Metrics waits to know the group, and that the page keeps that group without saving it.
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
-STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP,
-Read a trial and Settings → Charges. The billing guide also explains zero-charge upload transfer.
+STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP and
+Read a trial.
 Evaluations locates the tag list under Task metadata. Custom benchmarks covers
 seat defaults, catalog overrides, the shared judge and the trial preview.
 Its `custom-benchmarks-team-axes` paragraph says which options a replaced seat takes.
