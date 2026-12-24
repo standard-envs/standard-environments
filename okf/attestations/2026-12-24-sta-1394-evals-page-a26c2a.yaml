@@ -54,13 +54,6 @@
   status: unknown
   method: "Dependency-only: searched the body, frontmatter left out, for live event/subject/notice/change, eval, evals, docs-targets, DOCS_TARGETS, tasks-evals, /refinement and routers/refinement. The matching lines were read: none says anything this change makes untrue. The rest was not read."
   details: "STA-1394 adds three eval routes, one docs target and the Evals list."
-- note: "okf/architectures/trace-data.md"
-  by: "claude/sta-1394-evals-page"
-  at: "2026-12-24T01:03:00.325535Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: searched the body, frontmatter left out, for live event/subject/notice/change, eval, evals, docs-targets, DOCS_TARGETS, tasks-evals, /refinement and routers/refinement. The matching lines were read: none says anything this change makes untrue. The rest was not read."
-  details: "STA-1394 adds three eval routes, one docs target and the Evals list."
 - note: "okf/adrs/adr-0092-refinement-job-admission.md"
   by: "claude/sta-1394-evals-page"
   at: "2026-12-24T01:03:02.515476Z"
