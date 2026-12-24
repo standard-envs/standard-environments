@@ -15,6 +15,7 @@ import time
 import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from dataclasses import replace
 from functools import partial
 from itertools import chain
 from typing import Any, Protocol
@@ -65,11 +66,17 @@ from ge_core.bundle import CorruptBundleObject, LegacyTarballBundle, admission_v
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.gpus import task_gpu_requests
+from ge_core.gcp_batch.machine_types import launch_type, machine_shape
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
 from ge_core.gcp_batch.shape import (
+    ENVIRONMENT_COMPOSE,
     InvalidHostKernelMin,
+    agent_phase_need,
+    declared_task,
     parse_host_kernel_min,
+    raised_for_unbounded,
     raw_host_kernel_min,
+    with_compose,
 )
 from ge_core.harbor.compose_networks import VerifierApprovalRequired
 from ge_core.harbor.image_sources import (
@@ -125,6 +132,10 @@ def _timed_stage(stage: str, *, context: str):
 
 
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
+#: What a start.sh launch gets when it names no machine (the principal's sizes,
+#: 2026-12-24): task.toml, which gave it 2 vCPUs, does not size its agents.
+START_SH_MACHINE = "e2-custom-8-16384"
+START_SH_DISK_GB = 100
 
 
 class _GroupImageBudget(GroupImageBudget):
@@ -630,6 +641,9 @@ async def _resolve_sandbox(
     if start_sh:
         # Batch reruns a preempted SPOT task, which would pay for the whole team twice.
         kwargs.setdefault("provisioning_model", "STANDARD")
+        kwargs.setdefault(
+            "disk_gb", max(START_SH_DISK_GB, settings.gcpbatch.boot_disk_gb)
+        )
     task_cas = (
         CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
         if settings.storage.backend is StorageBackend.GCS
@@ -664,6 +678,11 @@ async def _resolve_sandbox(
                 )
                 reasons.extend(toml_reasons)
                 kwargs.update(toml_kwargs)
+                # A GPU task's shape sets its machine, so no CPU type is named for it.
+                if start_sh and not (kwargs.get("machine_type") or kwargs.get("gpus")):
+                    kwargs["machine_type"] = await asyncio.to_thread(
+                        _start_sh_machine, root, settings.gcpbatch.machine_type
+                    )
                 reasons.extend(gpu_reasons(settings.gcpbatch, kwargs))
                 if kernel_reason := settings.gcpbatch.host_kernel_reason(
                     kwargs.get("host_kernel_min")
@@ -757,6 +776,27 @@ async def _retain_runtime(
         if hasattr(task, attribute):
             setattr(task, attribute, value)
     return requirements.verifier_environment_mode, requirements.has_explicit_steps, refs
+
+
+def _start_sh_machine(root: TaskPath, configured: str) -> str | None:
+    """The machine a launcher that names none gets: START_SH_MACHINE, or by the launch's
+    own rule a larger one when the task's declared sizes already take more than that."""
+    compose = root / ENVIRONMENT_COMPOSE
+    files = {ENVIRONMENT_COMPOSE: compose.read_bytes()} if compose.is_file() else {}
+    try:
+        task = with_compose(declared_task((root / "task.toml").read_bytes()), files)
+    except ValueError:
+        return START_SH_MACHINE
+    need = raised_for_unbounded(agent_phase_need(task, in_place=True), task, configured)
+    least = machine_shape(START_SH_MACHINE)
+    today = machine_shape(launch_type(need, configured) or "")
+    if least is None or today is None:
+        return None  # The launch keeps its own answer for a task no type holds.
+    if today.vcpus <= least.vcpus and today.memory_mib <= least.memory_mib:
+        return START_SH_MACHINE
+    cpus = max(need.cpus, least.vcpus)
+    memory_mib = max(need.memory_mib, least.memory_mib)
+    return launch_type(replace(need, cpus=cpus, memory_mib=memory_mib), configured)
 
 
 def _gcpbatch_toml_admission(toml_path: TaskPath) -> tuple[list[str], dict[str, Any]]:

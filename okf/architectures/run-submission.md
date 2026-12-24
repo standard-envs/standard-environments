@@ -6038,7 +6038,10 @@ not `gcpbatch`, and when the stored files hold no `team/launcher/start.sh`.
 `resolve_sandbox` then skips the Compose policy and the image checks and marks the job
 `graded_in_place`. It also stores `STANDARD` when the request names no
 `sandbox.provisioning_model`, whatever the deployment's default, since Batch reruns a
-preempted SPOT task and the launcher would start the whole team again. The worker's own Compose check (`_require_job_compose`) skips it too. A regrade drops the key and the agent name, so it never starts the launcher. Such a
+preempted SPOT task and the launcher would start the whole team again. A request that names
+no `machine_type` stores `e2-custom-8-16384`, or a larger type when the sizes the task
+declares already take more (`_start_sh_machine`), and one that names no `disk_gb` stores
+100, or the deployment's default when that is larger. A GPU task stores no machine type. The worker's own Compose check (`_require_job_compose`) skips it too. A regrade drops the key and the agent name, so it never starts the launcher. Such a
 job has no lineup row, so `runs_team` does not count it as a team run; its trials name
 `team-harness` and read as a team's. No page offers this launch yet.
 

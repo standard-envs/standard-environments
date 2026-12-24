@@ -82,6 +82,50 @@ async def test_a_launcher_gets_a_machine_that_is_never_rerun_unless_spot_is_aske
     assert sandbox_columns(kwargs)["sandbox_provisioning_model"] == stored
 
 
+def _sized(size: str) -> str:
+    """A task.toml whose environment declares *size*."""
+    return f'version = "1.0"\n[environment]\n{size}\n'
+
+
+@pytest.mark.parametrize(
+    ("start_sh", "size", "asked", "machine", "disk"),
+    [
+        (True, "cpus = 2\nmemory_mb = 4096", {}, "e2-custom-8-16384", 100),
+        (True, "", {}, "e2-custom-8-16384", 100),
+        (
+            True,
+            "cpus = 2\nmemory_mb = 4096",
+            {"machine_type": "e2-standard-4", "disk_gb": 60},
+            "e2-standard-4",
+            60,
+        ),
+        # More CPUs, or more memory alone, never gets fewer of the other than 8 and 16.
+        (True, "cpus = 12\nmemory_mb = 4096", {}, "n2-standard-16", 100),
+        (True, "cpus = 2\nmemory_mb = 40960", {}, "n2-highmem-8", 100),
+        # Its GPU shape sets the machine, so no CPU type is named beside it.
+        (True, 'gpus = 1\ngpu_types = ["T4"]', {}, None, 100),
+        (False, "cpus = 2\nmemory_mb = 4096", {}, None, None),
+    ],
+)
+async def test_a_launcher_that_names_no_machine_gets_room_for_what_it_starts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, start_sh, size, asked, machine, disk
+) -> None:
+    """task.toml sizes the task's containers and not the launcher's agents, so it can
+    raise the machine and never lower it; a named one and an ordinary launch stay."""
+    _serve(monkeypatch, tmp_path, _sized(size), START_SH)
+    _, kwargs = await resolve_sandbox(
+        SELECTION.model_copy(update=asked),
+        settings=_settings(),
+        storage=object(),
+        task=SimpleNamespace(task_id=None, archive_digest="sha256:a", org="o"),
+        session=AsyncMock(),
+        start_sh=start_sh,
+    )
+    columns = sandbox_columns(kwargs)
+    assert columns["sandbox_machine_type"] == machine
+    assert columns["sandbox_disk_gib"] == disk
+
+
 async def test_a_version_without_a_start_sh_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:

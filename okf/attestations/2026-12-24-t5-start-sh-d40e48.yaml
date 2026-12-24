@@ -96,3 +96,10 @@
   status: pass
   method: "Re-read the start.sh subsection after its STANDARD and regrade sentences changed, against sandbox._resolve_sandbox, gcp_batch/client.py's retry count and jobs.retry_grading_job; test_start_sh_launch.py passes. The rest of the note was not re-read."
   details: "A start.sh launch stores STANDARD unless SPOT is named, and a regrade drops the agent name with the key (STA-1585)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:44:00.504119Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start.sh subsection after its machine and disk sentence was added, against sandbox._resolve_sandbox and sandbox._start_sh_machine; test_start_sh_launch.py passes. The rest of the note was not re-read."
+  details: "A start.sh launch that names no machine or disk stores 8 vCPUs, 16 GB and 100 GB, or more when the task declares more (STA-1585)."

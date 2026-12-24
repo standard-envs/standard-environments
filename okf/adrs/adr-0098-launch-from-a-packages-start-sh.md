@@ -68,8 +68,10 @@ anyone else. A retry is open to the job's submitter alone, who is that person.
   give the launcher.
 - Submit neither checks nor freezes images, since the launcher builds and pulls
   its own. Our Compose policy is not applied either.
-- The machine is sized from `task.toml`. A launcher that starts more than it
-  declares there needs a machine type and a disk named in the launch.
+- `task.toml` sizes the task's own containers and not what the launcher starts beside
+  them. A launch that names no machine type gets 8 vCPUs and 16 GB
+  (`e2-custom-8-16384`), and one that names no disk gets 100 GB. A task that declares
+  more gets a larger machine or disk. A GPU task keeps the machine of its GPU shape.
 - It gets a STANDARD machine unless the launch names SPOT, whatever the deployment's
   default: Batch reruns a preempted SPOT task, which would pay for the whole team twice.
 - `done.json` records no Harbor commit, because the launcher brings its own Harbor.
