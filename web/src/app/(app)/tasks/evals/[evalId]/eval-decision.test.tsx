@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { createQueryClient } from "@/lib/query-client";
 
 import {
   AT, EVAL, evalDocument, gateRecord, TASK, taskRecord, trialRecord,
@@ -45,15 +46,16 @@ function app(read: Record<string, unknown>) {
       return new Response(JSON.stringify(made.read[BASE]));
     }
     if (!(asked in made.read)) throw new Error(`unexpected fetch ${asked}`);
-    return new Response(JSON.stringify(made.read[asked]));
+    const found = made.read[asked];
+    return found instanceof Response ? found.clone() : new Response(JSON.stringify(found));
   }));
   return made;
 }
 
 /** The page once its eval is read. */
-async function open(read: Record<string, unknown>) {
+async function open(read: Record<string, unknown>, client?: ReturnType<typeof createQueryClient>) {
   const made = app(read);
-  const { Wrapper } = liveWrapper();
+  const { Wrapper } = liveWrapper(client);
   const page = render(<EvalPageView evalId={EVAL} />, { wrapper: Wrapper });
   await screen.findByRole("region", { name: TASK });
   return { made, page };
@@ -87,6 +89,15 @@ it("sends the repository the confirm step showed, once, also when it changed sin
 
   await userEvent.dblClick(within(task()).getByRole("button", { name: "Open pull request" }));
   expect(made.sent).toEqual([[`${BASE}/tasks/${TASK_ID}/decision`, { action: "accept", repository: "example-org/notes" }]]);
+});
+
+it("asks once for a repository that is refused, on the app's own query client", async () => {
+  const why = "The linked repository can't be reached.";
+  const refused = new Response(JSON.stringify({ detail: why }), { status: 409 });
+  await open({ [BASE]: decidable(), [`${BASE}/target`]: refused }, createQueryClient());
+  await userEvent.click(within(task()).getByRole("button", { name: "Accept (PR)" }));
+  expect(await within(task()).findByText(why, {}, { timeout: 5000 })).toBeInTheDocument();
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/target"))).toHaveLength(1);
 });
 
 it.each([

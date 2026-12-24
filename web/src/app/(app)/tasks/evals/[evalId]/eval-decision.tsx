@@ -150,6 +150,8 @@ function Confirm({ userId, evalId, task, action, team, unfinished, onBack, onSen
     // What the person reads is what is sent: it is not read again while they decide, and not kept after.
     staleTime: Infinity,
     gcTime: 0,
+    // A refusal is final, and a failure has its own Retry button.
+    retry: false,
   });
   const back = <button type="button" className="button-secondary" onClick={onBack}>Back</button>;
 
