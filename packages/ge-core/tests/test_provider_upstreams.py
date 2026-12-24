@@ -336,8 +336,8 @@ async def test_an_own_key_keeps_the_rows_price_past_its_window() -> None:
 
 
 def test_the_kept_rate_is_dropped_when_the_list_is_saved() -> None:
-    """Only the key owner's own pricing keeps an old row rate: a stored list never
-    carries that to a later reader, a platform launch included."""
+    """Only the key owner's own pricing keeps an old row rate: a saved key list drops
+    that, so no later reader inherits it, a platform launch included."""
     row = MODEL_PROVIDERS["deepseek"]
     checked = (datetime.now(UTC) - timedelta(days=31)).date()
     row = replace(

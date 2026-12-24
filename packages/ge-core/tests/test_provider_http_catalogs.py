@@ -1513,6 +1513,7 @@ async def test_the_platforms_own_listing_still_lapses_an_old_row_price() -> None
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """DeepSeek's list, which carries no prices."""
         return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
 
     catalog = OpenAICompatibleModelsCatalog(
