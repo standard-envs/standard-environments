@@ -60,12 +60,17 @@ workflow and environment.
 
 1. Merge the version change: `cli/pyproject.toml` and `packages/ge-cli-core/pyproject.toml`
    name the same version, and the CLI pins that version of core.
-   Then build `main` without publishing, and install the two wheels it built.
-   uv takes their dependencies from PyPI.
+   Then build `main` without publishing.
 
    ```bash
    RUN=$(basename "$(gh workflow run pypi-publish.yml --ref main)")
-   gh run watch "$RUN" --exit-status
+   gh run view "$RUN" --web
+   ```
+
+   The run's page shows when it finishes. If it succeeded, install the two wheels it built.
+   uv takes their dependencies from PyPI.
+
+   ```bash
    COMMIT=$(gh run view "$RUN" --json headSha --jq .headSha)
    gh run download "$RUN" --name cli-distributions --dir "cli-$RUN"
    uv tool run --isolated --default-index https://pypi.org/simple/ \
