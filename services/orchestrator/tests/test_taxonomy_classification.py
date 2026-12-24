@@ -439,8 +439,15 @@ async def test_report_releases_each_evidence_batch_before_extracting_the_next(
     def digest(evidence):
         return f"sha256:{evidence.task_id:0>64}"
 
+    async def run_inline(function, /, *args, **kwargs):
+        """Run the extraction inline, with no worker thread."""
+        return function(*args, **kwargs)
+
+    # A worker thread keeps its result alive until its call returns, so the live count
+    # would follow the scheduler; running it inline makes the count exact.
     monkeypatch.setattr(taxonomy_module, "evidence_from_task", extract)
     monkeypatch.setattr(taxonomy_module, "evidence_digest", digest)
+    monkeypatch.setattr(taxonomy_module.asyncio, "to_thread", run_inline)
     manifest = {
         "dataset": {"name": "example/many"},
         "tasks": [
