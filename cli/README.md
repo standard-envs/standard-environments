@@ -395,16 +395,17 @@ still writes in that turn is added to it, and subagents already running stay
 with the run that started them. Your next prompt starts a new run, with its own
 steps and token count. In connected projects where sending is on (and not in a
 named run or a sub-agent), the Claude Code, Codex, Antigravity and Pi hooks
-quietly pass this instruction to the agent at session start, so you will not
-see it in the terminal: run `se workflow done --cli <cli>` when the work is
-finished or the user says to stop, not before and not after every answer, and
-do not end a shared `SE_WORKFLOW_RUN` unless asked. Grok ignores passive hook
-output, so `se workflow connect --cli grok` prints one line with the same words
-to add to `AGENTS.md`. Claude Code passes it only with a `live-traces` plugin newer
+pass this instruction to the agent at session start: run
+`se workflow done --cli <cli>` when the work is finished or the user says to
+stop, not before and not after every answer, and do not end a shared
+`SE_WORKFLOW_RUN` unless asked. An Antigravity run includes the instruction as a
+system step. Grok does not give session-start hook output to the agent, so
+`se workflow connect --cli grok` prints one line with the same words to add to
+`AGENTS.md`. Claude Code passes it only with a `live-traces` plugin newer
 than 0.1.2, as 0.1.2 discards the hook's output. For another CLI connected with an
 earlier `se`, run `connect` with `--cli` again. If nobody runs `done`, the lead
-session and its subagents share one run that ends with the lead and reopens on resume; after `done`,
-resuming leaves the run closed until your next prompt. After `/clear`, a new
+session and its subagents share one run that ends with the lead and reopens on
+resume; after `done`, resuming leaves the run closed until your next prompt. After `/clear`, a new
 session starts a new run. A fork (`--fork-session` or `/branch`) is a session of its
 own and sends only its own turns, not those copied from its parent, even if the
 parent was never traced. If the fork's start hook did not run, the copied turns are
@@ -555,9 +556,9 @@ The hooks run at session start, at each prompt, before and after each tool call 
 tool dispatch or MCP failures), at turn stop (including cancelled and failed turns), and
 at session end (in-turn hooks detach at once; `SessionEnd` uses `--wait` with a
 10-second timeout so the final end request finishes before Grok's daemon exits, and
-exit can wait up to 10 seconds when the server does not answer). Grok ignores
-session-start hook output, so `se workflow connect --cli grok` prints a line with the
-run-end instruction to place in `AGENTS.md`. Grok's transcript
+exit can wait up to 10 seconds when the server does not answer). Grok does not give
+session-start hook output to the agent, so `se workflow connect --cli grok` prints a
+line with the run-end instruction to place in `AGENTS.md`. Grok's transcript
 holds prompts, assistant text and tool calls, never tool results, and rewrites the
 active assistant record in place as calls are added. The worker therefore holds the
 trailing assistant record until `Stop` (`end_turn`) or until a later record follows it

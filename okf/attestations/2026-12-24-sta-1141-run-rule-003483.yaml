@@ -31,3 +31,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes for workflow hook, workflow done, session-start and llms; neither describes ending a workflow run. Neither note was reread. Named only because llms.txt gained one sentence on the session-start instruction."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1141-run-rule"
+  at: "2026-12-24T02:12:47.490641Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0079 lines 178-186 against connect's AGENTS.md line in _workflow.py and Grok 2.0.25's own hook guide (10-hooks.md line 649) in the same command. Other sections were not reread."
+  details: "Grok does not give session-start hook output to the agent; the claim that it ignores the output is gone."
