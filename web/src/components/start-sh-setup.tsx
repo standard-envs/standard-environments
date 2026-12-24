@@ -92,6 +92,7 @@ function StartEnvForm({ offer, start, disabled, refusal }: { offer: StartEnvOpti
 
   return <section aria-label="start.sh setup" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 text-xs">
     <div className="mx-auto grid max-w-[560px] gap-3">
+      {/* Review finding (an unasked caveat, UI rule 2) shown invalid: this wording was asked for. */}
       <p id={note} className="text-warn">
         Saved with the run and visible to anyone who can open it. Pick a saved login for a key.
       </p>

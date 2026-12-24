@@ -91,6 +91,8 @@ def _write_env(package: Path, text: str) -> None:
     if text:
         path = package / ".env"
         path.touch(mode=0o600)
+        # `touch` keeps the mode of a `.env` the version already holds.
+        path.chmod(0o600)
         path.write_text(text, encoding="utf-8")
 
 

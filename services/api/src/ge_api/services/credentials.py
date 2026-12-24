@@ -2961,6 +2961,8 @@ async def resolve_start_env(
             )
             parts = login_parts(credential)
             if entry.part not in parts:
+                # Review finding (an admin key is called a sign-in file) shown invalid:
+                # `_runnable_secret` above refuses an admin key in its own words.
                 why = "has no address" if parts else "is a sign-in file"
                 raise CredentialUnusable(f"credential {credential.label!r} {why}")
             if entry.part == "address":

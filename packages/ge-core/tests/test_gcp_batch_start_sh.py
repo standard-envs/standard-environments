@@ -23,6 +23,7 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectMissing
 from ge_core.gcp_batch.runner import PhaseSetupError, run_phase
 from ge_core.gcp_batch.start_sh import (
+    _write_env,
     adopt_job_folder,
     launched_folder,
     start_sh_args,
@@ -199,6 +200,18 @@ async def test_the_picked_names_reach_the_launcher_in_a_private_env_file(
     assert not [p for p in paths if ".env" in p]
     shipped = [p for p in (tmp_path / "shipped").rglob("*") if p.is_file()]
     assert not [p for p in shipped if b"made-up-login" in p.read_bytes()]
+
+
+def test_an_env_the_version_already_holds_is_replaced_and_made_private(
+    tmp_path: Path,
+) -> None:
+    """A version not made by an import can hold a readable `.env` of its author's."""
+    held = tmp_path / ".env"
+    held.write_text("OLD=author\n" * 9)
+    held.chmod(0o644)
+    _write_env(tmp_path, "PROXY_KEY=made-up-login\n")
+    assert held.read_text() == "PROXY_KEY=made-up-login\n"
+    assert held.stat().st_mode & 0o777 == 0o600
 
 
 async def test_a_launch_without_arguments_starts_a_live_run_under_the_jobs_id(

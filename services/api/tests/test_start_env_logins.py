@@ -18,6 +18,7 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 
 ANTHROPIC = CredentialProvider.ANTHROPIC
 OPENAI = CredentialProvider.OPENAI
+ADMIN = CredentialKind.ADMIN_KEY
 API_KEY = CredentialKind.API_KEY
 OAUTH = CredentialKind.OAUTH_SUBSCRIPTION
 PROXY = CredentialKind.API_PROXY
@@ -127,9 +128,10 @@ async def test_a_private_proxy_gives_our_address_and_a_key_for_this_run(
         (OPENAI, API_KEY, "key", {"user_id": "stranger"}, "^KEY: .* is not yours"),
         (OPENAI, API_KEY, "key", {"revoked_at": NOW}, "^KEY: .* was revoked"),
         (OPENAI, OAUTH, "key", {}, "^KEY: .* is a sign-in file"),
+        (OPENAI, ADMIN, "key", {}, "^KEY: .* is an admin key"),
         (OPENAI, API_KEY, "address", {}, "^KEY: .* has no address"),
     ],
-    ids=["someone-else", "revoked", "sign-in-file", "no-address"],
+    ids=["someone-else", "revoked", "sign-in-file", "admin-key", "no-address"],
 )
 async def test_a_login_the_run_cannot_use_is_named(
     store: LocalFileSecretStore,
@@ -139,8 +141,8 @@ async def test_a_login_the_run_cannot_use_is_named(
     values: dict[str, Any],
     refusal: str,
 ) -> None:
-    """Someone else's login, a revoked one, a sign-in file and a missing address stop
-    the launch by the name they were picked for, and leave the row unstamped."""
+    """Someone else's login, a revoked one, a sign-in file, an admin key and a missing
+    address stop the launch by the name they were picked for, the row unstamped."""
     row = await _saved(store, provider, kind, "made-up-secret-value", **values)
     vault = Vault(row)
 
