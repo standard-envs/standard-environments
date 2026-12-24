@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1034-stale"
+  at: "2026-12-24T01:36:05.972766Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed on when a board left open is read again and on starting a Model board over after lost rows. Searched this note with grep -iE for AnalyzeBoard, analyze/status, computed_at, rowsBuild, useRowLosses, reload, left open and run is in progress, and read the matching lines: only the campaign tile and round conversion lines matched, and neither describes this. The body was not otherwise read."
