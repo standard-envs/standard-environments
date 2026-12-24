@@ -53,7 +53,6 @@ covers:
   - "web/src/data/organizations-client.ts"
   - "web/src/data/organizations-hooks.ts"
   - "web/src/data/organizations-hooks.test.ts"
-  - "services/api/src/ge_api/docs_seed/settings-billing-organizations.json"
 sources:
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
   - resource: "services/api/src/ge_api/db/tables/identity.py"

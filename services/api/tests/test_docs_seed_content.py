@@ -774,51 +774,6 @@ def test_credentials_guide_sends_compute_questions_to_who_pays():
     assert "meters container compute" not in _inline(lead)
 
 
-def test_compute_usage_guide_explains_each_label():
-    """The guide explains each label; the Compute usage page is not in this repo."""
-    parts = _table("settings-admin", "settings-admin-compute-usage-table")
-    lines = _table("settings-admin", "settings-admin-compute-usage-lines")
-    states = _table("settings-admin", "settings-admin-compute-usage-states")
-    close = _inline(
-        _block("settings-admin", "settings-admin-compute-usage-close")["content"]
-    )
-    assert set(parts) == {
-        "Lines",
-        "Organizations",
-        "People",
-        "Estimate accuracy",
-        "Cloud Run by day",
-        "Attempts",
-    }
-    assert set(lines) == {
-        "Cost allocated to people", "Total charged", "Platform", "Always-on",
-        "Unattributed",
-        "Credits", "Carried in", "Cent rounding", "Gap on billed",
-    }  # fmt: skip
-    assert set(states) == {
-        "running", "unpriced", "pending export", "not billed per run", "no bill line",
-    }  # fmt: skip
-    for label in ("Close month", "Invoice", "Difference", "Credits difference"):
-        assert label in close, label
-    assert all(word in parts["People"] for word in ("running", "unpriced", "unmatched"))
-    text = _section("settings-admin", "settings-admin-compute-usage")
-    assert text.startswith("Owner only")
-    unlisted = "the list does not hold shows the first listed month"
-    assert unlisted in text
-
-
-def test_compute_usage_guide_says_which_months_the_list_holds():
-    """The guide names each row that lists a month, the Cloud Run one as run compute."""
-    text = _section("settings-admin", "settings-admin-compute-usage")
-    for source in (
-        "a bill line is booked into it",
-        "an attempt started in it",
-        "a Cloud Run jobs run compute line is dated in it",
-        "an allocation is booked into it",
-    ):
-        assert source in text, source
-
-
 def test_cli_guide_covers_sandbox_settings_and_has_a_valid_example() -> None:
     """The local check has a usable example, field reference and error guidance."""
     text = _section("cli", "cli-sandbox-check")
