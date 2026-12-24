@@ -1,0 +1,38 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/score-people-first"
+  at: "2026-12-24T03:44:52.439841Z"
+  kind: reread
+  status: pass
+  method: "Read the score drain passage (from 'Three cases still project in the commit' to the unscored sweep) and the start-up passes and trace refresh passages against project_pending, _next_family, METRIC_REREAD, _project_families, queue_missing_ttft and leave_to_drain. The rest of the note was not read."
+  details: "Adds the order the drain takes families in since 2026-12-24: people's changes, then metric re-reads, oldest first, chosen again after each family."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/score-people-first"
+  at: "2026-12-24T03:44:55.291241Z"
+  kind: reread
+  status: pass
+  method: "Read the access-trigger queue passage, the first-token passage and lines 345-360 against _project_families, _next_family and project_pending, and the queue triggers' definitions on a migrated scratch database. The rest of the note was not read."
+  details: "The queue passage points to the worker-loop runbook for the order, and the first-token passage says a new run's first-token rows can appear later than its grades."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/score-people-first"
+  at: "2026-12-24T03:44:57.920566Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md or the queue table's comment changed. Searched for score_refresh_queue, ScoreRefreshQueue, drain_only and score drain: no hit in the three ADRs; campaigns.md has three (a change over several families waits for the drain; two drains recount one after the other; a pass never waits on a drain), and none says in what order the drain takes families. The notes were not re-read."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/score-people-first"
+  at: "2026-12-24T03:44:57.920566Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md or the queue table's comment changed. Searched for score_refresh_queue, ScoreRefreshQueue, drain_only and score drain: no hit in the three ADRs; campaigns.md has three (a change over several families waits for the drain; two drains recount one after the other; a pass never waits on a drain), and none says in what order the drain takes families. The notes were not re-read."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/score-people-first"
+  at: "2026-12-24T03:44:57.920566Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md or the queue table's comment changed. Searched for score_refresh_queue, ScoreRefreshQueue, drain_only and score drain: no hit in the three ADRs; campaigns.md has three (a change over several families waits for the drain; two drains recount one after the other; a pass never waits on a drain), and none says in what order the drain takes families. The notes were not re-read."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "claude/score-people-first"
+  at: "2026-12-24T03:44:57.920566Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md or the queue table's comment changed. Searched for score_refresh_queue, ScoreRefreshQueue, drain_only and score drain: no hit in the three ADRs; campaigns.md has three (a change over several families waits for the drain; two drains recount one after the other; a pass never waits on a drain), and none says in what order the drain takes families. The notes were not re-read."

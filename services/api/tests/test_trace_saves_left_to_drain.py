@@ -66,12 +66,45 @@ async def test_a_left_commit_asks_the_drain_and_projects_nothing(commit) -> None
     assert await commit(session, starter=True) == (False, True)
 
 
+def _marked(session: MagicMock) -> list[list[int]]:
+    """The queue ids each UPDATE of *session* marks as `drain_only`."""
+    found = []
+    for call in session.execute.await_args_list:
+        compiled = call.args[0].compile(dialect=postgresql.dialect())
+        if str(compiled).startswith("UPDATE score_refresh_queue SET drain_only="):
+            assert compiled.params["drain_only"] is True
+            found.append(compiled.params["queue_id_1"])
+    return found
+
+
+async def test_a_left_commit_marks_only_its_own_job_rows_as_re_reads(commit) -> None:
+    """The drain takes a marked row after people's changes, so another commit's row and
+    a family-wide row keep their place."""
+    mine = _trace_row()
+    earlier = mine._replace(queue_id=2, in_commit=False)
+    whole = mine._replace(queue_id=3, job_id=None)
+    session = _session([mine, earlier, whole])
+    score_drain.leave_to_drain(session)
+    await commit(session, starter=True)
+
+    assert _marked(session) == [[1]]
+
+
+async def test_an_ordinary_commit_marks_no_row(commit) -> None:
+    """A run's own trace save, not left to the drain, is no re-read."""
+    session = _session([_trace_row()])
+    await commit(session, starter=True)
+
+    assert _marked(session) == []
+
+
 async def test_a_left_commit_projects_where_no_drain_can_be_asked(commit) -> None:
     """The backfill command names no drain, so its rows project in its commit."""
     session = _session([_trace_row()])
     score_drain.leave_to_drain(session)
 
     assert await commit(session, starter=False) == (False, True)
+    assert _marked(session) == []
 
 
 async def test_the_start_pass_leaves_each_save_to_the_drain(

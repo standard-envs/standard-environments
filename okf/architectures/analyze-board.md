@@ -434,10 +434,9 @@ the commit (see "Marks and the rebuild"). The writers:
   `job_id IS NULL`) and `queue_deleted_benchmark()` coalesce outstanding unlocked
   `drain_only` asks per family via `SELECT ... FOR UPDATE OF q SKIP LOCKED`, updating
   `xact_id = txid_current()` (and ANDing `queued_by_insert`) and inserting only when no
-  unlocked row was bumped (`NOT EXISTS`), while `_project_families` bounds each pass to
-  its starting `max(queue_id)` high-water mark (so concurrent inserts into earlier
-  keyspace cannot starve later tenants) and keyset-pages distinct families in
-  `SWEEP_FAMILIES` slices rather than loading the whole queue at once. Lock
+  unlocked row was bumped (`NOT EXISTS`). `_project_families` first drops unscored families
+  in keyset pages of `SWEEP_FAMILIES`, then takes one family per commit in the order the
+  worker-loop runbook's score drain section gives (people's changes, then metric re-reads). Lock
   order and no-lost-event invariant: both triggers (`queue_score_refresh`,
   `queue_deleted_benchmark`) and drains (`_still_queued`, `_dequeue`, `_fail`) acquire
   `score_refresh_queue` row locks in `queue_id` order with `FOR UPDATE SKIP LOCKED`, so no
@@ -1167,7 +1166,9 @@ session its CLI saved (`session_ttft`: Codex, Claude Code, Grok Build and Antigr
 with neither shows neither row. Each value is complete, as the board reads only complete values, even
 when a session timed only some calls: Claude Code times only those that open with thinking.
 PostgreSQL assigns timed calls using the trial and session rules, then returns both exact percentiles per trial. A qualifying insert or
-backfill update queues a refresh for the routed job in each affected family. The projector
+backfill update queues a refresh for the routed job in each affected family. Since 2026-12-24 that
+refresh waits in the score drain behind people's changes, on every lane, so a new run's first-token
+rows can appear later than its grades, which do not wait behind re-reads. The projector
 startup pass also marks previously projected trials with retained samples and missing TTFT. Text and
 upright chart labels use milliseconds below 1,000 ms and seconds from 1,000 ms. A score rebuild
 covering the trial after its call records are deleted, on the owner's request or at expiry, stores

@@ -1905,7 +1905,22 @@ one family each, wait for the drain; until 2026-11-06 they projected in the publ
 commit, which held one transaction open for hours and blocked that day's migration. The
 API, the job worker and the dataset orchestrator on beast name a starter; only the score
 worker, which is the drain, does not. A family that fails keeps its row, marked
-stale, and no drain retries it until its next change or the next start. Before its
+stale, and no drain retries it until its next change or the next start.
+
+The drain chooses a family again after each commit (`_next_family`, 2026-12-24): the family of
+the oldest waiting row that is not a metric re-read, whenever it was queued, else the family of
+the oldest re-read queued before the pass began. It takes all of that family's rows. A re-read
+(`METRIC_REREAD`) is a `drain_only` row that names a job: a trace re-read, which
+`project_pending` marks as its commit leaves it to the drain, or first-token times, which the
+gateway's call records and `queue_missing_ttft` queue. An access trigger's `drain_only` rows
+name no job, so they count as people's changes. A row still queued after its family's turn
+(it failed, or a writer held it) is not taken again in that pass, and nothing of that outlives the
+pass. A pass cut off at its 30 minutes restarts with whoever has waited longest. Until 2026-12-24
+a pass went by family name, so it could restart at the first name again and again, and a person's
+change over several families waited its turn among thousands of re-reads. The family already being
+projected is not interrupted, and a steady stream of people's changes keeps re-reads waiting.
+
+Before its
 per-family loop the drain makes one pass over the whole queue in which `skip_unscored`
 drops the rows of every family whose rows are all family-wide (a task insert or edit)
 and that holds no trial, stored outcome or stored job row, so a publish of new tasks
