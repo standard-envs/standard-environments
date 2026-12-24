@@ -350,3 +350,45 @@ async def test_reaped_supervisor_retires_only_owned_unclaimed_intent(
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+@pytest.mark.parametrize(
+    ("pid_alive", "waiter_saw_exit", "direct_signals"),
+    [(True, False, 0), (False, False, 1), (True, True, 1)],
+)
+def test_cancel_signals_harbor_itself_only_without_its_supervisor(
+    tmp_path, monkeypatch, pid_alive, waiter_saw_exit, direct_signals
+):
+    """A live supervisor forwards the cancel, and a second signal from the worker
+    ends Harbor's clean-up early."""
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING, external_ref="4242")
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    supervisor_groups: list[int] = []
+    harbor_signals: list[int] = []
+
+    def signal_harbor(_path, signum):
+        """Note a signal sent straight to Harbor's recorded group."""
+        harbor_signals.append(signum)
+        return True
+
+    monkeypatch.setattr(runner, "_status_sync", lambda _handle: handle)
+    monkeypatch.setattr(
+        runner._waiters, "supervisor_exited", lambda *_args: waiter_saw_exit
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner._pid_alive", lambda _pid: pid_alive
+    )
+    monkeypatch.setattr("os.getpgid", lambda pid: pid)
+    monkeypatch.setattr(
+        "os.killpg", lambda group, _signum: supervisor_groups.append(group)
+    )
+    monkeypatch.setattr("ge_core.adapters.local_runner.signal_runtime", signal_harbor)
+    ticks = iter([0.0, 7.0])
+    monkeypatch.setattr(time, "monotonic", lambda: next(ticks))
+
+    assert runner._cancel_sync(handle).status is RunStatus.RUNNING
+
+    assert supervisor_groups == [4242]
+    assert harbor_signals == [signal.SIGTERM] * direct_signals

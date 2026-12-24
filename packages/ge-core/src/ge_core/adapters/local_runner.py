@@ -2399,17 +2399,14 @@ class LocalHarborRunner:
             # be idempotent.
             with contextlib.suppress(ProcessLookupError, PermissionError, ValueError):
                 os.killpg(os.getpgid(int(persisted.external_ref)), signal.SIGTERM)
-        # The supervisor may already be gone while its separately-sessioned
-        # Harbor runtime remains. The durable record is safe to signal only
-        # after its kernel start identity matches; a stale/reused pgid is left
-        # untouched and status remains nonterminal/fail-closed.
-        signal_runtime(
-            self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE, signal.SIGTERM
-        )
-        # Do not stamp CANCELLED over a result that won the signal race. The
-        # trusted supervisor takes at most five seconds to reap the complete
-        # Harbor group and publish its exit code; leave the handle RUNNING if
-        # that proof does not arrive so the worker retries fail-closed.
+        # Only a gone supervisor leaves Harbor to us: a live one forwards the cancel,
+        # and a second signal ends Harbor's clean-up early (STA-1534).
+        if not persisted.external_ref or self.exited(handle.job_id):
+            signal_runtime(
+                self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE, signal.SIGTERM
+            )
+        # Do not stamp CANCELLED over a result that won the signal race. The supervisor
+        # publishes it once Harbor has cleaned up; until then stay RUNNING, fail-closed.
         # Review finding shown invalid: a supervisor slower than this to start used
         # to die by TERM with no receipt (RUNNING too); now its main() gets the held
         # TERM and writes 143.

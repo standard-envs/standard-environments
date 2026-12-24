@@ -2041,7 +2041,7 @@ def test_delayed_sigterm_exit_remains_cancelled(
     assert runner._status_sync(handle).status is RunStatus.CANCELLED
 
 
-#: The real supervisor's `__main__`, with a 0.2 s kill grace in place of its 5 s.
+#: The real supervisor's `__main__`, with a 0.2 s kill grace in place of its own.
 _SHORT_GRACE_SUPERVISOR = (
     "import ge_cli_core.harbor.supervisor as generic\n"
     "import ge_core.harbor_process as supervisor\n"
@@ -3990,7 +3990,7 @@ async def test_signal_racing_large_config_broken_pipe_is_authoritative(
     )
 
     assert signal_delivered
-    assert signalled == [signal.SIGTERM, signal.SIGTERM]
+    assert signalled == [signal.SIGTERM]
     assert terminal.status is RunStatus.FAILED
     assert (job_dir / "exit_code").read_text() == str(128 + signal.SIGTERM)
     assert "BrokenPipeError" in (job_dir / "harbor.log").read_text()

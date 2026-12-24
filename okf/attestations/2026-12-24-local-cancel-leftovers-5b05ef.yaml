@@ -1,0 +1,20 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T02:51:47.768688Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR. Its gate-supervisor bullet (STA-804: forwards signals, kills the process group, writes the exit receipt, stdlib and ge_cli_core only) and its --judge launch sentence still hold against supervisor.py and _harbor.py after this change; the new _run_until_harbor_exits uses the standard library only."
+  details: "No text change."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T02:51:50.377755Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. The change to its covered files is the wait in _terminate_active_smoke (15 s to the supervisor's kill grace plus 10) and its test; the note states no figure for that wait, and its five-second submit settlement and one-second rollback bounds are the unchanged _SUBMIT_SETTLEMENT_GRACE_SECONDS and _ROLLBACK_SETTLEMENT_GRACE_SECONDS."
+  details: "No text change."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T02:51:53.048807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md, a source of this note, changed in item 13 (the Harbor supervisor). Searched the note for supervisor, grace, sigterm, harbor, item 13 and poll: no match. The note was not read."

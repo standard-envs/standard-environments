@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -573,7 +574,7 @@ def test_free_secure_gate_uses_stock_harbor_with_only_bootstrap_env(
         observed["config"] = json.loads(config_path.read_text())
         return subprocess.CompletedProcess(command, 0, "stock output", "")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(_harbor, "_run_until_harbor_exits", fake_run)
 
     result = _harbor.secure_gate_run(
         task_dir=task_dir,
@@ -597,6 +598,39 @@ def test_free_secure_gate_uses_stock_harbor_with_only_bootstrap_env(
     }
     assert not (jobs_dir / ".ge-launch/verifier-channel.json").exists()
     assert result.returncode == 0
+
+
+@pytest.mark.parametrize("launch", ["gate", "run"])
+def test_ctrl_c_waits_for_harbor_to_remove_its_containers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launch: str
+) -> None:
+    """The terminal interrupts Harbor too; killing it then left its containers."""
+    cleaned = tmp_path / "cleaned"
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"""#!{sys.executable}
+import os, pathlib, signal, time
+os.kill(os.getppid(), signal.SIGINT)
+time.sleep(0.5)
+pathlib.Path({str(cleaned)!r}).touch()
+"""
+    )
+    harbor.chmod(0o755)
+    (tmp_path / "jobs").mkdir()
+    monkeypatch.setattr(_harbor, "require", lambda *_args: str(harbor))
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            if launch == "gate":
+                _harbor.secure_gate_run(
+                    task_dir=tmp_path, rung=GateRung.NOP, jobs_dir=tmp_path / "jobs"
+                )
+            else:
+                _harbor.harbor("run", capture=True)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+    assert cleaned.exists()
 
 
 def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(

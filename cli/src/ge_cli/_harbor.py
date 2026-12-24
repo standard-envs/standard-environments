@@ -10,6 +10,7 @@ import subprocess
 import sys
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -70,6 +71,26 @@ def require(tool: str, install_hint: str) -> str:
     return found
 
 
+def _run_until_harbor_exits(
+    command: list[str], *, capture_output: bool = False, **kwargs: Any
+) -> subprocess.CompletedProcess[str]:
+    """`subprocess.run` for Harbor, except Ctrl-C waits for Harbor's own clean-up.
+    The terminal sent Harbor that SIGINT too; `run` would kill it 0.25 s later."""
+    pipe = subprocess.PIPE if capture_output else None
+    with subprocess.Popen(
+        command, stdout=pipe, stderr=pipe, text=True, **kwargs
+    ) as process:
+        try:
+            stdout, stderr = process.communicate()
+        except KeyboardInterrupt:
+            process.communicate()
+            raise
+        except BaseException:
+            process.kill()
+            raise
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
 def harbor(
     *args: str,
     cwd: Path | None = None,
@@ -97,12 +118,8 @@ def harbor(
         HARBOR,
         "Install it with: uv tool install harbor  (see https://harborframework.com)",
     )
-    result = subprocess.run(
-        [exe, *args],
-        cwd=cwd,
-        text=True,
-        capture_output=capture,
-        env=env,
+    result = _run_until_harbor_exits(
+        [exe, *args], cwd=cwd, capture_output=capture, env=env
     )
     if check and result.returncode != 0:
         raise typer.Exit(code=result.returncode)
@@ -224,11 +241,10 @@ def secure_gate_run(
         # the fixed bootstrap environment still prevents task-controlled host
         # interpolation from inheriting ambient credentials. The supervisor is
         # reserved for the credential-bearing path it exists to protect.
-        return subprocess.run(
+        return _run_until_harbor_exits(
             [harbor_bin, "run", "--config", str(config_path), "--yes"],
             cwd=launch_dir,
             env=bootstrap_env(),
-            text=True,
             capture_output=True,
         )
 

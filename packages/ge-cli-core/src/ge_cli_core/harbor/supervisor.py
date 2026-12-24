@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import time
+import weakref
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol
@@ -20,9 +21,11 @@ from ge_cli_core.credential_channel import (
     agent_model_key,
 )
 
-_PROCESS_GROUP_GRACE_SECONDS = 5.0
+_PROCESS_GROUP_GRACE_SECONDS = 60.0  # PROVISIONAL, not yet measured
 _PROCESS_WAIT_POLL_SECONDS = 0.1
 _FORWARDED_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+#: Process groups already asked to stop.
+_asked_to_stop: weakref.WeakSet[subprocess.Popen[bytes]] = weakref.WeakSet()
 
 
 def harbor_umask() -> int:
@@ -176,6 +179,15 @@ def _signal_process_group(process: subprocess.Popen[bytes], signum: int) -> None
         os.killpg(process.pid, signum)
 
 
+def _ask_to_stop(process: subprocess.Popen[bytes], signum: int) -> None:
+    """Send a group its one stop signal: a second one ends Harbor's clean-up early,
+    so after it only `_terminate_process_group`'s SIGKILL follows."""
+    with hold_forwarded_signals():
+        if process not in _asked_to_stop:
+            _asked_to_stop.add(process)
+            _signal_process_group(process, signum)
+
+
 def _process_group_exists(process: subprocess.Popen[bytes]) -> bool:
     """Whether any process of Harbor's group remains; a refusal (EPERM) counts."""
     try:
@@ -187,10 +199,10 @@ def _process_group_exists(process: subprocess.Popen[bytes]) -> bool:
     return True
 
 
-# polling-allowed: sampling _terminate_process_group one-shot 5 s kill grace
+# polling-allowed: sampling _terminate_process_group one-shot kill grace
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
     """Give the complete Harbor group a bounded graceful shutdown, then kill."""
-    _signal_process_group(process, signal.SIGTERM)
+    _ask_to_stop(process, signal.SIGTERM)
     deadline = time.monotonic() + _PROCESS_GROUP_GRACE_SECONDS
     while _process_group_exists(process) and time.monotonic() < deadline:
         remaining = deadline - time.monotonic()
@@ -215,14 +227,14 @@ def main(platform: Platform | None = None) -> int:
     received_signal: int | None = None
 
     def forward_signal(signum: int, _frame: object) -> None:
-        """Record the first signal; forward every signal to Harbor and the tail."""
+        """Record the first signal and ask Harbor and the tail to stop."""
         nonlocal received_signal
         if received_signal is None:
             received_signal = signum
         if process is not None:
-            _signal_process_group(process, signum)
+            _ask_to_stop(process, signum)
         if tail is not None:
-            _signal_process_group(tail, signum)
+            _ask_to_stop(tail, signum)
 
     for forwarded in _FORWARDED_SIGNALS:
         signal.signal(forwarded, forward_signal)
@@ -345,7 +357,7 @@ def main(platform: Platform | None = None) -> int:
                     umask=harbor_umask(),
                 )
                 if received_signal is not None:
-                    _signal_process_group(process, received_signal)
+                    _ask_to_stop(process, received_signal)
                 os.close(read_fd)
                 read_fd = -1
                 with os.fdopen(write_fd, "wb") as stream:
