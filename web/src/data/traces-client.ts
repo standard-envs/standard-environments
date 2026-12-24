@@ -145,7 +145,8 @@ export async function renameTraceFolder(folderId: string, name: string): Promise
   );
 }
 
-/** Everything kept of a workflow the caller owns, as one zip. A part of it is never returned. */
+/** Everything kept of a workflow the caller owns, as one zip. It is held in memory until it is
+ * whole, so that one that broke off is never saved. */
 export async function fetchWorkflowArchive(folderId: string): Promise<Blob> {
   const broke = () => {
     throw new Error("The download broke off. Try again.");

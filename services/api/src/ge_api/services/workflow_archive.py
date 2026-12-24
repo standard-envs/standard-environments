@@ -134,6 +134,7 @@ def _refinement(pieces: AsyncIterator[bytes]) -> Iterator[Member]:
 def _entry(tar: tarfile.TarFile, entry: tarfile.TarInfo) -> IO[bytes]:
     """One file of the tar, where the reading stands now."""
     opened = tar.extractfile(entry)
+    # The service's tar has files alone. Anything else is not the one it describes.
     if opened is None:
         raise Incomplete(f"the service's tar has no file at {entry.name!r}")
     return opened
@@ -225,7 +226,8 @@ class WorkflowArchiveResponse(StreamingResponse):
             ),
             media_type="application/zip",
             headers={
-                "Content-Disposition": f'attachment; filename="{archive.root}.zip"'
+                "Content-Disposition": f'attachment; filename="{archive.root}.zip"',
+                "Cache-Control": "private, no-store",
             },
         )
 

@@ -252,6 +252,11 @@ async def test_the_zip_has_every_file_that_is_kept(world: World) -> None:
     assert "still being converted:\n\n- Wednesday\n" in readme
 
 
+async def test_no_cache_may_keep_the_download(world: World) -> None:
+    """Break: a cache in front of the API stores the zip for the next caller."""
+    assert (await world.get()).headers["cache-control"] == "private, no-store"
+
+
 async def test_without_the_service_the_zip_says_nothing_of_refinement(
     world: World,
 ) -> None:
