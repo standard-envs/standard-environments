@@ -3895,7 +3895,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
     `landing/src/lib/public-benchmark/analysis-more.ts`; and `_covers_half` in `analyze_stats.py`, which the
     build applies to the frontier cards and Cost per 0.1 reward.
   - **A measure no run group passes on** leaves the picker of the precision card, Time to first token by
-    configuration, Failure signals, Ranked, Per round, Retries per round and What the benchmark is made of,
+    configuration, Failure signals, Ranked, Per round, Retries and relaunches per round and What the
+    benchmark is made of,
     which list it under "recorded on under half of the tasks" with its best count ("Read:edit ratio (10 of
     166 tasks)"). A measure that also holds one value everywhere is listed there alone. A card left with
     no measure but such ones is hidden.

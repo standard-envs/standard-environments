@@ -99,3 +99,10 @@
   status: pass
   method: "Re-read the relaunch rule's paragraph after the review and access fixes, against launched_again, as_open and run_access in analyze_relaunches.py, _add_attempts in analyze_stats.py, and shared_group, private_group, unapproved_group and open_group in benchmark_access.py. The rest of the note was not re-read."
   details: "Adds the counted-version condition, the ways a run group is closed, the public benchmark exception, and what a deleted run group does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-24T00:03:30.110652Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet on a measure no run group passes on against the c-retried card in board-cards.tsx, for the card's title. The rest of the note was not re-read."
+  details: "The card's new title in one more place."
