@@ -393,8 +393,9 @@ restores that exact mode before the next statement. The pinned statements are:
 - the by-tasks page statement `_graded_page` (`force_generic_plan`; production 3,411 ms
   custom against 130 ms generic; its custom plan read 1.4M buffers for 330 task ids on
   a local seed, 2026-11-17);
-- every read that asks whether a viewer may open a job's detail (`force_generic_plan`, set once
-  in `viewer_rows`, `services/run_group_visibility.py`, 2026-12-24; the list of them is in
+- the reads that ask `job_readable_to` or `job_detail_granted_to`, and the jobs history of analyses
+  (`force_generic_plan`, set once in `viewer_rows`, `services/run_group_visibility.py`, 2026-12-24;
+  the list of them, with job checks that do not use it, is in
   [run submission](../architectures/run-submission.md)). Locally, with 43,044 jobs and JIT on, the
   two such reads of `GET /trials` took a non-admin 410 to 740 ms together for 50 jobs on a
   connection's first five runs under `auto`, and 20 to 46 ms pinned. Production is not measured.

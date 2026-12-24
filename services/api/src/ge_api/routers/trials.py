@@ -1045,6 +1045,8 @@ async def get_trial(
     )
     targets: dict[str, UUID] = {}
     if read.task_id is not None or read.job_id is not None:
+        # Review (STA-1495), shown invalid: a trial with no job passes `[None]`, but a
+        # value the kept statement does not bind is never sent to the database.
         rows = await viewer_rows(
             session,
             principal,

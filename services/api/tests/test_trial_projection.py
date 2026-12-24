@@ -1056,10 +1056,12 @@ async def test_the_list_sends_seventeen_statements_however_long_the_page(
     monkeypatch.setattr(run_group_visibility, "plan_as", plan_as)
     trials = [_trial(**RECORDED, task_id=uuid4()) for _ in range(rows)]
     sent: list[str] = []
+    modes: list[str] = []
 
-    async def answer(statement: Any, *_values: Any) -> _Result:
+    async def answer(statement: Any, *values: Any) -> _Result:
         """The page's trials and their kept output; every other read finds nothing."""
         sent.append(str(statement))
+        modes.extend(value["mode"] for value in values if "mode" in value)
         if "ORDER BY trials.started_at DESC" in sent[-1]:
             return _Result(trials)
         if "job_submissions.output_dir IS NOT NULL" in sent[-1]:
@@ -1076,6 +1078,7 @@ async def test_the_list_sends_seventeen_statements_however_long_the_page(
     # Each access read runs between setting its reusable plan and giving the mode back.
     pins = [i for i, text in enumerate(sent) if "set_config" in text]
     assert [i - pins[0] for i in pins] == [0, 2, 3, 5]
+    assert modes == ["force_generic_plan"] * 2
     assert "output_dir IS NOT NULL" in sent[pins[0] + 1]
     assert "job_submissions.kind" in sent[pins[2] + 1]
 
