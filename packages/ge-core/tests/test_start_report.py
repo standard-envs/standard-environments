@@ -252,3 +252,42 @@ async def test_a_grader_built_from_the_same_folder_leaves_the_tasks_record(
         ("main", True),
     ]
     assert read["startup"] is None
+
+
+@pytest.mark.parametrize(
+    ("status", "missing"),
+    [
+        ("absent", ["/logs/artifacts/state.json"]),
+        ("failed", ["/logs/artifacts", "/logs/artifacts/state.json"]),
+    ],
+)
+def test_harbors_own_folder_is_listed_only_when_copying_it_failed(
+    tmp_path, status, missing
+):
+    """Every manifest has a row for `/logs/artifacts`, declared or not; a start that
+    failed never makes that folder."""
+    (tmp_path / "artifacts").mkdir()
+    (tmp_path / ".ge-start-trial__env.json").write_text("{}")
+    rows = [
+        {"source": "/logs/artifacts", "status": status, "service": None},
+        {"source": "/logs/artifacts/state.json", "status": "absent", "service": None},
+    ]
+    (tmp_path / "artifacts" / "manifest.json").write_text(json.dumps(rows))
+
+    read = read_start_report(tmp_path, tmp_path)
+
+    assert read is not None
+    assert read["missing_files"] == missing
+
+
+def test_a_report_file_of_the_wrong_shapes_is_read_without_raising(tmp_path):
+    """An uploaded run's folder goes through the same reader, so its file can hold
+    anything."""
+    part = {"containers": [1, {"service": "world"}], "collectors": 5, "startup": "up"}
+    (tmp_path / ".ge-start-a.json").write_text(json.dumps(part))
+
+    read = read_start_report(tmp_path, tmp_path)
+
+    assert read is not None
+    assert read["containers"] == [{"service": "world", "grader": False}]
+    assert (read["collectors"], read["startup"]) == ([], None)

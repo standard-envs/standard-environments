@@ -3316,9 +3316,13 @@ of a container's log and of the start-up step's output is not kept. A collector 
 its whole output in `trial.log`.
 
 Ingest (`services/api/src/ge_api/services/results.py`) reads the files from the trial folder, on GCP
-Batch from both the agent's and the grader's, adds the declared artifacts whose manifest row says
-`absent` or `failed`, and keeps the result as `harbor_payload["_ge_start"]`, masked by the run's
-credential scrubber.
+Batch from both the agent's and the grader's, and keeps the result as `harbor_payload["_ge_start"]`,
+masked by the run's credential scrubber. It adds each artifact whose manifest row says `absent` or
+`failed`, except the row every manifest has for Harbor's own `/logs/artifacts` when it is `absent`.
+A row or part of the wrong shape, as an uploaded run can hold, is skipped.
+
+A multi-step task's step healthcheck writes the same start-up entry. A failed one ends the trial, so
+a later step never replaces it.
 
 A container can print what a task keeps private, so only the task's author and admins get it:
 

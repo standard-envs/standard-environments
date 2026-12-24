@@ -8,10 +8,11 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from harbor.constants import MAIN_SERVICE_NAME
 from harbor.models.task.config import TaskConfig
 
 from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_bytes
-from ge_core.harbor.regrade_policy import artifact_manifests
+from ge_core.harbor.regrade_policy import CONVENTION_ROWS, artifact_manifests
 from ge_core.task_tree import TaskPath
 
 #: The lines shown per container, start-up step and collector: STA-1574's "last log
@@ -93,15 +94,27 @@ def _json(path: TaskPath, root: TaskPath) -> Any:
         return None
 
 
+def _objects(value: Any) -> list[dict[str, Any]]:
+    """The object rows of a list; an uploaded run's files can hold anything."""
+    rows = value if isinstance(value, list) else []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _never_made(row: dict[str, Any]) -> bool:
+    """Harbor's own artifacts folder, absent: every manifest has its row."""
+    service = str(row.get("service") or MAIN_SERVICE_NAME)
+    folder = (service, str(row.get("source")).rstrip("/"))
+    return folder in CONVENTION_ROWS and row.get("status") == "absent"
+
+
 def _missing_files(trial_dir: TaskPath) -> list[str]:
-    """The declared artifacts Harbor recorded as not collected."""
+    """The artifacts Harbor recorded as not collected."""
     missing: list[str] = []
     for manifest in artifact_manifests(trial_dir).values():
-        rows = _json(manifest, trial_dir)
         missing.extend(
             str(row.get("source"))
-            for row in (rows if isinstance(rows, list) else [])
-            if isinstance(row, dict) and row.get("status") in ("absent", "failed")
+            for row in _objects(_json(manifest, trial_dir))
+            if row.get("status") in ("absent", "failed") and not _never_made(row)
         )
     return list(dict.fromkeys(missing))
 
@@ -123,12 +136,12 @@ def read_start_report(
             recorded = True
             grader = bool(part.get("grader"))
             containers.extend(
-                {**row, "grader": grader} for row in part.get("containers") or []
+                {**row, "grader": grader} for row in _objects(part.get("containers"))
             )
-            collectors.extend(part.get("collectors") or [])
+            collectors.extend(_objects(part.get("collectors")))
             # Only the task's own step runs before the agents.
-            if not grader:
-                startup = part.get("startup") or startup
+            if not grader and isinstance(part.get("startup"), dict):
+                startup = part["startup"]
     if not recorded:
         return None
     return {
