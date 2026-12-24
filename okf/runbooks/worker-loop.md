@@ -2094,7 +2094,8 @@ to drop. Each one's source is a data row, so the next harness is a row:
   one with their file-read tool, some of them in `/opt/review-skills`. `EXTRACTOR_VERSION` stayed 11: a projection now
   carries `skill_reads`, and one without it keeps its values but reads an empty `skills` as unknown. The start pass
   (`trials_missing_metrics`) re-reads each stored trace that lacks it once, through the same drain; a page's own read
-  serves such a trace as stored.
+  serves such a trace as stored. A trace whose output path is gone and that names no stored tree keeps its figures with
+  `skill_reads` false, so no later start looks for it; one that cannot be read for another reason is tried again.
 - **`tool_errors`.** Counted from each harness's result flag (`RESULT_ERROR_FIELDS`:
   Claude Code `tool_result_is_error`, Antigravity `status=ERROR`, and the MCP `isError`
   that Cline and OpenHands put last in a result's JSON content, read from the tail without

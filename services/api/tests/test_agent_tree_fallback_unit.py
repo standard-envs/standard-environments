@@ -264,3 +264,55 @@ async def test_the_start_pass_joins_only_traces_checked_for_skill_files():
         query.params[name] for name in re.findall(r"document \? %\((\w+)\)s", joined)
     ]
     assert keys == ["skill_reads", "trace_status"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("absent", "settled"), [(True, True), (False, False)])
+async def test_a_trace_whose_files_are_gone_is_not_reread_at_every_start(
+    tmp_path, monkeypatch, absent, settled
+):
+    """Its figures stay, marked as never checked; files that may return are retried."""
+    from ge_api.db.tables import TrialMetricProjection
+    from ge_api.services import trace_metrics
+
+    stored = {"trace_status": "available", "tools": {"read_file": 1}, "skills": {}}
+    cached = TrialMetricProjection(
+        source_revision="r",
+        extractor_version=trace_metrics.EXTRACTOR_VERSION,
+        document=stored,
+    )
+    job = SimpleNamespace(
+        job_id=uuid4(), output_dir=str(tmp_path / "gone" if absent else tmp_path)
+    )
+    trial = SimpleNamespace(harbor_payload={}, finished_at="2026-12-24")
+    store = AsyncMock()
+    monkeypatch.setattr(trace_metrics, "source_revision", lambda *_: "r")
+    monkeypatch.setattr(trace_metrics, "store_metrics", store)
+    monkeypatch.setattr(
+        trace_metrics, "finished_trial", AsyncMock(return_value=(trial, job))
+    )
+    monkeypatch.setattr(
+        trace_metrics,
+        "locate_trial_artifacts",
+        AsyncMock(return_value=_tree(tmp_path, transcript=False)),
+    )
+    monkeypatch.setattr(
+        trace_metrics, "_locate_agent_tree", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        trace_metrics,
+        "extract_async",
+        AsyncMock(return_value=trace_metrics.MetricsExtraction(None)),
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=cached), close=AsyncMock(), commit=AsyncMock()
+    )
+    unsaved = []
+
+    await trace_metrics.save_trial_metrics(
+        session, uuid4(), unsaved=lambda *read: unsaved.append(read)
+    )
+
+    saved = [call.args[3] for call in store.await_args_list]
+    assert saved == ([{**stored, "skill_reads": False}] if settled else [])
+    assert bool(unsaved) is not settled

@@ -508,6 +508,9 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
 CODE_MODE_MCP = {"codex": "exec"}
 #: A skill's file and the folder that names it, wherever it sits: the Code Review evals
 #: keep theirs in `/opt/review-skills`. `./`, `../` and `$DIR/` name no skill.
+# Review finding (a SKILL.md outside a skills folder is an ordinary file) does not hold:
+# at least 30 of 59 sampled trials opened skills in that folder, and no trace says
+# which folders were given to the agent (production, read-only, 2026-12-24).
 SKILL_FILE = re.compile(r"(?<![\w.:@$-])(?=[.:@-]*\w)([\w.:@-]++)/SKILL\.md")
 #: A variable that begins a path, as in `cat "$HOME/skills/pdf/SKILL.md"`.
 _PATH_VARIABLE = re.compile(r"(?<![^\s\"<])\$(?:\w++|\{\w++\})/")
@@ -541,6 +544,9 @@ def reports_skills(harness: str | None, trace: Mapping[str, Any]) -> bool:
     for them (`skill_reads`) and a load would show, so none is 0."""
     if trace.get("skills"):
         return True
+    # Review finding (Claude Code and Codex zeros from before this check should stay)
+    # does not hold: they too left out a SKILL.md outside `skills/`, or opened by Read,
+    # so such a 0 may be false until the start pass re-reads the trace.
     if not trace.get("skill_reads"):
         return False
     if any(

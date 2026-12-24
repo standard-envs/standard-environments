@@ -85,3 +85,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because schemas.py and openapi.json gained the skill_reads field on TraceProjectionRead. Searched the bodies for TraceProjectionRead, trace projection, skill_calls, skills_used, read_metrics and metric_registry: the one hit, in custom-benchmarks.md, is about the reward text. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:05:12.038426Z"
+  kind: reread
+  status: pass
+  method: "Read the skills and mcp_servers bullet again after its last edit, against _project_metrics, _skill_files_checked and trials_missing_metrics in trace_metrics.py and reports_skills in trace_tool_metrics.py; ran the start pass on a scratch Postgres with a trace whose files were gone. The rest of the note was not checked."
+  details: "A trace whose files are gone keeps its figures and is not looked for again."

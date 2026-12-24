@@ -869,7 +869,8 @@ async def stale_trial_ids(
 
 
 def _skill_files_checked() -> sa.ColumnElement[bool]:
-    """A stored trace has `skill_reads`; a marker or a refusal holds no trace."""
+    """A stored trace has `skill_reads`, False when its files were gone; a marker or a
+    refusal holds no trace."""
     document = TrialMetricProjection.document
     return sa.or_(
         document.has_key("skill_reads"), sa.not_(document.has_key("trace_status"))
@@ -879,9 +880,8 @@ def _skill_files_checked() -> sa.ColumnElement[bool]:
 async def trials_missing_metrics(
     session: AsyncSession, *, limit: int | None = None, stored_only: bool = False
 ) -> list[UUID]:
-    """Finished harbor-run trials whose saved metrics are absent, stale or from an older
-    extractor, or whose trace was not checked for skill files; with `stored_only`,
-    only trials that have a saved projection."""
+    """Finished harbor-run trials with absent, stale or older-extractor metrics, or not
+    checked for skill files; with `stored_only`, only those with a saved projection."""
     return await stale_trial_ids(
         session,
         TrialMetricProjection,
@@ -901,9 +901,8 @@ async def _project_metrics(
     unsaved: Unsaved | None = None,
     saving: bool = False,
 ) -> dict[str, Any] | None:
-    """Cache terminal extraction outcomes while source identity and access agree;
-    *unsaved* is told of a read that stored nothing. *saving* re-reads a saved trace not
-    yet checked for skill files, which a page is served as it is."""
+    """Cache extraction outcomes while source and access agree; *unsaved* is told of a
+    read that stored nothing, and *saving* re-reads a trace not checked for skills."""
     authorized = await load(False)
     if authorized is None:
         return None
@@ -966,13 +965,17 @@ async def _project_metrics(
         limit_refused = True
     finally:
         await resolved.aclose()
-    missing_local_output = (
-        _stale_projection(cached, revision, EXTRACTOR_VERSION)
+    output_gone = (
+        (
+            projection is not None
+            or _stale_projection(cached, revision, EXTRACTOR_VERSION)
+        )
         and document is None
         and not limit_refused
         and resolved.tree is None
         and await _local_output_absent(trial, job)
     )
+    missing_local_output = output_gone and projection is None
     # The absence update checks its source in the statement, without the job lock.
     current = await load(not missing_local_output)
     if current is None:
@@ -981,7 +984,12 @@ async def _project_metrics(
         stored_nothing(resolved)
         return {"state": "pending", "revision": source_revision(*current)}
     if document is None:
-        if limit_refused and current[0].finished_at is not None:
+        if output_gone and projection is not None:
+            # Its figures stay; no later start looks for files that are gone.
+            unchecked = {**projection, "skill_reads": False}
+            await store_metrics(session, trial_id, revision, unchecked)
+            await session.commit()
+        elif limit_refused and current[0].finished_at is not None:
             await store_metrics(session, trial_id, revision, _PROJECTION_LIMIT_REFUSAL)
             await session.commit()
         elif not (
