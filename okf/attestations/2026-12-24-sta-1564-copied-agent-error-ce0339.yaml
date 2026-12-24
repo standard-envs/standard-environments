@@ -12,3 +12,10 @@
   status: pass
   method: "After the last edit, read the passage on which exceptions keep a grade and the paragraph on the graded-error repair pass against _grader_raised in batch_evidence.py, graded_agent_error and _successful_grade in attempt_outcome.py, and _rescore_failed_graded_agent_errors in attempt_outcome_backfill.py. The rest of the note was not re-read."
   details: "Links the copied-error rule, and says why the repair pass writes no 0: it needs a stored primary reward. A rewardless split grade no longer always carries batch_grader_incomplete."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1564-copied-agent-error"
+  at: "2026-12-24T17:47:49.697900Z"
+  kind: reread
+  status: pass
+  method: "After the last change to batch_evidence.py, read the paragraph 'Since Harbor 0.28' again against _source_trial_dir, _trial_reason and the Retry grading branch of inspect_batch_runs. The rest of the note was not re-read."
+  details: "The agent record now comes from the job's one listing of its agent folder; the paragraph's rule is unchanged."

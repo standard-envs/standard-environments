@@ -17,6 +17,7 @@ from harbor.trial.regrade import RegradeTrial
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.harbor import batch_evidence
 from ge_core.harbor.batch_evidence import (
     BATCH_INVALID_REASONS,
     UNCARRIED_PREDICATES,
@@ -642,6 +643,7 @@ def test_a_rewardless_regrade_can_read_its_verifier_sidecars(tmp_path: Path) -> 
         ({"reward": 0.84}, None, True),
         ({}, None, True),
         ({"reward": 0.84}, "VerifierTimeoutError", False),
+        ({}, "AgentTimeoutError", False),
     ],
 )
 def test_a_regrade_of_a_timed_out_agent_reads_its_sidecars_unless_it_raised(
@@ -661,6 +663,35 @@ def test_a_regrade_of_a_timed_out_agent_reads_its_sidecars_unless_it_raised(
     assert tree.inspect() == FilesystemEvidence(
         "invalid", "batch_regrade_agent_elsewhere", readable
     )
+
+
+@pytest.mark.parametrize("regrade", [False, True], ids=["split", "retry-grading"])
+def test_an_inspection_lists_each_phase_folder_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, regrade: bool
+) -> None:
+    """A listing reads every trial's record, so listing the agent folder again for each
+    trial made 40 trials cost 1,880 reads where main made 200 (STA-1564)."""
+    tree = Tree(tmp_path)
+    grade_after_agent_error(tree, "AgentTimeoutError", {"reward": 0.84})
+    agent_out = tree.agent_out
+    if regrade:
+        source_job_id = uuid4()
+        agent_out = tree.agent_out.rename(tree.agent_out.parent / str(source_job_id))
+        tree.write_handle(regrade_source_job_id=source_job_id)
+    else:
+        tree.write_handle()
+    listed: list[Path] = []
+    trial_dirs = batch_evidence._trial_dirs
+
+    def listing(job_output: Path) -> dict[UUID, Path]:
+        """Record the folder, then list it."""
+        listed.append(job_output)
+        return trial_dirs(job_output)
+
+    monkeypatch.setattr(batch_evidence, "_trial_dirs", listing)
+
+    assert tree.inspect().sidecars_allowed
+    assert listed == [agent_out, tree.grader_out]
 
 
 def test_a_regrade_trial_that_never_graded_reads_no_sidecars(tmp_path: Path) -> None:

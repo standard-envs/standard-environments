@@ -560,6 +560,20 @@ def _agent_only_reason(trial: TaskPath, handle: GcpBatchHandle) -> _Reason | Non
     return None
 
 
+def _source_trial_dir[P: TaskPath](
+    grader_trial: P, agent_trials: dict[UUID, P]
+) -> P | None:
+    """The trial of *agent_trials* that *grader_trial*'s lock names as its source."""
+    lock = _read_json(grader_trial / "lock.json", root=grader_trial)
+    source = lock.get("source_trial") if lock is not None else None
+    if not isinstance(source, dict):
+        return None
+    try:
+        return agent_trials.get(UUID(str(source.get("trial_id"))))
+    except ValueError:
+        return None
+
+
 def _trial_reason[P: TaskPath](
     grader_trial: P,
     agent_trials: dict[UUID, P],
@@ -567,7 +581,12 @@ def _trial_reason[P: TaskPath](
 ) -> _Reason | None:
     """Why *grader_trial* regrades none of *agent_trials*, or None when it does."""
     result = _read_json(grader_trial / "result.json", root=grader_trial)
-    agent_record = agent_phase_result(grader_trial)
+    agent_trial = _source_trial_dir(grader_trial, agent_trials)
+    agent_record = (
+        _read_json(agent_trial / "result.json", root=agent_trial)
+        if agent_trial is not None
+        else None
+    )
     graded = _finished_grade(result, agent_record)
     if not graded and (
         result is None
@@ -576,24 +595,14 @@ def _trial_reason[P: TaskPath](
     ):
         return "batch_grader_incomplete"
     lock = _read_json(grader_trial / "lock.json", root=grader_trial)
-    if lock is None:
-        return "batch_source_trial_mismatch"
-    source = lock.get("source_trial")
-    if not isinstance(source, dict):
-        return "batch_source_trial_mismatch"
-    try:
-        source_id = UUID(str(source.get("trial_id")))
-    except ValueError:
-        return "batch_source_trial_mismatch"
-    agent_trial = agent_trials.get(source_id)
-    if agent_trial is None:
+    if lock is None or agent_trial is None:
         return "batch_source_trial_mismatch"
     agent_lock = _read_json(agent_trial / "lock.json", root=agent_trial)
     if agent_lock is None:
         return "batch_task_digest_mismatch"
     grader_digest = (lock.get("task") or {}).get("digest")
     agent_digest = (agent_lock.get("task") or {}).get("digest")
-    source_digest = (source.get("task") or {}).get("digest")
+    source_digest = (lock["source_trial"].get("task") or {}).get("digest")
     # The grader may run another version the job configured (2026-10-15); without
     # those versions it must run the agent's. Its source is always the agent's run.
     if not isinstance(grader_digest, str):
@@ -677,7 +686,10 @@ def inspect_batch_runs(
         return refuse(job_reason)
 
     agent_trials = _trial_dirs(
-        job_dir / BatchPhase.AGENT.value / LOCAL_JOBS_SUBDIR / str(handle.job_id)
+        job_dir
+        / BatchPhase.AGENT.value
+        / LOCAL_JOBS_SUBDIR
+        / str(handle.regrade_source_job_id or handle.job_id)
     )
     output_trials = _trial_dirs(output)
     grader_state = _shim_state_dir(job_dir / grading.value)
@@ -714,7 +726,12 @@ def inspect_batch_runs(
             # Nothing here can vouch for the source job's agent phase, but a finished
             # grade is this job's own, so its files are read and the reason says so.
             result = _read_json(trial_dir / "result.json", root=trial_dir)
-            source_record = agent_phase_result(trial_dir)
+            source_dir = _source_trial_dir(trial_dir, agent_trials)
+            source_record = (
+                _read_json(source_dir / "result.json", root=source_dir)
+                if source_dir is not None
+                else None
+            )
             readable = _finished_grade(result, source_record) or (
                 result is not None
                 and source_record is not None
