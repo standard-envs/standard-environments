@@ -40,7 +40,7 @@ function teamDoc(why: string | null = null) {
 /** The form of a refinement that changed one skill, in the service's record format. */
 function formDoc({ folders = ["skills/deploy"], rubric = true, team = undefined as ReturnType<typeof teamDoc> | undefined } = {}) {
   /** One field as the service lists it. */
-  const field = (name: string, type: string, label: string, fallback: unknown, extra: object = {}) => ({ name, type, label, help: "", choices: null, default: fallback, ...extra });
+  const field = (name: string, type: string, label: string, fallback: unknown, extra: object = {}) => ({ name, type, label, help: "", choices: null as object[] | null, default: fallback, ...extra });
   const mac = team && !team.reason;
   return {
     format: 1,
