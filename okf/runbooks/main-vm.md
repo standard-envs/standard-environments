@@ -426,8 +426,8 @@ re-mints every client.
   status, in the next landing deploy. When a draft is shared, the Worker sends that
   build to the app, which stores it as a numbered version in the database. A reviewer's page and
   the files it loads from `<draft>_review/files/` come from the app through this tunnel too, so
-  later deploys do not change their copy, and a share the app cannot store answers 503. There is no Cloudflare Access app: WorkOS invite-only sign-in is
-  the site's one gate, so keep sign-up off (`allowSignUp: false`) in the WorkOS environment
+  later deploys do not change their copy, and a share the app cannot store answers 503. There is no Cloudflare Access app: WorkOS sign-in is
+  the site's one gate, so who may create an account is decided in the WorkOS environment
   whose client the web uses. Until the secret has a version, the boot
   script logs that the tunnel stays down and starts everything else. The old names
   (`general-environments.ai`, `general-environments.com`, `genenvs.ai`,

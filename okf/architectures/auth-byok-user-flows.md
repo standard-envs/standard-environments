@@ -291,7 +291,7 @@ No vendor provisioning or application implementation has been performed for thes
 
 ## Sign-in required for every app page (2026-09-25, 2026-09-30)
 
-In a build that signs people in, every app page asks a signed-out visitor to sign in. This repository has no sign-in pages since STA-1061 slice 1.13. `/auth/sign-in?returnTo=<path>` offers Continue, and also offers Create account when `GE_WEB_OPEN_SIGN_UP=true`, each a plain link through `/auth/start` to the WorkOS hosted form, with a safe return path. When `GE_WEB_OPEN_SIGN_UP` is unset or `false`, sign-in keeps its invite-only copy and `/auth/start?screen=sign-up` falls back to sign-in. It says signing in agrees to the Terms and links the landing site's terms page (`TERMS_URL` in `web/src/lib/site.ts`). Production open sign-up is planned for the cutover in [ADR-0051](../adrs/adr-0051-open-self-signup.md); staging remains invite-only. The owner grants Dev in Settings → People.
+In a build that signs people in, every app page asks a signed-out visitor to sign in and brings them back to the page they asked for. This repository has no sign-in pages since STA-1061 slice 1.13; it keeps the links to them and the landing site's terms page they name (`TERMS_URL` in `web/src/lib/site.ts`). Who may create an account is [ADR-0051](../adrs/adr-0051-open-self-signup.md)'s. The owner grants Dev in Settings → People.
 
 ## Skill2Env owner flow (removed 2026-11-21)
 

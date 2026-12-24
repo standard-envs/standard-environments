@@ -1,0 +1,126 @@
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:24.530007Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: services/identity.py (resolve, principal_for_identity, _create_identity), identity_lifecycle.py, user_roles.py set_role, access_looks.py, board_keys.py, deps.py require_fresh_auth and its two routes, launch_admission.py, the organization triggers in 20261213_organization_billing.py, registration.py, and in the web auth-config.ts, auth-session.ts, api-transport.ts, proxy.ts, the app layout and the settings surface. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. How people sign in, sign up, are invited and are given roles, and how WorkOS is read, moved to the build that has that code; nothing in the code changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:24.530007Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: services/identity.py (resolve, principal_for_identity, _create_identity), identity_lifecycle.py, user_roles.py set_role, access_looks.py, board_keys.py, deps.py require_fresh_auth and its two routes, launch_admission.py, the organization triggers in 20261213_organization_billing.py, registration.py, and in the web auth-config.ts, auth-session.ts, api-transport.ts, proxy.ts, the app layout and the settings surface. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. How people sign in, sign up, are invited and are given roles, and how WorkOS is read, moved to the build that has that code; nothing in the code changed."
+- note: "okf/adrs/adr-0051-open-self-signup.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:24.530007Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: services/identity.py (resolve, principal_for_identity, _create_identity), identity_lifecycle.py, user_roles.py set_role, access_looks.py, board_keys.py, deps.py require_fresh_auth and its two routes, launch_admission.py, the organization triggers in 20261213_organization_billing.py, registration.py, and in the web auth-config.ts, auth-session.ts, api-transport.ts, proxy.ts, the app layout and the settings surface. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. How people sign in, sign up, are invited and are given roles, and how WorkOS is read, moved to the build that has that code; nothing in the code changed."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:24.530007Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: services/identity.py (resolve, principal_for_identity, _create_identity), identity_lifecycle.py, user_roles.py set_role, access_looks.py, board_keys.py, deps.py require_fresh_auth and its two routes, launch_admission.py, the organization triggers in 20261213_organization_billing.py, registration.py, and in the web auth-config.ts, auth-session.ts, api-transport.ts, proxy.ts, the app layout and the settings surface. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. How people sign in, sign up, are invited and are given roles, and how WorkOS is read, moved to the build that has that code; nothing in the code changed."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:24.530007Z"
+  kind: reread
+  status: pass
+  method: "Read every rewritten passage against the code it names: services/identity.py (resolve, principal_for_identity, _create_identity), identity_lifecycle.py, user_roles.py set_role, access_looks.py, board_keys.py, deps.py require_fresh_auth and its two routes, launch_admission.py, the organization triggers in 20261213_organization_billing.py, registration.py, and in the web auth-config.ts, auth-session.ts, api-transport.ts, proxy.ts, the app layout and the settings surface. Passages carried over unchanged were not re-verified."
+  details: "STA-1062: the notes keep what code in this repository follows. How people sign in, sign up, are invited and are given roles, and how WorkOS is read, moved to the build that has that code; nothing in the code changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:26.162582Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against the code: no WorkOS webhook route, relay, identity sync or invitation writer exists under services, packages or web/src, and the web has no sign-in page. The rest of each note was not re-read."
+  details: "STA-1062: the notes keep what code in this repository follows. How people sign in, sign up, are invited and are given roles, and how WorkOS is read, moved to the build that has that code; nothing in the code changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:26.162582Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against the code: no WorkOS webhook route, relay, identity sync or invitation writer exists under services, packages or web/src, and the web has no sign-in page. The rest of each note was not re-read."
+  details: "STA-1062: the notes keep what code in this repository follows. How people sign in, sign up, are invited and are given roles, and how WorkOS is read, moved to the build that has that code; nothing in the code changed."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:26.162582Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against the code: no WorkOS webhook route, relay, identity sync or invitation writer exists under services, packages or web/src, and the web has no sign-in page. The rest of each note was not re-read."
+  details: "STA-1062: the notes keep what code in this repository follows. How people sign in, sign up, are invited and are given roles, and how WorkOS is read, moved to the build that has that code; nothing in the code changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:26.162582Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against the code: no WorkOS webhook route, relay, identity sync or invitation writer exists under services, packages or web/src, and the web has no sign-in page. The rest of each note was not re-read."
+  details: "STA-1062: the notes keep what code in this repository follows. How people sign in, sign up, are invited and are given roles, and how WorkOS is read, moved to the build that has that code; nothing in the code changed."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:26.162582Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against the code: no WorkOS webhook route, relay, identity sync or invitation writer exists under services, packages or web/src, and the web has no sign-in page. The rest of each note was not re-read."
+  details: "STA-1062: the notes keep what code in this repository follows. How people sign in, sign up, are invited and are given roles, and how WorkOS is read, moved to the build that has that code; nothing in the code changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:28.712087Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for people., People directory, people_directory, invitation and identity sync: no match. Neither note was re-read."
+  details: "Named because zero-display-sync.md changed; its People directory section lost how another build fills two tables."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:29:28.712087Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for people., People directory, people_directory, invitation and identity sync: no match. Neither note was re-read."
+  details: "Named because zero-display-sync.md changed; its People directory section lost how another build fills two tables."
+- note: "okf/adrs/adr-0042-monthly-organization-spend-alerts.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:39:49.088326Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against the code: the usage, charge, balance, invitation and spend-alert tables are named by migrations and by no other code under services, packages or web; ge_worker/registration.py, main.py and activities.py hold the registrations live-events.md names; services/zero/tests/publication.test.ts pins what stays unpublished; alerting.tf holds the spend metric and its match. The rest of each note was not re-read."
+  details: "STA-1062: the notes drop how another build charges, shows usage and delivers it, and the markup figure; what code here follows stays. Nothing in the code changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:39:49.088326Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against the code: the usage, charge, balance, invitation and spend-alert tables are named by migrations and by no other code under services, packages or web; ge_worker/registration.py, main.py and activities.py hold the registrations live-events.md names; services/zero/tests/publication.test.ts pins what stays unpublished; alerting.tf holds the spend metric and its match. The rest of each note was not re-read."
+  details: "STA-1062: the notes drop how another build charges, shows usage and delivers it, and the markup figure; what code here follows stays. Nothing in the code changed."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:39:49.088326Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against the code: the usage, charge, balance, invitation and spend-alert tables are named by migrations and by no other code under services, packages or web; ge_worker/registration.py, main.py and activities.py hold the registrations live-events.md names; services/zero/tests/publication.test.ts pins what stays unpublished; alerting.tf holds the spend metric and its match. The rest of each note was not re-read."
+  details: "STA-1062: the notes drop how another build charges, shows usage and delivers it, and the markup figure; what code here follows stays. Nothing in the code changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:39:49.088326Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against the code: the usage, charge, balance, invitation and spend-alert tables are named by migrations and by no other code under services, packages or web; ge_worker/registration.py, main.py and activities.py hold the registrations live-events.md names; services/zero/tests/publication.test.ts pins what stays unpublished; alerting.tf holds the spend metric and its match. The rest of each note was not re-read."
+  details: "STA-1062: the notes drop how another build charges, shows usage and delivers it, and the markup figure; what code here follows stays. Nothing in the code changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:39:49.088326Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages against the code: the usage, charge, balance, invitation and spend-alert tables are named by migrations and by no other code under services, packages or web; ge_worker/registration.py, main.py and activities.py hold the registrations live-events.md names; services/zero/tests/publication.test.ts pins what stays unpublished; alerting.tf holds the spend metric and its match. The rest of each note was not re-read."
+  details: "STA-1062: the notes drop how another build charges, shows usage and delivers it, and the markup figure; what code here follows stays. Nothing in the code changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1062-sign-in-stubs"
+  at: "2026-12-24T07:39:50.827635Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for Stripe, identity_, invitation, capacity and charge: no match. The note was not re-read."
+  details: "Named because live-events.md changed; its identity-sync and Stripe passages lost how another build handles those events."

@@ -345,16 +345,13 @@ its submitter every value.
   it, or an update that leaves it unchanged, passes. Zero does not publish it, since the
   publication lists the other four columns by name.
 
-## Plans, balances and starting grants (STA-920)
+## Plans and balances (STA-920)
 
 [ADR-0043](../adrs/adr-0043-organization-balance-and-grants.md) gives each organization one
-`organization_billing` row (`organization_id`, `plan`, `balance_cents`), published to Zero
-for live owner balance reads since `STA-951`:
-
-| Column | Holds |
-| --- | --- |
-| `plan` | `prepaid` (`organization_billing_plan`); invoice plans come later as their own value |
-| `balance_cents` | Credits less debits on `organization:<id>` in `ledger_entries`; work already running can take it below zero |
+`organization_billing` row (`organization_id`, `plan`, `balance_cents`). No code here reads or
+writes it: this repository has no balance page, route or Zero query since STA-1061. How credit is
+granted, added and shown belongs to a build that takes payments. The applied migrations keep these
+rules in the database:
 
 - **Provisioning.** `trg_organizations_billing` adds the row when an organization is inserted,
   whoever inserts it, and revision `4ae6095e95ee` added one for every organization then, with
@@ -363,81 +360,34 @@ for live owner balance reads since `STA-951`:
   commit, adds each entry's amount to the organization it credits and takes it from the one it
   debits. An entry naming an organization with no row fails its commit. A statement no trigger
   issued may not insert a balance other than 0 or change one (`refuse_balance_write`).
-- **Starter grant.** `starter_grant` holds one amount (no row: no grant). Enrolling a
-  `personal` organization, with `charges_from` going from NULL to a time, posts one
-  `starter_grant` entry of that amount from `platform:grants`, unless it had one before.
-  Shared organizations get none; joining, leaving and moving a boundary post nothing.
-- **Pilots** get a `credit_grant` entry posted on purpose, as SQL ([ADR-0043](../adrs/adr-0043-organization-balance-and-grants.md)).
 - **Reversals.** `uq_ledger_entries_reverses_entry_id` lets an entry be reversed once, and
   `trg_ledger_entries_reversal` refuses one that is not its mirror (same kind and amount,
   accounts swapped) or that reverses a reversal.
-- **Who reads it.** In a build that serves charges, Zero's `charges.balance` answers an owner
-  (`role = 'owner'`) of a personal or shared organization with its plan and balance. A plain
-  member, anyone asking about the internal organization and someone outside get no row. This
-  repository has no page that reads it since STA-1061 slice 1.1, no
-  `GET /organizations/{organization_id}/balance` route since slice 1.7, and neither publishes
-  `organization_billing` nor declares that query since slice 1.14.
 
 ## Stripe Checkout (STA-937)
 
 This repository has no Checkout, confirmation or signed webhook route since STA-1061 slice 1.5, and no
 Balance card or Add credit control since slice 1.1, so in a public-only build all three routes answer 404
-and an owner cannot add credit. A build that takes payments registers the routes below and its own page.
-
-[ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md) gives that build two owner-only browser
-session calls for personal and shared organizations. Create a Checkout with
-`POST /organizations/{organization_id}/billing/checkout` and `amount_usd_cents`
-as an integer of at least 500. Follow the returned Stripe URL. A caller can
-confirm payment using `POST /organizations/{organization_id}/billing/checkout/{session_id}/confirm`.
-A plain member gets 403. Unknown organizations and Checkouts
-outside the requested organization get 404. Checkout needs the Stripe API key
-and a configured return origin. A payment with mismatched Stripe details gets 409.
-
-Stripe's success and cancel links return to `/settings?section=charges&org=<id>&checkout=...`.
-
-Stripe's signed deliveries to the API's `POST /stripe/webhook` apply payment, expiry, refund and
-dispute events. An open Checkout can expire and a paid Checkout is credited once.
-Each succeeded refund or dispute withdrawal debits the balance once. A failed or
-canceled refund restores any posted debit once. A dispute inquiry moves no money and a
-dispute win is handled manually. The Stripe payment records stay private to the API.
-
-[Stripe usage delivery](../adrs/adr-0047-stripe-usage-meter-delivery.md) has its
-own organization enrollment, `stripe_usage_from`. Billable organizations can
-enroll from a future date. A build that registers usage delivery sends the ledger cents for launches
-covered by both charge and Stripe enrollment. Enrollment and the delivery log
-stay outside Zero.
+and an owner cannot add credit. A build that takes payments registers the routes and its own page
+([ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)).
 
 ## Prepaid launch gate (STA-950)
 
 Launches and downloads subject to [ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md) call
-`admit_launch` in `services/launch_admission.py`. Since STA-1061 slice 1.6 the gate below
-runs only in a build that registers it as its `launch_admission` policy. A public-only build
-returns the organization the caller names or else `launch_organization(user_id)`, and
-refuses nothing for lack of credit, on every entry point in the table. Slice 1.8 removed
-this repository's earlier copy of the gate. The gate reads the payer organization's
-`charges_from`, plan and balance in one statement (`organizations` left-joined to
-`organization_billing`, no lock), keyed by the organization the caller names or else
-`launch_organization(user_id)`, and returns that organization, or the named one when it
-finds none. Every caller stores the returned organization on the row it writes, or passes it
-to the children of a fan-out, so a member who switches organizations mid-request is billed
-to the organization that was checked. An added judge maps each organization it read to the
-gate's answer (`checked_organizations` on `retry_grading_job`); the operator retry gates the
-organizations its replacements stored, which `retry_organization` resolved explicitly. Work
-that skips the gate keeps the organization it was admitted under (see Retries and reruns
-above).
-It refuses new work with `SpendRefused` when all three hold:
+`admit_launch` in `services/launch_admission.py`. Since STA-1061 slice 1.6 a gate runs only
+in a build that registers one as its `launch_admission` policy, which returns the organization
+that pays or refuses new work with `SpendRefused`. When it refuses is that build's rule. A
+public-only build returns the organization the caller names or else
+`launch_organization(user_id)`, and refuses nothing for lack of credit, on every entry point in
+the table.
 
-- `charges_from` is set and not after now (the organization is enrolled);
-- its plan is `prepaid`;
-- `balance_cents` less the organization's running work is 0 or less.
-
-Running work ([compute usage metering](compute-usage-metering.md)) is the charge so far of
-its open attempts in `compute_usage_active` launched at or after `charges_from`, since the
-ledger debits no earlier one. Only an enrolled prepaid organization makes that second read.
-
-Anything else is allowed: no organization, no billing row, a later `charges_from`, any other
-plan, or 1 cent left after running work. The refusal says the organization has no prepaid credit left and that an
-owner must add some; it names no amount, because a plain member may not read the balance.
+Every caller stores the returned organization on the row it writes, or passes it to the children
+of a fan-out, so a member who switches organizations mid-request is billed to the organization
+that was checked. An added judge maps each organization it read to the gate's answer
+(`checked_organizations` on `retry_grading_job`); the operator retry gates the organizations its
+replacements stored, which `retry_organization` resolved explicitly. Work that skips the gate
+keeps the organization it was admitted under (see Retries and reruns above). The refusal names no
+amount, because the person asking may not be allowed to read the balance.
 
 | Entry point | Where the gate runs | Answer |
 | --- | --- | --- |
@@ -468,178 +418,53 @@ A Task QA session stores the organization the gate returned each time its runtim
 a trace group stores it once, at finalize. The worker passes it to `cloud_run_recorder`.
 On paid downloads, the response meter uses the organization the gate checked. An
 authorized HEAD, text preview or direct GitHub redirect skips the download credit check.
-An owner adds prepaid credit through the Checkout calls above before the caller retries.
-Since no organization is enrolled, nothing is refused yet.
 
 ## Members and invitations (step 3, STA-65)
 
 Since STA-1061 slice 1.12 this repository has only `GET /organizations`
-(`services/api/src/ge_api/routers/organizations.py`), and its `invitations` list is always
-empty. A build of this repository alone cannot create a shared organization, invite anyone or
-change a member. The other eight routes, with the rules and refusals in this section, belong to
-a build that creates and manages shared organizations. So do the functions and the schema named
-here for them: `check_invite`, `invite`, `decline_invitation`, `lock_joining_account`,
-`remove_member` (task orgs keep their own) and `OrganizationInvitationCreate`. That build serves
+(`services/api/src/ge_api/routers/organizations.py`). It lists the caller's organizations. An
+admin or dev also gets `internal`, whether or not they have a member row; nobody else gets it. Its
+`invitations` list is always empty. It answers a browser session only; an API key gets 403
+(`deps.require_session`).
+
+A build of this repository alone cannot create a shared organization, invite anyone or change a
+member. A build that manages shared organizations brings those routes and their rules, and serves
 `GET /organizations` itself, with the caller's pending invitations.
 
 The tables, the triggers on them and the Zero queries stay here. An organization made by such a
 build is therefore a full one in this repository's code: launches are filed under it and its
-members use its work.
+members use its work. Code that changes a membership meets these rules:
 
-Every route answers a browser session only; an API key gets 403 (`deps.require_session`).
-
-| Route | Who may call it | What it does |
-| --- | --- | --- |
-| `GET /organizations` | any account | Lists the caller's organizations, and, in a build that sends invitations, the pending ones sent to their stored email. An admin or dev also gets `internal`, whether or not they have a member row; nobody else gets it |
-| `POST /organizations` | any account in no `shared` organization | Creates a `shared` organization the caller owns |
-| `GET /organizations/{id}/members` | any member, but not of `internal` | Lists members by name, never email, and pending invitations with their email |
-| `POST /organizations/{id}/invitations` | an owner | Invites an email as `owner` or `member` |
-| `DELETE /organizations/{id}/invitations/{invitation_id}` | an owner | Withdraws an invitation |
-| `POST /organizations/invitations/{invitation_id}/accept` | the invited account | Joins |
-| `POST /organizations/invitations/{invitation_id}/decline` | the invited account | Deletes the invitation; nothing is joined |
-| `PUT /organizations/{id}/members/{user_id}` | an owner | Changes a role |
-| `DELETE /organizations/{id}/members/{user_id}` | an owner, or that member | Removes a member, or leaves |
-
-Someone outside the organization gets 404, the same as for one that does not exist.
-Anyone asking who is in `internal` gets 404 too, because a role change does not update
-its member rows.
-A 409 with the reason refuses:
-
-- creating or accepting a second `shared` organization;
-- every membership change to a `personal` or `internal` organization;
-- an owner's change made by a plain member;
-- an email that is already invited or already a member;
-- a removal, a departure or a role change that would leave no owner who can sign in
-  (`can_sign_in()`), except that an only member may leave.
-
-An invitation to an address with no name, @ or domain is a 422 (`OrganizationInvitationCreate`,
-by `EMAIL_SHAPE`, the rule a blog reviewer's address meets). Before STA-830 the 409 for an
-email with no account also refused such an address from every owner but the platform owner.
-
-**The last owner.** Each change to an organization first locks its `organizations`
-row (`FOR NO KEY UPDATE`), then reads the caller's role and the owners. When two
-owners remove each other at once, the second waits for the first to commit and is
-judged on what is left. That lock does not block the foreign key check a launch makes.
-
-**An only member may leave.** `remove_member` then deletes the organization's pending
-invitations in the same transaction. The `organizations` row stays, because runs and bills
-name it, and nobody can join it again. An owner whose other members cannot sign in is not an
-only member, so they get the 409 until they remove those people.
-
-Someone may be joining at that moment, and must not end up in an organization with no owner.
-The lock on `organizations` does not stop them, since a join makes only a foreign key check
-there. But a join deletes its invitation before it adds the member, so leaving locks the
-invitations (`FOR UPDATE`) before it reads who else is a member:
-
-- A join under way finishes first, and the owner is refused unless the newcomer is an owner.
-- A join that comes second finds no invitation, and accepting gets 404.
-
-**Locks around a membership.** Joining or leaving a shared organization rewrites the
-account's `users` row, through the key trigger above, as the last step.
-
-- Accepting an invitation and creating an organization lock that row first
-  (`lock_joining_account`). Two joins that took it last could deadlock.
-- Removing a member takes the board-key lock (`lock_board_keys`) before it deletes the
-  membership, as ending a benchmark share does. A board key written from the old membership is
-  then committed in time to be dropped with the account's other keys.
-
-**One shared organization.** The trigger `trg_organization_members_one_shared` (function
-`one_shared_organization()`) runs before each insert into `organization_members`. For a
-`shared` organization it takes an advisory lock on the person, held until the transaction
-ends, then raises `unique_violation` (23505) if they are already in another. When one person
-joins two at once, the second waits for the first to commit and is refused. The route turns
-that error into the 409. The request rolls back, so a
-refused create leaves no organization and a refused accept leaves its invitation pending.
-Sending an invitation to someone in another organization is not refused.
-
-**Pending invitations** are rows of `organization_invitations`, one per organization
-and lowercased email. `people_invitations` cannot hold them, because its sync deletes
-accepted rows. Joining and withdrawing both delete the row, so only one of them can take it.
-
-**An invitation expires 7 days after it is sent**, which is how long WorkOS's own last. A build
-that accepts invitations sets that number for both its API and its Zero queries, and the two must
-match. From then on:
-
-- Accepting or declining it answers 404.
-- Neither the person invited nor the organization's members see it, over REST or Zero.
-- An owner can invite that email again. `invite` deletes the expired row, which still holds
-  the email's place in `uq_organization_invitations_email`, and adds a new one.
-
-Nothing deletes an expired row before then, and no timer runs. A page opened before the
-invitation expired shows it until the page is opened again; Accept there gets the 404.
-
-**Nobody joins until they click Accept** ([ADR-0014](../adrs/adr-0014-private-means-organization.md)
-decision 5, STA-830). A first sign-in joins nothing, whatever waits for its email.
-
-**Accepting and declining need an email WorkOS has verified.** `email_verified` comes from
-WorkOS's user record, read when the button is clicked, and anything but a literal `true`
-counts as unverified. The invitation is matched to the email in that same record. Both
-answer 403 when the email is unverified, 404 when the invitation is for another email, and
-503 when WorkOS is down or sign-in is not WorkOS (local `dev_header`). An invitation that
-has expired or is not to the account's stored email is a 404 before WorkOS is asked, and
-the lookup holds no database connection. One that expires during the lookup is a 404 after
-it.
-
-- Accepting joins, and never changes a role the account already has.
-- Declining (`decline_invitation`) deletes the invitation and joins nothing. The organization
-  sees it gone, and an owner may invite that email again.
-
-The invitations an account sees are matched to its stored `users.email`, which holds only a
-verified email on new writes (STA-838). A row written before that keeps its email until the
-next verified token or WorkOS refresh, so the verified-email check on Accept and Decline is
-what joins or deletes.
-
-**Any owner may invite any email.** The 201 is the same whether or not the email has an
-account, so a successful invitation never reveals one. An email a member already holds is
-a 409 "that person is already a member".
-
-`check_invite` reads membership without a lock, before WorkOS is asked, so `invite` reads it
-again after its insert, as a separate statement. Someone joins a shared organization only by
-accepting an invitation keyed, like the new one, by email and organization. The insert meets
-that open invitation (409 "that email is already invited"), waits for the accept claiming it,
-or follows one already committed; the read then sees the join, and the 409 "that person is
-already a member" rolls the insert back.
-
-Accounts remain invite-only in Staging. Production open sign-up is planned in [ADR-0051](../adrs/adr-0051-open-self-signup.md).
-When the platform owner invites someone to a shared organization they own, the route
-requests a sign-up if no account that can sign in has that email and People has no
-unexpired invitation for it. If WorkOS reports `user_already_exists`, the route skips
-the People write and records the organization invitation as usual. For a refusal
-without a code, only the exact message `User already exists.` has this effect.
-Other refusals return 400. If sign-up is unavailable the route returns 503.
-The platform owner can already see the app's accounts in People.
-An invitation from any other owner sends no email. Once an
-account holds that email, its owner sees the invitation, until it is accepted, declined
-or withdrawn, or expires after 7 days.
-Withdrawing the organization's invitation leaves any WorkOS invitation open. People can revoke it.
+- **Nobody joins by signing in** ([ADR-0014](../adrs/adr-0014-private-means-organization.md)
+  decision 5, STA-830). A first sign-in creates the personal organization and joins no other,
+  whatever invitations wait for its email.
+- **One shared organization.** The trigger `trg_organization_members_one_shared` (function
+  `one_shared_organization()`) runs before each insert into `organization_members`. For a
+  `shared` organization it takes an advisory lock on the person, held until the transaction
+  ends, then raises `unique_violation` (23505) if they are already in another. When one person
+  joins two at once, the second waits for the first to commit and is refused.
+- **Joining or leaving rewrites the account's `users` row**, through the key trigger above, as
+  the last step. Code that adds a member locks that row first, because two joins that took it
+  last could deadlock. Code that removes one takes the board-key lock (`lock_board_keys`) before
+  it deletes the membership, as ending a benchmark share does. A board key written from the old
+  membership is then committed in time to be dropped with the account's other keys.
+- **Pending invitations** are rows of `organization_invitations`, one per organization and
+  lowercased email (`uq_organization_invitations_email`). No code here reads or writes them.
 
 ## Live reads (step 3, STA-65)
 
 Zero publishes named columns of `organizations` and `organization_members`, and `usable` and
-`detail` in `services/zero/src/queries.ts` read them. Since STA-1061 slice 1.14, only a build that
-manages organizations publishes `organization_invitations` and declares `invitations` and
-`received`. There, the four queries give the same rows as that build's two REST reads:
+`detail` in `services/zero/src/queries.ts` read them. Since STA-1061 slice 1.14 a build that
+manages organizations publishes `organization_invitations` and declares its own queries for it:
 
 | Query | Who gets rows | What it returns |
 | --- | --- | --- |
 | `billingOrganizations.usable` | any account | Their organizations, each with their own member row; `internal` for an admin or dev only |
 | `billingOrganizations.detail` | a member, but not of `internal` | One organization and its members by name |
-| `billingOrganizations.invitations` | a member, but not of `internal` | One organization's pending invitations with their email |
-| `billingOrganizations.received` | the invited account | The pending invitations sent to their stored email, each with its organization and its sender's name (`inviter`, from `invited_by`) |
 
 `internal` goes by the viewer's stored role. A demotion also changes their permission
 list, so an open tab asks for a new token and Zero runs its queries again
 (`okf/architectures/zero-display-sync.md`).
-
-That build's page takes members from `detail` and pending invitations from `invitations`, and shows them once both answer. If
-either cannot answer or is withdrawn, REST gives both. A tab opened before `invitations` shipped reads them from `detail`,
-which no longer returns them, so it lists none until it is reloaded (STA-1061).
-
-`invitations` and `received` leave out invitations sent more than 7 days ago.
-
-For `received`, the query server reads the viewer's own `users.email`, which is in no
-publication and only ever stores a verified email on new writes (`email_verified` literally `true` from the signed token or WorkOS user profile; pre-existing rows from invite-only accounts update on the next verified token or WorkOS refresh, with no backfill migration). The browser runs the same query with its session's email, so when the two
-differ it shows no invitations.
 
 ## Settings › Organizations (step 3, STA-65)
 
@@ -665,6 +490,6 @@ Launches are filed under the launcher's shared organization. Its members use its
 and benchmarks and see each other's runs
 ([ADR-0014](../adrs/adr-0014-private-means-organization.md)).
 The owner-only compute usage reads group attempts by the organization stored on them
-([compute usage](compute-usage-metering.md)). In a build that serves charges, an organization's
-owners can read what it is charged through Zero, and plain members cannot
-([charges](compute-usage-metering.md#what-accounts-are-charged-sta-65)). This repository has no charges page since STA-1061 slice 1.1 and no charges route since slice 1.7. Per-user invoice line items are still to come.
+([compute usage](compute-usage-metering.md)). This repository has no charges page since STA-1061
+slice 1.1 and no charges route since slice 1.7
+([charges](compute-usage-metering.md#what-accounts-are-charged-sta-65)).

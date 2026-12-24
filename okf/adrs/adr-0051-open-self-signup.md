@@ -1,10 +1,10 @@
 ---
 type: adr
 title: "ADR-0051: Open Self Sign-Up"
-description: "Open WorkOS Production sign-up with contributor defaults and own credentials."
+description: "Sign-up may be open: a new account starts as a contributor with its own Personal organization and credentials, behind a switch that is off by default."
 resource: "web/src/lib/auth-config.ts"
 tags: [adr, identity, workos, security]
-timestamp: "2026-12-15"
+timestamp: "2026-12-24T00:00:00Z"
 status: stable
 sources:
   - "web/src/lib/auth-config.ts"
@@ -26,52 +26,27 @@ links:
 
 Accepted for [STA-64](https://linear.app/standard-environments/issue/STA-64).
 This supersedes decision 1 of [ADR-0010](adr-0010-invite-only-hosted-dev.md).
-It records the cutover decision, not evidence that Production has opened.
-
-## Context
-
-WorkOS Staging has admitted accounts by invitation. The app creates a contributor
-and a Personal organization on first sign-in, while the platform owner controls
-People invitations and roles. Open sign-up needs the same permissions for a person
-who signs up without an invitation, and verified email before invitation matching.
+On 2026-12-24 (STA-1062) how sign-up is opened, limited and watched, and the options not
+taken moved out of this repository, to the build that signs people in and owns that code.
+This note keeps the part that code here follows.
 
 ## Decision
 
-- Production at `app.standardenvs.com` offers Google, GitHub, and email codes;
-  WorkOS must require email verification. Staging remains invite-only for local work.
-- Anyone may sign up without a waitlist. A new account starts as a contributor,
-  with a Personal organization, and uses its own credentials for runs and plugins.
-  A People invitation sends a sign-up link; it gives no additional platform role.
-- The WorkOS `allowSignUp` setting is the switch for stopping new sign-ups.
-  WorkOS Radar starts in Log mode; review sign-ups and compute after one week,
-  then move it to Enforce. Record the actual launch and change dates when known.
-- Release for open sign-up follows [STA-830](https://linear.app/standard-environments/issue/STA-830)
-  (organization invitations wait for acceptance) and
-  [STA-838](https://linear.app/standard-environments/issue/STA-838)
-  (stored emails are verified). Configure WorkOS Production and Staging JWT
-  templates for the verified-email contract before opening Production.
-
-## Alternatives considered
-
-Continue invitation-only access: rejected for the Production launch. A waitlist
-was also rejected. WorkOS Staging retains invitations for local development.
+1. **A new account starts with the least.** A first sign-in creates a contributor with no
+   capabilities and a Personal organization (`services/identity.py`). It joins no other
+   organization, whatever invitations wait for its email
+   ([STA-830](https://linear.app/standard-environments/issue/STA-830)).
+2. **It spends its own credentials.** Runs and plugins use what the account saved.
+   `services/owner_key_spend.py` keeps the owner's keys for the owner.
+3. **Its stored email is a verified one**
+   ([STA-838](https://linear.app/standard-environments/issue/STA-838),
+   [profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
+4. **One switch, off by default.** The web reads `GE_WEB_OPEN_SIGN_UP`, and only `true`
+   turns it on (`openSignUpEnabled`, `web/src/lib/auth-config.ts`). It changes what pages
+   say and offer. Who may create an account is decided where people sign in.
 
 ## Consequences
 
-Since STA-1061 slice 1.13 the sign-in pages are in the build that signs people in, not in
-this repository, which keeps the `GE_WEB_OPEN_SIGN_UP` switch and the sign-in links in
-`web/src/lib/auth-config.ts`.
-
-The app reads `GE_WEB_OPEN_SIGN_UP` (defaulting to `false` until cutover). When
-`GE_WEB_OPEN_SIGN_UP=true`, `/auth/sign-in` shows a Create account link,
-`/auth/start?screen=sign-up` asks AuthKit for its sign-up screen, and People says
-anyone can sign up; otherwise sign-in and People stay invite-only and
-`/auth/start?screen=sign-up` falls back to sign-in. WorkOS `allowSignUp` remains
-the enforcement switch for account creation. Reauthentication always uses fresh
-sign-in. People invitations and organization invitations remain separate: an
-organization invitation does not grant membership until accepted. The public
-landing site's copy changes in the later cutover PR, because merging `landing/`
-deploys it immediately. Real Production sign-up, provider methods, verified-email
-handling, access restrictions and Radar state need cutover evidence. Neither
-prerequisite above covers TM-27, the GCP Batch cross-job secret read (STA-325,
-`okf/architectures/security-threat-model.md`).
+Since STA-1061 slice 1.13 this repository has no sign-in or sign-up page. Settings passes the
+switch to the section on screen, and no section here uses it. The sign-up link (`signUpHref`)
+stays in `web/src/lib/auth-config.ts` for a build that signs people in.

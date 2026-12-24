@@ -1097,14 +1097,9 @@ STA-1144).
 
 A build that delivers usage registers a [Stripe usage consumer](../adrs/adr-0047-stripe-usage-meter-delivery.md)
 on the control worker; this repository has none since STA-1061 slice 1.5, and
-since slice 1.6 nothing here sends `queue:stripe-usage` either. The consumer
-subscribes to `queue:stripe-usage` before its startup read. In that build a
-metering close with an enrolled charge inserts a pending delivery and sends the
-notice in the same commit. The consumer reads the pending index on wake or reconnect.
-With an empty queue it waits for an event. With future retries it also waits
-for the first stored retry time. The existing `remote-lane-reconcile` step
-runs the `WorkerRegistration.usage_delivery_recovery` steps that build registers,
-which probe the pending index for due deliveries and resend a notice if needed.
+since slice 1.6 nothing here sends `queue:stripe-usage` either. The existing
+`remote-lane-reconcile` step runs the `WorkerRegistration.usage_delivery_recovery`
+steps that build registers.
 
 ## Browser: one EventSource, many queries
 
@@ -1709,15 +1704,11 @@ authorization and durable evidence rules.
   (`wake_dispatcher` starts a dispatcher that is gone).
 - WorkOS identity sync no longer has a standalone schedule row or timer (the `identity-sync`
   compose service was deleted earlier and the `workos-identity` row was retired in STA-577).
-  Since STA-1061 slice 1.15 this repository has no part of it; the rest of this item
-  describes a build that signs people in. Signed `user.deleted`, `session.revoked`,
-  `user.updated`, and `invitation.{created,accepted,resent,revoked}` webhooks, relayed from
-  that build's web `/api/workos/webhook` to its API route, act as hints that read
-  authoritative WorkOS APIs. Missed deletion and revocation webhooks are recovered by the
-  `workos_deletions` and `workos_revocations` steps it registers in `remote-lane-reconcile`.
-  Profiles and pending invitations also sync once at control-worker startup, as its
-  `identity_startup` pass, and its `invitation_expiries` consumer deletes expired
-  invitations at their stored `expires_at`.
+  Since STA-1061 slice 1.15 this repository has no part of it. A build that signs people
+  in receives the provider's events itself and registers three things with the control
+  worker: a startup pass (`identity_startup`), recovery steps in `remote-lane-reconcile`
+  (`identity_recovery`) and a consumer that deletes expired invitations
+  (`invitation_expiries`).
   The CLI follow-up service runs `scripts/cli-run-followup.sh` when started explicitly
   to find publication candidates and retained runs; it has no timer.
   On the dataset build host, before updating the checkout that held the old timer,
@@ -1746,9 +1737,8 @@ authorization and durable evidence rules.
   unimported datasets again, but a partial import suppresses automatic rediscovery of that
   dataset; finish it with `cli-runs --dataset`. Run the follow-up explicitly with
   `systemctl --user start ge-cli-run-followup.service`.
-- Stripe's signed Checkout, refund and dispute deliveries move prepaid balances in a
-  build that registers Checkout, where an authorized caller can also confirm after Stripe
-  returns. This repository has no route for either since STA-1061 slice 1.5. [ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)
+- Stripe's deliveries have no route in this repository since STA-1061 slice 1.5; a build
+  that takes payments receives them ([ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)).
 - The release healer service runs `scripts/release_healer.py` on an explicit start to
   repair eligible CI, Build images or landing runs. It has no timer; workflow events own
   normal checks, and a release, not the healer, migrates and deploys.

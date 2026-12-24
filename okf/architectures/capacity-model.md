@@ -212,7 +212,6 @@ connection while it waits. Cloud SQL latency will differ from these local runs.
   (`GE_GCPBATCH__PROVISIONING_MODEL=SPOT` in the main VM's environment); the November
   figures above are from the on-demand fleet, and so is `R` above: Spot placement reads
   `PREEMPTIBLE_CPUS` (5,000 in us-east1 and us-east4 on 2026-11-10) in place of `N2_CPUS`.
-- **Charging:** `compute_markups` holds a multiplier of 1.25 from 2026-12-08 (2.0 from 2026-08-01 until then), and nothing is charged yet.
 - **Always on:** networking, Cloud SQL, Artifact Registry, Cloud Storage and the control-plane VMs
   came to $318 over the last 14 days, about $23 a day before credits, with or without runs.
 - **Model usage:** 2,690 of the 2,731 trials in the last 14 days (98.5%) ran on customers' own

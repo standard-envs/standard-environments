@@ -113,7 +113,7 @@ supersedes: []
 
 # Runbook: WorkOS Authentication Foundation
 
-## Scope and current evidence
+## Scope
 
 Since STA-1061 slice 1.13 this repository's own web signs nobody in. It has no
 `/auth/*` pages, reads no AuthKit session and relays no WorkOS webhook. It serves only
@@ -127,7 +127,8 @@ Slack, GitHub, gateway, refinement and CLI proxy) still answer.
 A build that signs people in, such as the production build, supplies those pages and the
 WorkOS webhook relay and replaces `web/src/proxy.ts`,
 `lib/auth-session.ts`, `lib/usage-viewer.ts`, the sign-out action, the bridge and the
-draft route. Everything below about OIDC mode describes that build. Since slice 1.15 the
+draft route. Its WorkOS application, web settings, sign-in pages, sessions, checks by hand
+and QA sign-in are documented with it since 2026-12-24 (STA-1062). Since slice 1.15 the
 API and worker in this repository look up no WorkOS profile, receive no webhook, call no
 invitation API and run no identity sync; the same build supplies those
 ([identity lifecycle](workos-identity-lifecycle.md)). Since slice 1.17 they check no
@@ -136,31 +137,9 @@ WorkOS token either. That build passes its own provider to `build_services`
 worker refuse to start (`build_identity_provider` in
 `packages/ge-core/src/ge_core/adapters/factory.py`).
 
-GE's hosted development app uses invite-only WorkOS sign-in until the Production
-cutover in [ADR-0051](../adrs/adr-0051-open-self-signup.md). The existing
-application is in WorkOS staging. On 2026-10-01 its dashboard was updated to
-allow localhost callback and sign-out URLs on ports 3000 and 3028, preserving
-the hosted defaults and initiate-login URL. New-developer local
-setup uses the same client and shared database so identity mappings remain the
-same. In a build that signs people in, local contributor sign-in uses the installed
-AuthKit PKCE flow without a WorkOS administration API key; the owner retains invitation
-and administration authority. Follow [Contributing](../../CONTRIBUTING.md#4-configure-local-workos-sign-in).
-
-Live acceptance used the owner's staging/local worktree. On 2026-10-01 at
-localhost:3028, it resolved the existing shared GE
-identity through key-free PKCE with the existing Google-backed WorkOS session, loaded Settings and existing credential metadata,
-and returned sign-out to localhost:3028/auth/signed-out. API readiness reported
-database and object storage healthy. The client-specific issuer matched the
-deployed control plane; no trial or worker execution was tested. Each collaborator must still verify their own invited identity and provider credentials. The earlier 2026-09-05 foundation tests used synthetic signing keys
-and sessions; this later bounded owner login used the local setup helper,
-which slice 1.17 removed. Account
-lifecycle behavior is documented in [workos-identity-lifecycle](workos-identity-lifecycle.md).
-
-That build's backend accepts only RS256 access tokens against the explicitly configured
-issuer and the client-specific WorkOS signing-key endpoint. It requires subject,
-session ID, issue and expiration times; configured audiences must match. GE loads
-active state, role and capability grants from its own database on every resolution.
-WorkOS organization roles and browser dev headers cannot grant GE permissions.
+Account storage here serves whichever build signs people in. GE loads active state, role
+and capability grants from its own database on every resolution. WorkOS organization roles
+and browser dev headers cannot grant GE permissions.
 
 First login creates a separate minimum-privilege GE account without email-based
 linking or automatic adoption of dev-user data. Since 2026-12-12 (STA-830) that first login joins
@@ -178,7 +157,7 @@ Set these in the API and worker environments for the checkout:
 | Variable | Value |
 |---|---|
 | `GE_IDENTITY__BACKEND` | `oidc` |
-| `GE_IDENTITY__WORKOS_CLIENT_ID` | The same GE staging application client ID used by the hosted app |
+| `GE_IDENTITY__WORKOS_CLIENT_ID` | The client ID of the application the web signs in with |
 | `GE_IDENTITY__OIDC_ISSUER` | Exact hosted token issuer: `https://api.workos.com/user_management/<client-id>`; do not substitute the API base URL |
 | `GE_IDENTITY__OIDC_AUDIENCE` | Only when the application's verified token contract supplies an audience |
 | `GE_ENVIRONMENT_NAME` | The intended environment name. Development headers require an explicit `local` setting. |
@@ -187,64 +166,44 @@ The supported contributor setup uses shared Cloud SQL and existing identity mapp
 Signing in does not automatically reassign the owner's dev-user rows. This repository
 has no sign-in provider, so on its own it refuses to start under `oidc` and does not check
 the client ID or issuer. The build that signs people in checks both when it starts and
-refuses an invalid one. No backend WorkOS
-administrative API key is needed merely to verify these JWTs.
+refuses an invalid one.
 
 The operator-only `ge-ingest gcpbatch reconcile` command constructs the Batch runner
 directly, so OIDC does not require an unrelated request identity repository there.
 Its cloud authority comes from impersonating the configured worker account. Synthetic
 regressions verify queue filtering, reporting and missing-configuration refusal.
 
-The signing-key cache lasts five minutes. Refresh attempts are coalesced and limited
-to one per thirty seconds per process; a newly rotated unknown key can be temporarily
-refused during that cooldown. Expired cache plus unavailable JWKS fails closed. HTTP
-redirects are not followed and the key response is bounded to 128 KB/50 entries.
-Bearer tokens are bounded to 16,384 characters. JWKS
-`kid` values, token-header `kid` values, and verified `sub` and `sid` claims must be
-non-empty strings, with no separate length limit.
-The OIDC principal lookup refuses a signed session ID after its WorkOS revocation is
-recorded. In a build that signs people in, the WorkOS webhook and identity reconcile pass
-ingest the event through the Events API. Enable `session.revoked` on the dashboard webhook for delivery
-between reconcile runs. Account suspension is checked from durable state on each request.
+How a token is checked, and how its signing keys are fetched and kept, is documented with
+the build that supplies the provider. The principal lookup here refuses a signed session ID
+once its revocation is stored ([session revocation](workos-identity-lifecycle.md#session-revocation)).
+Account suspension is checked from durable state on each request.
 Each revocation records its inserting transaction's start time in `created_at`; the
 migration timestamps older rows at migration time and duplicate events leave
 the timestamp unchanged. Restore operators must
 [reconcile the current denials](cloud-sql-clone-drill.md#reconcile-session-revocations-before-a-recovered-app-accepts-traffic-sta-359)
 and catch up the WorkOS feed before a recovered service accepts requests.
 
-## WorkOS test application and web configuration
-
-Use the existing GE staging application in the dashboard. Register an exact callback
-such as `http://localhost:3117/auth/callback` and a sign-out URI of
-`http://localhost:3117/auth/signed-out`. Configure the agreed login methods and session
-lifetime in WorkOS; hosting the login screen does not decide those product policies.
-For this example, open the browser at `http://localhost:3117`, set
-`GE_WEB_ORIGIN=http://localhost:3117`, and set `NEXT_PUBLIC_WORKOS_REDIRECT_URI`
-to the callback above. Keep the browser, cookie, callback, sign-out and mutation
-origins on the same host; do not interchange `localhost` and `127.0.0.1`.
+## Web configuration
 
 Keep backend configuration in the root `.env` and web configuration in
 `web/.env.local`, each mode 0600. Next.js does not load the root dotenv file
-automatically. Deployed configuration belongs in the deployment secret store:
+automatically. Deployed configuration belongs in the deployment secret store. This
+repository's web reads:
 
 | Variable | Purpose |
 |---|---|
-| `GE_IDENTITY__BACKEND=oidc` | Server auth selection; also set at build time |
+| `GE_IDENTITY__BACKEND` | Identity selection, also set at build time; `oidc` here only answers the 503 above |
 | `GE_WEB_ORIGIN` | Required outside `local`; exact public web origin; HTTPS except loopback development |
-| `GE_WEB_OPEN_SIGN_UP` | Optional boolean (`true` enables Create account on `/auth/sign-in`, `/auth/start?screen=sign-up`, and open-signup copy in People; unset or anything else defaults to `false`, keeping invite-only behavior while WorkOS `allowSignUp` enforces account creation) |
 | `GE_API_INTERNAL_URL` | Required outside `local`; fixed reachable API origin; HTTPS except loopback development |
-| `WORKOS_CLIENT_ID` | Same application as the backend's client ID |
-| `WORKOS_API_KEY` | Empty for local public PKCE; an administrative server key is owner-only |
-| `WORKOS_COOKIE_PASSWORD` | Dedicated randomly generated secret of at least 32 characters |
-| `NEXT_PUBLIC_WORKOS_REDIRECT_URI` | Same callback registered in the dashboard |
-| `WORKOS_COOKIE_MAX_AGE` | Set `28800` seconds (eight hours) locally. The pinned AuthKit Next.js SDK 4.6.4 falls back to 400 days when unset. The hosted override is tracked on STA-102. |
+| `GE_WEB_OPEN_SIGN_UP` | Optional; only `true` turns it on. Settings passes it to the section on screen, and no section here uses it ([ADR-0051](../adrs/adr-0051-open-self-signup.md)) |
+
+A build that signs people in reads its own `WORKOS_*` settings as well.
 
 The build derives `NEXT_PUBLIC_GE_AUTH_BACKEND` from `GE_IDENTITY__BACKEND`; rebuild
-when changing auth mode. Never prefix administrative keys or the cookie password with
+when changing auth mode. Never prefix a server key or a cookie password with
 `NEXT_PUBLIC_`. Do not paste real credentials into a test fixture or commit an env file.
 Playwright was retired on 2026-09-10. Route, return-path, redaction, and proxy
-header protections run in Vitest; real-provider login and browser navigation are
-manual acceptance checks.
+header protections run in Vitest.
 
 ## User and request flow
 
@@ -253,67 +212,33 @@ transaction when profile recovery needs no WorkOS call. See the
 [identity lifecycle runbook](workos-identity-lifecycle.md#deletion-reconciliation) for
 lock order and the first-sign-in and profile-recovery paths.
 
-One `signing_key_refresh_failed` warning records each failed signing-key fetch. It carries
-the exception class, fetch time in milliseconds and whether another request was waiting.
-Ordinary requests still receive 401 when signing-key discovery is unavailable.
-
 Direct API responses for `/admin`, `/settings`, `/identity` and their descendants,
 and `/health/whoami`, carry `Cache-Control: private, no-store` on every method;
 the boundary retains existing `Vary` values and adds `X-Dev-User`.
 
-Protected app layouts load account identity from `/identity/current` through a
-server-held access token. That identity carries GE's stored `display_name`, populated
-by a profile save or recovery of missing WorkOS names when configured. The web layout
-does not copy names or email directly from the WorkOS session; the API owns recovery
-and preserves saved names (see Profiles and names below). Every app page needs a session
-(since 2026-09-30; visitors
-no longer browse benchmarks): a missing session redirects to GE's sign-in page
-(`/auth/sign-in`), which offers Continue through `/auth/start`, the route handler
-that starts PKCE. When `GE_WEB_OPEN_SIGN_UP=true`, `/auth/sign-in` also offers
-Create account and `/auth/start?screen=sign-up` requests WorkOS's sign-up screen;
-otherwise sign-in keeps invite-only copy and `/auth/start?screen=sign-up` falls
-back to sign-in. Because `GE_WEB_OPEN_SIGN_UP` defaults to `false`, this change
-can merge ahead of Production cutover and activates when `ge-main-web-env` sets
-`GE_WEB_OPEN_SIGN_UP=true` alongside WorkOS Production `allowSignUp: true`
-(ADR-0051). When an admin destructive route returns `403`
-`reauthentication_required` (STA-100), the web client sends the browser to
-`/auth/sign-in?returnTo=...&reauth=1`, which forwards `reauth=1` to `/auth/start` so
-`getSignInUrl` sets OIDC `maxAge: 0` (`max_age=0`) and WorkOS forces a fresh sign-in.
-The root redirects to `/benchmarks`, whose
-layout requires the same sign-in.
-The coming-soon page links to `/auth/sign-in` without a return path. The sign-in
-default, callback fallback, verified-account recovery and app logo all use
-`DEFAULT_APP_PATH` (`/benchmarks`), including locally. A valid explicit local
-return path keeps its pathname and query; a missing or rejected path uses Benchmarks.
-Page rendering does not write cookies. When GE answers `/identity/current` with 401
-for a WorkOS session, the layout redirects to `/auth/unverified`, a route handler that
-re-checks the account and only then calls AuthKit's `signOut`, returning to
-`/auth/signed-out?reason=unverified`; a render cannot clear cookies. The proxy
-overwrites the internal `x-ge-return-to` request header with the actual pathname and
-query before AuthKit forwards it; the session boundary applies `safeReturnPath` before
-redirecting. Client-supplied return headers cannot replace the protected deep link.
+Protected app layouts load the viewer's account through `authenticatedIdentity`
+(`web/src/lib/auth-session.ts`), which here only refuses under `oidc`; the build that signs
+people in replaces it with a read of `/identity/current`. That identity carries GE's stored
+`display_name`, and the layout copies no name or email from a sign-in session (see Profiles
+and names below). Every app page needs an account (since 2026-09-30; visitors no longer
+browse benchmarks). The root redirects to `/benchmarks`, whose layout has the same check.
+
+The sign-in pages, and how a session starts, refreshes and ends, belong to that build. This
+repository keeps the links to them in `web/src/lib/auth-config.ts` (`signInHref`,
+`signUpHref`, `reauthHref`) and `safeReturnPath`, which accepts local paths only: a valid one
+keeps its pathname and query, and a missing or rejected one becomes `DEFAULT_APP_PATH`
+(`/benchmarks`). When a destructive admin route answers `403` `reauthentication_required`
+(STA-100), the web client opens `reauthHref` (`web/src/lib/reauth.ts`), so the person can
+sign in afresh and come back.
 The proxy does not run for Next's static files, `favicon.ico`, the generated tab icon
 (`/icon`) or the link-preview card (`/opengraph-image`), which crawlers fetch signed out.
-Eight synthetic built-app auth checks passed on 2026-09-07, including query preservation
-and spoofed internal/legacy return headers; this does not prove a real-provider login.
-The callback
-uses AuthKit's state/PKCE verification and returns to local setup without launching work.
-Since AuthKit 4.6.4 (pinned 2026-12-15), the callback, proxy and refresh accept an access token
-only with a string `sid`, a numeric `auth_time`, a `sub_profile` absent or `user` and no
-`sub_type`. A cookie whose unexpired token fails that check is cleared without a refresh, so that
-browser signs in again. An expired token still gets a refresh attempt, which needs a usable
-refresh token, and the new token must pass the same check.
-The account menu displays safe profile information and offers server-action sign-out.
-WorkOS returns sign-out to the registered `/auth/signed-out` URI, which redirects
-to `/` and follows the site's normal entry routing. Only `reason=unverified` shows
-the account-verification recovery page there.
-When `/identity/current` times out, has a transport failure (including reading its
-response body), or returns 5xx, the protected layout renders role-neutral navigation
-and an inline verification-unavailable notice instead of the page error boundary.
+
+When the account check cannot be answered (`IdentityUnavailableError`: a timeout, a transport
+failure or a 5xx), the protected layout renders role-neutral navigation and an inline
+verification-unavailable notice instead of the page error boundary.
 It mounts no private route content, identity provider, cache or live-read provider;
-Reload rechecks the account on the current URL. There is no automatic retry. Missing
-sessions and 401 keep their redirects; 403 and malformed principals still raise errors.
-The `/auth/unverified` route's separate recheck still refuses to sign out on an error.
+Reload rechecks the account on the current URL. There is no automatic retry. Any other
+failure still raises.
 Benchmark reads start beneath the verified identity boundary, scoped by user, role and
 review capability. Identity changes and sign-out clear their in-memory results; the
 app's query cache is mounted under the same scope, so an identity change replaces it
@@ -321,18 +246,21 @@ with an empty one while a same-identity rerender keeps it. 401, 403 and 404 resp
 also discard benchmark results. Browser data clients use the same-origin bridge and
 store no credentials. See the [browser read contract](../architectures/run-outcome-classification.md#browser-benchmark-reads).
 
-Browser data clients use `/api/ge/...` in OIDC mode. The bridge authenticates with
-AuthKit, forwards only approved request headers and a server-resolved bearer token,
-and preserves streamed responses. The current-account OpenAPI contract documents the
-401 authentication error payload and Bearer challenge header. It strips browser identity/cookie/admin headers,
-requires the configured Origin on mutations, refuses unexpected redirects and prevents
-caching. With no session the bridge answers 401 `Sign-in required`, except for a request that
-presents its own platform key as a bearer (`se auth`/`se push`). The bridge recognises the
-SPEC 402 shape under any prefix (`<prefix>-<12 hex>.<secret>`, scheme case-insensitive), so
-the web needs no copy of `GE_IDENTITY__API_KEY_PREFIX`. That key is forwarded unchanged,
-without the Origin check, for FastAPI to verify; a session still wins over a key. The bridge
-does not cap how many of these uploads one identity, or everyone, may have in flight, and it
-does not stop a body for being idle or for how long it has been sending (STA-499, 2026-12-12).
+Browser data clients call `/api/ge/...`, the web's bridge to the API. Under `oidc` this
+repository's route refuses, and the build that signs people in has its own route over the
+helpers both share in `web/src/lib/api-transport.ts`. For a signed-in browser
+(`forwardAuthenticatedRequest`) they forward only approved request headers and a bearer token
+the server resolved, strip browser identity, cookie and admin headers, require the configured
+Origin on mutations, refuse unexpected redirects, prevent caching and preserve streamed
+responses. With no session they answer 401 `Sign-in required`. The current-account OpenAPI
+contract documents the 401 authentication error payload and Bearer challenge header.
+A request that presents its own platform key as a bearer (`se auth`/`se push`) is recognised by
+the SPEC 402 shape under any prefix (`presentedApiKey`: `<prefix>-<12 hex>.<secret>`, scheme
+case-insensitive), so the web needs no copy of `GE_IDENTITY__API_KEY_PREFIX`. That key is
+forwarded unchanged, without the Origin check, for FastAPI to verify (`forwardApiKeyRequest`).
+The bridge does not cap how many of these uploads one identity, or everyone, may have in
+flight, and it does not stop a body for being idle or for how long it has been sending
+(STA-499, 2026-12-12).
 The Node server still uses its default 300 s request timeout; `images/web/reuse-port.cjs` does not change it.
 The streamed upload paths are `POST /bundles`, `/harnesses/versions`, `/mcp-catalog/servers`
 (STA-473, 2026-12-05), `/docs/images`, `/docs/videos`, `/skill-overlays`,
@@ -342,10 +270,7 @@ The streamed upload paths are `POST /bundles`, `/harnesses/versions`, `/mcp-cata
 `se push` no longer sends task bytes through
 the bridge: only its upload session's file list, target pages and finalize pass here, and its
 files go to signed storage URLs. Two cases still send bytes this way: on a local store, which signs nothing, each file is a `PUT /uploads/{id}/files/{n}`, streamed as an upload route and allowed 2 GiB, the cap on what a task unpacks to; and a task whose file list is over the 1 MiB cap below goes as one packed `POST /bundles`. The proxy skips exactly those upload paths: Next buffers the body of a
-proxied request and passes on only its first 10 MB, so an upload through it arrived truncated. Their
-route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
-`withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the
-sign-in verifier) on the response, sent when the upload is answered, as the proxy's were. A presented key is not verified until the API reads the body, so on
+proxied request and passes on only its first 10 MB, so an upload through it arrived truncated. A presented key is not verified until the API reads the body, so on
 every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. A live workflow batch may be 64 MiB in every bridge lane, the API's own limit (`MAX_LIVE_STREAM_BYTES`); the API checks its key before it reads the body. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. Documentation video requests have no size limit in any bridge lane or at the API. Harness and MCP server archives (`POST /harnesses/versions`, `/mcp-catalog/servers`; STA-489, 2026-12-12) have no limit on one archive's compressed size in any bridge lane or at the API, but both still unpack to at most 128 MiB and 10,000 files, saved harness versions count against their owner's 1 GiB of compressed bytes, and Cloudflare's edge limits a request body by plan. Optional sandbox setup uploads (`POST /sandbox-setups`, `/sandbox-setups/{id}/revisions`; STA-1169) likewise have no bridge body-size limit on any lane (the proxy skips them for all methods, their route handlers live in deployments that enable sandboxes, and Cloudflare's edge limits request bodies by plan). The API holds two uploads per user after
 sign-in (`deps.upload_slot`) on bundle, overlay, analysis and upload session routes, including open and finalize, whichever keys
 or sessions they use, so one user's self-issued keys cannot hold every upload reader on those routes (429). Harness and MCP archive pushes have no per-user limit in the API (STA-489). FastAPI still
@@ -376,27 +301,10 @@ Run the retained frontend authentication checks from the repository root:
 These tests cover safe return paths, header stripping, origin checks, streaming, oversized
 requests, verified identity ignoring localStorage, the development identity and the OIDC
 refusal. The callback, session bridge and sign-in page tests live with the build that signs
-people in, which mocks AuthKit at the SDK boundary. None of them proves actual PKCE/cookie
-issuance, forged-cookie decoding, session refresh, or Next's assembled
-middleware/render/navigation behavior.
+people in, with the checks to make by hand before a new test user signs in. None of the tests
+here proves Next's assembled middleware, render or navigation behavior.
 The retired browser suites provide no current release evidence.
 
-Before enabling an invited test user, exercise the configured OIDC deployment manually:
-
-1. Open a protected task deep link with a query string in a fresh browser session.
-   Sign in through WorkOS and verify the callback returns to that exact local path.
-2. Verify the configured client/issuer binding and session-cookie protections, then
-   refresh the session and confirm the same account and permissions remain active.
-3. Use a separate browser profile for a second account and verify private tasks,
-   credentials and active jobs do not cross the account boundary. Confirm an unsigned
-   request and a synthetic forged-session request cannot call protected APIs.
-4. Sign out and verify the browser reaches `/auth/sign-in` through `/`; protected
-   requests must be denied until signing in again. Already authorized work should continue.
-5. Exercise a rejected callback and a spoofed return header; confirm errors disclose no
-   credentials and the protected request path determines the login return destination.
-
-Retain outcomes and deployment revision without recording tokens, cookies or login codes.
-These manual checks supply the browser/provider acceptance evidence that Vitest cannot.
 Before public execution, finish the remaining auth/BYOK plan gates. In particular,
 saved-user-key routing, credential lifecycle races and gateway revocation are not
 certified by these identity tests.
@@ -404,21 +312,14 @@ certified by these identity tests.
 ## Onboarding a collaborator (local dev server, OIDC)
 
 Follow [Contributing](../../CONTRIBUTING.md) for repository access, the
-`.env.local.example` developer block, GCP authentication, local WorkOS URLs and
-startup verification. That guide is the onboarding checklist; the sections above
-explain the authentication implementation.
+`.env.local.example` developer block, GCP authentication and startup verification.
+That guide is the onboarding checklist; local sign-in itself is set up as the build that
+signs people in documents.
 
 First sign-in creates a contributor with zero capabilities if the shared database
 does not already map that WorkOS subject. Hosted and local sign-in use the same
-staging client and database, so existing mappings are reused. The owner's
+client and database, so existing mappings are reused. The owner's
 `dev-admin` fixture data is not adopted automatically.
-
-The application's initiate-login URL stays at the hosted `/auth/start`, which
-lets invitation links complete PKCE through the hosted app; a sign-in WorkOS starts
-anywhere else reaches `/auth/callback` without the `state` AuthKit checks and fails as
-`missing_auth_params`. After accepting an
-invitation, developers start local sign-in at their own web origin. Do not replace
-the shared initiate-login URL with one developer's localhost address.
 
 1. **The principal grants Dev.** The owner opens Settings → People, in a build with
    the page, and chooses Make dev on the friend's row, or runs:
@@ -499,8 +400,6 @@ the shared initiate-login URL with one developer's localhost address.
 
 ## Review
 
-Author review found and corrected a server-render cookie-write failure in the SDK's
-automatic login redirect. The built-app regression test now owns that behavior.
 Identity mapping serializes first-login creation but avoids locking every returning
 request; grants and active state are always loaded from GE. The checks above are
 source/test evidence; they do not certify a developer's local WorkOS configuration.
@@ -550,20 +449,7 @@ principal and run-visibility predicate as the existing runs list. Its bounded
 per-task graded results and evaluation-configuration fields do not change the
 WorkOS session, cookie bridge, API-key identity, or role-resolution boundary.
 
-## Invitations from People (2026-09-27)
 
-This section describes a build with the People page and its routes; this repository has neither since STA-1061 slice 1.12, and no invitation client since slice 1.15.
-
-The owner invites a friend by email in Settings → People. The API's owner-only `/admin/people/invitations` routes call WorkOS through that build's invitation client with `WORKOS_API_KEY`: send, list pending, resend and revoke. The invite token and accept URL never leave that client. A WorkOS refusal reaches the owner as a 400 with WorkOS's own message (for example `Invite has been revoked.`); a timeout, a 5xx or a rejected key is a 503 that never names the key, and an unset key is a 503 saying invitations are not configured. The client's fixtures are responses recorded from the WorkOS Staging API on 2026-09-27.
-
-For open sign-up, a People invitation sends a sign-up link and grants no extra role.
-People says sign-up is open when `GE_WEB_OPEN_SIGN_UP=true`, says access is by
-invitation when unset or `false` on WorkOS deployments, and makes neither claim
-for local fixtures.
-
-The pending list follows WorkOS's `after` cursor, 100 rows a page, to the last page, so older pending invitations are not dropped. Since 2026-12-19 the client sets no page limit and no id length limit. An id must still be `invitation_` followed by letters or digits: one outside that form makes the list a 503 and a resend or revoke a 400, and a long id in that form does neither.
-
-Since 2026-12-07 (STA-65), in a build that manages organizations (this repository does not since STA-1061 slice 1.12), `POST /organizations/{organization_id}/invitations` also requests a sign-up when the platform owner invites someone to a shared organization they own, no account that can sign in has that email and no unexpired WorkOS invitation is on file. If WorkOS says the user already exists, the organization invitation still goes through without a new People entry ([Billing organizations](../architectures/organizations.md)). A direct invitation from People still reports the refusal.
 
 ## Custom benchmark routes (2026-09-30)
 
@@ -589,7 +475,7 @@ Every account has Settings → Profile: first name, last name, GitHub, LinkedIn 
 
 First and last name are required when saving Profile; GitHub, LinkedIn and website are optional, and a link that is given is still checked (below). Since 2026-10-15 a WorkOS account needs no profile to view: every read (`GET`, `HEAD`, `OPTIONS`) answers, through a browser session or an API key, on required and optional-user routes alike. A write (`POST`, `PUT`, `PATCH`, `DELETE`) from an account without both names is refused with 403, "Add your first and last name in Settings → Profile to contribute."; `PUT /settings/profile` stays open, since saving is how the profile completes. A read sent as POST only to carry a long id list counts as a read: `_READ_POSTS` in `deps.py` lists them (`POST /runs/by-tasks` and `POST /custom-benchmarks/match`). So does `POST /agents/reprobe` (STA-224), which only asks for a re-probe of the caller's own stale public endpoints, so an account without a profile that may read the roster may also ask for it. `profile_complete` means both names are saved, so the names WorkOS supplies complete it on their own. The authenticated layout (`profile-gate.tsx`) always shows the requested page, with a banner linking to Settings → Profile while `profile_complete` is false. From 2026-10-14 to 2026-10-15 LinkedIn was also required and an incomplete account saw only the Profile form (PR #933). Already queued work is not blocked. Local `dev_header` fixtures are exempt from the entry gate, and People explicitly labels development sign-in and links to Profile.
 
-Email is never typed, and only a verified email (`email_verified` literally `true`) reaches `users.email` on new writes (pre-existing rows are updated on the next verified token or WorkOS lookup, with no backfill migration). A signed access token's `email` claim remains the primary source when `email_verified` is `true`, which requires the WorkOS Production and Staging JWT templates to include `"email_verified": {{user.email_verified}}` alongside `isEmailVerificationRequired = true`. In a build that signs people in, with `WORKOS_API_KEY` configured, the profile source also looks up the verified subject through WorkOS User Management. This repository has neither: no profile source since STA-1061 slice 1.15 and no token check since slice 1.17. Missing or unverified token email falls back to `profile.verified_email` (`None` when WorkOS has not verified it, withholding or clearing `users.email`) only if the stored email still matches the value read before the lookup, preserving concurrent signed-token updates and existing stored emails when a token carries no `email_verified` claim yet. Missing first and last names are filled without replacing saved names or a saved display name. A lookup runs only while email or a name is missing from the saved account (a signed email claim also supplies email), or when an account accepts or declines an organization invitation. Accepting and declining read `email_verified` and write no profile field. The database holds recovered fields and an atomic per-identity `profile_lookup_at` claim: empty names and failed requests wait five minutes before retrying, including across API processes. The claim commits before HTTP I/O, so unrelated identities and simultaneous requests do not wait on an upstream lookup. Signed email is saved in that first transaction; a second write transaction opens only when WorkOS returns a profile. No process-local profile cache is used. Each lookup validates the exact provider and returned subject and has a two-second total deadline. Together with the five-second cold JWKS deadline, that leaves three seconds for database and HTTP overhead within the web identity request’s ten-second timeout. An unavailable lookup preserves stored fields and does not prevent sign-in; profile completion still applies. No profile lookup runs for development fixture authentication, and opening People triggers none. An account that sends no OIDC request is filled by that build's identity sync instead, under the same cooldown and write rules (`recover_missing_profiles`). People shows "no WorkOS account" in place of "no email" for an account with no `identities` row (the row's `has_identity`), such as the `dev-contributor` fixture the dev-header backend signs in as or an account a CLI import created with `_ensure_user`. An account with an identity and no email still shows "no email". The API key must belong to the configured WorkOS environment. Without it, signed email claims still work and users enter missing names themselves.
+Email is never typed, and only a verified email (`email_verified` literally `true`) reaches `users.email` on new writes (pre-existing rows are updated on the next verified token or WorkOS lookup, with no backfill migration). A signed access token's `email` claim remains the primary source when `email_verified` is `true`. In a build that signs people in, with `WORKOS_API_KEY` configured, the profile source also looks up the verified subject through WorkOS User Management. This repository has neither: no profile source since STA-1061 slice 1.15 and no token check since slice 1.17. Missing or unverified token email falls back to `profile.verified_email` (`None` when WorkOS has not verified it, withholding or clearing `users.email`) only if the stored email still matches the value read before the lookup, preserving concurrent signed-token updates and existing stored emails when a token carries no `email_verified` claim yet. Missing first and last names are filled without replacing saved names or a saved display name. A lookup runs only while email or a name is missing from the saved account (a signed email claim also supplies email), or when an account accepts or declines an organization invitation. Accepting and declining read `email_verified` and write no profile field. The database holds recovered fields and an atomic per-identity `profile_lookup_at` claim: empty names and failed requests wait five minutes before retrying, including across API processes. The claim commits before HTTP I/O, so unrelated identities and simultaneous requests do not wait on an upstream lookup. Signed email is saved in that first transaction; a second write transaction opens only when WorkOS returns a profile. No process-local profile cache is used. An unavailable lookup preserves stored fields and does not prevent sign-in; profile completion still applies. No profile lookup runs for development fixture authentication, and opening People triggers none. An account that sends no OIDC request is filled by that build's identity sync instead, under the same cooldown and write rules (`recover_missing_profiles`). People shows "no WorkOS account" in place of "no email" for an account with no `identities` row (the row's `has_identity`), such as the `dev-contributor` fixture the dev-header backend signs in as or an account a CLI import created with `_ensure_user`. An account with an identity and no email still shows "no email".
 
 WorkOS supplies email and optional first and last names; its standard user record has no LinkedIn field. GE keeps LinkedIn, GitHub and website in its own editable profile. Profile events are not consumed, and the deleted `POST /settings/profile/email-sync` route is not restored.
 
@@ -622,7 +508,7 @@ Who may do what with draft reviews and public comments, and the code that enforc
 
 ## WorkOS webhook relay (2026-11-07)
 
-This repository has no WorkOS webhook relay since STA-1061 slice 1.13, and its proxy matcher exempts no WorkOS path. In a build that signs people in, `/api/workos/webhook` is left out of that build's AuthKit matcher, because WorkOS calls it with a signature and no session. It accepts POST only, refuses a body over the shared `MAX_BODY_BYTES` (256 KiB, `web/src/lib/request-limits.ts`) with 413 before the API sees any of it, and forwards the raw bytes and the `WorkOS-Signature` header, with no cookie or authorization, to the API's `/workos/webhook` (10 s deadline, redirects refused). It holds no secret, parses nothing and returns the API's status with an empty body, or 503 when the API is unreachable. The API verifies the signature, so a signed-in user's call through the bridge to that API route still needs WorkOS's signature to do anything. What the API does with a verified delivery is in [WorkOS identity lifecycle](workos-identity-lifecycle.md). `/api/slack/interactions` is left out the same way, for Slack's signed button presses (`okf/architectures/alert-triage.md`).
+This repository has no WorkOS webhook relay since STA-1061 slice 1.13, and its proxy matcher exempts no WorkOS path. A build that takes WorkOS's signed POST supplies the relay and names its path in its own matcher. `/api/slack/interactions` is left out of this repository's matcher for the same reason, for Slack's signed button presses (`okf/architectures/alert-triage.md`).
 
 ## Review runners relay (2026-11-15)
 
