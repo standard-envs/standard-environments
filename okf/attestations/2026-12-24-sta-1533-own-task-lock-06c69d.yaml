@@ -1,0 +1,19 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T04:36:41.418946Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order paragraph (entry point, drain's lock and recount) against canonical_task_counts.lock_task_writes and _expand_families, score_projection._drain, skip_unscored and _project_and_mark. The rest of the note was not re-read."
+  details: "A score commit locks and recounts its queued families and their fork returns only, no other family of their runs; the entry point still follows runs; the one count that depends on another task is named."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T04:36:44.317695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for canonical_task_counts.py. Searched for drain, run end, lock_task_writes and stored counts, and read those sentences: none says which families a score commit locks or recounts. The rest was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T04:36:46.682097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (its lock-order paragraph). Searched for lock_order, score commit, member row and run's tasks: no sentence says which member rows a score commit locks. The note was not read."

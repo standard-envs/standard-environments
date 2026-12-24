@@ -907,7 +907,7 @@ async def lock_task_writes(
     # only `tasks` and `referenced` lock task rows.
     task_ids: Iterable[UUID] = (),
     dataset_ids: Iterable[UUID] = (),
-    run_job_ids: Iterable[UUID] = (),
+    follow_runs: bool = True,
 ) -> list[Family]:
     """Before the first trigger-firing write, lock the *tasks* it writes or *referenced*
     by foreign key, then each member row and task key (*keys* too) its writes lock."""
@@ -925,18 +925,19 @@ async def lock_task_writes(
             )
         )
         keyed.update(fork for (fork,) in returned.all())
-    run_jobs = set(run_job_ids)
+    run_jobs: set[UUID] = set()
     expanded = await _expand_families(
         session,
         families=families,
         task_ids=[*task_ids, *written],
         dataset_ids=dataset_ids,
-        run_job_ids=run_jobs,
     )
     # Follow runs and fork returns until no family is added. Only the first lock
-    # can adopt new queue jobs, but explicit jobs and settled asks always count.
+    # can adopt new queue jobs, but settled asks always count. A score commit follows
+    # none: a run's other tasks keep their counts, so it would only hold them up.
     settled = set(session.info.get(SETTLED_KEY) or ())
-    while True:
+    late = unplanned_jobs(session, set())
+    while follow_runs:
         queued = await _queued_jobs(session, expanded)
         late = unplanned_jobs(session, queued)
         if late:
@@ -979,7 +980,7 @@ async def lock_canonical_members(
     families: Iterable[Family] = (),
     task_ids: Iterable[UUID] = (),
     dataset_ids: Iterable[UUID] = (),
-    run_job_ids: Iterable[UUID] = (),
+    follow_runs: bool = True,
 ) -> list[Family]:
     """Lock canonical and custom member rows before `lock_families`: `lock_task_writes`
     for a path that writes no task row."""
@@ -988,7 +989,7 @@ async def lock_canonical_members(
         families=families,
         task_ids=task_ids,
         dataset_ids=dataset_ids,
-        run_job_ids=run_job_ids,
+        follow_runs=follow_runs,
     )
 
 

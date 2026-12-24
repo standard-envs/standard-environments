@@ -685,7 +685,8 @@ async def test_score_projection_mark_skipped_refreshes_publication_counts(
 async def test_score_projection_project_and_mark_refreshes_publication_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """_project_and_mark refreshes stored counts for projected and ended families."""
+    """_project_and_mark refreshes the projected family's stored counts alone: a run's
+    end changes no count of its other tasks."""
     refresh = AsyncMock(return_value=1)
     monkeypatch.setattr(publication_ranking, "refresh_publication_run_counts", refresh)
     monkeypatch.setattr(
@@ -732,9 +733,7 @@ async def test_score_projection_project_and_mark_refreshes_publication_counts(
         plan,  # type: ignore[arg-type]
         tally,  # type: ignore[arg-type]
     )
-    refresh.assert_awaited_once_with(
-        session, families={("bench", "task-1"), ("bench", "ended-task")}
-    )
+    refresh.assert_awaited_once_with(session, families={("bench", "task-1")})
 
 
 def test_publication_triggers_and_backfill_sql_match_contract() -> None:

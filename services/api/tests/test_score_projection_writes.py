@@ -811,7 +811,11 @@ ROWS = [
     _queued(3, task_name="b"),
 ]
 #: The canonical members of every queued family are locked before any skip is tried.
-LOCKED = ("lock_canonical_members", (), {"families": {("acme", "a"), ("acme", "b")}})
+LOCKED = (
+    "lock_canonical_members",
+    (),
+    {"families": {("acme", "a"), ("acme", "b")}, "follow_runs": False},
+)
 #: The savepoint the skip's steps run inside, logged when it opens.
 SAVEPOINT: tuple[str, tuple[Any, ...], dict[str, Any]] = ("begin_nested", (), {})
 

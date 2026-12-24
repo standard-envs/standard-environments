@@ -12,7 +12,13 @@ import pytest
 from score_drain_support import _clock, _events, _lines, _named, _queued, _session
 
 from ge_api.db.session import SETTLED_KEY
-from ge_api.services import analyze_stats, campaign_cells, comparison_verdicts, run_ends
+from ge_api.services import (
+    analyze_stats,
+    campaign_cells,
+    canonical_task_counts,
+    comparison_verdicts,
+    run_ends,
+)
 from ge_api.services import score_projection as sp
 from ge_api.services.pass_timing import DRAIN_BOARD_TIMING, DrainBoardTiming
 
@@ -458,6 +464,20 @@ async def test_a_settled_ask_another_path_recorded_joins_this_drains_plan(
     assert stages.args("lock_runs") == [({RUN, ASKED_RUN},)]
     assert stages.args("run_families") == [({ASKED_RUN},)]
     assert stages.args("lock_owners") == [({A, C},)]
+
+
+async def test_a_drain_locks_the_member_rows_of_its_queued_families_alone(
+    monkeypatch,
+) -> None:
+    """The rows' jobs and a settled ask each belong to a run with other tasks: the
+    drain's first lock names the queued families and asks to follow no run."""
+    lock = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", lock)
+    stages = _Stages(monkeypatch, ROWS, info={SETTLED_KEY: {ASKED_JOB}})
+
+    assert await stages.drain() == 0
+
+    lock.assert_awaited_once_with(stages.session, families={A, B}, follow_runs=False)
 
 
 async def test_a_caller_that_defers_the_follows_gets_the_jobs_and_families(

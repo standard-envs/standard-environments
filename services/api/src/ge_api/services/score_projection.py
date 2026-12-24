@@ -1161,7 +1161,9 @@ async def skip_unscored(
 
     if queued:
         await lock_canonical_members(
-            session, families={(r.task_org, r.task_name) for r in queued}
+            session,
+            families={(r.task_org, r.task_name) for r in queued},
+            follow_runs=False,
         )
     try:
         async with session.begin_nested():
@@ -1605,8 +1607,10 @@ async def _project_and_mark(
     # The mark commits with the projection and the dequeue, so a family never leaves the
     # queue without its datasets marked for the round registry's next sweep.
     await mark_round_registry(session, {(org, name)})
-    await refresh_publication_run_counts(session, families={(org, name), *plan.ended})
-    await refresh_canonical_task_counts(session, families={(org, name), *plan.ended})
+    # A run's end moves no count of its other tasks: each job counts on its own task,
+    # and every change to a job queues that task (`queue_score_refresh`).
+    await refresh_publication_run_counts(session, families={(org, name)})
+    await refresh_canonical_task_counts(session, families={(org, name)})
     _note_projection(session.sync_session, tally.line)
     owners: Collection[tuple[str, UUID]] = []
     held: Collection[tuple[str, UUID]] = []
@@ -1721,14 +1725,11 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         settled_runs,
     )
 
-    run_job_ids = set(session.info.get(SETTLED_KEY) or ()) | {
-        row.job_id for row in queued if row.job_id
-    }
-    if queued or run_job_ids:
+    if queued:
         await lock_canonical_members(
             session,
             families={(row.task_org, row.task_name) for row in queued},
-            run_job_ids=run_job_ids,
+            follow_runs=False,
         )
 
     # A commit that projects here (a removal, or no drain) skips its unscored families
