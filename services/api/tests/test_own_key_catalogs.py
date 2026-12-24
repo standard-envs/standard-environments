@@ -153,7 +153,7 @@ async def test_openrouter_key_without_list_stays_on_roster_as_pending() -> None:
 
 
 async def test_pending_openrouter_display_does_not_gate_saved_pick_admission() -> None:
-    """Launch checks the key's live price, even before its first stored list."""
+    """Launch checks the key's live price and refuses a model its list lacks."""
 
     key = _key(LISTED, default=True)
     key.provider = CredentialProvider.OPENROUTER
@@ -197,6 +197,11 @@ async def test_pending_openrouter_display_does_not_gate_saved_pick_admission() -
     ref, freshness = gateway.list_models.await_args.args
     assert ref.credential_id == LISTED
     assert freshness is FreshnessRequirement.ADMISSION_FRESH
+    # A page's cut card list lets a gone pick through to here (STA-872).
+    with pytest.raises(
+        JobSubmissionRefused, match="model is unavailable for this credential"
+    ):
+        await admit_own_key_price(session, service, row, key, model_id="vendor/gone")
 
 
 async def test_a_rejected_key_is_refused_rather_than_read_as_an_unreadable_list() -> (

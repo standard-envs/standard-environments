@@ -165,6 +165,13 @@ describe("targetForByokRoute (T14b)", () => {
     expect(targetForByokRoute(codex, native, route).providerModelId).toBe("cheaperinference/acme");
   });
 
+  it("does not count a native pick as listed on a key whose card page is cut (STA-872)", () => {
+    const cut = { ...route, provider: "openrouter" as const, catalog: { ...route.catalog, truncated: true } };
+    const native = { harness: "codex", providerModelId: "gpt-6.1-sol", credentialId: "key-a" };
+
+    expect(targetForByokRoute({ ...codex, modelRoutes: [cut] }, native, cut).providerModelId).toBe("cheaperinference/acme");
+  });
+
   it("drops Studio model state when moving onto a credential", () => {
     const alias = "sh-128abc01-muse-gguf";
     const fromStudio = { ...codex, selfHostedModels: { ...route.catalog, choices: [alias] } };

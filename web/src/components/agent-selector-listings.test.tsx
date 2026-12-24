@@ -454,6 +454,71 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
   });
 });
 
+describe("AgentSelector with a saved pick its card list cannot judge (STA-872)", () => {
+  const PICK = "vendor/past-page";
+  const target = { ...OWN_KEY_TARGET, providerModelId: PICK };
+  const NOTE = "OpenRouter · Personal CI: The model list could not be read.";
+  const CUT: Partial<AgentModelCatalog> = { choices: ["vendor/a"], truncated: true, providerTotal: 440 };
+  const UNREAD: Partial<AgentModelCatalog> = { choices: [], freshness: undefined };
+
+  /** The plugin page's drop-down on a card holding `catalog` for the pick's key, reading it through `load`. */
+  function show(catalog: Partial<AgentModelCatalog>, load: LoadCredentialModels) {
+    const row = routedAt();
+    const route = row.modelRoutes![0];
+    const card = { ...row, modelRoutes: [{ ...route, provider: "openrouter" as const, catalog: { ...route.catalog, ...catalog } }] };
+    render(
+      <AgentSelector {...selectorRoster([card])} targets={[target]} onTargetsChange={vi.fn()} loadCredentialModels={load} dropdown ownRoutesOnly />,
+    );
+  }
+
+  it("shows the saved pick, unmarked, while the read behind a cut page is open", async () => {
+    const load = vi.fn<LoadCredentialModels>(() => new Promise(() => {}));
+    show(CUT, load);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+
+    expect(document.body).toHaveTextContent(PICK);
+    expect(document.body).not.toHaveTextContent("not offered");
+    expect(document.body).not.toHaveTextContent("no model available");
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it.each([["a cut page", CUT], ["a list never read", UNREAD]])(
+    "says the list could not be read when the read behind %s fails",
+    async (_name, catalog) => {
+      show(catalog, vi.fn<LoadCredentialModels>().mockRejectedValue(new Error("offline")));
+
+      expect(await screen.findByText(NOTE)).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent("not offered");
+      expect(document.body).not.toHaveTextContent("no model available");
+    },
+  );
+
+  it("keeps a listed pick's own reason on the card beside the failed read", async () => {
+    const models = [model("vendor/a"), model(PICK, { available: false, reason: "provider_unavailable" })];
+    show({ ...CUT, models }, vi.fn<LoadCredentialModels>().mockRejectedValue(new Error("offline")));
+
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    expect(screen.getByText(catalogUnavailableText("provider_unavailable"))).toBeInTheDocument();
+  });
+
+  it("adds no note when the read fails behind a card list that is already whole", async () => {
+    const load = vi.fn<LoadCredentialModels>().mockRejectedValue(new Error("offline"));
+    show({ choices: ["vendor/a"] }, load);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    expect(document.body).toHaveTextContent("not offered");
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("says not offered once the whole list is read and lacks the pick", async () => {
+    show(CUT, vi.fn<LoadCredentialModels>().mockResolvedValue({ items: [model("vendor/a")], total: 1, freshness: "fresh" }));
+
+    await waitFor(() => expect(document.body).toHaveTextContent("not offered"));
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
 it.each([23 * 60 + 59, 25 * 60])("keeps every stored account model selectable after price age %s minutes", async (ageMinutes) => {
   vi.useFakeTimers();
   const items = Array.from({ length: 201 }, (_, index) => {

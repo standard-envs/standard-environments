@@ -23,6 +23,7 @@ import {
   catalogUnavailableReasonLabel,
   harnessOptionLabel,
   isByokRoute,
+  byokModelProvider,
   ownKeyRouteLacksModel,
   ownKeyRouteUnread,
   ownerKeysRouteLabel,
@@ -1404,6 +1405,21 @@ describe("ownKeyRouteLacksModel on a route never read (STA-866)", () => {
       ownKeyRouteLacksModel(withRoute({ state: "gateway_proven", choices: [], freshness: "unavailable" }), "anthropic/haiku", "cred-a"),
     ).toBe(false);
   });
+
+  it("proves no absence for a cut page, and still does for a Studio alias (STA-872)", () => {
+    const route = withRoute({ state: "gateway_proven", choices: ["anthropic/sonnet"], freshness: "fresh", truncated: true });
+
+    expect(ownKeyRouteLacksModel(route, "anthropic/haiku", "cred-a")).toBe(false);
+    expect(agentOffersByokModel(route, "anthropic/haiku", "cred-a")).toBe(true);
+    // The two wrappers follow only for a pick that names the key, as a saved gateway pick does.
+    expect(agentUsesGatewayRoute(route, "anthropic/haiku", "litellm", "cred-a")).toBe(true);
+    expect(agentOffersModel(route, "anthropic/haiku", "litellm", "cred-a")).toBe(true);
+    expect(agentUsesGatewayRoute(route, "anthropic/haiku", "litellm")).toBe(false);
+    expect(ownKeyRouteLacksModel(route, "sh-128abc01-muse-gguf", "cred-a")).toBe(true);
+    // Nothing but the pick's own key is assumed: no other key, and no keyless provider guess.
+    expect(agentOffersByokModel(route, "anthropic/haiku", "cred-b")).toBe(false);
+    expect(byokModelProvider(route, "anthropic/haiku")).toBeUndefined();
+  });
 });
 
 describe("an id-only own-key route and a model's two names (STA-1460)", () => {
@@ -1473,7 +1489,8 @@ describe("saved own-key gateway names", () => {
     ]);
     expect(agentOffersAnyByokModel(row, "vendor/m")).toBe(false);
     expect(agentOffersByokModel(row, "vendor/m", "other")).toBe(false);
-    expect(agentOffersByokModel(original, "vendor/m", credentialId)).toBe(false);
+    expect(agentOffersByokModel(original, "vendor/m", credentialId)).toBe(true);
+    expect(agentOffersByokModel(original, "vendor/m", credentialId, { listedOnly: true })).toBe(false);
     expect(items[200].providerModelId).toBe("vendor/m");
     expect(rosterWithListings([row], listings(items))).toEqual([row]);
   });

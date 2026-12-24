@@ -1654,4 +1654,40 @@ describe("a plugin card's whole own-key list (STA-872)", () => {
       "main key does not offer anthropic/model-1; pick a model it lists or another key.",
     );
   });
+
+  it("never calls a saved pick missing from a cut page not offered", () => {
+    const card = [row({ choices: choices.slice(0, 1), truncated: true })];
+    const target = pick(choices[2]);
+
+    expect(runTargetRefusal(card, [target])).toBeNull();
+    expect(resolveRunTargets(card, [target])).toEqual([target]);
+  });
+
+  it("leaves a pick past a cut list unrefused by a delisted lookup until the whole list lacks it", () => {
+    const platform = { state: "gateway_proven" as const, choices: ["vendor/b"], freshness: "fresh" as const, truncated: true };
+    const cut = { ...row({ choices: choices.slice(0, 1), truncated: true }), gatewayModels: platform };
+    const target = pick("anthropic/not-listed");
+    const delisted = new Set(["langgraph::anthropic/not-listed"]);
+
+    expect(runTargetRefusal([cut], [target], delisted)).toBeNull();
+    const whole = rosterWithListings([cut], new Map([[KEY, GET]]));
+    expect(runTargetRefusal(whole, [target], delisted)).toBe("no longer offered");
+  });
+
+  it("refuses a pick the whole list lacks once that list replaces a cut page", () => {
+    const [whole] = rosterWithListings([row({ choices: choices.slice(0, 1), truncated: true })], new Map([[KEY, GET]]));
+
+    expect(whole.modelRoutes![0].catalog.truncated).toBe(false);
+    expect(runTargetRefusal([whole], [pick("anthropic/not-listed")])).toBe(
+      "main key does not offer anthropic/not-listed; pick a model it lists or another key.",
+    );
+  });
+
+  it("still refuses a pick on a removed key beside another key's cut list", () => {
+    const card = [row({ choices: choices.slice(0, 1), truncated: true })];
+    const removed = { ...pick(choices[2]), credentialId: "cred-removed" };
+
+    expect(runTargetRefusal(card, [removed])).toBe("The selected credential is no longer available.");
+    expect(resolveRunTargets(card, [removed])).toEqual([]);
+  });
 });
