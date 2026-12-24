@@ -57,6 +57,12 @@ class RefinementJob(Base):
         sa.Index("ix_refinement_jobs_round_id", "round_id"),
         sa.Index("ix_refinement_jobs_organization_id", "organization_id"),
         sa.Index("ix_refinement_jobs_trace_run_id", "trace_run_id"),
+        # The worker's check reads these every few minutes, among all jobs ever run.
+        sa.Index(
+            "ix_refinement_jobs_unbooked",
+            "job_id",
+            postgresql_where=sa.text("booked_at IS NULL"),
+        ),
     )
 
     #: The service's own id for the job; admitting it again changes nothing.
@@ -88,6 +94,8 @@ class RefinementJob(Base):
     )
     admitted_at: Mapped[datetime] = created_at()
     ended_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    #: When the job's usage line was closed; a job can end long before that.
+    booked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
 
 class RefinementJobRole(Base):

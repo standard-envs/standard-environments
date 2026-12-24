@@ -307,11 +307,15 @@ another: every job's machine runs as the same Google account.
     with `ge-`, as those of the app's own launchers do: the next phase of a trial has an id
     that can be known before its line is written. The worker learns of an end in two ways:
     Google's message about the job, and a check at every reconcile (5 minutes by default)
-    of each job whose line is open or missing. The check never goes by the job's own row,
-    which may say that the job ended long ago. Both ask Google Batch for the job and take
-    the times from its own history, since a message may be missing. One commit then closes
-    the line, writes the charge and ends the job. A line closes once, so a second message
-    changes nothing.
+    of each job whose line is open or missing. The check goes by `booked_at` on the job's
+    row, never by `ended_at`, since a job may have ended long before its line closes. An
+    index holds only the jobs whose `booked_at` is empty, so the check reads the open jobs
+    and not every job there ever was (2026-12-24). Both ask Google Batch for the job and
+    take the times from its own history, since a message may be missing. One commit then
+    closes the line, sets `booked_at`, writes the charge and ends the job. A line closes
+    once, so a second message changes nothing. An older worker may close a line during a
+    release and leave `booked_at` empty. The check then asks about that job once more and
+    sets it.
 
     | How the job ends | Who pays | Who closes the line |
     | -- | -- | -- |

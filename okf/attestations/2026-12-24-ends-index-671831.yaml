@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/ends-index"
+  at: "2026-12-24T23:44:53.947743Z"
+  kind: reread
+  status: pass
+  method: "Read only decision 15's first paragraph after the last edit, against settle_open and _book in refinement_ends.py, booked_at and its index in tables/refinement.py and the migration. The other decisions were not re-read."
+  details: "The worker's check goes by refinement_jobs.booked_at, set in the commit that closes the usage line."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/ends-index"
+  at: "2026-12-24T23:44:55.395084Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement job paragraph after the edit, against settle_open, settle_named and _book in refinement_ends.py. The rest was not re-read."
+  details: "refinement_close reads the jobs whose booked_at is empty."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/ends-index"
+  at: "2026-12-24T23:44:56.939105Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement_close paragraph after the edit, against settle_open in refinement_ends.py and close_refinement_jobs in service.py. The rest was not re-read."
+  details: "refinement_close reads the jobs whose booked_at is empty."

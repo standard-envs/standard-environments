@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
     ComputeUsageAttempt,
-    ComputeUsageClose,
     ComputeUsageStart,
     RefinementJob,
 )
@@ -76,13 +75,9 @@ class RefinementEnds:
             logger.info("batch job %s is no refinement job the app admitted", name)
 
     async def settle_open(self) -> None:
-        """Book every job whose usage line is open or was never written; the job's own
-        row may say it ended long ago."""
-        closed = sa.exists().where(
-            ComputeUsageAttempt.attempt_key == RefinementJob.batch_job,
-            ComputeUsageClose.attempt_id == ComputeUsageAttempt.attempt_id,
-        )
-        await self._settle(~closed)
+        """Book every job whose usage line is open or was never written; one that ended
+        may still be among them. The index holds these alone, however many jobs ran."""
+        await self._settle(RefinementJob.booked_at.is_(None))
 
     async def _settle(self, which: sa.ColumnElement[bool]) -> set[str]:
         """Read the jobs *which* selects with no connection held, then book each alone;
@@ -173,13 +168,22 @@ class RefinementEnds:
                 else _OUTCOMES[view.state]
             )
         await record_machine(session, known, view.machine if view else None)
-        await record_close(
+        closed = await record_close(
             session,
             key,
             running_at=running_at,
             ended_at=ended_at,
             outcome=AttemptOutcome.NEVER_STARTED if running_at is None else outcome,
         )
+        if closed:  # also when an older worker closed the line and set no time
+            await session.execute(
+                sa.update(RefinementJob)
+                .where(
+                    RefinementJob.job_id == job_id, RefinementJob.booked_at.is_(None)
+                )
+                .values(booked_at=sa.func.now())
+                .execution_options(synchronize_session=False)
+            )
         await finish_job(session, job_id, None)
 
 

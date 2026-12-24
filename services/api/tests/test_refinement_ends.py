@@ -50,6 +50,7 @@ from ge_worker.batch_events import (
     build_event_consumer,
     refinement_events,
 )
+from ge_worker.metering import record_close
 from ge_worker.refinement_ends import RefinementEnds, build_refinement_ends
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
@@ -622,6 +623,7 @@ async def test_the_books_and_the_end_are_one_commit(
             await world.tell("job-1")
     assert world.nacked == ["ack-job-1"]
     assert (world.booked(), world.charges(), job.ended_at) == ([], 0, None)
+    assert job.booked_at is None
     assert len(world.store.of(ComputeUsageActive)) == 1
     await world.tell("job-1")
     assert (world.booked(), world.charges()) == ([("job-1", *PAID)], 1)
@@ -646,11 +648,11 @@ async def test_a_job_is_charged_once(world: World) -> None:
 
 @pytest.mark.parametrize("finished", [True, False])
 @pytest.mark.parametrize("line", [True, False])
-async def test_the_check_finds_a_job_by_its_line_not_by_its_own_row(
+async def test_the_check_finds_a_job_until_it_is_booked_not_until_it_ended(
     world: World, finished: bool, line: bool
 ) -> None:
-    """No message came. The job's access is over after its 16 days and its row may say
-    it ended, but its line is open, or was never written: it is charged, once."""
+    """No message came. The job's access is over after its 16 days and it may have
+    ended, but its line is open, or was never written: it is charged, once."""
     age = JOB_ACCESS + timedelta(days=1)
     job = await world.admit(view=SUCCEEDED, age=age, line=line)
     if finished:
@@ -661,6 +663,28 @@ async def test_the_check_finds_a_job_by_its_line_not_by_its_own_row(
     assert len(world.asked) == 1
     (written,) = world.store.of(ComputeUsageAttempt)
     assert written.started_at == job.admitted_at
+
+
+async def test_a_line_an_older_worker_closed_is_asked_about_once_more(
+    world: World,
+) -> None:
+    """During a release the older worker closes a line and doesn't mark the job. The
+    check marks it, charges nobody again, and then leaves the job alone."""
+    job = await world.admit(view=SUCCEEDED, line=True)
+    with compute_accounting_scope(world.accounting):
+        await record_close(
+            world.store,
+            "job-1",
+            running_at=STARTED,
+            ended_at=ENDED,
+            outcome=AttemptOutcome.COMPLETED,
+        )
+        await finish_job(world.store, job.job_id, None)
+    await world.check()
+    assert len(world.asked) == 1
+    await world.check()
+    assert len(world.asked) == 1
+    assert (world.booked(), world.charges()) == ([("job-1", *PAID)], 1)
 
 
 async def test_the_keys_are_marked_ended_with_the_books_and_revoked_after(
