@@ -58,3 +58,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched for reviewer, approval, database-migration-dev, protected environment and migrator: no match. The note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/worker-deadlock-backlog"
+  at: "2026-12-24T11:11:41.219118Z"
+  kind: reread
+  status: pass
+  method: "Read the Run ends paragraph on when a run ends again after the migration gained its lower time limit, against _decide in score_projection.py and the four conditions of 20261224_mark_old_rereads.py. The rest of the note was not read."
+  details: "Run ends names the window of the rows that revision e7b30c5d92f1 marks."
