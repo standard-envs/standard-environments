@@ -138,7 +138,7 @@ def _written(runner: LocalHarborRunner, spec: JobSpec) -> tuple[Path, dict[str, 
 
 
 def test_the_config_names_one_class_and_every_agents_hosts(tmp_path: Path) -> None:
-    """One entry reaches each agent's model; no model host is open during setup."""
+    """One entry reaches each agent's model; setup opens only its installers' hosts."""
     config = _runner(tmp_path)._render_config(_spec(_roles(_seats())))
     [agent] = config["agents"]
     assert agent["name"] == "team-harness"
@@ -150,8 +150,55 @@ def test_the_config_names_one_class_and_every_agents_hosts(tmp_path: Path) -> No
     } <= set(agent["extra_allowed_hosts"])
     setup = set(config["environment"]["extra_allowed_hosts"])
     assert {"downloads.claude.ai", "registry.npmjs.org"} <= setup
-    assert setup.isdisjoint(agent["extra_allowed_hosts"])
+    # The two that serve both a CLI's installer and its sign-in; no model API.
+    assert setup & set(agent["extra_allowed_hosts"]) == {"claude.ai", "chatgpt.com"}
     assert "made-up" not in yaml.safe_dump(config)
+
+
+@pytest.mark.parametrize("kind", [KEY, LOGIN, PROXY])
+@pytest.mark.parametrize(
+    ("harness", "provider", "model", "script"),
+    [
+        ("codex", OPENAI, "gpt-5.6-sol", {"chatgpt.com", "releases.openai.com"}),
+        ("claude-code", ANTHROPIC, "claude-opus-5-5", {"claude.ai"}),
+    ],
+)
+def test_a_plugins_install_line_reaches_the_vendors_script(
+    harness: str,
+    provider: CredentialProvider,
+    model: str,
+    script: set[str],
+    kind: CredentialKind,
+    tmp_path: Path,
+) -> None:
+    """A team's setup opens the vendor's installer; an ordinary run's does not."""
+    seat = _entry(harness, provider, kind, model)
+    team = _runner(tmp_path / "team")._render_config(_spec(_roles({"a": seat})))
+    assert script <= set(team["environment"]["extra_allowed_hosts"])
+    name = f"{provider.value}/{model}"
+    ordinary = JobSpec(
+        job_id=JOB,
+        harbor_job_config={"agents": [{"name": harness, "model_name": name}]},
+        credential=seat["credential"],
+    )
+    alone = _runner(tmp_path / "alone")._render_config(ordinary)
+    assert script.isdisjoint(alone["environment"]["extra_allowed_hosts"])
+
+
+def test_a_jobs_own_host_list_opens_no_model_host_in_setup(tmp_path: Path) -> None:
+    """Only a host that an agent's install needs stays open beside its model."""
+    spec = _spec(_roles(_seats()))
+    job = spec.harbor_job_config
+    job["environment"] = {
+        **(job.get("environment") or {}),
+        "extra_allowed_hosts": ["api.anthropic.com", "example.org"],
+    }
+    config = _runner(tmp_path)._render_config(spec)
+    agent = set(config["agents"][0]["extra_allowed_hosts"])
+    setup = set(config["environment"]["extra_allowed_hosts"])
+    assert {"api.anthropic.com"} <= agent
+    assert {"example.org"} <= setup
+    assert setup & agent == {"claude.ai", "chatgpt.com"}
 
 
 def test_a_team_of_scripts_can_still_install_its_hub(tmp_path: Path) -> None:

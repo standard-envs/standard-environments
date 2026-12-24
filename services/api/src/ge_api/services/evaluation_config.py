@@ -43,7 +43,11 @@ from ge_core.harbor.continuation import (
     admit_continuation_kwargs,
     split_continuation_kwargs,
 )
-from ge_core.harbor.harness_hosts import offered_setup_hosts, runner_route_hosts
+from ge_core.harbor.harness_hosts import (
+    offered_installers,
+    offered_setup_hosts,
+    runner_route_hosts,
+)
 from ge_core.harbor.harness_releases import (
     UNKNOWN_VERSION,
     bare_version,
@@ -983,7 +987,7 @@ def _without_team_launch(config: Mapping[str, Any]) -> Mapping[str, Any]:
             for names in (hosts, setup)
         )
         or not set(without_companions(setup))
-        <= set(without_companions(offered_setup_hosts()))
+        <= {*without_companions(offered_setup_hosts()), *offered_installers()}
     ):
         return config
     return {

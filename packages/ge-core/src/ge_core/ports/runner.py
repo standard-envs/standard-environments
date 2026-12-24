@@ -271,7 +271,7 @@ class TeamSeatRun(BaseModel):
     env: dict[str, str]
     #: Hosts the seat itself calls; the hub's upstream is not one of them.
     extra_allowed_hosts: tuple[str, ...]
-    #: Hosts its install calls.
+    #: Hosts its install calls, by Harbor's installer or by a plugin's install line.
     setup_hosts: tuple[str, ...]
 
 

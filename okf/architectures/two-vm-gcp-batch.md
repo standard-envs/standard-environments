@@ -1486,8 +1486,17 @@ not apply to it. Every new team launch is one ([ADR-0095](../adrs/adr-0095-a-hos
   gateway or a CLI proxy. A sign-in file goes in a folder of the agent's own,
   since two agents on one CLI would write the same file name.
 - **Hosts.** Setup may reach the package hosts (`INSTALLER_HOSTS`) and every
-  agent's install hosts. The run may reach the model hosts of all agents. They
-  share one container, so each can reach the others' hosts.
+  agent's install hosts. These include the hosts of the vendor's own install
+  script (`installers` in `REVIEWED_HOSTS`), which a plugin's install line runs:
+  `chatgpt.com` and `releases.openai.com` for Codex, `claude.ai` for Claude Code.
+  An ordinary run's setup leaves them closed. The run may reach the setup hosts,
+  as in any task whose `[agent]` sets no network of its own, and the model hosts of
+  all agents. So a team with Codex can also
+  reach `releases.openai.com` while it works, and so can a grader that inherits the
+  task's network. The agents share one container, so each can reach the others'
+  hosts. A plugin's install line that needs any other
+  host works only when the task's `allowed_hosts` names it; without that the
+  line fails, and the trial ends in setup with its error.
 - **Machine.** The agent VM is sized as any other task's. `shape.agent_phase_need` holds
   that sum for the launch and for the
   [team preview](run-submission.md#team-workflow-preview-sta-1070).

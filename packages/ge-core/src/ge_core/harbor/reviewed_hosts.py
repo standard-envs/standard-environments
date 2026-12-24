@@ -38,8 +38,8 @@ INSTALLER_HOSTS: tuple[str, ...] = (
 
 @dataclass(frozen=True, slots=True)
 class HarnessHosts:
-    """Hosts a harness reaches from the task container: install, then model calls;
-    `installers` serve the install script a task image may also run in its own build."""
+    """Hosts a harness reaches from the task container: install, then model calls.
+    `installers` serve an install script an image's build or a team's plugin may run."""
 
     setup: tuple[str, ...]
     inference: tuple[str, ...]
@@ -76,6 +76,8 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
         ),
         "codex": HarnessHosts(
             setup=_NODE_SETUP_HOSTS,
+            # chatgpt.com/codex/install.sh, then the release that script fetches.
+            installers=("chatgpt.com", "releases.openai.com"),
             inference=("chatgpt.com", "auth.openai.com", "api.openai.com"),
         ),
         "antigravity-cli": HarnessHosts(

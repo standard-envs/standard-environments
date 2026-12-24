@@ -830,6 +830,7 @@ class LocalHarborRunner:
             )
         setup_hosts = list(environment.get("extra_allowed_hosts") or [])
         model_hosts: set[str] = set()
+        team_installs: set[str] = set()
         # Harbor applies these hosts only to allowlist and no-network tasks, whether
         # the image is prebuilt or built from source.
         proxy_url = spec.credential.proxy_url if spec.credential else None
@@ -844,6 +845,7 @@ class LocalHarborRunner:
             for seat in spec.plain_team.seats.values():
                 assert seat.run is not None
                 setup_hosts.extend(seat.run.setup_hosts)
+                team_installs.update(seat.run.setup_hosts)
                 model_hosts.update(seat.run.extra_allowed_hosts)
                 if host := urlparse(_seat_route(seat)[1] or "").hostname:
                     model_hosts.add(host)
@@ -881,8 +883,10 @@ class LocalHarborRunner:
                         [*(agent.get("extra_allowed_hosts") or []), *hosts.inference]
                     )
                 )
-        # One environment serves every agent: no agent's model host is a setup host.
-        setup_hosts = [host for host in setup_hosts if host not in model_hosts]
+        # One environment serves every agent: no agent's model host is a setup host,
+        # but for one that a plain team's own install needs.
+        closed = model_hosts - team_installs
+        setup_hosts = [host for host in setup_hosts if host not in closed]
         environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
         if (judge_host := _judge_route_host(spec)) is not None:
             # Replace the previous run's host. Harbor applies it to allowlists only.

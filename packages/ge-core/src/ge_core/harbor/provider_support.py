@@ -798,7 +798,7 @@ def team_seat_run(
         extra_allowed_hosts=tuple(
             host for host in (hosts.inference if hosts else ()) if host != relayed
         ),
-        setup_hosts=hosts.setup if hosts else (),
+        setup_hosts=(*hosts.setup, *hosts.installers) if hosts else (),
     )
 
 
